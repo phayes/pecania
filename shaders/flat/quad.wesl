@@ -21,6 +21,7 @@ import super::layout::{
 import super::layout::{
     set_edge_vertices, set_edge_faces, set_edge_face, set_face_edges, set_vertex_edge,
 };
+import super::fan::{FAN_EDGE_BAD_EDGE, FAN_EDGE_BOUNDARY, FAN_EDGE_BAD_FACE, fan_edge};
 
 // Statuses of an edge in a flip batch. The quad and existing-edge checks
 // report the ones that apply to them.
@@ -169,20 +170,23 @@ const FAN_FOUND: u32 = 1u;
 const FAN_DONE: u32 = 2u;
 const FAN_BROKEN: u32 = 3u;
 
-// A walk around one vertex, `center`, looking for an edge to `sought`. It
-// starts in `start` and examines the edge leaving `center` there, then each
-// next face's in turn. If it meets the boundary it goes back to `start` and
-// walks the other way, from the edge entering `center` there.
+// A walk around one vertex looking for an edge to `sought`. It starts in
+// face `start` and examines the edge leaving the vertex there, then each
+// next one, turning through the face that runs it towards the vertex. If it
+// meets the boundary it goes back to `start` and walks the other way, from
+// the edge entering the vertex there. Edges are VE-format words at the
+// vertex, as `fan` takes them.
 struct FanWalk {
-    center: u32,
     sought: u32,
     start: u32,
-    // The slot in `start` of the edge entering `center`, for the second leg.
-    back_slot: u32,
-    face: u32,
-    slot: u32,
-    // Whether the edge at `slot` leaves `center` (first leg) or enters it.
-    outgoing: bool,
+    // The edge to examine next, and whether the walk turns forward, as
+    // `fan_edge` means it, through the face that runs it away from the
+    // vertex.
+    word: u32,
+    forward: bool,
+    // The first edge of the second leg: the one entering the vertex in
+    // `start`, as a word at the vertex.
+    back: u32,
     // Whether the walk has met the boundary and turned back.
     turned: bool,
     state: u32,
@@ -192,56 +196,46 @@ struct FanWalk {
 fn fan_step(mesh: MeshWords, d: MeshDesc, walk: FanWalk) -> FanWalk {
     var w = walk;
 
-    // The far end of the edge, as this face runs it.
-    let packed = face_edges(mesh, d, w.face)[w.slot];
-    let edge = packed_edge(packed);
-    let rev = packed & 1u;
-    if edge >= d.edge_count {
+    // The edge must be in range; its far end may be the one sought.
+    let step = fan_edge(mesh, d, w.word, w.forward);
+    if step.state == FAN_EDGE_BAD_EDGE {
         w.state = FAN_BROKEN;
         return w;
     }
-    let far = edge_vertices(mesh, d, edge)[select(rev, 1u - rev, w.outgoing)];
-    if far == w.sought {
+    if step.far == w.sought {
         w.state = FAN_FOUND;
         return w;
     }
 
-    // Cross it. The next face runs it the other way, so the next edge at
-    // `center` is the one after it (outgoing) or the one before it.
-    let next = edge_faces(mesh, d, edge)[1u - rev];
-    if next == INVALID {
+    // At the boundary, turn back once; otherwise cross into the next face,
+    // and stop on coming back to the first.
+    if step.state == FAN_EDGE_BOUNDARY {
         if w.turned {
             w.state = FAN_DONE;
         } else {
             w.turned = true;
-            w.face = w.start;
-            w.slot = w.back_slot;
-            w.outgoing = false;
+            w.word = w.back;
+            w.forward = true;
         }
         return w;
     }
-    if next >= d.face_count {
+    if step.state == FAN_EDGE_BAD_FACE {
         w.state = FAN_BROKEN;
         return w;
     }
-    let slot = slot_of(face_edges(mesh, d, next), packed ^ 1u);
-    if slot == 3u {
-        w.state = FAN_BROKEN;
-        return w;
-    }
-    if next == w.start {
+    if step.face == w.start {
         w.state = FAN_DONE;
         return w;
     }
-    w.face = next;
-    w.slot = (slot + select(2u, 1u, w.outgoing)) % 3u;
+    w.word = step.next;
     return w;
 }
 
-// Returns a fan walk around `center` starting in face `start`, where the
-// edge at `out_slot` leaves `center` and the edge at `in_slot` enters it.
-fn fan_walk(center: u32, sought: u32, start: u32, out_slot: u32, in_slot: u32) -> FanWalk {
-    return FanWalk(center, sought, start, in_slot, start, out_slot, true, false, FAN_WALKING);
+// Returns a fan walk around a vertex starting in face `start`, whose packed
+// words are `edges`: the edge at `out_slot` leaves the vertex and the edge at
+// `in_slot` enters it.
+fn fan_walk(sought: u32, start: u32, edges: vec3u, out_slot: u32, in_slot: u32) -> FanWalk {
+    return FanWalk(sought, start, edges[out_slot], false, edges[in_slot] ^ 1u, false, FAN_WALKING);
 }
 
 // Returns whether an edge already joins c and d of `q`, which must be `ok`;
@@ -259,8 +253,10 @@ fn fan_walk(center: u32, sought: u32, start: u32, out_slot: u32, in_slot: u32) -
 public fn edge_joined(mesh: MeshWords, d: MeshDesc, q: Quad, limit: u32) -> u32 {
     // In the first face c -> a leaves c and b -> c enters it; in the second
     // d -> b leaves d and a -> d enters it.
-    var around_c = fan_walk(q.c, q.d, q.first, (q.first_slot + 2u) % 3u, (q.first_slot + 1u) % 3u);
-    var around_d = fan_walk(q.d, q.c, q.second, (q.second_slot + 2u) % 3u, (q.second_slot + 1u) % 3u);
+    let first = face_edges(mesh, d, q.first);
+    let second = face_edges(mesh, d, q.second);
+    var around_c = fan_walk(q.d, q.first, first, (q.first_slot + 2u) % 3u, (q.first_slot + 1u) % 3u);
+    var around_d = fan_walk(q.c, q.second, second, (q.second_slot + 2u) % 3u, (q.second_slot + 1u) % 3u);
     for (var step = 0u; step < limit; step++) {
         around_c = fan_step(mesh, d, around_c);
         if around_c.state != FAN_WALKING {
