@@ -11,7 +11,7 @@ const FIRST_RELATION: u32 = 24u;
 // Writes a packed buffer holding one mesh with `vertex_count` vertices and
 // the `face_count` triangles stored as three words each in `tris`. Edge
 // capacity is three per face, so unused edge rows follow the used ones; the
-// buffer must hold `24 + 9 * face_count` words, already filled with INVALID.
+// buffer must hold `24 + 15 * face_count` words, already filled with INVALID.
 // Run from one lane. Claim and edit bases are zero.
 fn build_mesh(mesh: MeshWords, tris: ptr<storage, array<u32>, read_write>, face_count: u32, vertex_count: u32) {
     // Header and descriptor, with the edge count filled in at the end.
@@ -57,6 +57,24 @@ fn build_mesh(mesh: MeshWords, tris: ptr<storage, array<u32>, read_write>, face_
         }
     }
     (*mesh)[HEADER_WORDS + 4u] = edges;
+}
+
+// Writes the triangles of an `n` x `n` vertex grid into `tris`, vertex
+// `x + n * y`, two per square: (a, a + 1, a + n) and (a + 1, a + n + 1,
+// a + n). Returns the triangle count.
+fn grid_triangles(tris: ptr<storage, array<u32>, read_write>, n: u32) -> u32 {
+    var f = 0u;
+    for (var y = 0u; y + 1u < n; y++) {
+        for (var x = 0u; x + 1u < n; x++) {
+            let a = x + n * y;
+            let t = array(a, a + 1u, a + n, a + 1u, a + n + 1u, a + n);
+            for (var i = 0u; i < 6u; i++) {
+                (*tris)[6u * f + i] = t[i];
+            }
+            f++;
+        }
+    }
+    return 2u * f;
 }
 
 @group(1) @binding(0) var<storage, read_write> support_mesh: array<u32>;

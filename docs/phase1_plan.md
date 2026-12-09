@@ -420,6 +420,23 @@ Recorded while building Phase 1 (from 8 December 2026).
   builder's edge numbering and has a test of its own against literal
   words. niffer imports only test files, so the helper lives in one.
   `target` and `from` are reserved words in WGSL, like `shared`.
+- **P1.3. niffer needed a fix to test library code that uses Nibe.** wesl
+  names Nibe imported from inside MOPMesh as package `mopmesh/nibe_gpu`;
+  Cargo's package resolver collapses that onto the one Nibe instance, but
+  niffer's directory mounts did not, so a test's `WorkgroupContext` and the
+  library's were different types. At the owner's request niffer now maps
+  nested package names onto the mounted package (`SharedPackages` in
+  `/opt/niffer/src/compile.rs`), and `niffer` was reinstalled.
+- **P1.3. Selection** is `shaders/flat/select.wesl`: `FlipScratch` (from
+  the descriptor, rather than from the mesh buffer and mesh index),
+  `FlipState`, `FlipCandidate`, `flip_bid`, the scratch sizes and
+  `flip_select(mesh, claims, edits, d, s, rounds, seed, fan_limit, state,
+  ctx)`; the fan step limit is a parameter. A candidate's state lives in
+  its edge's status word (pending, selected, or a final status), so the
+  candidate itself is just the edge and its four corners and there is no
+  limit on edge IDs. The round loop ends on a uniform count of decided
+  candidates, which never needs resetting within a pass. Candidates still
+  pending when the rounds run out are marked retry inside `flip_select`.
 
 ## Done when
 

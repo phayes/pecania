@@ -83,7 +83,7 @@ fn triple() {
 }
 
 // Edge 0 of two triangles: a, b, c, d, the faces and slots, all ok.
-@buffer(mesh, 256u, 0xffffffffu)
+@buffer(mesh, 512u, 0xffffffffu)
 @buffer(tris, 64u, 0u)
 @setup(two_triangles)
 @expects(array<u32, 10>(1u, 0u, 0u, 1u, 2u, 3u, 0u, 1u, 0u, 0u))
@@ -97,7 +97,7 @@ fn test_quad_of_an_interior_edge() -> array<u32, 10> {
 
 // The other quads: a boundary edge, coinciding opposite corners, and an EF
 // row naming the same face twice.
-@buffer(mesh, 256u, 0xffffffffu)
+@buffer(mesh, 512u, 0xffffffffu)
 @buffer(tris, 64u, 0u)
 @setup(two_triangles)
 @expects(array<u32, 2>(0u, 2u))
@@ -106,7 +106,7 @@ fn test_quad_of_a_boundary_edge() -> array<u32, 2> {
     return array(select(0u, 1u, q.ok), q.status);
 }
 
-@buffer(mesh, 256u, 0xffffffffu)
+@buffer(mesh, 512u, 0xffffffffu)
 @buffer(tris, 64u, 0u)
 @setup(pillow)
 @expects(array<u32, 2>(0u, 3u))
@@ -115,7 +115,7 @@ fn test_quad_of_a_degenerate_edge() -> array<u32, 2> {
     return array(select(0u, 1u, q.ok), q.status);
 }
 
-@buffer(mesh, 256u, 0xffffffffu)
+@buffer(mesh, 512u, 0xffffffffu)
 @buffer(tris, 64u, 0u)
 @setup(two_triangles)
 @expects(array<u32, 4>(8u, 8u, 8u, 0u))
@@ -139,7 +139,7 @@ fn test_quad_of_broken_relations() -> array<u32, 4> {
 
 // Flipping edge 0 rewrites exactly these words: EV, FE and EF of the mesh,
 // including its unused edge row.
-@buffer(mesh, 256u, 0xffffffffu)
+@buffer(mesh, 512u, 0xffffffffu)
 @buffer(tris, 64u, 0u)
 @setup(two_triangles)
 @expects(array<u32, 30>(
@@ -159,7 +159,7 @@ fn test_flip_rewrites_the_relations() -> array<u32, 30> {
 
 // What the flip reports: edge, old and new ends, faces, corners by slot
 // before and after, outer edges and their faces.
-@buffer(mesh, 256u, 0xffffffffu)
+@buffer(mesh, 512u, 0xffffffffu)
 @buffer(tris, 64u, 0u)
 @setup(two_triangles)
 @expects(array<u32, 27>(
@@ -181,7 +181,7 @@ fn test_flip_reports_what_changed() -> array<u32, 27> {
 
 // The flipped mesh's quad of the same edge runs the other diagonal: c and
 // d of the old quad are its a and b, stored c to d.
-@buffer(mesh, 256u, 0xffffffffu)
+@buffer(mesh, 512u, 0xffffffffu)
 @buffer(tris, 64u, 0u)
 @setup(two_triangles)
 @expects(array<u32, 5>(1u, 2u, 3u, 1u, 0u))
@@ -194,7 +194,7 @@ fn test_flipped_edge_runs_c_to_d() -> array<u32, 5> {
 
 // Closed fans of six edges each around c = 5 and d = 10: not joined when
 // the limit lets a fan finish exactly, a limit hit one step short.
-@buffer(mesh, 256u, 0xffffffffu)
+@buffer(mesh, 512u, 0xffffffffu)
 @buffer(tris, 64u, 0u)
 @setup(grid4)
 @expects(array<u32, 5>(5u, 10u, 0u, 0u, 2u))
@@ -206,7 +206,7 @@ fn test_closed_fans_finish_at_the_limit() -> array<u32, 5> {
 
 // Corner c = 0 has an open fan of two edges, walked both ways from the
 // start face; d = 4 has six.
-@buffer(mesh, 256u, 0xffffffffu)
+@buffer(mesh, 512u, 0xffffffffu)
 @buffer(tris, 64u, 0u)
 @setup(grid3)
 @expects(array<u32, 4>(0u, 4u, 0u, 2u))
@@ -217,7 +217,7 @@ fn test_open_fan_walks_both_ways() -> array<u32, 4> {
 }
 
 // c = 0 has twelve edges and d = 13 two: the small fan decides in two steps.
-@buffer(mesh, 256u, 0xffffffffu)
+@buffer(mesh, 512u, 0xffffffffu)
 @buffer(tris, 64u, 0u)
 @setup(wheel)
 @expects(array<u32, 5>(0u, 13u, 0u, 0u, 2u))
@@ -229,7 +229,7 @@ fn test_smaller_fan_decides() -> array<u32, 5> {
 
 // Every pair of a tetrahedron's vertices is joined; with no steps allowed,
 // even that is a limit hit.
-@buffer(mesh, 256u, 0xffffffffu)
+@buffer(mesh, 512u, 0xffffffffu)
 @buffer(tris, 64u, 0u)
 @setup(tetrahedron)
 @expects(array<u32, 4>(1u, 3u, 1u, 2u))
@@ -241,7 +241,7 @@ fn test_existing_edge_in_closed_fans() -> array<u32, 4> {
 
 // Around a vertex with three edges, the flipped edge would duplicate a ring
 // edge; both c and d have open fans.
-@buffer(mesh, 256u, 0xffffffffu)
+@buffer(mesh, 512u, 0xffffffffu)
 @buffer(tris, 64u, 0u)
 @setup(triple)
 @expects(array<u32, 3>(0u, 2u, 1u))
@@ -258,7 +258,7 @@ fn grid4_from_lane_zero(lane: u32) {
 }
 
 // Every lane runs the check on the same quad at once.
-@buffer(mesh, 256u, 0xffffffffu)
+@buffer(mesh, 512u, 0xffffffffu)
 @buffer(tris, 64u, 0u)
 @setup(grid4_from_lane_zero)
 @expects(0u)
