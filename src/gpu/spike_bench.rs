@@ -365,6 +365,22 @@ fn spike_b2_keeps_meshes_valid_and_settles() {
 
 #[test]
 #[ignore = "requires a GPU adapter"]
+fn spike_checks_catch_a_flip_that_misses_one_relation() {
+    let (device, queue) = test_support::device(wgpu::Limits::default());
+    let kernel = SpikeA::with_fault(&device, 128, true);
+    let inputs = mixed(512);
+    let flats = flatten(&inputs);
+    let batch = FlatBatch::upload(&device, &flats);
+    let stats = &run_a(&device, &queue, &kernel, &batch, Rule::All, true)[0];
+    assert!(stats.iter().all(|s| s.flipped > 0));
+    for result in batch.read(&device, &queue, &flats) {
+        let fault = result.check_relations().unwrap_err();
+        assert!(fault.contains("EF slot"), "{fault}");
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
 fn spike_a_keeps_meshes_valid_and_settles() {
     let (device, queue) = test_support::device(wgpu::Limits::default());
     for lanes in [128, 256] {
@@ -693,6 +709,7 @@ impl Bench<'_> {
             if run + 1 == self.warmup + self.runs {
                 out.left = check_triangles("baseline", inputs, &input.read(device, queue, &batch));
                 out.resident = batch.topology_bytes();
+                out.scratch = batch.scratch_bytes();
             }
         }
         out

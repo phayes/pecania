@@ -63,7 +63,9 @@ impl BatchB {
         // those with both ends in its group.
         let mut flat = FlatBatch::layout(meshes);
         let (mut table, mut all_labels, mut work) = (Vec::new(), Vec::new(), Vec::new());
+        assert_eq!(meshes.len(), labels.len());
         for ((mesh, labels), desc) in meshes.iter().zip(labels).zip(&mut flat.descs) {
+            assert_eq!(labels.len(), mesh.vertex_count());
             assert!(labels.iter().all(|&l| l < lanes));
             let mut lists = vec![Vec::new(); lanes as usize];
             let mut unwalked = 0;

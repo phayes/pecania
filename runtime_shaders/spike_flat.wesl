@@ -13,6 +13,8 @@
 // - EF, 2 words per edge: the face that runs the edge in stored order, then
 //   the face that runs it reversed. A missing face is INVALID.
 
+import constants::FAULT;
+
 public const INVALID: u32 = 0xffffffffu;
 
 // Words per mesh in the descriptor buffer.
@@ -174,8 +176,12 @@ public fn flip_quad(ev: Words, fe: Words, ef: Words, d: MeshDesc, q: Quad) {
     (*fe)[s + 1u] = bc;
     (*fe)[s + 2u] = q.edge << 1u;
 
-    // Edge b-c moved to `second` and edge a-d to `first`, each keeping its direction.
-    (*ef)[(d.edge_base + (bc >> 1u)) * 2u + (bc & 1u)] = q.second;
+    // Edge b-c moved to `second` and edge a-d to `first`, each keeping its
+    // direction. A nonzero FAULT leaves edge b-c's face stale, so the tests
+    // can show that they catch a flip that misses one relation.
+    if (FAULT == 0u) {
+        (*ef)[(d.edge_base + (bc >> 1u)) * 2u + (bc & 1u)] = q.second;
+    }
     (*ef)[(d.edge_base + (ad >> 1u)) * 2u + (ad & 1u)] = q.first;
 }
 

@@ -96,9 +96,16 @@ impl ScratchA {
 impl SpikeA {
     /// Compiles the kernel with `lanes` invocations per workgroup.
     pub fn new(device: &wgpu::Device, lanes: u32) -> Self {
+        Self::with_fault(device, lanes, false)
+    }
+
+    /// Like [`new`](Self::new); with `fault`, every flip leaves one EF word
+    /// stale, for testing that the checks notice.
+    pub fn with_fault(device: &wgpu::Device, lanes: u32, fault: bool) -> Self {
+        let constants = [("LANES", lanes), ("FAULT", u32::from(fault))];
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("spike A"),
-            source: wgpu::ShaderSource::Wgsl(compile("spike_a", &[("LANES", lanes)]).into()),
+            source: wgpu::ShaderSource::Wgsl(compile("spike_a", &constants).into()),
         });
         Self {
             pipeline: pipeline::compute_pipeline(device, "spike A", &module, "flip", None),

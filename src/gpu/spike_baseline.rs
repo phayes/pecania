@@ -108,6 +108,19 @@ impl BaselineBatch {
     pub fn topology_bytes(&self) -> u64 {
         self.gpu.arena().size() + self.gpu.masks().size() + self.gpu.maps().size()
     }
+
+    /// Bytes of scratch storage one batch allocates, worked out from the
+    /// sizes `EdgeFlipQuery` and its cross-patch rounds allocate: per edge
+    /// ID, 7 words of flip state, 2 of statuses and a 6-word request; per
+    /// vertex ID, claims, partners, a taken word and a 14-word record;
+    /// 8 words per patch; and a copy of the masks. Small fixed buffers are
+    /// left out.
+    pub fn scratch_bytes(&self) -> u64 {
+        let edges = u64::from(self.gpu.edge_capacity());
+        let vertices = u64::from(self.gpu.vertex_capacity());
+        let patches = u64::from(self.gpu.patch_count());
+        4 * (15 * edges + 17 * vertices + 8 * patches) + self.gpu.masks().size()
+    }
 }
 
 impl Baseline {

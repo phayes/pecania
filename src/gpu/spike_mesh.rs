@@ -85,11 +85,14 @@ impl FlatMesh {
         // What FE says each edge's two faces are.
         let mut expected = vec![INVALID_ID; self.ef.len()];
         for (f, face) in self.fe.chunks_exact(3).enumerate() {
+            if let Some(word) = face
+                .iter()
+                .find(|&&w| (w >> 1) as usize >= self.edge_count())
+            {
+                return Err(format!("face {f}: edge {} out of range", word >> 1));
+            }
             for i in 0..3 {
                 let (edge, reversed) = (face[i] >> 1, face[i] & 1);
-                if edge as usize >= self.edge_count() {
-                    return Err(format!("face {f}: edge {edge} out of range"));
-                }
                 let next = face[(i + 1) % 3];
                 let end = self.ev[(2 * edge + 1 - reversed) as usize];
                 let next_start = self.ev[(2 * (next >> 1) + (next & 1)) as usize];

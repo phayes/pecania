@@ -5,9 +5,11 @@ use super::pipeline::instrument::{PASS_TIMESTAMPS, PassTimestamps};
 use std::time::{Duration, Instant};
 
 /// Compiles `runtime_shaders/<name>.wesl` to WGSL, with each `(name, value)`
-/// in `constants` importable as `constants::<name>`. Panics on a WESL error.
+/// in `constants` importable as `constants::<name>`. `FAULT`, which the
+/// flat-mesh module reads, is 0 unless given. Panics on a WESL error.
 pub fn compile(name: &str, constants: &[(&str, u32)]) -> String {
     let mut resolver = wesl::resolver::StandardResolver::new(env!("CARGO_MANIFEST_DIR"));
+    resolver.add_constant("FAULT", 0u32);
     for &(constant, value) in constants {
         resolver.add_constant(constant, value);
     }
