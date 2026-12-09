@@ -401,6 +401,25 @@ Recorded while building Phase 1 (from 8 December 2026).
   Phase 3 question. The spike's checks moved there and `spike_mesh`
   re-exports them, so the spike tests (its GPU fault-injection test
   included) now run on the promoted validator.
+- **P1.2. Quad and check.** `shaders/flat/quad.wesl` holds `quad_of`,
+  `edge_joined` and `flip_quad`, and the per-edge status codes. `Quad`
+  carries `ok` and a `status`: boundary, degenerate, or invalid topology,
+  which covers a missing pair of faces, a face out of range, a face that
+  does not hold the edge in the direction EF files it under, and repeated or
+  out-of-range corners. `edge_joined(mesh, d, q, limit)` answers no, yes,
+  limit hit or invalid; `limit` counts steps of each fan, and a fan with
+  `k` edges, closed or open, finishes in exactly `k` steps. The fan walk
+  also checks that each face it enters holds the crossed edge the other
+  way round, which the spike did not.
+- **P1.2. `FlipDelta`** holds the edge, its old and new ends, the two faces,
+  each face's corners by slot before and after, and the four outer edges
+  with the face each now belongs to (`outer_faces` is always second,
+  first, first, second for b-c, c-a, a-d, d-b).
+- **P1.2. Test meshes in niffer** are built in a setup step by a small WESL
+  builder in `tests/niffer/flat_support.test.wesl`, which uses the Rust
+  builder's edge numbering and has a test of its own against literal
+  words. niffer imports only test files, so the helper lives in one.
+  `target` and `from` are reserved words in WGSL, like `shared`.
 
 ## Done when
 
