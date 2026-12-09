@@ -50,9 +50,12 @@ Decided on 8 December 2026. The
 Edge flips are built as library code (refactor phase 1, 8 December 2026):
 binding-free WESL under `shaders/flat/` for the packed layout, the edge
 quad and existing-edge check, selection and the batch functions, with a
-crate kernel, a CPU model and GPU tests that match it word for word. It has
-not been benchmarked yet; the measurements below are the spike's. A
-throwaway spike measured the design for edge flips on meshes of about 8K
+crate kernel, a CPU model and GPU tests that match it word for word. Its
+benchmark gate (9 December 2026, Metal only) put it at 0.7–1.65x the
+spike's variant A for one all-edges batch. A Delaunay settle took 1.07–1.52x
+with one dispatch per batch, and 0.82–1.30x settling in one dispatch. See
+[the gate's results](docs/spike_workgroup_mesh.md#phase-1-benchmark-gate-p17).
+The measurements below are the spike's. A throwaway spike measured the design for edge flips on meshes of about 8K
 faces, in batches of 1 to 256 meshes:
 
 - One Delaunay settle took 31–167x less GPU time than the legacy code, and
@@ -272,15 +275,18 @@ path. niffer also cannot attach a buffer to a binding that a library module
 declares, such as `topology::patch_map`'s `maps`, so the legacy modules with
 their own bindings cannot be tested through it.
 
-### Refactor phase 1 — Workgroup-tier core, flips: built; benchmark gate and spike retirement left
+### Refactor phase 1 — Workgroup-tier core, flips: built and benchmarked; owner decisions and spike retirement left
 
 The [Phase 1 plan](docs/phase1_plan.md) is agreed (8 December 2026): three
 caller-owned storage buffers, one-word bids, a simple retry contract, and
 the flipped edge stored c to d with the caller's metadata code run around
 each flip. Its tasks P1.0 to P1.6 are built and verified; the plan's
 "What turned out differently" section records where the result differs.
-P1.7 (the benchmark gate, run when the owner says) and P1.8 (retiring the
-spike) are left.
+P1.7, the benchmark gate, ran on 9 December 2026 (Metal, one M1 Max). The
+spike report's
+[Phase 1 benchmark gate](docs/spike_workgroup_mesh.md#phase-1-benchmark-gate-p17)
+section has the results and the questions it leaves for the owner. P1.8
+(retiring the spike) is left.
 
 - [x] 1.1 Layout module: the mesh descriptor and relation accessors as
   binding-free functions over storage pointers. Settle how many buffers the
@@ -312,7 +318,7 @@ spike) are left.
 - [x] 1.10 Decide how an edit reports what it changed, for attributes.
   Done: `FlipDelta`, with the caller's code before and after each flip.
 - [ ] 1.11 Delete the spike kernels; keep the report and benchmark harness.
-  Waits for the benchmark gate (plan task P1.7).
+  The benchmark gate (plan task P1.7) has run; this waits for the owner.
 - [ ] 1.12 State the input contract in the flip modules' headers: what a
   valid mesh is, what holds on any input, and that "invalid topology" is
   best-effort. Comments only; after the benchmark gate.

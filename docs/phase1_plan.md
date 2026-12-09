@@ -1,7 +1,8 @@
 # Phase 1 plan: the workgroup-tier flip kernel
 
 Status: agreed on 8 December 2026, with its forks decided. Tasks P1.0 to
-P1.6 were built the same day; P1.7 and P1.8 are left. See
+P1.6 were built the same day. The P1.7 benchmark gate ran on 9 December
+2026; its tolerance and API questions await the owner. P1.8 is left. See
 [what turned out differently](#what-turned-out-differently). This is the
 detailed plan for Phase 1 of the [refactor plan](refactor_plan.md), which
 turns the spike's variant A into supported library code, for edge flips only.
@@ -362,6 +363,10 @@ compares, on the spike's inputs:
   vertices, for one mesh and many.
 The public API is treated as settled only after this run. Results go in a
 new section of the spike report.
+*Done 9 December 2026:* see the spike report's
+[Phase 1 benchmark gate](spike_workgroup_mesh.md#phase-1-benchmark-gate-p17),
+which ends with the questions the owner has to decide. The API is not yet
+treated as settled; that waits for those decisions.
 
 **P1.8 Retire the spike.** (Step 1.11.) Delete the `spike_*` kernels and
 their Rust once P1.7 has its comparison. Keep the report, the benchmark
@@ -515,6 +520,43 @@ Recorded while building Phase 1 (from 8 December 2026).
 - **P1.4. Library imports use `super::`**, like the legacy modules, so the
   same files link as `mopmesh::flat::…` for consumers and niffer and as
   `package::shaders::flat::…` from `runtime_shaders`.
+- **P1.7. Two settle schedules against A.** The library kernel's settle
+  was timed two ways:
+  - the way variant A runs: one dispatch per batch, the seed set to the
+    batch's index;
+  - the library's own way: every pass in one dispatch, with one seed.
+
+  The plan named only "settle"; the second is the schedule the library
+  offers.
+- **P1.7. Variants are copies, checked for equality.** Each comparison is a
+  benchmark-only copy of `flat_flip` that changes one factor
+  (`runtime_shaders/flat_bench_*.wesl`, `src/gpu/flat/variants.rs`). The
+  library's shaders are not changed. Every variant must leave the library
+  kernel's meshes, statuses and result blocks exactly, in a GPU test and in
+  every benchmark row.
+  - The separate-buffers variant uses byte-identical copies of `quad`,
+    `select` and `batch` under `runtime_shaders/flat_split/`, kept so by a
+    unit test.
+  - The one-word variant rebases each mesh's edit scratch to
+    `16 + 2E` words.
+- **P1.7. Not measured: the extra barrier on its own.** No variant removes
+  the barrier after the per-round clear. That would need the spike's
+  round-stamped bids inside the library kernel, which the plan did not ask
+  for. The gate bounds the clear pass, not the barrier.
+- **P1.7. Workgroup claims need raised limits.** At about 4K and 7K
+  vertices they need 17 KB and 30 KB of workgroup memory, above WebGPU's
+  default of 16 KB. The benchmark asks for the adapter's limits (32 KB on
+  this M1 Max). The variant's GPU equality test uses the default limits and
+  small meshes.
+- **P1.7. Zero-fill.** A and every library and variant row skip wgpu's
+  workgroup zero-fill. The workgroup-claims variant was timed with it both
+  off and on. The library's tests still build `flat_flip` with zero-fill on;
+  `FlipKernel::from_wgsl_with` chooses.
+- **P1.7. Grid and runs.** The full default grid ran: four inputs, batches
+  of 1, 8, 64 and 256 meshes, 128 and 256 lanes. It used 9 timed runs per
+  row instead of 5, because the spike's runs varied up to 3x. The baseline
+  and variant B were not rerun; their spike numbers stand. The 1K and 7K
+  runs timed only the library kernel and the workgroup-claims variant.
 
 ## Done when
 
