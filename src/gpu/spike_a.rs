@@ -108,7 +108,9 @@ impl SpikeA {
             source: wgpu::ShaderSource::Wgsl(compile("spike_a", &constants).into()),
         });
         Self {
-            pipeline: pipeline::compute_pipeline(device, "spike A", &module, "flip", None),
+            pipeline: pipeline::compute_pipeline_no_zero_fill(
+                device, "spike A", &module, "flip", None,
+            ),
             lanes,
         }
     }

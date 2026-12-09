@@ -231,8 +231,8 @@ reasoning, the open decisions and what "done" means for each phase.
   GPU. Needs hardware.
 - [x] 0.5 Make workgroup zero-fill a per-pipeline setting, on for any kernel
   that reaches Nibe's scratch. `pipeline::compute_pipeline_with` takes the
-  pipeline's options; `compute_pipeline` keeps zero-fill off for the legacy
-  kernels.
+  pipeline's options; `compute_pipeline_no_zero_fill` keeps zero-fill off
+  for the legacy kernels.
 - [x] 0.6 Record the legacy code's known issues (done, above) and fix the
   README's GPU test command (done). Found why the debug suite is
   impractical. Not fixed, because keeping every check means a sizeable

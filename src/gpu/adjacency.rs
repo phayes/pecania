@@ -95,7 +95,7 @@ impl AdjacencyQuery {
             "MOPMesh edge adjacency",
             include_str!(concat!(env!("OUT_DIR"), "/edges.wgsl")),
         );
-        let edge_pipeline = pipeline::compute_pipeline(
+        let edge_pipeline = pipeline::compute_pipeline_no_zero_fill(
             device,
             "MOPMesh edge adjacency",
             &module,
@@ -123,7 +123,7 @@ impl AdjacencyQuery {
             ("MOPMesh vertex neighbors scatter", "scatter"),
         ]
         .map(|(label, entry)| {
-            pipeline::compute_pipeline(device, label, &module, entry, Some(&layout))
+            pipeline::compute_pipeline_no_zero_fill(device, label, &module, entry, Some(&layout))
         });
         Self {
             edge_pipeline,

@@ -15,7 +15,8 @@ fn spike_storage_pointers_run() {
         label: Some("spike pointers"),
         source: wgpu::ShaderSource::Wgsl(wgsl.into()),
     });
-    let pipeline = pipeline::compute_pipeline(&device, "spike pointers", &module, "main", None);
+    let pipeline =
+        pipeline::compute_pipeline_no_zero_fill(&device, "spike pointers", &module, "main", None);
 
     // 1000 words, and four maxima plus one counter, all starting at zero
     // except the words, which start at their index.

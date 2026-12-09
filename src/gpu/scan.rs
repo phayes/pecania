@@ -71,7 +71,13 @@ impl ScanPipeline {
             ],
         );
         let build = |label, entry| {
-            pipeline::compute_pipeline(device, label, &module, entry, Some(&pipeline_layout))
+            pipeline::compute_pipeline_no_zero_fill(
+                device,
+                label,
+                &module,
+                entry,
+                Some(&pipeline_layout),
+            )
         };
         Self {
             scan: build("MOPMesh scan blocks", "scan"),

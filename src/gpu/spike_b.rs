@@ -142,7 +142,9 @@ impl SpikeB {
             source: wgpu::ShaderSource::Wgsl(compile("spike_b", &[("LANES", lanes)]).into()),
         });
         Self {
-            pipeline: pipeline::compute_pipeline(device, "spike B", &module, "flip", None),
+            pipeline: pipeline::compute_pipeline_no_zero_fill(
+                device, "spike B", &module, "flip", None,
+            ),
             lanes,
         }
     }
@@ -278,7 +280,9 @@ impl SpikeB2 {
             source: wgpu::ShaderSource::Wgsl(compile("spike_b2", &[("LANES", lanes)]).into()),
         });
         Self {
-            pipeline: pipeline::compute_pipeline(device, "spike B2", &module, "flip", None),
+            pipeline: pipeline::compute_pipeline_no_zero_fill(
+                device, "spike B2", &module, "flip", None,
+            ),
             lanes,
         }
     }

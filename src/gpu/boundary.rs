@@ -22,7 +22,13 @@ impl BoundaryQuery {
             include_str!(concat!(env!("OUT_DIR"), "/boundary.wgsl")),
         );
         Self {
-            pipeline: pipeline::compute_pipeline(device, "MOPMesh boundary", &module, "main", None),
+            pipeline: pipeline::compute_pipeline_no_zero_fill(
+                device,
+                "MOPMesh boundary",
+                &module,
+                "main",
+                None,
+            ),
         }
     }
 

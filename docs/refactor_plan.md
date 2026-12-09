@@ -205,8 +205,9 @@ detailed on purpose; each gets its own plan when it starts.
     optimisation for kernels shown not to need it.
     - *Done.* `pipeline::compute_pipeline_with` takes wgpu's compilation
       options, whose default zero-fills, together with override constants;
-      the Nibe link kernel uses it. `compute_pipeline` keeps zero-fill off
-      for the legacy kernels. No test shows a kernel failing without
+      the Nibe link kernel uses it. `compute_pipeline_no_zero_fill` (named
+      `compute_pipeline` until Phase 1) keeps zero-fill off for the legacy
+      kernels. No test shows a kernel failing without
       zero-fill on Metal, so the setting rests on Nibe's contract.
 
 0.6 **Record known issues.** Done with this plan: the roadmap lists the

@@ -332,7 +332,7 @@ impl FaceCentroidQuery {
         );
         Self {
             face_vertices: FaceVertexQuery::new(device),
-            pipeline: pipeline::compute_pipeline(
+            pipeline: pipeline::compute_pipeline_no_zero_fill(
                 device,
                 "MOPMesh face centroids",
                 &module,

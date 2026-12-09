@@ -213,14 +213,14 @@ impl EdgeFlipQuery {
             bind_group_layouts: &[Some(&requests), Some(&pass)],
             immediate_size: 0,
         });
-        let flip = pipeline::compute_pipeline(
+        let flip = pipeline::compute_pipeline_no_zero_fill(
             device,
             "MOPMesh edge flip",
             &module,
             "flip",
             Some(&pipeline_layout),
         );
-        let unused = pipeline::compute_pipeline(
+        let unused = pipeline::compute_pipeline_no_zero_fill(
             device,
             "MOPMesh unused edge flip requests",
             &module,
@@ -247,7 +247,7 @@ impl EdgeFlipQuery {
             "MOPMesh selected cross-patch flips",
             include_str!(concat!(env!("OUT_DIR"), "/flip_selected.wgsl")),
         );
-        let flip_selected = pipeline::compute_pipeline(
+        let flip_selected = pipeline::compute_pipeline_no_zero_fill(
             device,
             "MOPMesh selected cross-patch flips",
             &selected_module,
@@ -265,7 +265,7 @@ impl EdgeFlipQuery {
             include_str!(concat!(env!("OUT_DIR"), "/cross_patch_flip.wgsl")),
         );
         let stage = |entry| {
-            pipeline::compute_pipeline(
+            pipeline::compute_pipeline_no_zero_fill(
                 device,
                 "MOPMesh cross-patch flips",
                 &glue_module,

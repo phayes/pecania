@@ -69,7 +69,7 @@ impl CavityMigrate {
         let stages = STAGES
             .iter()
             .map(|entry| {
-                pipeline::compute_pipeline(
+                pipeline::compute_pipeline_no_zero_fill(
                     device,
                     "MOPMesh cavity migration stage",
                     &module,

@@ -45,7 +45,7 @@ impl EdgeQuery {
             include_str!(concat!(env!("OUT_DIR"), "/edges.wgsl")),
         );
         Self {
-            pipeline: pipeline::compute_pipeline(
+            pipeline: pipeline::compute_pipeline_no_zero_fill(
                 device,
                 "MOPMesh edge connectivity",
                 &module,

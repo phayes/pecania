@@ -362,7 +362,7 @@ impl FaceVertexQuery {
             include_str!(concat!(env!("OUT_DIR"), "/face_vertices.wgsl")),
         );
         Self {
-            pipeline: pipeline::compute_pipeline(
+            pipeline: pipeline::compute_pipeline_no_zero_fill(
                 device,
                 "MOPMesh face vertices",
                 &module,
@@ -501,7 +501,13 @@ impl VertexFaceQuery {
             ("MOPMesh vertex faces scatter", "scatter"),
         ]
         .map(|(label, entry)| {
-            pipeline::compute_pipeline(device, label, &module, entry, Some(&pipeline_layout))
+            pipeline::compute_pipeline_no_zero_fill(
+                device,
+                label,
+                &module,
+                entry,
+                Some(&pipeline_layout),
+            )
         });
         Self {
             face_vertices: FaceVertexQuery::new(device),

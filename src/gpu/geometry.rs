@@ -13,7 +13,7 @@ fn face_pipeline(
     source: &'static str,
 ) -> wgpu::ComputePipeline {
     let module = pipeline::shader_module(device, label, source);
-    pipeline::compute_pipeline(device, label, &module, "main", None)
+    pipeline::compute_pipeline_no_zero_fill(device, label, &module, "main", None)
 }
 
 /// Computes the unit normal of each triangle. Cache one per device.

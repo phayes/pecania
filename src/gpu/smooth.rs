@@ -43,7 +43,7 @@ impl SmoothQuery {
             include_str!(concat!(env!("OUT_DIR"), "/smooth.wgsl")),
         );
         Self {
-            pipeline: pipeline::compute_pipeline(
+            pipeline: pipeline::compute_pipeline_no_zero_fill(
                 device,
                 "MOPMesh smoothing",
                 &module,

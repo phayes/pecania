@@ -148,7 +148,13 @@ impl<const N: usize> Stage<N> {
             pipeline::buffer_layout(device, &format!("MOPMesh build {name} layout"), &bindings);
         let pipelines = entries.map(|entry| {
             let label = format!("MOPMesh build {entry}");
-            pipeline::compute_pipeline(device, &label, &module, entry, Some(&pipeline_layout))
+            pipeline::compute_pipeline_no_zero_fill(
+                device,
+                &label,
+                &module,
+                entry,
+                Some(&pipeline_layout),
+            )
         });
         Self { layout, pipelines }
     }

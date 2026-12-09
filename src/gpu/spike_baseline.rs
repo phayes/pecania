@@ -153,7 +153,7 @@ impl Baseline {
             bind_group_layouts: &[Some(&layout), Some(query.pass_layout())],
             immediate_size: 0,
         });
-        let delaunay = pipeline::compute_pipeline(
+        let delaunay = pipeline::compute_pipeline_no_zero_fill(
             device,
             "spike baseline Delaunay",
             &module,

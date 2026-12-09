@@ -99,8 +99,13 @@ impl FlatQueries {
             "baseline face vertices",
             include_str!(concat!(env!("OUT_DIR"), "/baseline_face_vertices.wgsl")),
         );
-        let face_vertices =
-            pipeline::compute_pipeline(device, "baseline face vertices", &module, "main", None);
+        let face_vertices = pipeline::compute_pipeline_no_zero_fill(
+            device,
+            "baseline face vertices",
+            &module,
+            "main",
+            None,
+        );
         let module = pipeline::shader_module(
             device,
             "baseline edges",
@@ -111,15 +116,26 @@ impl FlatQueries {
         let (edge_layout, layout) =
             pipeline::buffer_layout(device, "baseline edges", &[read, read, write]);
         let edges = ["initialize", "scatter", "compact"].map(|entry| {
-            pipeline::compute_pipeline(device, "baseline edges", &module, entry, Some(&layout))
+            pipeline::compute_pipeline_no_zero_fill(
+                device,
+                "baseline edges",
+                &module,
+                entry,
+                Some(&layout),
+            )
         });
         let module = pipeline::shader_module(
             device,
             "baseline face neighbors",
             include_str!(concat!(env!("OUT_DIR"), "/baseline_face_neighbors.wgsl")),
         );
-        let face_neighbors =
-            pipeline::compute_pipeline(device, "baseline face neighbors", &module, "main", None);
+        let face_neighbors = pipeline::compute_pipeline_no_zero_fill(
+            device,
+            "baseline face neighbors",
+            &module,
+            "main",
+            None,
+        );
         Self {
             face_vertices,
             edges,

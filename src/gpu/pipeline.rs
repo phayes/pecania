@@ -235,7 +235,7 @@ pub(super) const NO_ZERO_FILL: wgpu::PipelineCompilationOptions<'static> =
 /// write each workgroup variable before reading it. A kernel that reaches
 /// Nibe's `workgroup::scratch`, directly or through a collective such as a
 /// reduction, must use [`compute_pipeline_with`] and keep zero-fill on.
-pub(super) fn compute_pipeline(
+pub(super) fn compute_pipeline_no_zero_fill(
     device: &wgpu::Device,
     label: &str,
     module: &wgpu::ShaderModule,
@@ -406,7 +406,7 @@ impl Fill {
             include_str!(concat!(env!("OUT_DIR"), "/fill.wgsl")),
         );
         Self {
-            pipeline: compute_pipeline(device, "MOPMesh fill", &module, "main", None),
+            pipeline: compute_pipeline_no_zero_fill(device, "MOPMesh fill", &module, "main", None),
         }
     }
 

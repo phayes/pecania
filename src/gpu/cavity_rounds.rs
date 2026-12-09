@@ -119,7 +119,7 @@ impl CavityRounds {
             immediate_size: 0,
         });
         let stage = |entry| {
-            pipeline::compute_pipeline(
+            pipeline::compute_pipeline_no_zero_fill(
                 device,
                 "MOPMesh cavity round",
                 &module,
