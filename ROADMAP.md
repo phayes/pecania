@@ -236,7 +236,8 @@ reasoning, the open decisions and what "done" means for each phase.
   kernels.
 - [x] 0.6 Record the legacy code's known issues (done, above) and fix the
   README's GPU test command (done). Found why the debug suite is
-  impractical; not fixed, because the code is frozen. See
+  impractical. Not fixed, because keeping every check means a sizeable
+  rewrite of the test-only validators. See
   [known issues](#the-slow-cavity-migration-test).
 
 ### Refactor phase 1 — Workgroup-tier core, flips: not started

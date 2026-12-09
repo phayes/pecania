@@ -226,9 +226,9 @@ detailed on purpose; each gets its own plan when it starts.
     uses a release build.
     - *Done:* the slow test is CPU-bound in its harness, which checks the
       whole mesh on the CPU after each of about 3,900 rounds. The roadmap's
-      known issues have the profile and what a fix would take. Not fixed,
-      because the legacy code is frozen and a cheaper harness would check
-      less.
+      known issues have the profile and what a fix would take. Not fixed:
+      keeping every check means a sizeable rewrite of the test-only
+      validators, and checking less would weaken the test.
 
 ### Phase 1: workgroup-tier core, flips
 
