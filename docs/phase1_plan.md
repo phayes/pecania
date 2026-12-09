@@ -469,6 +469,18 @@ Recorded while building Phase 1 (from 8 December 2026).
   through `flip_selected` and `flip_apply_one` and, when asked, corrupts
   one EF word per flip. Without the fault it also checks the attribute path
   against the model.
+- **P1.5. Settling.** The kernel's settle loop runs up to `passes` passes
+  and stops after the first that settles; the result block reports passes
+  and total flips for the whole dispatch and the counts of the last pass.
+  Tests: one dispatch of up to 500 passes at 1, 3 and unlimited rounds
+  matches the model's settle word for word, with meshes in the batch
+  settling after 1 to 142 passes; 162 pre-recorded one-round dispatches
+  (10 more than the slowest mesh needs) end on the model's mesh, the extra
+  ones flipping nothing; scratch starts as garbage and is reused, unzeroed,
+  by a later batch with another rule; a sheared Delaunay batch settles in
+  one dispatch with no flippable violation left. Every new kernel passes a
+  local `tint` and Nibe's `tools/tint-check` (`flat_export_wgsl` writes
+  them).
 - **P1.4. Library imports use `super::`**, like the legacy modules, so the
   same files link as `mopmesh::flat::…` for consumers and niffer and as
   `package::shaders::flat::…` from `runtime_shaders`.

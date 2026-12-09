@@ -269,3 +269,218 @@ fn flat_attribute_path_matches_and_checks_catch_a_missed_relation() {
     }
     assert!(caught >= 5);
 }
+
+/// Settles every mesh of `batch` on the CPU with `params`' rule, seed,
+/// rounds and fan limit, for at most `max_passes` passes each.
+fn model_settle(
+    batch: &FlatBatch,
+    params: Params,
+    max_passes: u32,
+) -> (Vec<Mesh>, Vec<model::Settle>) {
+    let mut meshes = models(batch);
+    let settles = meshes
+        .iter_mut()
+        .map(|mesh| {
+            let mut wants = model_rule(params.rule);
+            model::settle(
+                mesh,
+                &mut wants,
+                params.seed,
+                params.rounds,
+                params.fan_limit,
+                max_passes,
+            )
+        })
+        .collect();
+    (meshes, settles)
+}
+
+/// Checks that every mesh read back in `words` is valid.
+fn check_valid(batch: &FlatBatch, inputs: &[Input], words: &[u32]) {
+    for (m, input) in inputs.iter().enumerate() {
+        let r = batch.relations(words, m);
+        r.check().unwrap_or_else(|e| panic!("{}: {e}", input.name));
+        check_edited(&input.triangles, input.positions.len(), &r.triangles())
+            .unwrap_or_else(|e| panic!("{}: {e}", input.name));
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn flat_settle_in_one_dispatch_matches_the_model() {
+    let (device, queue) = test_support::device(wgpu::Limits::default());
+    let inputs = mixed();
+    let batch = build(&inputs);
+    for lanes in [128, 256] {
+        let kernel = FlipKernel::new(&device, lanes);
+        for rounds in [1, 3, u32::MAX] {
+            // One dispatch of up to 500 passes, from dirty scratch.
+            let params = Params {
+                rounds,
+                passes: 500,
+                ..Params::once(Rule::Valence, 11)
+            };
+            let gpu = GpuBatch::upload(&device, &batch, DIRTY);
+            gpu.run(&device, &queue, &kernel, params);
+            let words = read_words(&device, &queue, &gpu.mesh);
+            let edits = read_words(&device, &queue, &gpu.edits);
+
+            // The same passes, flips, counts and final mesh as the model.
+            let (meshes, settles) = model_settle(&batch, params, params.passes);
+            assert_eq!(words, expected_words(&batch, &meshes));
+            for (m, (d, s)) in batch.descs.iter().zip(&settles).enumerate() {
+                let r = results(&edits, d);
+                let name = &inputs[m].name;
+                assert!(s.last.settled(), "{name}: the model did not settle");
+                assert_eq!(
+                    (r.passes, r.flips_total, r.last),
+                    (s.passes, s.flips_total, s.last),
+                    "{name}"
+                );
+                assert!(r.settled, "{name}");
+                assert_eq!(r.converged, s.last.requested == 0, "{name}");
+            }
+            check_valid(&batch, &inputs, &words);
+
+            // Meshes in one batch finish after different numbers of passes.
+            let passes: Vec<u32> = settles.iter().map(|s| s.passes).collect();
+            println!("{lanes} lanes, {rounds} rounds: passes {passes:?}");
+            assert!(passes.iter().max() > passes.iter().min());
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn flat_recorded_one_round_dispatches_settle_like_the_model() {
+    let (device, queue) = test_support::device(wgpu::Limits::default());
+    let inputs = mixed();
+    let batch = build(&inputs);
+    let kernel = FlipKernel::new(&device, 128);
+
+    // One pass of one round per dispatch: as many dispatches as the slowest
+    // mesh needs passes, and ten more, recorded before any runs.
+    let params = Params {
+        rounds: 1,
+        ..Params::once(Rule::Valence, 23)
+    };
+    let (meshes, settles) = model_settle(&batch, params, 10_000);
+    let needed = settles.iter().map(|s| s.passes).max().unwrap();
+    let gpu = GpuBatch::upload(&device, &batch, DIRTY);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    for _ in 0..needed + 10 {
+        gpu.encode(&device, &mut encoder, &kernel, params);
+    }
+    queue.submit([encoder.finish()]);
+
+    // The extra dispatches changed nothing: the final mesh is the model's,
+    // and every mesh's last dispatch settled without flipping.
+    let words = read_words(&device, &queue, &gpu.mesh);
+    let edits = read_words(&device, &queue, &gpu.edits);
+    println!("{needed} dispatches needed, {} recorded", needed + 10);
+    assert!(needed > 3);
+    assert_eq!(words, expected_words(&batch, &meshes));
+    for (m, d) in batch.descs.iter().enumerate() {
+        let r = results(&edits, d);
+        assert!(
+            r.settled && r.flips_total == 0 && r.passes == 1,
+            "{}: {r:?}",
+            inputs[m].name
+        );
+        assert_eq!(r.last, settles[m].last, "{}", inputs[m].name);
+    }
+    check_valid(&batch, &inputs, &words);
+
+    // The scratch, left as the last dispatch wrote it, serves a different
+    // rule's batch, which still matches the model.
+    let mut after = meshes.clone();
+    gpu.run(&device, &queue, &kernel, Params::once(Rule::All, 4));
+    let edits = read_words(&device, &queue, &gpu.edits);
+    for (m, mesh) in after.iter_mut().enumerate() {
+        let mut wants = model_rule(Rule::All);
+        let (expected, counts) = model::pass(mesh, &mut wants, 4, u32::MAX, 4096);
+        assert_eq!(
+            statuses(&edits, &batch.descs[m]),
+            expected,
+            "{}",
+            inputs[m].name
+        );
+        assert_eq!(
+            results(&edits, &batch.descs[m]).last,
+            counts,
+            "{}",
+            inputs[m].name
+        );
+    }
+    assert_eq!(
+        read_words(&device, &queue, &gpu.mesh),
+        expected_words(&batch, &after)
+    );
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn flat_delaunay_settles_in_one_dispatch() {
+    // The generated meshes sheared along x, so most of them need many flips.
+    let (device, queue) = test_support::device(wgpu::Limits::default());
+    let inputs: Vec<Input> = crate::gpu::bench_meshes::generated(2048)
+        .into_iter()
+        .map(|m| Input {
+            name: format!("sheared {}", m.name),
+            positions: m.positions.iter().map(|&[x, y, z]| [x + 0.7 * y, y, z]).collect(),
+            triangles: m.triangles,
+            spare: [0; 3],
+        })
+        .collect();
+    let batch = build(&inputs);
+    for lanes in [128, 256] {
+        let kernel = FlipKernel::new(&device, lanes);
+        let gpu = GpuBatch::upload(&device, &batch, DIRTY);
+        let params = Params {
+            rounds: 64,
+            passes: 256,
+            ..Params::once(Rule::Delaunay, 7)
+        };
+        gpu.run(&device, &queue, &kernel, params);
+        let words = read_words(&device, &queue, &gpu.mesh);
+        let edits = read_words(&device, &queue, &gpu.edits);
+        check_valid(&batch, &inputs, &words);
+
+        // Every mesh settled, and only edges that cannot flip still fail
+        // the rule, judged by the CPU's arithmetic.
+        for (m, d) in batch.descs.iter().enumerate() {
+            let r = results(&edits, d);
+            let triangles = batch.relations(&words, m).triangles();
+            let left =
+                super::validate::violations(&batch.positions[d.vertex_base as usize..], &triangles);
+            println!("{lanes} lanes, {}: {r:?}, left {left:?}", inputs[m].name);
+            assert!(r.settled && r.passes < params.passes, "{}", inputs[m].name);
+            assert_eq!(left.total, left.blocked, "{}", inputs[m].name);
+        }
+    }
+}
+
+/// Writes the WGSL of the flat flip kernels for checking with Tint, to the
+/// directory named by `MOPMESH_WGSL_EXPORT`, or to `flat-wgsl` in the build
+/// script's output directory if it is unset, and prints the directory.
+///
+/// Run: `MOPMESH_WGSL_EXPORT=target/flat-wgsl cargo test --release --lib
+/// flat_export_wgsl -- --ignored --nocapture`, then
+/// `python3 /opt/nibe/tools/tint-check/check.py target/flat-wgsl` and
+/// `tint --format wgsl -o /dev/null` on each file. Use a new or empty
+/// directory.
+#[test]
+#[ignore = "writes files; run on request"]
+fn flat_export_wgsl() {
+    let dir = std::env::var_os("MOPMESH_WGSL_EXPORT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(env!("OUT_DIR")).join("flat-wgsl"));
+    std::fs::create_dir_all(&dir).unwrap();
+    println!("flat WGSL written to {}", dir.display());
+    let write = |file: &str, wgsl: &str| std::fs::write(dir.join(file), wgsl).unwrap();
+    write(
+        "flat_flip.wgsl",
+        include_str!(concat!(env!("OUT_DIR"), "/flat_flip.wgsl")),
+    );
+    write("flat_flip_fault.wgsl", &compile("flat_flip_fault"));
+}

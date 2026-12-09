@@ -400,6 +400,39 @@ pub fn pass(
     (statuses, counts)
 }
 
+/// What [`settle`] did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Settle {
+    /// Passes run, the settling one included.
+    pub passes: u32,
+    pub flips_total: u32,
+    /// The last pass's counts.
+    pub last: PassCounts,
+}
+
+/// Runs passes of [`pass`] with the same settings until one settles or
+/// `max_passes` have run, as the kernel's settle loop does.
+pub fn settle(
+    mesh: &mut Mesh,
+    wants: &mut dyn FnMut(&Mesh, &Quad) -> bool,
+    seed: u32,
+    rounds: u32,
+    fan_limit: u32,
+    max_passes: u32,
+) -> Settle {
+    let mut out = Settle::default();
+    while out.passes < max_passes {
+        let (_, counts) = pass(mesh, wants, seed, rounds, fan_limit);
+        out.passes += 1;
+        out.flips_total += counts.flipped;
+        out.last = counts;
+        if counts.settled() {
+            break;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
