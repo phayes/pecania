@@ -2,4 +2,5 @@
 //! of meshes (`shaders/flat/layout.wesl`), and checks that test code runs on
 //! the results.
 pub mod layout;
+pub mod model;
 pub mod validate;

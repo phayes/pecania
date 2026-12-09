@@ -1,8 +1,8 @@
 //! Checks that test code runs on flat meshes after a GPU edit: the stored
 //! relations agree, the surface is still a valid oriented manifold, and how
 //! many edges still fail the Delaunay rule.
-use super::layout::{INVALID, MeshRelations};
 pub use super::layout::check_surface;
+use super::layout::{INVALID, MeshRelations};
 use std::collections::{HashMap, HashSet};
 
 /// Checks that EV, FE and EF describe the same mesh: every face's edges
