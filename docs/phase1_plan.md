@@ -366,6 +366,23 @@ new section of the spike report.
 their Rust once P1.7 has its comparison. Keep the report, the benchmark
 harness and the validator.
 
+## What turned out differently
+
+Recorded while building Phase 1 (from 8 December 2026).
+
+- **P1.0.** The workgroup struct of atomics works on this toolchain: a
+  niffer test (`tests/niffer/workgroup_pointers.test.wesl`) passes a
+  `ptr<workgroup, Struct>` through two function levels, updates members
+  atomically, and bounds a loop containing barriers with
+  `workgroupUniformLoad` on a member. It passes on Metal at 1, 3, 64, 128
+  and 256 lanes, and its exported WGSL passes a local `tint` and Nibe's
+  `tools/tint-check`; a copy that reads the member with `atomicLoad` instead
+  is rejected by `tint`. The shared state therefore stays a caller-declared
+  struct. `shared` is a reserved word in WGSL, so the sample kernel's
+  variable cannot have that name.
+- **P1.0.** The legacy helper is now `pipeline::compute_pipeline_no_zero_fill`;
+  no helper keeps the short name.
+
 ## Done when
 
 - The library kernel passes the validator and CPU-model tests on mixed
