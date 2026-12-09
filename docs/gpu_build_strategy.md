@@ -1,5 +1,9 @@
 # GPU mesh construction: strategy
 
+This builds the legacy patch arena (noted 8 December 2026). Construction
+for the flat layout is planned in the [refactor plan](refactor_plan.md)
+(steps 2.6 and 4.0).
+
 Build the GPU connectivity arena on the GPU from raw positions and triangles,
 instead of building a CPU `Mesh` and uploading it. The goals are a fast GPU
 build and confidence that it is correct. Correct means "satisfies the

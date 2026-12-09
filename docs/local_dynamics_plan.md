@@ -2,6 +2,9 @@
 
 Status: approved 26 November 2026. All five steps are implemented.
 
+Superseded as direction on 8 December 2026: this describes the legacy patch
+code, which the [refactor plan](refactor_plan.md) replaces in stages.
+
 Step 3 as built: a sealed `GpuTopology` trait, implemented by `GpuMesh` and
 `GpuEditableMesh`, replaces `&GpuMesh` in every query. `TopologyStamp` is
 `(MeshId, upload, version)`; static uploads share upload 0, so they stay

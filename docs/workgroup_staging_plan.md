@@ -10,6 +10,11 @@ step 2 and 3 speed tables are the measurements taken at the time; the
 [baseline report](baseline_benchmark.md) has the latest clean rerun.
 Decisions and remaining defaults are listed at the end.
 
+Superseded as direction on 8 December 2026: this describes the legacy patch
+code, which the [refactor plan](refactor_plan.md) replaces in stages. The
+[staged pass profile](#staged-pass-profile) still matters there: it is the
+evidence that declared workgroup memory costs occupancy.
+
 The direction behind it: follow RXMesh, editing a mesh is a headline feature,
 and in-kernel local queries should be revisited for editing. The Milestone 5
 session also relayed that the WESL package is a standalone library inside

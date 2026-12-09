@@ -1,7 +1,9 @@
-//! Static patch/ribbon storage for portable mesh processing.
+//! Triangle meshes stored as patches with ribbons, for processing on the GPU.
 //!
-//! Alum is the independent test oracle. Static GPU connectivity queries are
-//! available; dynamic topology is not implemented yet.
+//! The crate exports a WESL shader package and a Rust/wgpu runtime that
+//! builds meshes, runs connectivity and geometry queries, and flips edges.
+//! See the README for the API and the refactor plan in `docs/` for where the
+//! design is heading.
 mod attribute;
 pub mod gpu;
 mod handle;

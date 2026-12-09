@@ -1,5 +1,9 @@
 # Benchmark baseline (ROADMAP milestones 2 and 3)
 
+These are measurements of the legacy patch code. For the flat layout planned
+in the [refactor plan](refactor_plan.md), see the
+[spike report](spike_workgroup_mesh.md).
+
 Setup, memory and warm query costs of the patch arena, measured against an
 unpartitioned GPU baseline on the same adapter. No speedup is assumed; the
 point is to find where the patch layout costs or pays. The baseline was

@@ -2,6 +2,15 @@
 
 Rust / WESL / WebGPU • 26 November 2026
 
+> **Direction changed on 8 December 2026.** This document describes the
+> original patch-and-ribbon design, which is now the legacy device tier. The
+> [refactor plan](docs/refactor_plan.md) keeps patches and ribbons for large
+> meshes but rebuilds them on a flat per-mesh layout and adds a workgroup
+> tier, in which one workgroup owns one whole mesh. Where the two documents
+> disagree, the refactor plan is current. Section 2 summarises the new
+> architecture; the remaining sections are kept as the record of the
+> original design and have not been revised.
+
 ## Executive summary
 
 MOPMesh (Mahmoud–Owens–Porumbescu Mesh) is an independent Rust/WESL prototype inspired by RXMesh, the Ribbon-matriX Mesh architecture introduced in 2021 and extended to dynamic topology in 2025. Its goal is GPU-resident triangle mesh processing on multiple GPU vendors, without a CUDA dependency.
@@ -57,6 +66,33 @@ No official non-CUDA RXMesh backend was identified. SCALE and ZLUDA are candidat
 # 2. Architecture and GPU representation
 
 Rust owns device integration, CPU mesh construction/partitioning, resource lifetime and pipeline objects. The application owns the device, queue, command encoder and submission; queries record commands and expose GPU-resident outputs. WESL implements connectivity traversal and current geometry/parallel primitives. Topology transactions and patch maintenance are planned responsibilities, not implemented features.
+
+## Two tiers on one flat kernel (planned, 8 December 2026)
+
+The refactor keeps the requirements in this section and changes how they are
+met. Details and phases are in the [refactor plan](docs/refactor_plan.md).
+
+| | Workgroup tier | Device tier |
+|---|---|---|
+| Unit of work | One workgroup owns one whole mesh | One mesh spans many workgroups |
+| Stored mesh | Flat relations: edge to vertices, face to edges, edge to faces | The same flat relations per patch, plus ribbons and ownership |
+| Parallelism | Lanes cooperate within a mesh; many meshes run at once | Patches run at once, with coordination between dispatches |
+| An edit batch | One dispatch | Several coordinated dispatches |
+| Suits | Many small and medium meshes | One large mesh |
+
+- **Both tiers share one edit kernel.** The device tier adds partitioning,
+  ribbons and coordination between patches; it does not have its own edit
+  operations.
+- **The WESL core declares no bindings.** Functions take the caller's storage
+  buffers by pointer, which needs WGSL's `unrestricted_pointer_parameters`
+  and the `phayes/wgpu` fork. Entry points and the Rust runtime are optional
+  layers over the core.
+- **Scratch is mostly storage.** Claim tables and candidate lists live in
+  buffers the caller provides, so a mesh is not limited by workgroup memory.
+- **Utilities come from Nibe**, not from MOPMesh's own `parallel` modules.
+
+The sections on the patch and ribbon model, storage layout and memory budget
+below describe the legacy patch arena.
 
 ## Reusable WESL library requirement
 
@@ -208,7 +244,7 @@ queue.submit([encoder.finish()]);
 
 There are no `mesh.compute_normals()` or `mesh.remesh()` methods yet. Their eventual interfaces should follow the same explicit ownership/submission model rather than treating speculative examples as a frozen API.
 
-Current runtime dependencies are `wgpu`, `wesl-core` and `bytemuck`; WESL compilation uses `wesl` at build time. Development tools include Alum, Naga, pollster and wesl. Exact resolved versions are in `Cargo.lock`; `glam` and `rayon` have not been added and should be justified by implementation needs.
+Current runtime dependencies are `wgpu` (the `phayes/wgpu` fork of wgpu 31, pinned by commit), `wesl-core` and `bytemuck`; WESL compilation uses `wesl` at build time. Development tools include Alum, Naga, pollster and wesl. Exact resolved versions are in `Cargo.lock`; `glam` and `rayon` have not been added and should be justified by implementation needs.
 
 # 6. Validation and performance
 

@@ -1,6 +1,57 @@
 # Implementation roadmap
 
-Last reviewed: 27 November 2026.
+Last reviewed: 8 December 2026 (direction and next milestones). The phase
+checklist below was last verified against the code on 27 November 2026.
+
+## Refactor in progress
+
+Decided on 8 December 2026; the [refactor plan](docs/refactor_plan.md) has
+the design, phases and open decisions, and the
+[spike report](docs/spike_workgroup_mesh.md) has the measurements behind it.
+
+- **Two supported APIs.** A *workgroup tier*, where one workgroup owns one
+  whole mesh of any size and many meshes run at once, and a *device tier*,
+  where one mesh spans many workgroups as patches with ribbons.
+- **One flat layout and one edit kernel for both.** The device tier is to be
+  rebuilt on the workgroup tier's kernel.
+- **The WESL core takes the caller's buffers by storage pointer**, which
+  needs the `phayes/wgpu` fork. This branch already builds on it.
+- **MOPMesh depends on Nibe** for workgroup configuration, collectives and
+  utilities.
+- **The patch code described in the phases below is the legacy device
+  tier.** It stays working and tested until the rebuild replaces it, but is
+  frozen: no new features, no port to Nibe and no fix for the known issues
+  below. Open items in Phases 2, 5 and 8 that concern it wait for the
+  rebuild.
+
+Refactor phases, from the plan:
+
+- [ ] **Phase 0, foundations.** Toolchain on the fork (done on the spike
+  branch), Nibe as a path dependency, a Tint uniformity check, a second
+  backend, per-pipeline workgroup zero-fill.
+- [ ] **Phase 1, workgroup-tier core.** Flips on the flat layout as library
+  code: binding-free functions, caller priorities, meshes beyond 65,535
+  edges, bounded and resumable batches, settle without readback.
+- [ ] **Phase 2, the rest of the workgroup tier.** Queries, attributes,
+  capacity and allocation, edge splits, face insertion, constraints, and a
+  builder for the flat layout.
+- [ ] **Phase 3, public runtime and standalone kernels.** Optional
+  entry-point wrappers, the Rust runtime behind a feature, examples and
+  README.
+- [ ] **Phase 4, device tier on the kernel.** Opens with a design and a
+  spike; ends by removing the legacy patch code.
+- [ ] **Phase 5, switchover guidance.** Benchmark both tiers across mesh
+  sizes and batch counts on at least two GPUs.
+
+Known issues in the legacy code, found by the spike and not fixed:
+
+- At the default patch size and `EditCapacity`, a Delaunay settle of 64 or
+  256 meshes of about 8K faces ends with 11–677 violations and requests
+  still reporting `OutOfCapacity`, on three of the spike's four inputs (all
+  but the grid in input order). The likely cause, not proven, is the
+  partitioner leaving very small patches.
+- `tests/bench_delaunay.rs` cannot time its interior pass on the GPU,
+  because the example opens that compute pass itself.
 
 This is the maintained execution checklist. The [technical design](MOPMesh_Technical_Design.md)
 explains the architecture and intended dynamic transaction model; the
@@ -10,6 +61,10 @@ production readiness. Update this checklist with each milestone and keep API
 contracts in the README alongside the code.
 
 ## Current position and evidence
+
+This section and the phase checklist describe the legacy patch code. The
+toolchain has since moved to the wgpu fork on the spike branch, where the
+same suite passes in release.
 
 The prototype has the planned static adjacency families, canonical vertex
 attributes, hierarchical scans, and two runnable downstream WESL examples.
@@ -60,6 +115,25 @@ results are compared with Alum; integer scan results use arithmetic checks.
 ## Phase checklist
 
 The numeric-representation constraint below applies to every implementation phase.
+
+### Cross-cutting edit requirements
+
+- [ ] **Caller-defined stable edit priorities, free by default if possible.**
+  Seek stable selection, conflict resolution and capacity admission using
+  application-defined priority and deterministic tie-break keys. If stability
+  adds no runtime or memory cost, provide it by default without a separate
+  mode. If it adds cost, make that cost optional and retain a fast path without
+  stable-order guarantees or mandatory stable-key storage/work. Measure before
+  deciding whether separate modes are needed. Wherever stability is guaranteed,
+  canonical results must not depend on incidental GPU ID allocation order or
+  thread scheduling; verify equivalent inputs under different ID assignments
+  and request orders. Topology correctness, constraints and transactional
+  failure guarantees always apply.
+- **Application-defined attribute policies.** All topology operations must
+  support caller initialization, transfer and invalidation of attributes.
+  The implementation checklist is under
+  [attribute-aware edits](#attribute-aware-edits-and-incremental-gpu-processing-planned);
+  apply it to edge splits and face insertions as well as flips and collapses.
 
 ### Initial-release numeric representation
 
@@ -130,10 +204,18 @@ evidence of production readiness.
 The GPU build is public as `GpuMeshBuilder` (see the
 [strategy](docs/gpu_build_strategy.md) for how it works and is tested).
 
-- [ ] **Return the GPU build's validation result without blocking.** `build`
-  waits for the first phase to learn whether the input is valid. Callers who
-  trust their input, or who want to overlap other work, may want a
-  non-blocking or no-validation variant.
+- [ ] **Non-blocking GPU construction and editing.** Extend the existing
+  asynchronous-build follow-up into an end-to-end GPU-resident path: keep
+  validation, live counts, edit results and indirect dispatch arguments on
+  the GPU, with no mandatory CPU readback between processing and rendering.
+  `build` currently waits for validation; retain validation in the new path
+  and gate dependent GPU work on its result. Extend the GPU pending counts
+  and indirect dispatches already used by cross-patch edit rounds. Support
+  constructing editable meshes directly from GPU-generated geometry, without
+  an intervening CPU mesh or mandatory count/status readback. Expose
+  optional asynchronous status inspection for callers that need diagnostics.
+  Verify invalid input, empty output and failed edits cannot trigger invalid
+  downstream processing or rendering.
 - [x] **Host writes for GPU-built attributes.** `GpuAttribute::write_values`
   replaces an attribute from a slice, for meshes with no CPU attributes.
 
@@ -184,6 +266,30 @@ The GPU build is public as `GpuMeshBuilder` (see the
   (input order, or integer-exact Morton keys). It would restore word-for-word
   CPU comparison at some speed cost, and could serve callers who need results
   identical to the CPU builder. Decide after the fast path is benchmarked.
+
+### Rendering attributes and import: planned
+
+These extend Phase 2's canonical vertex/edge/face attributes and input validation.
+They are not yet implemented and do not change the current accepted input contract.
+
+- [ ] **Face-corner attributes.** Store UVs, shading normals and tangents per
+  face corner, independently of geometric vertices, preserving texture seams
+  and hard edges without disconnecting topology. Define corner addressing,
+  winding and attribute lifetime through topology edits; test shared vertices
+  with discontinuous rendering attributes.
+- [ ] **Attribute-aware mesh import.** Weld intentionally shared geometric
+  vertices while preserving face-corner rendering attributes. Make welding
+  policy explicit rather than merging every coincident position. Detect and
+  handle unsupported non-manifold topology explicitly, with documented
+  rejection or an explicit repair policy and diagnostics.
+- [ ] **Edge and face constraints; protected edges and vertices.** Represent
+  seams, creases, material boundaries and locked vertices as inputs to
+  refinement, remeshing and simplification. Prevent topology operations from
+  removing or moving designated geometry while permitting caller-controlled
+  subdivision. Extend the smoothing fixed-vertex mask into edit constraints;
+  define propagation through edge splits, face insertions and collapses.
+  Preserve terrain boundaries, roads, riverbanks and other feature breaklines,
+  including their projected geometry and constraint identity after subdivision.
 
 ### Static API review follow-ups
 
@@ -265,7 +371,12 @@ Deferred findings from the milestone 1 review, to settle with measurements:
 - [ ] Measure workgroup-memory claims and patch-local request lists,
   especially for shuffled meshes.
 
-### 5 — Boundary dynamics: in progress
+### 5 — Boundary dynamics: frozen
+
+Frozen on 8 December 2026. Steps 5 and 6 and the follow-ups below are
+superseded by the device-tier design gate in the
+[refactor plan](docs/refactor_plan.md) (its Phase 4), which reviews the
+locking protocol with these measurements in hand.
 
 Cross-patch edits follow RXMesh: the patches around an edit agree on one
 acting patch, which takes over the faces around the edit and copies what it
@@ -391,8 +502,10 @@ RXMesh.
   - [ ] Small cleanups: `encode_round`'s `migrate` and the migration
     encoder's `planned` flags could become one enum; the `rotate` test
     helper exists in three copies.
-- Further cross-patch round speedups after step 5, not scheduled (524 K
-  faces, all-edges batch, unless noted):
+- Further cross-patch round speedups after step 5 (524 K faces, all-edges
+  batch, unless noted). Complete the existing sparse-request processing and
+  dispatch-fusion work below as part of the progressive refinement pipeline;
+  the other candidates remain measurement-driven follow-ups:
   - [ ] Build rebuilt maps in workgroup memory. When cleanup does rebuild a
     map, it clears the table in storage and then inserts every active slot
     with atomic probes into storage. Building the table in workgroup memory
@@ -423,7 +536,14 @@ RXMesh.
     change, such as doing that work per patch within one workgroup, not
     just merging passes.
 
-### 6 — Growth: in progress
+### 6 — Growth: moves to the workgroup tier
+
+Re-homed on 8 December 2026. ID allocation, interior edge splits and face
+insertion are built first on the flat layout (refactor plan, Phase 2), where
+IDs are local to a mesh. Cross-patch splits, patch slicing and capacity
+growth belong to the device-tier rebuild (Phase 4). Step 2's design notes
+below were written for the patch code and need redoing for the flat layout;
+steps 0 and 1 and their measurements stand as records of the legacy code.
 
 Planned 27 November 2026 with the user, after review by Codex and the
 advisor (Alum only breaks ties):
@@ -432,13 +552,18 @@ advisor (Alum only breaks ties):
   results; unused IDs have `INVALID_ID` owners. New IDs come from atomic
   chunks per acting patch; freed IDs are reused only from the next batch.
   Patch-local attribute storage is a measured follow-up.
-- **Order:** CPU simulation, ID room, splits, cross-patch splits, patch
-  slicing, collapses. Global renumbering (compaction with remaps) is
-  deferred; free-ID recycling and shrinking used counts stay in scope.
+- **Order:** CPU simulation, ID room, interior edge splits, arbitrary face
+  insertion, cross-patch splits/insertions, then patch slicing and capacity
+  growth. Make the progressive refinement pipeline functional before
+  implementing collapses and decimation. Global renumbering (compaction with
+  remaps) is deferred; free-ID recycling and shrinking used counts stay in scope.
 - **Collapse keeps one endpoint and rewrites in place**, unlike RXMesh's
   new-vertex fill-in: no new IDs or slots at commit.
 - **Atomic ID allocation**; tests compare up to renaming through the
-  results' parent → new ID maps.
+  results' parent → new ID maps. Wherever stable priorities are guaranteed,
+  allocation order must not determine edit priority or canonical geometry.
+  Prefer this by default if free; permit allocation-dependent priorities on
+  a fast path only if stability has a cost.
 
 Steps:
 - [x] Step 0: CPU simulation of splits and collapses
@@ -479,7 +604,8 @@ Steps:
     Single stages vary by up to 2x between runs of the same commit, so an
     interleaved A/B belongs with Phase 5 step 5's profiling.
   Full tables: [docs/growth_simulation.md](docs/growth_simulation.md).
-- [ ] Step 2: ID allocator and single-patch splits (`EdgeSplitQuery`).
+- [ ] Step 2 (Phase 6.2): ID allocation and interior edge splitting
+  (`EdgeSplitQuery`). Complete the planned allocator and single-patch splits.
   Design reviewed with the advisor (Codex had run out of credits); not
   started in code:
   - Keep `flip_finish` and the flip layout as they are; add a
@@ -498,22 +624,115 @@ Steps:
     (bump allocation makes each split's IDs consecutive) in state words
     0–2, keeping the four corners in words 3–6. This breaks once free
     lists arrive in step 5.
-  - The CPU predictor must take its new IDs from the GPU's provenance,
-    because priorities hash edge IDs.
-- [ ] Step 3: cross-patch splits.
-- [ ] Step 4: patch slicing, with the patch capacity decision above.
-- [ ] Step 5: collapses (footprint lists, link condition, free lists).
-- [ ] Step 6: measure and document.
+  - The CPU predictor takes storage IDs from GPU provenance. Evaluate
+    caller-defined stable keys against allocation-dependent edge-ID hashing.
+    Use stable priorities by default if free; otherwise offer them optionally.
+    Verify canonical results survive changes in allocated IDs wherever the
+    stable guarantee applies.
+- [ ] New insertion operation, after Step 2: **arbitrary face insertion**.
+  Insert a vertex anywhere inside a triangle and replace it with three
+  triangles. Accept caller-supplied positions and attributes, including a
+  heightfield sample at the point of maximum approximation error. Validate
+  interior placement in the operation's declared geometric/projected domain;
+  define boundary-point handling separately from edge splitting. Preserve
+  winding, initialize attributes through caller policies, and emit provenance
+  and dirty neighborhoods with transactional failure behavior.
+- [ ] Step 3 (Phase 6.3, extended): cross-patch edge splits and face
+  insertions, including ownership migration and ribbon repair for both
+  operations. Verify shared copies, constraints and attributes after edits.
+- [ ] Step 4 (Phase 6.4): patch slicing and capacity growth. Complete as
+  planned, with the patch capacity decision above; support repeated local
+  refinement without requiring a complete mesh rebuild.
+- [ ] Step 5 (Phase 6.5): collapses (footprint lists, link condition, free
+  lists). **Deferred until the progressive refinement pipeline in Phase 7 is
+  functional**, together with its dependent QEM decimation work.
+- [ ] Step 6: measure and document growth and refinement, then extend the
+  measurements to collapses when the deferral gate is met.
+
+### Attribute-aware edits and incremental GPU processing: planned
+
+These extend Phases 4–6's edit transactions, global ID capacity, split provenance
+and free-list plans. Their design should inform splits and collapses before
+those APIs are stabilized; the broader downstream uses remain later work.
+
+- [ ] **Attribute-aware topology edits.** Expose custom WESL policies to
+  initialize, interpolate, transfer, preserve, recompute or invalidate vertex,
+  edge, face and face-corner attributes during flips, edge splits, face
+  insertions and collapses. Accept caller-supplied insertion attributes and
+  explicit validity state for derived data. Apply attribute changes with the
+  topology transaction so rejected edits preserve both. Respect seams,
+  material boundaries and protected geometry; test discontinuous attributes.
+- [ ] **Edit provenance and stable IDs.** Expose GPU-readable created,
+  modified and retired element records, including parent/child mappings, so
+  downstream buffers can be updated without rebuilding the entire mesh.
+  Extend the split provenance planned in Phase 6 beyond consecutive bump IDs
+  to recycled IDs and collapses. Preserve identity across patch migration and
+  define how consumers distinguish a retired ID from its later reuse (for
+  example, generations or explicit retirement epochs).
+- [ ] **Dirty geometry tracking.** Track modified, created and retired
+  geometry and affected neighborhoods on the GPU, including position-only
+  changes. Let consumers incrementally recompute derived attributes, spatial
+  structures and Bevy meshlets. Define dirty-record lifetime and consumption
+  across batches; compare incremental results with complete rebuilds.
+- [ ] **GPU-side buffer allocation and recycling.** Extend per-patch slot
+  allocation and global ID free lists to variable-sized allocations within
+  GPU buffer pools, including temporary processing storage and downstream
+  meshlet outputs. Reclaim capacity without routine host synchronization;
+  define exhaustion, fragmentation and safe reuse while GPU consumers still
+  reference old data. Distinguish GPU suballocation from host-created backing
+  buffers, with an explicit policy when a pool needs more capacity.
 
 ### 7 — Mesh algorithms: not started
 
-- [ ] Build Delaunay flipping, isotropic remeshing and decimation on validated edit operators.
-- [ ] Define geometric criteria and termination; add reference comparisons and downstream compositions.
+- [ ] **Robust planar constrained Delaunay triangulation.** Extend Delaunay
+  flipping with orientation and incircle predicates, geometric flip validation,
+  constraint recovery and deterministic tie-breaking by default if free,
+  otherwise optionally. Geometric ties must be handled correctly regardless
+  of reproducibility guarantees. Triangulate in a
+  caller-defined projected plane independently of surface elevation; preserve
+  protected breaklines and permit only controlled subdivision. Define and test
+  near-collinear, cocircular and degenerate cases. Establish the predicates'
+  robustness contract within the current numeric policy; any required precision
+  extension needs an explicit design decision rather than an implicit f32
+  tolerance presented as robust.
+- [ ] **Adaptive heightfield refinement example.** Progressively refine a
+  coarse mesh by inserting vertices at points of greatest approximation error.
+  Demonstrate constrained triangulation, incremental error evaluation using
+  dirty neighborhoods, and GPU-resident convergence with GPU counts and
+  indirect dispatch. Extend to parent-to-child hierarchical refinement with
+  provenance and inherited constraints/attributes. Validate errors against full
+  reevaluation; verify stable results across request/allocation orders wherever
+  stability is guaranteed. If separate modes are needed because stability has
+  a cost, compare their performance and validate correctness in both.
+  The pipeline is functional when repeated refinement, constraint preservation,
+  capacity growth and convergence run without mandatory CPU readback, including
+  parent-to-child refinement and explicit capacity/failure reporting.
+- [ ] Build isotropic remeshing on validated edit operators; collapse-dependent
+  work follows the progressive refinement gate.
+- [ ] **GPU mesh simplification — deferred until progressive refinement is
+  functional.** Implement parallel edge-collapse
+  decimation using quadric error metrics (QEM) and attribute-aware error
+  costs. Build on Phase 6 collapses, rendering attributes, constraints and
+  WESL attribute policies. Support remeshing, geometry reduction and the
+  Bevy meshlet LOD experiment below; preserve seams and locked features.
+- [ ] Define geometric criteria, error bounds and termination; add reference
+  comparisons and downstream compositions. Measure simplification quality,
+  topology preservation and throughput, including constrained meshes.
 
 ### 8 — Optimization and portability: not started as a measured program
 
 - [ ] Profile adapters and evaluate optional subgroups and dispatch fusion using native 32-bit values.
-- [ ] Measure reusable scratch/output buffers, shared intermediates and selective adjacency execution.
+- [ ] **Persistent scratch buffers.** Reuse scratch/output capacity across
+  construction, edit and query batches; measure shared intermediates and
+  selective adjacency execution. Extend the existing per-call-allocation
+  follow-up with explicit capacity, lifetime and concurrent-use contracts.
+- [ ] Deliver the [non-blocking construction/editing follow-up](#gpu-construction-follow-ups)
+  for editable meshes built directly from GPU-generated geometry, and measure
+  it with persistent buffers as part of the progressive refinement pipeline.
+- [ ] Benchmark batches of small, independently growing meshes alongside the
+  existing large-mesh benchmarks. Include allocation/reuse, sparse requests,
+  dispatch overhead, capacity growth and end-to-end construction/refinement
+  latency without mandatory CPU readback.
 - [ ] Validate additional GPU vendors/backends and record capabilities and regressions.
 
 Baseline measurement and the first locality experiment happen before dynamics,
@@ -528,6 +747,43 @@ not at the end of the project. Later tuning depends on those measurements.
 
 The planned 0.1 scope includes static queries/attributes/geometry and experimental
 local cavities. The current Cargo version does not mean that release scope is complete.
+
+## Separate crate: `mopmap_bevy_meshlet_experiment`
+
+A planned experimental crate targeting
+[Bevy's meshlet renderer in `bevy_pbr`](https://github.com/bevyengine/bevy/tree/main/crates/bevy_pbr/src/meshlet),
+using MOPMesh for end-to-end GPU geometry processing. Keep MOPMesh's editable
+patch topology separate from Bevy's compact rendering representation: the crate
+owns conversion and Bevy-specific integration, while reusable topology,
+attributes, provenance, dirty tracking and allocation remain in MOPMesh.
+
+- [ ] **GPU meshlet export.** Generate Bevy-compatible compressed geometry,
+  meshlet indices, render attributes, bounding volumes and buffer offsets
+  entirely on the GPU. Start with full export and validate against the
+  renderer's expected formats before adding incremental updates.
+- [ ] **GPU hierarchical meshlet generation.** Group and simplify meshlets
+  recursively on the GPU, producing Bevy-compatible LOD hierarchies, BVH nodes
+  and geometric error bounds without CPU preprocessing. Build on MOPMesh's
+  QEM simplification and attribute-aware error costs.
+- [ ] **Incremental meshlet updates.** Consume edit provenance, dirty geometry
+  and GPU allocation to rebuild affected meshlets and update hierarchy
+  dependencies, bounds and LODs without CPU readback. Include created and
+  retired geometry, and validate against full regeneration.
+- [ ] **Direct Bevy meshlet integration.** Let camera and shadow passes consume
+  GPU-generated meshlet buffers, keeping geometry processing and rendering
+  GPU-resident. Make upstream Bevy changes where required, including GPU
+  counts, offsets and buffer lifetime handling.
+
+First pin a Bevy revision and establish its buffer/encoding contracts. Then
+validate full export and direct rendering, add hierarchical generation, and
+finally incremental updates. Acceptance includes camera and shadow rendering,
+LOD/error and bounds validation, capacity exhaustion and retirement handling,
+and evidence that the normal processing-to-rendering path requires no CPU
+readback. This is planned integration work, not a claim of current Bevy support.
+
+Bevy's compressed output is a separate rendering-format boundary. The core's
+32-bit topology/numeric policy remains unchanged; any packing or numeric-width
+requirements for the exporter need their own format decision and validation.
 
 ## Next execution milestones
 
@@ -615,8 +871,32 @@ local cavities. The current Cargo version does not mean that release scope is co
 6. **Cross-patch dynamics (Phase 5) — steps 0–4 done.** Edge flips cross
    patch borders by RXMesh-style migration. Steps 5 (cost) and 6 (lock
    review) are deferred; see [Phase 5](#5--boundary-dynamics-in-progress).
-7. **Growth (Phase 6) — next.** Splits, collapses and patch splitting, on
-   the Phase 5 cavity machinery.
+7. **Refactor foundations and the workgroup-tier core — next.** Refactor
+   plan Phases 0 and 1: Nibe as a dependency, the uniformity check, and
+   flips on the flat layout as library code with caller-defined stable
+   priorities (default if free, optional if costly).
+8. **Progressive growth on the workgroup tier — planned.** Refactor plan
+   Phase 2: queries, attributes and their policies, ID and row allocation,
+   interior edge splits, arbitrary face insertion and protected geometry,
+   with provenance and dirty marks.
+9. **Progressive refinement pipeline — planned.** Robust projected
+   constrained Delaunay triangulation and the adaptive heightfield example,
+   including parent-to-child refinement, on the workgroup tier and without
+   mandatory CPU readback. The heightfield example is the acceptance case
+   for the workgroup tier.
+10. **Public runtime, then the device tier — planned.** Refactor plan Phases
+    3 and 4. The device tier takes over cross-patch edits, patch slicing,
+    capacity growth across patches and GPU construction of large meshes.
+11. **Switchover guidance — planned.** Refactor plan Phase 5.
+12. **Rendering attributes and incremental processing — planned.** Face-corner
+   attributes and import, general GPU allocation and downstream dirty updates
+   extend the refinement foundations above.
+13. **Collapses, simplification and Bevy meshlets — deferred/dependent.**
+    Phase 6.5 collapses and Phase 7 QEM decimation wait until the progressive
+    refinement pipeline is functional. QEM then feeds the separate
+    `mopmap_bevy_meshlet_experiment` crate's hierarchical LOD work. Full meshlet
+    export and direct rendering can proceed independently of decimation and
+    precede hierarchical and incremental meshlet generation.
 
 CUDA benchmark availability need not block the initial same-adapter
 comparison against the unpartitioned WESL baseline.
@@ -646,6 +926,15 @@ comparison against the unpartitioned WESL baseline.
   approach failed baseline shader validation. Current helpers accept values;
   consumers load their own buffers. Collective scan calls require all 64 lanes
   in uniform control flow, with zero padding rather than early returns.
+  The refactor reverses this: on the `phayes/wgpu` fork, functions taking
+  storage pointers compile and run correctly on Metal (spike, 8 December
+  2026), and the new core is written that way.
+- **One workgroup per small mesh beats patches at small sizes.** On meshes
+  of about 8K faces, a ribbon-free kernel with all lanes cooperating settled
+  Delaunay flips 31–167x faster than the patch code and used a tenth of the
+  memory, on one M1 Max through Metal. Giving each lane its own patch was
+  slower once edges crossing patch borders were handled. See the
+  [spike report](docs/spike_workgroup_mesh.md).
 - **Attributes are snapshots.** Host edits require explicit uploads; GPU writes
   do not update host data. Queue writes affect the next submission, including
   commands already encoded. Attribute updates do not revalidate geometry.
@@ -665,8 +954,10 @@ comparison against the unpartitioned WESL baseline.
 ## Beyond the initial release
 
 Cross-patch remeshing/decimation and specialized performance paths remain in the
-later phases above. Stable IDs across migration, richer visualization/inspection
-tools and browser integration are possible extensions, not prerequisites for
-the current prototype. Numerical solvers, automatic differentiation and full
+later phases above. Rendering attributes, attribute-aware edits, stable edit
+identity/provenance, incremental GPU processing and the separate Bevy meshlet
+experiment are planned above; they are not prerequisites for the current
+prototype or evidence of completed initial-release scope. Richer
+visualization/inspection tools and browser integration remain possible extensions. Numerical solvers, automatic differentiation and full
 CUDA API parity remain deferred. Downstream examples are required core work,
 not stretch goals.

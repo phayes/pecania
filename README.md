@@ -14,6 +14,12 @@ connectivity buffers, and provides ready-made queries. The WESL package lives in
 [`shaders/`](shaders/); the runtime's entry points live separately in
 [`runtime_shaders/`](runtime_shaders/).
 
+**A refactor is planned.** This README documents the current patch-based
+API, which stays working in the meantime. The
+[refactor plan](docs/refactor_plan.md) replaces it in stages with two
+supported tiers built on one flat mesh layout: one workgroup per whole mesh,
+and patches across many workgroups for large meshes.
+
 MOPMesh is experimental: public APIs and buffer layouts may change. It supports
 oriented manifold triangle meshes, including boundaries and disconnected
 components. Topology edits currently support edge flips within a patch.
@@ -296,8 +302,10 @@ reduces the results on the GPU.
 
 ## Rust host setup
 
-The runtime uses wgpu 30 and works with a device and queue supplied by your
-application. To build a mesh on the CPU and prepare edge connectivity:
+The runtime uses the [`phayes/wgpu`](https://github.com/phayes/wgpu) fork of
+wgpu 31, pinned by commit in `Cargo.toml`, and works with a device and queue
+supplied by your application. Your application must use the same fork
+commit. To build a mesh on the CPU and prepare edge connectivity:
 
 ```rust
 use mopmesh::MeshBuilder;
@@ -356,7 +364,8 @@ must be refreshed after edits. If your own kernel edits an editable mesh, call
   owned elements; ribbon copies may have incomplete neighborhoods.
 - Patch ownership and local slot order are implementation details. Handles are
   mesh-relative and must not be used with another mesh.
-- Cross-patch edits, edge splits, and collapses are not currently supported.
+- Edge flips are the only edit. Edge splits, face insertion and collapses
+  are not currently supported.
   Performance and portability beyond the tested Metal backend remain under
   evaluation.
 
@@ -369,13 +378,15 @@ validation:
 cargo test --all-targets
 ```
 
-Include the GPU tests on a machine with a GPU adapter:
+Include the GPU tests on a machine with a GPU adapter. Use a release build:
+the suite has not finished in a debug build.
 
 ```sh
-cargo test --all-targets -- --include-ignored --nocapture
+cargo test --release --all-targets -- --include-ignored --nocapture
 ```
 
 See the [roadmap](ROADMAP.md) for implementation plans, the
+[refactor plan](docs/refactor_plan.md) for where the design is heading, the
 [technical design](MOPMesh_Technical_Design.md) for architecture, and the
 [benchmark notes](docs/approximate_benchmark.md) for timing methodology.
 
