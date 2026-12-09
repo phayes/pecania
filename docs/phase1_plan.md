@@ -2,7 +2,9 @@
 
 Status: agreed on 8 December 2026, with its forks decided. Tasks P1.0 to
 P1.6 were built the same day. The P1.7 benchmark gate ran on 9 December
-2026; its tolerance and API questions await the owner. P1.8 is left. See
+2026; the owner accepted the library kernel's cost against variant A the
+same day, and its other questions await the owner. P1.8, retiring the
+spike, was done on 9 December 2026. See
 [what turned out differently](#what-turned-out-differently). This is the
 detailed plan for Phase 1 of the [refactor plan](refactor_plan.md), which
 turns the spike's variant A into supported library code, for edge flips only.
@@ -371,6 +373,21 @@ treated as settled; that waits for those decisions.
 **P1.8 Retire the spike.** (Step 1.11.) Delete the `spike_*` kernels and
 their Rust once P1.7 has its comparison. Keep the report, the benchmark
 harness and the validator.
+- *Done on 9 December 2026.* Deleted: variants A, B and B2 and the pointer
+  check (`runtime_shaders/spike_{a,b,b2,flat,pointers}.wesl`,
+  `src/gpu/spike_{a,b,pointers}.rs`), their five GPU tests, the spike's
+  own mesh layout and variant B's grouping helpers in `spike_mesh.rs`, and
+  `spike_export_wgsl`. They are last present at commit `ebabf28`.
+- Kept: the benchmark, which now times the legacy baseline, the library
+  kernel and its benchmark-only variants; the baseline; the benchmark
+  inputs; and the checks, already in `flat/validate.rs`. The file, test and
+  setting names still say "spike", so the report's commands for the kept
+  rows still run.
+- The benchmark-only variants (`flat_bench_*`, `flat_split/`,
+  `flat/variants.rs`) stay until a second backend has been measured, since
+  two of the gate's open questions depend on them.
+- `flat_export_wgsl` now also writes the Nibe link kernel, which
+  `spike_export_wgsl` used to write.
 
 ## What turned out differently
 
@@ -571,6 +588,8 @@ Recorded while building Phase 1 (from 8 December 2026).
   cost of the extra barrier and clear pass is known. If the cost is large,
   the round-stamped bid of the spike remains available as a fast path for
   meshes under 65,536 edges, and that becomes a decision, not a default.
+  - The owner accepted the measured cost on 9 December 2026 without
+    setting a numeric tolerance. The fast path is still undecided.
 
 ## Risks
 

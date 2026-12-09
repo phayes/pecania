@@ -203,11 +203,17 @@ detailed on purpose; each gets its own plan when it starts.
       Nibe link kernel, pass both the Chrome check and a local `tint`. The
       tool rejects a copy of variant A that reads its candidate count with
       `atomicLoad`, which is the Phase 2 hazard above. The ignored test
-      `spike_export_wgsl` writes the files; rerun the check on every new
-      kernel the same way.
+      `spike_export_wgsl` wrote the files; it was retired with the spike
+      kernels (step 1.11), and `flat_export_wgsl` now writes the library
+      kernels, their benchmark variants and the Nibe link kernel. Rerun
+      the check on every new kernel the same way.
 
-0.4 **A second backend.** Rerun the spike benchmark on Vulkan or DX12, on a
-    discrete GPU if one is available. Needs hardware from the owner.
+0.4 **A second backend.** Rerun the workgroup-mesh benchmark on Vulkan or
+    DX12, on a discrete GPU if one is available. Needs hardware from the
+    owner. Since step 1.11 the benchmark times the legacy baseline, the
+    library kernel and its benchmark-only variants. The spike's variants A
+    and B are no longer in the tree; to time them as well, run the
+    benchmark at commit `ebabf28`.
 
 0.5 **Workgroup zero-fill.** MOPMesh's pipelines turn off wgpu's zero-fill of
     workgroup memory; Nibe's `workgroup::scratch` arenas rely on it. Make the
@@ -298,6 +304,11 @@ owner's decisions on open decisions 1 to 3 (8 December 2026).
 1.11 **Retire the spike kernels.** Delete the `spike_*` kernels once the
     library kernel matches their results. Keep the report and the benchmark
     harness.
+    - *Done on 9 December 2026*, after the owner accepted the benchmark
+      gate's result. The spike kernels are last present at commit
+      `ebabf28`. The library kernel's benchmark-only variants stay until
+      step 0.4 has been run. Details are in the
+      [phase 1 plan](phase1_plan.md).
 
 1.12 **State the input contract in the flip modules.** Decision 9, in the
     headers of the layout, quad, selection and batch modules: what a valid

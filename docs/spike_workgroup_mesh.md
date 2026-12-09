@@ -1,10 +1,22 @@
 # Spike: one workgroup edits one whole mesh
 
 Status: measured on 8 December 2026 on an Apple M1 Max through Metal. **No
-other backend or GPU was measured.** The code is throwaway and lives in
-`runtime_shaders/spike_*.wesl` and `src/gpu/spike_*.rs`. The phase 1 library
-kernel was measured against variant A on 9 December 2026; see
+other backend or GPU was measured.** The phase 1 library kernel was measured
+against variant A on 9 December 2026; see
 [Phase 1 benchmark gate (P1.7)](#phase-1-benchmark-gate-p17).
+
+**The spike kernels were retired on 9 December 2026**, after the owner
+accepted that gate's result. Variants A, B and B2, the pointer check, their
+shaders (`runtime_shaders/spike_{a,b,b2,flat,pointers}.wesl`), their Rust
+(`src/gpu/spike_{a,b,pointers}.rs`), their tests and `spike_export_wgsl` are
+last present at commit `ebabf28`. This report is kept as measured; where it
+names those files, tests or kernel rows, check out that commit to run them.
+What remains: the benchmark (`spike_workgroup_mesh_benchmark` in
+`src/gpu/spike_bench.rs`), which now times the legacy baseline, the library
+kernel and its benchmark-only variants; the baseline
+(`src/gpu/spike_baseline.rs`); the inputs (`src/gpu/spike_mesh.rs`); and the
+checks, in `src/gpu/flat/validate.rs`. `flat_export_wgsl` writes the WGSL
+for Tint, including the Nibe link kernel.
 
 The agreed outer shape is one workgroup per small mesh, many meshes per
 dispatch, and one dispatch per edit batch. This spike measures how the lanes
@@ -1115,6 +1127,8 @@ informs.
 
    Whether that is acceptable, and which schedule the tolerance applies to,
    is the owner's call.
+   - *Decided on 9 December 2026:* the owner accepted the measured cost,
+     and the spike kernels were retired. No numeric tolerance was set.
 2. **Whether to build a round-stamped-bid fast path** for meshes under
    65,536 edges, as the plan allows if the cost is large. The clear and its
    barrier, which such a path removes, cost about 2–3% of a settle on this

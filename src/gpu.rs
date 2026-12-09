@@ -44,17 +44,11 @@ mod smooth;
 #[cfg(test)]
 mod sparse_tests;
 #[cfg(test)]
-mod spike_a;
-#[cfg(test)]
-mod spike_b;
-#[cfg(test)]
 mod spike_baseline;
 #[cfg(test)]
 mod spike_bench;
 #[cfg(test)]
 mod spike_mesh;
-#[cfg(test)]
-mod spike_pointers;
 #[cfg(test)]
 mod spike_support;
 #[cfg(test)]

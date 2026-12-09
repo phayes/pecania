@@ -1,22 +1,21 @@
-//! Spike: correctness tests and the benchmark comparing three ways to flip
-//! edges of many small meshes, reported in `docs/spike_workgroup_mesh.md`.
-//!
-//! Correctness: `cargo test --lib spike_ -- --ignored --nocapture`.
+//! The benchmark that times edge flips on many small meshes with the
+//! library's flip kernel, its benchmark-only variants and the legacy patch
+//! path, and a correctness test of the legacy path on the same inputs.
+//! Results, and those of the retired spike kernels, are reported in
+//! `docs/spike_workgroup_mesh.md`.
 use super::bench::wait;
 use super::bench_meshes::BenchMesh;
 use super::flat::kernel::{FlipKernel, Params as FlatParams, Rule as FlatRule};
 use super::flat::layout::{FlatBatch as PackedBatch, MeshInput};
-use super::flat::validate::check_relations;
+use super::flat::validate::{Violations, check_edited, check_relations, violations};
 use super::flat::variants::{Variant, VariantBatch};
-use super::spike_a::{Rule, ScratchA, SpikeA, StatsA};
-use super::spike_b::{BatchB, ScratchB2, SpikeB, SpikeB2, StatsB, StatsB2};
 use super::spike_baseline::{Baseline, BaselineBatch, BaselineInput, BaselineStats};
-use super::spike_mesh::{self, FlatBatch, FlatMesh, Violations};
+use super::spike_mesh;
 use super::spike_support::{PassTimer, read_words};
 use super::test_support;
 use std::time::Duration;
 
-/// Selection rounds allowed per variant A batch.
+/// Selection rounds allowed per pass of the library kernel.
 const MAX_ROUNDS: u32 = 48;
 /// Batches allowed before a settle is reported as not finished.
 const MAX_BATCHES: u32 = 400;
@@ -35,72 +34,6 @@ fn mixed(faces: u32) -> Vec<BenchMesh> {
         .collect()
 }
 
-fn flatten(meshes: &[BenchMesh]) -> Vec<FlatMesh> {
-    meshes
-        .iter()
-        .map(|m| FlatMesh::build(&m.positions, &m.triangles))
-        .collect()
-}
-
-/// Panics unless every mesh of `results` has consistent relations and is
-/// still a valid surface over the vertices, faces and edge counts of its
-/// original. Returns each mesh's remaining Delaunay violations.
-fn check_flat(kernel: &str, inputs: &[BenchMesh], results: &[FlatMesh]) -> Vec<Violations> {
-    assert_eq!(inputs.len(), results.len());
-    inputs
-        .iter()
-        .zip(results)
-        .enumerate()
-        .map(|(m, (input, result))| {
-            let fail = |e: String| panic!("{kernel}, mesh {m} ({}): {e}", input.name);
-            result.check_relations().unwrap_or_else(fail);
-            let triangles = result.triangles();
-            spike_mesh::check_edited(&input.triangles, input.positions.len(), &triangles)
-                .unwrap_or_else(fail);
-            spike_mesh::violations(&result.positions, &triangles)
-        })
-        .collect()
-}
-
-/// Runs variant A batches with `rule` until one flips nothing, or for one
-/// batch if `single`. Returns every batch's per-mesh results.
-fn run_a(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    kernel: &SpikeA,
-    batch: &FlatBatch,
-    rule: Rule,
-    single: bool,
-) -> Vec<Vec<StatsA>> {
-    let scratch = ScratchA::new(device, batch);
-    let mut batches = Vec::new();
-    loop {
-        let mut encoder = device.create_command_encoder(&Default::default());
-        let seed = batches.len() as u32;
-        kernel.encode(
-            device,
-            &mut encoder,
-            batch,
-            &scratch,
-            rule,
-            seed,
-            MAX_ROUNDS,
-        );
-        queue.submit([encoder.finish()]);
-        wait(device);
-        let stats = ScratchA::decode(&read_words(device, queue, &scratch.stats));
-        let flipped: u32 = stats.iter().map(|s| s.flipped).sum();
-        batches.push(stats);
-        if single || flipped == 0 {
-            return batches;
-        }
-        assert!(
-            batches.len() < MAX_BATCHES as usize,
-            "variant A did not settle"
-        );
-    }
-}
-
 /// Panics unless each mesh's `triangles` are a valid surface over the
 /// vertices, faces and edge counts of its input. Returns each mesh's
 /// remaining Delaunay violations.
@@ -115,14 +48,14 @@ fn check_triangles(
         .zip(triangles)
         .enumerate()
         .map(|(m, (input, triangles))| {
-            spike_mesh::check_edited(&input.triangles, input.positions.len(), triangles)
+            check_edited(&input.triangles, input.positions.len(), triangles)
                 .unwrap_or_else(|e| panic!("{kernel}, mesh {m} ({}): {e}", input.name));
             let positions: Vec<[f32; 4]> = input
                 .positions
                 .iter()
                 .map(|&[x, y, z]| [x, y, z, 1.])
                 .collect();
-            spike_mesh::violations(&positions, triangles)
+            violations(&positions, triangles)
         })
         .collect()
 }
@@ -132,9 +65,8 @@ fn check_triangles(
 enum Schedule {
     /// One dispatch of one pass requesting every edge.
     AllEdges,
-    /// Delaunay batches as variant A runs them: one pass per dispatch, the
-    /// seed set to the batch's index, a readback between dispatches, until
-    /// a batch flips nothing.
+    /// Delaunay batches, one pass per dispatch, the seed set to the batch's
+    /// index, a readback between dispatches, until a batch flips nothing.
     PerDispatch,
     /// Delaunay passes in one dispatch, seed 0, until each mesh settles.
     InKernel,
@@ -146,7 +78,7 @@ fn packed(meshes: &[BenchMesh]) -> PackedBatch {
         .iter()
         .map(|m| MeshInput::new(&m.positions, &m.triangles))
         .collect();
-    PackedBatch::build(&inputs).expect("the spike's inputs lay out")
+    PackedBatch::build(&inputs).expect("the benchmark's inputs lay out")
 }
 
 /// Panics unless every mesh of `words`, a packed buffer in `batch`'s
@@ -169,10 +101,9 @@ fn check_packed(
             let relations = batch.relations(words, m);
             check_relations(&relations.ev, &relations.fe, &relations.ef).unwrap_or_else(fail);
             let triangles = relations.triangles();
-            spike_mesh::check_edited(&input.triangles, input.positions.len(), &triangles)
-                .unwrap_or_else(fail);
+            check_edited(&input.triangles, input.positions.len(), &triangles).unwrap_or_else(fail);
             let positions = &batch.positions[d.vertex_base as usize..][..d.vertex_count as usize];
-            spike_mesh::violations(positions, &triangles)
+            violations(positions, &triangles)
         })
         .collect()
 }
@@ -244,244 +175,6 @@ fn spike_baseline_keeps_meshes_valid_and_settles() {
     }
 }
 
-/// Splits each mesh's vertices into at most `lanes` groups and renumbers it
-/// so each group is contiguous. Returns the renumbered meshes and their
-/// vertices' groups.
-fn group(meshes: &[BenchMesh], lanes: u32) -> (Vec<BenchMesh>, Vec<Vec<u32>>) {
-    meshes
-        .iter()
-        .map(|mesh| {
-            let labels =
-                spike_mesh::partition(mesh.positions.len(), &mesh.triangles, lanes as usize);
-            spike_mesh::grouped(mesh, &labels)
-        })
-        .unzip()
-}
-
-/// Runs variant B batches with `rule` until one flips nothing, or for one
-/// batch if `single`. Returns every batch's per-mesh results.
-fn run_b(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    kernel: &SpikeB,
-    batch: &BatchB,
-    rule: Rule,
-    sweeps: u32,
-    single: bool,
-) -> Vec<Vec<StatsB>> {
-    let mut batches = Vec::new();
-    loop {
-        let mut encoder = device.create_command_encoder(&Default::default());
-        kernel.encode(device, &mut encoder, batch, rule, sweeps);
-        queue.submit([encoder.finish()]);
-        wait(device);
-        let stats = BatchB::decode(&read_words(device, queue, &batch.stats));
-        let flipped: u32 = stats.iter().map(|s| s.flipped).sum();
-        batches.push(stats);
-        if single || flipped == 0 {
-            return batches;
-        }
-        assert!(
-            batches.len() < MAX_BATCHES as usize,
-            "variant B did not settle"
-        );
-    }
-}
-
-#[test]
-#[ignore = "requires a GPU adapter"]
-fn spike_b_keeps_meshes_valid_and_settles_its_groups() {
-    let (device, queue) = test_support::device(wgpu::Limits::default());
-    for lanes in [128, 256] {
-        // Meshes large enough that every one has edges inside a group.
-        let kernel = SpikeB::new(&device, lanes);
-        for faces in [4096, 8192] {
-            let (inputs, labels) = group(&mixed(faces), lanes);
-            let flats = flatten(&inputs);
-
-            // One batch requesting every edge.
-            let batch = BatchB::upload(&device, &flats, &labels, lanes);
-            let stats = &run_b(&device, &queue, &kernel, &batch, Rule::All, 1, true)[0];
-            check_flat(
-                "B, all edges",
-                &inputs,
-                &batch.flat.read(&device, &queue, &flats),
-            );
-            for (m, s) in stats.iter().enumerate() {
-                let can = spike_mesh::eligible(&flats[m], &labels[m]);
-                println!(
-                    "B {lanes} lanes, {}: all edges {s:?}, {can:?}, {:?}",
-                    inputs[m].name, batch.work[m]
-                );
-                assert!(s.flipped > 0 && (s.flipped + s.joined) as usize <= can.same_group);
-            }
-
-            // Delaunay batches until one flips nothing, with one sweep per
-            // batch and with lanes sweeping until they flip nothing.
-            for sweeps in [1, 64] {
-                let batch = BatchB::upload(&device, &flats, &labels, lanes);
-                let batches = run_b(
-                    &device,
-                    &queue,
-                    &kernel,
-                    &batch,
-                    Rule::Delaunay,
-                    sweeps,
-                    false,
-                );
-                let results = batch.flat.read(&device, &queue, &flats);
-                check_flat("B, settle", &inputs, &results);
-                for (m, result) in results.iter().enumerate() {
-                    let flipped: u32 = batches.iter().map(|b| b[m].flipped).sum();
-                    let left = spike_mesh::violations_in(
-                        &result.positions,
-                        &result.triangles(),
-                        Some(&labels[m]),
-                    );
-                    println!(
-                        "B {lanes} lanes, {}: {sweeps} sweeps, {} batches, {flipped} flips, left {left:?}",
-                        inputs[m].name,
-                        batches.len()
-                    );
-                    assert_eq!(left.in_group, 0, "{}", inputs[m].name);
-                }
-            }
-        }
-    }
-}
-
-#[test]
-#[ignore = "requires a GPU adapter"]
-fn spike_b2_keeps_meshes_valid_and_settles() {
-    let (device, queue) = test_support::device(wgpu::Limits {
-        max_storage_buffers_per_shader_stage: 10,
-        ..Default::default()
-    });
-    for lanes in [128, 256] {
-        let kernel = SpikeB2::new(&device, lanes);
-        for faces in [512, 8192] {
-            let (inputs, labels) = group(&mixed(faces), lanes);
-            let flats = flatten(&inputs);
-            let run = |rule, sweeps, single: bool| {
-                let batch = BatchB::upload(&device, &flats, &labels, lanes);
-                let scratch = ScratchB2::new(&device, &batch);
-                let mut batches: Vec<Vec<StatsB2>> = Vec::new();
-                loop {
-                    let mut encoder = device.create_command_encoder(&Default::default());
-                    let seed = batches.len() as u32;
-                    kernel.encode(
-                        &device,
-                        &mut encoder,
-                        &batch,
-                        &scratch,
-                        rule,
-                        sweeps,
-                        seed,
-                        MAX_ROUNDS,
-                    );
-                    queue.submit([encoder.finish()]);
-                    wait(&device);
-                    let stats = ScratchB2::decode(&read_words(&device, &queue, &scratch.stats));
-                    let flipped: u32 = stats.iter().map(|s| s.lane_flips + s.flipped).sum();
-                    batches.push(stats);
-                    if single || flipped == 0 {
-                        break;
-                    }
-                    assert!(
-                        batches.len() < MAX_BATCHES as usize,
-                        "variant B2 did not settle"
-                    );
-                }
-                (batches, batch.flat.read(&device, &queue, &flats))
-            };
-
-            // One batch requesting every edge, each at most once.
-            let (batches, results) = run(Rule::All, 1, true);
-            check_flat("B2, all edges", &inputs, &results);
-            for (m, s) in batches[0].iter().enumerate() {
-                println!("B2 {lanes} lanes, {}: all edges {s:?}", inputs[m].name);
-                assert!(s.flipped > 0 && s.undecided == 0);
-                assert_eq!(s.flipped + s.joined + s.lost, s.candidates);
-            }
-
-            // Delaunay batches until one flips nothing.
-            let (batches, results) = run(Rule::Delaunay, 64, false);
-            let left = check_flat("B2, settle", &inputs, &results);
-            for (m, left) in left.iter().enumerate() {
-                let flipped: u32 = batches.iter().map(|b| b[m].lane_flips + b[m].flipped).sum();
-                println!(
-                    "B2 {lanes} lanes, {}: settled in {} batches, {flipped} flips, left {left:?}",
-                    inputs[m].name,
-                    batches.len()
-                );
-                assert_eq!(left.total, left.blocked, "{}", inputs[m].name);
-            }
-        }
-    }
-}
-
-#[test]
-#[ignore = "requires a GPU adapter"]
-fn spike_checks_catch_a_flip_that_misses_one_relation() {
-    let (device, queue) = test_support::device(wgpu::Limits::default());
-    let kernel = SpikeA::with_fault(&device, 128, true);
-    let inputs = mixed(512);
-    let flats = flatten(&inputs);
-    let batch = FlatBatch::upload(&device, &flats);
-    let stats = &run_a(&device, &queue, &kernel, &batch, Rule::All, true)[0];
-    assert!(stats.iter().all(|s| s.flipped > 0));
-    for result in batch.read(&device, &queue, &flats) {
-        let fault = result.check_relations().unwrap_err();
-        assert!(fault.contains("EF slot"), "{fault}");
-    }
-}
-
-#[test]
-#[ignore = "requires a GPU adapter"]
-fn spike_a_keeps_meshes_valid_and_settles() {
-    let (device, queue) = test_support::device(wgpu::Limits::default());
-    for lanes in [128, 256] {
-        let kernel = SpikeA::new(&device, lanes);
-        for faces in [512, 8192] {
-            let inputs = mixed(faces);
-            let flats = flatten(&inputs);
-
-            // One batch requesting every edge.
-            let batch = FlatBatch::upload(&device, &flats);
-            let stats = &run_a(&device, &queue, &kernel, &batch, Rule::All, true)[0];
-            check_flat(
-                "A, all edges",
-                &inputs,
-                &batch.read(&device, &queue, &flats),
-            );
-            for (m, s) in stats.iter().enumerate() {
-                println!("A {lanes} lanes, {}: all edges {s:?}", inputs[m].name);
-                assert!(s.flipped > 0 && s.undecided == 0);
-                assert_eq!(s.flipped + s.joined + s.lost, s.candidates);
-            }
-
-            // Delaunay batches until one flips nothing.
-            let batch = FlatBatch::upload(&device, &flats);
-            let batches = run_a(&device, &queue, &kernel, &batch, Rule::Delaunay, false);
-            let left = check_flat("A, settle", &inputs, &batch.read(&device, &queue, &flats));
-            for (m, left) in left.iter().enumerate() {
-                let flipped: u32 = batches.iter().map(|b| b[m].flipped).sum();
-                println!(
-                    "A {lanes} lanes, {}: settled in {} batches, {flipped} flips, left {left:?}",
-                    inputs[m].name,
-                    batches.len()
-                );
-                assert_eq!(left.total, left.blocked, "{}", inputs[m].name);
-                if std::env::var_os("SPIKE_TRACE").is_some() {
-                    for b in &batches {
-                        println!("  {:?}", b[m]);
-                    }
-                }
-            }
-        }
-    }
-}
-
 /// What one timed run of a kernel on one batch cost and did.
 #[derive(Clone, Copy, Default)]
 struct Run {
@@ -495,8 +188,9 @@ struct Run {
     /// Compute passes recorded.
     passes: u32,
     flips: u64,
-    /// Variant A: selection rounds, summed over batches, of the mesh that
-    /// ran the most.
+    /// Selection rounds, summed over batches, of the mesh that ran the
+    /// most. Zero for a settle run in one dispatch, which does not record
+    /// them.
     rounds: u32,
     /// Requests that reported a patch out of room.
     out_of_room: u32,
@@ -522,202 +216,6 @@ struct Bench<'a> {
 }
 
 impl Bench<'_> {
-    /// Times variant A on fresh uploads of `flats`: one batch requesting
-    /// every edge, or Delaunay batches until one flips nothing.
-    fn variant_a(
-        &self,
-        kernel: &SpikeA,
-        inputs: &[BenchMesh],
-        flats: &[FlatMesh],
-        settle: bool,
-    ) -> Outcome {
-        let (device, queue) = (self.device, self.queue);
-        let rule = if settle { Rule::Delaunay } else { Rule::All };
-        let mut out = Outcome {
-            runs: Vec::new(),
-            left: Vec::new(),
-            resident: 0,
-            scratch: 0,
-        };
-        for run in 0..self.warmup + self.runs {
-            let batch = FlatBatch::upload(device, flats);
-            let scratch = ScratchA::new(device, &batch);
-            wait(device);
-            let mut total = Run::default();
-            let mut rounds = vec![0; flats.len()];
-            loop {
-                let sample = self.timer.sample(device, queue, |encoder| {
-                    kernel.encode(
-                        device,
-                        encoder,
-                        &batch,
-                        &scratch,
-                        rule,
-                        total.batches,
-                        MAX_ROUNDS,
-                    );
-                });
-                let stats = ScratchA::decode(&read_words(device, queue, &scratch.stats));
-                let flipped: u64 = stats.iter().map(|s| u64::from(s.flipped)).sum();
-                for (sum, s) in rounds.iter_mut().zip(&stats) {
-                    *sum += s.rounds;
-                    assert_eq!(s.undecided, 0, "variant A ran out of rounds");
-                }
-                total.gpu += sample.gpu;
-                total.wall += sample.wall;
-                total.passes += sample.passes;
-                total.batches += 1;
-                total.flips += flipped;
-                if !settle || flipped == 0 {
-                    break;
-                }
-                assert!(total.batches < MAX_BATCHES, "variant A did not settle");
-            }
-            total.rounds = rounds.into_iter().max().unwrap_or(0);
-            if run >= self.warmup {
-                out.runs.push(total);
-            }
-            if run + 1 == self.warmup + self.runs {
-                out.left = check_flat("A", inputs, &batch.read(device, queue, flats));
-                out.resident = batch.topology_bytes();
-                out.scratch = scratch.bytes();
-            }
-        }
-        out
-    }
-
-    /// Times variant B on fresh uploads of `flats`, like
-    /// [`variant_a`](Self::variant_a). Each lane walks its edges up to
-    /// `sweeps` times per batch.
-    fn variant_b(
-        &self,
-        kernel: &SpikeB,
-        inputs: &[BenchMesh],
-        flats: &[FlatMesh],
-        labels: &[Vec<u32>],
-        settle: bool,
-        sweeps: u32,
-    ) -> (Outcome, Vec<Violations>) {
-        let (device, queue) = (self.device, self.queue);
-        let rule = if settle { Rule::Delaunay } else { Rule::All };
-        let mut out = Outcome {
-            runs: Vec::new(),
-            left: Vec::new(),
-            resident: 0,
-            scratch: 0,
-        };
-        let mut left_in_groups = Vec::new();
-        for run in 0..self.warmup + self.runs {
-            let batch = BatchB::upload(device, flats, labels, kernel.lanes);
-            wait(device);
-            let mut total = Run::default();
-            loop {
-                let sample = self.timer.sample(device, queue, |encoder| {
-                    kernel.encode(device, encoder, &batch, rule, sweeps);
-                });
-                let stats = BatchB::decode(&read_words(device, queue, &batch.stats));
-                let flipped: u64 = stats.iter().map(|s| u64::from(s.flipped)).sum();
-                total.gpu += sample.gpu;
-                total.wall += sample.wall;
-                total.passes += sample.passes;
-                total.batches += 1;
-                total.flips += flipped;
-                if !settle || flipped == 0 {
-                    break;
-                }
-                assert!(total.batches < MAX_BATCHES, "variant B did not settle");
-            }
-            if run >= self.warmup {
-                out.runs.push(total);
-            }
-            if run + 1 == self.warmup + self.runs {
-                let results = batch.flat.read(device, queue, flats);
-                out.left = check_flat("B", inputs, &results);
-                left_in_groups = results
-                    .iter()
-                    .zip(labels)
-                    .map(|(r, l)| spike_mesh::violations_in(&r.positions, &r.triangles(), Some(l)))
-                    .collect();
-                out.resident = batch.flat.topology_bytes() + batch.extra_bytes();
-                out.scratch = batch.stats.size();
-            }
-        }
-        (out, left_in_groups)
-    }
-
-    /// Times variant B with stage 2 on fresh uploads of `flats`, like
-    /// [`variant_b`](Self::variant_b).
-    fn variant_b2(
-        &self,
-        kernel: &SpikeB2,
-        inputs: &[BenchMesh],
-        flats: &[FlatMesh],
-        labels: &[Vec<u32>],
-        settle: bool,
-        sweeps: u32,
-    ) -> Outcome {
-        let (device, queue) = (self.device, self.queue);
-        let rule = if settle { Rule::Delaunay } else { Rule::All };
-        let mut out = Outcome {
-            runs: Vec::new(),
-            left: Vec::new(),
-            resident: 0,
-            scratch: 0,
-        };
-        for run in 0..self.warmup + self.runs {
-            let batch = BatchB::upload(device, flats, labels, kernel.lanes);
-            let scratch = ScratchB2::new(device, &batch);
-            wait(device);
-            let mut total = Run::default();
-            let mut rounds = vec![0; flats.len()];
-            loop {
-                let sample = self.timer.sample(device, queue, |encoder| {
-                    kernel.encode(
-                        device,
-                        encoder,
-                        &batch,
-                        &scratch,
-                        rule,
-                        sweeps,
-                        total.batches,
-                        MAX_ROUNDS,
-                    );
-                });
-                let stats = ScratchB2::decode(&read_words(device, queue, &scratch.stats));
-                let flipped: u64 = stats
-                    .iter()
-                    .map(|s| u64::from(s.lane_flips + s.flipped))
-                    .sum();
-                for (sum, s) in rounds.iter_mut().zip(&stats) {
-                    *sum += s.rounds;
-                    assert_eq!(s.undecided, 0, "variant B stage 2 ran out of rounds");
-                }
-                total.gpu += sample.gpu;
-                total.wall += sample.wall;
-                total.passes += sample.passes;
-                total.batches += 1;
-                total.flips += flipped;
-                if !settle || flipped == 0 {
-                    break;
-                }
-                assert!(
-                    total.batches < MAX_BATCHES,
-                    "variant B stage 2 did not settle"
-                );
-            }
-            total.rounds = rounds.into_iter().max().unwrap_or(0);
-            if run >= self.warmup {
-                out.runs.push(total);
-            }
-            if run + 1 == self.warmup + self.runs {
-                out.left = check_flat("B2", inputs, &batch.flat.read(device, queue, flats));
-                out.resident = batch.flat.topology_bytes() + batch.extra_bytes();
-                out.scratch = scratch.bytes();
-            }
-        }
-        out
-    }
-
     /// Times `kernel`, the library's flip kernel or a variant of it, on fresh
     /// uploads of `batch` in `variant`'s layout. `schedule` says whether it
     /// requests every edge once or settles the Delaunay rule, and how.
@@ -763,7 +261,7 @@ impl Bench<'_> {
                 });
                 let results = gpu.result_blocks(device, queue);
 
-                // Count what it did, the way variant A is counted.
+                // Count what it did.
                 for (sum, r) in rounds.iter_mut().zip(&results) {
                     *sum += r.last.rounds;
                     assert_eq!(r.last.retry, 0, "{} ran out of rounds", variant.name());
@@ -807,8 +305,8 @@ impl Bench<'_> {
         (out, words)
     }
 
-    /// Times today's flip query on fresh uploads of `input`, like
-    /// [`variant_a`](Self::variant_a).
+    /// Times today's flip query on fresh uploads of `input`: one batch
+    /// requesting every edge, or Delaunay batches until one flips nothing.
     fn baseline(
         &self,
         kernel: &Baseline,
@@ -913,7 +411,8 @@ fn print_row(input: &str, meshes: usize, faces: usize, kernel: &str, out: &Outco
 /// - `SPIKE_BATCHES`: comma-separated meshes per batch, default `1,8,64,256`.
 /// - `SPIKE_LANES`: comma-separated workgroup sizes, default `128,256`.
 /// - `SPIKE_KERNELS`: any of
-///   `baseline,a,b,lib,pending,double,one-word,wg,split`, default all. `lib`
+///   `baseline,lib,pending,double,one-word,wg,split`, default all. `baseline`
+///   is the legacy patch path. `lib`
 ///   is the library's flip kernel (`flat_flip`); the last five are its
 ///   benchmark-only variants in `flat::variants`, which
 ///   run only where `lib` runs too, since their output is checked against it.
@@ -942,7 +441,7 @@ fn spike_workgroup_mesh_benchmark() {
     let lane_counts = numbers("SPIKE_LANES", "128,256");
     let kernels = setting(
         "SPIKE_KERNELS",
-        "baseline,a,b,lib,pending,double,one-word,wg,split",
+        "baseline,lib,pending,double,one-word,wg,split",
     );
     let wants = |kernel: &str| kernels.split(',').any(|k| k.trim() == kernel);
 
@@ -974,17 +473,6 @@ fn spike_workgroup_mesh_benchmark() {
         info.name, info.backend, bench.runs, bench.warmup
     );
     let baseline = wants("baseline").then(|| Baseline::new(&device));
-    let a: Vec<SpikeA> = lane_counts
-        .iter()
-        .filter(|_| wants("a"))
-        .map(|&l| SpikeA::new(&device, l))
-        .collect();
-    let b: Vec<SpikeB> = lane_counts
-        .iter()
-        .filter(|_| wants("b"))
-        .map(|&l| SpikeB::new(&device, l))
-        .collect();
-    let b2: Vec<SpikeB2> = b.iter().map(|k| SpikeB2::new(&device, k.lanes)).collect();
     let library: Vec<(u32, FlipKernel)> = lane_counts
         .iter()
         .filter(|_| wants("lib"))
@@ -1004,7 +492,7 @@ fn spike_workgroup_mesh_benchmark() {
     .map(|(_, variant, zero_fill)| (variant, zero_fill))
     .collect();
     println!(
-        "A and the library kernel and its variants skip workgroup zero-fill unless a row says otherwise; workgroup memory limit {} bytes",
+        "the library kernel and its variants skip workgroup zero-fill unless a row says otherwise; workgroup memory limit {} bytes",
         device.limits().max_compute_workgroup_storage_size
     );
 
@@ -1018,23 +506,10 @@ fn spike_workgroup_mesh_benchmark() {
             }
         );
         println!(
-            "| input | meshes | kernel | GPU ms: min–max (median) | GPU ms per batch | wall ms | batches | dispatches | A rounds | flips | flips per GPU ms | out of room | violations left (blocked) | resident B/face | scratch B/face | notes |"
+            "| input | meshes | kernel | GPU ms: min–max (median) | GPU ms per batch | wall ms | batches | dispatches | rounds | flips | flips per GPU ms | out of room | violations left (blocked) | resident B/face | scratch B/face | notes |"
         );
         println!("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|");
         for input in spike_mesh::inputs(faces) {
-            // Variant B's groups depend only on connectivity, which the
-            // copies in a batch share.
-            let grouped: Vec<_> = b
-                .iter()
-                .map(|kernel| {
-                    let labels = spike_mesh::partition(
-                        input.positions.len(),
-                        &input.triangles,
-                        kernel.lanes as usize,
-                    );
-                    spike_mesh::grouped(&input, &labels)
-                })
-                .collect();
             for &meshes in &batch_sizes {
                 let meshes = meshes as usize;
                 let copies: Vec<BenchMesh> = (0..meshes as u32)
@@ -1053,25 +528,11 @@ fn spike_workgroup_mesh_benchmark() {
                     );
                     print_row(&input.name, meshes, total_faces, "baseline", &out, &note);
                 }
-                if !a.is_empty() {
-                    let flats = flatten(&copies);
-                    for kernel in &a {
-                        let out = bench.variant_a(kernel, &copies, &flats, settle);
-                        print_row(
-                            &input.name,
-                            meshes,
-                            total_faces,
-                            &format!("A {}", kernel.lanes),
-                            &out,
-                            "",
-                        );
-                    }
-                }
                 if !library.is_empty() {
                     let batch = packed(&copies);
                     for (lanes, kernel) in &library {
-                        // The library kernel: as variant A runs, and for a
-                        // settle also with every pass in one dispatch.
+                        // The library kernel: one pass per dispatch, and for
+                        // a settle also with every pass in one dispatch.
                         let schedules = if settle {
                             vec![Schedule::PerDispatch, Schedule::InKernel]
                         } else {
@@ -1124,50 +585,6 @@ fn spike_workgroup_mesh_benchmark() {
                             let note = notes.join("; ");
                             print_row(&input.name, meshes, total_faces, &name, &out, &note);
                         }
-                    }
-                }
-                for (kernel, (grouped, labels)) in b.iter().zip(&grouped) {
-                    let copies: Vec<BenchMesh> = (0..meshes as u32)
-                        .map(|i| spike_mesh::varied(grouped, i))
-                        .collect();
-                    let flats = flatten(&copies);
-                    let all_labels = vec![labels.clone(); meshes];
-                    let can = spike_mesh::eligible(&flats[0], labels);
-                    for sweeps in if settle { vec![1, 64] } else { vec![1] } {
-                        let (out, in_groups) =
-                            bench.variant_b(kernel, &copies, &flats, &all_labels, settle, sweeps);
-                        assert!(in_groups.iter().all(|v| !settle || v.in_group == 0));
-                        let work =
-                            BatchB::upload(&device, &flats[..1], &all_labels[..1], kernel.lanes)
-                                .work[0];
-                        let note = format!(
-                            "{} of {} interior edges in one group ({} under ribbon rules); lanes walk {}–{} edges, {} idle",
-                            can.same_group,
-                            can.interior_edges,
-                            can.patch_interior,
-                            work.smallest,
-                            work.largest,
-                            work.idle
-                        );
-                        let name = format!(
-                            "B {}, {sweeps} sweep{}",
-                            kernel.lanes,
-                            if sweeps == 1 { "" } else { "s" }
-                        );
-                        print_row(&input.name, meshes, total_faces, &name, &out, &note);
-                    }
-
-                    // The same groups, with stage 2 for edges spanning them.
-                    let kernel = &b2[b.iter().position(|k| k.lanes == kernel.lanes).unwrap()];
-                    for sweeps in if settle { vec![1, 64] } else { vec![1] } {
-                        let out =
-                            bench.variant_b2(kernel, &copies, &flats, &all_labels, settle, sweeps);
-                        let name = format!(
-                            "B2 {}, {sweeps} sweep{}",
-                            kernel.lanes,
-                            if sweeps == 1 { "" } else { "s" }
-                        );
-                        print_row(&input.name, meshes, total_faces, &name, &out, "");
                     }
                 }
             }

@@ -1,64 +1,8 @@
-//! Spike helpers shared by the workgroup-mesh kernels and their benchmark:
-//! compiling spike shaders, reading buffers back, and timing compute passes.
+//! Helpers shared by GPU tests and the workgroup-mesh benchmark: reading
+//! buffers back and timing compute passes.
 use super::bench::wait;
 use super::pipeline::instrument::{PASS_TIMESTAMPS, PassTimestamps};
 use std::time::{Duration, Instant};
-
-/// Compiles `runtime_shaders/<name>.wesl` to WGSL, with each `(name, value)`
-/// in `constants` importable as `constants::<name>`. `FAULT`, which the
-/// flat-mesh module reads, is 0 unless given. Shaders may import Nibe as
-/// `nibe_gpu::...`. Panics on a WESL error.
-pub fn compile(name: &str, constants: &[(&str, u32)]) -> String {
-    let mut resolver = wesl::resolver::StandardResolver::new(env!("CARGO_MANIFEST_DIR"));
-    resolver.add_package(&nibe_gpu::nibe_gpu::PACKAGE);
-    resolver.add_constant("FAULT", 0u32);
-    for &(constant, value) in constants {
-        resolver.add_constant(constant, value);
-    }
-    wesl::Compiler::new(super::test_support::wesl_options())
-        .with_resolver(resolver)
-        .compile_module(&format!("package::runtime_shaders::{name}").parse().unwrap())
-        .unwrap_or_else(|e| panic!("{name}: {e}"))
-        .to_string()
-}
-
-/// Writes the WGSL of the spike kernels at 128 and 256 lanes (variant A with
-/// and without `FAULT`), the pointer check, and the Nibe link kernel, for
-/// checking with Nibe's
-/// `tools/tint-check`. Writes to the directory named by
-/// `MOPMESH_WGSL_EXPORT`, or to `wgsl-tint` in the build script's output
-/// directory if it is unset, and prints the directory.
-///
-/// Run: `MOPMESH_WGSL_EXPORT=target/wgsl-tint cargo test --release --lib
-/// spike_export_wgsl -- --ignored --nocapture`. Use a new or empty directory.
-#[test]
-#[ignore = "writes files; run on request"]
-fn spike_export_wgsl() {
-    let dir = std::env::var_os("MOPMESH_WGSL_EXPORT")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::Path::new(env!("OUT_DIR")).join("wgsl-tint"));
-    std::fs::create_dir_all(&dir).unwrap();
-    println!("spike WGSL written to {}", dir.display());
-    let write = |file: String, wgsl: &str| std::fs::write(dir.join(file), wgsl).unwrap();
-    for lanes in [128, 256] {
-        for fault in [0, 1] {
-            let wgsl = compile("spike_a", &[("LANES", lanes), ("FAULT", fault)]);
-            write(format!("spike_a-lanes={lanes}-fault={fault}.wgsl"), &wgsl);
-        }
-        for name in ["spike_b", "spike_b2"] {
-            let wgsl = compile(name, &[("LANES", lanes)]);
-            write(format!("{name}-lanes={lanes}.wgsl"), &wgsl);
-        }
-    }
-    write(
-        "spike_pointers.wgsl".into(),
-        &compile("spike_pointers", &[]),
-    );
-    write(
-        "nibe_link.wgsl".into(),
-        include_str!(concat!(env!("OUT_DIR"), "/nibe_link.wgsl")),
-    );
-}
 
 /// Copies the whole of `buffer`, which needs `COPY_SRC` usage and a size
 /// that is a multiple of four bytes, back to the CPU as words. Blocks until

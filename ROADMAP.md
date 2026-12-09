@@ -245,8 +245,10 @@ reasoning, the open decisions and what "done" means for each phase.
   `tools/tint-check` and a local `tint`; the tool rejects a deliberately
   non-uniform copy. The [spike report](docs/spike_workgroup_mesh.md#shortcuts-taken)
   has the commands.
-- [ ] 0.4 Rerun the spike benchmark on a second backend, ideally a discrete
-  GPU. Needs hardware.
+- [ ] 0.4 Rerun the workgroup-mesh benchmark on a second backend, ideally a
+  discrete GPU. Needs hardware. It now times the legacy baseline, the
+  library kernel and its benchmark-only variants; the spike's variants A
+  and B can be timed at commit `ebabf28`.
 - [x] 0.5 Make workgroup zero-fill a per-pipeline setting, on for any kernel
   that reaches Nibe's scratch. `pipeline::compute_pipeline_with` takes the
   pipeline's options; `compute_pipeline_no_zero_fill` keeps zero-fill off
@@ -285,8 +287,9 @@ each flip. Its tasks P1.0 to P1.6 are built and verified; the plan's
 P1.7, the benchmark gate, ran on 9 December 2026 (Metal, one M1 Max). The
 spike report's
 [Phase 1 benchmark gate](docs/spike_workgroup_mesh.md#phase-1-benchmark-gate-p17)
-section has the results and the questions it leaves for the owner. P1.8
-(retiring the spike) is left.
+section has the results and the questions it leaves for the owner. The
+owner accepted the library kernel's cost against variant A the same day,
+and P1.8 (retiring the spike) is done. Step 1.12 is left.
 
 - [x] 1.1 Layout module: the mesh descriptor and relation accessors as
   binding-free functions over storage pointers. Settle how many buffers the
@@ -317,8 +320,10 @@ section has the results and the questions it leaves for the owner. P1.8
   packages. Packaging stays deferred.
 - [x] 1.10 Decide how an edit reports what it changed, for attributes.
   Done: `FlipDelta`, with the caller's code before and after each flip.
-- [ ] 1.11 Delete the spike kernels; keep the report and benchmark harness.
-  The benchmark gate (plan task P1.7) has run; this waits for the owner.
+- [x] 1.11 Delete the spike kernels; keep the report and benchmark harness.
+  Done on 9 December 2026, after the owner accepted the benchmark gate's
+  result. The spike kernels are last present at commit `ebabf28`; the
+  library kernel's benchmark-only variants stay until 0.4 has been run.
 - [ ] 1.12 State the input contract in the flip modules' headers: what a
   valid mesh is, what holds on any input, and that "invalid topology" is
   best-effort. Comments only; after the benchmark gate.
