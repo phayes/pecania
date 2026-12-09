@@ -340,11 +340,26 @@ pub fn read_words(device: &wgpu::Device, queue: &wgpu::Queue, buffer: &wgpu::Buf
 /// shaders available, for test kernels not built by the build script.
 /// Panics on a WESL error.
 pub fn compile(name: &str) -> String {
+    compile_with(name, &[])
+}
+
+/// [`compile`] with each of `conditions`, such as `mesh_read_only`, set to
+/// its value. Panics on a WESL error.
+pub fn compile_with(name: &str, conditions: &[(&str, bool)]) -> String {
+    try_compile_with(name, conditions).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// [`compile_with`], returning the WESL error as text instead of panicking.
+pub fn try_compile_with(name: &str, conditions: &[(&str, bool)]) -> Result<String, String> {
     let mut resolver = wesl::resolver::StandardResolver::new(env!("CARGO_MANIFEST_DIR"));
     resolver.add_package(&nibe_gpu::nibe_gpu::PACKAGE);
-    wesl::Compiler::new(crate::gpu::test_support::wesl_options())
+    let mut options = crate::gpu::test_support::wesl_options();
+    for &(condition, value) in conditions {
+        options.features.set(condition, value);
+    }
+    wesl::Compiler::new(options)
         .with_resolver(resolver)
         .compile_module(&format!("package::runtime_shaders::{name}").parse().unwrap())
-        .unwrap_or_else(|e| panic!("{name}: {e}"))
-        .to_string()
+        .map(|wgsl| wgsl.to_string())
+        .map_err(|e| e.to_string())
 }

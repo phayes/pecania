@@ -1,7 +1,9 @@
 // Edge flips on the packed flat mesh layout, one edge at a time: the two
 // triangles on an edge, whether its other diagonal is already an edge, and
 // the flip itself. Every function reads and writes the mesh through the
-// pointer the caller passes, and declares no bindings.
+// pointer the caller passes, and declares no bindings. Linked with the
+// `mesh_read_only` condition, `flip_quad` is left out and the rest only
+// read.
 //
 // The mesh must be valid, as `layout` defines it; check unverified input
 // first. On an invalid mesh whose descriptor `mesh_desc_checked` accepted,
@@ -13,8 +15,11 @@
 // flip on it can report `FLIP_FLIPPED`.
 import super::layout::{
     INVALID, MeshWords, MeshDesc, face_edges, edge_vertices, edge_faces, packed_edge,
-    packed_start, pack_face_edge, set_edge_vertices, set_edge_faces, set_edge_face,
-    set_face_edges, vertex_edge, set_vertex_edge,
+    packed_start, pack_face_edge, vertex_edge,
+};
+@if(!mesh_read_only)
+import super::layout::{
+    set_edge_vertices, set_edge_faces, set_edge_face, set_face_edges, set_vertex_edge,
 };
 
 // Statuses of an edge in a flip batch. The quad and existing-edge checks
@@ -321,6 +326,7 @@ fn corners_by_slot(slot: u32, tail: u32, head: u32, third: u32) -> vec3u {
 // No other invocation may read or write those rows or the VE words of a
 // and b meanwhile, or read the fans of a, b, c and d. Flips whose quads
 // share no vertex touch disjoint rows, so they may run at the same time.
+@if(!mesh_read_only)
 public fn flip_quad(mesh: MeshWords, d: MeshDesc, q: Quad) -> FlipDelta {
     // The four outer edges, as the faces run them.
     let first = face_edges(mesh, d, q.first);

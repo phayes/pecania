@@ -14,18 +14,18 @@ use crate::gpu::test_support::{self, fixtures};
 const DIRTY: u32 = 0xdead_beef;
 
 /// A test input: positions, triangles and spare rows.
-struct Input {
-    name: String,
-    positions: Vec<[f32; 3]>,
-    triangles: Vec<[u32; 3]>,
-    spare: [u32; 3],
+pub(super) struct Input {
+    pub(super) name: String,
+    pub(super) positions: Vec<[f32; 3]>,
+    pub(super) triangles: Vec<[u32; 3]>,
+    pub(super) spare: [u32; 3],
 }
 
 /// Every valid fixture (grids, a hole, a tetrahedron, an empty mesh, two
 /// components, a collinear triangle, a 129-face fan, a 65 x 65 grid), the
 /// generated benchmark meshes at about 512 faces (a sphere with high-valence
 /// poles, a torus, an irregular grid), and a grid with spare rows.
-fn mixed() -> Vec<Input> {
+pub(super) fn mixed() -> Vec<Input> {
     let mut inputs: Vec<Input> = fixtures::valid()
         .into_iter()
         .map(|f| Input {
@@ -71,7 +71,7 @@ fn with_isolated_vertices(name: &str, n: u32) -> Input {
     }
 }
 
-fn build(inputs: &[Input]) -> FlatBatch {
+pub(super) fn build(inputs: &[Input]) -> FlatBatch {
     let meshes: Vec<MeshInput> = inputs
         .iter()
         .map(|i| MeshInput {
@@ -83,7 +83,7 @@ fn build(inputs: &[Input]) -> FlatBatch {
 }
 
 /// Each mesh of `batch` as the CPU model holds it.
-fn models(batch: &FlatBatch) -> Vec<Mesh> {
+pub(super) fn models(batch: &FlatBatch) -> Vec<Mesh> {
     (0..batch.descs.len())
         .map(|m| Mesh {
             relations: batch.relations(&batch.words, m),
@@ -390,7 +390,7 @@ fn flat_kernel_refuses_meshes_past_the_header_count() {
 /// the middle mesh's descriptor while its neighbours serve as canaries. The
 /// first result block's worth of each scratch buffer belongs to no mesh, so
 /// a stray result block is seen.
-fn canary_batch() -> FlatBatch {
+pub(super) fn canary_batch() -> FlatBatch {
     let inputs: Vec<Input> = [(6, [0; 3]), (5, [2, 3, 1]), (4, [0; 3])]
         .into_iter()
         .map(|(n, spare)| {
@@ -423,7 +423,7 @@ fn corruptions(batch: &FlatBatch) -> Vec<(String, usize, u32, Vec<usize>)> {
 /// Corruptions that leave every mesh of `batch` refused, each a name and the
 /// words to write: every header corruption that refuses all meshes, and each
 /// descriptor corruption applied to every mesh at once.
-fn corruptions_refusing_all(batch: &FlatBatch) -> Vec<(String, Vec<(usize, u32)>)> {
+pub(super) fn corruptions_refusing_all(batch: &FlatBatch) -> Vec<(String, Vec<(usize, u32)>)> {
     let every: Vec<usize> = (0..batch.descs.len()).collect();
     let mut list: Vec<(String, Vec<(usize, u32)>)> = header_corruptions(batch)
         .into_iter()
@@ -1095,9 +1095,9 @@ fn flat_delaunay_settles_in_one_dispatch() {
     }
 }
 
-/// Writes the WGSL of the flat flip kernels and the Nibe link kernel for
-/// checking with Tint, to the
-/// directory named by `MOPMESH_WGSL_EXPORT`, or to `flat-wgsl` in the build
+/// Writes the WGSL of the flat flip and query kernels and the Nibe link
+/// kernel for checking with Tint, to the directory named by
+/// `MOPMESH_WGSL_EXPORT`, or to `flat-wgsl` in the build
 /// script's output directory if it is unset, and prints the directory.
 ///
 /// Run: `MOPMESH_WGSL_EXPORT=target/flat-wgsl cargo test --release --lib
@@ -1120,6 +1120,7 @@ fn flat_export_wgsl() {
     );
     write("flat_flip_fault.wgsl", &compile("flat_flip_fault"));
     write("flat_consumer.wgsl", &link_consumer());
+    write("flat_query.wgsl", &super::query::QueryKernel::wgsl());
     write(
         "nibe_link.wgsl",
         include_str!(concat!(env!("OUT_DIR"), "/nibe_link.wgsl")),

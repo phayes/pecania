@@ -88,7 +88,12 @@ public const FLIP_RESULT_WORDS: u32 = 16u;
 // Words per flip candidate: its edge, then a, b, c and d.
 public const FLIP_CANDIDATE_WORDS: u32 = 5u;
 
-// The packed mesh buffer.
+// The packed mesh buffer. Linked with the `mesh_read_only` condition, it
+// is a read-only pointer, so a kernel may bind the mesh as
+// `var<storage, read>`; every function that writes the mesh is then left out.
+@if(mesh_read_only)
+public alias MeshWords = ptr<storage, array<u32>, read>;
+@else
 public alias MeshWords = ptr<storage, array<u32>, read_write>;
 // Per-vertex claim words and bits used while selecting edits.
 public alias ClaimWords = ptr<storage, array<atomic<u32>>, read_write>;
@@ -198,9 +203,43 @@ fn words_for_bits(bits: u32) -> u32 {
 }
 
 // Returns mesh `m`'s descriptor and whether it passes every check that
-// needs only the header and that descriptor. `claim_words` and `edit_words`
-// are the lengths in words of the claim and edit buffers the kernel will
-// pass, such as `arrayLength(&claims)`.
+// needs only the header and that descriptor, for a kernel that edits the
+// mesh with the flip functions. `claim_words` and `edit_words` are the
+// lengths in words of the claim and edit buffers the kernel will pass, such
+// as `arrayLength(&claims)`.
+//
+// It makes the checks of `mesh_desc_checked_rows`, and checks that the
+// mesh's flip scratch, sized by `flip_claim_words` and `flip_edit_words`,
+// lies inside the claim and edit buffers.
+//
+// It does not check other meshes' ranges, the caller's own arrays or the
+// mesh's topology. The result is read from storage, so a kernel that
+// branches on `ok` around a barrier must first make it workgroup-uniform,
+// for example with Nibe's `broadcast_u32` from one lane.
+public fn mesh_desc_checked(mesh: MeshWords, m: u32, claim_words: u32, edit_words: u32) -> CheckedMeshDesc {
+    let refused = CheckedMeshDesc(false, empty_mesh_desc());
+    let checked = mesh_desc_checked_rows(mesh, m);
+    if !checked.ok {
+        return refused;
+    }
+    let d = checked.desc;
+
+    // Flip scratch: claim words then taken bits; the result block then a
+    // candidate and a status per edge.
+    if d.claim_base > claim_words || d.vertex_capacity > claim_words - d.claim_base
+        || words_for_bits(d.vertex_capacity) > claim_words - d.claim_base - d.vertex_capacity {
+        return refused;
+    }
+    if d.edit_base > edit_words || FLIP_RESULT_WORDS > edit_words - d.edit_base
+        || d.edge_capacity > (edit_words - d.edit_base - FLIP_RESULT_WORDS) / (FLIP_CANDIDATE_WORDS + 1u) {
+        return refused;
+    }
+    return checked;
+}
+
+// Returns mesh `m`'s descriptor and whether its header and rows pass every
+// check that needs only the header and that descriptor, for a kernel that
+// reads the mesh and uses no scratch, such as one running queries.
 //
 // It checks that:
 // - the header holds `MESH_MAGIC` and `MESH_LAYOUT_VERSION`, its total
@@ -209,15 +248,12 @@ fn words_for_bits(bits: u32) -> u32 {
 // - each count is at most its capacity, and the edge capacity at most
 //   `MAX_EDGE_CAPACITY`;
 // - each of the four relations' ranges lies inside the total length, after
-//   the header and descriptor table, and clear of the other three;
-// - the mesh's flip scratch, sized by `flip_claim_words` and
-//   `flip_edit_words`, lies inside the claim and edit buffers.
+//   the header and descriptor table, and clear of the other three.
 //
-// It does not check other meshes' ranges, the caller's own arrays or the
-// mesh's topology. The result is read from storage, so a kernel that
-// branches on `ok` around a barrier must first make it workgroup-uniform,
-// for example with Nibe's `broadcast_u32` from one lane.
-public fn mesh_desc_checked(mesh: MeshWords, m: u32, claim_words: u32, edit_words: u32) -> CheckedMeshDesc {
+// It does not check scratch, other meshes' ranges, the caller's own arrays
+// or the mesh's topology. The result is read from storage, so a kernel that
+// branches on `ok` around a barrier must first make it workgroup-uniform.
+public fn mesh_desc_checked_rows(mesh: MeshWords, m: u32) -> CheckedMeshDesc {
     let refused = CheckedMeshDesc(false, empty_mesh_desc());
 
     // The header, then the descriptor table, against the buffer's length.
@@ -260,16 +296,6 @@ public fn mesh_desc_checked(mesh: MeshWords, m: u32, claim_words: u32, edit_word
         return refused;
     }
 
-    // Flip scratch: claim words then taken bits; the result block then a
-    // candidate and a status per edge.
-    if d.claim_base > claim_words || d.vertex_capacity > claim_words - d.claim_base
-        || words_for_bits(d.vertex_capacity) > claim_words - d.claim_base - d.vertex_capacity {
-        return refused;
-    }
-    if d.edit_base > edit_words || FLIP_RESULT_WORDS > edit_words - d.edit_base
-        || d.edge_capacity > (edit_words - d.edit_base - FLIP_RESULT_WORDS) / (FLIP_CANDIDATE_WORDS + 1u) {
-        return refused;
-    }
     return CheckedMeshDesc(true, d);
 }
 
@@ -339,11 +365,13 @@ public fn vertex_edge(mesh: MeshWords, d: MeshDesc, v: u32) -> u32 {
 
 // Sets the VE word of vertex `v` of mesh `d` to `packed`, which must be
 // `edge << 1 | end` for an edge whose EV word `end` is `v`, or `INVALID`.
+@if(!mesh_read_only)
 public fn set_vertex_edge(mesh: MeshWords, d: MeshDesc, v: u32, packed: u32) {
     (*mesh)[d.ve + v] = packed;
 }
 
 // Sets the vertices of edge `e`, in stored order.
+@if(!mesh_read_only)
 public fn set_edge_vertices(mesh: MeshWords, d: MeshDesc, e: u32, ends: vec2u) {
     let at = d.ev + 2u * e;
     (*mesh)[at] = ends.x;
@@ -352,6 +380,7 @@ public fn set_edge_vertices(mesh: MeshWords, d: MeshDesc, e: u32, ends: vec2u) {
 
 // Sets the two faces of edge `e`: the one that runs it in stored order, then
 // the one that runs it reversed.
+@if(!mesh_read_only)
 public fn set_edge_faces(mesh: MeshWords, d: MeshDesc, e: u32, faces: vec2u) {
     let at = d.ef + 2u * e;
     (*mesh)[at] = faces.x;
@@ -360,11 +389,13 @@ public fn set_edge_faces(mesh: MeshWords, d: MeshDesc, e: u32, faces: vec2u) {
 
 // Sets the face of edge `e` on one side: the side that runs it in stored
 // order when `reversed` is false, the other side otherwise.
+@if(!mesh_read_only)
 public fn set_edge_face(mesh: MeshWords, d: MeshDesc, e: u32, reversed: bool, f: u32) {
     (*mesh)[d.ef + 2u * e + select(0u, 1u, reversed)] = f;
 }
 
 // Sets the three packed FE words of face `f`, in winding order.
+@if(!mesh_read_only)
 public fn set_face_edges(mesh: MeshWords, d: MeshDesc, f: u32, edges: vec3u) {
     let at = d.fe + 3u * f;
     (*mesh)[at] = edges.x;

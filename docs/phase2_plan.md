@@ -463,3 +463,48 @@ Recorded while building P2.1 and P2.2, on 9 December 2026.
   for it, as the plan asks, so a caller has no signal of refusal from the
   kernel; the old block, or uninitialised words, remain. Whether refusal
   needs a channel of its own is for the owner.
+
+Recorded while building P2.3, on 9 December 2026.
+
+- **Fork 5 works as planned.** `@if(mesh_read_only)` / `@else` on the
+  `MeshWords` alias switches it to read access, and `@if(!mesh_read_only)`
+  leaves out the five layout setters, `flip_quad` and the imports of the
+  setters in `quad.wesl`. The query kernel links with the condition and
+  binds the mesh `var<storage, read>`; Tint accepts it, and Naga accepts it
+  when its pipelines are created. The flip kernel no longer links with the
+  condition (`quad` has no `flip_quad`), and without it every link is as
+  before. `batch.wesl` and `select.wesl` carry no condition: they only
+  edit, and a read-only link must not import them.
+- **The one-edge step lives in its own module, `shaders/flat/fan.wesl`.**
+  `query.wesl` imports `quad.wesl` for `edge_diamond`, and `quad.wesl`'s
+  `edge_joined` now uses the step too, so the step could live in neither
+  without a cyclic import. `fan_edge(mesh, d, word, forward)` turns either
+  way: the vertex walk goes forward, and `edge_joined`'s two legs go
+  backward then forward, as before.
+- **The step makes only `edge_joined`'s old checks.** That the word's end
+  of the edge is the walk's vertex, and that the far end is below the
+  vertex count, are checked in `vertex_fan_next`, not in the shared step,
+  so `edge_joined` answers exactly as before on any input.
+- **`vertex_fan_from_seed(v, seed, limit)`** is the "second function";
+  `vertex_fan_begin` checks `v` and loads its VE word into it. The walk is
+  a value advanced by `vertex_fan_next`, like the old `FanWalk`. A walk
+  that would take more steps than the mesh has edges ends broken, since no
+  vertex has that many.
+- **A checked load for kernels without scratch.** `mesh_desc_checked_rows`
+  makes every check of `mesh_desc_checked` except the scratch check, which
+  now calls it. The query kernel uses it, since it binds no claim or edit
+  buffer.
+- **`face_corners`**, a checked `face_vertices` returning `INVALID` when an
+  index is out of range, was added to `query.wesl` so the query kernel can
+  read positions safely on any accepted mesh.
+- **The query kernel has two entry points**, `geometry` and `topology`,
+  so each stays within the default limit of eight storage buffers. The
+  topology entry point also reports the existing-edge check per edge, which
+  is how its exact equality with the CPU model is tested on broken
+  relations.
+- **Smoothing keeps boundary vertices fixed**, and vertices with no edge or
+  whose walk did not finish. The plan did not say.
+- **Moving `edge_joined` onto the shared step touched `quad.wesl` only**
+  (the `FanWalk` struct, `fan_step`, `fan_walk`, the start of
+  `edge_joined`, and an import of `fan`). Reverting that file's step-5
+  hunks restores the old walk; nothing else depends on them.
