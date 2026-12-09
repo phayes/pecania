@@ -4,6 +4,10 @@
 //! Correctness: `cargo test --lib spike_ -- --ignored --nocapture`.
 use super::bench::wait;
 use super::bench_meshes::BenchMesh;
+use super::flat::kernel::{FlipKernel, Params as FlatParams, Rule as FlatRule};
+use super::flat::layout::{FlatBatch as PackedBatch, MeshInput};
+use super::flat::validate::check_relations;
+use super::flat::variants::{Variant, VariantBatch};
 use super::spike_a::{Rule, ScratchA, SpikeA, StatsA};
 use super::spike_b::{BatchB, ScratchB2, SpikeB, SpikeB2, StatsB, StatsB2};
 use super::spike_baseline::{Baseline, BaselineBatch, BaselineInput, BaselineStats};
@@ -16,6 +20,9 @@ use std::time::Duration;
 const MAX_ROUNDS: u32 = 48;
 /// Batches allowed before a settle is reported as not finished.
 const MAX_BATCHES: u32 = 400;
+/// The note on rows that settle in one dispatch.
+const IN_KERNEL_NOTE: &str =
+    "one dispatch; batches = passes of the mesh that ran most; rounds not recorded";
 
 /// A mixed batch for the correctness tests: the four inputs at about `faces`
 /// triangles, each nudged differently, so every mesh in the batch differs
@@ -116,6 +123,56 @@ fn check_triangles(
                 .map(|&[x, y, z]| [x, y, z, 1.])
                 .collect();
             spike_mesh::violations(&positions, triangles)
+        })
+        .collect()
+}
+
+/// How a library-kernel row runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Schedule {
+    /// One dispatch of one pass requesting every edge.
+    AllEdges,
+    /// Delaunay batches as variant A runs them: one pass per dispatch, the
+    /// seed set to the batch's index, a readback between dispatches, until
+    /// a batch flips nothing.
+    PerDispatch,
+    /// Delaunay passes in one dispatch, seed 0, until each mesh settles.
+    InKernel,
+}
+
+/// Lays `meshes` out in the library's packed layout with no spare rows.
+fn packed(meshes: &[BenchMesh]) -> PackedBatch {
+    let inputs: Vec<_> = meshes
+        .iter()
+        .map(|m| MeshInput::new(&m.positions, &m.triangles))
+        .collect();
+    PackedBatch::build(&inputs).expect("the spike's inputs lay out")
+}
+
+/// Panics unless every mesh of `words`, a packed buffer in `batch`'s
+/// layout, has consistent relations and is still a valid surface over the
+/// vertices, faces and edge counts of its input. Returns each mesh's
+/// remaining Delaunay violations.
+fn check_packed(
+    kernel: &str,
+    inputs: &[BenchMesh],
+    batch: &PackedBatch,
+    words: &[u32],
+) -> Vec<Violations> {
+    assert_eq!(inputs.len(), batch.descs.len());
+    inputs
+        .iter()
+        .zip(&batch.descs)
+        .enumerate()
+        .map(|(m, (input, d))| {
+            let fail = |e: String| panic!("{kernel}, mesh {m} ({}): {e}", input.name);
+            let relations = batch.relations(words, m);
+            check_relations(&relations.ev, &relations.fe, &relations.ef).unwrap_or_else(fail);
+            let triangles = relations.triangles();
+            spike_mesh::check_edited(&input.triangles, input.positions.len(), &triangles)
+                .unwrap_or_else(fail);
+            let positions = &batch.positions[d.vertex_base as usize..][..d.vertex_count as usize];
+            spike_mesh::violations(positions, &triangles)
         })
         .collect()
 }
@@ -661,6 +718,95 @@ impl Bench<'_> {
         out
     }
 
+    /// Times `kernel`, the library's flip kernel or a variant of it, on fresh
+    /// uploads of `batch` in `variant`'s layout. `schedule` says whether it
+    /// requests every edge once or settles the Delaunay rule, and how.
+    /// Returns the outcome and the last run's meshes as a packed buffer in
+    /// `batch`'s layout.
+    fn flat(
+        &self,
+        kernel: &FlipKernel,
+        variant: Variant,
+        inputs: &[BenchMesh],
+        batch: &PackedBatch,
+        schedule: Schedule,
+    ) -> (Outcome, Vec<u32>) {
+        let (device, queue) = (self.device, self.queue);
+        let mut out = Outcome {
+            runs: Vec::new(),
+            left: Vec::new(),
+            resident: 0,
+            scratch: 0,
+        };
+        let mut words = Vec::new();
+        for run in 0..self.warmup + self.runs {
+            let gpu = VariantBatch::upload(device, batch, variant, 0);
+            wait(device);
+            let mut total = Run::default();
+            let mut rounds = vec![0; batch.descs.len()];
+            loop {
+                // One dispatch: one batch, or every pass of an in-kernel settle.
+                let params = match schedule {
+                    Schedule::AllEdges => FlatParams::once(FlatRule::All, 0),
+                    Schedule::PerDispatch => FlatParams::once(FlatRule::Delaunay, total.batches),
+                    Schedule::InKernel => FlatParams {
+                        passes: MAX_BATCHES,
+                        ..FlatParams::once(FlatRule::Delaunay, 0)
+                    },
+                };
+                let params = FlatParams {
+                    rounds: MAX_ROUNDS,
+                    ..params
+                };
+                let sample = self.timer.sample(device, queue, |encoder| {
+                    gpu.encode(device, encoder, kernel, params);
+                });
+                let results = gpu.result_blocks(device, queue);
+
+                // Count what it did, the way variant A is counted.
+                for (sum, r) in rounds.iter_mut().zip(&results) {
+                    *sum += r.last.rounds;
+                    assert_eq!(r.last.retry, 0, "{} ran out of rounds", variant.name());
+                    if schedule == Schedule::InKernel {
+                        assert!(r.settled, "{} did not settle", variant.name());
+                    }
+                }
+                total.gpu += sample.gpu;
+                total.wall += sample.wall;
+                total.passes += sample.passes;
+                if schedule == Schedule::InKernel {
+                    total.batches = results.iter().map(|r| r.passes).max().unwrap_or(0);
+                    total.flips = results.iter().map(|r| u64::from(r.flips_total)).sum();
+                    break;
+                }
+                let flipped: u64 = results.iter().map(|r| u64::from(r.last.flipped)).sum();
+                total.batches += 1;
+                total.flips += flipped;
+                if schedule == Schedule::AllEdges || flipped == 0 {
+                    break;
+                }
+                assert!(
+                    total.batches < MAX_BATCHES,
+                    "{} did not settle",
+                    variant.name()
+                );
+            }
+            if schedule != Schedule::InKernel {
+                total.rounds = rounds.into_iter().max().unwrap_or(0);
+            }
+            if run >= self.warmup {
+                out.runs.push(total);
+            }
+            if run + 1 == self.warmup + self.runs {
+                words = gpu.mesh_words(device, queue);
+                out.left = check_packed(variant.name(), inputs, batch, &words);
+                out.resident = gpu.resident_bytes();
+                out.scratch = gpu.scratch_bytes();
+            }
+        }
+        (out, words)
+    }
+
     /// Times today's flip query on fresh uploads of `input`, like
     /// [`variant_a`](Self::variant_a).
     fn baseline(
@@ -766,7 +912,10 @@ fn print_row(input: &str, meshes: usize, faces: usize, kernel: &str, out: &Outco
 /// - `MOPMESH_BENCH_FACES`: target faces per mesh, default `8192`.
 /// - `SPIKE_BATCHES`: comma-separated meshes per batch, default `1,8,64,256`.
 /// - `SPIKE_LANES`: comma-separated workgroup sizes, default `128,256`.
-/// - `SPIKE_KERNELS`: any of `baseline,a,b`, default all three.
+/// - `SPIKE_KERNELS`: any of `baseline,a,b,lib,pending,one-word,wg,split`,
+///   default all. `lib` is the library's flip kernel (`flat_flip`); the
+///   last four are its benchmark-only variants in `flat::variants`, which
+///   run only where `lib` runs too, since their output is checked against it.
 /// - `MOPMESH_BENCH_RUNS`: timed runs per row, default 5, after 1 warm-up.
 #[test]
 #[ignore = "benchmark; run in release with --ignored --nocapture"]
@@ -790,7 +939,10 @@ fn spike_workgroup_mesh_benchmark() {
     let faces = numbers("MOPMESH_BENCH_FACES", "8192")[0];
     let batch_sizes = numbers("SPIKE_BATCHES", "1,8,64,256");
     let lane_counts = numbers("SPIKE_LANES", "128,256");
-    let kernels = setting("SPIKE_KERNELS", "baseline,a,b");
+    let kernels = setting(
+        "SPIKE_KERNELS",
+        "baseline,a,b,lib,pending,one-word,wg,split",
+    );
     let wants = |kernel: &str| kernels.split(',').any(|k| k.trim() == kernel);
 
     // Open the default adapter with its own limits and timestamps.
@@ -832,6 +984,27 @@ fn spike_workgroup_mesh_benchmark() {
         .map(|&l| SpikeB::new(&device, l))
         .collect();
     let b2: Vec<SpikeB2> = b.iter().map(|k| SpikeB2::new(&device, k.lanes)).collect();
+    let library: Vec<(u32, FlipKernel)> = lane_counts
+        .iter()
+        .filter(|_| wants("lib"))
+        .map(|&l| (l, Variant::Library.kernel(&device, l, false, 0)))
+        .collect();
+    // Each variant, and whether its pipeline zero-fills workgroup memory.
+    let variants: Vec<(Variant, bool)> = [
+        ("pending", Variant::PendingClear, false),
+        ("one-word", Variant::OneWord, false),
+        ("split", Variant::Split, false),
+        ("wg", Variant::WorkgroupClaims, false),
+        ("wg", Variant::WorkgroupClaims, true),
+    ]
+    .into_iter()
+    .filter(|&(name, _, _)| wants(name))
+    .map(|(_, variant, zero_fill)| (variant, zero_fill))
+    .collect();
+    println!(
+        "A and the library kernel and its variants skip workgroup zero-fill unless a row says otherwise; workgroup memory limit {} bytes",
+        device.limits().max_compute_workgroup_storage_size
+    );
 
     for settle in [false, true] {
         println!(
@@ -890,6 +1063,65 @@ fn spike_workgroup_mesh_benchmark() {
                             &out,
                             "",
                         );
+                    }
+                }
+                if !library.is_empty() {
+                    let batch = packed(&copies);
+                    for (lanes, kernel) in &library {
+                        // The library kernel: as variant A runs, and for a
+                        // settle also with every pass in one dispatch.
+                        let schedules = if settle {
+                            vec![Schedule::PerDispatch, Schedule::InKernel]
+                        } else {
+                            vec![Schedule::AllEdges]
+                        };
+                        let mut reference = Vec::new();
+                        for schedule in schedules {
+                            let (out, words) =
+                                bench.flat(kernel, Variant::Library, &copies, &batch, schedule);
+                            let (name, note) = if schedule == Schedule::InKernel {
+                                reference = words;
+                                (format!("L {lanes}, in-kernel"), IN_KERNEL_NOTE)
+                            } else {
+                                if schedule == Schedule::AllEdges {
+                                    reference = words;
+                                }
+                                (format!("L {lanes}"), "")
+                            };
+                            print_row(&input.name, meshes, total_faces, &name, &out, note);
+                        }
+
+                        // Its variants, each checked against its output.
+                        let schedule = if settle {
+                            Schedule::InKernel
+                        } else {
+                            Schedule::AllEdges
+                        };
+                        let claim_words = Variant::claim_words(&batch);
+                        for &(variant, zero_fill) in &variants {
+                            let kernel = variant.kernel(&device, *lanes, zero_fill, claim_words);
+                            let (out, words) =
+                                bench.flat(&kernel, variant, &copies, &batch, schedule);
+                            assert!(
+                                words == reference,
+                                "{} differs from the library kernel",
+                                variant.name()
+                            );
+                            let mut name = format!("L {lanes} {}", variant.name());
+                            if zero_fill {
+                                name += ", zero-fill";
+                            }
+                            let mut notes = Vec::new();
+                            if variant == Variant::WorkgroupClaims {
+                                notes.push(format!("{} B of workgroup claims", 4 * claim_words));
+                            }
+                            if settle {
+                                name += ", in-kernel";
+                                notes.push(IN_KERNEL_NOTE.to_string());
+                            }
+                            let note = notes.join("; ");
+                            print_row(&input.name, meshes, total_faces, &name, &out, &note);
+                        }
                     }
                 }
                 for (kernel, (grouped, labels)) in b.iter().zip(&grouped) {

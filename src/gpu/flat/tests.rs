@@ -497,6 +497,18 @@ fn flat_export_wgsl() {
     );
     write("flat_flip_fault.wgsl", &compile("flat_flip_fault"));
     write("flat_consumer.wgsl", &link_consumer());
+    for name in [
+        "flat_bench_pending",
+        "flat_bench_one_word",
+        "flat_bench_split",
+    ] {
+        write(&format!("{name}.wgsl"), &compile(name));
+    }
+    // The workgroup-claims variant at its largest benchmarked size.
+    write(
+        "flat_bench_wg_claims.wgsl",
+        &super::kernel::compile_with("flat_bench_wg_claims", &[("CLAIM_WORDS", 7680)]),
+    );
 }
 
 /// Links `tests/shaders/flat_consumer.wesl` as a downstream crate would:

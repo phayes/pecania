@@ -226,6 +226,46 @@ impl VariantBatch {
             .collect()
     }
 
+    /// Each mesh's result block alone, copied out of the edit buffer so
+    /// that only those words cross to the CPU. Blocks until the GPU has
+    /// finished all submitted work.
+    pub fn result_blocks(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<Results> {
+        // Gather the blocks into one small buffer.
+        let block = u64::from(FLIP_RESULT_WORDS) * 4;
+        let gathered = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("flat result blocks"),
+            size: block * self.gpu.descs.len().max(1) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        for (m, d) in self.gpu.descs.iter().enumerate() {
+            let from = u64::from(d.edit_base) * 4;
+            encoder.copy_buffer_to_buffer(
+                &self.gpu.edits,
+                from,
+                &gathered,
+                block * m as u64,
+                block,
+            );
+        }
+        queue.submit([encoder.finish()]);
+
+        // Decode them as if each started an edit buffer.
+        let words = read_words(device, queue, &gathered);
+        words
+            .chunks(FLIP_RESULT_WORDS as usize)
+            .take(self.gpu.descs.len())
+            .map(|w| {
+                let d = MeshDesc {
+                    edit_base: 0,
+                    ..self.gpu.descs[0]
+                };
+                super::kernel::results(w, &d)
+            })
+            .collect()
+    }
+
     /// Bytes of resident topology: the mesh buffer, and for
     /// [`Variant::Split`] its relation buffers.
     pub fn resident_bytes(&self) -> u64 {
