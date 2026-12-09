@@ -47,8 +47,13 @@ Decided on 8 December 2026. The
 
 ### The workgroup tier
 
-Not built as library code. A throwaway spike measured its design for edge
-flips on meshes of about 8K faces, in batches of 1 to 256 meshes:
+Edge flips are built as library code (refactor phase 1, 8 December 2026):
+binding-free WESL under `shaders/flat/` for the packed layout, the edge
+quad and existing-edge check, selection and the batch functions, with a
+crate kernel, a CPU model and GPU tests that match it word for word. It has
+not been benchmarked yet; the measurements below are the spike's. A
+throwaway spike measured the design for edge flips on meshes of about 8K
+faces, in batches of 1 to 256 meshes:
 
 - One Delaunay settle took 31–167x less GPU time than the legacy code, and
   one all-edges batch 3–23x less (median times; the low end is at 8
@@ -63,7 +68,8 @@ flips on meshes of about 8K faces, in batches of 1 to 256 meshes:
 Limits of that evidence: flips only, one mesh size, one run of the matrix,
 one Apple M1 Max through Metal. Tint later found the spike kernels' barriers
 in uniform control flow (step 0.3). The spike's kernel is limited to 65,535
-edges per mesh.
+edges per mesh; the library kernel is not, and is tested on a mesh with
+about 119,000 edges.
 
 The toolchain moved to the `phayes/wgpu` fork on the spike branch. The whole
 existing suite passes there in release, and functions taking storage pointers

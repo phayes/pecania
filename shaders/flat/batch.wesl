@@ -17,7 +17,8 @@
 //         flip_end(&edits, s, &state, ctx);
 //     }
 //
-// Dispatch one workgroup per mesh and no more. `flip_begin`, `flip_select`,
+// Dispatch one workgroup per mesh and no more: a workgroup past the mesh
+// count would write its results over mesh 0's. `flip_begin`, `flip_select`,
 // `flip_apply`, `flip_applied`, `flip_settled` and `flip_end` contain
 // barriers: every lane must call them, in uniform control flow, in this
 // order. `flip_offer`, `flip_request`, `flip_selected` and `flip_apply_one`

@@ -54,6 +54,41 @@ fn consumer_links_and_validates_with_the_pointer_flag() {
     .expect("valid WGSL");
 }
 
+/// The flat-mesh consumer, which calls MOPMesh's `flat` functions with
+/// Nibe's `WorkgroupContext`, links into valid WGSL with one Nibe instance:
+/// a single workgroup-size override under Nibe's own name.
+#[test]
+fn flat_consumer_links_with_one_nibe_instance() {
+    let mut resolver = wesl::resolver::StandardResolver::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/shaders"
+    ));
+    resolver.add_package(&mopmesh::mopmesh::PACKAGE);
+    resolver.add_package(&nibe_gpu::nibe_gpu::PACKAGE);
+    let wgsl = wesl::Compiler::new(wesl_options::wesl_options())
+        .with_resolver(resolver)
+        .compile_module(&"package::flat_consumer".parse().unwrap())
+        .expect("flat consumer links")
+        .to_string();
+    let module = naga::front::wgsl::parse_str(&wgsl)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    )
+    .validate(&module)
+    .expect("valid WGSL");
+    let sizes: Vec<&str> = wgsl
+        .lines()
+        .filter(|line| line.starts_with("override") && line.contains("WORKGROUP_SIZE:"))
+        .collect();
+    assert_eq!(sizes.len(), 1, "{sizes:?}");
+    assert!(
+        sizes[0].contains("_1nibe_gpu_workgroup_context__1WORKGROUP_SIZE"),
+        "{sizes:?}"
+    );
+}
+
 #[test]
 fn consumer_needs_the_pointer_flag() {
     let error = link_consumer(false).expect_err("bitset_try_set is gated");

@@ -493,6 +493,16 @@ Recorded while building Phase 1 (from 8 December 2026).
   (`src/gpu/flat/tests.rs`), because it needs the crate-private builder to
   make its input. A test in a separate crate waits for the builder to be
   public (Phase 3).
+- **P1.4. The result block has no "a limit was hit" word.** It follows
+  from the counts: retry above zero means the round budget ran out, and
+  fan limit above zero means the existing-edge check gave up.
+- **P1.4. One workgroup per mesh, and no more, is a contract the kernel
+  cannot check.** A workgroup past the mesh count reads an empty
+  descriptor, whose scratch bases are zero, so its `flip_end` would
+  overwrite mesh 0's result block. The batch module's header says so.
+- **niffer version.** MOPMesh's niffer tests for `select.wesl` need niffer
+  at commit `506cd15` or later, which links a package imported by both the
+  library and a test once.
 - **P1.4. Library imports use `super::`**, like the legacy modules, so the
   same files link as `mopmesh::flat::…` for consumers and niffer and as
   `package::shaders::flat::…` from `runtime_shaders`.
