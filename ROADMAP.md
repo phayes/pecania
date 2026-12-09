@@ -257,34 +257,47 @@ path. niffer also cannot attach a buffer to a binding that a library module
 declares, such as `topology::patch_map`'s `maps`, so the legacy modules with
 their own bindings cannot be tested through it.
 
-### Refactor phase 1 — Workgroup-tier core, flips: not started
+### Refactor phase 1 — Workgroup-tier core, flips: built; benchmark gate and spike retirement left
 
 The [Phase 1 plan](docs/phase1_plan.md) is agreed (8 December 2026): three
 caller-owned storage buffers, one-word bids, a simple retry contract, and
 the flipped edge stored c to d with the caller's metadata code run around
-each flip.
+each flip. Its tasks P1.0 to P1.6 are built and verified; the plan's
+"What turned out differently" section records where the result differs.
+P1.7 (the benchmark gate, run when the owner says) and P1.8 (retiring the
+spike) are left.
 
-- [ ] 1.1 Layout module: the mesh descriptor and relation accessors as
+- [x] 1.1 Layout module: the mesh descriptor and relation accessors as
   binding-free functions over storage pointers. Settle how many buffers the
-  core binds.
-- [ ] 1.2 Edge quad and the existing-edge check, with bounded fan walks that
-  report when a bound is hit.
-- [ ] 1.3 Selection: bids, claims and rounds, with no 65,535-edge limit and
-  with caller-defined priorities (see the
-  [cross-cutting requirement](#cross-cutting-edit-requirements)). Settle
-  where scratch lives.
-- [ ] 1.4 The caller's rule runs in the caller's kernel: the library offers
-  candidates, the caller requests, the library selects and applies.
-- [ ] 1.5 One status per requested edge.
-- [ ] 1.6 Bounded, resumable batches, and a settle that needs no CPU
-  readback.
-- [ ] 1.7 Nibe's workgroup configuration and helpers in place of
-  `PATCH_LANES` and MOPMesh's own utilities.
-- [ ] 1.8 A minimal CPU builder for the flat layout, a host test harness, a
-  CPU model of selection, and the spike's validator as test support.
-- [ ] 1.9 A downstream linking test for the new core.
-- [ ] 1.10 Decide how an edit reports what it changed, for attributes.
+  core binds. Done: `shaders/flat/layout.wesl`; three caller-owned storage
+  buffers.
+- [x] 1.2 Edge quad and the existing-edge check, with bounded fan walks that
+  report when a bound is hit. Done: `shaders/flat/quad.wesl`.
+- [x] 1.3 Selection: bids, claims and rounds, with no 65,535-edge limit.
+  Settle where scratch lives. Done: `shaders/flat/select.wesl`; scratch in
+  caller-owned storage. Caller-defined priorities (see the
+  [cross-cutting requirement](#cross-cutting-edit-requirements)) were
+  deferred out of Phase 1 by the owner, to be measured later.
+- [x] 1.4 The caller's rule runs in the caller's kernel: the library offers
+  candidates, the caller requests, the library selects and applies. Done:
+  `shaders/flat/batch.wesl`.
+- [x] 1.5 One status per requested edge, and a result block per mesh.
+- [x] 1.6 Bounded batches with the simple retry contract, and a settle that
+  needs no CPU readback: in one dispatch, or as pre-recorded dispatches.
+  Windowed long scans are left for later, as the plan allows.
+- [x] 1.7 Nibe's `WorkgroupContext`, `WORKGROUP_SIZE`, `lowbias32` and
+  bitset helpers in the new tier (the legacy code keeps `PATCH_LANES`).
+- [x] 1.8 A minimal CPU builder for the flat layout, a host test harness, a
+  CPU model of selection, and the spike's validator as test support
+  (`src/gpu/flat/`, test-only for now).
+- [x] 1.9 A downstream linking test for the new core, as far as the owner's
+  decision allows: an in-repository consumer kernel,
+  `tests/shaders/flat_consumer.wesl`, linked through MOPMesh's and Nibe's
+  packages. Packaging stays deferred.
+- [x] 1.10 Decide how an edit reports what it changed, for attributes.
+  Done: `FlipDelta`, with the caller's code before and after each flip.
 - [ ] 1.11 Delete the spike kernels; keep the report and benchmark harness.
+  Waits for the benchmark gate (plan task P1.7).
 
 ### Refactor phase 2 — The rest of the workgroup tier: not started
 

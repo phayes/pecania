@@ -12,7 +12,7 @@ pub fn check_relations(ev: &[u32], fe: &[u32], ef: &[u32]) -> Result<(), String>
     // What FE says each edge's two faces are.
     let edge_count = ev.len() / 2;
     let mut expected = vec![INVALID; ef.len()];
-    for (f, face) in fe.chunks_exact(3).enumerate() {
+    for (f, face) in fe.as_chunks::<3>().0.iter().enumerate() {
         if let Some(word) = face.iter().find(|&&w| (w >> 1) as usize >= edge_count) {
             return Err(format!("face {f}: edge {} out of range", word >> 1));
         }

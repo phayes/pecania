@@ -204,8 +204,10 @@ impl MeshRelations {
     /// Each face's three corners in winding order, read through FE and EV.
     pub fn triangles(&self) -> Vec<[u32; 3]> {
         self.fe
-            .chunks_exact(3)
-            .map(|face| [0, 1, 2].map(|i| self.ev[(2 * (face[i] >> 1) + (face[i] & 1)) as usize]))
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|face| face.map(|w| self.ev[(2 * (w >> 1) + (w & 1)) as usize]))
             .collect()
     }
 }

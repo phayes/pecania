@@ -1,7 +1,8 @@
 # Phase 1 plan: the workgroup-tier flip kernel
 
-Status: agreed on 8 December 2026, with its forks decided. Nothing here is
-built. This is the
+Status: agreed on 8 December 2026, with its forks decided. Tasks P1.0 to
+P1.6 were built the same day; P1.7 and P1.8 are left. See
+[what turned out differently](#what-turned-out-differently). This is the
 detailed plan for Phase 1 of the [refactor plan](refactor_plan.md), which
 turns the spike's variant A into supported library code, for edge flips only.
 
