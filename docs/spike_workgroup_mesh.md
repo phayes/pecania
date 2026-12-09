@@ -2,7 +2,9 @@
 
 Status: measured on 8 December 2026 on an Apple M1 Max through Metal. **No
 other backend or GPU was measured.** The code is throwaway and lives in
-`runtime_shaders/spike_*.wesl` and `src/gpu/spike_*.rs`.
+`runtime_shaders/spike_*.wesl` and `src/gpu/spike_*.rs`. The phase 1 library
+kernel was measured against variant A on 9 December 2026; see
+[Phase 1 benchmark gate (P1.7)](#phase-1-benchmark-gate-p17).
 
 The agreed outer shape is one workgroup per small mesh, many meshes per
 dispatch, and one dispatch per edit batch. This spike measures how the lanes
@@ -57,8 +59,12 @@ MOPMESH_BENCH=1 cargo test --release --lib spike_workgroup_mesh_benchmark -- --i
 Benchmark settings, all optional: `MOPMESH_BENCH_FACES` (faces per mesh,
 default 8192), `SPIKE_BATCHES` (meshes per batch, default `1,8,64,256`),
 `SPIKE_LANES` (workgroup sizes, default `128,256`), `SPIKE_KERNELS` (any of
-`baseline,a,b`), `MOPMESH_BENCH_RUNS` (timed runs per row, default 5, after
-one warm-up).
+`baseline,a,b,lib,pending,one-word,wg,split`, default all; `lib` is the
+library's flip kernel and the last four its benchmark-only variants, which
+need `lib`), `MOPMESH_BENCH_RUNS` (timed runs per row, default 5, after one
+warm-up). The library and variant rows were added for the
+[P1.7 gate](#phase-1-benchmark-gate-p17), which ran only
+`a,lib,pending,one-word,wg,split` with 9 runs per row.
 
 ## Step 0: the toolchain
 
@@ -744,3 +750,351 @@ both are fixed.
   reject it.
 - **Measure A on another backend** before the refactor depends on its
   numbers.
+
+## Phase 1 benchmark gate (P1.7)
+
+Measured on 9 December 2026, on the same Apple M1 Max through Metal as the
+spike. **Only Metal on this one GPU was measured; nothing below is known to
+hold on another backend or GPU.** This section compares the library's flip
+kernel (`runtime_shaders/flat_flip.wesl` over `shaders/flat/`, built in
+phase 1 of the refactor) with the spike's variant A, then four variants of
+the library kernel, each changing one factor, against the library kernel
+itself. It records the numbers and what they say. The tolerance and the API
+questions are left to the owner (see
+[what the owner has to decide](#what-the-owner-has-to-decide)).
+
+### Bottom line of the gate
+
+- **All edges, one batch:** the library kernel takes 0.70–1.65x A's time
+  (median ratios over the inputs and batch sizes). Most of these pairs'
+  run ranges overlap, so the run cannot tell them apart.
+- **Delaunay settle run the way A is run** (one dispatch per batch, a
+  readback between): the library kernel takes 1.07–1.52x A's time at 256
+  lanes and 1.08–1.36x at 128 lanes, plus one noisy 1-mesh row at 2.94x.
+  This is the clearest cost the gate found: roughly 10–35% more GPU time per
+  batch. Both need about the same number of batches, within two.
+- **The same settle in one dispatch** (the library's in-kernel loop): the
+  library kernel takes 0.82–1.30x A's per-dispatch time. At 256 meshes it is
+  0.82–1.08x, as fast or faster.
+- **The full clear of claims each round costs nothing measurable.** Clearing
+  only the pending candidates' corners was never clearly faster, and was up
+  to 22% slower in the settle and up to 47% slower in an all-edges batch. The extra barrier was not isolated: no variant removes it.
+  The 10–35% gap above is an upper bound on its cost, shared with every
+  other difference from A.
+- **Packed and separate buffers cannot be told apart.**
+- **One-word candidates** take about the same time (0.94–1.18x in a settle,
+  mostly 2–8% slower). They cut storage scratch from 38.5 to 14.3 bytes per
+  face.
+- **Workgroup-memory claims** help a little and can hurt a lot:
+  - For 1–8 meshes, mostly 1–10% faster in a settle, at every size, though
+    some noisy cells go the other way.
+  - At 7K vertices with 64–256 meshes, 1.07–2.0x slower.
+  - At 1K vertices, mostly within noise.
+  - Turning zero-fill on or off made no consistent difference.
+
+### What was run
+
+- **Library rows** (`L 128`, `L 256`): `flat_flip` on the spike's inputs and
+  batch sizes, next to `A 128` and `A 256` in the same run.
+  - *All edges:* one dispatch of one pass requesting every edge, seed 0.
+  - *Settle, per dispatch* (`L 256`), run the way A is run:
+    - one pass per dispatch;
+    - the seed set to the batch's index;
+    - the result blocks read back between dispatches (not timed);
+    - until a batch flips nothing.
+  - *Settle, in one dispatch* (`L 256, in-kernel`):
+    - every pass in one dispatch;
+    - seed 0 for every pass;
+    - each workgroup stops when its own mesh settles.
+
+    Its "batches" column is the most passes any mesh ran. Rounds per pass
+    are not recorded for it.
+  - All library rows allow at most 48 rounds per pass, A's limit. They
+    assert that no request was left to retry, as A's rows assert that
+    nothing was left undecided.
+- **Variant rows**, each a copy of `flat_flip` changing one factor. They run
+  on the same batch right after the library rows: all edges, or a settle in
+  one dispatch. Each must leave the library kernel's meshes exactly, word
+  for word, or the benchmark stops. Every row in the run passed that check.
+  - `pending-corner clear` (`runtime_shaders/flat_bench_pending.wesl`):
+    each selection round clears only the claim words at pending
+    candidates' corners, instead of every vertex's.
+  - `one-word candidates` (`flat_bench_one_word.wesl`): a candidate is its
+    edge alone, and selection and apply re-read the quad from the mesh.
+    Edit scratch shrinks from `16 + 6E` to `16 + 2E` words per mesh.
+  - `workgroup claims` (`flat_bench_wg_claims.wesl`): claim words and taken
+    bits live in a workgroup array sized for the batch's largest mesh,
+    instead of the claim buffer. Barriers that ordered only claims become
+    workgroup barriers. Timed with workgroup zero-fill off and on.
+  - `separate buffers` (`flat_bench_split.wesl` over
+    `runtime_shaders/flat_split/`): EV, FE and EF live in three storage
+    buffers, and the packed buffer keeps only the header and descriptors.
+    The quad, select and batch modules are byte-for-byte copies of the
+    library's, kept so by a unit test; only the layout module differs.
+- **Claim placement at three sizes.** The workgroup-claims comparison ran at
+  three mesh sizes, each for 1, 8, 64 and 256 meshes:
+  - the default inputs, about 4K vertices (4,225 on the grid, 3,962 on the
+    sphere);
+  - `MOPMESH_BENCH_FACES=2048`: 1,089 and 1,014 vertices;
+  - `MOPMESH_BENCH_FACES=14336`: 7,396 and 7,082 vertices.
+
+  The 4K inputs need 17,432 bytes of workgroup claims and the largest
+  30,512. Both exceed WebGPU's default limit of 16 KB. They run only because
+  this adapter allows 32 KB and the harness asks for the adapter's own
+  limits.
+- **The same pipeline setting everywhere.** A, the library kernel and its
+  variants all skip wgpu's workgroup zero-fill, except the rows labelled
+  `zero-fill`. The library's tests build `flat_flip` with zero-fill on; its
+  workgroup state is 60 bytes.
+- **Correctness.** Every row's last run is checked as the spike's rows were:
+  - the relations agree;
+  - the result is a valid surface with the input's vertices, faces and edge
+    counts;
+  - Delaunay violations are recounted on the CPU.
+
+  Before the run, `variants_match_the_library_kernel` checked each variant
+  against `flat_flip` from dirty scratch, at 128 and 256 lanes, with:
+  - one pass requesting every edge;
+  - a pass with only two rounds, so some requests are left to retry;
+  - up to eight passes of the valence rule.
+- **Timing and noise.** As in the spike: GPU timestamps around each compute
+  pass, and a fresh upload per run. Each row has **9** timed runs after one
+  warm-up; the spike used 5. Rows run one after another in a fixed order, so
+  a slow GPU power state can favour or penalise whichever row runs then.
+  - Ratios are of median GPU times.
+  - The range is over the four inputs.
+  - "(k/4 overlap)" means that for k of the four inputs the two rows' run
+    ranges overlap, so the difference is not separable in this run.
+- **Provenance.** Commit `aa9d309`, AC power and Low Power Mode off before
+  and after each run. The main run took 9 minutes, and the 1K and 7K runs 1
+  and 8 minutes. The commands and complete output are in
+  [the raw file](spike_workgroup_mesh_raw.md#phase-1-benchmark-gate-p17--raw-output).
+
+### Library kernel against variant A
+
+#### One batch requesting every edge: GPU ms, median (min–max)
+
+| input | kernel | 1 mesh | 8 meshes | 64 meshes | 256 meshes |
+|---|---|---:|---:|---:|---:|
+| skewed grid 65x65 | A 128 | 2.89 (2.51–3.23) | 2.31 (2.25–5.67) | 2.47 (2.42–7.39) | 12.10 (10.23–13.88) |
+|  | A 256 | 1.98 (1.75–2.11) | 1.39 (1.30–2.15) | 2.81 (1.55–4.66) | 9.14 (5.31–14.48) |
+|  | L 128 | 4.19 (3.25–5.10) | 2.89 (2.83–4.32) | 3.23 (3.19–4.47) | 10.93 (8.22–13.18) |
+|  | L 256 | 1.38 (1.35–1.43) | 2.29 (1.63–2.57) | 2.48 (1.99–5.64) | 11.25 (9.16–16.45) |
+| twisted sphere 45x90 | A 128 | 2.62 (1.98–3.27) | 2.32 (2.29–3.97) | 2.56 (2.49–5.18) | 11.96 (10.31–16.24) |
+|  | A 256 | 1.10 (1.05–1.13) | 1.35 (1.32–4.14) | 2.85 (1.96–4.48) | 12.26 (10.75–15.20) |
+|  | L 128 | 2.37 (2.34–2.42) | 2.73 (2.70–4.10) | 3.00 (2.99–6.78) | 9.46 (7.80–15.55) |
+|  | L 256 | 1.30 (1.27–1.50) | 2.22 (1.57–2.50) | 2.39 (1.84–4.83) | 13.46 (10.41–17.65) |
+| skewed grid 65x65 shuffled | A 128 | 2.36 (2.31–5.38) | 2.81 (2.80–2.87) | 3.36 (3.33–3.42) | 11.90 (9.91–15.95) |
+|  | A 256 | 1.28 (1.25–1.34) | 1.74 (1.68–5.19) | 2.45 (2.35–5.29) | 12.09 (9.07–16.95) |
+|  | L 128 | 2.80 (2.72–2.87) | 3.45 (3.35–4.54) | 3.94 (3.87–5.82) | 11.87 (10.40–18.41) |
+|  | L 256 | 1.55 (1.48–1.59) | 2.10 (2.00–3.22) | 2.62 (2.57–4.31) | 12.63 (9.63–16.13) |
+| twisted sphere 45x90 shuffled | A 128 | 2.27 (2.21–3.96) | 2.79 (2.74–3.60) | 3.30 (3.28–4.79) | 11.06 (10.17–13.54) |
+|  | A 256 | 1.25 (1.20–1.28) | 1.74 (1.68–5.09) | 2.33 (2.29–6.41) | 11.54 (8.17–15.88) |
+|  | L 128 | 2.67 (2.63–3.41) | 3.36 (3.28–4.71) | 4.69 (3.91–6.08) | 12.88 (11.50–15.04) |
+|  | L 256 | 1.49 (1.47–1.56) | 2.04 (2.01–5.82) | 2.63 (2.58–4.43) | 11.96 (10.29–17.10) |
+
+| ratio | 1 mesh | 8 meshes | 64 meshes | 256 meshes |
+|---|---:|---:|---:|---:|
+| L 128 / A 128 | 0.90–1.45x (3/4 overlap) | 1.18–1.25x (3/4 overlap) | 1.17–1.42x (3/4 overlap) | 0.79–1.16x (4/4 overlap) |
+| L 256 / A 256 | 0.70–1.21x | 1.17–1.65x (4/4 overlap) | 0.84–1.13x (4/4 overlap) | 1.04–1.23x (4/4 overlap) |
+
+- **A's own times moved since the spike's run.** `A 256` on the grid at 1
+  mesh took 1.98 ms here and 1.08 ms on 8 December, with ranges that do not
+  overlap. The library row beside it, at 1.38 ms, is faster. Treat these
+  single-mesh all-edges rows as noise-limited too.
+- **Both kernels do about the same work.** The library ran 5–6 rounds where
+  A ran 6. It flipped within 5% as many edges: different selections, both
+  valid.
+
+#### Delaunay settle: total GPU ms, median (min–max)
+
+| input | kernel | 1 mesh | 8 meshes | 64 meshes | 256 meshes |
+|---|---|---:|---:|---:|---:|
+| skewed grid 65x65 | A 128 | 4.11 (4.03–4.14) | 4.37 (4.36–4.89) | 4.86 (4.79–5.78) | 17.24 (15.13–20.40) |
+|  | A 256 | 2.24 (2.21–2.46) | 2.65 (2.60–3.83) | 3.07 (3.05–8.66) | 18.82 (14.75–22.33) |
+|  | L 128 | 12.07 (5.03–15.81) | 5.75 (5.66–6.06) | 6.22 (6.17–6.25) | 20.35 (18.16–26.93) |
+|  | L 128, in-kernel | 4.69 (4.31–6.58) | 5.66 (5.56–8.22) | 6.13 (6.06–6.17) | 15.70 (15.52–16.48) |
+|  | L 256 | 2.86 (2.84–3.03) | 3.96 (3.55–5.14) | 4.05 (4.02–4.05) | 21.38 (17.37–27.48) |
+|  | L 256, in-kernel | 2.50 (2.48–2.53) | 3.32 (3.30–5.42) | 3.82 (3.80–3.86) | 15.63 (15.33–18.34) |
+| twisted sphere 45x90 | A 128 | 6.95 (6.51–7.50) | 12.42 (12.10–16.29) | 16.84 (13.46–17.62) | 41.24 (39.92–42.08) |
+|  | A 256 | 3.75 (3.67–3.77) | 7.55 (7.41–7.65) | 8.68 (8.60–8.92) | 39.59 (38.84–46.39) |
+|  | L 128 | 8.62 (8.45–8.68) | 16.85 (16.65–17.88) | 18.28 (18.01–21.72) | 50.57 (48.43–59.28) |
+|  | L 128, in-kernel | 6.96 (6.91–8.12) | 15.59 (15.25–15.69) | 17.71 (17.59–18.01) | 42.24 (42.09–43.82) |
+|  | L 256 | 5.06 (4.88–5.48) | 10.28 (10.16–10.41) | 13.19 (11.83–14.56) | 53.21 (51.26–59.58) |
+|  | L 256, in-kernel | 4.06 (4.03–4.79) | 9.55 (9.47–9.99) | 10.74 (10.65–11.35) | 42.85 (42.11–43.94) |
+| skewed grid 65x65 shuffled | A 128 | 4.16 (4.11–4.50) | 5.33 (5.23–5.36) | 7.26 (7.21–8.20) | 26.13 (25.49–28.12) |
+|  | A 256 | 2.41 (2.38–2.72) | 3.95 (3.89–4.50) | 5.95 (5.92–6.97) | 24.44 (22.42–29.52) |
+|  | L 128 | 5.47 (5.28–5.99) | 6.87 (6.82–11.00) | 8.59 (8.46–9.33) | 28.50 (27.76–34.73) |
+|  | L 128, in-kernel | 5.01 (4.85–5.23) | 6.67 (6.50–6.79) | 8.11 (8.04–8.93) | 25.33 (25.25–26.68) |
+|  | L 256 | 3.11 (3.05–3.20) | 4.72 (4.58–6.37) | 7.15 (6.74–7.82) | 26.91 (25.59–29.70) |
+|  | L 256, in-kernel | 2.83 (2.80–2.95) | 4.26 (4.19–4.54) | 6.03 (6.01–6.08) | 22.80 (22.59–24.54) |
+| twisted sphere 45x90 shuffled | A 128 | 7.27 (7.17–7.32) | 16.77 (16.47–19.74) | 25.99 (25.95–26.48) | 103.56 (98.54–108.09) |
+|  | A 256 | 4.28 (4.24–4.31) | 14.65 (14.59–15.01) | 23.53 (23.51–23.97) | 90.89 (89.58–91.88) |
+|  | L 128 | 8.90 (8.79–8.94) | 19.48 (19.25–20.06) | 28.71 (28.57–28.73) | 111.49 (106.39–115.26) |
+|  | L 128, in-kernel | 7.91 (7.89–8.63) | 18.28 (18.03–18.39) | 24.85 (24.70–25.08) | 85.03 (82.33–95.80) |
+|  | L 256 | 5.23 (5.17–5.27) | 15.70 (15.55–15.87) | 25.70 (25.61–25.81) | 97.62 (96.57–108.94) |
+|  | L 256, in-kernel | 4.68 (4.65–4.74) | 13.78 (13.47–14.19) | 21.27 (20.68–23.93) | 87.62 (77.89–107.81) |
+
+| ratio | 1 mesh | 8 meshes | 64 meshes | 256 meshes |
+|---|---:|---:|---:|---:|
+| L 128 / A 128 | 1.22–2.94x | 1.16–1.36x (1/4 overlap) | 1.09–1.28x | 1.08–1.23x (3/4 overlap) |
+| L 128, in-kernel / A 128 | 1.00–1.20x (1/4 overlap) | 1.09–1.30x (2/4 overlap) | 0.96–1.26x (2/4 overlap) | 0.82–1.02x (2/4 overlap) |
+| L 256 / A 256 | 1.22–1.35x | 1.07–1.49x (1/4 overlap) | 1.09–1.52x (2/4 overlap) | 1.07–1.34x (2/4 overlap) |
+| L 256, in-kernel / A 256 | 1.08–1.17x | 0.94–1.26x (2/4 overlap) | 0.90–1.24x (3/4 overlap) | 0.83–1.08x (4/4 overlap) |
+
+- **About the same batches, fewer rounds.** All three schedules settled the
+  grids in 9 batches or passes. On the spheres they took 16–17 at 1 mesh
+  and 48–53 for 8 to 256 meshes (the batch waits for its slowest mesh).
+  Within any one row the schedules differ by at most two. Summed over
+  batches, the library needed slightly fewer selection rounds than A: 26
+  against 28 on the grid.
+- **Every library row left zero unblocked violations, as A did.**
+- **The 2.94x** is `L 128` on the grid at 1 mesh, whose runs spread from
+  5.03 to 15.81 ms; it is noise. Without it, the per-dispatch library settle
+  costs 1.07–1.52x A.
+- **Memory.** Resident topology is the same, 36.0–36.3 bytes per face.
+  Storage scratch is 38.5 bytes per face against A's 32.4, for the status
+  word per edge, the taken bits and the 16-word result block.
+- **What the gap measures.** The per-dispatch gap is every difference from A
+  at once: the extra barrier and clear pass per round, status words, a
+  separate taken bitset, the bounded two-fan existing-edge check, the range
+  checks added in review, and the packed layout. The variants below rule
+  out two of them, the clear pass and the packing, as measurable costs on
+  their own. None isolates the barrier.
+
+### Variants against the library kernel
+
+Median-ratio ranges against the library kernel at the same lane count, on
+the default inputs (about 4K vertices).
+
+#### One batch requesting every edge
+
+| variant / library | 1 mesh | 8 meshes | 64 meshes | 256 meshes |
+|---|---:|---:|---:|---:|
+| 128, pending-corner clear | 0.78–1.13x (2/4 overlap) | 1.15–1.22x (4/4 overlap) | 1.13–1.30x (4/4 overlap) | 0.91–1.47x (3/4 overlap) |
+| 128, one-word candidates | 0.59–1.01x (4/4 overlap) | 1.05–1.09x (4/4 overlap) | 0.93–1.08x (4/4 overlap) | 0.88–1.05x (4/4 overlap) |
+| 128, separate buffers | 0.70–1.01x (4/4 overlap) | 0.99–1.02x (4/4 overlap) | 0.85–1.35x (4/4 overlap) | 1.03–1.30x (4/4 overlap) |
+| 128, workgroup claims | 0.58–0.97x (1/4 overlap) | 0.92–0.97x (4/4 overlap) | 0.75–0.96x (3/4 overlap) | 1.07–1.45x (3/4 overlap) |
+| 128, workgroup claims, zero-fill | 0.61–0.99x (2/4 overlap) | 0.93–1.00x (4/4 overlap) | 0.72–0.98x (3/4 overlap) | 1.09–1.38x (4/4 overlap) |
+| 256, pending-corner clear | 1.12–1.39x (1/4 overlap) | 0.84–1.28x (4/4 overlap) | 1.35–1.40x (4/4 overlap) | 0.90–1.14x (4/4 overlap) |
+| 256, one-word candidates | 1.03–1.41x (4/4 overlap) | 0.75–1.08x (4/4 overlap) | 0.83–1.46x (4/4 overlap) | 0.65–1.07x (4/4 overlap) |
+| 256, separate buffers | 0.99–1.02x (4/4 overlap) | 0.74–1.12x (4/4 overlap) | 1.24–1.45x (4/4 overlap) | 0.81–1.27x (4/4 overlap) |
+| 256, workgroup claims | 0.93–1.43x (2/4 overlap) | 0.69–0.91x (4/4 overlap) | 0.84–1.24x (4/4 overlap) | 0.81–1.01x (4/4 overlap) |
+| 256, workgroup claims, zero-fill | 0.95–1.27x (2/4 overlap) | 0.71–0.95x (4/4 overlap) | 0.82–1.18x (4/4 overlap) | 0.75–0.91x (4/4 overlap) |
+
+#### Delaunay settle in one dispatch
+
+| variant / library | 1 mesh | 8 meshes | 64 meshes | 256 meshes |
+|---|---:|---:|---:|---:|
+| 128, pending-corner clear | 0.98–1.05x (4/4 overlap) | 1.03–1.07x (1/4 overlap) | 0.99–1.22x (2/4 overlap) | 1.01–1.12x (3/4 overlap) |
+| 128, one-word candidates | 0.96–1.04x (4/4 overlap) | 1.02–1.04x (2/4 overlap) | 1.02–1.05x (2/4 overlap) | 1.01–1.08x (3/4 overlap) |
+| 128, separate buffers | 0.94–1.02x (4/4 overlap) | 1.00–1.11x (4/4 overlap) | 0.98–1.02x (4/4 overlap) | 1.04–1.31x (3/4 overlap) |
+| 128, workgroup claims | 0.90–0.97x (1/4 overlap) | 0.95–1.01x (3/4 overlap) | 0.93–0.98x (2/4 overlap) | 1.06–1.63x (1/4 overlap) |
+| 128, workgroup claims, zero-fill | 0.93–0.97x (3/4 overlap) | 0.98–1.01x (4/4 overlap) | 0.96–1.06x (3/4 overlap) | 1.10–1.55x (1/4 overlap) |
+| 256, pending-corner clear | 1.05–1.06x (1/4 overlap) | 1.03–1.17x (4/4 overlap) | 1.04–1.13x (2/4 overlap) | 0.97–1.11x (3/4 overlap) |
+| 256, one-word candidates | 1.02–1.04x (3/4 overlap) | 1.02–1.14x (4/4 overlap) | 1.04–1.18x (2/4 overlap) | 0.94–1.11x (3/4 overlap) |
+| 256, separate buffers | 1.00–1.01x (4/4 overlap) | 0.98–1.64x (4/4 overlap) | 1.02–1.07x (4/4 overlap) | 0.92–1.11x (4/4 overlap) |
+| 256, workgroup claims | 0.93–0.96x | 0.95–1.45x (3/4 overlap) | 0.97–1.10x (3/4 overlap) | 0.85–0.99x (3/4 overlap) |
+| 256, workgroup claims, zero-fill | 0.94–1.02x (2/4 overlap) | 0.95–1.05x (3/4 overlap) | 0.96–1.02x (4/4 overlap) | 0.84–1.09x (3/4 overlap) |
+
+What each comparison says:
+
+- **Clearing all claims against clearing pending corners only.** The full
+  clear is not a cost worth removing. Clearing only pending corners is never
+  clearly faster. Its cells run from 3% faster to 22% slower in the settle,
+  and up to 47% slower in the all-edges batch. A likely reason, not
+  measured: it must read every candidate's status and corners to find what
+  to clear.
+
+  This bounds the clear pass, not the barrier. Both versions keep the
+  barrier after the clear. Measuring the barrier alone would need a library
+  kernel with the spike's round-stamped bids, which this gate did not build.
+- **Five-word against one-word candidates.**
+  - *Time:* the same within noise, or a few percent slower. In the settle
+    the one-word variant is 2–8% slower in most cells. Re-reading the quad
+    from the mesh costs about what reading four words from the candidate
+    list saves.
+  - *Memory:* storage scratch falls from 38.5 to 14.3 bytes per face, 16
+    bytes per edge.
+- **Packed layout against separate buffers.** No difference that this run
+  can separate. The settle's 1-mesh rows, the least noisy, are 0.94–1.02x.
+  The packed buffer costs one binding instead of three and nothing
+  measurable in time.
+- **Storage against workgroup-memory claims** are covered in the next
+  section, at three sizes. Turning zero-fill on or off made no consistent
+  difference; the cells move both ways within the noise.
+
+### Storage against workgroup-memory claims at three sizes
+
+Median-ratio ranges, workgroup claims against the library kernel at the
+same lane count, zero-fill off. "All" is one batch requesting every edge;
+"settle" is the Delaunay settle in one dispatch. The zero-fill rows are in
+the raw file and differ from these by no consistent amount.
+
+| vertices per mesh | rows | 1 mesh | 8 meshes | 64 meshes | 256 meshes |
+|---|---|---:|---:|---:|---:|
+| about 1K (4,496 B) | all, 128 | 0.30–0.98x (2/4 overlap) | 0.97–2.86x (3/4 overlap) | 0.96–2.53x (4/4 overlap) | 0.82–1.22x (4/4 overlap) |
+|  | all, 256 | 0.87–2.95x (4/4 overlap) | 0.49–2.98x (2/4 overlap) | 0.99–2.63x (4/4 overlap) | 0.80–1.17x (4/4 overlap) |
+|  | settle, 128 | 0.96–0.98x (3/4 overlap) | 0.99–1.23x (4/4 overlap) | 0.93–0.98x (4/4 overlap) | 0.92–1.14x (3/4 overlap) |
+|  | settle, 256 | 0.95–0.99x (2/4 overlap) | 0.96–0.99x (4/4 overlap) | 0.76–0.97x (4/4 overlap) | 0.97–1.15x (3/4 overlap) |
+| about 4K (17,432 B) | all, 128 | 0.58–0.97x (1/4 overlap) | 0.92–0.97x (4/4 overlap) | 0.75–0.96x (3/4 overlap) | 1.07–1.45x (3/4 overlap) |
+|  | all, 256 | 0.93–1.43x (2/4 overlap) | 0.69–0.91x (4/4 overlap) | 0.84–1.24x (4/4 overlap) | 0.81–1.01x (4/4 overlap) |
+|  | settle, 128 | 0.90–0.97x (1/4 overlap) | 0.95–1.01x (3/4 overlap) | 0.93–0.98x (2/4 overlap) | 1.06–1.63x (1/4 overlap) |
+|  | settle, 256 | 0.93–0.96x | 0.95–1.45x (3/4 overlap) | 0.97–1.10x (3/4 overlap) | 0.85–0.99x (3/4 overlap) |
+| about 7K (30,512 B) | all, 128 | 0.95–0.96x (3/4 overlap) | 0.92–0.98x (2/4 overlap) | 1.51–1.68x (1/4 overlap) | 1.58–1.92x |
+|  | all, 256 | 0.93–0.99x (4/4 overlap) | 0.48–0.98x (3/4 overlap) | 0.80–1.37x (4/4 overlap) | 1.09–1.21x (4/4 overlap) |
+|  | settle, 128 | 0.95–0.99x (2/4 overlap) | 0.96–0.98x (1/4 overlap) | 1.29–1.74x | 1.14–2.03x |
+|  | settle, 256 | 0.96–0.97x (2/4 overlap) | 0.95–0.99x (3/4 overlap) | 1.07–1.53x (1/4 overlap) | 0.99–1.24x (3/4 overlap) |
+
+The bytes are the largest input's workgroup claims at that size.
+
+- **For 1 or 8 meshes, workgroup claims are mostly 1–10% faster in the
+  settle**, at every size. The run ranges often overlap, and two noisy cells
+  go the other way (up to 1.45x).
+- **At about 7K vertices with 64 or 256 meshes they are 1.07–2.0x slower**,
+  worst at 128 lanes. A plausible cause, not measured: 30 KB of workgroup
+  memory per workgroup leaves room for only one workgroup at a time on each
+  GPU core.
+- **At about 4K vertices with 256 meshes the result splits by lane count:**
+  slower at 128 lanes, slightly faster at 256.
+- **The 1K all-edges rows are too noisy to read.** Their ratios run from
+  0.3x to 3x, and most cells overlap.
+- **Zero-fill.** The default `wgpu` zero-fill of the 30 KB array did not
+  cost a consistent amount.
+- **Portability.** Above 16 KB this placement needs an adapter whose limit
+  is higher than WebGPU's default. A shader that declares the array pays for
+  it whether a mesh uses it or not, as the plan noted.
+
+### What the owner has to decide
+
+The gate measured; it decided nothing. These are the open questions it
+informs.
+
+1. **The tolerance for "library kernel against variant A".** The plan
+   replaced "within noise of A" with a tolerance to be agreed once this cost
+   was known. Measured on Metal:
+   - all edges: 0.70–1.65x, mostly not separable;
+   - per-dispatch settle: about 1.07–1.52x;
+   - in-kernel settle: 0.82–1.30x.
+
+   Whether that is acceptable, and which schedule the tolerance applies to,
+   is the owner's call.
+2. **Whether to build a round-stamped-bid fast path** for meshes under
+   65,536 edges, as the plan allows if the cost is large. The gate shows the
+   clear pass is not the cost. It did not isolate the barrier, so the gain
+   from the fast path is unknown and at most the per-dispatch gap.
+3. **Candidate width.** Five words (the plan's default) or one word. One
+   word saves 16 bytes per edge of scratch for a few percent of settle time.
+4. **Layout.** The packed buffer showed no measurable cost against separate
+   buffers. Whether that settles the plan's "packing into one topology
+   buffer" recommendation is the owner's call.
+5. **A workgroup-memory claim specialisation.** It is worth offering only for
+   batches of few meshes, where it gains 1–10%. It loses up to 2x on many
+   large meshes, and above 16 KB it needs a non-default limit. Whether a
+   second pipeline is worth that is open.
+6. **Settling in one dispatch as the documented way to settle.** It was the
+   fastest library schedule at 64 and 256 meshes. It uses one seed for every
+   pass, which this gate did not find to slow convergence.
+7. **Another backend.** Every number here is Metal on one M1 Max. Measuring
+   another backend before the API is treated as settled remains open, as in
+   the spike's follow-ups.
