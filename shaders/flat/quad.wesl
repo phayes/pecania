@@ -2,7 +2,7 @@
 // triangles on an edge, whether its other diagonal is already an edge, and
 // the flip itself. Every function reads and writes the mesh through the
 // pointer the caller passes, and declares no bindings.
-import package::flat::layout::{
+import super::layout::{
     INVALID, MeshWords, MeshDesc, face_edges, edge_vertices, edge_faces, packed_edge,
     packed_start, pack_face_edge, set_edge_vertices, set_edge_faces, set_edge_face,
     set_face_edges,

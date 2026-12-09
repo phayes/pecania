@@ -50,6 +50,7 @@ fn main() {
         "baseline_edges",
         "baseline_face_neighbors",
         "nibe_link",
+        "flat_flip",
     ] {
         let mut options = wesl::CompileOptions::default();
         options.features.set(POINTERS_FEATURE, true);

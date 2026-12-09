@@ -437,6 +437,41 @@ Recorded while building Phase 1 (from 8 December 2026).
   limit on edge IDs. The round loop ends on a uniform count of decided
   candidates, which never needs resetting within a pass. Candidates still
   pending when the rounds run out are marked retry inside `flip_select`.
+- **P1.3. The GPU-against-model comparison** at 128 and 256 lanes runs
+  through the P1.4 kernel (`src/gpu/flat/tests.rs`), since selection needs
+  the batch functions around it. The CPU model (`src/gpu/flat/model.rs`)
+  mirrors the WESL step by step, round budget included, and a test shows
+  that its rounds pick the same set as greedy selection in bid order.
+- **P1.4. Batch functions** are `shaders/flat/batch.wesl`. Differences
+  from the sample kernel: `flip_begin` takes a `pass_index` (0 resets the
+  dispatch's totals); `flip_select` lives in `select.wesl` and takes the
+  fan limit (`FLIP_FAN_LIMIT` = 4,096 is the suggested value);
+  `flip_candidate_count` gives callers with attributes their loop bound;
+  `flip_settled` ends a settle loop. `pass` is also a reserved word. The
+  result block is 16 words: requested, flipped, retry, boundary,
+  degenerate, joined, lost, fan limit, invalid, rounds, passes, total
+  flips, converged, settled, and two reserved.
+- **P1.4. "Converged" keeps the plan's meaning**: the rule requested
+  nothing. A separate "settled" means nothing was flipped and nothing is
+  left to retry, so another pass would change nothing (requests may remain,
+  all rejected as joined, fan limit or invalid). The settle loop stops on
+  "settled". Nothing is read back from an earlier dispatch: a pre-recorded
+  sequence becomes cheap once settled because the rule's requests are all
+  rejected or absent, not because a flag says so.
+- **P1.4. The runtime kernel** (`runtime_shaders/flat_flip.wesl`, built by
+  the build script) has a third rule beside all-edges and Delaunay: valence
+  balancing, which requests an edge when its ends have at least three more
+  edges than c and d. It is exact integer arithmetic, so a settle can be
+  compared with the CPU model word for word; the Delaunay rule's GPU `f32`
+  angles cannot be. It counts valence into a sixth buffer each pass.
+- **P1.4. Fault injection** moved out of the library: a test kernel
+  (`runtime_shaders/flat_flip_fault.wesl`, compiled at test time) applies
+  through `flip_selected` and `flip_apply_one` and, when asked, corrupts
+  one EF word per flip. Without the fault it also checks the attribute path
+  against the model.
+- **P1.4. Library imports use `super::`**, like the legacy modules, so the
+  same files link as `mopmesh::flat::…` for consumers and niffer and as
+  `package::shaders::flat::…` from `runtime_shaders`.
 
 ## Done when
 

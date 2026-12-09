@@ -3,8 +3,8 @@
 // lane of one workgroup cooperating. Scratch lives in two caller-owned
 // storage buffers at the bases the mesh's descriptor gives; small shared
 // counts live in a `FlipState` the caller declares in workgroup memory.
-import package::flat::layout::{MeshWords, ClaimWords, EditWords, MeshDesc};
-import package::flat::quad::{
+import super::layout::{MeshWords, ClaimWords, EditWords, MeshDesc};
+import super::quad::{
     FLIP_PENDING, FLIP_SELECTED, FLIP_JOINED, FLIP_LOST_CLAIM, FLIP_RETRY, FLIP_FAN_LIMIT,
     FLIP_INVALID_TOPOLOGY, JOIN_NO, JOIN_YES, JOIN_LIMIT, JOIN_INVALID, quad_of, edge_joined,
 };
