@@ -61,8 +61,9 @@ flips on meshes of about 8K faces, in batches of 1 to 256 meshes:
   borders were handled, and is not pursued.
 
 Limits of that evidence: flips only, one mesh size, one run of the matrix,
-one Apple M1 Max through Metal. Barrier placement was not checked by a tool.
-The spike's kernel is limited to 65,535 edges per mesh.
+one Apple M1 Max through Metal. Tint later found the spike kernels' barriers
+in uniform control flow (step 0.3). The spike's kernel is limited to 65,535
+edges per mesh.
 
 The toolchain moved to the `phayes/wgpu` fork on the spike branch. The whole
 existing suite passes there in release, and functions taking storage pointers
@@ -108,9 +109,23 @@ Known issues, not being fixed while the code is frozen:
   but the grid in input order). The likely cause, not proven, is the
   partitioner leaving very small patches. An earlier note here said a settle
   completes at patch size 512; that held for the single meshes tested then.
-- The GPU suite does not finish in a debug build. One CPU-bound test,
+- <a id="the-slow-cavity-migration-test"></a>The GPU suite does not finish in
+  a debug build. One CPU-bound test,
   `cavity_migrate::tests::acting_patches_without_room_change_nothing`, takes
-  127 s even in release.
+  about 130 s even in release (114 s of it CPU). The cause is in the test
+  harness, `migrate_batches`: after every round it reads back the arena,
+  masks and maps and checks the whole mesh on the CPU
+  (`check_exact_ribbons` about 37% of the test thread's samples,
+  `check_invariants` 20%, readbacks 13%, the CPU model's `predict_round`
+  and `model_view` 15%, `patch_views` 5%), mostly in `BTreeSet` and
+  `BTreeMap` inserts. With no spare room (capacity 1.0) most acting patches
+  fail (35,173 failures), so the batches drain slowly: 3,869 rounds over the
+  four 4K-face meshes, two patch sizes and three batches, against about
+  1,060 rounds and 37 s for `rounds_migrate_like_the_cpu_model` at
+  capacity 1.5. A debug build multiplies the `BTree` cost. Making it fast
+  without dropping any per-round check means rewriting the frozen
+  validators in `gpu::editable::inspect` over flat arrays; checking fewer
+  rounds or meshes would weaken the test.
 - `tests/bench_delaunay.rs` cannot time its interior pass on the GPU,
   because the example opens that compute pass itself.
 
@@ -191,23 +206,38 @@ Reconsider them only for a measured need through a separate design decision.
 Step numbers match the [refactor plan](docs/refactor_plan.md), which has the
 reasoning, the open decisions and what "done" means for each phase.
 
-### Refactor phase 0 — Foundations: in progress
+### Refactor phase 0 — Foundations: done except 0.4, which needs hardware
 
 - [x] 0.1 Build on the `phayes/wgpu` fork at the commit Nibe pins. Done on
   the spike branch; the existing suite passes in release.
-- [ ] 0.2 Nibe as a path or git dependency: a `nibe_gpu` crate inside the
+- [x] 0.2 Nibe as a path or git dependency: a `nibe_gpu` crate inside the
   Nibe repository that reads its `shaders/` directly, registered in
   MOPMesh's build and runtime resolvers with the
   `unrestricted_pointer_parameters` feature on. Prove it by compiling and
   running a kernel that imports Nibe, and by a downstream test crate.
-- [ ] 0.3 Check barrier placement with Tint on the spike's kernels.
+  Done: Nibe's `crates/nibe_gpu` on its branch `claude/nibe-gpu-path-crate`,
+  taken by absolute path; `runtime_shaders/nibe_link.wesl` runs correctly
+  on Metal; `tests/nibe_package.rs` links and runs a consumer that
+  registers both packages. *Deferred to 1.9:* the transitive proof, in
+  which a public MOPMesh module calls Nibe and a downstream crate links it.
+  No such module exists yet. Consumers must register Nibe as well as
+  MOPMesh; see open decision 5 in the
+  [refactor plan](docs/refactor_plan.md#open-decisions).
+- [x] 0.3 Check barrier placement with Tint on the spike's kernels. Every
+  variant the spike's tests and benchmark compile passes Nibe's
+  `tools/tint-check` and a local `tint`; the tool rejects a deliberately
+  non-uniform copy. The [spike report](docs/spike_workgroup_mesh.md#shortcuts-taken)
+  has the commands.
 - [ ] 0.4 Rerun the spike benchmark on a second backend, ideally a discrete
   GPU. Needs hardware.
-- [ ] 0.5 Make workgroup zero-fill a per-pipeline setting, on for any kernel
-  that reaches Nibe's scratch.
-- [ ] 0.6 Record the legacy code's known issues (done, above) and fix the
-  README's GPU test command (done). Still open: find why one CPU-bound test
-  makes the debug suite impractical.
+- [x] 0.5 Make workgroup zero-fill a per-pipeline setting, on for any kernel
+  that reaches Nibe's scratch. `pipeline::compute_pipeline_with` takes the
+  pipeline's options; `compute_pipeline` keeps zero-fill off for the legacy
+  kernels.
+- [x] 0.6 Record the legacy code's known issues (done, above) and fix the
+  README's GPU test command (done). Found why the debug suite is
+  impractical; not fixed, because the code is frozen. See
+  [known issues](#the-slow-cavity-migration-test).
 
 ### Refactor phase 1 — Workgroup-tier core, flips: not started
 
@@ -229,7 +259,9 @@ reasoning, the open decisions and what "done" means for each phase.
   `PATCH_LANES` and MOPMesh's own utilities.
 - [ ] 1.8 A minimal CPU builder for the flat layout, a host test harness, a
   CPU model of selection, and the spike's validator as test support.
-- [ ] 1.9 A downstream linking test for the new core.
+- [ ] 1.9 A downstream linking test for the new core. It also completes
+  step 0.2's deferred proof: a public MOPMesh module that calls Nibe,
+  linked and run from a downstream crate.
 - [ ] 1.10 Decide how an edit reports what it changed, for attributes.
 - [ ] 1.11 Delete the spike kernels; keep the report and benchmark harness.
 

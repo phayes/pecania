@@ -1,7 +1,7 @@
 # Refactor plan: two tiers on one flat kernel
 
-Status: proposed on 8 December 2026. Nothing here is built except the
-toolchain move to the wgpu fork and the throwaway spike, both on this branch.
+Status: proposed on 8 December 2026. On this branch so far: the throwaway
+spike and Phase 0, except step 0.4, which needs hardware.
 The [spike report](spike_workgroup_mesh.md) has the measurements this plan
 rests on. The [roadmap](../ROADMAP.md) tracks progress against the phases
 below.
@@ -120,7 +120,24 @@ Each has a recommendation. They are settled in the phase named.
    spike appends candidates in whatever order lanes reach an atomic counter,
    so admitting "in lane order" over that list would not be stable. Admission
    has to follow the stable request key. Its cost is unmeasured.
-5. **How Nibe is packaged for a path dependency (Phase 0).** See step 0.2.
+5. **How Nibe is packaged for a path dependency (Phase 0).** Settled in
+   step 0.2: a `nibe_gpu` crate in Nibe's repository. One finding remains
+   open. It may be a `wesl` or Nibe issue to raise, and is not settled
+   design:
+   - *Finding, `wesl` 0.6, measured with a temporary module.* A consumer
+     that registers only MOPMesh's package still links Nibe through it. But
+     Nibe's names then mangle under the path the compiler first reached it
+     by, for example `import_2_mopmesh__1nibe_gpu_workgroup_context__1WORKGROUP_SIZE`.
+     With a second package that also depends on Nibe, the prefix follows
+     registration order (`import_2_other__…`). If the consumer also
+     registers Nibe, every reference collapses to Nibe's own names
+     (`_1nibe_gpu_…`).
+   - In every case tried, the output held one copy of each Nibe module: one
+     `WORKGROUP_SIZE` override and one scratch array, never two. So
+     registering only MOPMesh breaks the host's override names, not shared
+     state. It also leaves the consumer unable to name `WorkgroupContext`.
+   - The README therefore tells consumers to register both packages. Check
+     again when `wesl` changes how it resolves dependencies.
 6. **Device tier design (Phase 4).** Ribbons, ownership and IDs over flat
    patches are undesigned. Phase 4 opens with a design and a spike.
 
@@ -134,7 +151,7 @@ detailed on purpose; each gets its own plan when it starts.
 0.1 **Toolchain.** Done on this branch: MOPMesh builds on `phayes/wgpu` at
     the commit Nibe pins, and the existing suite passes in release.
 
-0.2 **Nibe as a dependency.** Not proven; the spike avoided Nibe.
+0.2 **Nibe as a dependency.** The spike avoided Nibe. The plan as written:
     - Nibe's repository root is the `nibe-cli` crate, and the staged
       `nibe_gpu` package under `target/nibe-package/cargo` is stale (0.1.1,
       no `workgroup` submodules). A path dependency needs a `nibe_gpu` crate
@@ -160,6 +177,18 @@ detailed on purpose; each gets its own plan when it starts.
       `collections::device` function, links, and runs correctly on Metal,
       and a separate downstream test crate does the same through MOPMesh's
       package.
+    - *Done, with one part deferred.* The first mechanism worked: Nibe's
+      `crates/nibe_gpu` (branch `claude/nibe-gpu-path-crate`) packages
+      `shaders/` in its build script. MOPMesh takes it by absolute path,
+      `/opt/nibe/crates/nibe_gpu`, and builds only while that checkout has
+      the crate. `runtime_shaders/nibe_link.wesl` calls `reduce_sum_u32` and
+      `bitset_try_set` and is checked against the CPU on Metal. The
+      downstream integration test `tests/nibe_package.rs` checks that
+      MOPMesh's package lists Nibe as a dependency, and compiles and runs a
+      consumer that registers both packages. *Deferred to 1.9:* a consumer
+      that reaches Nibe through a public MOPMesh module, because no module
+      in MOPMesh's package imports Nibe yet, and every one is frozen legacy
+      code.
 
 0.3 **Uniformity check.** WGSL requires barriers in uniform control flow, and
     no tool has checked the spike's kernels. Run them through Tint, using
@@ -168,6 +197,12 @@ detailed on purpose; each gets its own plan when it starts.
     checks the uniformity rule and nothing more. This is a gate: Phase 2
     makes counts mutable, and loop bounds read from writable storage are
     likely to fail the rule unless they pass through `workgroupUniformLoad`.
+    - *Done.* Every spike variant the tests and benchmark compile, and the
+      Nibe link kernel, pass both the Chrome check and a local `tint`. The
+      tool rejects a copy of variant A that reads its candidate count with
+      `atomicLoad`, which is the Phase 2 hazard above. The ignored test
+      `spike_export_wgsl` writes the files; rerun the check on every new
+      kernel the same way.
 
 0.4 **A second backend.** Rerun the spike benchmark on Vulkan or DX12, on a
     discrete GPU if one is available. Needs hardware from the owner.
@@ -180,11 +215,20 @@ detailed on purpose; each gets its own plan when it starts.
     (see the [Nibe table](#what-the-workgroup-tier-takes-from-nibe)). New
     kernels therefore start with zero-fill on; turning it off is a measured
     optimisation for kernels shown not to need it.
+    - *Done.* `pipeline::compute_pipeline_with` takes wgpu's compilation
+      options, whose default zero-fills, together with override constants;
+      the Nibe link kernel uses it. `compute_pipeline` keeps zero-fill off
+      for the legacy kernels. No test shows a kernel failing without
+      zero-fill on Metal, so the setting rests on Nibe's contract.
 
 0.6 **Record known issues.** Done with this plan: the roadmap lists the
     legacy flip path's settle failure, and the README's GPU test command now
-    uses a release build. Still open: find why one CPU-bound test makes the
-    debug suite impractical.
+    uses a release build.
+    - *Done:* the slow test is CPU-bound in its harness, which checks the
+      whole mesh on the CPU after each of about 3,900 rounds. The roadmap's
+      known issues have the profile and what a fix would take. Not fixed,
+      because the legacy code is frozen and a cheaper harness would check
+      less.
 
 ### Phase 1: workgroup-tier core, flips
 
@@ -240,7 +284,11 @@ The goal is the spike's variant A as supported library code.
 
 1.9 **A downstream linking test.** A separate consumer with its own bindings
     and entry point links the new core through the public package, as
-    `tests/wesl_package.rs` does for the current one.
+    `tests/wesl_package.rs` does for the current one. This also completes
+    step 0.2's deferred proof: a public MOPMesh module that calls Nibe,
+    linked and run from a downstream crate. Run it both with only MOPMesh's
+    package registered and with both packages, and recheck the mangling
+    finding under open decision 5.
 
 1.10 **Hooks for attributes.** A flip already invalidates values derived
     from its edge and two faces. Decide in this phase how an edit reports
@@ -450,7 +498,9 @@ The work itself is not started.
 - **The fork.** MOPMesh and its consumers depend on an unreleased Naga
   feature until it ships upstream. Browser support does not follow from the
   native fork.
-- **Nibe linking is unproven** until step 0.2.
+- **Nibe linking through a MOPMesh module is unproven** until step 1.9;
+  step 0.2 proved direct linking only. MOPMesh also builds only while
+  `/opt/nibe` has the `nibe_gpu` crate checked out.
 - **One workgroup is at most 256 lanes** at WebGPU's default limit. The
   workgroup tier handles a large mesh correctly but slowly; that is what the
   device tier is for.

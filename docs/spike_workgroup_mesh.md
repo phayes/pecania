@@ -667,11 +667,19 @@ this workload beyond showing the meshes were recounted.
 - **Whether A picks the same flips at every lane count was not checked
   directly.** Selection depends only on the bids, and flip counts were
   equal at 128 and 256 lanes in every row.
-- **Uniformity is by construction, not checked.** WGSL requires barriers
-  to sit in uniform control flow. The kernels read their loop bounds from
-  read-only storage, uniforms or `workgroupUniformLoad`, but no tool
-  checked this: nothing here rejected the kernels, and no Tint or browser
-  run was made.
+- **Uniformity was by construction when measured; Tint passed it later.**
+  WGSL requires barriers to sit in uniform control flow. The kernels read
+  their loop bounds from read-only storage, uniforms or
+  `workgroupUniformLoad`. Refactor step 0.3 (8 December 2026) compiled every
+  variant the tests and benchmark use (A at 128 and 256 lanes with and
+  without `FAULT`, B and B2 at 128 and 256 lanes, and the pointer check)
+  through Nibe's `tools/tint-check` (Chrome 158, SwiftShader) and a local
+  `tint` build: no errors. As a control, the same tool rejected a copy of A
+  whose candidate count was read with `atomicLoad` instead of
+  `workgroupUniformLoad`. Reproduce with
+  `MOPMESH_WGSL_EXPORT=target/wgsl-tint cargo test --release --lib
+  spike_export_wgsl -- --ignored`, then
+  `python3 /opt/nibe/tools/tint-check/check.py target/wgsl-tint`.
 - **The baseline's rounds are fixed by its code, not counted:** 8
   cross-patch rounds per batch, and up to 64 selection rounds inside each
   patch's interior pass. The tables' "A rounds" column covers A and B2 only.
