@@ -238,6 +238,18 @@ reasoning, the open decisions and what "done" means for each phase.
   impractical. Not fixed, because keeping every check means a sizeable
   rewrite of the test-only validators. See
   [known issues](#the-slow-cavity-migration-test).
+- [x] 0.7 Try moving the GPU tests to [niffer](https://github.com/phayes/niffer).
+  None moved, so the test commands are unchanged. niffer 0.1.0 links and
+  runs MOPMesh's WESL with the pointer flag and Nibe, but a niffer test is
+  one workgroup over `u32` buffers that start as one repeated word, and its
+  result is a returned value. Every GPU test here uploads host data, runs
+  the Rust host API over many workgroups and passes, and compares whole
+  buffers with a CPU model. niffer also cannot attach a buffer to a binding
+  that a library module declares, such as `topology::patch_map`'s `maps`.
+  The binding-free functions of 1.1 should fit it; write their tests for
+  niffer. The pure helpers that `tests/shaders/consumer.wesl`,
+  `geometry_consumer.wesl` and `scan_consumer.wesl` call are only linked
+  today, never run, and could become niffer tests now.
 
 ### Refactor phase 1 — Workgroup-tier core, flips: not started
 
