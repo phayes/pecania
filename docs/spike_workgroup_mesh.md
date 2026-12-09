@@ -68,17 +68,18 @@ one warm-up).
 Only `Cargo.toml` and `Cargo.lock` changed.
 
 - The whole existing suite passes on the fork:
-  `cargo test --release --all-targets -- --include-ignored`, 60 library
+  `cargo test --release --all-targets -- --include-ignored`, 61 library
   tests (the spike's included) and every integration test.
 - `src/gpu/spike_pointers.rs` runs a kernel whose functions take
   `ptr<storage, array<u32>, read_write>`, `ptr<storage, array<atomic<u32>>,
   read_write>` and a pointer to one atomic element, and call `arrayLength`
   through a pointer. It compiles through `wesl` 0.6.0 and the results read
   back from Metal are correct.
-- `wesl` passes `requires unrestricted_pointer_parameters;` through, but
-  only when the directive comes after the module's imports, and only the
-  entry module's copy is needed. wgpu needs no flag: its backends run the
-  inline pass themselves.
+- `wesl` accepts `requires unrestricted_pointer_parameters;`, but only
+  after the module's imports. The pointer kernel also compiled and ran
+  without the directive, so the fork does not demand it; whether `wesl`
+  writes it into the WGSL it emits was not checked. wgpu needed no flag:
+  the kernels ran through an ordinary `create_shader_module`.
 - Every spike kernel uses storage pointers (`spike_flat.wesl` declares no
   bindings at all), so the spike runs only on the fork. The baseline was
   measured on the same fork build.
@@ -241,7 +242,11 @@ on the last run of every benchmark row:
 
 One run of the whole matrix, 5 timed runs per row after one warm-up, at
 commit `ae29ea1` plus small edits that do not touch the timed kernels
-(the baseline's scratch accounting and two test-code checks). **Power:** AC, with
+(the baseline's scratch accounting and two test-code checks). The committed
+code differs from the measured build in one more way: `flip_quad` now tests
+a compile-time `FAULT` constant, which is 0 outside one test. A shorter run
+at the final commit (batches of 1 and 64, 2 runs per row, AC power) fell
+inside the ranges below. **Power:** AC, with
 Low Power Mode off, checked with `pmset -g batt` and `pmset -g` before and
 after the run; the system power log shows AC from 17:27 and the run started
 after that. The complete output, with wall times and per-row notes, is in
@@ -662,10 +667,14 @@ this workload beyond showing the meshes were recounted.
 - **Whether A picks the same flips at every lane count was not checked
   directly.** Selection depends only on the bids, and flip counts were
   equal at 128 and 256 lanes in every row.
-- **Uniformity is by construction, not checked.** Naga does not enforce
-  WGSL's rule that barriers sit in uniform control flow. The kernels read
-  loop bounds from read-only storage, uniforms or `workgroupUniformLoad`,
-  but no Tint or browser run confirmed it.
+- **Uniformity is by construction, not checked.** WGSL requires barriers
+  to sit in uniform control flow. The kernels read their loop bounds from
+  read-only storage, uniforms or `workgroupUniformLoad`, but no tool
+  checked this: nothing here rejected the kernels, and no Tint or browser
+  run was made.
+- **The baseline's rounds are fixed by its code, not counted:** 8
+  cross-patch rounds per batch, and up to 64 selection rounds inside each
+  patch's interior pass. The tables' "A rounds" column covers A and B2 only.
 - **The baseline's scratch bytes are computed, not measured.**
 - **Spike code has clippy warnings** (unused fields, argument counts).
 - I edited three files with small Python scripts early on (`Cargo.toml`,
@@ -692,9 +701,14 @@ this workload beyond showing the meshes were recounted.
    of 64 and 256 meshes end with a batch that flips nothing while requests
    still report `OutOfCapacity`, leaving 11–677 violations (16 and 80 on
    the sphere, 11 and 54 on the shuffled grid, 183 and 677 on the shuffled
-   sphere). `EditCapacity`'s documentation mentions running out of room only
-   for patch size 64 or less. Batches of 1 and 8 meshes also reported
-   `OutOfCapacity` requests (6–148 over a settle) but did settle.
+   sphere). Batches of 1 and 8 meshes also reported `OutOfCapacity`
+   requests (6–148 over a settle) but did settle. **Likely cause, not
+   proven:** the default split gives very uneven patches. One 8,192-face
+   grid becomes 37 patches owning between 1 and 512 faces, and
+   `EditCapacity`'s documentation says small patches fill up sooner (it
+   names patch size 64 or less). So this is probably the partitioner
+   leaving tiny patches rather than a fault in the capacity logic. Which
+   patches ran out of room was not traced.
 2. **The debug GPU suite is impractically slow** (see above). The README's
    suggested command, `cargo test --all-targets -- --include-ignored
    --nocapture`, runs it in debug.

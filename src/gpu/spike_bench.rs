@@ -869,7 +869,13 @@ fn spike_workgroup_mesh_benchmark() {
                 if let Some(kernel) = &baseline {
                     let joined = BaselineInput::new(&copies);
                     let out = bench.baseline(kernel, &copies, &joined, settle);
-                    let note = format!("{} patches", joined.mesh.patches().len());
+                    let owned = joined.mesh.patches().iter().map(|p| p.owned_face_count());
+                    let note = format!(
+                        "{} patches owning {}–{} faces",
+                        joined.mesh.patches().len(),
+                        owned.clone().min().unwrap_or(0),
+                        owned.max().unwrap_or(0)
+                    );
                     print_row(&input.name, meshes, total_faces, "baseline", &out, &note);
                 }
                 if !a.is_empty() {
