@@ -23,18 +23,21 @@ pub fn compile(name: &str, constants: &[(&str, u32)]) -> String {
 }
 
 /// Writes the WGSL of every spike kernel variant the tests and benchmark
-/// compile, plus the Nibe link kernel, to the directory named by
-/// `MOPMESH_WGSL_EXPORT`, for checking with Nibe's `tools/tint-check`.
+/// compile, plus the Nibe link kernel, for checking with Nibe's
+/// `tools/tint-check`. Writes to the directory named by
+/// `MOPMESH_WGSL_EXPORT`, or to `wgsl-tint` in the build script's output
+/// directory if it is unset, and prints the directory.
 ///
-/// Run: `MOPMESH_WGSL_EXPORT=target/wgsl cargo test --release --lib
-/// spike_export_wgsl -- --ignored`. Use a new or empty directory.
+/// Run: `MOPMESH_WGSL_EXPORT=target/wgsl-tint cargo test --release --lib
+/// spike_export_wgsl -- --ignored --nocapture`. Use a new or empty directory.
 #[test]
 #[ignore = "writes files; run on request"]
 fn spike_export_wgsl() {
-    let dir = std::path::PathBuf::from(
-        std::env::var_os("MOPMESH_WGSL_EXPORT").expect("set MOPMESH_WGSL_EXPORT"),
-    );
+    let dir = std::env::var_os("MOPMESH_WGSL_EXPORT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(env!("OUT_DIR")).join("wgsl-tint"));
     std::fs::create_dir_all(&dir).unwrap();
+    println!("spike WGSL written to {}", dir.display());
     let write = |file: String, wgsl: &str| std::fs::write(dir.join(file), wgsl).unwrap();
     for lanes in [128, 256] {
         for fault in [0, 1] {
