@@ -539,10 +539,13 @@ Recorded while building Phase 1 (from 8 December 2026).
     unit test.
   - The one-word variant rebases each mesh's edit scratch to
     `16 + 2E` words.
-- **P1.7. Not measured: the extra barrier on its own.** No variant removes
-  the barrier after the per-round clear. That would need the spike's
-  round-stamped bids inside the library kernel, which the plan did not ask
-  for. The gate bounds the clear pass, not the barrier.
+- **P1.7. A double-clear variant measures the clear and its barrier.**
+  Removing them would need the spike's round-stamped bids inside the
+  library kernel, which the plan did not ask for. Instead, a variant runs
+  the per-round clear and its barrier twice; its extra time is their cost,
+  about 2–3% of a settle. The pending-corner variant does different work,
+  so it cannot measure that cost: it only shows the alternative is not a
+  win.
 - **P1.7. Workgroup claims need raised limits.** At about 4K and 7K
   vertices they need 17 KB and 30 KB of workgroup memory, above WebGPU's
   default of 16 KB. The benchmark asks for the adapter's limits (32 KB on

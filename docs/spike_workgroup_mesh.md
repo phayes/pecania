@@ -59,12 +59,12 @@ MOPMESH_BENCH=1 cargo test --release --lib spike_workgroup_mesh_benchmark -- --i
 Benchmark settings, all optional: `MOPMESH_BENCH_FACES` (faces per mesh,
 default 8192), `SPIKE_BATCHES` (meshes per batch, default `1,8,64,256`),
 `SPIKE_LANES` (workgroup sizes, default `128,256`), `SPIKE_KERNELS` (any of
-`baseline,a,b,lib,pending,one-word,wg,split`, default all; `lib` is the
-library's flip kernel and the last four its benchmark-only variants, which
-need `lib`), `MOPMESH_BENCH_RUNS` (timed runs per row, default 5, after one
-warm-up). The library and variant rows were added for the
-[P1.7 gate](#phase-1-benchmark-gate-p17), which ran only
-`a,lib,pending,one-word,wg,split` with 9 runs per row.
+`baseline,a,b,lib,pending,double,one-word,wg,split`, default all; `lib` is
+the library's flip kernel and the last five its benchmark-only variants,
+which need `lib`), `MOPMESH_BENCH_RUNS` (timed runs per row, default 5,
+after one warm-up). The library and variant rows were added for the
+[P1.7 gate](#phase-1-benchmark-gate-p17), whose runs used 9 runs per row
+and never included `baseline` or `b`.
 
 ## Step 0: the toolchain
 
@@ -757,9 +757,10 @@ Measured on 9 December 2026, on the same Apple M1 Max through Metal as the
 spike. **Only Metal on this one GPU was measured; nothing below is known to
 hold on another backend or GPU.** This section compares the library's flip
 kernel (`runtime_shaders/flat_flip.wesl` over `shaders/flat/`, built in
-phase 1 of the refactor) with the spike's variant A, then four variants of
-the library kernel, each changing one factor, against the library kernel
-itself. It records the numbers and what they say. The tolerance and the API
+phase 1 of the refactor) with the spike's variant A. It then compares five
+variants of the library kernel, each changing one factor, against the
+library kernel itself: the plan's four comparisons, plus a double clear
+that measures what the clear pass and its barrier cost. It records the numbers and what they say. The tolerance and the API
 questions are left to the owner (see
 [what the owner has to decide](#what-the-owner-has-to-decide)).
 
@@ -776,11 +777,15 @@ questions are left to the owner (see
 - **The same settle in one dispatch** (the library's in-kernel loop): the
   library kernel takes 0.82–1.30x A's per-dispatch time. At 256 meshes it is
   0.82–1.08x, as fast or faster.
-- **The full clear of claims each round costs nothing measurable.** Clearing
-  only the pending candidates' corners was never clearly faster, and was up
-  to 22% slower in the settle and up to 47% slower in an all-edges batch. The extra barrier was not isolated: no variant removes it.
-  The 10–35% gap above is an upper bound on its cost, shared with every
-  other difference from A.
+- **One clear of every claim plus its barrier, per round, costs about 2–3%
+  of a settle.** A variant that runs them twice each round took 1.02–1.03x
+  the library kernel's time in the 1-mesh settles whose runs were tight.
+  With many meshes the difference is lost in noise. That is a small part of
+  the 10–35% gap to A, so most of the gap comes from the library's other
+  differences from A, which the gate does not separate.
+- **Clearing only pending candidates' corners is not a win.** It was never
+  clearly faster, and was up to 22% slower in the settle and up to 47%
+  slower in an all-edges batch.
 - **Packed and separate buffers cannot be told apart.**
 - **One-word candidates** take about the same time (0.94–1.18x in a settle,
   mostly 2–8% slower). They cut storage scratch from 38.5 to 14.3 bytes per
@@ -816,6 +821,9 @@ questions are left to the owner (see
   on the same batch right after the library rows: all edges, or a settle in
   one dispatch. Each must leave the library kernel's meshes exactly, word
   for word, or the benchmark stops. Every row in the run passed that check.
+  - `double clear` (`runtime_shaders/flat_bench_double_clear.wesl`, timed
+    in a fourth run): each selection round clears every claim, with the
+    barrier after it, twice.
   - `pending-corner clear` (`runtime_shaders/flat_bench_pending.wesl`):
     each selection round clears only the claim words at pending
     candidates' corners, instead of every vertex's.
@@ -824,8 +832,11 @@ questions are left to the owner (see
     Edit scratch shrinks from `16 + 6E` to `16 + 2E` words per mesh.
   - `workgroup claims` (`flat_bench_wg_claims.wesl`): claim words and taken
     bits live in a workgroup array sized for the batch's largest mesh,
-    instead of the claim buffer. Barriers that ordered only claims become
-    workgroup barriers. Timed with workgroup zero-fill off and on.
+    instead of the claim buffer. The storage barriers after the clear and
+    after bidding become workgroup barriers. The storage barrier after the
+    decide step is dropped, leaving the `workgroupUniformLoad` that follows
+    it, so this variant runs one barrier fewer per round. Part of any gain
+    may come from that. Timed with workgroup zero-fill off and on.
   - `separate buffers` (`flat_bench_split.wesl` over
     `runtime_shaders/flat_split/`): EV, FE and EF live in three storage
     buffers, and the packed buffer keeps only the header and descriptors.
@@ -865,9 +876,11 @@ questions are left to the owner (see
   - The range is over the four inputs.
   - "(k/4 overlap)" means that for k of the four inputs the two rows' run
     ranges overlap, so the difference is not separable in this run.
-- **Provenance.** Commit `aa9d309`, AC power and Low Power Mode off before
-  and after each run. The main run took 9 minutes, and the 1K and 7K runs 1
-  and 8 minutes. The commands and complete output are in
+- **Provenance.** The main, 1K and 7K runs were built at commit `aa9d309`.
+  They took 9, 1 and 8 minutes. Before each, AC power and Low Power Mode
+  off were checked; after them, AC power. The double-clear run was built at
+  `b64de57`, with both checked before and after. The commands and complete
+  output are in
   [the raw file](spike_workgroup_mesh_raw.md#phase-1-benchmark-gate-p17--raw-output).
 
 ### Library kernel against variant A
@@ -958,9 +971,9 @@ questions are left to the owner (see
 - **What the gap measures.** The per-dispatch gap is every difference from A
   at once: the extra barrier and clear pass per round, status words, a
   separate taken bitset, the bounded two-fan existing-edge check, the range
-  checks added in review, and the packed layout. The variants below rule
-  out two of them, the clear pass and the packing, as measurable costs on
-  their own. None isolates the barrier.
+  checks added in review, and the packed layout. The variants below put
+  the clear pass with its barrier at about 2–3% of a settle, and find no
+  measurable cost from the packing. The rest of the gap is not separated.
 
 ### Variants against the library kernel
 
@@ -997,18 +1010,41 @@ the default inputs (about 4K vertices).
 | 256, workgroup claims | 0.93–0.96x | 0.95–1.45x (3/4 overlap) | 0.97–1.10x (3/4 overlap) | 0.85–0.99x (3/4 overlap) |
 | 256, workgroup claims, zero-fill | 0.94–1.02x (2/4 overlap) | 0.95–1.05x (3/4 overlap) | 0.96–1.02x (4/4 overlap) | 0.84–1.09x (3/4 overlap) |
 
+#### The clear and its barrier, run twice
+
+A fourth run, at commit `b64de57` (04:45–04:48, AC power and Low Power Mode
+off before and after), timed only the library kernel and a `double clear`
+variant on the default grid. That variant runs each round's clear of every
+claim, and the barrier after it, twice. Its time over the library's is the
+cost of one clear and one barrier per round. Its output matched the
+library's in every row.
+
+| variant / library | 1 mesh | 8 meshes | 64 meshes | 256 meshes |
+|---|---:|---:|---:|---:|
+| all edges, 128 | 0.99–1.01x (4/4 overlap) | 0.82–1.01x (4/4 overlap) | 0.67–1.01x (4/4 overlap) | 0.97–1.08x (4/4 overlap) |
+| all edges, 256 | 1.00–1.27x (4/4 overlap) | 1.04–1.77x (4/4 overlap) | 0.75–1.18x (4/4 overlap) | 0.85–1.07x (4/4 overlap) |
+| settle in one dispatch, 128 | 1.02–1.03x (2/4 overlap) | 1.02–1.04x (4/4 overlap) | 0.89–1.02x (3/4 overlap) | 1.00–1.03x (4/4 overlap) |
+| settle in one dispatch, 256 | 1.02–1.55x | 1.01–1.47x (4/4 overlap) | 0.90–1.10x (3/4 overlap) | 0.92–1.03x (3/4 overlap) |
+
+In the 1-mesh settle at 256 lanes, three inputs have tight runs and give
+1.02–1.03x: 2.47 against 2.55 ms, 2.80 against 2.86, and 4.68 against 4.78.
+The fourth, the input-order sphere, gives 1.55x from a row whose own runs
+spread 5.36–11.37 ms.
+
 What each comparison says:
 
-- **Clearing all claims against clearing pending corners only.** The full
-  clear is not a cost worth removing. Clearing only pending corners is never
-  clearly faster. Its cells run from 3% faster to 22% slower in the settle,
-  and up to 47% slower in the all-edges batch. A likely reason, not
-  measured: it must read every candidate's status and corners to find what
-  to clear.
-
-  This bounds the clear pass, not the barrier. Both versions keep the
-  barrier after the clear. Measuring the barrier alone would need a library
-  kernel with the spike's round-stamped bids, which this gate did not build.
+- **The clear pass and its barrier.** One clear of every claim plus one
+  barrier per round costs about 2–3% of a settle on one mesh. With more
+  meshes it is lost in noise. That is a small part of the library's 10–35%
+  per-dispatch gap to A, so a round-stamped-bid fast path, which removes
+  exactly these, would recover little on this GPU.
+- **Clearing all claims against clearing pending corners only.** Clearing
+  only pending corners is not a win. It is never clearly faster: its cells
+  run from 3% faster to 22% slower in the settle, and up to 47% slower in
+  the all-edges batch. The two do different work: the full clear stores one
+  word per vertex, while the pending clear reads every candidate's status
+  and corners and stores four words per pending candidate. With every edge
+  requested, that is about 12K candidates against 4.2K vertices.
 - **Five-word against one-word candidates.**
   - *Time:* the same within noise, or a few percent slower. In the settle
     the one-word variant is 2–8% slower in most cells. Re-reading the quad
@@ -1080,9 +1116,10 @@ informs.
    Whether that is acceptable, and which schedule the tolerance applies to,
    is the owner's call.
 2. **Whether to build a round-stamped-bid fast path** for meshes under
-   65,536 edges, as the plan allows if the cost is large. The gate shows the
-   clear pass is not the cost. It did not isolate the barrier, so the gain
-   from the fast path is unknown and at most the per-dispatch gap.
+   65,536 edges, as the plan allows if the cost is large. The clear and its
+   barrier, which such a path removes, cost about 2–3% of a settle on this
+   GPU. Most of the per-dispatch gap to A has other causes, which the gate
+   did not separate.
 3. **Candidate width.** Five words (the plan's default) or one word. One
    word saves 16 bytes per edge of scratch for a few percent of settle time.
 4. **Layout.** The packed buffer showed no measurable cost against separate

@@ -305,12 +305,16 @@ adapter: Apple M1 Max (Metal); 5 timed runs after 1 warm-up
 
 # Phase 1 benchmark gate (P1.7) — raw output
 
-Output of the three runs reported in
+Output of the four runs reported in
 [the spike report's P1.7 section](spike_workgroup_mesh.md#phase-1-benchmark-gate-p17),
-copied verbatim from the test's output after its compiler warnings. Apple
-M1 Max, Metal, 9 December 2026, built at commit `aa9d309`. Before and after
-each run `pmset -g batt` reported AC power and `pmset -g` reported
-`lowpowermode 0`.
+copied from the test's output after its compiler warnings. The output's own
+`##` headings are demoted to `###` to sit under each run's heading; nothing
+else is changed. Apple M1 Max, Metal, 9 December 2026.
+
+- Runs 1–3 were built at commit `aa9d309`. Before each, `pmset -g batt`
+  reported AC power and `pmset -g` reported `lowpowermode 0`. After them,
+  `pmset -g batt` again reported AC power; Low Power Mode was not rechecked.
+- Run 4 was built at `b64de57`, with both checked before and after.
 
 Kernel names: `A 128` is the spike's variant A; `L 128` is the library's
 `flat_flip`; `L 128 <variant>` is one of its benchmark-only variants.
@@ -326,6 +330,9 @@ mesh that ran the most; in-kernel rows do not record it (0).
    `MOPMESH_BENCH_FACES=2048 SPIKE_KERNELS=lib,wg`.
 3. About 7K vertices per mesh, 04:23–04:31: as 1 with
    `MOPMESH_BENCH_FACES=14336 SPIKE_KERNELS=lib,wg`.
+4. Double clear, 04:45–04:48, built at commit `b64de57`: as 1 with
+   `SPIKE_KERNELS=lib,double`. AC power and `lowpowermode 0` were checked
+   before and after it.
 
 ## P1.7 run: Main run, default faces
 
@@ -1302,3 +1309,179 @@ test gpu::spike_bench::spike_workgroup_mesh_benchmark has been running for over 
 | twisted sphere 60x120 shuffled | 256 | L 256, in-kernel | 235.61–251.09 (239.02) | 2.812 | 253.83–268.11 (259.75) | 85 | 1 | 0 | 2833841 | 11856 | 0 | 9 (9) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
 | twisted sphere 60x120 shuffled | 256 | L 256 workgroup claims, in-kernel | 235.49–241.84 (237.19) | 2.790 | 252.20–264.68 (257.56) | 85 | 1 | 0 | 2833841 | 11948 | 0 | 9 (9) | 36.0 | 36.0 | 29216 B of workgroup claims; one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
 | twisted sphere 60x120 shuffled | 256 | L 256 workgroup claims, zero-fill, in-kernel | 234.94–245.96 (238.61) | 2.807 | 255.50–267.53 (258.45) | 85 | 1 | 0 | 2833841 | 11877 | 0 | 9 (9) | 36.0 | 36.0 | 29216 B of workgroup claims; one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+
+## P1.7 run: Double clear
+
+adapter: Apple M1 Max (Metal); 9 timed runs after 1 warm-up
+A and the library kernel and its variants skip workgroup zero-fill unless a row says otherwise; workgroup memory limit 32768 bytes
+
+### One batch requesting every edge
+
+| input | meshes | kernel | GPU ms: min–max (median) | GPU ms per batch | wall ms | batches | dispatches | A rounds | flips | flips per GPU ms | out of room | violations left (blocked) | resident B/face | scratch B/face | notes |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| skewed grid 65x65 | 1 | L 128 | 2.50–3.92 (2.53) | 2.530 | 2.91–4.40 (2.97) | 1 | 1 | 5 | 782 | 309 | 0 | 3314 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 1 | L 128 double clear | 2.50–2.57 (2.53) | 2.529 | 2.91–3.03 (2.97) | 1 | 1 | 5 | 782 | 309 | 0 | 3314 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 1 | L 256 | 1.35–1.42 (1.36) | 1.361 | 1.75–1.84 (1.81) | 1 | 1 | 5 | 782 | 575 | 0 | 3314 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 1 | L 256 double clear | 1.33–1.43 (1.38) | 1.380 | 1.75–1.84 (1.80) | 1 | 1 | 5 | 782 | 567 | 0 | 3314 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 8 | L 128 | 2.81–4.71 (2.91) | 2.905 | 3.53–5.80 (3.64) | 1 | 1 | 5 | 6256 | 2153 | 0 | 26512 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 8 | L 128 double clear | 2.82–4.60 (2.90) | 2.900 | 3.57–5.41 (3.76) | 1 | 1 | 5 | 6256 | 2157 | 0 | 26512 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 8 | L 256 | 1.60–4.95 (1.66) | 1.655 | 2.33–5.78 (2.39) | 1 | 1 | 5 | 6256 | 3780 | 0 | 26512 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 8 | L 256 double clear | 1.64–4.31 (2.93) | 2.928 | 2.30–5.38 (4.20) | 1 | 1 | 5 | 6256 | 2137 | 0 | 26512 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 64 | L 128 | 3.13–8.52 (3.26) | 3.263 | 6.17–12.00 (6.66) | 1 | 1 | 5 | 50048 | 15339 | 0 | 212096 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 64 | L 128 double clear | 3.19–7.51 (3.27) | 3.269 | 6.23–10.61 (6.26) | 1 | 1 | 5 | 50048 | 15310 | 0 | 212096 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 64 | L 256 | 1.94–4.50 (3.22) | 3.216 | 4.73–7.64 (6.28) | 1 | 1 | 5 | 50048 | 15563 | 0 | 212096 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 64 | L 256 double clear | 1.98–4.59 (2.62) | 2.624 | 5.30–7.61 (6.02) | 1 | 1 | 5 | 50048 | 19070 | 0 | 212096 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 256 | L 128 | 7.78–15.63 (10.18) | 10.177 | 20.69–28.22 (22.46) | 1 | 1 | 5 | 200192 | 19672 | 0 | 848384 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 256 | L 128 double clear | 8.69–17.84 (10.52) | 10.521 | 18.12–28.31 (21.71) | 1 | 1 | 5 | 200192 | 19029 | 0 | 848384 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 256 | L 256 | 8.01–14.66 (10.94) | 10.938 | 18.80–24.99 (21.75) | 1 | 1 | 5 | 200192 | 18303 | 0 | 848384 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 256 | L 256 double clear | 8.41–15.85 (10.27) | 10.270 | 18.87–25.80 (21.38) | 1 | 1 | 5 | 200192 | 19494 | 0 | 848384 (0) | 36.3 | 38.5 |  |
+| twisted sphere 45x90 | 1 | L 128 | 2.35–3.69 (2.38) | 2.377 | 2.73–4.20 (2.78) | 1 | 1 | 5 | 729 | 307 | 0 | 3144 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 1 | L 128 double clear | 2.37–2.46 (2.40) | 2.401 | 2.77–2.88 (2.80) | 1 | 1 | 5 | 729 | 304 | 0 | 3144 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 1 | L 256 | 1.30–1.35 (1.31) | 1.313 | 1.68–1.77 (1.71) | 1 | 1 | 5 | 729 | 555 | 0 | 3144 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 1 | L 256 double clear | 1.31–2.09 (1.67) | 1.671 | 1.70–3.79 (2.07) | 1 | 1 | 5 | 729 | 436 | 0 | 3144 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 8 | L 128 | 2.69–4.24 (3.50) | 3.500 | 3.50–6.11 (4.48) | 1 | 1 | 5 | 5832 | 1666 | 0 | 25178 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 8 | L 128 double clear | 2.72–6.23 (2.88) | 2.880 | 3.37–6.92 (3.61) | 1 | 1 | 5 | 5832 | 2025 | 0 | 25178 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 8 | L 256 | 1.55–2.58 (1.60) | 1.601 | 2.11–3.26 (2.17) | 1 | 1 | 5 | 5832 | 3642 | 0 | 25178 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 8 | L 256 double clear | 1.57–2.71 (2.23) | 2.231 | 2.14–3.49 (2.84) | 1 | 1 | 5 | 5832 | 2614 | 0 | 25178 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 64 | L 128 | 3.03–5.75 (4.59) | 4.592 | 5.39–8.24 (7.15) | 1 | 1 | 5 | 46656 | 10160 | 0 | 201589 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 64 | L 128 double clear | 3.03–7.26 (3.08) | 3.080 | 5.45–10.28 (5.64) | 1 | 1 | 5 | 46656 | 15148 | 0 | 201589 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 64 | L 256 | 2.30–7.87 (3.53) | 3.530 | 4.96–11.09 (7.44) | 1 | 1 | 5 | 46656 | 13215 | 0 | 201589 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 64 | L 256 double clear | 1.88–4.77 (2.66) | 2.657 | 4.41–7.78 (5.16) | 1 | 1 | 5 | 46656 | 17559 | 0 | 201589 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 256 | L 128 | 7.83–14.44 (12.69) | 12.694 | 19.91–27.02 (24.14) | 1 | 1 | 5 | 186624 | 14702 | 0 | 806513 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 256 | L 128 double clear | 8.12–16.58 (12.26) | 12.260 | 18.38–27.81 (23.12) | 1 | 1 | 5 | 186624 | 15222 | 0 | 806513 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 256 | L 256 | 9.33–19.15 (12.64) | 12.641 | 20.57–30.53 (24.24) | 1 | 1 | 5 | 186624 | 14763 | 0 | 806513 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 256 | L 256 double clear | 8.20–17.37 (11.12) | 11.118 | 18.32–31.69 (22.60) | 1 | 1 | 5 | 186624 | 16785 | 0 | 806513 (0) | 36.0 | 38.1 |  |
+| skewed grid 65x65 shuffled | 1 | L 128 | 2.76–4.09 (2.82) | 2.824 | 3.16–4.60 (3.29) | 1 | 1 | 6 | 789 | 279 | 0 | 3307 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 1 | L 128 double clear | 2.76–2.86 (2.80) | 2.805 | 3.15–3.33 (3.20) | 1 | 1 | 6 | 789 | 281 | 0 | 3307 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 1 | L 256 | 1.49–1.58 (1.51) | 1.508 | 1.86–1.99 (1.90) | 1 | 1 | 6 | 789 | 523 | 0 | 3307 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 1 | L 256 double clear | 1.50–1.62 (1.54) | 1.544 | 1.86–2.03 (1.94) | 1 | 1 | 6 | 789 | 511 | 0 | 3307 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 8 | L 128 | 3.35–5.89 (3.43) | 3.433 | 4.01–6.70 (4.13) | 1 | 1 | 6 | 6312 | 1839 | 0 | 26456 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 8 | L 128 double clear | 3.42–9.36 (3.48) | 3.482 | 4.02–10.09 (4.10) | 1 | 1 | 6 | 6312 | 1813 | 0 | 26456 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 8 | L 256 | 2.03–5.84 (2.06) | 2.056 | 2.62–6.55 (2.75) | 1 | 1 | 6 | 6312 | 3070 | 0 | 26456 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 8 | L 256 double clear | 2.06–4.01 (2.14) | 2.136 | 2.71–4.78 (2.81) | 1 | 1 | 6 | 6312 | 2955 | 0 | 26456 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 64 | L 128 | 3.92–7.06 (5.42) | 5.421 | 6.85–11.58 (8.54) | 1 | 1 | 6 | 50496 | 9315 | 0 | 211648 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 64 | L 128 double clear | 3.93–5.24 (3.99) | 3.985 | 6.43–7.97 (6.50) | 1 | 1 | 6 | 50496 | 12671 | 0 | 211648 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 64 | L 256 | 2.61–4.38 (2.74) | 2.738 | 5.30–7.17 (6.22) | 1 | 1 | 6 | 50496 | 18444 | 0 | 211648 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 64 | L 256 double clear | 2.63–5.72 (3.22) | 3.223 | 5.30–9.07 (6.04) | 1 | 1 | 6 | 50496 | 15667 | 0 | 211648 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 256 | L 128 | 10.51–20.36 (11.59) | 11.588 | 20.48–32.19 (22.26) | 1 | 1 | 6 | 201984 | 17430 | 0 | 846592 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 256 | L 128 double clear | 10.67–19.24 (12.55) | 12.547 | 21.75–30.12 (25.00) | 1 | 1 | 6 | 201984 | 16099 | 0 | 846592 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 256 | L 256 | 10.30–15.16 (13.26) | 13.255 | 20.49–25.76 (23.67) | 1 | 1 | 6 | 201984 | 15238 | 0 | 846592 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 256 | L 256 double clear | 9.95–14.95 (11.30) | 11.303 | 19.69–24.56 (21.12) | 1 | 1 | 6 | 201984 | 17870 | 0 | 846592 (0) | 36.3 | 38.5 |  |
+| twisted sphere 45x90 shuffled | 1 | L 128 | 2.62–3.76 (2.68) | 2.680 | 2.99–4.17 (3.06) | 1 | 1 | 6 | 736 | 275 | 0 | 3136 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 1 | L 128 double clear | 2.62–2.76 (2.69) | 2.691 | 3.02–3.16 (3.06) | 1 | 1 | 6 | 736 | 273 | 0 | 3136 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 1 | L 256 | 1.48–1.54 (1.51) | 1.507 | 1.82–1.99 (1.87) | 1 | 1 | 6 | 736 | 488 | 0 | 3136 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 1 | L 256 double clear | 1.47–1.54 (1.51) | 1.509 | 1.84–1.92 (1.87) | 1 | 1 | 6 | 736 | 488 | 0 | 3136 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 8 | L 128 | 3.33–5.25 (3.36) | 3.360 | 3.90–5.90 (3.94) | 1 | 1 | 6 | 5888 | 1752 | 0 | 25262 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 8 | L 128 double clear | 3.33–5.25 (3.37) | 3.371 | 3.94–5.87 (3.98) | 1 | 1 | 6 | 5888 | 1746 | 0 | 25262 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 8 | L 256 | 1.99–5.88 (2.03) | 2.027 | 2.58–6.57 (2.62) | 1 | 1 | 6 | 5888 | 2905 | 0 | 25262 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 8 | L 256 double clear | 2.00–3.15 (2.63) | 2.632 | 2.60–3.77 (3.26) | 1 | 1 | 6 | 5888 | 2237 | 0 | 25262 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 64 | L 128 | 3.78–5.30 (3.84) | 3.845 | 6.15–8.16 (6.33) | 1 | 1 | 6 | 47104 | 12252 | 0 | 202114 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 64 | L 128 double clear | 3.83–5.28 (3.87) | 3.866 | 6.26–7.73 (6.54) | 1 | 1 | 6 | 47104 | 12184 | 0 | 202114 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 64 | L 256 | 2.58–3.51 (2.60) | 2.603 | 4.95–5.96 (5.07) | 1 | 1 | 6 | 47104 | 18095 | 0 | 202114 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 64 | L 256 double clear | 2.60–8.53 (2.63) | 2.634 | 5.10–13.27 (5.28) | 1 | 1 | 6 | 47104 | 17881 | 0 | 202114 (0) | 36.0 | 38.1 |  |
+test gpu::spike_bench::spike_workgroup_mesh_benchmark has been running for over 60 seconds
+| twisted sphere 45x90 shuffled | 256 | L 128 | 10.40–16.91 (11.67) | 11.673 | 19.56–32.15 (22.05) | 1 | 1 | 6 | 188416 | 16141 | 0 | 808473 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 256 | L 128 double clear | 10.29–13.94 (12.41) | 12.414 | 22.05–30.88 (24.27) | 1 | 1 | 6 | 188416 | 15177 | 0 | 808473 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 256 | L 256 | 10.04–13.87 (11.50) | 11.497 | 19.29–25.45 (22.50) | 1 | 1 | 6 | 188416 | 16389 | 0 | 808473 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 256 | L 256 double clear | 9.52–16.78 (12.27) | 12.266 | 19.43–28.46 (22.18) | 1 | 1 | 6 | 188416 | 15361 | 0 | 808473 (0) | 36.0 | 38.1 |  |
+
+### Delaunay settle: batches until one flips nothing
+
+| input | meshes | kernel | GPU ms: min–max (median) | GPU ms per batch | wall ms | batches | dispatches | A rounds | flips | flips per GPU ms | out of room | violations left (blocked) | resident B/face | scratch B/face | notes |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| skewed grid 65x65 | 1 | L 128 | 5.03–5.35 (5.16) | 0.573 | 7.91–10.03 (8.34) | 9 | 9 | 26 | 4096 | 794 | 0 | 0 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 1 | L 128, in-kernel | 4.32–4.37 (4.35) | 0.484 | 4.72–4.81 (4.77) | 9 | 1 | 0 | 4096 | 941 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 | 1 | L 128 double clear, in-kernel | 4.42–5.33 (4.46) | 0.496 | 4.84–5.89 (4.92) | 9 | 1 | 0 | 4096 | 918 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 | 1 | L 256 | 2.83–2.88 (2.86) | 0.317 | 5.65–6.01 (5.87) | 9 | 9 | 26 | 4096 | 1434 | 0 | 0 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 1 | L 256, in-kernel | 2.45–2.50 (2.47) | 0.274 | 2.84–2.92 (2.85) | 9 | 1 | 0 | 4096 | 1660 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 | 1 | L 256 double clear, in-kernel | 2.53–2.57 (2.55) | 0.283 | 2.90–2.98 (2.93) | 9 | 1 | 0 | 4096 | 1606 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 | 8 | L 128 | 5.66–6.93 (5.80) | 0.644 | 8.61–12.43 (9.38) | 9 | 9 | 26 | 32768 | 5654 | 0 | 0 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 8 | L 128, in-kernel | 5.49–7.55 (5.68) | 0.631 | 6.22–8.46 (6.47) | 9 | 1 | 0 | 32768 | 5773 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 | 8 | L 128 double clear, in-kernel | 5.60–7.70 (5.78) | 0.642 | 6.33–8.47 (6.52) | 9 | 1 | 0 | 32768 | 5672 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 | 8 | L 256 | 3.38–4.96 (3.41) | 0.379 | 6.52–8.87 (6.77) | 9 | 9 | 26 | 32768 | 9595 | 0 | 0 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 8 | L 256, in-kernel | 3.28–4.69 (3.33) | 0.370 | 3.94–5.38 (4.02) | 9 | 1 | 0 | 32768 | 9840 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 | 8 | L 256 double clear, in-kernel | 4.01–5.83 (4.91) | 0.545 | 4.78–8.30 (5.90) | 9 | 1 | 0 | 32768 | 6679 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 | 64 | L 128 | 6.52–12.14 (9.21) | 1.023 | 12.76–19.35 (18.09) | 9 | 9 | 26 | 262144 | 28477 | 0 | 0 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 64 | L 128, in-kernel | 6.21–8.71 (7.00) | 0.778 | 8.99–12.07 (10.23) | 9 | 1 | 0 | 262144 | 37444 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 | 64 | L 128 double clear, in-kernel | 6.18–7.15 (6.25) | 0.694 | 8.89–10.81 (9.32) | 9 | 1 | 0 | 262144 | 41962 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 | 64 | L 256 | 4.21–5.12 (4.73) | 0.526 | 12.45–23.18 (13.21) | 9 | 9 | 26 | 262144 | 55372 | 0 | 0 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 64 | L 256, in-kernel | 3.85–7.21 (4.21) | 0.468 | 6.77–10.14 (7.99) | 9 | 1 | 0 | 262144 | 62224 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 | 64 | L 256 double clear, in-kernel | 4.09–6.55 (4.61) | 0.512 | 7.07–9.31 (8.26) | 9 | 1 | 0 | 262144 | 56921 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 | 256 | L 128 | 16.94–25.33 (20.77) | 2.308 | 29.59–41.74 (37.84) | 9 | 9 | 26 | 1048576 | 50485 | 0 | 0 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 256 | L 128, in-kernel | 15.36–16.64 (15.93) | 1.770 | 25.94–27.46 (26.84) | 9 | 1 | 0 | 1048576 | 65835 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 | 256 | L 128 double clear, in-kernel | 15.63–16.61 (15.86) | 1.762 | 26.93–29.23 (27.80) | 9 | 1 | 0 | 1048576 | 66117 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 | 256 | L 256 | 19.57–28.56 (22.83) | 2.536 | 33.78–41.54 (38.08) | 9 | 9 | 26 | 1048576 | 45934 | 0 | 0 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 | 256 | L 256, in-kernel | 15.15–23.81 (17.56) | 1.951 | 28.17–39.04 (33.05) | 9 | 1 | 0 | 1048576 | 59722 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 | 256 | L 256 double clear, in-kernel | 15.66–17.85 (16.16) | 1.795 | 26.93–30.64 (28.79) | 9 | 1 | 0 | 1048576 | 64898 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 | 1 | L 128 | 13.22–25.85 (24.93) | 1.558 | 19.59–34.84 (31.70) | 16 | 16 | 57 | 6120 | 245 | 0 | 0 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 1 | L 128, in-kernel | 6.93–9.40 (6.97) | 0.436 | 7.44–10.05 (7.48) | 16 | 1 | 0 | 6120 | 878 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 | 1 | L 128 double clear, in-kernel | 7.11–7.17 (7.12) | 0.445 | 7.63–8.03 (7.67) | 16 | 1 | 0 | 6120 | 859 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 | 1 | L 256 | 5.00–8.85 (6.06) | 0.379 | 10.79–18.79 (12.31) | 16 | 16 | 57 | 6120 | 1010 | 0 | 0 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 1 | L 256, in-kernel | 4.03–4.09 (4.04) | 0.253 | 4.51–4.65 (4.57) | 16 | 1 | 0 | 6120 | 1514 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 | 1 | L 256 double clear, in-kernel | 5.36–11.37 (6.26) | 0.391 | 5.94–12.59 (6.86) | 16 | 1 | 0 | 6120 | 978 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 | 8 | L 128 | 21.40–50.98 (45.80) | 0.881 | 41.59–76.58 (67.58) | 52 | 52 | 127 | 48779 | 1065 | 0 | 0 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 8 | L 128, in-kernel | 15.22–15.84 (15.28) | 0.300 | 16.06–16.73 (16.16) | 51 | 1 | 0 | 48781 | 3194 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 | 8 | L 128 double clear, in-kernel | 15.65–16.09 (15.76) | 0.309 | 16.36–16.82 (16.50) | 51 | 1 | 0 | 48781 | 3095 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 | 8 | L 256 | 10.08–30.44 (23.00) | 0.442 | 26.04–51.55 (42.72) | 52 | 52 | 127 | 48779 | 2121 | 0 | 0 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 8 | L 256, in-kernel | 9.04–9.32 (9.10) | 0.178 | 9.77–10.96 (9.83) | 51 | 1 | 0 | 48781 | 5360 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 | 8 | L 256 double clear, in-kernel | 9.31–9.48 (9.40) | 0.184 | 10.09–10.35 (10.17) | 51 | 1 | 0 | 48781 | 5190 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 | 64 | L 128 | 18.17–33.26 (18.26) | 0.351 | 37.01–56.97 (37.84) | 52 | 52 | 128 | 389807 | 21345 | 0 | 0 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 64 | L 128, in-kernel | 17.05–17.87 (17.12) | 0.323 | 19.88–20.99 (20.04) | 53 | 1 | 0 | 389790 | 22774 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 | 64 | L 128 double clear, in-kernel | 17.22–17.45 (17.37) | 0.328 | 20.10–20.68 (20.33) | 53 | 1 | 0 | 389790 | 22435 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 | 64 | L 256 | 11.85–26.91 (12.18) | 0.234 | 29.94–57.30 (33.33) | 52 | 52 | 128 | 389807 | 32008 | 0 | 0 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 64 | L 256, in-kernel | 10.62–10.80 (10.66) | 0.201 | 13.32–13.96 (13.69) | 53 | 1 | 0 | 389790 | 36553 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 | 64 | L 256 double clear, in-kernel | 11.01–11.99 (11.15) | 0.210 | 13.85–15.30 (14.40) | 53 | 1 | 0 | 389790 | 34955 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 | 256 | L 128 | 51.51–71.93 (55.78) | 1.052 | 82.89–104.52 (87.17) | 53 | 53 | 130 | 1559191 | 27952 | 0 | 0 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 256 | L 128, in-kernel | 41.51–43.20 (42.40) | 0.800 | 51.53–54.45 (53.74) | 53 | 1 | 0 | 1559113 | 36773 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 | 256 | L 128 double clear, in-kernel | 42.51–43.64 (43.51) | 0.821 | 53.23–55.31 (54.33) | 53 | 1 | 0 | 1559113 | 35834 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 | 256 | L 256 | 50.77–53.39 (52.29) | 0.987 | 78.40–83.81 (81.87) | 53 | 53 | 130 | 1559191 | 29817 | 0 | 0 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 | 256 | L 256, in-kernel | 40.95–42.05 (41.32) | 0.780 | 51.41–52.76 (52.22) | 53 | 1 | 0 | 1559113 | 37735 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 | 256 | L 256 double clear, in-kernel | 42.38–48.55 (42.75) | 0.807 | 52.85–60.46 (53.63) | 53 | 1 | 0 | 1559113 | 36467 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 shuffled | 1 | L 128 | 5.27–5.32 (5.29) | 0.588 | 8.13–8.51 (8.33) | 9 | 9 | 27 | 4096 | 774 | 0 | 0 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 1 | L 128, in-kernel | 4.82–4.90 (4.85) | 0.539 | 5.26–5.37 (5.30) | 9 | 1 | 0 | 4096 | 844 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 shuffled | 1 | L 128 double clear, in-kernel | 4.92–5.01 (4.95) | 0.550 | 5.34–5.51 (5.39) | 9 | 1 | 0 | 4096 | 827 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 shuffled | 1 | L 256 | 3.04–3.67 (3.07) | 0.341 | 5.84–7.46 (5.99) | 9 | 9 | 27 | 4096 | 1333 | 0 | 0 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 1 | L 256, in-kernel | 2.77–2.81 (2.80) | 0.311 | 3.17–3.28 (3.20) | 9 | 1 | 0 | 4096 | 1462 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 shuffled | 1 | L 256 double clear, in-kernel | 2.85–2.90 (2.86) | 0.318 | 3.23–3.35 (3.26) | 9 | 1 | 0 | 4096 | 1433 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 shuffled | 8 | L 128 | 6.82–6.93 (6.86) | 0.763 | 9.97–10.17 (10.07) | 9 | 9 | 27 | 32768 | 4774 | 0 | 0 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 8 | L 128, in-kernel | 6.51–6.66 (6.57) | 0.730 | 7.24–7.45 (7.38) | 9 | 1 | 0 | 32768 | 4984 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 shuffled | 8 | L 128 double clear, in-kernel | 6.58–9.26 (6.80) | 0.755 | 7.29–9.92 (7.51) | 9 | 1 | 0 | 32768 | 4822 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 shuffled | 8 | L 256 | 4.59–5.33 (4.68) | 0.520 | 7.82–8.59 (8.05) | 9 | 9 | 27 | 32768 | 7001 | 0 | 0 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 8 | L 256, in-kernel | 4.19–6.13 (4.23) | 0.470 | 4.85–6.82 (4.96) | 9 | 1 | 0 | 32768 | 7748 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 shuffled | 8 | L 256 double clear, in-kernel | 4.22–8.83 (4.28) | 0.475 | 4.84–9.55 (4.98) | 9 | 1 | 0 | 32768 | 7662 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 shuffled | 64 | L 128 | 8.48–9.38 (8.58) | 0.953 | 13.91–16.41 (14.47) | 9 | 9 | 27 | 262144 | 30559 | 0 | 0 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 64 | L 128, in-kernel | 7.89–7.99 (7.96) | 0.884 | 10.61–10.96 (10.73) | 9 | 1 | 0 | 262144 | 32947 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 shuffled | 64 | L 128 double clear, in-kernel | 8.02–8.09 (8.04) | 0.894 | 10.72–11.94 (10.85) | 9 | 1 | 0 | 262144 | 32587 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 shuffled | 64 | L 256 | 6.76–7.22 (6.79) | 0.755 | 12.22–14.32 (12.97) | 9 | 9 | 27 | 262144 | 38583 | 0 | 0 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 64 | L 256, in-kernel | 6.24–7.88 (6.76) | 0.751 | 9.86–13.11 (10.75) | 9 | 1 | 0 | 262144 | 38789 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 shuffled | 64 | L 256 double clear, in-kernel | 6.04–8.89 (6.11) | 0.679 | 8.86–11.75 (9.36) | 9 | 1 | 0 | 262144 | 42918 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 shuffled | 256 | L 128 | 29.31–34.10 (30.10) | 3.344 | 42.66–51.33 (45.72) | 9 | 9 | 27 | 1048576 | 34842 | 0 | 0 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 256 | L 128, in-kernel | 24.76–34.30 (25.28) | 2.809 | 35.70–47.98 (36.74) | 9 | 1 | 0 | 1048576 | 41477 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 shuffled | 256 | L 128 double clear, in-kernel | 25.07–26.24 (25.21) | 2.802 | 35.36–39.12 (37.08) | 9 | 1 | 0 | 1048576 | 41587 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 shuffled | 256 | L 256 | 26.41–33.51 (28.33) | 3.148 | 40.04–49.22 (44.75) | 9 | 9 | 27 | 1048576 | 37012 | 0 | 0 (0) | 36.3 | 38.5 |  |
+| skewed grid 65x65 shuffled | 256 | L 256, in-kernel | 22.59–29.05 (22.93) | 2.548 | 32.05–41.04 (34.80) | 9 | 1 | 0 | 1048576 | 45734 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| skewed grid 65x65 shuffled | 256 | L 256 double clear, in-kernel | 22.93–24.86 (23.12) | 2.569 | 33.71–36.32 (34.37) | 9 | 1 | 0 | 1048576 | 45345 | 0 | 0 (0) | 36.3 | 38.5 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 shuffled | 1 | L 128 | 8.82–8.94 (8.91) | 0.557 | 13.88–14.69 (14.30) | 16 | 16 | 55 | 6120 | 687 | 0 | 0 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 1 | L 128, in-kernel | 7.90–8.75 (7.93) | 0.467 | 8.38–9.14 (8.42) | 17 | 1 | 0 | 6120 | 771 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 shuffled | 1 | L 128 double clear, in-kernel | 8.03–8.15 (8.09) | 0.476 | 8.46–8.57 (8.51) | 17 | 1 | 0 | 6120 | 757 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 shuffled | 1 | L 256 | 5.15–5.24 (5.22) | 0.326 | 10.12–10.67 (10.41) | 16 | 16 | 55 | 6120 | 1172 | 0 | 0 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 1 | L 256, in-kernel | 4.64–4.69 (4.68) | 0.276 | 5.02–5.11 (5.07) | 17 | 1 | 0 | 6120 | 1306 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 shuffled | 1 | L 256 double clear, in-kernel | 4.76–4.82 (4.78) | 0.281 | 5.14–5.24 (5.17) | 17 | 1 | 0 | 6120 | 1279 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 shuffled | 8 | L 128 | 19.31–19.67 (19.44) | 0.405 | 34.48–35.99 (35.10) | 48 | 48 | 118 | 48871 | 2515 | 0 | 0 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 8 | L 128, in-kernel | 18.14–18.63 (18.33) | 0.374 | 18.79–19.41 (19.05) | 49 | 1 | 0 | 48876 | 2666 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 shuffled | 8 | L 128 double clear, in-kernel | 18.37–19.23 (18.70) | 0.382 | 19.04–19.97 (19.50) | 49 | 1 | 0 | 48876 | 2614 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 shuffled | 8 | L 256 | 15.52–29.46 (15.64) | 0.326 | 30.19–46.92 (31.47) | 48 | 48 | 118 | 48871 | 3124 | 0 | 0 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 8 | L 256, in-kernel | 13.46–13.79 (13.73) | 0.280 | 14.41–14.56 (14.46) | 49 | 1 | 0 | 48876 | 3561 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 shuffled | 8 | L 256 double clear, in-kernel | 13.66–14.17 (13.96) | 0.285 | 14.35–14.99 (14.81) | 49 | 1 | 0 | 48876 | 3502 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 shuffled | 64 | L 128 | 28.80–29.57 (28.86) | 0.555 | 47.76–50.16 (48.38) | 52 | 52 | 127 | 390351 | 13525 | 0 | 0 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 64 | L 128, in-kernel | 24.62–26.35 (24.84) | 0.478 | 27.20–29.72 (28.06) | 52 | 1 | 0 | 390379 | 15716 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 shuffled | 64 | L 128 double clear, in-kernel | 25.19–25.91 (25.34) | 0.487 | 28.02–29.45 (28.18) | 52 | 1 | 0 | 390379 | 15404 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 shuffled | 64 | L 256 | 25.63–25.89 (25.76) | 0.495 | 44.24–46.00 (44.76) | 52 | 52 | 127 | 390351 | 15153 | 0 | 0 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 64 | L 256, in-kernel | 22.26–23.70 (22.76) | 0.438 | 25.11–26.74 (25.77) | 52 | 1 | 0 | 390379 | 17149 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 shuffled | 64 | L 256 double clear, in-kernel | 21.06–21.37 (21.32) | 0.410 | 23.90–24.67 (24.43) | 52 | 1 | 0 | 390379 | 18311 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 shuffled | 256 | L 128 | 105.64–108.25 (105.82) | 1.997 | 134.74–146.56 (136.62) | 53 | 53 | 127 | 1561286 | 14754 | 0 | 0 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 256 | L 128, in-kernel | 82.90–88.84 (83.97) | 1.584 | 93.08–98.67 (94.44) | 53 | 1 | 0 | 1561338 | 18594 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 shuffled | 256 | L 128 double clear, in-kernel | 84.28–89.60 (84.84) | 1.601 | 94.89–100.52 (95.62) | 53 | 1 | 0 | 1561338 | 18403 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 shuffled | 256 | L 256 | 96.76–100.74 (97.99) | 1.849 | 126.60–134.47 (128.64) | 53 | 53 | 127 | 1561286 | 15933 | 0 | 0 (0) | 36.0 | 38.1 |  |
+| twisted sphere 45x90 shuffled | 256 | L 256, in-kernel | 77.25–81.16 (77.97) | 1.471 | 88.90–94.94 (90.65) | 53 | 1 | 0 | 1561338 | 20025 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
+| twisted sphere 45x90 shuffled | 256 | L 256 double clear, in-kernel | 78.81–82.30 (79.63) | 1.503 | 88.62–95.11 (90.67) | 53 | 1 | 0 | 1561338 | 19606 | 0 | 0 (0) | 36.0 | 38.1 | one dispatch; batches = passes of the mesh that ran most; rounds not recorded |
