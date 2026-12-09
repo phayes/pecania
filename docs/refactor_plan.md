@@ -61,6 +61,20 @@ All by the owner on 8 December 2026, after the spike.
 8. A first release is Phases 0 to 3: the workgroup tier with its public
    runtime and examples. The device tier and switchover guidance follow.
 
+By the owner on 9 December 2026, after the review of Phase 1:
+
+9. **Valid input is the caller's to establish; containment is the
+   library's.** Every edit requires a valid mesh, and on one it leaves a
+   valid mesh. On any input at all, valid or not, an edit stays contained:
+   it never writes outside its own mesh's rows or past a capacity, and
+   every loop ends. On an invalid mesh the results are otherwise
+   unspecified. Checking validity is a separate step with its own
+   functions, one on the CPU and one on the GPU, which a caller runs once
+   on input it has not verified; edits preserve validity, so it need not be
+   run again unless the caller's own code writes the mesh words. Edits keep
+   only the checks containment needs. A status such as "invalid topology"
+   is a best-effort diagnostic, not a promise to detect bad input.
+
 Following from the spike's result and decision 4, and not stated separately
 by the owner: inside one workgroup the mesh has no patches or ribbons (the
 spike's variant A), and lane-per-patch is not pursued.
@@ -285,6 +299,11 @@ owner's decisions on open decisions 1 to 3 (8 December 2026).
     library kernel matches their results. Keep the report and the benchmark
     harness.
 
+1.12 **State the input contract in the flip modules.** Decision 9, in the
+    headers of the layout, quad, selection and batch modules: what a valid
+    mesh is, what is guaranteed on any input, and that "invalid topology"
+    is best-effort. Comments only. After the benchmark gate.
+
 Done when the library kernel passes the validator and CPU-model tests on
 mixed batches, and its benchmark is within noise of the spike's variant A.
 
@@ -320,6 +339,8 @@ mixed batches, and its benchmark is within noise of the spike's variant A.
     - Counts are snapshotted once per round through a uniform load. Lanes
       stripe over that fixed range, and elements created in a round are
       first visited in the next one. Loops never chase a growing count.
+    - Containment (decision 9) here means no write past a mesh's capacity
+      on any input, corrupt counts included.
 
 2.5 **Edge split and face insertion.** Interior first. A point on an edge is
     a split, not an insertion. Each adds one vertex, three edges and two
@@ -331,7 +352,23 @@ mixed batches, and its benchmark is within noise of the spike's variant A.
 2.6 **Building a mesh.** The Phase 1 builder gains the current validation
     (manifold, oriented, no degenerate or duplicate triangles) and spare
     capacity. Building small meshes on the GPU inside one workgroup is a
-    follow-up.
+    follow-up. The same validation, as a function on its own, is the CPU
+    validator of decision 9: it checks a packed buffer a caller did not
+    build with the builder, descriptors included. The layout check must
+    reject ranges that are disjoint as numbers but wrap in the shader's
+    `u32` arithmetic (found in the Phase 1 review). Each later edit adds its
+    own invariants to it.
+
+2.9 **A GPU validator.** Built right after 2.1, since it uses the same
+    traversal, and before the edits of 2.5, which use it as their check on
+    the GPU. A workgroup-tier function with a result block per mesh, for
+    meshes built or edited on the GPU by code that is not the library's.
+    Ranges, face chains and agreement between the relations are local
+    checks; one fan per vertex and no duplicate edge cost about one
+    existing-edge check per edge, so it is a one-off, not a per-dispatch
+    step. It checks the same definition as the CPU validator, and tests
+    hold the two to the same answers. Each later edit (2.5, 2.8) extends
+    both.
 
 2.7 **Refinement on top of the edits.** These are separate pieces of work,
     not consequences of 2.5, and the heightfield example needs all of them:
@@ -364,7 +401,9 @@ also needs 2.7.
 3.4 **What the public Rust API keeps from the CPU side.** The roadmap's
     earlier note stands: the public Rust API is for running the GPU shaders,
     and CPU code used only to check the GPU belongs behind a non-default
-    feature.
+    feature. The CPU validator and layout check are not such code: callers
+    with unverified input need them, so they become public here, with the
+    builder.
 
 ### Phase 4: the device tier on the kernel
 
@@ -386,7 +425,10 @@ also needs 2.7.
     - allocation across patches, patch slicing and rebalancing;
     - recovery when a coordinated edit fails part-way;
     - which of the kernel's preconditions the device tier's wrappers must
-      establish before calling it.
+      establish before calling it;
+    - what a valid mesh is across patches (ribbons, ownership and copies
+      included), what containment means there, and which validator checks
+      it (decision 9).
 
 4.1 **Build it.** Parity with the legacy tests covers queries and flips. The
     legacy code has no cross-patch splits or insertions, so those need their
@@ -394,7 +436,8 @@ also needs 2.7.
 
 4.2 **Construction of large meshes on the GPU**, with no mandatory CPU
     readback. The legacy GPU build's lessons are in the roadmap's GPU
-    construction follow-ups.
+    construction follow-ups. Its acceptance check is the device tier's GPU
+    validator on what it built.
 
 4.3 **Remove the legacy patch code** (`shaders/topology/`, the cavity, build
     and global-query runtime shaders, and their Rust modules) once 4.1's

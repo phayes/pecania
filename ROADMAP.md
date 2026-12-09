@@ -178,6 +178,15 @@ These apply to the refactor phases and everything after them.
   thread scheduling; verify equivalent inputs under different ID assignments
   and request orders. Topology correctness, constraints and transactional
   failure guarantees always apply.
+- **Valid input required; containment on any input.** Decided on 9 December
+  2026 (refactor plan, decision 9). Every edit requires a valid mesh and
+  leaves one. On any input, valid or not, it never writes outside its own
+  mesh's rows or past a capacity, and every loop ends; on an invalid mesh
+  the results are otherwise unspecified. Validity is checked by separate
+  validators, on the CPU and on the GPU, that a caller runs once on
+  unverified input. Edits keep only the checks containment needs, and each
+  new edit adds its invariants to both validators. Statuses that report bad
+  topology are best-effort diagnostics.
 - **Application-defined attribute policies.** All topology operations must
   support caller initialization, transfer and invalidation of attributes.
   The implementation checklist is under
@@ -304,6 +313,9 @@ spike) are left.
   Done: `FlipDelta`, with the caller's code before and after each flip.
 - [ ] 1.11 Delete the spike kernels; keep the report and benchmark harness.
   Waits for the benchmark gate (plan task P1.7).
+- [ ] 1.12 State the input contract in the flip modules' headers: what a
+  valid mesh is, what holds on any input, and that "invalid topology" is
+  best-effort. Comments only; after the benchmark gate.
 
 ### Refactor phase 2 — The rest of the workgroup tier: not started
 
@@ -327,7 +339,13 @@ spike) are left.
     projected domain. A point on an edge is a split of that edge.
   - Preserve winding and initialise attributes through caller policies.
 - [ ] 2.6 The CPU builder gains full validation and spare capacity. Building
-  small meshes on the GPU in one workgroup is a follow-up.
+  small meshes on the GPU in one workgroup is a follow-up. The validation
+  also stands alone as the CPU validator for packed buffers the builder did
+  not make, and its layout check rejects ranges that wrap in `u32`.
+- [ ] 2.9 A GPU validator, built right after 2.1 and before the edits of
+  2.5: a workgroup-tier function with a result block per mesh, checking the
+  same definition as the CPU validator. A one-off for unverified meshes,
+  not a per-dispatch step.
 - [ ] 2.7 Refinement on top of the edits: robust planar predicates,
   constraint recovery, parent-to-child refinement, capacity growth between
   dispatches, and processing only dirty elements. Requirements are under
@@ -350,14 +368,17 @@ spike) are left.
 - [ ] 3.4 Decide what the public Rust API keeps from the CPU side. The
   legacy note stands: the public Rust API is for running the GPU shaders,
   and CPU code used only to check the GPU belongs behind a non-default
-  feature.
+  feature. The CPU validator and layout check are for callers, so they
+  become public here with the builder.
 
 ### Refactor phase 4 — Device tier on the kernel: not started
 
 - [ ] 4.0 Design and spike: ribbons and ownership over flat patches, IDs,
   the cross-patch protocol (including the review of bid-then-act against
   RXMesh's try-lock loop, deferred from legacy phase 5), partitioning,
-  allocation across patches, slicing and failure recovery.
+  allocation across patches, slicing and failure recovery, and what a
+  valid mesh and containment mean across patches and which validator
+  checks them.
 - [ ] 4.1 Build it: queries and flips at parity with the legacy tests, plus
   cross-patch splits and insertions, patch slicing and capacity growth
   across patches with their own acceptance tests.
