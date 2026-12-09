@@ -9,9 +9,12 @@ description = "Portable patch-based triangle mesh processing"
 wesl-core = "0.1.0"
 wgpu = { git = "https://github.com/phayes/wgpu", rev = "644baca7df94cbb4f20115c440abb5247a1f211b" }
 bytemuck = "1"
+# The generated package code refers to `nibe_gpu::nibe_gpu::PACKAGE`.
+nibe_gpu = { path = "/opt/nibe/crates/nibe_gpu" }
 
 [build-dependencies]
 wesl = { version = "0.6.0", features = ["package"] }
+nibe_gpu = { path = "/opt/nibe/crates/nibe_gpu" }
 
 [dev-dependencies]
 # `counters` lets the benchmarks count the GPU buffers and bind groups each query creates.

@@ -18,7 +18,7 @@ fn consumer(device: &wgpu::Device, name: &str, entry: &str) -> wgpu::ComputePipe
         "/tests/shaders"
     ));
     resolver.add_package(&crate::mopmesh::PACKAGE);
-    let wgsl = wesl::Compiler::default()
+    let wgsl = wesl::Compiler::new(super::test_support::wesl_options())
         .with_resolver(resolver)
         .compile_module(&format!("package::{name}").parse().unwrap())
         .unwrap()

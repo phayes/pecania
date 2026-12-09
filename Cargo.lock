@@ -702,6 +702,7 @@ dependencies = [
  "alum",
  "bytemuck",
  "naga",
+ "nibe_gpu",
  "pollster",
  "wesl",
  "wesl-core",
@@ -751,6 +752,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.1",
+]
+
+[[package]]
+name = "nibe_gpu"
+version = "0.1.1"
+dependencies = [
+ "wesl",
+ "wesl-core",
 ]
 
 [[package]]

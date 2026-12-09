@@ -30,6 +30,8 @@ mod edge;
 mod editable;
 mod flip;
 mod geometry;
+#[cfg(test)]
+mod nibe_link;
 mod patch_layout;
 #[cfg(test)]
 mod patch_map_tests;

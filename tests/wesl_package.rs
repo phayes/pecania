@@ -1,3 +1,6 @@
+#[path = "support/wesl_options.rs"]
+mod wesl_options;
+
 #[test]
 fn downstream_shader_can_link_packaged_library() {
     for name in [
@@ -18,7 +21,7 @@ fn downstream_shader_can_link_packaged_library() {
             "/examples/shaders"
         ));
         resolver.add_package(&mopmesh::mopmesh::PACKAGE);
-        let compiled = wesl::Compiler::default()
+        let compiled = wesl::Compiler::new(wesl_options::wesl_options())
             .with_resolver(resolver)
             .compile_module(&format!("package::{name}").parse().unwrap())
             .unwrap();
@@ -32,7 +35,7 @@ fn compile_consumer(name: &str) -> String {
         "/tests/shaders"
     ));
     resolver.add_package(&mopmesh::mopmesh::PACKAGE);
-    let compiled = wesl::Compiler::default()
+    let compiled = wesl::Compiler::new(wesl_options::wesl_options())
         .with_resolver(resolver)
         .compile_module(&format!("package::{name}").parse().unwrap())
         .expect("downstream shader should link against packaged MOPMesh modules");

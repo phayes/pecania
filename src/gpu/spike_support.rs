@@ -6,18 +6,54 @@ use std::time::{Duration, Instant};
 
 /// Compiles `runtime_shaders/<name>.wesl` to WGSL, with each `(name, value)`
 /// in `constants` importable as `constants::<name>`. `FAULT`, which the
-/// flat-mesh module reads, is 0 unless given. Panics on a WESL error.
+/// flat-mesh module reads, is 0 unless given. Shaders may import Nibe as
+/// `nibe_gpu::...`. Panics on a WESL error.
 pub fn compile(name: &str, constants: &[(&str, u32)]) -> String {
     let mut resolver = wesl::resolver::StandardResolver::new(env!("CARGO_MANIFEST_DIR"));
+    resolver.add_package(&nibe_gpu::nibe_gpu::PACKAGE);
     resolver.add_constant("FAULT", 0u32);
     for &(constant, value) in constants {
         resolver.add_constant(constant, value);
     }
-    wesl::Compiler::default()
+    wesl::Compiler::new(super::test_support::wesl_options())
         .with_resolver(resolver)
         .compile_module(&format!("package::runtime_shaders::{name}").parse().unwrap())
         .unwrap_or_else(|e| panic!("{name}: {e}"))
         .to_string()
+}
+
+/// Writes the WGSL of every spike kernel variant the tests and benchmark
+/// compile, plus the Nibe link kernel, to the directory named by
+/// `MOPMESH_WGSL_EXPORT`, for checking with Nibe's `tools/tint-check`.
+///
+/// Run: `MOPMESH_WGSL_EXPORT=target/wgsl cargo test --release --lib
+/// spike_export_wgsl -- --ignored`. Use a new or empty directory.
+#[test]
+#[ignore = "writes files; run on request"]
+fn spike_export_wgsl() {
+    let dir = std::path::PathBuf::from(
+        std::env::var_os("MOPMESH_WGSL_EXPORT").expect("set MOPMESH_WGSL_EXPORT"),
+    );
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |file: String, wgsl: &str| std::fs::write(dir.join(file), wgsl).unwrap();
+    for lanes in [128, 256] {
+        for fault in [0, 1] {
+            let wgsl = compile("spike_a", &[("LANES", lanes), ("FAULT", fault)]);
+            write(format!("spike_a-lanes={lanes}-fault={fault}.wgsl"), &wgsl);
+        }
+        for name in ["spike_b", "spike_b2"] {
+            let wgsl = compile(name, &[("LANES", lanes)]);
+            write(format!("{name}-lanes={lanes}.wgsl"), &wgsl);
+        }
+    }
+    write(
+        "spike_pointers.wgsl".into(),
+        &compile("spike_pointers", &[]),
+    );
+    write(
+        "nibe_link.wgsl".into(),
+        include_str!(concat!(env!("OUT_DIR"), "/nibe_link.wgsl")),
+    );
 }
 
 /// Copies the whole of `buffer`, which needs `COPY_SRC` usage and a size

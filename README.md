@@ -93,25 +93,43 @@ Most helpers take values and declare no resource bindings or entry points.
 You can use them with your own buffer layouts. The patch readers and flip-pass
 helpers also provide an opt-in binding layout, described below.
 
-For a Rust consumer, add MOPMesh from your local checkout and the WESL compiler:
+MOPMesh's package depends on [Nibe](https://github.com/phayes/nibe), a WESL
+library of GPU collectives and collections, imported as `nibe_gpu::...`. For a
+Rust consumer, add MOPMesh and Nibe from local checkouts, and the WESL
+compiler:
 
 ```toml
 [dependencies]
 mopmesh = { path = "../mopmesh" }
+nibe_gpu = { path = "../nibe/crates/nibe_gpu" }
 wesl = "0.6.0"
 ```
 
-Save the first shader as `my_shaders/weighted_boundary.wesl`, register the
-exported package, and compile it to WGSL:
+Save the first shader as `my_shaders/weighted_boundary.wesl`, register both
+packages, turn on the `unrestricted_pointer_parameters` flag, and compile it
+to WGSL:
 
 ```rust
 let mut resolver = wesl::resolver::StandardResolver::new("my_shaders");
 resolver.add_package(&mopmesh::mopmesh::PACKAGE);
-let wgsl = wesl::Compiler::default()
+resolver.add_package(&nibe_gpu::nibe_gpu::PACKAGE);
+let mut options = wesl::CompileOptions::default();
+options.features.set("unrestricted_pointer_parameters", true);
+let wgsl = wesl::Compiler::new(options)
     .with_resolver(resolver)
     .compile_module(&"package::weighted_boundary".parse().unwrap())?
     .to_string();
 ```
+
+Every compiler that links MOPMesh's shaders needs the flag; a package cannot
+turn it on for you. Without it, functions that take storage or workgroup
+pointers are left out and imports of them fail. The resulting WGSL needs a
+compiler that supports WGSL's `unrestricted_pointer_parameters` language
+feature, such as the wgpu fork described under
+[Rust host setup](#rust-host-setup).
+Register Nibe yourself even if your shader imports only MOPMesh: then your
+shader and MOPMesh share one copy of each Nibe module, and Nibe's pipeline
+overrides, such as `WORKGROUP_SIZE`, keep the linked names Nibe documents.
 
 Pass the resulting string to your GPU API's shader-module creation function.
 [`examples/support/boundary.rs`](examples/support/boundary.rs) shows the wgpu

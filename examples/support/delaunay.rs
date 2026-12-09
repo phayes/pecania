@@ -10,7 +10,13 @@ pub fn compile_shader() -> String {
         "/examples/shaders"
     ));
     resolver.add_package(&mopmesh::mopmesh::PACKAGE);
-    wesl::Compiler::default()
+    resolver.add_package(&nibe_gpu::nibe_gpu::PACKAGE);
+    // Every compiler that links MOPMesh's shaders needs this flag.
+    let mut options = wesl::CompileOptions::default();
+    options
+        .features
+        .set("unrestricted_pointer_parameters", true);
+    wesl::Compiler::new(options)
         .with_resolver(resolver)
         .compile_module(&"package::delaunay".parse().unwrap())
         .expect("link downstream Delaunay rule")

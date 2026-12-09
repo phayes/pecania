@@ -6,6 +6,9 @@ use wgpu::util::DeviceExt;
 
 #[path = "../../tests/support/fixtures.rs"]
 pub mod fixtures;
+#[path = "../../tests/support/wesl_options.rs"]
+mod wesl_options;
+pub use wesl_options::wesl_options;
 
 /// Edge slots staged per chunk; the value of `STAGED_EDGES` in
 /// `topology::patch_staging`. A patch with more edge slots than this is
