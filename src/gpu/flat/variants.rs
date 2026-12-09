@@ -357,8 +357,10 @@ mod tests {
     }
 
     /// Each variant, from dirty scratch, leaves the same relations, statuses
-    /// and result blocks as `flat_flip`, for one pass requesting every edge
-    /// and for up to eight passes of the valence rule, at 128 and 256 lanes.
+    /// and result blocks as `flat_flip`, at 128 and 256 lanes: for one pass
+    /// requesting every edge, one cut short at two rounds so that some
+    /// requests are left to retry, and up to eight passes of the valence
+    /// rule.
     #[test]
     #[ignore = "requires a GPU adapter"]
     fn variants_match_the_library_kernel() {
