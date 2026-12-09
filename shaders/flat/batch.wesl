@@ -18,7 +18,9 @@
 //     }
 //
 // Dispatch one workgroup per mesh and no more: a workgroup past the mesh
-// count would write its results over mesh 0's. `flip_begin`, `flip_select`,
+// count would write its results over mesh 0's. A kernel that may be
+// dispatched with more must return for them before calling anything here,
+// on a mesh count it reads from a uniform. `flip_begin`, `flip_select`,
 // `flip_apply`, `flip_applied`, `flip_settled` and `flip_end` contain
 // barriers: every lane must call them, in uniform control flow, in this
 // order. `flip_offer`, `flip_request`, `flip_selected` and `flip_apply_one`

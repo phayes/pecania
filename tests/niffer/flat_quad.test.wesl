@@ -137,6 +137,27 @@ fn test_quad_of_broken_relations() -> array<u32, 4> {
     return array(same, missing, out_of_range, quad_of(&mesh, d, 0u).status);
 }
 
+// Each of the four outer FE words naming an edge past the edge count makes
+// the quad invalid; restored, it is ok again.
+@buffer(mesh, 512u, 0xffffffffu)
+@buffer(tris, 64u, 0u)
+@setup(two_triangles)
+@expects(array<u32, 5>(8u, 8u, 8u, 8u, 0u))
+fn test_quad_of_an_outer_edge_out_of_range() -> array<u32, 5> {
+    let d = mesh_desc(&mesh, 0u);
+    var statuses: array<u32, 5>;
+    // Edge 0 is slot 0 of both faces, so their other words are 1, 2, 4, 5.
+    let outer = array(1u, 2u, 4u, 5u);
+    for (var i = 0u; i < 4u; i++) {
+        let kept = mesh[d.fe + outer[i]];
+        mesh[d.fe + outer[i]] = (d.edge_count << 1u) | (kept & 1u);
+        statuses[i] = quad_of(&mesh, d, 0u).status;
+        mesh[d.fe + outer[i]] = kept;
+    }
+    statuses[4] = quad_of(&mesh, d, 0u).status;
+    return statuses;
+}
+
 // Flipping edge 0 rewrites exactly these words: EV, FE and EF of the mesh,
 // including its unused edge row.
 @buffer(mesh, 512u, 0xffffffffu)
@@ -237,6 +258,23 @@ fn test_existing_edge_in_closed_fans() -> array<u32, 4> {
     let d = mesh_desc(&mesh, 0u);
     let q = quad_of(&mesh, d, 0u);
     return array(q.c, q.d, edge_joined(&mesh, d, q, 64u), edge_joined(&mesh, d, q, 0u));
+}
+
+// An EF word that leads a fan straight back to the face it started in, which
+// does not hold the edge the other way round, is invalid, not a finished
+// fan: here the true answer is that c and d are joined.
+@buffer(mesh, 512u, 0xffffffffu)
+@buffer(tris, 64u, 0u)
+@setup(tetrahedron)
+@expects(array<u32, 2>(1u, 3u))
+fn test_fan_closing_on_a_broken_link_is_invalid() -> array<u32, 2> {
+    let d = mesh_desc(&mesh, 0u);
+    let q = quad_of(&mesh, d, 0u);
+    let sound = edge_joined(&mesh, d, q, 64u);
+    // The edge leaving c in the first face: point its far side at that face.
+    let packed = mesh[d.fe + 3u * q.first + (q.first_slot + 2u) % 3u];
+    mesh[d.ef + 2u * (packed >> 1u) + 1u - (packed & 1u)] = q.first;
+    return array(sound, edge_joined(&mesh, d, q, 64u));
 }
 
 // Around a vertex with three edges, the flipped edge would duplicate a ring

@@ -32,6 +32,8 @@ pub struct Params {
     /// Word 6 of the parameters: unused by `flat_flip`; the fault switch of
     /// the test kernel `flat_flip_fault`.
     pub fault: bool,
+    /// Workgroups to dispatch beyond one per mesh.
+    pub extra_workgroups: u32,
 }
 
 impl Params {
@@ -44,6 +46,7 @@ impl Params {
             fan_limit: 4096,
             passes: 1,
             fault: false,
+            extra_workgroups: 0,
         }
     }
 }
@@ -231,7 +234,7 @@ impl GpuBatch {
             "flat flip",
             &kernel.pipeline,
             &bindings,
-            self.descs.len() as u32,
+            self.descs.len() as u32 + params.extra_workgroups,
         );
     }
 

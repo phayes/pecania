@@ -77,7 +77,8 @@ fn failed_quad(edge: u32, status: u32) -> Quad {
 // Finds the two triangles on edge `edge` of mesh `d`, which must be below
 // its edge count. Reports a boundary edge, two faces whose opposite corners
 // coincide, and relations that do not agree: a face out of range, a face
-// that does not hold the edge in the direction EF says, or repeated corners.
+// that does not hold the edge in the direction EF says, another edge of
+// either face out of range, or repeated corners.
 public fn quad_of(mesh: MeshWords, d: MeshDesc, edge: u32) -> Quad {
     // Both faces must exist and be in range.
     let faces = edge_faces(mesh, d, edge);
@@ -97,6 +98,17 @@ public fn quad_of(mesh: MeshWords, d: MeshDesc, edge: u32) -> Quad {
     let first_slot = slot_of(first, pack_face_edge(edge, false));
     let second_slot = slot_of(second, pack_face_edge(edge, true));
     if first_slot == 3u || second_slot == 3u {
+        return failed_quad(edge, FLIP_INVALID_TOPOLOGY);
+    }
+
+    // The four outer edges must be edges of this mesh.
+    let outer = vec4(
+        packed_edge(first[(first_slot + 1u) % 3u]),
+        packed_edge(first[(first_slot + 2u) % 3u]),
+        packed_edge(second[(second_slot + 1u) % 3u]),
+        packed_edge(second[(second_slot + 2u) % 3u]),
+    );
+    if any(outer >= vec4(d.edge_count)) {
         return failed_quad(edge, FLIP_INVALID_TOPOLOGY);
     }
 
@@ -194,10 +206,6 @@ fn fan_step(mesh: MeshWords, d: MeshDesc, walk: FanWalk) -> FanWalk {
         }
         return w;
     }
-    if next == w.start {
-        w.state = FAN_DONE;
-        return w;
-    }
     if next >= d.face_count {
         w.state = FAN_BROKEN;
         return w;
@@ -205,6 +213,10 @@ fn fan_step(mesh: MeshWords, d: MeshDesc, walk: FanWalk) -> FanWalk {
     let slot = slot_of(face_edges(mesh, d, next), packed ^ 1u);
     if slot == 3u {
         w.state = FAN_BROKEN;
+        return w;
+    }
+    if next == w.start {
+        w.state = FAN_DONE;
         return w;
     }
     w.face = next;
@@ -223,6 +235,10 @@ fn fan_walk(center: u32, sought: u32, start: u32, out_slot: u32, in_slot: u32) -
 // around d one step each in turn, so the cost follows the smaller fan, and
 // answers `JOIN_LIMIT` if neither walk has finished after `limit` steps of
 // each. A fan with `k` edges finishes in `k` steps, whether closed or open.
+//
+// The faces around c, and around d, must each form a single fan, as they do
+// on a manifold surface; an edge to a second fan of the same vertex can be
+// missed.
 //
 // Reads the faces around c and d, so no invocation may be rewriting them;
 // any number of invocations may run it at once while no one writes.

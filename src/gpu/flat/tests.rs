@@ -188,6 +188,15 @@ fn flat_batch_matches_the_model_on_mixed_meshes() {
         assert_eq!((counts[tetra].requested, counts[tetra].joined), (6, 6));
         let empty = inputs.iter().position(|i| i.name == "empty").unwrap();
         assert_eq!(counts[empty], PassCounts::default());
+
+        // Workgroups past the mesh count change nothing: mesh 0 keeps its
+        // own results.
+        let spare = Params {
+            extra_workgroups: 5,
+            ..Params::once(Rule::All, 1)
+        };
+        let counts = check_one_pass(&device, &queue, &kernel, &inputs, spare);
+        assert!(counts[0].requested > 0);
     }
 }
 

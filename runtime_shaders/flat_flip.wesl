@@ -1,6 +1,7 @@
 // The crate's flip kernel on the packed flat layout: one workgroup per mesh,
 // up to `passes` passes of offer, select and apply in one dispatch, stopping
-// early once a pass settles. Dispatch exactly `mesh_count` workgroups.
+// early once a pass settles. Dispatch at least `mesh_count` workgroups along
+// x; workgroups past `mesh_count` do nothing.
 //
 // Rules: 0 requests every edge; 1 the Delaunay example's angle test; 2
 // balances valence, requesting an edge when its ends have at least three more
@@ -79,6 +80,10 @@ fn count_valence(d: MeshDesc, ctx: WorkgroupContext) {
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn flip(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    // A workgroup with no mesh does nothing.
+    if group.x >= params.mesh_count {
+        return;
+    }
     let d = mesh_desc(&mesh, group.x);
     let s = flip_scratch(d);
     for (var pass_index = 0u; pass_index < params.passes; pass_index++) {

@@ -117,6 +117,17 @@ impl Mesh {
         let (Some(s0), Some(s1)) = (slot(first, edge << 1), slot(second, edge << 1 | 1)) else {
             return Err(INVALID_TOPOLOGY);
         };
+
+        // The four outer edges are edges of this mesh.
+        let outer = [
+            first[(s0 + 1) % 3],
+            first[(s0 + 2) % 3],
+            second[(s1 + 1) % 3],
+            second[(s1 + 2) % 3],
+        ];
+        if outer.iter().any(|&packed| packed >> 1 >= self.edge_count()) {
+            return Err(INVALID_TOPOLOGY);
+        }
         let [a, b] = self.ends(edge);
         let c = self.start(first[(s0 + 2) % 3]);
         let d = self.start(second[(s1 + 2) % 3]);
@@ -248,15 +259,15 @@ impl Fan {
             self.outgoing = false;
             return Step::Walking;
         }
-        if next == self.start {
-            return Step::Done;
-        }
         if next >= mesh.face_count() {
             return Step::Broken;
         }
         let Some(slot) = mesh.face(next).iter().position(|&w| w == packed ^ 1) else {
             return Step::Broken;
         };
+        if next == self.start {
+            return Step::Done;
+        }
         self.face = next;
         self.slot = (slot + if self.outgoing { 1 } else { 2 }) % 3;
         Step::Walking
