@@ -220,7 +220,9 @@ detailed on purpose; each gets its own plan when it starts.
 
 ### Phase 1: workgroup-tier core, flips
 
-The goal is the spike's variant A as supported library code.
+The goal is the spike's variant A as supported library code. The
+[Phase 1 plan](phase1_plan.md) has the detailed design and tasks, and the
+owner's decisions on open decisions 1 to 3 (8 December 2026).
 
 1.1 **Layout module.** The mesh descriptor and accessors for the three
     relations, as binding-free functions over storage pointers. Settle open

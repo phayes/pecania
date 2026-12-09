@@ -259,6 +259,11 @@ their own bindings cannot be tested through it.
 
 ### Refactor phase 1 — Workgroup-tier core, flips: not started
 
+The [Phase 1 plan](docs/phase1_plan.md) is agreed (8 December 2026): three
+caller-owned storage buffers, one-word bids, a simple retry contract, and
+the flipped edge stored c to d with the caller's metadata code run around
+each flip.
+
 - [ ] 1.1 Layout module: the mesh descriptor and relation accessors as
   binding-free functions over storage pointers. Settle how many buffers the
   core binds.

@@ -1,0 +1,395 @@
+# Phase 1 plan: the workgroup-tier flip kernel
+
+Status: agreed on 8 December 2026, with its forks decided. Nothing here is
+built. This is the
+detailed plan for Phase 1 of the [refactor plan](refactor_plan.md), which
+turns the spike's variant A into supported library code, for edge flips only.
+
+Codex was consulted on every design question below. Where this plan differs
+from its advice, the difference is marked. Some of Codex's answer was cut
+short in transit (the end of its proposed call sequence and of its
+resumption design), so the call sequence in this plan is written here and
+has not been reviewed by Codex.
+
+## Bottom line
+
+- **New modules.** A public, binding-free WESL module group for the flat
+  mesh: the layout and its accessors, the edge quad and existing-edge check,
+  a single flip, selection, and the batch functions a caller's kernel calls
+  around its own rule. A crate-private CPU builder, validator, CPU model of
+  selection and test harness in Rust. The legacy patch code is not touched.
+- **Three storage buffers, owned by the caller.** One packed `array<u32>`
+  holds every mesh's descriptor and relations. One `array<atomic<u32>>`
+  holds vertex claims and "taken" bits. One `array<u32>` holds candidates
+  and per-edge statuses. That leaves five of WebGPU's default eight for the
+  caller's positions and attributes. The spike used all eight.
+- **One-word bids with no size limit from the bid.** A bid is a bijective
+  hash of the edge index and a seed, so every bid is distinct without
+  spending bits on the index or the round. Claims are cleared each round and
+  "taken" moves to a separate bitset. This removes the spike's limits of
+  65,535 edges and 61 rounds, at the cost of one more barrier and a clear
+  pass per round.
+- **The caller's kernel drives the batch.** WGSL has no function pointers,
+  so the caller writes the entry point: begin, offer each edge to its own
+  rule, select, apply, end. The library functions that contain barriers are
+  called by every lane from uniform control flow.
+- **A simple retry contract first.** A dispatch applies what it selected and
+  reports the undecided requests as "retry"; the next dispatch offers again.
+  Nothing persists between dispatches except the mesh. Codex recommended a
+  heavier design that freezes selection and persists cursors; this plan
+  defers that as a later increment (see [forks](#forks-for-the-owner)).
+- **Caller priorities are not in Phase 1.** They need a second claim word
+  and another barrier; they become a measured option later.
+- **One benchmark gate, run when the owner says.** Every "measure it" item
+  is collected into a single run on AC power, placed before the API is
+  treated as settled.
+- **The done criterion changes.** "Within noise of the spike's variant A"
+  may not survive the extra barrier and clear pass. The plan replaces it
+  with a measured comparison and a stated tolerance the owner agrees to.
+
+## Forks for the owner
+
+All four were decided by the owner on 8 December 2026: storage scratch,
+simple retry, c to d endpoint order together with the contract in
+[what a flip does to caller data](#what-a-flip-does-to-caller-data), the
+rename, and an in-repository consumer kernel.
+
+1. **Scratch placement.** *Decided: storage for claims and candidates.*
+   This goes against the original preference for hot scratch in workgroup
+   memory. At 4,225 vertices, one claim word per vertex plus taken bits is
+   about 17 KB; the spike's candidate list for a 12,416-edge mesh is about
+   248 KB, far over a 32 KB budget. Storage does not tie mesh size to
+   workgroup memory. Workgroup memory keeps only counters and small shared
+   state. A workgroup-memory claim table for small meshes stays a
+   measurement in the benchmark gate, and would be a separate pipeline
+   specialisation if it wins, because a shader that declares a large
+   workgroup array pays for it even when it does not use it.
+2. **How much of step 1.6 (bounded, resumable batches) is in Phase 1.**
+   - *Decided, simple:* a dispatch runs up to a round budget, applies
+     what it selected, and marks undecided requests "retry". The caller
+     dispatches again and the rule is asked again. No state persists. This
+     is the contract the legacy `FLIP_RETRY` status already has, and the
+     spike's shape.
+   - *Codex's recommendation, heavier:* freeze the topology until the whole
+     batch is selected, and persist candidates, stages, taken bits, cursors
+     and a revision between dispatches, with every scan windowed. Its
+     advantage is that splitting a batch over dispatches cannot change the
+     result. Its cost is a state machine in the caller's kernel, retained
+     scratch, and delayed visible edits.
+   - With the simple contract, long scans inside one dispatch are still
+     unbounded for a very large mesh. That is acceptable in Phase 1 because
+     large meshes are what the device tier is for; windowing can be added
+     later without changing the simple contract's results.
+3. **Endpoint order after a flip.** The legacy `Flipped` status promises
+   the flipped edge's endpoints in ascending order. The spike stores the new
+   edge as c to d, whatever their order. *Decided: c to d, documented.*
+   It needs no swap of the edge's orientation, face slots and reversal bits,
+   and no compatibility with the legacy promise has been asked for.
+4. **Two housekeeping items.**
+   - Rename the legacy `compute_pipeline` helper so the short name is not
+     the one that turns workgroup zero-fill off. *Decided: yes, as the
+     first commit of Phase 1.* It is a mechanical rename across frozen
+     legacy call sites with no behaviour change.
+   - Step 1.9, the downstream linking test. Packaging was deferred.
+     *Decided: keep a small in-repository consumer kernel with its own
+     bindings (it is the only test of the "part of a larger pipeline" goal),
+     and leave the packaging questions deferred.*
+
+Taken as recommendations unless the owner objects: packing into one
+topology buffer, one-word bijective bids, five-word candidates, and the
+two-fan existing-edge check. Each is checked at the benchmark gate.
+
+## Design
+
+### Buffers and layout
+
+The caller binds three storage buffers wherever it likes and passes
+pointers. Every library function takes each buffer at most once, because
+WGSL forbids passing one buffer to two pointer parameters when one is
+written.
+
+```wgsl
+alias MeshWords   = ptr<storage, array<u32>, read_write>;
+alias ClaimWords  = ptr<storage, array<atomic<u32>>, read_write>;
+alias EditWords   = ptr<storage, array<u32>, read_write>;
+```
+
+The mesh buffer, in `u32` words:
+
+```text
+Header, 8 words:      magic, layout version, total words, mesh count,
+                      descriptor base, descriptor stride, 2 reserved
+Descriptor, 16 words: EV offset, FE offset, EF offset,
+                      vertex count, edge count, face count,
+                      vertex capacity, edge capacity, face capacity,
+                      vertex / edge / face attribute base,
+                      revision, 3 reserved
+EV: 2 words per edge capacity     (the edge's two vertices)
+FE: 3 words per face capacity     (edge << 1 | reversed, in winding order)
+EF: 2 words per edge capacity     (forward face, reversed face, or INVALID)
+```
+
+- The relation encoding and mesh-local IDs are the spike's, unchanged.
+- Counts and capacities are separate from the start, so Phase 2's growth
+  does not change the layout. Phase 1 never changes a count. Capacity is
+  never an iteration bound.
+- Attribute bases are element indices into the caller's own arrays.
+- Codex proposed 24 words with live-mask offsets and slot ends for holes.
+  This plan keeps 16 with reserved words and leaves holes to Phase 2.8,
+  where retirement of IDs is designed. The layout version covers a change.
+- The claims buffer holds, per mesh, one word per vertex capacity, then one
+  bit per vertex capacity rounded up to whole words. The edit buffer holds,
+  per mesh, a small result block, five words per candidate and one status
+  word per edge. A sizing function in Rust and in WESL reports the totals.
+
+Read-only accessors for query kernels are Phase 2. A pointer to a read-only
+buffer and a pointer to a writable one are different types and WESL has no
+generics. Codex suggested one alias switched by a compile flag; a package
+cannot set flags for its consumers, so that is noted, not settled. Until
+then a query kernel may bind the mesh buffer writable.
+
+### Quad, existing-edge check and flip
+
+- `quad_of` as in the spike, but a face that does not hold the edge is
+  reported as invalid topology instead of defaulting to slot 0.
+- The existing-edge check walks the fan around c looking for d and the fan
+  around d looking for c, one step each in turn. It answers "joined" as soon
+  as either finds the other, and "not joined" as soon as either fan is
+  walked completely, so the cost follows the smaller fan. An open fan is
+  walked in both directions from its start. If neither answer comes within
+  a step limit it returns "limit hit", and the request gets its own status.
+  The spike walked one fan and silently blocked the flip at 4,096 steps.
+- Many lanes may run the check at once: nothing writes the relations until
+  every lane has finished selecting.
+- `flip_quad` rewrites the same 12 words as the spike, through the one mesh
+  pointer, and returns a `FlipDelta` by value. This is step 1.10's hook for
+  attributes; the next section says what it holds and why.
+
+### What a flip does to caller data
+
+Agreed with fork 3. The library never reads or writes the
+caller's attribute arrays in Phase 1. It tells the caller's kernel exactly
+what changed, and the caller's own code runs at a defined point, in the
+same way the caller's rule does.
+
+What a flip of edge a-b, with faces a-b-c and b-a-d, changes:
+
+| Element | ID | What changes |
+|---|---|---|
+| The edge | kept | It joined a and b; it now joins c and d, stored c to d. A value keyed by this ID describes a different edge afterwards. A signed or directed value has no natural carry-over. |
+| The two faces | kept | a-b-c becomes a-d-c and b-a-d becomes d-b-c. Each new face covers part of both old ones. Values per face corner move: corner slots are rewritten. |
+| The four outer edges | kept | Endpoints and direction unchanged. Edges c-a and d-b stay in the same face; edges b-c and a-d each move to the other face of the pair. All four have a new opposite corner on the flipped side, so values such as a dihedral angle or cotangent weight change. |
+| The four vertices | kept | Positions untouched. a and b each lose one edge and c and d each gain one, so values derived from the fan (valence, normals, area weights) change at all four. |
+
+`FlipDelta` therefore holds: the edge; its old endpoints (a, b) and new
+endpoints (c, d) in stored order; the two faces, each with its old and new
+corner order, so a per-corner value can be moved slot by slot; and the four
+outer edges with the face each now belongs to.
+
+When the caller's code runs:
+
+1. *Before the write*, the caller may read old values for a selected flip
+   (`flip_selected` gives the quad). Old values cannot be recovered after.
+2. `flip_apply_one` rewrites the relations and returns the `FlipDelta`.
+3. *After the write*, the caller writes new values.
+
+What the caller may write without atomics: any value of the flip's own
+edge, two faces, four outer edges and four vertices. Selected flips share
+no vertex, so no two of them share any of those elements. Anything further
+out (a neighbouring face's derived value, a per-mesh total, dirty bits that
+share a word) needs atomics or a later pass.
+
+The stored direction, c to d, is reported in the delta and can be read back
+from the mesh, so a caller with directed edge values can apply its own sign
+convention. Ascending order would make the direction independent of the
+mesh's history, but would not remove the need for the caller's code, since
+the edge is a different edge either way.
+
+Phase 2.2 builds on this: ready-made policies (reset, copy from one side,
+average, recompute from positions) as library helpers called from the same
+two points, and the same contract for splits and insertions, which create
+elements instead of only rewriting them.
+
+### Selection
+
+Per round, for the pending candidates of one mesh:
+
+1. Clear the claim word of every vertex. `storageBarrier()`.
+2. A candidate with a taken corner becomes "lost claim". Every other
+   pending candidate raises the claim at its four corners to its bid with
+   `atomicMax`. `storageBarrier()`.
+3. A candidate whose bid equals the claim at all four corners runs the
+   existing-edge check. Joined: rejected, taking nothing. Limit hit:
+   rejected with that status. Otherwise selected, and it sets its four taken
+   bits with atomic bit operations. `storageBarrier()`, then the undecided
+   count is read with `workgroupUniformLoad` to decide on another round.
+
+- The bid is `lowbias32(edge ^ seed)`, Nibe's `hash::integer` function,
+  which is a permutation of the 32-bit values. Distinct edges get distinct
+  bids. No value is reserved: an empty claim of zero is never read as an
+  owner, only compared with a real candidate's bid.
+- A request list must not name an edge twice; Phase 1 offers every edge
+  once, so this holds by construction.
+- Progress: the highest bid among the pending candidates holds all its
+  corners, so each round decides at least one candidate.
+- What can be promised: for the same topology, IDs, rule results and seed,
+  the selected set is the same at any lane count and in any candidate
+  order. It is not promised across a renumbering of edges.
+- Step 3 must not let one lane's newly set taken bits change another lane's
+  decision in the same round. Taken bits are read only in step 2.
+- Clearing all vertices each round is the starting point. Clearing only the
+  corners of pending candidates is the alternative for sparse late rounds,
+  decided at the benchmark gate.
+
+### The caller's kernel
+
+The library declares no bindings and no entry point. The small shared state
+(candidate count, undecided count, tallies) is a public struct of atomics
+that the caller declares once in workgroup memory and passes by pointer.
+Nibe already passes pointers to workgroup atomics on this toolchain; the
+first task below confirms it for a struct.
+
+```wgsl
+var<workgroup> shared: FlipShared;
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn flip(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    let d = mesh_desc(&mesh, group.x);
+    let s = flip_scratch(&mesh, group.x);
+
+    flip_begin(&claims, &edits, d, s, &shared, ctx);        // barriers inside
+    for (var e = ctx.index; e < d.edge_count; e += WORKGROUP_SIZE) {
+        let offer = flip_offer(&mesh, d, e);
+        flip_request(&edits, s, offer, offer.ok && my_rule(offer), &shared);
+    }
+    flip_select(&mesh, &claims, &edits, d, s, params.rounds, params.seed,
+                &shared, ctx);                              // barriers inside
+    flip_apply(&mesh, &edits, d, s, &shared, ctx);          // barriers inside
+    flip_end(&edits, s, &shared, ctx);
+}
+```
+
+- `flip_begin`, `flip_select`, `flip_apply` and `flip_end` contain barriers.
+  Every lane must call them, in uniform control flow, in this order.
+  `flip_offer` and `flip_request` are per lane and contain none.
+- A caller that updates attributes replaces `flip_apply` with its own loop
+  over `flip_selected` and `flip_apply_one`, which returns the `FlipDelta`,
+  followed by `flip_applied`, which holds the barrier.
+- A settle inside one dispatch wraps the body in a loop with a uniform
+  bound. The barrier after apply already separates it from the next offer.
+- An explicit list of requested edges is the caller's rule reading its own
+  buffer. Phase 1 has no separate request-list mode.
+- The crate keeps one runtime kernel of this shape with the Delaunay rule
+  and an all-edges rule, for the host harness and the benchmark.
+
+### Statuses and results
+
+One status per edge, written by the batch: not requested, flipped, boundary,
+degenerate (the two faces do not form a four-sided region), joined (the new
+edge already exists), lost claim (a selected flip uses one of its corners),
+retry (undecided when the rounds ran out), fan limit hit, and invalid
+topology. "Not interior" and "out of capacity" do not exist in this tier.
+
+One result block per mesh: requested, flipped, retry, rejected by each
+cause, rounds run, and whether a limit was hit. A batch in which the rule
+requested nothing is converged. A batch that flipped anything is not, even
+with no retries, because the rule has not seen the new mesh.
+
+## Tasks
+
+Each task ends with its tests passing and a small commit. Function-level
+tests are niffer tests under `tests/niffer/`, run at lane counts 1, 3, 64,
+128 and 256; whole-batch tests are Rust host tests against the CPU model.
+
+**P1.0 Preliminaries.**
+- The `compute_pipeline` rename, if agreed (fork 4).
+- A niffer test that passes a pointer to a workgroup struct of atomics into
+  a function. If it fails on Metal, the shared state becomes workgroup
+  variables declared by the library module, and the plan says so before
+  anything depends on it.
+
+**P1.1 Layout, builder and validator.** (Refactor steps 1.1 and part of 1.8.)
+- WESL: header and descriptor decoding, the three relation accessors, the
+  sizing function. Niffer tests on literal buffers.
+- Rust, crate-private: a builder that writes the packed layout from
+  positions and triangles for a batch of meshes, checking ranges, overlap
+  and manifold vertex fans; the spike's validator promoted to test support,
+  with its fault-injection test kept.
+
+**P1.2 Quad, existing-edge check, single flip.** (Steps 1.2 and 1.10.)
+- Niffer tests: quad extraction; one flip compared word for word with a
+  literal expected buffer; closed and open fans, uneven fan sizes, an
+  existing c-d edge, completion exactly at the limit, limit hit.
+
+**P1.3 Selection.** (Step 1.3.)
+- Niffer tests on fixed footprints: conflicts, a joined candidate releasing
+  its corners to others, taken bits sharing a word, the zero and maximum
+  bid, scratch that starts dirty.
+- Rust: a CPU model that selects over the conflict graph in bid order, and
+  a test that the GPU's selected set equals it at 128 and 256 lanes.
+
+**P1.4 The batch functions and the runtime kernel.** (Steps 1.4, 1.5, 1.7.)
+- `flip_begin` to `flip_end`, statuses and the result block, on Nibe's
+  `WorkgroupContext`, `WORKGROUP_SIZE` and hash. Workgroup zero-fill stays
+  on for these pipelines.
+- Rust host tests: mixed batches of meshes of different sizes, an empty
+  mesh, a mesh with more than 65,535 edges, a high-valence vertex; every
+  batch checked by the validator and against the CPU model; neighbouring
+  meshes' words and padding unchanged.
+
+**P1.5 Bounded rounds, retry and settle.** (Step 1.6, simple contract.)
+- Round budget, retry status, convergence reporting, the in-dispatch settle
+  loop, and a pre-recorded sequence of dispatches that becomes a no-op once
+  a mesh has converged.
+- Tests: a budget of one round still settles over repeated dispatches to
+  the same final mesh as the CPU model's settle; meshes in one batch that
+  finish at different times; reused scratch that is not zeroed.
+- Tint check of every new kernel, as in step 0.3.
+
+**P1.6 A consumer kernel.** (Step 1.9, as far as fork 4 allows.)
+- A kernel under `tests/shaders/` with its own bindings in the same group,
+  its own rule reading a caller buffer, and an attribute updated from
+  `FlipDelta`. It shows the whole storage-buffer budget in use.
+
+**P1.7 Benchmark gate.** Run on AC power when the owner says. One run
+compares, on the spike's inputs:
+- the library kernel against the spike's variant A (settle and all-edges);
+- packed layout against separate buffers;
+- clearing all claims against clearing pending corners only;
+- five-word candidates against one-word candidates;
+- storage claims against workgroup-memory claims at about 1K, 4K and 7K
+  vertices, for one mesh and many.
+The public API is treated as settled only after this run. Results go in a
+new section of the spike report.
+
+**P1.8 Retire the spike.** (Step 1.11.) Delete the `spike_*` kernels and
+their Rust once P1.7 has its comparison. Keep the report, the benchmark
+harness and the validator.
+
+## Done when
+
+- The library kernel passes the validator and CPU-model tests on mixed
+  batches at 128 and 256 lanes, and the Tint check.
+- The benchmark gate has run, and the library kernel's times against the
+  spike's variant A are recorded. The original criterion, "within noise of
+  variant A", is replaced by a tolerance agreed with the owner once the
+  cost of the extra barrier and clear pass is known. If the cost is large,
+  the round-stamped bid of the spike remains available as a fast path for
+  meshes under 65,536 edges, and that becomes a decision, not a default.
+
+## Risks
+
+- **The extra barrier per round** may cost more than expected on some
+  backends; only Metal has been measured.
+- **One workgroup owns a mesh only by contract.** Overlapping descriptors,
+  or dispatching one mesh from two workgroups, break every guarantee. The
+  builder validates ranges; the kernel cannot.
+- **Attribute writes can race even when flips do not.** Per-vertex values
+  are safe for flips that share no vertex; shared totals and dirty bits that
+  share a word need atomics or a later pass.
+- **A rule that keeps asking for reversals never converges.** The settle
+  loop is bounded, and the result says so.
+- **Geometric validity is the caller's rule.** The library checks topology
+  only.
+- **The absolute Nibe path** in `Cargo.toml` and the deferred packaging
+  questions still stand.
