@@ -58,6 +58,8 @@ All by the owner on 8 December 2026, after the spike.
    building on the fork and its tests keep passing, but it gets no new
    features, no port to Nibe, and no fix for the settle failure the spike
    found (recorded in the roadmap as a known issue).
+8. A first release is Phases 0 to 3: the workgroup tier with its public
+   runtime and examples. The device tier and switchover guidance follow.
 
 Following from the spike's result and decision 4, and not stated separately
 by the owner: inside one workgroup the mesh has no patches or ribbons (the
@@ -324,6 +326,11 @@ also needs 2.7.
 3.3 **Examples and README.** Rewrite the examples on the new API, then the
     README, which documents only what is implemented.
 
+3.4 **What the public Rust API keeps from the CPU side.** The roadmap's
+    earlier note stands: the public Rust API is for running the GPU shaders,
+    and CPU code used only to check the GPU belongs behind a non-default
+    feature.
+
 ### Phase 4: the device tier on the kernel
 
 4.0 **Design and spike first.** This is a gate, not a formality. To settle:
@@ -350,7 +357,11 @@ also needs 2.7.
     legacy code has no cross-patch splits or insertions, so those need their
     own acceptance tests.
 
-4.2 **Remove the legacy patch code** (`shaders/topology/`, the cavity, build
+4.2 **Construction of large meshes on the GPU**, with no mandatory CPU
+    readback. The legacy GPU build's lessons are in the roadmap's GPU
+    construction follow-ups.
+
+4.3 **Remove the legacy patch code** (`shaders/topology/`, the cavity, build
     and global-query runtime shaders, and their Rust modules) once 4.1's
     tests pass.
 
@@ -397,7 +408,7 @@ device tier may need some of them.
 | Dirty geometry tracking, including position-only changes | 2.5, 2.7 |
 | Edge and face constraints, protected geometry | 2.3 |
 | Non-blocking, GPU-resident editing | 1.6 |
-| Non-blocking GPU construction | 2.6 follow-up for small meshes; Phase 4 for large |
+| Non-blocking GPU construction | 2.6 follow-up for small meshes; 4.2 for large |
 | ID allocation, interior edge splits, face insertion | 2.4, 2.5 |
 | Capacity growth | 2.7 for one mesh, between dispatches; Phase 4 across patches |
 | Cross-patch splits and insertions; patch slicing | Phase 4 |
@@ -407,7 +418,7 @@ device tier may need some of them.
 | Face-corner attributes, attribute-aware import | After 2.2; not scheduled |
 | GPU-side buffer allocation and recycling | 2.4 within a mesh; pools across meshes not scheduled |
 | Robust constrained Delaunay, constraint recovery, parent-to-child refinement, adaptive heightfield example | 2.7 |
-| Phase 5 steps 5 and 6 (cross-patch cost, lock review) | Superseded by 4.0 |
+| Legacy phase 5 steps 5 and 6 (cross-patch cost, lock review) | Superseded by 4.0 |
 | GPU build follow-ups; static API review follow-ups | Frozen with the legacy code; revisited in Phase 4 |
 | Persistent scratch buffers | Scratch is caller-owned from Phase 1. The roadmap also asks for capacity, lifetime and concurrent-use contracts; write those in 1.6 and 3.2 |
 | Batches of small, independently growing meshes | The workgroup tier's main case; benchmark in Phases 1 and 5 |
