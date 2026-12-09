@@ -65,10 +65,16 @@ By the owner on 9 December 2026, after the review of Phase 1:
 
 9. **Valid input is the caller's to establish; containment is the
    library's.** Every edit requires a valid mesh, and on one it leaves a
-   valid mesh. On any input at all, valid or not, an edit stays contained:
-   it never writes outside its own mesh's rows or past a capacity, and
-   every loop ends. On an invalid mesh the results are otherwise
-   unspecified. Checking validity is a separate step with its own
+   valid mesh. On any mesh words at all, an edit stays contained, provided
+   no two meshes' ranges overlap: it writes only inside its own mesh's
+   ranges and scratch, never past a capacity, and every loop ends. A
+   descriptor that is wrong in itself is refused before anything is
+   written. Whether ranges overlap is for the layout validator, which the
+   caller runs once on a layout it did not build with the library. On an
+   invalid mesh the results are otherwise unspecified. (Narrowed by the
+   owner on 9 December 2026 from "on any input at all"; the
+   [phase 2 plan](phase2_plan.md) has the reasoning and builds the
+   descriptor check.) Checking validity is a separate step with its own
    functions, one on the CPU and one on the GPU, which a caller runs once
    on input it has not verified; edits preserve validity, so it need not be
    run again unless the caller's own code writes the mesh words. Edits keep
@@ -210,10 +216,10 @@ detailed on purpose; each gets its own plan when it starts.
 
 0.4 **A second backend.** Rerun the workgroup-mesh benchmark on Vulkan or
     DX12, on a discrete GPU if one is available. Needs hardware from the
-    owner. Since step 1.11 the benchmark times the legacy baseline, the
-    library kernel and its benchmark-only variants. The spike's variants A
-    and B are no longer in the tree; to time them as well, run the
-    benchmark at commit `ebabf28`.
+    owner. The benchmark now times the legacy baseline and the library
+    kernel. To time the library kernel's benchmark-only variants as well,
+    run it at commit `b162981`, with Nibe at `795a0b4`; for the spike's
+    variants A and B, at commit `ebabf28`.
 
 0.5 **Workgroup zero-fill.** MOPMesh's pipelines turn off wgpu's zero-fill of
     workgroup memory; Nibe's `workgroup::scratch` arenas rely on it. Make the
@@ -306,8 +312,9 @@ owner's decisions on open decisions 1 to 3 (8 December 2026).
     harness.
     - *Done on 9 December 2026*, after the owner accepted the benchmark
       gate's result. The spike kernels are last present at commit
-      `ebabf28`. The library kernel's benchmark-only variants stay until
-      step 0.4 has been run. Details are in the
+      `ebabf28`. The library kernel's benchmark-only variants were
+      removed the same day, at the start of Phase 2, and are last present
+      at commit `b162981`. Details are in the
       [phase 1 plan](phase1_plan.md).
 
 1.12 **State the input contract in the flip modules.** Decision 9, in the

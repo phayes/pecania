@@ -385,7 +385,10 @@ harness and the validator.
   rows still run.
 - The benchmark-only variants (`flat_bench_*`, `flat_split/`,
   `flat/variants.rs`) stay until a second backend has been measured, since
-  two of the gate's open questions depend on them.
+  two of the gate's open questions depend on them. *Changed on 9 December
+  2026:* the owner had them removed at the start of phase 2. They are last
+  present at commit `b162981`; the
+  [spike report](spike_workgroup_mesh.md) says how to rerun the gate there.
 - `flat_export_wgsl` now also writes the Nibe link kernel, which
   `spike_export_wgsl` used to write.
 

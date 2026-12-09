@@ -111,21 +111,25 @@ impl FlipKernel {
     /// point `flip`, from linked `wgsl`, with `lanes` per workgroup. Nibe's
     /// `WORKGROUP_SIZE` must be linked under its own package name.
     pub fn from_wgsl(device: &wgpu::Device, wgsl: &str, lanes: u32) -> Self {
-        Self::from_wgsl_with(device, wgsl, lanes, 0, true)
+        Self::from_wgsl_with(device, wgsl, lanes, true)
     }
 
-    /// Like [`from_wgsl`](Self::from_wgsl), with `extra_buffers` more
-    /// read-write storage bindings after the uniform (bindings 6 onwards),
-    /// and with workgroup memory zero-filled at the start of each workgroup
-    /// only if `zero_fill`. Without it, the shader must write each workgroup
-    /// variable before reading it.
-    pub fn from_wgsl_with(
-        device: &wgpu::Device,
-        wgsl: &str,
-        lanes: u32,
-        extra_buffers: usize,
-        zero_fill: bool,
-    ) -> Self {
+    /// The crate's kernel with `lanes` per workgroup and no zero-fill of
+    /// workgroup memory, as the benchmark times it.
+    pub fn without_zero_fill(device: &wgpu::Device, lanes: u32) -> Self {
+        Self::from_wgsl_with(
+            device,
+            include_str!(concat!(env!("OUT_DIR"), "/flat_flip.wgsl")),
+            lanes,
+            false,
+        )
+    }
+
+    /// Like [`from_wgsl`](Self::from_wgsl), with workgroup memory
+    /// zero-filled at the start of each workgroup only if `zero_fill`.
+    /// Without it, the shader must write each workgroup variable before
+    /// reading it.
+    pub fn from_wgsl_with(device: &wgpu::Device, wgsl: &str, lanes: u32, zero_fill: bool) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("flat flip"),
             source: wgpu::ShaderSource::Wgsl(wgsl.into()),
@@ -137,7 +141,7 @@ impl FlipKernel {
             wgpu::BufferBindingType::Storage { read_only: false },
             wgpu::BufferBindingType::Storage { read_only: true },
         );
-        let mut types = vec![
+        let types = [
             read_write,
             read_write,
             read_write,
@@ -145,7 +149,6 @@ impl FlipKernel {
             read_write,
             wgpu::BufferBindingType::Uniform,
         ];
-        types.extend(std::iter::repeat_n(read_write, extra_buffers));
         let (bindings, layout) = pipeline::buffer_layout(device, "flat flip", &types);
         let pipeline = pipeline::compute_pipeline_with(
             device,
@@ -214,19 +217,6 @@ impl GpuBatch {
         kernel: &FlipKernel,
         params: Params,
     ) {
-        self.encode_with(device, encoder, kernel, params, &[]);
-    }
-
-    /// Like [`encode`](Self::encode), binding `extra` at bindings 6
-    /// onwards, for a kernel built with that many extra buffers.
-    pub fn encode_with(
-        &self,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        kernel: &FlipKernel,
-        params: Params,
-        extra: &[&wgpu::Buffer],
-    ) {
         let words = [
             self.descs.len() as u32,
             params.rule as u32,
@@ -242,7 +232,7 @@ impl GpuBatch {
             contents: bytemuck::cast_slice(&words),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let mut buffers = vec![
+        let buffers = [
             &self.mesh,
             &self.claims,
             &self.edits,
@@ -250,7 +240,6 @@ impl GpuBatch {
             &self.valence,
             &uniform,
         ];
-        buffers.extend_from_slice(extra);
         let bindings = pipeline::bind_buffers(device, "flat flip", &kernel.bindings, &buffers);
         pipeline::dispatch(
             encoder,
@@ -272,6 +261,50 @@ impl GpuBatch {
         let mut encoder = device.create_command_encoder(&Default::default());
         self.encode(device, &mut encoder, kernel, params);
         queue.submit([encoder.finish()]);
+    }
+
+    /// Each mesh's result block alone, copied out of the edit buffer so
+    /// that only those words cross to the CPU. Blocks until the GPU has
+    /// finished all submitted work.
+    pub fn result_blocks(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<Results> {
+        // Gather the blocks into one small buffer.
+        let block = u64::from(FLIP_RESULT_WORDS) * 4;
+        let gathered = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("flat result blocks"),
+            size: block * self.descs.len().max(1) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        for (m, d) in self.descs.iter().enumerate() {
+            let from = u64::from(d.edit_base) * 4;
+            encoder.copy_buffer_to_buffer(&self.edits, from, &gathered, block * m as u64, block);
+        }
+        queue.submit([encoder.finish()]);
+
+        // Decode them as if each started an edit buffer.
+        let words = read_words(device, queue, &gathered);
+        words
+            .chunks(FLIP_RESULT_WORDS as usize)
+            .take(self.descs.len())
+            .map(|w| {
+                let d = MeshDesc {
+                    edit_base: 0,
+                    ..self.descs[0]
+                };
+                results(w, &d)
+            })
+            .collect()
+    }
+
+    /// Bytes of resident topology: the mesh buffer.
+    pub fn resident_bytes(&self) -> u64 {
+        self.mesh.size()
+    }
+
+    /// Bytes of storage scratch the kernel uses: the claim and edit buffers.
+    pub fn scratch_bytes(&self) -> u64 {
+        self.claims.size() + self.edits.size()
     }
 }
 
@@ -299,17 +332,8 @@ pub fn read_words(device: &wgpu::Device, queue: &wgpu::Queue, buffer: &wgpu::Buf
 /// shaders available, for test kernels not built by the build script.
 /// Panics on a WESL error.
 pub fn compile(name: &str) -> String {
-    compile_with(name, &[])
-}
-
-/// Like [`compile`], with each `(name, value)` in `constants` importable as
-/// `constants::<name>`.
-pub fn compile_with(name: &str, constants: &[(&str, u32)]) -> String {
     let mut resolver = wesl::resolver::StandardResolver::new(env!("CARGO_MANIFEST_DIR"));
     resolver.add_package(&nibe_gpu::nibe_gpu::PACKAGE);
-    for &(constant, value) in constants {
-        resolver.add_constant(constant, value);
-    }
     wesl::Compiler::new(crate::gpu::test_support::wesl_options())
         .with_resolver(resolver)
         .compile_module(&format!("package::runtime_shaders::{name}").parse().unwrap())

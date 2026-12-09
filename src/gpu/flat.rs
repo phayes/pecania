@@ -8,4 +8,3 @@ pub mod model;
 #[cfg(test)]
 mod tests;
 pub mod validate;
-pub mod variants;

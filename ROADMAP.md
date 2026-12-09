@@ -246,9 +246,10 @@ reasoning, the open decisions and what "done" means for each phase.
   non-uniform copy. The [spike report](docs/spike_workgroup_mesh.md#shortcuts-taken)
   has the commands.
 - [ ] 0.4 Rerun the workgroup-mesh benchmark on a second backend, ideally a
-  discrete GPU. Needs hardware. It now times the legacy baseline, the
-  library kernel and its benchmark-only variants; the spike's variants A
-  and B can be timed at commit `ebabf28`.
+  discrete GPU. Needs hardware. It now times the legacy baseline and the
+  library kernel; the library kernel's benchmark-only variants can be
+  timed at commit `b162981` (with Nibe at `795a0b4`) and the spike's
+  variants A and B at commit `ebabf28`.
 - [x] 0.5 Make workgroup zero-fill a per-pipeline setting, on for any kernel
   that reaches Nibe's scratch. `pipeline::compute_pipeline_with` takes the
   pipeline's options; `compute_pipeline_no_zero_fill` keeps zero-fill off
@@ -323,15 +324,22 @@ and P1.8 (retiring the spike) and step 1.12 are done.
 - [x] 1.11 Delete the spike kernels; keep the report and benchmark harness.
   Done on 9 December 2026, after the owner accepted the benchmark gate's
   result. The spike kernels are last present at commit `ebabf28`; the
-  library kernel's benchmark-only variants stay until 0.4 has been run.
+  library kernel's benchmark-only variants were removed at the start of
+  phase 2 and are last present at commit `b162981`.
 - [x] 1.12 State the input contract in the flip modules' headers: what a
   valid mesh is, what holds on any input, and that "invalid topology" is
   best-effort. Comments only; after the benchmark gate. Done on 9 December
   2026. The headers promise containment for any mesh in a valid layout;
-  an invalid layout (a corrupt descriptor) is outside it, which the owner
-  has still to confirm.
+  an invalid layout (a corrupt descriptor) is outside it. The owner
+  narrowed decision 9 the same day: a descriptor wrong in itself is to be
+  refused by the kernel, which phase 2 builds, and overlap between meshes
+  stays with the layout validator.
 
-### Refactor phase 2 — The rest of the workgroup tier: not started
+### Refactor phase 2 — The rest of the workgroup tier: started
+
+The first half (2.1, 2.9 and the validator part of 2.6) has a detailed
+[phase 2 plan](docs/phase2_plan.md), agreed on 9 December 2026. Its first
+task, removing the phase 1 benchmark-only variants, is done.
 
 - [ ] 2.1 Queries on the flat layout: traversal around vertices and edges,
   face vertices, centroids, areas, normals, boundary flags, smoothing and

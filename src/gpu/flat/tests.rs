@@ -473,8 +473,8 @@ fn flat_delaunay_settles_in_one_dispatch() {
     }
 }
 
-/// Writes the WGSL of the flat flip kernels, their benchmark variants and
-/// the Nibe link kernel for checking with Tint, to the
+/// Writes the WGSL of the flat flip kernels and the Nibe link kernel for
+/// checking with Tint, to the
 /// directory named by `MOPMESH_WGSL_EXPORT`, or to `flat-wgsl` in the build
 /// script's output directory if it is unset, and prints the directory.
 ///
@@ -501,19 +501,6 @@ fn flat_export_wgsl() {
     write(
         "nibe_link.wgsl",
         include_str!(concat!(env!("OUT_DIR"), "/nibe_link.wgsl")),
-    );
-    for name in [
-        "flat_bench_pending",
-        "flat_bench_double_clear",
-        "flat_bench_one_word",
-        "flat_bench_split",
-    ] {
-        write(&format!("{name}.wgsl"), &compile(name));
-    }
-    // The workgroup-claims variant at its largest benchmarked size.
-    write(
-        "flat_bench_wg_claims.wgsl",
-        &super::kernel::compile_with("flat_bench_wg_claims", &[("CLAIM_WORDS", 7680)]),
     );
 }
 

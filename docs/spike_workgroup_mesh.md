@@ -12,11 +12,19 @@ shaders (`runtime_shaders/spike_{a,b,b2,flat,pointers}.wesl`), their Rust
 last present at commit `ebabf28`. This report is kept as measured; where it
 names those files, tests or kernel rows, check out that commit to run them.
 What remains: the benchmark (`spike_workgroup_mesh_benchmark` in
-`src/gpu/spike_bench.rs`), which now times the legacy baseline, the library
-kernel and its benchmark-only variants; the baseline
-(`src/gpu/spike_baseline.rs`); the inputs (`src/gpu/spike_mesh.rs`); and the
-checks, in `src/gpu/flat/validate.rs`. `flat_export_wgsl` writes the WGSL
-for Tint, including the Nibe link kernel.
+`src/gpu/spike_bench.rs`), which now times the legacy baseline and the
+library kernel; the baseline (`src/gpu/spike_baseline.rs`); the inputs
+(`src/gpu/spike_mesh.rs`); and the checks, in `src/gpu/flat/validate.rs`.
+`flat_export_wgsl` writes the WGSL for Tint, including the Nibe link kernel.
+
+**The library kernel's benchmark-only variants were removed on 9 December
+2026**, at the start of phase 2, which changes the layout they copy
+(`runtime_shaders/flat_bench_*.wesl`, `runtime_shaders/flat_split/`,
+`src/gpu/flat/variants.rs`, and the `pending`, `double`, `one-word`, `wg`
+and `split` rows of the benchmark). They are last present at commit
+`b162981`. To rerun the P1.7 gate there, for example on a second backend,
+check out Nibe at `795a0b4` beside it, since Nibe is a path dependency;
+`Cargo.toml` at that commit already pins `phayes/wgpu` at `644baca`.
 
 The agreed outer shape is one workgroup per small mesh, many meshes per
 dispatch, and one dispatch per edit batch. This spike measures how the lanes
@@ -74,7 +82,8 @@ default 8192), `SPIKE_BATCHES` (meshes per batch, default `1,8,64,256`),
 `baseline,a,b,lib,pending,double,one-word,wg,split`, default all; `lib` is
 the library's flip kernel and the last five its benchmark-only variants,
 which need `lib`), `MOPMESH_BENCH_RUNS` (timed runs per row, default 5,
-after one warm-up). The library and variant rows were added for the
+after one warm-up). Since the variants were removed, only `baseline` and
+`lib` remain. The library and variant rows were added for the
 [P1.7 gate](#phase-1-benchmark-gate-p17), whose runs used 9 runs per row
 and never included `baseline` or `b`.
 
