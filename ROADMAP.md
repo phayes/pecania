@@ -239,19 +239,23 @@ reasoning, the open decisions and what "done" means for each phase.
   rewrite of the test-only validators. See
   [known issues](#the-slow-cavity-migration-test).
 
-Side quest, outside the plan's numbered steps: tried moving the GPU tests to
-[niffer](https://github.com/phayes/niffer). None moved, so the test commands
-are unchanged. niffer 0.1.0 links and runs MOPMesh's WESL with the pointer
-flag and Nibe, but a niffer test is one workgroup over `u32` buffers that
-start as one repeated word, and its result is a returned value. Each GPU
-test here needs at least one thing outside that: host data uploaded to
-buffers, several workgroups or passes driven by the Rust host API, whole
-buffers compared with a CPU model, or a Rust error path. niffer also cannot
-attach a buffer to a binding that a library module declares, such as
-`topology::patch_map`'s `maps`. Proposals, not yet decided: test the
-binding-free functions of 1.1 with niffer, which they should fit; and run
-the pure helpers that `tests/shaders/consumer.wesl`, `geometry_consumer.wesl`
-and `scan_consumer.wesl` call, which are only linked today, as niffer tests.
+Side quest, outside the plan's numbered steps:
+[niffer](https://github.com/phayes/niffer) is set up for tests of single
+WESL functions, ready for the binding-free functions of phase 1.
+[`niffer.toml`](niffer.toml) registers MOPMesh's shaders, Nibe and the
+pointer flag; tests live in `tests/niffer/` and run with `niffer check` and
+`niffer test`, at 1, 3, 64, 128 and 256 lanes. The seed tests cover the Nibe
+link and the connectivity and triangle helpers, which until now were only
+linked, never run.
+
+The existing GPU tests stay in Rust. A niffer 0.1.0 test is one workgroup
+over `u32` buffers that start as one repeated word, and its result is a
+returned value. Each existing GPU test needs at least one thing outside
+that: host data uploaded to buffers, several workgroups or passes driven by
+the Rust host API, whole buffers compared with a CPU model, or a Rust error
+path. niffer also cannot attach a buffer to a binding that a library module
+declares, such as `topology::patch_map`'s `maps`, so the legacy modules with
+their own bindings cannot be tested through it.
 
 ### Refactor phase 1 — Workgroup-tier core, flips: not started
 

@@ -402,6 +402,22 @@ the suite has not finished in a debug build.
 cargo test --release --all-targets -- --include-ignored --nocapture
 ```
 
+Tests of single WESL functions live in `tests/niffer/` and run with
+[niffer](https://github.com/phayes/niffer), which is installed from its own
+checkout with `cargo install --path .`. Each `test_*` function in a
+`*.test.wesl` file states its expected return value with `@expects(...)`;
+[`niffer.toml`](niffer.toml) holds the settings. Use these for functions that
+take their buffers as arguments or use none. The tests of the Rust API, which
+upload meshes and compare results with CPU models, stay in Rust.
+
+```sh
+niffer check   # compile the WESL tests; no GPU needed
+```
+
+```sh
+niffer test    # run them on the GPU
+```
+
 See the [roadmap](ROADMAP.md) for implementation plans, the
 [refactor plan](docs/refactor_plan.md) for where the design is heading, the
 [technical design](MOPMesh_Technical_Design.md) for architecture, and the
