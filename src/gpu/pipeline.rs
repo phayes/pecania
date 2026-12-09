@@ -218,20 +218,23 @@ pub(super) fn shader_module(
     })
 }
 
-/// Compilation options for the crate's compute pipelines. They skip wgpu's
-/// default zero-fill of workgroup memory, so a shader built with them must
-/// write each workgroup variable before reading it.
+/// Compilation options for the legacy patch kernels' compute pipelines. They
+/// skip wgpu's default zero-fill of workgroup memory, so a shader built with
+/// them must write each workgroup variable before reading it.
 pub(super) const NO_ZERO_FILL: wgpu::PipelineCompilationOptions<'static> =
     wgpu::PipelineCompilationOptions {
         constants: &[],
         zero_initialize_workgroup_memory: false,
     };
 
-/// Creates a compute pipeline for `entry_point` in `module`.
-/// Pass `None` for `layout` to infer buffer bindings from the shader.
+/// Creates a compute pipeline for `entry_point` in `module`, for the legacy
+/// patch kernels. Pass `None` for `layout` to infer buffer bindings from the
+/// shader.
 ///
 /// Workgroup memory starts with unspecified contents, so the shader must
-/// write each workgroup variable before reading it.
+/// write each workgroup variable before reading it. A kernel that reaches
+/// Nibe's `workgroup::scratch`, directly or through a collective such as a
+/// reduction, must use [`compute_pipeline_with`] and keep zero-fill on.
 pub(super) fn compute_pipeline(
     device: &wgpu::Device,
     label: &str,
@@ -239,12 +242,32 @@ pub(super) fn compute_pipeline(
     entry_point: &str,
     layout: Option<&wgpu::PipelineLayout>,
 ) -> wgpu::ComputePipeline {
+    compute_pipeline_with(device, label, module, entry_point, layout, NO_ZERO_FILL)
+}
+
+/// Creates a compute pipeline for `entry_point` in `module` with `options`,
+/// which set the pipeline's override constants and whether workgroup memory
+/// is zero-filled. Pass `None` for `layout` to infer buffer bindings from the
+/// shader.
+///
+/// `wgpu::PipelineCompilationOptions::default()` zero-fills workgroup memory,
+/// which Nibe's `workgroup::scratch` requires; start new kernels with it.
+/// Turn zero-fill off only for a kernel that writes each workgroup variable
+/// before reading it.
+pub(super) fn compute_pipeline_with(
+    device: &wgpu::Device,
+    label: &str,
+    module: &wgpu::ShaderModule,
+    entry_point: &str,
+    layout: Option<&wgpu::PipelineLayout>,
+    options: wgpu::PipelineCompilationOptions<'_>,
+) -> wgpu::ComputePipeline {
     device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some(label),
         layout,
         module,
         entry_point: Some(entry_point),
-        compilation_options: NO_ZERO_FILL,
+        compilation_options: options,
         cache: None,
     })
 }
