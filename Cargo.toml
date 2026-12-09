@@ -7,7 +7,7 @@ description = "Portable patch-based triangle mesh processing"
 
 [dependencies]
 wesl-core = "0.1.0"
-wgpu = "30.0.2"
+wgpu = { git = "https://github.com/phayes/wgpu", rev = "644baca7df94cbb4f20115c440abb5247a1f211b" }
 bytemuck = "1"
 
 [build-dependencies]
@@ -15,8 +15,8 @@ wesl = { version = "0.6.0", features = ["package"] }
 
 [dev-dependencies]
 # `counters` lets the benchmarks count the GPU buffers and bind groups each query creates.
-wgpu = { version = "30.0.2", features = ["counters"] }
+wgpu = { git = "https://github.com/phayes/wgpu", rev = "644baca7df94cbb4f20115c440abb5247a1f211b", features = ["counters"] }
 pollster = "0.4"
-naga = { version = "30.0.2", features = ["wgsl-in"] }
+naga = { git = "https://github.com/phayes/wgpu", rev = "644baca7df94cbb4f20115c440abb5247a1f211b", features = ["wgsl-in"] }
 alum = { version = "0.7.1", default-features = false }
 wesl = "0.6.0"
