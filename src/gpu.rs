@@ -28,6 +28,8 @@ mod cavity_rounds;
 mod cross_patch_tests;
 mod edge;
 mod editable;
+#[cfg(test)]
+mod flat;
 mod flip;
 mod geometry;
 #[cfg(test)]

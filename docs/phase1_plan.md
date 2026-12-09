@@ -382,6 +382,25 @@ Recorded while building Phase 1 (from 8 December 2026).
   variable cannot have that name.
 - **P1.0.** The legacy helper is now `pipeline::compute_pipeline_no_zero_fill`;
   no helper keeps the short name.
+- **P1.1. Scratch bases live in the descriptor.** Two of the three reserved
+  descriptor words hold `claim_base` and `edit_base`, the word where each
+  mesh's scratch starts in the claim and edit buffers. The builder fills
+  them as prefix sums of the per-mesh sizes; the kernel reads them with the
+  rest of the descriptor, so it needs no separate per-mesh table. Word 15
+  stays reserved. The layout check covers these ranges, and the caller's
+  vertex, edge and face attribute ranges, for overlap.
+- **P1.1. Module and names.** The WESL is `shaders/flat/layout.wesl`
+  (`mopmesh::flat::layout`). The relation-size function takes only edge
+  and face capacity, since vertices have no stored relation yet. An
+  out-of-range mesh index reads as an empty descriptor rather than
+  garbage. `revision` is written by the builder as 0 and never changed by
+  Phase 1's functions.
+- **P1.1. The Rust side is test-only for now.** The builder, layout check
+  and validator are `src/gpu/flat/` behind `#[cfg(test)]`, like the spike,
+  because nothing outside the tests calls them yet; un-gating them is a
+  Phase 3 question. The spike's checks moved there and `spike_mesh`
+  re-exports them, so the spike tests (its GPU fault-injection test
+  included) now run on the promoted validator.
 
 ## Done when
 
