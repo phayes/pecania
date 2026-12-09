@@ -227,8 +227,13 @@ pub fn check_edited(
 }
 
 /// Delaunay state of a surface, by the example's rule evaluated on the CPU.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Violations {
+    /// The largest amount, in radians, by which a counted edge that can
+    /// flip exceeds the threshold. An excess near `f32` rounding of the
+    /// angle sum (about 1e-6) means the GPU's arithmetic judged the edge to
+    /// be just inside the threshold.
+    pub worst_excess: f32,
     /// Interior edges whose opposite angles sum past 180 degrees plus the
     /// tolerance.
     pub total: usize,
@@ -282,10 +287,14 @@ pub fn violations_in(
         if a > b {
             continue;
         }
-        if angle(p(c), p(a), p(b)) + angle(p(d), p(a), p(b)) > std::f32::consts::PI + 1e-3 {
+        let sum = angle(p(c), p(a), p(b)) + angle(p(d), p(a), p(b));
+        if sum > std::f32::consts::PI + 1e-3 {
             out.total += 1;
             let joined = opposite.contains_key(&[c, d]) || opposite.contains_key(&[d, c]);
             out.blocked += usize::from(joined);
+            if !joined {
+                out.worst_excess = out.worst_excess.max(sum - (std::f32::consts::PI + 1e-3));
+            }
             let grouped =
                 labels.is_some_and(|l| [b, c, d].iter().all(|&v| l[v as usize] == l[a as usize]));
             out.in_group += usize::from(grouped && !joined);

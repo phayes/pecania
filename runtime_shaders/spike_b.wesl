@@ -37,7 +37,8 @@ struct Params {
 // Each vertex's group, which is also the lane that owns it.
 @group(0) @binding(5) var<storage, read> labels: array<u32>;
 // Per mesh, starting at the word its descriptor gives at LANE_TABLE: a begin
-// and end index for each lane, then the list of edges those index.
+// and end index for each lane, one word per edge that this kernel doesn't
+// use, then the list of edges those index.
 @group(0) @binding(6) var<storage, read> lanes: array<u32>;
 // STAT_WORDS words per mesh, written at the end of each batch.
 @group(0) @binding(7) var<storage, read_write> stats: array<u32>;
@@ -81,7 +82,7 @@ fn flip(
     let table = desc[m * DESC_WORDS + LANE_TABLE];
     let begin = lanes[table + 2u * lane];
     let end = lanes[table + 2u * lane + 1u];
-    let list = table + 2u * LANES;
+    let list = table + 2u * LANES + d.edge_count;
     var flipped = 0u;
     var blocked = 0u;
     var sweep = 0u;

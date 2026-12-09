@@ -75,12 +75,18 @@ impl BatchB {
                     unwalked += 1;
                 }
             }
+            // The lane ranges, then each edge's home lane (the lane whose
+            // list holds it, or INVALID_ID), then the lists.
             desc[6] = table.len() as u32;
             let mut next = 0;
             for list in &lists {
                 table.extend([next, next + list.len() as u32]);
                 next += list.len() as u32;
             }
+            table.extend(mesh.ev.chunks_exact(2).map(|ends| {
+                let [a, b] = [labels[ends[0] as usize], labels[ends[1] as usize]];
+                if a == b { a } else { super::INVALID_ID }
+            }));
             table.extend(lists.iter().flatten());
             all_labels.extend_from_slice(labels);
             let busy = lists.iter().filter(|l| !l.is_empty());
@@ -184,3 +190,154 @@ impl SpikeB {
 }
 
 const _: () = assert!(DESC_WORDS == 8);
+
+/// One mesh's results from a batch of variant B with stage 2.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StatsB2 {
+    /// Flips made by lanes inside their own groups.
+    pub lane_flips: u32,
+    /// Edges spanning groups that the rule asked to flip.
+    pub candidates: u32,
+    /// Flips of edges spanning groups.
+    pub flipped: u32,
+    /// Candidates still competing when the rounds ran out.
+    pub undecided: u32,
+    /// Candidates whose other diagonal was already an edge.
+    pub joined: u32,
+    /// Candidates that shared a vertex with a selected flip.
+    pub lost: u32,
+    pub rounds: u32,
+}
+
+/// Variant B with stage 2 (`runtime_shaders/spike_b2.wesl`) for one
+/// workgroup size. It binds ten storage buffers, so the device needs
+/// `max_storage_buffers_per_shader_stage` of at least 10.
+pub struct SpikeB2 {
+    pipeline: wgpu::ComputePipeline,
+    pub lanes: u32,
+}
+
+/// Scratch buffers for stage 2 batches on one [`BatchB`].
+pub struct ScratchB2 {
+    claims: wgpu::Buffer,
+    cands: wgpu::Buffer,
+    pub stats: wgpu::Buffer,
+}
+
+impl ScratchB2 {
+    /// Allocates one claim word per vertex, a candidate list with room for
+    /// every edge, and the per-mesh results.
+    pub fn new(device: &wgpu::Device, batch: &BatchB) -> Self {
+        let buffer = |label, words: u64| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: 4 * words.max(1),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            })
+        };
+        Self {
+            claims: buffer("spike B2 claims", u64::from(batch.flat.vertex_count)),
+            cands: buffer("spike B2 candidates", 5 * u64::from(batch.flat.edge_count)),
+            stats: buffer(
+                "spike B2 stats",
+                STAT_WORDS as u64 * u64::from(batch.flat.mesh_count),
+            ),
+        }
+    }
+
+    /// Bytes of scratch storage.
+    pub fn bytes(&self) -> u64 {
+        self.claims.size() + self.cands.size() + self.stats.size()
+    }
+
+    /// Decodes the results read back from `stats`.
+    pub fn decode(words: &[u32]) -> Vec<StatsB2> {
+        words
+            .chunks_exact(STAT_WORDS)
+            .map(|w| StatsB2 {
+                lane_flips: w[0],
+                candidates: w[1],
+                flipped: w[2],
+                undecided: w[3],
+                joined: w[4],
+                lost: w[5],
+                rounds: w[6],
+            })
+            .collect()
+    }
+}
+
+impl SpikeB2 {
+    /// Compiles the kernel with `lanes` invocations per workgroup.
+    pub fn new(device: &wgpu::Device, lanes: u32) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("spike B2"),
+            source: wgpu::ShaderSource::Wgsl(compile("spike_b2", &[("LANES", lanes)]).into()),
+        });
+        Self {
+            pipeline: pipeline::compute_pipeline(device, "spike B2", &module, "flip", None),
+            lanes,
+        }
+    }
+
+    /// Records one batch on every mesh of `batch`, which must have been
+    /// uploaded for this kernel's lane count: one dispatch with one
+    /// workgroup per mesh. Each lane first walks its edges up to `sweeps`
+    /// times; use one sweep with [`Rule::All`]. `seed` and `max_rounds`
+    /// (at most 61) are as for variant A, and every mesh must have fewer
+    /// than 65,536 edges.
+    pub fn encode(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        batch: &BatchB,
+        scratch: &ScratchB2,
+        rule: Rule,
+        sweeps: u32,
+        seed: u32,
+        max_rounds: u32,
+    ) {
+        assert!(max_rounds <= 61);
+        assert!(batch.flat.descs.iter().all(|d| d[3] < 1 << 16));
+        let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("spike B2 parameters"),
+            contents: bytemuck::cast_slice(&[
+                batch.flat.mesh_count,
+                rule as u32,
+                sweeps,
+                seed,
+                max_rounds,
+                0,
+                0,
+                0,
+            ]),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let bindings = pipeline::bind_buffers(
+            device,
+            "spike B2",
+            &self.pipeline.get_bind_group_layout(0),
+            &[
+                &batch.flat.desc,
+                &batch.flat.positions,
+                &batch.flat.ev,
+                &batch.flat.fe,
+                &batch.flat.ef,
+                &batch.labels,
+                &batch.lanes,
+                &scratch.claims,
+                &scratch.cands,
+                &scratch.stats,
+                &params,
+            ],
+        );
+        pipeline::dispatch(
+            encoder,
+            "spike B2",
+            &self.pipeline,
+            &bindings,
+            batch.flat.mesh_count,
+        );
+    }
+}
