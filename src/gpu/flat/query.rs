@@ -1,7 +1,7 @@
 //! The crate's query kernel on the packed flat layout
 //! (`runtime_shaders/flat_query.wesl`), linked with `mesh_read_only` so the
 //! mesh is bound read-only, and a runner that uploads one batch, dispatches
-//! both entry points and reads every output back.
+//! every entry point and reads every output back.
 use super::kernel::{compile_with, read_words};
 use crate::gpu::pipeline;
 use wesl::Mangler;
@@ -10,17 +10,27 @@ use wgpu::util::DeviceExt;
 /// What output rows hold before the kernel runs, so rows it must not write
 /// can be told apart.
 pub const UNWRITTEN: u32 = 0xdead_beef;
+/// Words in each mesh's block of `summary` results; `SUMMARY_WORDS` in the
+/// shader.
+pub const SUMMARY_WORDS: usize = 16;
 
-/// The query kernel's two pipelines for one workgroup size.
+/// The query kernel's pipelines for one workgroup size.
 pub struct QueryKernel {
     geometry: wgpu::ComputePipeline,
     topology: wgpu::ComputePipeline,
+    summary: wgpu::ComputePipeline,
 }
 
 impl QueryKernel {
-    /// The kernel with `lanes` per workgroup.
+    /// The kernel with `lanes` per workgroup and Nibe's default scratch.
     pub fn new(device: &wgpu::Device, lanes: u32) -> Self {
-        Self::from_wgsl(device, &Self::wgsl(), lanes)
+        Self::from_wgsl(device, &Self::wgsl(), lanes, None)
+    }
+
+    /// The kernel with `lanes` per workgroup and Nibe's ordinary scratch
+    /// overridden to `scratch_words` words, for the `summary` entry point.
+    pub fn with_scratch(device: &wgpu::Device, lanes: u32, scratch_words: u32) -> Self {
+        Self::from_wgsl(device, &Self::wgsl(), lanes, Some(scratch_words))
     }
 
     /// The kernel's WGSL, linked with `mesh_read_only`.
@@ -29,18 +39,25 @@ impl QueryKernel {
     }
 
     /// A kernel with the entry points and bindings of `flat_query.wesl`,
-    /// from linked `wgsl`, with `lanes` per workgroup.
-    pub fn from_wgsl(device: &wgpu::Device, wgsl: &str, lanes: u32) -> Self {
+    /// from linked `wgsl`, with `lanes` per workgroup and, if given,
+    /// `scratch_words` of Nibe's ordinary scratch. Workgroup memory is
+    /// zero-filled, as Nibe's scratch requires.
+    pub fn from_wgsl(
+        device: &wgpu::Device,
+        wgsl: &str,
+        lanes: u32,
+        scratch_words: Option<u32>,
+    ) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("flat query"),
             source: wgpu::ShaderSource::Wgsl(wgsl.into()),
         });
-        let size = wesl::mangler::EscapeMangler.mangle(
-            &"nibe_gpu::workgroup::context".parse().unwrap(),
-            "WORKGROUP_SIZE",
-        );
-        let constants = [(size.as_str(), f64::from(lanes))];
-        let entry = |name: &str| {
+        let mangle = |module: &str, name: &str| {
+            wesl::mangler::EscapeMangler.mangle(&module.parse().unwrap(), name)
+        };
+        let size = mangle("nibe_gpu::workgroup::context", "WORKGROUP_SIZE");
+        let scratch = mangle("nibe_gpu::workgroup::scratch", "SCRATCH_SIZE");
+        let entry = |name: &str, constants: &[(&str, f64)]| {
             pipeline::compute_pipeline_with(
                 device,
                 "flat query",
@@ -48,14 +65,20 @@ impl QueryKernel {
                 name,
                 None,
                 wgpu::PipelineCompilationOptions {
-                    constants: &constants,
-                    ..Default::default()
+                    constants,
+                    zero_initialize_workgroup_memory: true,
                 },
             )
         };
+        let lanes_only = [(size.as_str(), f64::from(lanes))];
+        let mut with_scratch = lanes_only.to_vec();
+        if let Some(words) = scratch_words {
+            with_scratch.push((scratch.as_str(), f64::from(words)));
+        }
         Self {
-            geometry: entry("geometry"),
-            topology: entry("topology"),
+            geometry: entry("geometry", &lanes_only),
+            topology: entry("topology", &lanes_only),
+            summary: entry("summary", &with_scratch),
         }
     }
 }
@@ -84,21 +107,25 @@ pub struct QueryOutputs {
     pub face_info: Vec<u32>,
     /// Four words per edge row.
     pub edge_info: Vec<u32>,
+    /// [`SUMMARY_WORDS`] words per mesh the kernel was told about.
+    pub summaries: Vec<u32>,
 }
 
 impl QueryOutputs {
     /// The outputs as `run` fills them before the kernel runs, for
-    /// `vertex_rows`, `face_rows` and `edge_rows` rows of the caller's
-    /// arrays.
-    pub fn unwritten(vertex_rows: usize, face_rows: usize, edge_rows: usize) -> Self {
-        let rows = |n: usize| vec![[f32::from_bits(UNWRITTEN); 4]; n.max(1)];
+    /// `vertex_rows` rows of the caller's per-vertex arrays, `rows` of its
+    /// per-face and per-edge arrays, and `meshes` summary blocks.
+    pub fn unwritten(vertex_rows: usize, rows: OutputRows, meshes: usize) -> Self {
+        let floats = |n: usize| vec![[f32::from_bits(UNWRITTEN); 4]; n.max(1)];
+        let words = |n: usize| vec![UNWRITTEN; n.max(1)];
         Self {
-            face_geometry: rows(2 * face_rows),
-            vertex_normals: rows(vertex_rows),
-            smoothed: rows(vertex_rows),
-            vertex_info: vec![UNWRITTEN; (8 * vertex_rows).max(1)],
-            face_info: vec![UNWRITTEN; (4 * face_rows).max(1)],
-            edge_info: vec![UNWRITTEN; (4 * edge_rows).max(1)],
+            face_geometry: floats(2 * rows.faces),
+            vertex_normals: floats(vertex_rows),
+            smoothed: floats(vertex_rows),
+            vertex_info: words(8 * vertex_rows),
+            face_info: words(4 * rows.faces),
+            edge_info: words(4 * rows.edges),
+            summaries: words(SUMMARY_WORDS * meshes),
         }
     }
 
@@ -109,10 +136,28 @@ impl QueryOutputs {
         for floats in [&self.face_geometry, &self.vertex_normals, &self.smoothed] {
             out.extend_from_slice(bytemuck::cast_slice(floats));
         }
-        for words in [&self.vertex_info, &self.face_info, &self.edge_info] {
+        for words in [
+            &self.vertex_info,
+            &self.face_info,
+            &self.edge_info,
+            &self.summaries,
+        ] {
             out.extend_from_slice(words);
         }
         out
+    }
+
+    /// Every per-element output as raw words, as [`words`](Self::words)
+    /// gives them but without the summary blocks: the outputs that do not
+    /// depend on the workgroup size.
+    pub fn row_words(&self) -> Vec<u32> {
+        let all = self.words();
+        all[..all.len() - self.summaries.len()].to_vec()
+    }
+
+    /// Mesh `m`'s block of `summary` results.
+    pub fn summary(&self, m: usize) -> &[u32] {
+        &self.summaries[SUMMARY_WORDS * m..][..SUMMARY_WORDS]
     }
 }
 
@@ -124,10 +169,11 @@ pub struct OutputRows {
     pub edges: usize,
 }
 
-/// Uploads `mesh` and `positions`, runs both entry points of `kernel` with
+/// Uploads `mesh` and `positions`, runs every entry point of `kernel` with
 /// `params`, and reads every output back. The outputs start as
-/// [`QueryOutputs::unwritten`] with `positions.len()` vertex rows and
-/// `rows`. Blocks until the GPU has finished.
+/// [`QueryOutputs::unwritten`] with `positions.len()` vertex rows, `rows`,
+/// and one summary block per mesh in `params`. Blocks until the GPU has
+/// finished.
 pub fn run(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -137,8 +183,8 @@ pub fn run(
     rows: OutputRows,
     params: QueryParams,
 ) -> QueryOutputs {
-    // Buffers, with outputs filled so unwritten rows show.
-    let start = QueryOutputs::unwritten(positions.len(), rows.faces, rows.edges);
+    // Buffers, by binding, with outputs filled so unwritten rows show.
+    let start = QueryOutputs::unwritten(positions.len(), rows, params.mesh_count as usize);
     let storage = |label: &str, contents: &[u8]| {
         device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some(label),
@@ -147,6 +193,12 @@ pub fn run(
         })
     };
     let padded = [positions, &[[0.; 4]]].concat();
+    let words = [params.mesh_count, params.limit, params.lambda.to_bits(), 0];
+    let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("flat query parameters"),
+        contents: bytemuck::cast_slice(&words),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
     let buffers = [
         storage("flat query mesh", bytemuck::cast_slice(mesh)),
         storage("flat query positions", bytemuck::cast_slice(&padded)),
@@ -171,24 +223,23 @@ pub fn run(
             "flat query edge info",
             bytemuck::cast_slice(&start.edge_info),
         ),
+        uniform,
+        storage(
+            "flat query summaries",
+            bytemuck::cast_slice(&start.summaries),
+        ),
     ];
-    let words = [params.mesh_count, params.limit, params.lambda.to_bits(), 0];
-    let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("flat query parameters"),
-        contents: bytemuck::cast_slice(&words),
-        usage: wgpu::BufferUsages::UNIFORM,
-    });
 
-    // Both entry points, each with only its own bindings.
+    // Every entry point, each with only its own bindings and the uniform.
     let mut encoder = device.create_command_encoder(&Default::default());
     let passes = [
-        (&kernel.geometry, [0, 1, 2, 3, 4].as_slice()),
-        (&kernel.topology, [0, 5, 6, 7].as_slice()),
+        (&kernel.geometry, [0, 1, 2, 3, 4, 8].as_slice()),
+        (&kernel.topology, [0, 5, 6, 7, 8].as_slice()),
+        (&kernel.summary, [0, 1, 8, 9].as_slice()),
     ];
     for (entry, bound) in passes {
-        let mut entries: Vec<(u32, &wgpu::Buffer)> =
+        let entries: Vec<(u32, &wgpu::Buffer)> =
             bound.iter().map(|&b| (b, &buffers[b as usize])).collect();
-        entries.push((8, &uniform));
         let layout = entry.get_bind_group_layout(0);
         let bindings = pipeline::bind_buffers_at(device, "flat query", &layout, &entries);
         pipeline::dispatch(
@@ -211,5 +262,6 @@ pub fn run(
         vertex_info: read(5),
         face_info: read(6),
         edge_info: read(7),
+        summaries: read(9),
     }
 }

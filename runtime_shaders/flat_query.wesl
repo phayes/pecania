@@ -3,9 +3,10 @@
 // per mesh; dispatch at least `mesh_count` workgroups along x. A workgroup
 // past `mesh_count`, or whose mesh `mesh_desc_checked_rows` refuses, writes
 // nothing. Each output row is written by one lane, so the results do not
-// depend on the workgroup size.
+// depend on the workgroup size, except the rounding of `summary`'s total
+// area.
 //
-// Two entry points, each with its own bindings:
+// Three entry points, each with its own bindings:
 //
 // - `geometry`: from `positions` at each mesh's vertex base, each face's
 //   centroid and area (`face_geometry[2 * (face_base + f)]`, area in `w`)
@@ -24,8 +25,30 @@
 //   whether it is on the boundary, its diamond's status, the existing-edge
 //   check's answer for an ok diamond (`INVALID` otherwise), and the
 //   diamond's c (`INVALID` unless ok).
+// - `summary`: one block of `SUMMARY_WORDS` (16) words per mesh, at
+//   `16 * m` in `summaries` for mesh `m`, written by lane 0:
+//   - word 0: Nibe scratch words found missing, `scratch_max_missing`. When
+//     it is not zero, a reduction ran out of scratch and words 1 to 15 must
+//     be discarded.
+//   - words 1 to 6: vertices with an edge, isolated vertices, edges, faces,
+//     boundary edges (`reduce::mesh_topology_counts`), then the Euler
+//     characteristic `vertices - edges + faces` as an `i32`.
+//   - word 7: total area of the faces, an `f32`. The sum's rounding depends on
+//     the workgroup size.
+//   - words 8 to 13: the bounding box of the vertices with an edge, minimum
+//     then maximum x, y and z, as `f32`.
+//   - words 14 and 15: the shortest and longest edge, as `f32`.
+//   With no vertex with an edge, the box's minimum is `0x7f7fffff`
+//   (`f32` max) in each component and its maximum `0xff7fffff` (its
+//   negation); with no edge, the same for the shortest and longest edge. An
+//   empty result shows as a minimum above its maximum. A face or edge whose
+//   indices are out of range adds nothing. Positions must be finite, and
+//   small enough that areas and their sum stay finite; otherwise words 7 to
+//   15 are unspecified, and word 0 does not say so.
 //
-// Walks and the existing-edge check take at most `limit` steps.
+// Walks and the existing-edge check take at most `limit` steps. `summary`
+// uses Nibe's workgroup scratch, so the kernel must run with workgroup
+// memory zero-filled (wgpu's default).
 public import nibe_gpu::workgroup::context::WORKGROUP_SIZE;
 import nibe_gpu::workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
@@ -33,7 +56,12 @@ import nibe_gpu::geom::triangle::{
     triangle_centroid_vec3f, triangle_area_vec3f, triangle_normal_vec3f, triangle_area_vector_vec3f,
 };
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;
-import package::shaders::flat::layout::{INVALID, MeshDesc, CheckedMeshDesc, mesh_desc_checked_rows};
+import nibe_gpu::collectives::reduce::{reduce_sum_f32, reduce_min_max_f32, reduce_min_max_vec3f};
+import nibe_gpu::workgroup::scratch::scratch_max_missing;
+import package::shaders::flat::layout::{
+    INVALID, MeshDesc, CheckedMeshDesc, mesh_desc_checked_rows, edge_vertices, vertex_edge,
+};
+import package::shaders::flat::reduce::mesh_topology_counts;
 import package::shaders::flat::query::{
     VERTEX_FAN_WALKING, VERTEX_FAN_DONE, vertex_fan_begin, vertex_fan_next,
     vertex_valence, vertex_is_boundary, edge_is_boundary, edge_diamond, face_neighbours,
@@ -57,6 +85,17 @@ struct Params {
 @group(0) @binding(6) var<storage, read_write> face_info: array<u32>;
 @group(0) @binding(7) var<storage, read_write> edge_info: array<u32>;
 @group(0) @binding(8) var<uniform> params: Params;
+@group(0) @binding(9) var<storage, read_write> summaries: array<u32>;
+
+// Words in each mesh's block in `summaries`.
+const SUMMARY_WORDS: u32 = 16u;
+// Returns the largest finite `f32`, the neutral value of a minimum. Built
+// from its bits in a function because `wesl` 0.6 links the literal into a
+// form Tint rejects, and Naga cannot evaluate `bitcast` in a constant; see
+// Nibe's known issue "Largest `f32` literal after linking with `wesl`".
+fn largest() -> f32 {
+    return bitcast<f32>(0x7f7fffffu);
+}
 
 // Returns the checked descriptor of this workgroup's mesh and whether every
 // lane should go on, the same in every lane. Every lane calls it.
@@ -191,5 +230,70 @@ fn topology(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         }
         edge_info[at + 2u] = joined;
         edge_info[at + 3u] = c;
+    }
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn summary(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    if group.x >= params.mesh_count {
+        return;
+    }
+    let checked = load(group.x, ctx);
+    if !checked.ok {
+        return;
+    }
+    let d = checked.desc;
+
+    // Element counts: one reduction.
+    let counts = mesh_topology_counts(&mesh, d, ctx);
+
+    // Total area: each lane sums its faces, then one reduction.
+    var area = 0.0;
+    for (var f = ctx.index; f < d.face_count; f += WORKGROUP_SIZE) {
+        let corners = face_corners(&mesh, d, f);
+        if corners.x != INVALID {
+            area += triangle_area_vec3f(position(d, corners.x), position(d, corners.y), position(d, corners.z));
+        }
+    }
+    let total_area = reduce_sum_f32(area, ctx);
+
+    // Bounding box of the vertices with an edge: one reduction.
+    var low = vec3(largest());
+    var high = vec3(-largest());
+    for (var v = ctx.index; v < d.vertex_count; v += WORKGROUP_SIZE) {
+        if vertex_edge(&mesh, d, v) != INVALID {
+            low = min(low, position(d, v));
+            high = max(high, position(d, v));
+        }
+    }
+    let bounds = reduce_min_max_vec3f(low, high, ctx);
+
+    // Shortest and longest edge: one reduction.
+    var shortest = largest();
+    var longest = -largest();
+    for (var e = ctx.index; e < d.edge_count; e += WORKGROUP_SIZE) {
+        let ends = edge_vertices(&mesh, d, e);
+        if ends.x < d.vertex_count && ends.y < d.vertex_count {
+            let length = distance(position(d, ends.x), position(d, ends.y));
+            shortest = min(shortest, length);
+            longest = max(longest, length);
+        }
+    }
+    let lengths = reduce_min_max_f32(shortest, longest, ctx);
+
+    // Whether any reduction ran out of scratch, then the block.
+    let missing = scratch_max_missing(ctx);
+    if ctx.index == 0u {
+        let euler = i32(counts.vertices) - i32(counts.edges) + i32(counts.faces);
+        let words = array(
+            missing, counts.vertices, counts.isolated, counts.edges, counts.faces, counts.boundary_edges,
+            bitcast<u32>(euler), bitcast<u32>(total_area),
+            bitcast<u32>(bounds.min.x), bitcast<u32>(bounds.min.y), bitcast<u32>(bounds.min.z),
+            bitcast<u32>(bounds.max.x), bitcast<u32>(bounds.max.y), bitcast<u32>(bounds.max.z),
+            bitcast<u32>(lengths.min), bitcast<u32>(lengths.max),
+        );
+        for (var k = 0u; k < SUMMARY_WORDS; k++) {
+            summaries[SUMMARY_WORDS * group.x + k] = words[k];
+        }
     }
 }

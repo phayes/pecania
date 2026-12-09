@@ -508,3 +508,32 @@ Recorded while building P2.3, on 9 December 2026.
   (the `FanWalk` struct, `fan_step`, `fan_walk`, the start of
   `edge_joined`, and an import of `fan`). Reverting that file's step-5
   hunks restores the old walk; nothing else depends on them.
+
+Recorded while building P2.4, on 9 December 2026.
+
+- **The topology reductions are in their own module,
+  `shaders/flat/reduce.wesl`.** They are collectives that import Nibe's
+  `reduce` and take the entry point's context, unlike the per-lane
+  functions of `query.wesl`, which a kernel can use without pulling in Nibe
+  collectives or their scratch. The module imports only `layout` and Nibe,
+  and links under `mesh_read_only`.
+- **One function, `mesh_topology_counts`, gives every count** for one Nibe
+  call: `reduce_sum_count_u32` sums the boundary edges and the vertices with
+  an edge together. Edge and face counts come from the descriptor. The
+  Euler characteristic is left to the caller as `vertices - edges + faces`,
+  and isolated vertices are counted apart and left out of it.
+- **The library leaves the scratch check to the caller.** Nibe's
+  `scratch_max_missing` is a collective of its own, and covers every
+  reduction the workgroup has made, so the kernel calls it once after all
+  of them and reports it in word 0 of the result block.
+- **The bounding box covers the vertices with an edge**, the same set as
+  the vertex count; positions of isolated vertices are left out.
+- **Empty results are Nibe's**: a minimum of `f32` max and a maximum of its
+  negation for the box and the edge lengths, a total area of 0.
+- **Results go in a third entry point, `summary`,** with a 16-word block
+  per mesh indexed by the mesh's position in the header, since a
+  descriptor has no base for per-mesh results.
+- **The largest `f32` is computed by a function**, not a constant. WESL
+  printed the hex literal `0x1.fffffep+127f` as `inff`, and Naga does not
+  evaluate `bitcast` in a constant expression. A CPU-only test now validates
+  the query kernel with Naga.

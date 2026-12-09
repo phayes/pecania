@@ -308,7 +308,11 @@ fn flat_queries_match_the_cpu_at_every_workgroup_size() {
             limit,
         );
         match &first {
-            Some(f) => assert_eq!(out.words(), f.words(), "{lanes} lanes differ from 1 lane"),
+            Some(f) => assert_eq!(
+                out.row_words(),
+                f.row_words(),
+                "{lanes} lanes differ from 1 lane"
+            ),
             None => first = Some(out),
         }
     }
@@ -390,9 +394,10 @@ fn flat_query_kernel_refusing_every_mesh_writes_no_word() {
     let batch = canary_batch();
     let kernel = QueryKernel::new(&device, 64);
     let rows = output_rows(&batch);
-    let unwritten = QueryOutputs::unwritten(batch.positions.len(), rows.faces, rows.edges);
-    // The kernel uses no scratch, so faults in the scratch bases alone do
-    // not concern it.
+    // Summary blocks for one mesh past the header's count too.
+    let unwritten = QueryOutputs::unwritten(batch.positions.len(), rows, batch.descs.len() + 1);
+    // The kernel binds no claim or edit buffer, so faults in those bases
+    // alone do not concern it.
     let corruptions: Vec<_> = corruptions_refusing_all(&batch)
         .into_iter()
         .filter(|(name, _)| {
@@ -723,6 +728,196 @@ fn flat_query_walk_that_crosses_into_invalid_is_broken() {
     }
 }
 
+/// The largest finite `f32`: an empty minimum, and negated, an empty maximum.
+const LARGEST: f32 = f32::MAX;
+
+/// Mesh `m`'s summary block computed on the CPU from its relations and
+/// positions, with the total area in `f64` and the edge lengths in `f64`,
+/// for comparison with a tolerance; everything else is exact.
+fn cpu_summary(batch: &FlatBatch, m: usize) -> ([u32; 16], f64, [f64; 2]) {
+    let d = batch.descs[m];
+    let r = batch.relations(&batch.words, m);
+    let position = |v: u32| batch.positions[(d.vertex_base + v) as usize];
+    let p64 = |v: u32| position(v).map(f64::from);
+
+    // Counts.
+    let vertices = r.ve.iter().filter(|&&w| w != INVALID).count() as u32;
+    let boundary = (0..r.edge_count())
+        .filter(|&e| r.ef[2 * e] == INVALID || r.ef[2 * e + 1] == INVALID)
+        .count() as u32;
+    let (edges, faces) = (d.edge_count, d.face_count);
+    let euler = vertices as i32 - edges as i32 + faces as i32;
+
+    // Area, in f64.
+    let mut area = 0f64;
+    for t in r.triangles() {
+        let [a, b, c] = t.map(p64);
+        let n = cross(
+            [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+            [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+        );
+        area += 0.5 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    }
+
+    // Bounds of the vertices with an edge, exact in f32.
+    let (mut low, mut high) = ([LARGEST; 3], [-LARGEST; 3]);
+    for v in (0..d.vertex_count).filter(|&v| r.ve[v as usize] != INVALID) {
+        for k in 0..3 {
+            low[k] = low[k].min(position(v)[k]);
+            high[k] = high[k].max(position(v)[k]);
+        }
+    }
+
+    // Edge lengths, in f64.
+    let (mut shortest, mut longest) = (f64::from(LARGEST), -f64::from(LARGEST));
+    for e in 0..r.edge_count() {
+        let (a, b) = (p64(r.ev[2 * e]), p64(r.ev[2 * e + 1]));
+        let length = ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+        shortest = shortest.min(length);
+        longest = longest.max(length);
+    }
+    let bits = |x: f32| x.to_bits();
+    let block = [
+        0,
+        vertices,
+        d.vertex_count - vertices,
+        edges,
+        faces,
+        boundary,
+        euler as u32,
+        0,
+        bits(low[0]),
+        bits(low[1]),
+        bits(low[2]),
+        bits(high[0]),
+        bits(high[1]),
+        bits(high[2]),
+        0,
+        0,
+    ];
+    (block, area, [shortest, longest])
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn flat_summaries_match_the_cpu_at_every_workgroup_size() {
+    // Closed and open meshes, isolated vertices, an empty mesh and meshes
+    // with fewer elements than lanes. Counts, bounds and edge lengths are the
+    // same at every workgroup size; the area's rounding may differ.
+    let (device, queue) = test_support::device(wgpu::Limits::default());
+    let inputs = mixed();
+    let batch = build(&inputs);
+    let mut first: Option<QueryOutputs> = None;
+    for lanes in [1, 3, 64, 256] {
+        let kernel = QueryKernel::new(&device, lanes);
+        let out = run_batch(
+            &device,
+            &queue,
+            &kernel,
+            &batch,
+            &batch.words,
+            &batch.positions,
+            4096,
+        );
+        for (m, input) in inputs.iter().enumerate() {
+            let block = out.summary(m);
+            let (want, area, lengths) = cpu_summary(&batch, m);
+            let what = format!("{lanes} lanes, {}", input.name);
+
+            // Exact words: no scratch missing, the counts and Euler
+            // characteristic, and the bounding box.
+            for k in (0..7).chain(8..14) {
+                assert_eq!(block[k], want[k], "{what}: word {k}");
+            }
+
+            // The area within 1e-5 of the total, the edge lengths within
+            // 1e-6 of each length; both exact when there is nothing.
+            let got = f64::from(f32::from_bits(block[7]));
+            assert!(
+                (got - area).abs() <= 1e-5 * area.max(1e-3),
+                "{what}: area {got}, expected {area}"
+            );
+            for (k, want) in [(14, lengths[0]), (15, lengths[1])] {
+                let got = f64::from(f32::from_bits(block[k]));
+                assert!(
+                    (got - want).abs() <= 1e-6 * want.abs(),
+                    "{what}: word {k} {got}, expected {want}"
+                );
+            }
+        }
+        match &first {
+            Some(f) => {
+                for (m, input) in inputs.iter().enumerate() {
+                    let (a, b) = (out.summary(m), f.summary(m));
+                    assert_eq!(
+                        [&a[..7], &a[8..]],
+                        [&b[..7], &b[8..]],
+                        "{lanes} lanes, {}",
+                        input.name
+                    );
+                }
+            }
+            None => first = Some(out),
+        }
+    }
+
+    // The empty mesh: zero counts and area, and empty bounds and lengths.
+    let empty = inputs.iter().position(|i| i.name == "empty").unwrap();
+    let block = first.unwrap().summary(empty).to_vec();
+    let (max, min) = (LARGEST.to_bits(), (-LARGEST).to_bits());
+    assert_eq!(
+        block,
+        [
+            0, 0, 0, 0, 0, 0, 0, 0, max, max, max, min, min, min, max, min
+        ]
+    );
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn flat_summary_reports_scratch_running_out() {
+    // With Nibe's scratch at one word per lane, the reductions that need
+    // more run out, and every mesh's block says so: the bounding box needs
+    // four words per lane, so three per lane are missing. The default
+    // scratch is enough.
+    let (device, queue) = test_support::device(wgpu::Limits::default());
+    let inputs = mixed();
+    let batch = build(&inputs);
+    for lanes in [1, 64] {
+        let short = QueryKernel::with_scratch(&device, lanes, lanes);
+        let out = run_batch(
+            &device,
+            &queue,
+            &short,
+            &batch,
+            &batch.words,
+            &batch.positions,
+            4096,
+        );
+        for (m, input) in inputs.iter().enumerate() {
+            assert_eq!(
+                out.summary(m)[0],
+                3 * lanes,
+                "{lanes} lanes, {}: the shortfall reported",
+                input.name
+            );
+        }
+        let enough = QueryKernel::with_scratch(&device, lanes, 4 * lanes);
+        let out = run_batch(
+            &device,
+            &queue,
+            &enough,
+            &batch,
+            &batch.words,
+            &batch.positions,
+            4096,
+        );
+        for (m, input) in inputs.iter().enumerate() {
+            assert_eq!(out.summary(m)[0], 0, "{lanes} lanes, {}", input.name);
+        }
+    }
+}
+
 /// Every output word of mesh `m`'s rows below its counts.
 fn mesh_rows(batch: &FlatBatch, m: usize, out: &QueryOutputs) -> Vec<u32> {
     let d = batch.descs[m];
@@ -739,6 +934,21 @@ fn mesh_rows(batch: &FlatBatch, m: usize, out: &QueryOutputs) -> Vec<u32> {
         out.edge_info[4 * eb..4 * (eb + ec)].to_vec(),
     ]
     .concat()
+}
+
+#[test]
+fn flat_query_kernel_passes_naga_validation() {
+    // Parsed and validated by Naga, the shader front end wgpu uses, without
+    // a GPU.
+    let wgsl = QueryKernel::wgsl();
+    let module = naga::front::wgsl::parse_str(&wgsl)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::default(),
+    )
+    .validate(&module)
+    .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
 }
 
 #[test]
