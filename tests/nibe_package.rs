@@ -42,6 +42,19 @@ fn link_consumer(pointers: bool) -> Result<String, String> {
 }
 
 #[test]
+fn consumer_links_and_validates_with_the_pointer_flag() {
+    let wgsl = link_consumer(true).expect("consumer links");
+    let module = naga::front::wgsl::parse_str(&wgsl)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    )
+    .validate(&module)
+    .expect("valid WGSL");
+}
+
+#[test]
 fn consumer_needs_the_pointer_flag() {
     let error = link_consumer(false).expect_err("bitset_try_set is gated");
     assert!(error.contains("bitset_try_set"), "{error}");

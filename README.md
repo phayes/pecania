@@ -121,9 +121,10 @@ let wgsl = wesl::Compiler::new(options)
     .to_string();
 ```
 
-Every compiler that links MOPMesh's shaders needs the flag; a package cannot
-turn it on for you. Without it, functions that take storage or workgroup
-pointers are left out and imports of them fail. The resulting WGSL needs a
+The flag is needed to import Nibe's functions that take storage or workgroup
+pointers, and MOPMesh's new core will need it too; a package cannot turn it
+on for you. Without it, those functions are left out and imports of them
+fail. The resulting WGSL needs a
 compiler that supports WGSL's `unrestricted_pointer_parameters` language
 feature, such as the wgpu fork described under
 [Rust host setup](#rust-host-setup). Registering Nibe lets your shader

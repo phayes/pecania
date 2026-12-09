@@ -22,8 +22,9 @@ pub fn compile(name: &str, constants: &[(&str, u32)]) -> String {
         .to_string()
 }
 
-/// Writes the WGSL of every spike kernel variant the tests and benchmark
-/// compile, plus the Nibe link kernel, for checking with Nibe's
+/// Writes the WGSL of the spike kernels at 128 and 256 lanes (variant A with
+/// and without `FAULT`), the pointer check, and the Nibe link kernel, for
+/// checking with Nibe's
 /// `tools/tint-check`. Writes to the directory named by
 /// `MOPMESH_WGSL_EXPORT`, or to `wgsl-tint` in the build script's output
 /// directory if it is unset, and prints the directory.
