@@ -126,12 +126,8 @@ turn it on for you. Without it, functions that take storage or workgroup
 pointers are left out and imports of them fail. The resulting WGSL needs a
 compiler that supports WGSL's `unrestricted_pointer_parameters` language
 feature, such as the wgpu fork described under
-[Rust host setup](#rust-host-setup).
-Register Nibe yourself even if your shader imports only MOPMesh. Then Nibe's
-pipeline overrides, such as `WORKGROUP_SIZE`, keep the linked names Nibe
-documents, and your shader can name Nibe types such as `WorkgroupContext`.
-Without it, Nibe still links through MOPMesh's package, but under
-`import_`-prefixed names that depend on the order you registered packages.
+[Rust host setup](#rust-host-setup). Registering Nibe lets your shader
+import it directly; how consumers should link it is not settled yet.
 
 Pass the resulting string to your GPU API's shader-module creation function.
 [`examples/support/boundary.rs`](examples/support/boundary.rs) shows the wgpu

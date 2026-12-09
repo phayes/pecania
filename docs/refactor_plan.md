@@ -121,23 +121,13 @@ Each has a recommendation. They are settled in the phase named.
    so admitting "in lane order" over that list would not be stable. Admission
    has to follow the stable request key. Its cost is unmeasured.
 5. **How Nibe is packaged for a path dependency (Phase 0).** Settled in
-   step 0.2: a `nibe_gpu` crate in Nibe's repository. One finding remains
-   open. It may be a `wesl` or Nibe issue to raise, and is not settled
-   design:
-   - *Finding, `wesl` 0.6, measured with a temporary module.* A consumer
-     that registers only MOPMesh's package still links Nibe through it. But
-     Nibe's names then mangle under the path the compiler first reached it
-     by, for example `import_2_mopmesh__1nibe_gpu_workgroup_context__1WORKGROUP_SIZE`.
-     With a second package that also depends on Nibe, the prefix follows
-     registration order (`import_2_other__…`). If the consumer also
-     registers Nibe, every reference collapses to Nibe's own names
-     (`_1nibe_gpu_…`).
-   - In every case tried, the output held one copy of each Nibe module: one
-     `WORKGROUP_SIZE` override and one scratch array, never two. So
-     registering only MOPMesh breaks the host's override names, not shared
-     state. It also leaves the consumer unable to name `WorkgroupContext`.
-   - The README therefore tells consumers to register both packages. Check
-     again when `wesl` changes how it resolves dependencies.
+   step 0.2: a `nibe_gpu` crate in Nibe's repository.
+   - *Deferred by the owner:* how downstream consumers register and link
+     Nibe, including the transitive proof through a public MOPMesh module.
+   - *Deferred, possibly a `wesl` issue to raise:* with only MOPMesh
+     registered, Nibe links under `import_`-prefixed names that depend on
+     registration order. In every case tried it still linked one copy of
+     each Nibe module, so names changed but state was not duplicated.
 6. **Device tier design (Phase 4).** Ribbons, ownership and IDs over flat
    patches are undesigned. Phase 4 opens with a design and a spike.
 
@@ -185,10 +175,8 @@ detailed on purpose; each gets its own plan when it starts.
       `bitset_try_set` and is checked against the CPU on Metal. The
       downstream integration test `tests/nibe_package.rs` checks that
       MOPMesh's package lists Nibe as a dependency, and compiles and runs a
-      consumer that registers both packages. *Deferred to 1.9:* a consumer
-      that reaches Nibe through a public MOPMesh module, because no module
-      in MOPMesh's package imports Nibe yet, and every one is frozen legacy
-      code.
+      consumer that registers both packages. Downstream linking through a
+      public MOPMesh module is deferred; see open decision 5.
 
 0.3 **Uniformity check.** WGSL requires barriers in uniform control flow, and
     no tool has checked the spike's kernels. Run them through Tint, using
@@ -284,11 +272,7 @@ The goal is the spike's variant A as supported library code.
 
 1.9 **A downstream linking test.** A separate consumer with its own bindings
     and entry point links the new core through the public package, as
-    `tests/wesl_package.rs` does for the current one. This also completes
-    step 0.2's deferred proof: a public MOPMesh module that calls Nibe,
-    linked and run from a downstream crate. Run it both with only MOPMesh's
-    package registered and with both packages, and recheck the mangling
-    finding under open decision 5.
+    `tests/wesl_package.rs` does for the current one.
 
 1.10 **Hooks for attributes.** A flip already invalidates values derived
     from its edge and two faces. Decide in this phase how an edit reports
@@ -498,8 +482,8 @@ The work itself is not started.
 - **The fork.** MOPMesh and its consumers depend on an unreleased Naga
   feature until it ships upstream. Browser support does not follow from the
   native fork.
-- **Nibe linking through a MOPMesh module is unproven** until step 1.9;
-  step 0.2 proved direct linking only. MOPMesh also builds only while
+- **Nibe linking through a MOPMesh module is unproven**; step 0.2 proved
+  direct linking only (open decision 5). MOPMesh also builds only while
   `/opt/nibe` has the `nibe_gpu` crate checked out.
 - **One workgroup is at most 256 lanes** at WebGPU's default limit. The
   workgroup tier handles a large mesh correctly but slowly; that is what the

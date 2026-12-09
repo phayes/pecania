@@ -218,10 +218,9 @@ reasoning, the open decisions and what "done" means for each phase.
   Done: Nibe's `crates/nibe_gpu` on its branch `claude/nibe-gpu-path-crate`,
   taken by absolute path; `runtime_shaders/nibe_link.wesl` runs correctly
   on Metal; `tests/nibe_package.rs` links and runs a consumer that
-  registers both packages. *Deferred to 1.9:* the transitive proof, in
-  which a public MOPMesh module calls Nibe and a downstream crate links it.
-  No such module exists yet. Consumers must register Nibe as well as
-  MOPMesh; see open decision 5 in the
+  registers both packages. *Deferred by the owner:* downstream packaging,
+  linking through a public MOPMesh module, and a `wesl` name-mangling
+  question; see open decision 5 in the
   [refactor plan](docs/refactor_plan.md#open-decisions).
 - [x] 0.3 Check barrier placement with Tint on the spike's kernels. Every
   variant the spike's tests and benchmark compile passes Nibe's
@@ -260,9 +259,7 @@ reasoning, the open decisions and what "done" means for each phase.
   `PATCH_LANES` and MOPMesh's own utilities.
 - [ ] 1.8 A minimal CPU builder for the flat layout, a host test harness, a
   CPU model of selection, and the spike's validator as test support.
-- [ ] 1.9 A downstream linking test for the new core. It also completes
-  step 0.2's deferred proof: a public MOPMesh module that calls Nibe,
-  linked and run from a downstream crate.
+- [ ] 1.9 A downstream linking test for the new core.
 - [ ] 1.10 Decide how an edit reports what it changed, for attributes.
 - [ ] 1.11 Delete the spike kernels; keep the report and benchmark harness.
 
