@@ -5,7 +5,11 @@
 //
 //     @compute @workgroup_size(WORKGROUP_SIZE)
 //     fn flip(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
-//         let d = mesh_desc(&mesh, group.x);
+//         let checked = mesh_desc_checked(&mesh, group.x, arrayLength(&claims), arrayLength(&edits));
+//         if broadcast_u32(select(0u, 1u, checked.ok), 0u, ctx) == 0u {
+//             return;
+//         }
+//         let d = checked.desc;
 //         let s = flip_scratch(d);
 //         flip_begin(&claims, &edits, d, s, 0u, &state, ctx);
 //         for (var e = ctx.index; e < d.edge_count; e += WORKGROUP_SIZE) {
@@ -17,10 +21,12 @@
 //         flip_end(&edits, s, &state, ctx);
 //     }
 //
-// Dispatch one workgroup per mesh and no more: a workgroup past the mesh
-// count would write its results over mesh 0's. A kernel that may be
-// dispatched with more must return for them before calling anything here,
-// on a mesh count it reads from a uniform. `flip_begin`, `flip_select`,
+// Load the descriptor with `mesh_desc_checked`, as above, and return before
+// calling anything here when it refuses; `broadcast_u32` is Nibe's, and
+// makes lane 0's answer workgroup-uniform. A workgroup past the header's
+// mesh count is refused too. With an unchecked descriptor, dispatch one
+// workgroup per mesh and no more: a workgroup past the mesh count would
+// write its results over mesh 0's. `flip_begin`, `flip_select`,
 // `flip_apply`, `flip_applied`, `flip_settled` and `flip_end` contain
 // barriers: every lane must call them, in uniform control flow, in this
 // order. `flip_offer`, `flip_request`, `flip_selected` and `flip_apply_one`
@@ -34,7 +40,8 @@
 // `layout` defines them; check unverified input once before the first
 // batch. A batch on a valid mesh leaves a valid mesh, so later batches
 // need no check unless the caller's own code wrote the mesh words. On an
-// invalid mesh in a valid layout a batch still writes only that mesh's
+// invalid mesh whose descriptor `mesh_desc_checked` accepted, and whose
+// ranges overlap no other mesh's, a batch still writes only that mesh's
 // rows and scratch ranges and still ends, but the mesh it leaves and the
 // results it reports are unspecified. `FLIP_RESULT_INVALID` counts the
 // faults the batch happened to meet; zero does not mean the mesh is valid.

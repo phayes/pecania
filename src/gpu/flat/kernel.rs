@@ -32,7 +32,11 @@ pub struct Params {
     /// Word 6 of the parameters: unused by `flat_flip`; the fault switch of
     /// the test kernel `flat_flip_fault`.
     pub fault: bool,
-    /// Workgroups to dispatch beyond one per mesh.
+    /// Meshes to claim beyond the batch's in the kernel's `mesh_count`
+    /// parameter, with one more workgroup dispatched for each. The header
+    /// still holds only the batch's meshes.
+    pub extra_meshes: u32,
+    /// Workgroups to dispatch beyond one per claimed mesh.
     pub extra_workgroups: u32,
 }
 
@@ -46,6 +50,7 @@ impl Params {
             fan_limit: 4096,
             passes: 1,
             fault: false,
+            extra_meshes: 0,
             extra_workgroups: 0,
         }
     }
@@ -171,7 +176,9 @@ pub struct GpuBatch {
     pub claims: wgpu::Buffer,
     pub edits: wgpu::Buffer,
     positions: wgpu::Buffer,
-    valence: wgpu::Buffer,
+    /// Edges per vertex at each mesh's vertex base, written by the valence
+    /// rule; zero when uploaded.
+    pub valence: wgpu::Buffer,
     pub descs: Vec<MeshDesc>,
 }
 
@@ -217,8 +224,9 @@ impl GpuBatch {
         kernel: &FlipKernel,
         params: Params,
     ) {
+        let claimed = self.descs.len() as u32 + params.extra_meshes;
         let words = [
-            self.descs.len() as u32,
+            claimed,
             params.rule as u32,
             params.seed,
             params.rounds,
@@ -246,7 +254,7 @@ impl GpuBatch {
             "flat flip",
             &kernel.pipeline,
             &bindings,
-            self.descs.len() as u32 + params.extra_workgroups,
+            claimed + params.extra_workgroups,
         );
     }
 

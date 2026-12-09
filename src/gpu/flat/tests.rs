@@ -1,7 +1,11 @@
 //! GPU tests of the flat flip kernel against the CPU model and the
 //! validator.
 use super::kernel::{FlipKernel, GpuBatch, Params, Rule, compile, read_words, results, statuses};
-use super::layout::{FlatBatch, MeshInput, MeshRelations};
+use super::layout::{
+    DESC_WORDS, FLIP_RESULT_WORDS, FlatBatch, HEADER_WORDS, INVALID, MAX_EDGE_CAPACITY,
+    MESH_LAYOUT_VERSION, MESH_MAGIC, MeshDesc, MeshInput, MeshRelations, check_layout,
+    flip_claim_words, flip_edit_words,
+};
 use super::model::{self, Mesh, PassCounts};
 use super::validate::check_edited;
 use crate::gpu::test_support::{self, fixtures};
@@ -48,7 +52,23 @@ fn mixed() -> Vec<Input> {
         triangles,
         spare: [3, 7, 5],
     });
+    inputs.push(with_isolated_vertices("grid 7 with isolated vertices", 7));
     inputs
+}
+
+/// An `n` x `n` grid with two vertices no face uses before its own and one
+/// after, whose VE entries are `INVALID`.
+fn with_isolated_vertices(name: &str, n: u32) -> Input {
+    let (grid_positions, grid_triangles) = fixtures::grid(n);
+    let mut positions = vec![[-1., -1., 0.], [-2., -1., 0.]];
+    positions.extend(grid_positions);
+    positions.push([-3., -1., 0.]);
+    Input {
+        name: name.into(),
+        positions,
+        triangles: grid_triangles.iter().map(|t| t.map(|v| v + 2)).collect(),
+        spare: [0; 3],
+    }
 }
 
 fn build(inputs: &[Input]) -> FlatBatch {
@@ -80,6 +100,7 @@ fn expected_words(batch: &FlatBatch, meshes: &[Mesh]) -> Vec<u32> {
         words[d.ev as usize..][..r.ev.len()].copy_from_slice(&r.ev);
         words[d.fe as usize..][..r.fe.len()].copy_from_slice(&r.fe);
         words[d.ef as usize..][..r.ef.len()].copy_from_slice(&r.ef);
+        words[d.ve as usize..][..r.ve.len()].copy_from_slice(&r.ve);
     }
     words
 }
@@ -106,15 +127,27 @@ fn check_one_pass(
     inputs: &[Input],
     params: Params,
 ) -> Vec<PassCounts> {
+    check_one_pass_on(device, queue, kernel, inputs, &build(inputs), params).0
+}
+
+/// [`check_one_pass`] on `batch`, which holds `inputs` but may have had
+/// its VE words changed. Also returns the mesh words the GPU left.
+fn check_one_pass_on(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    kernel: &FlipKernel,
+    inputs: &[Input],
+    batch: &FlatBatch,
+    params: Params,
+) -> (Vec<PassCounts>, Vec<u32>) {
     // The GPU, from dirty scratch.
-    let batch = build(inputs);
-    let gpu = GpuBatch::upload(device, &batch, DIRTY);
+    let gpu = GpuBatch::upload(device, batch, DIRTY);
     gpu.run(device, queue, kernel, params);
     let words = read_words(device, queue, &gpu.mesh);
     let edits = read_words(device, queue, &gpu.edits);
 
     // The model, mesh by mesh.
-    let mut meshes = models(&batch);
+    let mut meshes = models(batch);
     let mut counts = Vec::new();
     for (m, mesh) in meshes.iter_mut().enumerate() {
         let name = &inputs[m].name;
@@ -141,14 +174,14 @@ fn check_one_pass(
 
     // Every word agrees, padding and neighbours included, and every mesh is
     // valid.
-    assert_eq!(words, expected_words(&batch, &meshes));
+    assert_eq!(words, expected_words(batch, &meshes));
     for (m, input) in inputs.iter().enumerate() {
         let r: MeshRelations = batch.relations(&words, m);
         r.check().unwrap_or_else(|e| panic!("{}: {e}", input.name));
         check_edited(&input.triangles, input.positions.len(), &r.triangles())
             .unwrap_or_else(|e| panic!("{}: {e}", input.name));
     }
-    counts
+    (counts, words)
 }
 
 #[test]
@@ -198,6 +231,595 @@ fn flat_batch_matches_the_model_on_mixed_meshes() {
         let counts = check_one_pass(&device, &queue, &kernel, &inputs, spare);
         assert!(counts[0].requested > 0);
     }
+}
+
+/// `batch` with every mesh's claim and edit scratch moved `gap` words
+/// further in, so the first `gap` words of both scratch buffers belong to
+/// no mesh.
+fn with_scratch_gap(batch: &FlatBatch, gap: u32) -> FlatBatch {
+    let mut out = batch.clone();
+    for (m, d) in out.descs.iter_mut().enumerate() {
+        d.claim_base += gap;
+        d.edit_base += gap;
+        let at = HEADER_WORDS + DESC_WORDS * m;
+        out.words[at..at + DESC_WORDS].copy_from_slice(&d.words());
+    }
+    out.claim_words += gap;
+    out.edit_words += gap;
+    check_layout(&out.words, out.claim_words, out.edit_words).unwrap();
+    out
+}
+
+/// The buffers a flip kernel may write.
+#[derive(Clone, Debug, PartialEq)]
+struct Written {
+    mesh: Vec<u32>,
+    claims: Vec<u32>,
+    edits: Vec<u32>,
+    valence: Vec<u32>,
+}
+
+impl Written {
+    /// The buffers as `GpuBatch::upload` fills them with dirty scratch.
+    fn uploaded(batch: &FlatBatch) -> Self {
+        Self {
+            mesh: batch.words.clone(),
+            claims: vec![DIRTY; batch.claim_words.max(1) as usize],
+            edits: vec![DIRTY; batch.edit_words.max(1) as usize],
+            valence: vec![0; batch.positions.len().max(1)],
+        }
+    }
+
+    fn read(device: &wgpu::Device, queue: &wgpu::Queue, gpu: &GpuBatch) -> Self {
+        Self {
+            mesh: read_words(device, queue, &gpu.mesh),
+            claims: read_words(device, queue, &gpu.claims),
+            edits: read_words(device, queue, &gpu.edits),
+            valence: read_words(device, queue, &gpu.valence),
+        }
+    }
+}
+
+/// Runs one pass of `params` on `batch` from dirty scratch, expecting the
+/// kernel to refuse the meshes in `refused`. Checks that every other mesh's
+/// words, statuses and results match the model, and that no word outside
+/// those meshes' rows and scratch changed in any buffer the kernel writes.
+/// `batch.descs` must hold the true descriptors, whatever `batch.words`
+/// holds. Failures name `label`.
+fn check_pass_contained(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    kernel: &FlipKernel,
+    label: &str,
+    batch: &FlatBatch,
+    params: Params,
+    refused: &[usize],
+) {
+    // The GPU.
+    let gpu = GpuBatch::upload(device, batch, DIRTY);
+    gpu.run(device, queue, kernel, params);
+    let before = Written::uploaded(batch);
+    let after = Written::read(device, queue, &gpu);
+
+    // The model on the meshes that run; the refused ones stay as they were.
+    let mut meshes = models(batch);
+    let mut claims = vec![false; before.claims.len()];
+    let mut edits = vec![false; before.edits.len()];
+    let mut valence = vec![false; before.valence.len()];
+    for (m, mesh) in meshes.iter_mut().enumerate() {
+        if refused.contains(&m) {
+            continue;
+        }
+        let d = &batch.descs[m];
+        let mut wants = model_rule(params.rule);
+        let (expected, c) = model::pass(
+            mesh,
+            &mut wants,
+            params.seed,
+            params.rounds,
+            params.fan_limit,
+        );
+        assert_eq!(
+            statuses(&after.edits, d),
+            expected,
+            "{label}: mesh {m} statuses"
+        );
+        assert_eq!(results(&after.edits, d).last, c, "{label}: mesh {m} counts");
+
+        // The words this mesh may write.
+        let allow = |mask: &mut [bool], start: u32, len: u64| {
+            mask[start as usize..][..len as usize].fill(true);
+        };
+        allow(
+            &mut claims,
+            d.claim_base,
+            flip_claim_words(d.vertex_capacity),
+        );
+        allow(&mut edits, d.edit_base, flip_edit_words(d.edge_capacity));
+        allow(&mut valence, d.vertex_base, u64::from(d.vertex_count));
+    }
+
+    // The mesh buffer word for word; the scratch and valence words outside
+    // what running meshes may write, unchanged.
+    assert_eq!(
+        after.mesh,
+        expected_words(batch, &meshes),
+        "{label}: mesh words"
+    );
+    let lists = [
+        ("claims", &before.claims, &after.claims, &claims),
+        ("edits", &before.edits, &after.edits, &edits),
+        ("valence", &before.valence, &after.valence, &valence),
+    ];
+    for (name, before, after, allowed) in lists {
+        let changed = (0..before.len()).find(|&i| !allowed[i] && before[i] != after[i]);
+        assert_eq!(
+            changed, None,
+            "{label}: a {name} word outside every running mesh changed"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn flat_kernel_refuses_meshes_past_the_header_count() {
+    // The kernel is told about two more meshes than the header holds; the
+    // first words of each scratch buffer belong to no mesh.
+    let (device, queue) = test_support::device(wgpu::Limits::default());
+    let inputs = mixed();
+    let batch = with_scratch_gap(&build(&inputs), FLIP_RESULT_WORDS);
+    let params = Params {
+        extra_meshes: 2,
+        ..Params::once(Rule::Valence, 1)
+    };
+    for lanes in [1, 128] {
+        let kernel = FlipKernel::new(&device, lanes);
+        check_pass_contained(
+            &device,
+            &queue,
+            &kernel,
+            "extra meshes",
+            &batch,
+            params,
+            &[],
+        );
+    }
+}
+
+/// A batch of three grids, the middle one with spare rows, for corrupting
+/// the middle mesh's descriptor while its neighbours serve as canaries. The
+/// first result block's worth of each scratch buffer belongs to no mesh, so
+/// a stray result block is seen.
+fn canary_batch() -> FlatBatch {
+    let inputs: Vec<Input> = [(6, [0; 3]), (5, [2, 3, 1]), (4, [0; 3])]
+        .into_iter()
+        .map(|(n, spare)| {
+            let (positions, triangles) = fixtures::grid(n);
+            Input {
+                name: format!("grid {n}"),
+                positions,
+                triangles,
+                spare,
+            }
+        })
+        .collect();
+    with_scratch_gap(&build(&inputs), FLIP_RESULT_WORDS)
+}
+
+/// One-word corruptions of `batch`'s header or of mesh 1's descriptor, each
+/// with a name and the meshes the kernel must refuse. Each is wrong in
+/// itself, not only by overlapping another mesh; several wrap in `u32` so
+/// that a check written as `start + length <= limit` would pass them.
+fn corruptions(batch: &FlatBatch) -> Vec<(String, usize, u32, Vec<usize>)> {
+    let mut list = header_corruptions(batch);
+    list.extend(
+        descriptor_corruptions(batch, 1)
+            .into_iter()
+            .map(|(name, at, value)| (name.into(), at, value, vec![1])),
+    );
+    list
+}
+
+/// Corruptions that leave every mesh of `batch` refused, each a name and the
+/// words to write: every header corruption that refuses all meshes, and each
+/// descriptor corruption applied to every mesh at once.
+fn corruptions_refusing_all(batch: &FlatBatch) -> Vec<(String, Vec<(usize, u32)>)> {
+    let every: Vec<usize> = (0..batch.descs.len()).collect();
+    let mut list: Vec<(String, Vec<(usize, u32)>)> = header_corruptions(batch)
+        .into_iter()
+        .filter(|(_, _, _, refused)| *refused == every)
+        .map(|(name, at, value, _)| (name, vec![(at, value)]))
+        .collect();
+    let per_mesh: Vec<_> = every
+        .iter()
+        .map(|&m| descriptor_corruptions(batch, m))
+        .collect();
+    for (i, &(name, _, _)) in per_mesh[0].iter().enumerate() {
+        let writes = per_mesh.iter().map(|list| (list[i].1, list[i].2));
+        list.push((format!("{name}, every mesh"), writes.collect()));
+    }
+    list
+}
+
+/// A start whose range of `len` words ends at word 10 after wrapping in
+/// `u32`.
+fn wrapping_start(len: u64) -> u32 {
+    0u32.wrapping_sub(len as u32).wrapping_add(10)
+}
+
+/// One-word corruptions of `batch`'s header, each with a name and the meshes
+/// the kernel must refuse.
+fn header_corruptions(batch: &FlatBatch) -> Vec<(String, usize, u32, Vec<usize>)> {
+    let total = batch.words.len() as u32;
+    let all: Vec<usize> = (0..batch.descs.len()).collect();
+    vec![
+        // The header.
+        ("magic".into(), 0, MESH_MAGIC ^ 1, all.clone()),
+        ("version".into(), 1, MESH_LAYOUT_VERSION + 1, all.clone()),
+        ("total past the buffer".into(), 2, total + 1, all.clone()),
+        (
+            "mesh count past the buffer".into(),
+            3,
+            0x1000_0000,
+            all.clone(),
+        ),
+        ("mesh count short of mesh 2".into(), 3, 2, vec![2]),
+        ("descriptor base in the header".into(), 4, 7, all.clone()),
+        ("descriptor base past the end".into(), 4, total, all.clone()),
+        (
+            "descriptor stride".into(),
+            5,
+            DESC_WORDS as u32 - 1,
+            all.clone(),
+        ),
+    ]
+}
+
+/// One-word corruptions of mesh `m`'s descriptor in `batch`, each a name,
+/// the word to write and its value.
+fn descriptor_corruptions(batch: &FlatBatch, m: usize) -> Vec<(&'static str, usize, u32)> {
+    let d = batch.descs[m];
+    let field = |f: usize| HEADER_WORDS + DESC_WORDS * m + f;
+    let total = batch.words.len() as u32;
+    let prefix = (HEADER_WORDS + DESC_WORDS * batch.descs.len()) as u32;
+    let wrapping = wrapping_start;
+    // A vertex capacity whose claim words wrap to at most two.
+    let wrapping_vertices = (u32::MAX / 33 * 32..)
+        .find(|&v| flip_claim_words(v) % (1 << 32) <= 2)
+        .unwrap();
+    let list = [
+        // Counts and capacities.
+        ("vertex count", 3, d.vertex_capacity + 1),
+        ("edge count", 4, d.edge_capacity + 1),
+        ("face count", 5, d.face_capacity + 1),
+        ("edge capacity past the limit", 7, MAX_EDGE_CAPACITY + 1),
+        // Relations outside the buffer, in the prefix, wrapping, or
+        // overlapping each other.
+        ("EV in the header", 0, 0),
+        ("EV in the descriptor table", 0, prefix - 1),
+        ("FE past the end", 1, total),
+        ("EF running past the end", 2, total - 1),
+        ("EV wrapping", 0, wrapping(2 * u64::from(d.edge_capacity))),
+        ("FE wrapping", 1, wrapping(3 * u64::from(d.face_capacity))),
+        ("EF wrapping", 2, wrapping(2 * u64::from(d.edge_capacity))),
+        ("FE inside EV", 1, d.ev + 1),
+        ("EF on FE", 2, d.fe),
+        ("VE past the end", 15, total),
+        ("VE wrapping", 15, wrapping(u64::from(d.vertex_capacity))),
+        ("VE inside EF", 15, d.ef + 1),
+        ("EV on VE", 0, d.ve),
+        // Scratch outside its buffer, or wrapping.
+        ("claims past the end", 13, batch.claim_words),
+        ("claims running past the end", 13, batch.claim_words - 1),
+        (
+            "claims wrapping",
+            13,
+            wrapping(flip_claim_words(d.vertex_capacity)),
+        ),
+        ("claim size wrapping", 6, wrapping_vertices),
+        ("edits past the end", 14, batch.edit_words),
+        (
+            "statuses past the end",
+            14,
+            batch.edit_words - FLIP_RESULT_WORDS,
+        ),
+        (
+            "edits wrapping",
+            14,
+            wrapping(flip_edit_words(d.edge_capacity)),
+        ),
+    ];
+    list.into_iter()
+        .map(|(name, f, value)| (name, field(f), value))
+        .collect()
+}
+
+/// The first word that differs between buffer lists of equal shape, as the
+/// buffer's name, the index and both values; `None` if every word matches.
+fn first_change(
+    before: &[(&'static str, &[u32])],
+    after: &[(&'static str, &[u32])],
+) -> Option<(&'static str, usize, u32, u32)> {
+    before.iter().zip(after).find_map(|(&(name, b), &(_, a))| {
+        assert_eq!(a.len(), b.len(), "{name}: length");
+        (0..b.len())
+            .find(|&i| a[i] != b[i])
+            .map(|i| (name, i, b[i], a[i]))
+    })
+}
+
+/// Named buffers borrowed as slices, for [`first_change`].
+fn as_slices<'a>(buffers: &'a [(&'static str, Vec<u32>)]) -> Vec<(&'static str, &'a [u32])> {
+    buffers.iter().map(|(n, w)| (*n, &w[..])).collect()
+}
+
+impl Written {
+    fn buffers(&self) -> [(&'static str, &[u32]); 4] {
+        [
+            ("mesh", &self.mesh),
+            ("claims", &self.claims),
+            ("edits", &self.edits),
+            ("valence", &self.valence),
+        ]
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn flat_kernel_refusing_every_mesh_writes_no_word() {
+    // Every mesh refused, one workgroup past the header's count as well:
+    // nothing at all may change, neighbours' unused rows and scratch
+    // included.
+    let (device, queue) = test_support::device(wgpu::Limits::default());
+    let batch = canary_batch();
+    let kernel = FlipKernel::new(&device, 64);
+    let params = Params {
+        extra_meshes: 1,
+        ..Params::once(Rule::Valence, 3)
+    };
+    let corruptions = corruptions_refusing_all(&batch);
+    for (name, writes) in &corruptions {
+        let mut corrupt = batch.clone();
+        writes
+            .iter()
+            .for_each(|&(at, value)| corrupt.words[at] = value);
+        let gpu = GpuBatch::upload(&device, &corrupt, DIRTY);
+        gpu.run(&device, &queue, &kernel, params);
+        let (before, after) = (
+            Written::uploaded(&corrupt),
+            Written::read(&device, &queue, &gpu),
+        );
+        assert_eq!(
+            first_change(&before.buffers(), &after.buffers()),
+            None,
+            "{name}: (buffer, index, uploaded, read back)"
+        );
+    }
+    assert!(corruptions.len() > 30);
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn flat_valence_rule_skips_endpoints_out_of_range() {
+    // Only mesh 1 runs: its neighbours' vertex counts exceed their
+    // capacities, so they are refused and their valence rows must stay zero.
+    let (device, queue) = test_support::device(wgpu::Limits::default());
+    let mut batch = canary_batch();
+    let (d, next) = (batch.descs[1], batch.descs[2]);
+    for m in [0, 2] {
+        batch.words[HEADER_WORDS + DESC_WORDS * m + 3] = batch.descs[m].vertex_capacity + 1;
+    }
+    assert!(d.vertex_capacity > d.vertex_count);
+    let kernel = FlipKernel::new(&device, 64);
+    let params = Params::once(Rule::Valence, 3);
+
+    // One end of edge 0 at the vertex count (a spare row of mesh 1), at the
+    // first row of mesh 2, or INVALID (which wraps to mesh 0's last row).
+    let values = [
+        ("the vertex count", d.vertex_count),
+        ("the next mesh's rows", next.vertex_base - d.vertex_base),
+        ("INVALID", INVALID),
+    ];
+    for (what, value) in values {
+        for end in 0..2 {
+            let mut corrupt = batch.clone();
+            corrupt.words[d.ev as usize + end] = value;
+            let gpu = GpuBatch::upload(&device, &corrupt, DIRTY);
+            gpu.run(&device, &queue, &kernel, params);
+            let (before, after) = (
+                Written::uploaded(&corrupt),
+                Written::read(&device, &queue, &gpu),
+            );
+
+            // Mesh 1 may write its own relations, scratch and live valence
+            // rows; nothing else may change.
+            let mut mesh = vec![false; before.mesh.len()];
+            let mut claims = vec![false; before.claims.len()];
+            let mut edits = vec![false; before.edits.len()];
+            let mut valence = vec![false; before.valence.len()];
+            let allow = |mask: &mut [bool], start: u32, len: u64| {
+                mask[start as usize..][..len as usize].fill(true);
+            };
+            let (vcap, ecap, fcap) = (
+                u64::from(d.vertex_capacity),
+                u64::from(d.edge_capacity),
+                u64::from(d.face_capacity),
+            );
+            allow(&mut mesh, d.ev, 2 * ecap);
+            allow(&mut mesh, d.fe, 3 * fcap);
+            allow(&mut mesh, d.ef, 2 * ecap);
+            allow(&mut mesh, d.ve, vcap);
+            allow(
+                &mut claims,
+                d.claim_base,
+                flip_claim_words(d.vertex_capacity),
+            );
+            allow(&mut edits, d.edit_base, flip_edit_words(d.edge_capacity));
+            allow(&mut valence, d.vertex_base, u64::from(d.vertex_count));
+            let lists = [
+                ("mesh", &before.mesh, &after.mesh, &mesh),
+                ("claims", &before.claims, &after.claims, &claims),
+                ("edits", &before.edits, &after.edits, &edits),
+                ("valence", &before.valence, &after.valence, &valence),
+            ];
+            for (name, before, after, allowed) in lists {
+                let changed = (0..before.len())
+                    .find(|&i| !allowed[i] && before[i] != after[i])
+                    .map(|i| (i, before[i], after[i]));
+                assert_eq!(
+                    changed, None,
+                    "end {end} at {what}: a {name} word outside mesh 1 changed (index, before, after)"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn flat_kernel_refuses_a_corrupt_descriptor_and_writes_nothing() {
+    let (device, queue) = test_support::device(wgpu::Limits::default());
+    let batch = canary_batch();
+    let kernel = FlipKernel::new(&device, 64);
+    let corruptions = corruptions(&batch);
+    for (name, at, value, refused) in &corruptions {
+        let mut corrupt = batch.clone();
+        corrupt.words[*at] = *value;
+        println!("{name}: refuses {refused:?}");
+        let params = Params::once(Rule::Valence, 3);
+        check_pass_contained(&device, &queue, &kernel, name, &corrupt, params, refused);
+    }
+    assert!(corruptions.len() > 25);
+}
+
+/// Two interior vertices, 0 and 1, joined by the edge 0 -> 1, whose
+/// opposite corners 2 and 3 lie on the boundary with vertices 4 and 5: six
+/// faces and a boundary of four edges.
+fn two_interior_vertices() -> Input {
+    Input {
+        name: "two interior vertices".into(),
+        positions: vec![
+            [-0.5, 0., 0.],
+            [0.5, 0., 0.],
+            [0., 1., 0.],
+            [0., -1., 0.],
+            [2., 0., 0.],
+            [-2., 0., 0.],
+        ],
+        triangles: vec![
+            [0, 1, 2],
+            [1, 0, 3],
+            [1, 4, 2],
+            [3, 4, 1],
+            [0, 2, 5],
+            [0, 5, 3],
+        ],
+        spare: [0; 3],
+    }
+}
+
+/// The edge of `r` joining `u` and `v`, in either order.
+fn edge_between(r: &MeshRelations, u: u32, v: u32) -> u32 {
+    (0..r.edge_count())
+        .find(|&e| {
+            let ends = [r.ev[2 * e], r.ev[2 * e + 1]];
+            ends == [u, v] || ends == [v, u]
+        })
+        .unwrap() as u32
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn flat_flip_repairs_every_interior_entry_naming_its_edge() {
+    // Both interior vertices name edge 0 -> 1, and the seed is one under
+    // which the model flips it.
+    let (device, queue) = test_support::device(wgpu::Limits::default());
+    let inputs = [two_interior_vertices()];
+    let mut batch = build(&inputs);
+    let d = batch.descs[0];
+    let before = batch.relations(&batch.words, 0);
+    let ab = edge_between(&before, 0, 1);
+    assert_eq!(before.ev[2 * ab as usize..][..2], [0, 1]);
+    batch.words[d.ve as usize] = ab << 1;
+    batch.words[d.ve as usize + 1] = ab << 1 | 1;
+    batch.relations(&batch.words, 0).check().unwrap();
+    let seed = (0..)
+        .find(|&seed| {
+            let (statuses, _) = model::pass(
+                &mut models(&batch)[0],
+                &mut |_, _| true,
+                seed,
+                u32::MAX,
+                4096,
+            );
+            statuses[ab as usize] == model::FLIPPED
+        })
+        .unwrap();
+
+    // The GPU matches the model, and each entry moved to the outer edge
+    // that starts at its vertex: 0 -> 3 and 1 -> 2.
+    for lanes in [1, 64] {
+        let kernel = FlipKernel::new(&device, lanes);
+        let params = Params::once(Rule::All, seed);
+        let (_, words) = check_one_pass_on(&device, &queue, &kernel, &inputs, &batch, params);
+        let after = batch.relations(&words, 0);
+        let start = |word: u32| after.ev[(2 * (word >> 1) + (word & 1)) as usize];
+        let far = |word: u32| after.ev[(2 * (word >> 1) + 1 - (word & 1)) as usize];
+        assert_eq!(after.ev[2 * ab as usize..][..2], [2, 3], "{lanes} lanes");
+        assert_eq!(
+            (start(after.ve[0]), far(after.ve[0])),
+            (0, 3),
+            "{lanes} lanes"
+        );
+        assert_eq!(
+            (start(after.ve[1]), far(after.ve[1])),
+            (1, 2),
+            "{lanes} lanes"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn flat_flips_keep_boundary_entries_and_repair_interior_ones() {
+    // One pass flipping every edge it can, on meshes with and without
+    // boundaries.
+    let (device, queue) = test_support::device(wgpu::Limits::default());
+    let inputs = mixed();
+    let batch = build(&inputs);
+    let kernel = FlipKernel::new(&device, 128);
+    let params = Params::once(Rule::All, 5);
+    let (_, words) = check_one_pass_on(&device, &queue, &kernel, &inputs, &batch, params);
+
+    // Boundary vertices keep their entries, even next to a flipped edge;
+    // some interior entries named a flipped edge and were moved.
+    let (mut boundary_ends, mut repaired) = (0, 0);
+    for (m, input) in inputs.iter().enumerate() {
+        let before = batch.relations(&batch.words, m);
+        let after = batch.relations(&words, m);
+        let mut boundary = vec![false; before.ve.len()];
+        for e in 0..before.edge_count() {
+            if before.ef[2 * e] == INVALID || before.ef[2 * e + 1] == INVALID {
+                boundary[before.ev[2 * e] as usize] = true;
+                boundary[before.ev[2 * e + 1] as usize] = true;
+            }
+        }
+        for e in 0..before.edge_count() {
+            if before.ev[2 * e..][..2] != after.ev[2 * e..][..2] {
+                let ends = [before.ev[2 * e] as usize, before.ev[2 * e + 1] as usize];
+                boundary_ends += ends.iter().filter(|&&v| boundary[v]).count();
+                repaired += ends
+                    .iter()
+                    .filter(|&&v| before.ve[v] >> 1 == e as u32)
+                    .count();
+            }
+        }
+        for v in (0..before.ve.len()).filter(|&v| boundary[v]) {
+            assert_eq!(after.ve[v], before.ve[v], "{}: vertex {v}", input.name);
+        }
+    }
+    println!("{boundary_ends} boundary ends of flipped edges, {repaired} entries repaired");
+    assert!(boundary_ends > 0 && repaired > 0);
 }
 
 #[test]
@@ -520,81 +1142,92 @@ fn link_consumer() -> String {
         .to_string()
 }
 
-#[test]
-#[ignore = "requires a GPU adapter"]
-fn flat_consumer_flips_with_its_own_rule_and_attributes() {
+/// Whether the consumer test locks mesh-local vertex `v`.
+fn consumer_locked(v: u32) -> bool {
+    v % 7 == 3
+}
+
+/// Whether the consumer test sets the request bit of the edge at
+/// `global_edge`, an index into the caller's per-edge arrays.
+fn consumer_wanted(global_edge: u32) -> bool {
+    model::lowbias32(3 * global_edge + 1) & 1 == 1
+}
+
+/// The consumer's rule on mesh `d`, for the model.
+fn consumer_rule(d: MeshDesc) -> impl FnMut(&Mesh, &model::Quad) -> bool {
+    move |_: &Mesh, q: &model::Quad| {
+        consumer_wanted(d.edge_base + q.edge) && !consumer_locked(q.c) && !consumer_locked(q.d)
+    }
+}
+
+/// The consumer kernel's storage buffers, in its binding order.
+#[derive(Clone, Debug)]
+struct ConsumerBuffers {
+    mesh: Vec<u32>,
+    claims: Vec<u32>,
+    edits: Vec<u32>,
+    positions: Vec<[f32; 4]>,
+    requests: Vec<u32>,
+    corner_uv: Vec<[f32; 2]>,
+    flips: Vec<u32>,
+    valence: Vec<u32>,
+}
+
+impl ConsumerBuffers {
+    /// `batch` with dirty scratch, locked vertices, request bits, corner
+    /// values equal to their vertex's (x, y), zero flip counts, and
+    /// valences, all at the meshes' bases. `batch.descs` must hold the true
+    /// descriptors, whatever `batch.words` holds.
+    fn new(batch: &FlatBatch) -> Self {
+        // Per-vertex and per-corner values.
+        let mut positions = batch.positions.clone();
+        let mut corner_uv = Vec::new();
+        let mut valence = vec![0u32; positions.len()];
+        for (m, d) in batch.descs.iter().enumerate() {
+            let base = d.vertex_base as usize;
+            for v in 0..d.vertex_count {
+                positions[base + v as usize][3] = if consumer_locked(v) { 0. } else { 1. };
+            }
+            corner_uv.resize(3 * d.face_base as usize, [0f32; 2]);
+            let r = batch.relations(&batch.words, m);
+            for t in r.triangles() {
+                corner_uv.extend(t.map(|v| {
+                    [
+                        positions[base + v as usize][0],
+                        positions[base + v as usize][1],
+                    ]
+                }));
+            }
+            r.ev.iter().for_each(|&v| valence[base + v as usize] += 1);
+        }
+
+        // Per-edge request bits and flip counts.
+        let last = batch.descs.last().unwrap();
+        let edge_rows = (last.edge_base + last.edge_capacity) as usize;
+        corner_uv.resize(3 * (last.face_base + last.face_capacity) as usize, [0.; 2]);
+        let mut requests = vec![0u32; edge_rows.div_ceil(32)];
+        for e in 0..edge_rows as u32 {
+            if consumer_wanted(e) {
+                requests[e as usize / 32] |= 1 << (e % 32);
+            }
+        }
+        Self {
+            mesh: batch.words.clone(),
+            claims: vec![DIRTY; batch.claim_words as usize],
+            edits: vec![DIRTY; batch.edit_words as usize],
+            positions,
+            requests,
+            corner_uv,
+            flips: vec![0; edge_rows],
+            valence,
+        }
+    }
+}
+
+/// The consumer's pipeline at 128 lanes, with Nibe's workgroup size
+/// overridden.
+fn consumer_pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
     use wesl::Mangler;
-    use wgpu::util::DeviceExt;
-    let (device, queue) = test_support::device(wgpu::Limits::default());
-    let mut inputs = mixed();
-    inputs.retain(|i| i.name != "grid 65");
-    let batch = build(&inputs);
-
-    // Locked vertices, request bits, corner values equal to their vertex's
-    // (x, y), zero flip counts, and valences, all at the meshes' bases.
-    let mut positions = batch.positions.clone();
-    let mut corner_uv = Vec::new();
-    let mut valence = vec![0u32; positions.len()];
-    let locked = |v: u32| v % 7 == 3;
-    for (m, d) in batch.descs.iter().enumerate() {
-        let base = d.vertex_base as usize;
-        for v in 0..d.vertex_count {
-            positions[base + v as usize][3] = if locked(v) { 0. } else { 1. };
-        }
-        corner_uv.resize(3 * d.face_base as usize, [0f32; 2]);
-        let r = batch.relations(&batch.words, m);
-        for t in r.triangles() {
-            corner_uv.extend(t.map(|v| {
-                [
-                    positions[base + v as usize][0],
-                    positions[base + v as usize][1],
-                ]
-            }));
-        }
-        r.ev.iter().for_each(|&v| valence[base + v as usize] += 1);
-    }
-    let last = batch.descs.last().unwrap();
-    let edge_rows = (last.edge_base + last.edge_capacity) as usize;
-    corner_uv.resize(3 * (last.face_base + last.face_capacity) as usize, [0.; 2]);
-    let wanted = |global_edge: u32| model::lowbias32(3 * global_edge + 1) & 1 == 1;
-    let mut requests = vec![0u32; edge_rows.div_ceil(32)];
-    for e in 0..edge_rows as u32 {
-        if wanted(e) {
-            requests[e as usize / 32] |= 1 << (e % 32);
-        }
-    }
-
-    // Buffers, bound in the consumer's order.
-    let storage = |contents: &[u8]| {
-        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("flat consumer"),
-            contents,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-        })
-    };
-    let buffers = [
-        storage(bytemuck::cast_slice(&batch.words)),
-        storage(bytemuck::cast_slice(&vec![
-            DIRTY;
-            batch.claim_words as usize
-        ])),
-        storage(bytemuck::cast_slice(&vec![
-            DIRTY;
-            batch.edit_words as usize
-        ])),
-        storage(bytemuck::cast_slice(&positions)),
-        storage(bytemuck::cast_slice(&requests)),
-        storage(bytemuck::cast_slice(&corner_uv)),
-        storage(bytemuck::cast_slice(&vec![0u32; edge_rows])),
-        storage(bytemuck::cast_slice(&valence)),
-    ];
-    let settings = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("flat consumer settings"),
-        contents: bytemuck::cast_slice(&[9u32, 1000]),
-        usage: wgpu::BufferUsages::UNIFORM,
-    });
-
-    // The consumer's pipeline, with Nibe's workgroup size overridden.
     let wgsl = link_consumer();
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("flat consumer"),
@@ -605,8 +1238,8 @@ fn flat_consumer_flips_with_its_own_rule_and_attributes() {
         "WORKGROUP_SIZE",
     );
     let constants = [(size.as_str(), 128.0)];
-    let pipeline = crate::gpu::pipeline::compute_pipeline_with(
-        &device,
+    crate::gpu::pipeline::compute_pipeline_with(
+        device,
         "flat consumer",
         &module,
         "flip",
@@ -615,11 +1248,49 @@ fn flat_consumer_flips_with_its_own_rule_and_attributes() {
             constants: &constants,
             ..Default::default()
         },
-    );
+    )
+}
+
+/// Dispatches `workgroups` workgroups of the consumer on `input`, with seed 9
+/// and 1000 rounds, and returns the buffers read back.
+fn run_consumer(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pipeline: &wgpu::ComputePipeline,
+    input: &ConsumerBuffers,
+    workgroups: u32,
+) -> ConsumerBuffers {
+    use wgpu::util::DeviceExt;
+
+    // Buffers, bound in the consumer's order.
+    let storage = |contents: &[u8]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("flat consumer"),
+            contents,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        })
+    };
+    let buffers = [
+        storage(bytemuck::cast_slice(&input.mesh)),
+        storage(bytemuck::cast_slice(&input.claims)),
+        storage(bytemuck::cast_slice(&input.edits)),
+        storage(bytemuck::cast_slice(&input.positions)),
+        storage(bytemuck::cast_slice(&input.requests)),
+        storage(bytemuck::cast_slice(&input.corner_uv)),
+        storage(bytemuck::cast_slice(&input.flips)),
+        storage(bytemuck::cast_slice(&input.valence)),
+    ];
+    let settings = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("flat consumer settings"),
+        contents: bytemuck::cast_slice(&[9u32, 1000]),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+
+    // One dispatch.
     let mut bound: Vec<&wgpu::Buffer> = buffers.iter().collect();
     bound.push(&settings);
     let bindings = crate::gpu::pipeline::bind_buffers(
-        &device,
+        device,
         "flat consumer",
         &pipeline.get_bind_group_layout(0),
         &bound,
@@ -628,28 +1299,172 @@ fn flat_consumer_flips_with_its_own_rule_and_attributes() {
     crate::gpu::pipeline::dispatch(
         &mut encoder,
         "flat consumer",
-        &pipeline,
+        pipeline,
         &bindings,
-        batch.descs.len() as u32,
+        workgroups,
     );
     queue.submit([encoder.finish()]);
-    let words = read_words(&device, &queue, &buffers[0]);
-    let edits = read_words(&device, &queue, &buffers[2]);
-    let uv: Vec<[f32; 2]> =
-        bytemuck::cast_slice(&read_words(&device, &queue, &buffers[5])).to_vec();
-    let flips = read_words(&device, &queue, &buffers[6]);
-    let got_valence = read_words(&device, &queue, &buffers[7]);
+
+    // Read back.
+    let read = |i: usize| read_words(device, queue, &buffers[i]);
+    ConsumerBuffers {
+        mesh: read(0),
+        claims: read(1),
+        edits: read(2),
+        positions: bytemuck::cast_slice(&read(3)).to_vec(),
+        requests: read(4),
+        corner_uv: bytemuck::cast_slice(&read(5)).to_vec(),
+        flips: read(6),
+        valence: read(7),
+    }
+}
+
+impl ConsumerBuffers {
+    /// The buffers the consumer may write, corner values as raw words.
+    fn writable(&self) -> [(&'static str, Vec<u32>); 6] {
+        [
+            ("mesh", self.mesh.clone()),
+            ("claims", self.claims.clone()),
+            ("edits", self.edits.clone()),
+            ("corners", bytemuck::cast_slice(&self.corner_uv).to_vec()),
+            ("flips", self.flips.clone()),
+            ("valence", self.valence.clone()),
+        ]
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn flat_consumer_refusing_every_mesh_writes_no_word() {
+    // Every mesh refused, one workgroup past the header's count as well:
+    // nothing at all may change, neighbours' corner values, flip counts and
+    // scratch included.
+    let (device, queue) = test_support::device(wgpu::Limits::default());
+    let pipeline = consumer_pipeline(&device);
+    let batch = canary_batch();
+    let corruptions = corruptions_refusing_all(&batch);
+    for (name, writes) in &corruptions {
+        let mut corrupt = batch.clone();
+        writes
+            .iter()
+            .for_each(|&(at, value)| corrupt.words[at] = value);
+        let before = ConsumerBuffers::new(&corrupt);
+        let workgroups = batch.descs.len() as u32 + 1;
+        let after = run_consumer(&device, &queue, &pipeline, &before, workgroups);
+        let (before, after) = (before.writable(), after.writable());
+        assert_eq!(
+            first_change(&as_slices(&before), &as_slices(&after)),
+            None,
+            "{name}: (buffer, index, uploaded, read back)"
+        );
+    }
+    assert!(corruptions.len() > 30);
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn flat_consumer_refuses_a_corrupt_descriptor_and_writes_nothing() {
+    // One workgroup more than the header has meshes, every time.
+    let (device, queue) = test_support::device(wgpu::Limits::default());
+    let pipeline = consumer_pipeline(&device);
+    let batch = canary_batch();
+    for (name, at, value, refused) in corruptions(&batch) {
+        let mut corrupt = batch.clone();
+        corrupt.words[at] = value;
+        let before = ConsumerBuffers::new(&corrupt);
+        let workgroups = batch.descs.len() as u32 + 1;
+        let after = run_consumer(&device, &queue, &pipeline, &before, workgroups);
+
+        // The meshes that run match the model; mark what they may write.
+        let mut meshes = models(&corrupt);
+        let mut claims = vec![false; before.claims.len()];
+        let mut edits = vec![false; before.edits.len()];
+        let mut corners = vec![false; before.corner_uv.len()];
+        let mut flips = vec![false; before.flips.len()];
+        let mut valence = vec![false; before.valence.len()];
+        for (m, mesh) in meshes.iter_mut().enumerate() {
+            if refused.contains(&m) {
+                continue;
+            }
+            let d = batch.descs[m];
+            let (expected, _) = model::pass(mesh, &mut consumer_rule(d), 9, 1000, 4096);
+            assert_eq!(statuses(&after.edits, &d), expected, "{name}: mesh {m}");
+            let allow = |mask: &mut [bool], start: u32, len: u64| {
+                mask[start as usize..][..len as usize].fill(true);
+            };
+            allow(
+                &mut claims,
+                d.claim_base,
+                flip_claim_words(d.vertex_capacity),
+            );
+            allow(&mut edits, d.edit_base, flip_edit_words(d.edge_capacity));
+            allow(&mut corners, 3 * d.face_base, 3 * u64::from(d.face_count));
+            allow(&mut flips, d.edge_base, u64::from(d.edge_count));
+            allow(&mut valence, d.vertex_base, u64::from(d.vertex_count));
+        }
+
+        // Nothing else changed.
+        assert_eq!(after.mesh, expected_words(&corrupt, &meshes), "{name}");
+        let bits = |uv: &[[f32; 2]]| -> Vec<u32> { bytemuck::cast_slice(uv).to_vec() };
+        let corner_words: Vec<bool> = corners.iter().flat_map(|&c| [c, c]).collect();
+        let lists = [
+            ("claims", before.claims, after.claims, claims),
+            ("edits", before.edits, after.edits, edits),
+            (
+                "corners",
+                bits(&before.corner_uv),
+                bits(&after.corner_uv),
+                corner_words,
+            ),
+            ("flips", before.flips, after.flips, flips),
+            ("valence", before.valence, after.valence, valence),
+        ];
+        for (buffer, before, after, allowed) in lists {
+            let changed: Vec<(usize, u32, u32)> = (0..before.len())
+                .filter(|&i| !allowed[i] && before[i] != after[i])
+                .map(|i| (i, before[i], after[i]))
+                .collect();
+            assert_eq!(
+                changed,
+                [],
+                "{name}: {buffer} words outside every running mesh changed (index, before, after)"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn flat_consumer_flips_with_its_own_rule_and_attributes() {
+    let (device, queue) = test_support::device(wgpu::Limits::default());
+    let mut inputs = mixed();
+    inputs.retain(|i| i.name != "grid 65");
+    let batch = build(&inputs);
+    let before = ConsumerBuffers::new(&batch);
+    let positions = &before.positions;
+    let pipeline = consumer_pipeline(&device);
+    let after = run_consumer(
+        &device,
+        &queue,
+        &pipeline,
+        &before,
+        batch.descs.len() as u32,
+    );
+    let (words, edits, uv, flips, got_valence) = (
+        &after.mesh,
+        &after.edits,
+        &after.corner_uv,
+        &after.flips,
+        &after.valence,
+    );
 
     // The mesh and statuses match the model with the same rule.
     let mut meshes = models(&batch);
     let mut flipped = 0;
     for (m, mesh) in meshes.iter_mut().enumerate() {
         let d = batch.descs[m];
-        let mut wants = |_: &Mesh, q: &model::Quad| {
-            wanted(d.edge_base + q.edge) && !locked(q.c) && !locked(q.d)
-        };
-        let (expected, counts) = model::pass(mesh, &mut wants, 9, 1000, 4096);
-        assert_eq!(statuses(&edits, &d), expected, "{}", inputs[m].name);
+        let (expected, counts) = model::pass(mesh, &mut consumer_rule(d), 9, 1000, 4096);
+        assert_eq!(statuses(edits, &d), expected, "{}", inputs[m].name);
         flipped += counts.flipped;
 
         // Each flipped edge counted once and no other.
@@ -660,8 +1475,8 @@ fn flat_consumer_flips_with_its_own_rule_and_attributes() {
             );
         }
     }
-    assert_eq!(words, expected_words(&batch, &meshes));
-    check_valid(&batch, &inputs, &words);
+    assert_eq!(*words, expected_words(&batch, &meshes));
+    check_valid(&batch, &inputs, words);
     println!("flat consumer: {flipped} flips");
     assert!(flipped > 50);
 
@@ -669,7 +1484,7 @@ fn flat_consumer_flips_with_its_own_rule_and_attributes() {
     // edited mesh's.
     for (m, d) in batch.descs.iter().enumerate() {
         let base = d.vertex_base as usize;
-        let r = batch.relations(&words, m);
+        let r = batch.relations(words, m);
         let mut counted = vec![0u32; d.vertex_count as usize];
         r.ev.iter().for_each(|&v| counted[v as usize] += 1);
         assert_eq!(

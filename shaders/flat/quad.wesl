@@ -4,8 +4,9 @@
 // pointer the caller passes, and declares no bindings.
 //
 // The mesh must be valid, as `layout` defines it; check unverified input
-// first. On an invalid mesh these functions still read and write only the
-// mesh's own rows and still return, but what they report and write is
+// first. On an invalid mesh whose descriptor `mesh_desc_checked` accepted,
+// these functions still read and write only the mesh's own rows and still
+// return, but what they report and write is
 // otherwise unspecified. `FLIP_INVALID_TOPOLOGY` and `JOIN_INVALID` report
 // the faults these functions happen to meet around one edge. They are a
 // diagnostic, not a validity check: an invalid mesh can pass them, and a
@@ -13,7 +14,7 @@
 import super::layout::{
     INVALID, MeshWords, MeshDesc, face_edges, edge_vertices, edge_faces, packed_edge,
     packed_start, pack_face_edge, set_edge_vertices, set_edge_faces, set_edge_face,
-    set_face_edges,
+    set_face_edges, vertex_edge, set_vertex_edge,
 };
 
 // Statuses of an edge in a flip batch. The quad and existing-edge checks
@@ -312,12 +313,14 @@ fn corners_by_slot(slot: u32, tail: u32, head: u32, third: u32) -> vec3u {
 }
 
 // Flips the edge of `q`, which must be `ok`, rewriting every relation it
-// touches, and returns what changed. Writes 12 words: the edge's EV and EF
-// rows, both faces' FE rows, and one EF word of edges b-c and a-d.
+// touches, and returns what changed. Writes 12 to 14 words: the edge's EV
+// and EF rows, both faces' FE rows, one EF word of edges b-c and a-d, and
+// the VE word of a or b where it named the flipped edge. VE words of c and
+// d never need to change.
 //
-// No other invocation may read or write those rows meanwhile, or read the
-// fans of a, b, c and d. Flips whose quads share no vertex touch disjoint
-// rows, so they may run at the same time.
+// No other invocation may read or write those rows or the VE words of a
+// and b meanwhile, or read the fans of a, b, c and d. Flips whose quads
+// share no vertex touch disjoint rows, so they may run at the same time.
 public fn flip_quad(mesh: MeshWords, d: MeshDesc, q: Quad) -> FlipDelta {
     // The four outer edges, as the faces run them.
     let first = face_edges(mesh, d, q.first);
@@ -338,6 +341,15 @@ public fn flip_quad(mesh: MeshWords, d: MeshDesc, q: Quad) -> FlipDelta {
     // direction.
     set_edge_face(mesh, d, packed_edge(bc), (bc & 1u) == 1u, q.second);
     set_edge_face(mesh, d, packed_edge(ad), (ad & 1u) == 1u, q.first);
+
+    // An entry of a or b naming the edge moves to the outer edge that starts
+    // there: a-d in the second face, b-c in the first.
+    if packed_edge(vertex_edge(mesh, d, q.a)) == q.edge {
+        set_vertex_edge(mesh, d, q.a, ad);
+    }
+    if packed_edge(vertex_edge(mesh, d, q.b)) == q.edge {
+        set_vertex_edge(mesh, d, q.b, bc);
+    }
 
     // Report the change.
     var delta: FlipDelta;

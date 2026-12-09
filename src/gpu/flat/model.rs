@@ -178,7 +178,8 @@ impl Mesh {
         Some(FAN_LIMIT)
     }
 
-    /// `flip_quad`: rewrites the 12 words of flipping `q`.
+    /// `flip_quad`: rewrites the 12 words of flipping `q`, and the VE words
+    /// of a and b that name its edge.
     pub fn flip(&mut self, q: &Quad) {
         // The outer edges as the faces run them.
         let (first, second) = (self.face(q.first), self.face(q.second));
@@ -198,6 +199,15 @@ impl Mesh {
         r.fe[s..s + 3].copy_from_slice(&[db, bc, q.edge << 1]);
         r.ef[(2 * (bc >> 1) + (bc & 1)) as usize] = q.second;
         r.ef[(2 * (ad >> 1) + (ad & 1)) as usize] = q.first;
+
+        // An entry of a or b naming the edge moves to the outer edge that
+        // starts there: a-d in the second face, b-c in the first.
+        if r.ve[q.a as usize] >> 1 == q.edge {
+            r.ve[q.a as usize] = ad;
+        }
+        if r.ve[q.b as usize] >> 1 == q.edge {
+            r.ve[q.b as usize] = bc;
+        }
     }
 }
 
@@ -452,7 +462,7 @@ mod tests {
     fn grid(n: u32) -> Mesh {
         let (positions, triangles) = fixtures::grid(n);
         Mesh {
-            relations: MeshRelations::build(&triangles),
+            relations: MeshRelations::build(positions.len(), &triangles),
             vertex_count: positions.len() as u32,
         }
     }

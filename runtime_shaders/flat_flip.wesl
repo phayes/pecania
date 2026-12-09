@@ -1,7 +1,9 @@
 // The crate's flip kernel on the packed flat layout: one workgroup per mesh,
 // up to `passes` passes of offer, select and apply in one dispatch, stopping
 // early once a pass settles. Dispatch at least `mesh_count` workgroups along
-// x; workgroups past `mesh_count` do nothing.
+// x; workgroups past `mesh_count` do nothing. A mesh whose descriptor fails
+// `mesh_desc_checked`, or which the header does not hold, is left alone:
+// nothing is written for it, its result block included.
 //
 // Rules: 0 requests every edge; 1 the Delaunay example's angle test; 2
 // balances valence, requesting an edge when its ends have at least three more
@@ -9,7 +11,8 @@
 // with the CPU model).
 public import nibe_gpu::workgroup::context::WORKGROUP_SIZE;
 import nibe_gpu::workgroup::context::WorkgroupContext;
-import package::shaders::flat::layout::{MeshDesc, mesh_desc, edge_vertices};
+import nibe_gpu::collectives::broadcast::broadcast_u32;
+import package::shaders::flat::layout::{MeshDesc, mesh_desc_checked, edge_vertices};
 import package::shaders::flat::quad::Quad;
 import package::shaders::flat::select::{FlipState, flip_scratch, flip_select};
 import package::shaders::flat::batch::{
@@ -64,7 +67,8 @@ fn wanted(d: MeshDesc, q: Quad) -> bool {
     return ends > others + 2u;
 }
 
-// Counts each vertex's edges. Every lane calls it.
+// Counts each vertex's edges. Every lane calls it. An end at or above the
+// vertex count is not counted.
 fn count_valence(d: MeshDesc, ctx: WorkgroupContext) {
     for (var v = ctx.index; v < d.vertex_count; v += WORKGROUP_SIZE) {
         atomicStore(&valence[d.vertex_base + v], 0u);
@@ -72,19 +76,28 @@ fn count_valence(d: MeshDesc, ctx: WorkgroupContext) {
     storageBarrier();
     for (var e = ctx.index; e < d.edge_count; e += WORKGROUP_SIZE) {
         let ends = edge_vertices(&mesh, d, e);
-        atomicAdd(&valence[d.vertex_base + ends.x], 1u);
-        atomicAdd(&valence[d.vertex_base + ends.y], 1u);
+        if ends.x < d.vertex_count {
+            atomicAdd(&valence[d.vertex_base + ends.x], 1u);
+        }
+        if ends.y < d.vertex_count {
+            atomicAdd(&valence[d.vertex_base + ends.y], 1u);
+        }
     }
     storageBarrier();
 }
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn flip(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
-    // A workgroup with no mesh does nothing.
+    // A workgroup with no mesh does nothing, and neither does one whose
+    // descriptor lane 0 refuses.
     if group.x >= params.mesh_count {
         return;
     }
-    let d = mesh_desc(&mesh, group.x);
+    let checked = mesh_desc_checked(&mesh, group.x, arrayLength(&claims), arrayLength(&edits));
+    if broadcast_u32(select(0u, 1u, checked.ok), 0u, ctx) == 0u {
+        return;
+    }
+    let d = checked.desc;
     let s = flip_scratch(d);
     for (var pass_index = 0u; pass_index < params.passes; pass_index++) {
         // Offer every edge to the rule.

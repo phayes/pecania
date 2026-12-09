@@ -11,7 +11,9 @@ const FIRST_RELATION: u32 = 24u;
 // Writes a packed buffer holding one mesh with `vertex_count` vertices and
 // the `face_count` triangles stored as three words each in `tris`. Edge
 // capacity is three per face, so unused edge rows follow the used ones; the
-// buffer must hold `24 + 15 * face_count` words, already filled with INVALID.
+// buffer must hold `24 + 15 * face_count + vertex_count` words, already
+// filled with INVALID. VE follows the Rust builder's rule: a vertex's lowest
+// edge, or for a boundary vertex its boundary edge with a face on its side.
 // Run from one lane. Claim and edit bases are zero.
 fn build_mesh(mesh: MeshWords, tris: ptr<storage, array<u32>, read_write>, face_count: u32, vertex_count: u32) {
     // Header and descriptor, with the edge count filled in at the end.
@@ -19,14 +21,15 @@ fn build_mesh(mesh: MeshWords, tris: ptr<storage, array<u32>, read_write>, face_
     let ev = FIRST_RELATION;
     let fe = ev + 2u * ecap;
     let ef = fe + 3u * face_count;
-    let total = ef + 2u * ecap;
+    let ve = ef + 2u * ecap;
+    let total = ve + vertex_count;
     let header = array(MESH_MAGIC, MESH_LAYOUT_VERSION, total, 1u, HEADER_WORDS, DESC_WORDS, 0u, 0u);
     for (var i = 0u; i < 8u; i++) {
         (*mesh)[i] = header[i];
     }
     let desc = array(
         ev, fe, ef, vertex_count, 0u, face_count, vertex_count, ecap, face_count,
-        0u, 0u, 0u, 0u, 0u, 0u, 0u,
+        0u, 0u, 0u, 0u, 0u, 0u, ve,
     );
     for (var i = 0u; i < 16u; i++) {
         (*mesh)[HEADER_WORDS + i] = desc[i];
@@ -57,6 +60,24 @@ fn build_mesh(mesh: MeshWords, tris: ptr<storage, array<u32>, read_write>, face_
         }
     }
     (*mesh)[HEADER_WORDS + 4u] = edges;
+
+    // VE: each vertex's lowest edge, then for a boundary vertex the boundary
+    // edge whose one face starts the edge there.
+    for (var e = 0u; e < edges; e++) {
+        for (var end = 0u; end < 2u; end++) {
+            let v = (*mesh)[ev + 2u * e + end];
+            if (*mesh)[ve + v] == INVALID {
+                (*mesh)[ve + v] = (e << 1u) | end;
+            }
+        }
+    }
+    for (var e = 0u; e < edges; e++) {
+        let missing = vec2((*mesh)[ef + 2u * e] == INVALID, (*mesh)[ef + 2u * e + 1u] == INVALID);
+        if missing.x != missing.y {
+            let end = select(0u, 1u, missing.x);
+            (*mesh)[ve + (*mesh)[ev + 2u * e + end]] = (e << 1u) | end;
+        }
+    }
 }
 
 // Writes the triangles of an `n` x `n` vertex grid into `tris`, vertex
@@ -88,20 +109,22 @@ fn build_two() {
 }
 
 // The builder lays out two triangles as the Rust builder would, with one
-// unused edge row: header, descriptor, then EV, FE and EF.
+// unused edge row: header, descriptor, then EV, FE, EF and VE. Every vertex
+// is on the boundary, so each names the boundary edge leaving it.
 @buffer(support_mesh, 64u, 0xffffffffu)
 @buffer(support_tris, 8u, 0u)
 @setup(build_two)
-@expects(array<u32, 54>(
-    0x4d4f504du, 1u, 54u, 1u, 8u, 16u, 0u, 0u,
-    24u, 36u, 42u, 4u, 5u, 2u, 4u, 6u, 2u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+@expects(array<u32, 58>(
+    0x4d4f504du, 2u, 58u, 1u, 8u, 16u, 0u, 0u,
+    24u, 36u, 42u, 4u, 5u, 2u, 4u, 6u, 2u, 0u, 0u, 0u, 0u, 0u, 0u, 54u,
     0u, 1u, 1u, 2u, 2u, 0u, 0u, 3u, 3u, 1u, 0xffffffffu, 0xffffffffu,
     0u, 2u, 4u, 1u, 6u, 8u,
     0u, 1u, 0u, 0xffffffffu, 0u, 0xffffffffu, 1u, 0xffffffffu, 1u, 0xffffffffu, 0xffffffffu, 0xffffffffu,
+    6u, 2u, 4u, 8u,
 ))
-fn test_builder_writes_two_triangles() -> array<u32, 54> {
-    var words: array<u32, 54>;
-    for (var i = 0u; i < 54u; i++) {
+fn test_builder_writes_two_triangles() -> array<u32, 58> {
+    var words: array<u32, 58>;
+    for (var i = 0u; i < 58u; i++) {
         words[i] = support_mesh[i];
     }
     return words;

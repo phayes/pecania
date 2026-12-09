@@ -2,13 +2,13 @@
 // small mesh, decided by `flip_select` with every lane cooperating, at each
 // workgroup size.
 import nibe_gpu::workgroup::context::WorkgroupContext;
-import mopmesh::flat::layout::mesh_desc;
+import mopmesh::flat::layout::{mesh_desc, flip_claim_words, flip_edit_words};
 import mopmesh::flat::quad::{
     FLIP_PENDING, FLIP_SELECTED, FLIP_JOINED, FLIP_LOST_CLAIM, FLIP_RETRY, quad_of,
 };
 import mopmesh::flat::select::{
     FlipState, FlipCandidate, FlipScratch, flip_scratch, flip_bid, flip_select,
-    set_flip_candidate, flip_claim_words, flip_edit_words,
+    set_flip_candidate,
 };
 import package::flat_support::{build_mesh, find_edge, grid_triangles};
 
@@ -107,7 +107,7 @@ fn conflict(ctx: WorkgroupContext, rounds: u32) -> array<u32, 5> {
 
 // The higher bid takes the shared corners in round one; the other loses in
 // round two.
-@buffer(mesh, 512u, 0xffffffffu)
+@buffer(mesh, 640u, 0xffffffffu)
 @buffer(tris, 128u, 0u)
 @buffer(claims, 32u, 0u)
 @buffer(edits, 640u, 0u)
@@ -118,7 +118,7 @@ fn test_conflict_goes_to_the_higher_bid(ctx: WorkgroupContext) -> array<u32, 5> 
 }
 
 // With one round, the loser is still undecided and must retry.
-@buffer(mesh, 512u, 0xffffffffu)
+@buffer(mesh, 640u, 0xffffffffu)
 @buffer(tris, 128u, 0u)
 @buffer(claims, 32u, 0u)
 @buffer(edits, 640u, 0u)
@@ -130,7 +130,7 @@ fn test_rounds_running_out_leave_retries(ctx: WorkgroupContext) -> array<u32, 5>
 
 // A candidate whose new edge exists wins its corners but takes none, so a
 // lower bid sharing them is selected in the next round.
-@buffer(mesh, 512u, 0xffffffffu)
+@buffer(mesh, 640u, 0xffffffffu)
 @buffer(tris, 128u, 0u)
 @buffer(claims, 32u, 0u)
 @buffer(edits, 512u, 0u)
@@ -177,7 +177,7 @@ fn shared_word(ctx: WorkgroupContext) -> array<u32, 4> {
     );
 }
 
-@buffer(mesh, 512u, 0xffffffffu)
+@buffer(mesh, 640u, 0xffffffffu)
 @buffer(tris, 128u, 0u)
 @buffer(claims, 32u, 0u)
 @buffer(edits, 640u, 0u)
@@ -189,7 +189,7 @@ fn test_taken_bits_share_a_word(ctx: WorkgroupContext) -> array<u32, 4> {
 
 // Claims start as garbage and the result is the same: every round clears
 // them first.
-@buffer(mesh, 512u, 0xffffffffu)
+@buffer(mesh, 640u, 0xffffffffu)
 @buffer(tris, 128u, 0u)
 @buffer(claims, 32u, 0xfeedfaceu)
 @buffer(edits, 640u, 0xa5a5a5a5u)
@@ -202,7 +202,7 @@ fn test_dirty_claims_change_nothing(ctx: WorkgroupContext) -> array<u32, 4> {
 // Bids at both ends of the range: the maximum bid beats its neighbour, a
 // zero bid loses to its neighbour, and a zero bid with no rival is
 // selected.
-@buffer(mesh, 512u, 0xffffffffu)
+@buffer(mesh, 640u, 0xffffffffu)
 @buffer(tris, 128u, 0u)
 @buffer(claims, 32u, 0u)
 @buffer(edits, 640u, 0u)

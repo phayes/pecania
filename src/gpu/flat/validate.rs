@@ -5,10 +5,12 @@ pub use super::layout::check_surface;
 use super::layout::{INVALID, MeshRelations};
 use std::collections::{HashMap, HashSet};
 
-/// Checks that EV, FE and EF describe the same mesh: every face's edges
-/// chain head to tail, and EF lists exactly the faces that FE says run each
-/// edge, in the right slot. Returns the first disagreement.
-pub fn check_relations(ev: &[u32], fe: &[u32], ef: &[u32]) -> Result<(), String> {
+/// Checks that EV, FE, EF and VE describe the same mesh: every face's edges
+/// chain head to tail, EF lists exactly the faces that FE says run each
+/// edge, in the right slot, and VE follows the rule in
+/// [`MeshRelations::ve`] for each of its `ve.len()` vertices. Returns the
+/// first disagreement, EV, FE and EF before VE.
+pub fn check_relations(ev: &[u32], fe: &[u32], ef: &[u32], ve: &[u32]) -> Result<(), String> {
     // What FE says each edge's two faces are.
     let edge_count = ev.len() / 2;
     let mut expected = vec![INVALID; ef.len()];
@@ -31,22 +33,57 @@ pub fn check_relations(ev: &[u32], fe: &[u32], ef: &[u32]) -> Result<(), String>
             *slot = f as u32;
         }
     }
-    match (0..ef.len()).find(|&i| ef[i] != expected[i]) {
-        Some(i) => Err(format!(
+    if let Some(i) = (0..ef.len()).find(|&i| ef[i] != expected[i]) {
+        return Err(format!(
             "edge {}: EF slot {} holds {}, FE says {}",
             i / 2,
             i % 2,
             ef[i],
             expected[i]
-        )),
-        None => Ok(()),
+        ));
     }
+    check_vertex_edges(ev, ef, ve)
+}
+
+/// Checks VE against EV and EF, which must already agree with each other.
+fn check_vertex_edges(ev: &[u32], ef: &[u32], ve: &[u32]) -> Result<(), String> {
+    // Which vertices have an edge, and which a boundary edge.
+    let mut has_edge = vec![false; ve.len()];
+    let mut boundary = vec![false; ve.len()];
+    for (i, &v) in ev.iter().enumerate() {
+        let Some(slot) = has_edge.get_mut(v as usize) else {
+            return Err(format!("edge {}: vertex {v} out of range", i / 2));
+        };
+        *slot = true;
+        let edge = i / 2;
+        boundary[v as usize] |= ef[2 * edge] == INVALID || ef[2 * edge + 1] == INVALID;
+    }
+
+    // Each vertex's entry.
+    for (v, &word) in ve.iter().enumerate() {
+        if !has_edge[v] {
+            if word != INVALID {
+                return Err(format!("vertex {v}: no edge, but VE holds {word}"));
+            }
+            continue;
+        }
+        let (edge, end) = ((word >> 1) as usize, (word & 1) as usize);
+        if word == INVALID || 2 * edge >= ev.len() || ev[2 * edge + end] != v as u32 {
+            return Err(format!("vertex {v}: VE holds {word}, not an edge at it"));
+        }
+        if boundary[v] && (ef[2 * edge + end] == INVALID || ef[2 * edge + 1 - end] != INVALID) {
+            return Err(format!(
+                "vertex {v}: VE names edge {edge}, not the boundary edge leaving it"
+            ));
+        }
+    }
+    Ok(())
 }
 
 impl MeshRelations {
     /// [`check_relations`] on these relations.
     pub fn check(&self) -> Result<(), String> {
-        check_relations(&self.ev, &self.fe, &self.ef)
+        check_relations(&self.ev, &self.fe, &self.ef, &self.ve)
     }
 }
 
@@ -165,7 +202,7 @@ mod tests {
     #[test]
     fn checks_reject_broken_meshes() {
         let (positions, triangles) = fixtures::grid(4);
-        let flat = MeshRelations::build(&triangles);
+        let flat = MeshRelations::build(positions.len(), &triangles);
         assert!(flat.check().is_ok());
         assert_eq!(flat.triangles(), triangles);
         assert!(check_edited(&triangles, positions.len(), &triangles).is_ok());
@@ -191,6 +228,53 @@ mod tests {
         assert!(check_surface(positions.len(), &doubled).is_err());
         let pinched = [[0, 1, 2], [0, 3, 4]];
         assert!(check_surface(5, &pinched).is_err());
+
+        // VE: an interior vertex naming an edge not at it, or its own edge
+        // with the wrong end; a boundary vertex naming an interior edge, or
+        // the boundary edge that enters it; an isolated vertex naming an
+        // edge; a vertex with edges holding INVALID.
+        let interior = (0..positions.len())
+            .find(|&v| {
+                let e = (flat.ve[v] >> 1) as usize;
+                flat.ef[2 * e] != INVALID && flat.ef[2 * e + 1] != INVALID
+            })
+            .unwrap();
+        let corner = 0;
+        let entering = (0..flat.edge_count() as u32)
+            .find(|&e| {
+                let end = (0..2).find(|&end| flat.ev[(2 * e + end) as usize] == corner as u32);
+                end.is_some_and(|end| {
+                    flat.ef[(2 * e + end) as usize] == INVALID
+                        && flat.ef[(2 * e + 1 - end) as usize] != INVALID
+                })
+            })
+            .unwrap();
+        let entering_word = entering << 1 | u32::from(flat.ev[2 * entering as usize] != 0);
+        let interior_edge = |e: usize| flat.ef[2 * e] != INVALID && flat.ef[2 * e + 1] != INVALID;
+        let (rim, rim_word) = (0..2 * flat.edge_count())
+            .filter(|&i| interior_edge(i / 2))
+            .map(|i| (flat.ev[i] as usize, i as u32))
+            .find(|&(v, _)| !interior_edge((flat.ve[v] >> 1) as usize))
+            .unwrap();
+        let mut isolated = flat.clone();
+        isolated.ve.push(flat.ve[interior]);
+        let mut missing = flat.clone();
+        missing.ve[interior] = INVALID;
+        let faults = [
+            (interior, flat.ve[corner]),
+            (interior, flat.ve[interior] ^ 1),
+            (corner, flat.ve[interior]),
+            (rim, rim_word),
+            (corner, entering_word),
+        ];
+        for (v, word) in faults {
+            let mut bad = flat.clone();
+            bad.ve[v] = word;
+            let fault = bad.check().unwrap_err();
+            assert!(fault.contains(&format!("vertex {v}")), "{fault}");
+        }
+        assert!(isolated.check().unwrap_err().contains("no edge"));
+        assert!(missing.check().is_err());
 
         // Dropping a face changes the counts, and so fails as an edit.
         assert!(check_edited(&triangles, positions.len(), &triangles[1..]).is_err());
@@ -249,6 +333,9 @@ mod tests {
                 .iter()
                 .all(|&w| w == INVALID)
         );
+        let spare_ve = (second.ve + second.vertex_count) as usize;
+        assert_eq!(second.ve, second.ef + 2 * second.edge_capacity);
+        assert_eq!(batch.words[spare_ve..][..2], [INVALID; 2]);
         let spare_vertex = (second.vertex_base + second.vertex_count) as usize;
         assert!(batch.positions[spare_vertex][0].is_nan());
     }

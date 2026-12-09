@@ -7,7 +7,7 @@ use super::bench::wait;
 use super::bench_meshes::BenchMesh;
 use super::flat::kernel::{FlipKernel, GpuBatch, Params as FlatParams, Rule as FlatRule};
 use super::flat::layout::{FlatBatch as PackedBatch, MeshInput};
-use super::flat::validate::{Violations, check_edited, check_relations, violations};
+use super::flat::validate::{Violations, check_edited, violations};
 use super::spike_baseline::{Baseline, BaselineBatch, BaselineInput, BaselineStats};
 use super::spike_mesh;
 use super::spike_support::{PassTimer, read_words};
@@ -98,7 +98,7 @@ fn check_packed(
         .map(|(m, (input, d))| {
             let fail = |e: String| panic!("{kernel}, mesh {m} ({}): {e}", input.name);
             let relations = batch.relations(words, m);
-            check_relations(&relations.ev, &relations.fe, &relations.ef).unwrap_or_else(fail);
+            relations.check().unwrap_or_else(fail);
             let triangles = relations.triangles();
             check_edited(&input.triangles, input.positions.len(), &triangles).unwrap_or_else(fail);
             let positions = &batch.positions[d.vertex_base as usize..][..d.vertex_count as usize];

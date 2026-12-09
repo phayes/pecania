@@ -1,6 +1,8 @@
 // Checks the edge quad, the existing-edge check and the single flip on small
 // meshes built in a setup step by `flat_support::build_mesh`.
-import mopmesh::flat::layout::{INVALID, mesh_desc};
+import mopmesh::flat::layout::{
+    INVALID, mesh_desc, vertex_edge, set_vertex_edge, pack_face_edge, packed_start, packed_end,
+};
 import mopmesh::flat::quad::{
     FLIP_BOUNDARY, FLIP_DEGENERATE, FLIP_INVALID_TOPOLOGY, JOIN_NO, JOIN_YES, JOIN_LIMIT,
     quad_of, edge_joined, flip_quad,
@@ -159,23 +161,51 @@ fn test_quad_of_an_outer_edge_out_of_range() -> array<u32, 5> {
 }
 
 // Flipping edge 0 rewrites exactly these words: EV, FE and EF of the mesh,
-// including its unused edge row.
+// including its unused edge row. Every vertex is on the boundary and names
+// a boundary edge, so VE keeps its words.
 @buffer(mesh, 512u, 0xffffffffu)
 @buffer(tris, 64u, 0u)
 @setup(two_triangles)
-@expects(array<u32, 30>(
+@expects(array<u32, 34>(
     2u, 3u, 1u, 2u, 2u, 0u, 0u, 3u, 3u, 1u, 0xffffffffu, 0xffffffffu,
     6u, 1u, 4u, 8u, 2u, 0u,
     1u, 0u, 1u, 0xffffffffu, 0u, 0xffffffffu, 0u, 0xffffffffu, 1u, 0xffffffffu, 0xffffffffu, 0xffffffffu,
+    6u, 2u, 4u, 8u,
 ))
-fn test_flip_rewrites_the_relations() -> array<u32, 30> {
+fn test_flip_rewrites_the_relations() -> array<u32, 34> {
     let d = mesh_desc(&mesh, 0u);
     _ = flip_quad(&mesh, d, quad_of(&mesh, d, 0u));
-    var words: array<u32, 30>;
-    for (var i = 0u; i < 30u; i++) {
+    var words: array<u32, 34>;
+    for (var i = 0u; i < 34u; i++) {
         words[i] = mesh[d.ev + i];
     }
     return words;
+}
+
+// Interior vertices a = 6 and b = 9 both name the diagonal 6 -> 9, whose
+// quad has c = 5 and d = 10. After the flip, a names a -> d and b names
+// b -> c, each starting at its own vertex; c and d keep their words.
+@buffer(mesh, 512u, 0xffffffffu)
+@buffer(tris, 64u, 0u)
+@setup(grid4)
+@expects(array<u32, 10>(6u, 9u, 5u, 10u, 6u, 10u, 9u, 5u, 1u, 1u))
+fn test_flip_repairs_entries_naming_the_edge() -> array<u32, 10> {
+    let d = mesh_desc(&mesh, 0u);
+    let edge = find_edge(&mesh, 6u, 9u);
+    let q = quad_of(&mesh, d, edge);
+    set_vertex_edge(&mesh, d, q.a, pack_face_edge(edge, false));
+    set_vertex_edge(&mesh, d, q.b, pack_face_edge(edge, true));
+    let kept = vec2(vertex_edge(&mesh, d, q.c), vertex_edge(&mesh, d, q.d));
+    _ = flip_quad(&mesh, d, q);
+    let at_a = vertex_edge(&mesh, d, q.a);
+    let at_b = vertex_edge(&mesh, d, q.b);
+    return array(
+        q.a, q.b, q.c, q.d,
+        packed_start(&mesh, d, at_a), packed_end(&mesh, d, at_a),
+        packed_start(&mesh, d, at_b), packed_end(&mesh, d, at_b),
+        select(0u, 1u, vertex_edge(&mesh, d, q.c) == kept.x),
+        select(0u, 1u, vertex_edge(&mesh, d, q.d) == kept.y),
+    );
 }
 
 // What the flip reports: edge, old and new ends, faces, corners by slot

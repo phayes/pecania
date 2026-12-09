@@ -7,11 +7,14 @@
 // The mesh must be valid, as `layout` defines it; check unverified input
 // first. The guarantee that selected quads share no vertex, and so that
 // their flips can be applied together, holds only on a valid mesh. On an
-// invalid one, selection still writes only the mesh's own scratch ranges
+// invalid one whose descriptor `mesh_desc_checked` accepted, selection
+// still writes only the mesh's own scratch ranges
 // and still ends within its round limit, and an edge reported with the
 // invalid-topology status is one fault it happened to meet, not a check of
 // the mesh.
-import super::layout::{MeshWords, ClaimWords, EditWords, MeshDesc};
+import super::layout::{
+    MeshWords, ClaimWords, EditWords, MeshDesc, FLIP_RESULT_WORDS, FLIP_CANDIDATE_WORDS,
+};
 import super::quad::{
     FLIP_PENDING, FLIP_SELECTED, FLIP_JOINED, FLIP_LOST_CLAIM, FLIP_RETRY, FLIP_FAN_LIMIT,
     FLIP_INVALID_TOPOLOGY, JOIN_NO, JOIN_YES, JOIN_LIMIT, JOIN_INVALID, quad_of, edge_joined,
@@ -20,23 +23,6 @@ import nibe_gpu::workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::hash::integer::lowbias32_u32;
 import nibe_gpu::collections::bitset::{bitset_word_index, bitset_test};
 import nibe_gpu::collections::device::bitset::bitset_try_set;
-
-// Words of the per-mesh result block at the start of a mesh's edit scratch.
-public const FLIP_RESULT_WORDS: u32 = 16u;
-// Words per candidate: its edge, then a, b, c and d.
-public const FLIP_CANDIDATE_WORDS: u32 = 5u;
-
-// Returns the claim-buffer words one mesh needs for flips: a claim word per
-// vertex of capacity, then a taken bit per vertex in whole words.
-public fn flip_claim_words(vertex_capacity: u32) -> u32 {
-    return vertex_capacity + (vertex_capacity + 31u) / 32u;
-}
-
-// Returns the edit-buffer words one mesh needs for flips: the result block,
-// then a candidate and a status word per edge of capacity.
-public fn flip_edit_words(edge_capacity: u32) -> u32 {
-    return FLIP_RESULT_WORDS + (FLIP_CANDIDATE_WORDS + 1u) * edge_capacity;
-}
 
 // Where one mesh's flip scratch starts, in words: `claims` and `taken` in
 // the claim buffer; `results`, `candidates` and `statuses` in the edit

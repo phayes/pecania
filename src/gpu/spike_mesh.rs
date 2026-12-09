@@ -76,7 +76,7 @@ mod tests {
             positions.iter().map(|&[x, y, z]| [x, y, z, 1.]).collect()
         };
         for mesh in inputs(8192) {
-            let flat = MeshRelations::build(&mesh.triangles);
+            let flat = MeshRelations::build(mesh.positions.len(), &mesh.triangles);
             flat.check()
                 .unwrap_or_else(|e| panic!("{}: {e}", mesh.name));
             assert_eq!(flat.triangles(), mesh.triangles, "{}", mesh.name);

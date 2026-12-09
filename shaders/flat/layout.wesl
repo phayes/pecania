@@ -14,24 +14,31 @@
 //   Corner `i` of a face is the vertex where its edge `i` starts.
 // - EF, 2 words per edge: the face that runs the edge in stored order, then
 //   the face that runs it reversed. A missing face is `INVALID`.
+// - VE, 1 word per vertex: one edge at the vertex, `edge << 1 | end`, where
+//   the vertex is word `end` of the edge's EV row. It has the format of a
+//   packed FE word, and that word's start is the vertex. A boundary vertex
+//   names the boundary edge that leaves it with a face on its side; a
+//   vertex with no edge holds `INVALID`.
 //
 // Each relation has room for its mesh's capacity; rows from the count up
 // to the capacity are unused and must not be read.
 //
 // What the caller must pass. Every function in this module group expects a
-// valid layout holding valid meshes, and none of them checks for either.
-// Check input you have not verified once, before the first edit; edits
-// keep a valid mesh valid, so check again only after your own code writes
-// the mesh words.
+// valid layout holding valid meshes. Only `mesh_desc_checked` checks
+// anything, and only one mesh's descriptor. Check input you have not
+// verified once, before the first edit; edits keep a valid mesh valid, so
+// check again only after your own code writes the mesh words.
 //
 // A valid layout:
 // - The header holds `MESH_MAGIC` and `MESH_LAYOUT_VERSION`, and every
 //   descriptor lies inside the buffer.
-// - Each mesh's counts are at most its capacities.
+// - Each mesh's counts are at most its capacities, and its edge capacity is
+//   at most `MAX_EDGE_CAPACITY`.
 // - Each relation's range, sized by its capacity, lies inside the buffer
 //   and overlaps no other range, descriptor or the header.
-// - Each mesh's claim and edit scratch ranges lie inside their buffers and
-//   overlap no other mesh's.
+// - Each mesh's claim and edit scratch ranges, sized by `flip_claim_words`
+//   and `flip_edit_words`, lie inside their buffers and overlap no other
+//   mesh's.
 // - The caller's per-vertex, per-edge and per-face arrays have room for
 //   each mesh's base plus its capacity, and no two meshes share elements.
 //
@@ -45,11 +52,22 @@
 // - No two edges join the same pair of vertices.
 // - The faces around each vertex form one fan: a single run of faces, each
 //   sharing an edge with the next, closed or open at boundary edges.
+// - Each vertex with an edge has a VE entry naming one of its edges, with
+//   the end that is the vertex. A boundary vertex's entry names the
+//   boundary edge whose one face starts the edge at the vertex. Every other
+//   vertex holds `INVALID`.
 //
-// What holds on any mesh, valid or not, in a valid layout: an edit writes
-// only its own mesh's rows below their counts and its own scratch ranges,
-// and every loop ends. Beyond that, the results on an invalid mesh are
-// unspecified. In an invalid layout nothing is promised.
+// What holds on any mesh words at all. A kernel loads each descriptor with
+// `mesh_desc_checked` and edits nothing when it refuses. A descriptor that
+// is wrong in itself is then refused before anything is written, and,
+// provided no two meshes' ranges overlap, an edit writes only its own
+// mesh's rows below their counts and its own scratch ranges, and every loop
+// ends. Beyond that, the results on an invalid mesh are unspecified.
+//
+// `mesh_desc_checked` cannot see other meshes' ranges or the caller's own
+// arrays. Whether ranges overlap, and whether the caller's arrays have room,
+// is for the layout validator, run once on a layout the library did not
+// build.
 
 // A missing face, vertex or edge.
 public const INVALID: u32 = 0xffffffffu;
@@ -57,11 +75,18 @@ public const INVALID: u32 = 0xffffffffu;
 // The first header word of a packed mesh buffer.
 public const MESH_MAGIC: u32 = 0x4d4f504du;
 // The layout version this module reads and writes.
-public const MESH_LAYOUT_VERSION: u32 = 1u;
+public const MESH_LAYOUT_VERSION: u32 = 2u;
 // Words in the header, before the first descriptor.
 public const HEADER_WORDS: u32 = 8u;
 // Words in each mesh's descriptor.
 public const DESC_WORDS: u32 = 16u;
+// The largest edge capacity a mesh may have. Below it, no packed FE or VE
+// word equals `INVALID`.
+public const MAX_EDGE_CAPACITY: u32 = 0x7fffffffu;
+// Words of the per-mesh result block at the start of a mesh's edit scratch.
+public const FLIP_RESULT_WORDS: u32 = 16u;
+// Words per flip candidate: its edge, then a, b, c and d.
+public const FLIP_CANDIDATE_WORDS: u32 = 5u;
 
 // The packed mesh buffer.
 public alias MeshWords = ptr<storage, array<u32>, read_write>;
@@ -84,8 +109,8 @@ public struct MeshHeader {
 
 // One mesh's descriptor.
 //
-// - `ev`, `fe` and `ef`: the word where each relation starts in the mesh
-//   buffer.
+// - `ev`, `fe`, `ef` and `ve`: the word where each relation starts in the
+//   mesh buffer.
 // - Counts: the rows in use. Capacities: the rows each relation has room
 //   for. Counts never exceed capacities.
 // - `vertex_base`, `edge_base`, `face_base`: where the mesh's rows start in
@@ -111,6 +136,7 @@ public struct MeshDesc {
     revision: u32,
     claim_base: u32,
     edit_base: u32,
+    ve: u32,
 }
 
 // Returns the header of the packed buffer `mesh`.
@@ -122,12 +148,14 @@ public fn mesh_header(mesh: MeshWords) -> MeshHeader {
 
 // Returns a descriptor with no rows: every count and capacity zero.
 public fn empty_mesh_desc() -> MeshDesc {
-    return MeshDesc(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+    return MeshDesc(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
 }
 
 // Returns the descriptor of mesh `m`, or an empty descriptor if the buffer
-// holds fewer than `m + 1` meshes. The result is read from storage, so a
-// kernel must not use it to decide whether to reach a barrier.
+// holds fewer than `m + 1` meshes. Nothing else is checked: on a layout
+// you have not verified, use `mesh_desc_checked`. The result is read from
+// storage, so a kernel must not use it to decide whether to reach a
+// barrier.
 public fn mesh_desc(mesh: MeshWords, m: u32) -> MeshDesc {
     let header = mesh_header(mesh);
     if m >= header.mesh_count {
@@ -139,8 +167,110 @@ public fn mesh_desc(mesh: MeshWords, m: u32) -> MeshDesc {
         (*mesh)[at + 3u], (*mesh)[at + 4u], (*mesh)[at + 5u],
         (*mesh)[at + 6u], (*mesh)[at + 7u], (*mesh)[at + 8u],
         (*mesh)[at + 9u], (*mesh)[at + 10u], (*mesh)[at + 11u],
-        (*mesh)[at + 12u], (*mesh)[at + 13u], (*mesh)[at + 14u],
+        (*mesh)[at + 12u], (*mesh)[at + 13u], (*mesh)[at + 14u], (*mesh)[at + 15u],
     );
+}
+
+// A descriptor from `mesh_desc_checked`: `ok` is true when the checks
+// passed, and then `desc` is mesh `m`'s descriptor. When `ok` is false,
+// `desc` is empty and must not be passed to any edit.
+public struct CheckedMeshDesc {
+    ok: bool,
+    desc: MeshDesc,
+}
+
+// Returns whether `rows` rows of `stride` words starting at word `start`
+// lie inside words `floor` up to `limit`, with `floor <= limit`.
+fn rows_fit(start: u32, rows: u32, stride: u32, floor: u32, limit: u32) -> bool {
+    return start >= floor && start <= limit && rows <= (limit - start) / stride;
+}
+
+// Returns whether two word ranges share no word. An empty range shares
+// none. Both ranges must end at or below `0xffffffff`.
+fn ranges_disjoint(first: u32, first_len: u32, second: u32, second_len: u32) -> bool {
+    return first_len == 0u || second_len == 0u
+        || first + first_len <= second || second + second_len <= first;
+}
+
+// Returns `bits` divided by 32, rounded up.
+fn words_for_bits(bits: u32) -> u32 {
+    return bits / 32u + select(0u, 1u, bits % 32u != 0u);
+}
+
+// Returns mesh `m`'s descriptor and whether it passes every check that
+// needs only the header and that descriptor. `claim_words` and `edit_words`
+// are the lengths in words of the claim and edit buffers the kernel will
+// pass, such as `arrayLength(&claims)`.
+//
+// It checks that:
+// - the header holds `MESH_MAGIC` and `MESH_LAYOUT_VERSION`, its total
+//   length fits in `mesh`, and the descriptor table, which holds mesh `m`,
+//   lies inside that length;
+// - each count is at most its capacity, and the edge capacity at most
+//   `MAX_EDGE_CAPACITY`;
+// - each of the four relations' ranges lies inside the total length, after
+//   the header and descriptor table, and clear of the other three;
+// - the mesh's flip scratch, sized by `flip_claim_words` and
+//   `flip_edit_words`, lies inside the claim and edit buffers.
+//
+// It does not check other meshes' ranges, the caller's own arrays or the
+// mesh's topology. The result is read from storage, so a kernel that
+// branches on `ok` around a barrier must first make it workgroup-uniform,
+// for example with Nibe's `broadcast_u32` from one lane.
+public fn mesh_desc_checked(mesh: MeshWords, m: u32, claim_words: u32, edit_words: u32) -> CheckedMeshDesc {
+    let refused = CheckedMeshDesc(false, empty_mesh_desc());
+
+    // The header, then the descriptor table, against the buffer's length.
+    let length = arrayLength(mesh);
+    if length < HEADER_WORDS {
+        return refused;
+    }
+    let h = mesh_header(mesh);
+    if h.magic != MESH_MAGIC || h.version != MESH_LAYOUT_VERSION || h.total_words > length
+        || h.desc_stride != DESC_WORDS || h.desc_base < HEADER_WORDS || h.desc_base > h.total_words {
+        return refused;
+    }
+    if h.mesh_count > (h.total_words - h.desc_base) / DESC_WORDS || m >= h.mesh_count {
+        return refused;
+    }
+    let prefix = h.desc_base + DESC_WORDS * h.mesh_count;
+    let d = mesh_desc(mesh, m);
+
+    // Counts and capacities.
+    if d.vertex_count > d.vertex_capacity || d.edge_count > d.edge_capacity
+        || d.face_count > d.face_capacity || d.edge_capacity > MAX_EDGE_CAPACITY {
+        return refused;
+    }
+
+    // Each relation inside the buffer, then clear of the others.
+    let total = h.total_words;
+    if !rows_fit(d.ev, d.edge_capacity, 2u, prefix, total)
+        || !rows_fit(d.fe, d.face_capacity, 3u, prefix, total)
+        || !rows_fit(d.ef, d.edge_capacity, 2u, prefix, total)
+        || !rows_fit(d.ve, d.vertex_capacity, 1u, prefix, total) {
+        return refused;
+    }
+    let ev_len = 2u * d.edge_capacity;
+    let fe_len = 3u * d.face_capacity;
+    let ef_len = 2u * d.edge_capacity;
+    let ve_len = d.vertex_capacity;
+    if !ranges_disjoint(d.ev, ev_len, d.fe, fe_len) || !ranges_disjoint(d.ev, ev_len, d.ef, ef_len)
+        || !ranges_disjoint(d.ev, ev_len, d.ve, ve_len) || !ranges_disjoint(d.fe, fe_len, d.ef, ef_len)
+        || !ranges_disjoint(d.fe, fe_len, d.ve, ve_len) || !ranges_disjoint(d.ef, ef_len, d.ve, ve_len) {
+        return refused;
+    }
+
+    // Flip scratch: claim words then taken bits; the result block then a
+    // candidate and a status per edge.
+    if d.claim_base > claim_words || d.vertex_capacity > claim_words - d.claim_base
+        || words_for_bits(d.vertex_capacity) > claim_words - d.claim_base - d.vertex_capacity {
+        return refused;
+    }
+    if d.edit_base > edit_words || FLIP_RESULT_WORDS > edit_words - d.edit_base
+        || d.edge_capacity > (edit_words - d.edit_base - FLIP_RESULT_WORDS) / (FLIP_CANDIDATE_WORDS + 1u) {
+        return refused;
+    }
+    return CheckedMeshDesc(true, d);
 }
 
 // Returns the packed FE word for `edge`, run against its stored order when
@@ -200,6 +330,19 @@ public fn face_vertices(mesh: MeshWords, d: MeshDesc, f: u32) -> vec3u {
     );
 }
 
+// Returns the VE word of vertex `v` of mesh `d`: one edge at `v` as
+// `edge << 1 | end`, or `INVALID` if `v` has no edge. `packed_start` of a
+// word that is not `INVALID` is `v`.
+public fn vertex_edge(mesh: MeshWords, d: MeshDesc, v: u32) -> u32 {
+    return (*mesh)[d.ve + v];
+}
+
+// Sets the VE word of vertex `v` of mesh `d` to `packed`, which must be
+// `edge << 1 | end` for an edge whose EV word `end` is `v`, or `INVALID`.
+public fn set_vertex_edge(mesh: MeshWords, d: MeshDesc, v: u32, packed: u32) {
+    (*mesh)[d.ve + v] = packed;
+}
+
 // Sets the vertices of edge `e`, in stored order.
 public fn set_edge_vertices(mesh: MeshWords, d: MeshDesc, e: u32, ends: vec2u) {
     let at = d.ev + 2u * e;
@@ -229,13 +372,41 @@ public fn set_face_edges(mesh: MeshWords, d: MeshDesc, f: u32, edges: vec3u) {
     (*mesh)[at + 2u] = edges.z;
 }
 
-// Returns the words a mesh's relations take with the given capacities.
-public fn mesh_relation_words(edge_capacity: u32, face_capacity: u32) -> u32 {
-    return 4u * edge_capacity + 3u * face_capacity;
+// Returns `a + b`, or `0xffffffff` if the sum does not fit in `u32`.
+fn saturating_add(a: u32, b: u32) -> u32 {
+    return select(a + b, 0xffffffffu, a > 0xffffffffu - b);
+}
+
+// Returns `a * b` for a nonzero `b`, or `0xffffffff` if the product does not
+// fit in `u32`.
+fn saturating_mul(a: u32, b: u32) -> u32 {
+    return select(a * b, 0xffffffffu, a > 0xffffffffu / b);
+}
+
+// Returns the words a mesh's relations take with the given capacities, or
+// `0xffffffff` if that does not fit in `u32`.
+public fn mesh_relation_words(vertex_capacity: u32, edge_capacity: u32, face_capacity: u32) -> u32 {
+    let edges_and_faces = saturating_add(saturating_mul(edge_capacity, 4u), saturating_mul(face_capacity, 3u));
+    return saturating_add(vertex_capacity, edges_and_faces);
 }
 
 // Returns the words the header and descriptors of `mesh_count` meshes take,
-// before the first mesh's relations.
+// before the first mesh's relations, or `0xffffffff` if that does not fit in
+// `u32`.
 public fn mesh_prefix_words(mesh_count: u32) -> u32 {
-    return HEADER_WORDS + DESC_WORDS * mesh_count;
+    return saturating_add(HEADER_WORDS, saturating_mul(mesh_count, DESC_WORDS));
+}
+
+// Returns the claim-buffer words one mesh needs for flips: a claim word per
+// vertex of capacity, then a taken bit per vertex in whole words. Returns
+// `0xffffffff` if that does not fit in `u32`.
+public fn flip_claim_words(vertex_capacity: u32) -> u32 {
+    return saturating_add(vertex_capacity, words_for_bits(vertex_capacity));
+}
+
+// Returns the edit-buffer words one mesh needs for flips: the result block,
+// then a candidate and a status word per edge of capacity. Returns
+// `0xffffffff` if that does not fit in `u32`.
+public fn flip_edit_words(edge_capacity: u32) -> u32 {
+    return saturating_add(FLIP_RESULT_WORDS, saturating_mul(edge_capacity, FLIP_CANDIDATE_WORDS + 1u));
 }

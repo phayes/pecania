@@ -11,9 +11,12 @@
 // - `flips`: how many times each edge has been flipped.
 // - `valence`: edges per vertex, kept up to date from each flip.
 //
-// Dispatch one workgroup per mesh, and no more.
+// Dispatch one workgroup per mesh. A workgroup past the header's mesh
+// count, or whose mesh's descriptor `mesh_desc_checked` refuses, writes
+// nothing.
 import nibe_gpu::workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import mopmesh::flat::layout::{MeshDesc, mesh_desc};
+import nibe_gpu::collectives::broadcast::broadcast_u32;
+import mopmesh::flat::layout::{MeshDesc, mesh_desc_checked};
 import mopmesh::flat::quad::Quad;
 import mopmesh::flat::select::{FlipState, flip_scratch, flip_select};
 import mopmesh::flat::batch::{
@@ -53,8 +56,15 @@ fn value_at(corners: vec3u, values: array<vec2f, 3>, v: u32) -> vec2f {
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn flip(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    // Refuse a bad descriptor before writing anything, with every lane
+    // taking lane 0's answer.
+    let checked = mesh_desc_checked(&mesh, group.x, arrayLength(&claims), arrayLength(&edits));
+    if broadcast_u32(select(0u, 1u, checked.ok), 0u, ctx) == 0u {
+        return;
+    }
+    let d = checked.desc;
+
     // Offer every edge to the caller's rule.
-    let d = mesh_desc(&mesh, group.x);
     let s = flip_scratch(d);
     flip_begin(&claims, &edits, d, s, 0u, &state, ctx);
     for (var e = ctx.index; e < d.edge_count; e += WORKGROUP_SIZE) {

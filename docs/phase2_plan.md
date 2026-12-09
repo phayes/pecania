@@ -323,6 +323,13 @@ flip row at this commit against a worktree of `b162981`, in the same run
 on an idle machine. The owner confirms stored VE or switches to the
 derived form (fork 1) before P2.3 starts.
 
+*Ran on 9 December 2026; the owner kept stored VE.* Over 64 library rows
+(4 inputs, 1 to 256 meshes, 128 and 256 lanes, per-dispatch and
+in-kernel, 9 runs each), the tree with VE and the checked load was 1 to 3%
+slower than `b162981`, at most 3.4%, with a median ratio of 1.013. Flip
+counts, dispatches and rounds were identical on every row. The baseline's
+rounds were noisy, so a few rows read faster.
+
 **P2.3 Traversal and queries.** A new `shaders/flat/query.wesl`:
 
 - `vertex_fan_begin(mesh, d, v, limit)` and `vertex_fan_next(mesh, d,
@@ -419,3 +426,40 @@ Known before detail is written:
   same reading of the definition. The mutation corpus is the guard; it
   must cover every line of the definition.
 - **Still one GPU and one backend.** Step 0.4 is unchanged.
+
+## What turned out differently
+
+Recorded while building P2.1 and P2.2, on 9 December 2026.
+
+- **The flip scratch sizes moved into `layout.wesl`.** `FLIP_RESULT_WORDS`,
+  `FLIP_CANDIDATE_WORDS`, `flip_claim_words` and `flip_edit_words` were in
+  `select.wesl`, which imports `layout.wesl`, so the checked load could not
+  size the scratch without a cyclic import. They now sit in the layout
+  module, as they already did on the Rust side (`layout.rs`). Importers of
+  them from `select` must import from `layout`.
+- **`mesh_desc_checked(mesh, m, claim_words, edit_words)`.** The mesh
+  buffer's length comes from `arrayLength`; the claim and edit lengths are
+  passed in, so the function needs no pointer to either buffer. The header's
+  total is checked against the real length before anything else uses it.
+- **Every lane calls the checked load**, since every lane needs the
+  descriptor, and lane 0's flag is shared with `broadcast_u32`. That is a
+  few dozen redundant reads per lane, once per dispatch, instead of a
+  second unchecked load on the other lanes.
+- **An edge capacity limit, `MAX_EDGE_CAPACITY` = 2^31 - 1.** At 2^31 the
+  last edge's packed word with the low bit set is `INVALID`, which VE uses
+  as its sentinel. The checked load and the Rust layout check both enforce
+  it. Vertex and face capacities need no limit: every index below them
+  differs from `INVALID`.
+- **The sizing functions saturate** to `0xffffffff` instead of wrapping.
+  No buffer a binding can hold is that long, so a saturated size is never
+  mistaken for one that fits.
+- **The "every interior vertex" test is literal.** A six-vertex mesh whose
+  two interior vertices share the edge that flips, with a seed the CPU model
+  confirms selects it, rather than a mixed mesh where only some interior
+  vertices can name a flipping edge.
+- **VE is checked in `check_relations`**, after the EF check, rather than
+  in `check_edited`, which sees only triangles.
+- **A refused mesh's result block is left as it was.** Nothing is written
+  for it, as the plan asks, so a caller has no signal of refusal from the
+  kernel; the old block, or uninitialised words, remain. Whether refusal
+  needs a channel of its own is for the owner.

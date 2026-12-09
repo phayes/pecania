@@ -8,11 +8,14 @@ pub const INVALID: u32 = u32::MAX;
 /// The first header word; `MESH_MAGIC` in the shaders.
 pub const MESH_MAGIC: u32 = 0x4d4f_504d;
 /// `MESH_LAYOUT_VERSION` in the shaders.
-pub const MESH_LAYOUT_VERSION: u32 = 1;
+pub const MESH_LAYOUT_VERSION: u32 = 2;
 /// Words in the header; `HEADER_WORDS` in the shaders.
 pub const HEADER_WORDS: usize = 8;
 /// Words in each descriptor; `DESC_WORDS` in the shaders.
 pub const DESC_WORDS: usize = 16;
+/// The largest edge capacity a mesh may have; `MAX_EDGE_CAPACITY` in the
+/// shaders.
+pub const MAX_EDGE_CAPACITY: u32 = 0x7fff_ffff;
 /// Words in each mesh's result block in the edit buffer;
 /// `FLIP_RESULT_WORDS` in the shaders.
 pub const FLIP_RESULT_WORDS: u32 = 16;
@@ -37,10 +40,12 @@ pub struct MeshDesc {
     pub revision: u32,
     pub claim_base: u32,
     pub edit_base: u32,
+    /// Where the VE relation starts, one word per vertex of capacity.
+    pub ve: u32,
 }
 
 impl MeshDesc {
-    /// The descriptor's words; the last is reserved and zero.
+    /// The descriptor's words, in the shaders' order.
     pub fn words(&self) -> [u32; DESC_WORDS] {
         [
             self.ev,
@@ -58,7 +63,7 @@ impl MeshDesc {
             self.revision,
             self.claim_base,
             self.edit_base,
-            0,
+            self.ve,
         ]
     }
 
@@ -80,13 +85,14 @@ impl MeshDesc {
             revision: w[12],
             claim_base: w[13],
             edit_base: w[14],
+            ve: w[15],
         }
     }
 }
 
 /// Words a mesh's relations take; `mesh_relation_words` in the shaders.
-pub fn mesh_relation_words(edge_capacity: u32, face_capacity: u32) -> u64 {
-    4 * u64::from(edge_capacity) + 3 * u64::from(face_capacity)
+pub fn mesh_relation_words(vertex_capacity: u32, edge_capacity: u32, face_capacity: u32) -> u64 {
+    u64::from(vertex_capacity) + 4 * u64::from(edge_capacity) + 3 * u64::from(face_capacity)
 }
 
 /// Claim-buffer words one mesh needs for flips: a claim word per vertex,
@@ -158,18 +164,24 @@ pub struct MeshRelations {
     /// Two faces per edge: the one running it in stored order, then the one
     /// running it reversed. A missing face is [`INVALID`].
     pub ef: Vec<u32>,
+    /// One word per vertex, `edge << 1 | end`, where `ev[2 * edge + end]`
+    /// is the vertex. A boundary vertex names the boundary edge that leaves
+    /// it with a face on its side; a vertex with no edge holds [`INVALID`].
+    pub ve: Vec<u32>,
 }
 
 impl MeshRelations {
-    /// Builds the relations of consistently wound `triangles`. Edges are
-    /// numbered in the order the faces first use them. The triangles must
-    /// already have passed [`check_surface`].
-    pub fn build(triangles: &[[u32; 3]]) -> Self {
+    /// Builds the relations of consistently wound `triangles` over vertices
+    /// `0..vertex_count`. Edges are numbered in the order the faces first
+    /// use them, and an interior vertex names its lowest-numbered edge. The
+    /// triangles must already have passed [`check_surface`].
+    pub fn build(vertex_count: usize, triangles: &[[u32; 3]]) -> Self {
         let mut edges: HashMap<[u32; 2], u32> = HashMap::new();
         let mut out = Self {
             ev: Vec::new(),
             fe: Vec::new(),
             ef: Vec::new(),
+            ve: vec![INVALID; vertex_count],
         };
         for (f, t) in triangles.iter().enumerate() {
             for i in 0..3 {
@@ -189,6 +201,26 @@ impl MeshRelations {
                 out.ef[(2 * edge + reversed) as usize] = f as u32;
                 out.fe.push(edge << 1 | reversed);
             }
+        }
+
+        // Each vertex's lowest edge, then for a boundary vertex the boundary
+        // edge whose one face starts at it: EF slot `end` holds a face that
+        // starts the edge at `ev[2 * edge + end]`.
+        for edge in 0..out.edge_count() as u32 {
+            for end in 0..2 {
+                let v = out.ev[(2 * edge + end) as usize] as usize;
+                if out.ve[v] == INVALID {
+                    out.ve[v] = edge << 1 | end;
+                }
+            }
+        }
+        for edge in 0..out.edge_count() as u32 {
+            let end = match (out.ef[2 * edge as usize], out.ef[2 * edge as usize + 1]) {
+                (f, INVALID) if f != INVALID => 0,
+                (INVALID, f) if f != INVALID => 1,
+                _ => continue,
+            };
+            out.ve[out.ev[(2 * edge + end) as usize] as usize] = edge << 1 | end;
         }
         out
     }
@@ -334,7 +366,7 @@ impl FlatBatch {
             }
             check_surface(vertex_count, mesh.triangles)
                 .map_err(|reason| LayoutError::NotManifold { mesh: m, reason })?;
-            relations.push(MeshRelations::build(mesh.triangles));
+            relations.push(MeshRelations::build(vertex_count, mesh.triangles));
         }
 
         // Place every mesh's relations and scratch after the descriptors.
@@ -363,8 +395,9 @@ impl FlatBatch {
                 revision: 0,
                 claim_base: fit(claims)?,
                 edit_base: fit(edits)?,
+                ve: fit(next + 4 * ec + 3 * fc)?,
             };
-            next += mesh_relation_words(ecap, fcap);
+            next += mesh_relation_words(vcap, ecap, fcap);
             claims += flip_claim_words(vcap);
             edits += flip_edit_words(ecap);
             vertex_base += vc;
@@ -393,6 +426,7 @@ impl FlatBatch {
             words[d.ev as usize..][..r.ev.len()].copy_from_slice(&r.ev);
             words[d.fe as usize..][..r.fe.len()].copy_from_slice(&r.fe);
             words[d.ef as usize..][..r.ef.len()].copy_from_slice(&r.ef);
+            words[d.ve as usize..][..r.ve.len()].copy_from_slice(&r.ve);
         }
 
         // Positions at each vertex base, spare rows NaN.
@@ -422,6 +456,7 @@ impl FlatBatch {
             ev: range(d.ev, 2 * d.edge_count),
             fe: range(d.fe, 3 * d.face_count),
             ef: range(d.ef, 2 * d.edge_count),
+            ve: range(d.ve, d.vertex_count),
         }
     }
 }
@@ -429,7 +464,8 @@ impl FlatBatch {
 /// Checks that `words` is a valid packed buffer whose meshes need at most
 /// `claim_words` and `edit_words` of scratch: the header matches this
 /// layout and the buffer's length, every count is within its capacity,
-/// every range lies inside its buffer, and no two meshes' ranges overlap in
+/// every edge capacity is at most [`MAX_EDGE_CAPACITY`], every range lies
+/// inside its buffer, and no two meshes' ranges overlap in
 /// the mesh buffer, the claim and edit buffers, or the caller's vertex, edge
 /// and face arrays. Returns the descriptors, or the first fault.
 pub fn check_layout(
@@ -477,9 +513,18 @@ pub fn check_layout(
         {
             return Err(fault("a count exceeds its capacity"));
         }
+        if d.edge_capacity > MAX_EDGE_CAPACITY {
+            return Err(fault("the edge capacity exceeds MAX_EDGE_CAPACITY"));
+        }
         let ecap = u64::from(d.edge_capacity);
         let fcap = u64::from(d.face_capacity);
-        let relations = [(d.ev, 2 * ecap), (d.fe, 3 * fcap), (d.ef, 2 * ecap)];
+        let vcap = u64::from(d.vertex_capacity);
+        let relations = [
+            (d.ev, 2 * ecap),
+            (d.fe, 3 * fcap),
+            (d.ef, 2 * ecap),
+            (d.ve, vcap),
+        ];
         for (start, len) in relations {
             let start = u64::from(start);
             if start < prefix || start + len > u64::from(total) {
