@@ -481,6 +481,17 @@ Recorded while building Phase 1 (from 8 December 2026).
   one dispatch with no flippable violation left. Every new kernel passes a
   local `tint` and Nibe's `tools/tint-check` (`flat_export_wgsl` writes
   them).
+- **P1.6. The consumer kernel** is `tests/shaders/flat_consumer.wesl`. It
+  binds all eight default storage buffers and a uniform in group 0, flips
+  edges whose bit is set in its own request buffer unless the new edge
+  would touch a vertex it locks (a zero `w` in its positions), and keeps
+  three attributes up to date from `FlipDelta`: a value per face corner
+  moved to the new slots, a flip count per edge, and valence per vertex.
+  Its GPU test links it as a downstream crate would, against MOPMesh's and
+  Nibe's packages, but lives in the library's own tests
+  (`src/gpu/flat/tests.rs`), because it needs the crate-private builder to
+  make its input. A test in a separate crate waits for the builder to be
+  public (Phase 3).
 - **P1.4. Library imports use `super::`**, like the legacy modules, so the
   same files link as `mopmesh::flat::…` for consumers and niffer and as
   `package::shaders::flat::…` from `runtime_shaders`.

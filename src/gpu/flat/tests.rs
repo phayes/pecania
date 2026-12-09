@@ -427,7 +427,11 @@ fn flat_delaunay_settles_in_one_dispatch() {
         .into_iter()
         .map(|m| Input {
             name: format!("sheared {}", m.name),
-            positions: m.positions.iter().map(|&[x, y, z]| [x + 0.7 * y, y, z]).collect(),
+            positions: m
+                .positions
+                .iter()
+                .map(|&[x, y, z]| [x + 0.7 * y, y, z])
+                .collect(),
             triangles: m.triangles,
             spare: [0; 3],
         })
@@ -483,4 +487,193 @@ fn flat_export_wgsl() {
         include_str!(concat!(env!("OUT_DIR"), "/flat_flip.wgsl")),
     );
     write("flat_flip_fault.wgsl", &compile("flat_flip_fault"));
+    write("flat_consumer.wgsl", &link_consumer());
+}
+
+/// Links `tests/shaders/flat_consumer.wesl` as a downstream crate would:
+/// against MOPMesh's and Nibe's packages.
+fn link_consumer() -> String {
+    let mut resolver = wesl::resolver::StandardResolver::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/shaders"
+    ));
+    resolver.add_package(&crate::mopmesh::PACKAGE);
+    resolver.add_package(&nibe_gpu::nibe_gpu::PACKAGE);
+    wesl::Compiler::new(test_support::wesl_options())
+        .with_resolver(resolver)
+        .compile_module(&"package::flat_consumer".parse().unwrap())
+        .unwrap_or_else(|e| panic!("flat_consumer: {e}"))
+        .to_string()
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn flat_consumer_flips_with_its_own_rule_and_attributes() {
+    use wesl::Mangler;
+    use wgpu::util::DeviceExt;
+    let (device, queue) = test_support::device(wgpu::Limits::default());
+    let mut inputs = mixed();
+    inputs.retain(|i| i.name != "grid 65");
+    let batch = build(&inputs);
+
+    // Locked vertices, request bits, corner values equal to their vertex's
+    // (x, y), zero flip counts, and valences, all at the meshes' bases.
+    let mut positions = batch.positions.clone();
+    let mut corner_uv = Vec::new();
+    let mut valence = vec![0u32; positions.len()];
+    let locked = |v: u32| v % 7 == 3;
+    for (m, d) in batch.descs.iter().enumerate() {
+        let base = d.vertex_base as usize;
+        for v in 0..d.vertex_count {
+            positions[base + v as usize][3] = if locked(v) { 0. } else { 1. };
+        }
+        corner_uv.resize(3 * d.face_base as usize, [0f32; 2]);
+        let r = batch.relations(&batch.words, m);
+        for t in r.triangles() {
+            corner_uv.extend(t.map(|v| {
+                [
+                    positions[base + v as usize][0],
+                    positions[base + v as usize][1],
+                ]
+            }));
+        }
+        r.ev.iter().for_each(|&v| valence[base + v as usize] += 1);
+    }
+    let last = batch.descs.last().unwrap();
+    let edge_rows = (last.edge_base + last.edge_capacity) as usize;
+    corner_uv.resize(3 * (last.face_base + last.face_capacity) as usize, [0.; 2]);
+    let wanted = |global_edge: u32| model::lowbias32(3 * global_edge + 1) & 1 == 1;
+    let mut requests = vec![0u32; edge_rows.div_ceil(32)];
+    for e in 0..edge_rows as u32 {
+        if wanted(e) {
+            requests[e as usize / 32] |= 1 << (e % 32);
+        }
+    }
+
+    // Buffers, bound in the consumer's order.
+    let storage = |contents: &[u8]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("flat consumer"),
+            contents,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        })
+    };
+    let buffers = [
+        storage(bytemuck::cast_slice(&batch.words)),
+        storage(bytemuck::cast_slice(&vec![
+            DIRTY;
+            batch.claim_words as usize
+        ])),
+        storage(bytemuck::cast_slice(&vec![
+            DIRTY;
+            batch.edit_words as usize
+        ])),
+        storage(bytemuck::cast_slice(&positions)),
+        storage(bytemuck::cast_slice(&requests)),
+        storage(bytemuck::cast_slice(&corner_uv)),
+        storage(bytemuck::cast_slice(&vec![0u32; edge_rows])),
+        storage(bytemuck::cast_slice(&valence)),
+    ];
+    let settings = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("flat consumer settings"),
+        contents: bytemuck::cast_slice(&[9u32, 1000]),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+
+    // The consumer's pipeline, with Nibe's workgroup size overridden.
+    let wgsl = link_consumer();
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("flat consumer"),
+        source: wgpu::ShaderSource::Wgsl(wgsl.as_str().into()),
+    });
+    let size = wesl::mangler::EscapeMangler.mangle(
+        &"nibe_gpu::workgroup::context".parse().unwrap(),
+        "WORKGROUP_SIZE",
+    );
+    let constants = [(size.as_str(), 128.0)];
+    let pipeline = crate::gpu::pipeline::compute_pipeline_with(
+        &device,
+        "flat consumer",
+        &module,
+        "flip",
+        None,
+        wgpu::PipelineCompilationOptions {
+            constants: &constants,
+            ..Default::default()
+        },
+    );
+    let mut bound: Vec<&wgpu::Buffer> = buffers.iter().collect();
+    bound.push(&settings);
+    let bindings = crate::gpu::pipeline::bind_buffers(
+        &device,
+        "flat consumer",
+        &pipeline.get_bind_group_layout(0),
+        &bound,
+    );
+    let mut encoder = device.create_command_encoder(&Default::default());
+    crate::gpu::pipeline::dispatch(
+        &mut encoder,
+        "flat consumer",
+        &pipeline,
+        &bindings,
+        batch.descs.len() as u32,
+    );
+    queue.submit([encoder.finish()]);
+    let words = read_words(&device, &queue, &buffers[0]);
+    let edits = read_words(&device, &queue, &buffers[2]);
+    let uv: Vec<[f32; 2]> =
+        bytemuck::cast_slice(&read_words(&device, &queue, &buffers[5])).to_vec();
+    let flips = read_words(&device, &queue, &buffers[6]);
+    let got_valence = read_words(&device, &queue, &buffers[7]);
+
+    // The mesh and statuses match the model with the same rule.
+    let mut meshes = models(&batch);
+    let mut flipped = 0;
+    for (m, mesh) in meshes.iter_mut().enumerate() {
+        let d = batch.descs[m];
+        let mut wants = |_: &Mesh, q: &model::Quad| {
+            wanted(d.edge_base + q.edge) && !locked(q.c) && !locked(q.d)
+        };
+        let (expected, counts) = model::pass(mesh, &mut wants, 9, 1000, 4096);
+        assert_eq!(statuses(&edits, &d), expected, "{}", inputs[m].name);
+        flipped += counts.flipped;
+
+        // Each flipped edge counted once and no other.
+        for (e, &s) in expected.iter().enumerate() {
+            assert_eq!(
+                flips[d.edge_base as usize + e],
+                u32::from(s == model::FLIPPED)
+            );
+        }
+    }
+    assert_eq!(words, expected_words(&batch, &meshes));
+    check_valid(&batch, &inputs, &words);
+    println!("flat consumer: {flipped} flips");
+    assert!(flipped > 50);
+
+    // Every corner holds its own vertex's value, and every valence is the
+    // edited mesh's.
+    for (m, d) in batch.descs.iter().enumerate() {
+        let base = d.vertex_base as usize;
+        let r = batch.relations(&words, m);
+        let mut counted = vec![0u32; d.vertex_count as usize];
+        r.ev.iter().for_each(|&v| counted[v as usize] += 1);
+        assert_eq!(
+            &got_valence[base..][..counted.len()],
+            &counted[..],
+            "{}",
+            inputs[m].name
+        );
+        for (f, t) in r.triangles().iter().enumerate() {
+            for (k, &v) in t.iter().enumerate() {
+                let p = positions[base + v as usize];
+                assert_eq!(
+                    uv[3 * (d.face_base as usize + f) + k],
+                    [p[0], p[1]],
+                    "{} face {f}",
+                    inputs[m].name
+                );
+            }
+        }
+    }
 }
