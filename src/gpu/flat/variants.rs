@@ -16,6 +16,9 @@ pub enum Variant {
     /// Each round clears only pending candidates' corner claims
     /// (`flat_bench_pending.wesl`).
     PendingClear,
+    /// Each round clears every claim twice, each clear followed by its
+    /// barrier (`flat_bench_double_clear.wesl`).
+    DoubleClear,
     /// One word per candidate, corners re-read from the mesh
     /// (`flat_bench_one_word.wesl`).
     OneWord,
@@ -28,8 +31,9 @@ pub enum Variant {
 
 impl Variant {
     /// Every variant other than the library.
-    pub const ALL: [Variant; 4] = [
+    pub const ALL: [Variant; 5] = [
         Variant::PendingClear,
+        Variant::DoubleClear,
         Variant::OneWord,
         Variant::WorkgroupClaims,
         Variant::Split,
@@ -40,6 +44,7 @@ impl Variant {
         match self {
             Variant::Library => "library",
             Variant::PendingClear => "pending-corner clear",
+            Variant::DoubleClear => "double clear",
             Variant::OneWord => "one-word candidates",
             Variant::WorkgroupClaims => "workgroup claims",
             Variant::Split => "separate buffers",
@@ -76,6 +81,7 @@ impl Variant {
                 0,
             ),
             Variant::PendingClear => (compile("flat_bench_pending"), 0),
+            Variant::DoubleClear => (compile("flat_bench_double_clear"), 0),
             Variant::OneWord => (compile("flat_bench_one_word"), 0),
             Variant::WorkgroupClaims => {
                 let limit = device.limits().max_compute_workgroup_storage_size;
@@ -346,6 +352,7 @@ mod tests {
     fn variants_compile_to_one_entry_point() {
         for name in [
             "flat_bench_pending",
+            "flat_bench_double_clear",
             "flat_bench_one_word",
             "flat_bench_split",
         ] {

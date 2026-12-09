@@ -912,9 +912,10 @@ fn print_row(input: &str, meshes: usize, faces: usize, kernel: &str, out: &Outco
 /// - `MOPMESH_BENCH_FACES`: target faces per mesh, default `8192`.
 /// - `SPIKE_BATCHES`: comma-separated meshes per batch, default `1,8,64,256`.
 /// - `SPIKE_LANES`: comma-separated workgroup sizes, default `128,256`.
-/// - `SPIKE_KERNELS`: any of `baseline,a,b,lib,pending,one-word,wg,split`,
-///   default all. `lib` is the library's flip kernel (`flat_flip`); the
-///   last four are its benchmark-only variants in `flat::variants`, which
+/// - `SPIKE_KERNELS`: any of
+///   `baseline,a,b,lib,pending,double,one-word,wg,split`, default all. `lib`
+///   is the library's flip kernel (`flat_flip`); the last five are its
+///   benchmark-only variants in `flat::variants`, which
 ///   run only where `lib` runs too, since their output is checked against it.
 /// - `MOPMESH_BENCH_RUNS`: timed runs per row, default 5, after 1 warm-up.
 #[test]
@@ -941,7 +942,7 @@ fn spike_workgroup_mesh_benchmark() {
     let lane_counts = numbers("SPIKE_LANES", "128,256");
     let kernels = setting(
         "SPIKE_KERNELS",
-        "baseline,a,b,lib,pending,one-word,wg,split",
+        "baseline,a,b,lib,pending,double,one-word,wg,split",
     );
     let wants = |kernel: &str| kernels.split(',').any(|k| k.trim() == kernel);
 
@@ -992,6 +993,7 @@ fn spike_workgroup_mesh_benchmark() {
     // Each variant, and whether its pipeline zero-fills workgroup memory.
     let variants: Vec<(Variant, bool)> = [
         ("pending", Variant::PendingClear, false),
+        ("double", Variant::DoubleClear, false),
         ("one-word", Variant::OneWord, false),
         ("split", Variant::Split, false),
         ("wg", Variant::WorkgroupClaims, false),
