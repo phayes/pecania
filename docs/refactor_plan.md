@@ -314,6 +314,14 @@ owner's decisions on open decisions 1 to 3 (8 December 2026).
     headers of the layout, quad, selection and batch modules: what a valid
     mesh is, what is guaranteed on any input, and that "invalid topology"
     is best-effort. Comments only. After the benchmark gate.
+    - *Done on 9 December 2026.* The layout module's header defines a valid
+      layout and a valid mesh and states what holds on any mesh; the quad,
+      selection and batch headers refer to it and say what their own
+      invalid-topology reports mean. The headers promise containment for
+      any mesh in a valid layout, not for an invalid layout: no function
+      checks a descriptor, so a corrupt one can direct writes anywhere.
+      That is narrower than decision 9's "any input at all" and is for the
+      owner to confirm or change.
 
 Done when the library kernel passes the validator and CPU-model tests on
 mixed batches, and its benchmark is within noise of the spike's variant A.

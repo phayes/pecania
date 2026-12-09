@@ -29,6 +29,15 @@
 // A dispatch applies what it selected and marks requests it could not decide
 // `FLIP_RETRY`; nothing but the mesh carries over to the next dispatch, which
 // asks the rule again. Scratch need not be cleared between dispatches.
+//
+// Input contract. The layout and every mesh in it must be valid, as
+// `layout` defines them; check unverified input once before the first
+// batch. A batch on a valid mesh leaves a valid mesh, so later batches
+// need no check unless the caller's own code wrote the mesh words. On an
+// invalid mesh in a valid layout a batch still writes only that mesh's
+// rows and scratch ranges and still ends, but the mesh it leaves and the
+// results it reports are unspecified. `FLIP_RESULT_INVALID` counts the
+// faults the batch happened to meet; zero does not mean the mesh is valid.
 import super::layout::{MeshWords, ClaimWords, EditWords, MeshDesc};
 import super::quad::{
     Quad, FlipDelta, FLIP_NOT_REQUESTED, FLIP_PENDING, FLIP_SELECTED, FLIP_FLIPPED,

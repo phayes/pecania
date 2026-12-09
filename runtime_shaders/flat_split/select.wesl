@@ -3,6 +3,14 @@
 // lane of one workgroup cooperating. Scratch lives in two caller-owned
 // storage buffers at the bases the mesh's descriptor gives; small shared
 // counts live in a `FlipState` the caller declares in workgroup memory.
+//
+// The mesh must be valid, as `layout` defines it; check unverified input
+// first. The guarantee that selected quads share no vertex, and so that
+// their flips can be applied together, holds only on a valid mesh. On an
+// invalid one, selection still writes only the mesh's own scratch ranges
+// and still ends within its round limit, and an edge reported with the
+// invalid-topology status is one fault it happened to meet, not a check of
+// the mesh.
 import super::layout::{MeshWords, ClaimWords, EditWords, MeshDesc};
 import super::quad::{
     FLIP_PENDING, FLIP_SELECTED, FLIP_JOINED, FLIP_LOST_CLAIM, FLIP_RETRY, FLIP_FAN_LIMIT,

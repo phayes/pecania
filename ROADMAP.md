@@ -289,7 +289,7 @@ spike report's
 [Phase 1 benchmark gate](docs/spike_workgroup_mesh.md#phase-1-benchmark-gate-p17)
 section has the results and the questions it leaves for the owner. The
 owner accepted the library kernel's cost against variant A the same day,
-and P1.8 (retiring the spike) is done. Step 1.12 is left.
+and P1.8 (retiring the spike) and step 1.12 are done.
 
 - [x] 1.1 Layout module: the mesh descriptor and relation accessors as
   binding-free functions over storage pointers. Settle how many buffers the
@@ -324,9 +324,12 @@ and P1.8 (retiring the spike) is done. Step 1.12 is left.
   Done on 9 December 2026, after the owner accepted the benchmark gate's
   result. The spike kernels are last present at commit `ebabf28`; the
   library kernel's benchmark-only variants stay until 0.4 has been run.
-- [ ] 1.12 State the input contract in the flip modules' headers: what a
+- [x] 1.12 State the input contract in the flip modules' headers: what a
   valid mesh is, what holds on any input, and that "invalid topology" is
-  best-effort. Comments only; after the benchmark gate.
+  best-effort. Comments only; after the benchmark gate. Done on 9 December
+  2026. The headers promise containment for any mesh in a valid layout;
+  an invalid layout (a corrupt descriptor) is outside it, which the owner
+  has still to confirm.
 
 ### Refactor phase 2 — The rest of the workgroup tier: not started
 

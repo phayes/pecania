@@ -2,6 +2,14 @@
 // triangles on an edge, whether its other diagonal is already an edge, and
 // the flip itself. Every function reads and writes the mesh through the
 // pointer the caller passes, and declares no bindings.
+//
+// The mesh must be valid, as `layout` defines it; check unverified input
+// first. On an invalid mesh these functions still read and write only the
+// mesh's own rows and still return, but what they report and write is
+// otherwise unspecified. `FLIP_INVALID_TOPOLOGY` and `JOIN_INVALID` report
+// the faults these functions happen to meet around one edge. They are a
+// diagnostic, not a validity check: an invalid mesh can pass them, and a
+// flip on it can report `FLIP_FLIPPED`.
 import super::layout::{
     INVALID, MeshWords, MeshDesc, face_edges, edge_vertices, edge_faces, packed_edge,
     packed_start, pack_face_edge, set_edge_vertices, set_edge_faces, set_edge_face,

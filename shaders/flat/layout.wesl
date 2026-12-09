@@ -17,6 +17,39 @@
 //
 // Each relation has room for its mesh's capacity; rows from the count up
 // to the capacity are unused and must not be read.
+//
+// What the caller must pass. Every function in this module group expects a
+// valid layout holding valid meshes, and none of them checks for either.
+// Check input you have not verified once, before the first edit; edits
+// keep a valid mesh valid, so check again only after your own code writes
+// the mesh words.
+//
+// A valid layout:
+// - The header holds `MESH_MAGIC` and `MESH_LAYOUT_VERSION`, and every
+//   descriptor lies inside the buffer.
+// - Each mesh's counts are at most its capacities.
+// - Each relation's range, sized by its capacity, lies inside the buffer
+//   and overlaps no other range, descriptor or the header.
+// - Each mesh's claim and edit scratch ranges lie inside their buffers and
+//   overlap no other mesh's.
+// - The caller's per-vertex, per-edge and per-face arrays have room for
+//   each mesh's base plus its capacity, and no two meshes share elements.
+//
+// A valid mesh:
+// - Every stored vertex, edge and face index is below its count.
+// - Each face's three edges run head to tail around three distinct
+//   vertices.
+// - EF names exactly the faces whose FE entries hold the edge, each in the
+//   slot for the direction it runs the edge. So an edge has one or two
+//   faces, and two faces run it in opposite directions.
+// - No two edges join the same pair of vertices.
+// - The faces around each vertex form one fan: a single run of faces, each
+//   sharing an edge with the next, closed or open at boundary edges.
+//
+// What holds on any mesh, valid or not, in a valid layout: an edit writes
+// only its own mesh's rows below their counts and its own scratch ranges,
+// and every loop ends. Beyond that, the results on an invalid mesh are
+// unspecified. In an invalid layout nothing is promised.
 
 // A missing face, vertex or edge.
 public const INVALID: u32 = 0xffffffffu;
