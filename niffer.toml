@@ -1,0 +1,30 @@
+# Settings for niffer (https://github.com/phayes/niffer), which runs the WESL
+# function tests under `tests/niffer/` on a GPU. Run `niffer check` to compile
+# them and `niffer test` to run them. The library's source root comes from
+# `wesl.toml`.
+
+# Tests import library functions with the prefix `mopmesh::`.
+[library]
+name = "mopmesh"
+
+# Test files live outside `shaders/`, which is packaged whole for consumers.
+[tests]
+dirs = ["tests/niffer"]
+
+# Nibe's WESL sources, the same tree its `nibe_gpu` crate packages.
+[packages]
+nibe_gpu = "/opt/nibe/shaders"
+
+# Lane tests run at every size listed. No larger optional sizes: 256 lanes is
+# the most one workgroup holds at WebGPU's default limits.
+[workgroups]
+sizes = [1, 3, 64, 128, 256]
+optional_sizes = []
+# Nibe's workgroup size follows the number of lanes in each run.
+size_overrides = ["nibe_gpu::workgroup::context::WORKGROUP_SIZE"]
+
+# MOPMesh's shaders, and Nibe's functions that take storage or workgroup
+# pointers, need this WESL flag.
+[[modes]]
+name = "default"
+features = { unrestricted_pointer_parameters = true }
