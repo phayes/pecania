@@ -169,8 +169,8 @@ trial sources stay immutable throughout. The new pair has no readers
 until both copies finish. Repeat the full local and overlap checks
 before accepting any bid.
 
-- **No room.** Carry the old surface. Copy a request unchanged only
-  when addressed to that same revision. Try it once with the larger
+- **No room.** Carry the old surface. Copy an eligible request unchanged
+  only when addressed to that same revision. Try it once with the larger
   allocation. A second refusal keeps the relocated old surface.
 - **Success.** Carry the trial. Only an explicitly supplied follow-up
   addressed to the new revision may run. The losing bid cannot reappear
@@ -196,3 +196,33 @@ exact and insufficient capacity, and a failure reached only after
 relocation. An independent CPU reconstruction checks the resulting
 topology and labels. The host deliberately retains both generations
 and all trials to make these comparisons possible.
+
+### What the retry review changed
+
+[Dynamic Mesh Processing on the GPU, sections 5.1–5.3](https://escholarship.org/content/qt1sm051d2/qt1sm051d2_noSplash_29b4474356c298d75bce47ae1ac1f7c7.pdf#page=10)
+separates storage limits and patch slicing from scheduling unfinished
+work. In the first implementation here, a full patch reported a capacity
+failure even when all requests were stale. A scheduler would waste an
+allocation on that signal. Now check legality before reporting any
+shortage. A full patch with no eligible request reports no bid.
+
+For a capacity refusal, the diagnostic word uses bits 0–2 for missing
+vertex, edge and face space on the left, bits 3–5 for the right, and
+bits 6–7 for eligible request slots. Each affected slot adds all its
+bits with one atomic OR. Both requests have the same cost and the same
+two exclusive destinations. Thus if one eligible request is short, all
+eligible requests are short. This reasoning would fail for variable
+costs or overlapping destinations between pairs. When planning a
+larger input, reserve the full (1, 3, 2) bundle **above the live counts**
+on both sides. The mask identifies shortages without encoding quantities.
+Clear both claims and the mask before each round. A capacity change
+alone preserves the logical revision. The host records at most one
+retry, so a repeated refusal is terminal.
+
+[Awad, Porumbescu and Owens, A GPU Multiversion B-Tree, section 4.4](https://escholarship.org/content/qt4mz5t5b7/qt4mz5t5b7.pdf#page=8)
+distinguish the lifetime of versions used across kernels from versions
+used by concurrent operations. Here every reader is an ordered pass.
+Keep the selected storage alive until the last reader has finished.
+Revision checks catch a stale choice but cannot make a buffer safe to
+overwrite while an earlier consumer still reads it. A reusable pool
+needs an explicit completion rule before it can recycle those buffers.

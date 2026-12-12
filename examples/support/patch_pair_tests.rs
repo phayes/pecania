@@ -211,7 +211,10 @@ fn split_shared_edges_under_contention_or_keep_both_originals() {
         for (pair, &[bank, code, id, bits, _]) in t.decisions.iter().enumerate() {
             let revision = |side: usize| layout.meshes()[2 * pair + side].revision;
             match pair {
-                3..=5 => assert_eq!([bank, code, id, bits], [0, 3, INVALID, 0]),
+                3..=5 => assert_eq!(
+                    [bank, code, id, bits],
+                    [0, 3, INVALID, 192 | [8, 2, 32][pair - 3]]
+                ),
                 6..=8 => {
                     assert_eq!([bank, code, id], [0, 4, jobs[pair][0][0]]);
                     assert_ne!(bits & [2, 8, 1][pair - 6], 0);
@@ -487,8 +490,11 @@ fn retry_only_capacity_failures_and_relocate_the_selected_pair() {
         check_repacked(&first, &next);
         assert_eq!(
             first.decisions.iter().map(|d| d[1]).collect::<Vec<_>>(),
-            [3, 0, 0, 3, 3, 4, 2, 1, 3, 3, 0]
+            [3, 0, 0, 3, 3, 4, 2, 1, 3, 2, 0]
         );
+        assert_eq!(first.decisions[4][3], 128 | 7); // only slot one, left V/E/F
+        assert_eq!(first.decisions[9][3], 0); // no actionable requests
+        assert_eq!(next.decisions[3][3], 192 | 16); // both slots, right E
         assert_eq!(
             next.decisions.iter().map(|d| d[1]).collect::<Vec<_>>(),
             [0, 0, 2, 3, 0, 2, 2, 5, 4, 2, 2]

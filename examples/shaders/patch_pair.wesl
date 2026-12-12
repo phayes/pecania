@@ -168,7 +168,7 @@ fn inspect(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
 
 // Two requests per pair. Fields are seam edge ID, input revision,
 // priority and optional test fault. Every eligible request bids on
-// BOTH patches. One patch claim word per patch, cleared before bidding.
+// BOTH patches. Two claim words and one shortage mask per pair.
 @group(0) @binding(5) var<storage, read> requests: array<vec4u>;
 @group(0) @binding(6) var<storage, read_write> bids: array<atomic<u32>>;
 // Bank (0 original, 1 trial, INVALID if input failed), outcome, edge,
@@ -192,14 +192,14 @@ const FAILED_CHECK = 4u;
 const NO_SNAPSHOT = 5u;
 const GROWTH = vec3u(1u, 3u, 2u);
 
-fn room(d: MeshDesc) -> bool {
+fn missing_rows(d: MeshDesc) -> u32 {
     let capacity = vec3u(d.vertex_capacity, d.edge_capacity, d.face_capacity);
     let live = vec3u(d.vertex_count, d.edge_count, d.face_count);
-    return all(capacity - live >= GROWTH);
+    let missing = capacity - live < GROWTH;
+    return u32(missing.x) | (u32(missing.y) << 1u) | (u32(missing.z) << 2u);
 }
 
 fn can_split(p: View, id: u32) -> bool {
-    if !room(p.d) { return false; }
     let e = lookup(p, 1u, id);
     let q = split_offer(&patches, p.d, e);
     if !q.ok || q.boundary || rows[p.start.y + e].w != 84u { return false; }
@@ -217,21 +217,30 @@ fn bid(@builtin(workgroup_id) group: vec3u) {
     let r = requests[slot];
     if status[pair] != 0u || r.y != expected[pair].w
         || r.y >= INVALID - 1u || r.z >= 0x7fffffffu { return; }
+    var missing = 0u;
     for (var side = 0u; side < 2u; side++) {
         let p = view(mesh_desc_checked_rows(&patches, m + side).desc, side);
         if !can_split(p, r.x) { return; }
+        missing |= missing_rows(p.d) << (3u * side);
+    }
+    // Never report a shortage for a job that would fail even with
+    // unlimited capacity. Only the affected slots may retry.
+    let base = 3u * pair;
+    if missing != 0u {
+        atomicOr(&bids[base + 2u], missing | (64u << (slot % 2u)));
+        return;
     }
     // Higher priority first, then lower request slot. Zero is empty.
     let ticket = 2u * (r.z + 1u) - slot % 2u;
-    atomicMax(&bids[m], ticket);
-    atomicMax(&bids[m + 1u], ticket);
+    atomicMax(&bids[base], ticket);
+    atomicMax(&bids[base + 1u], ticket);
 }
 
 fn winner(pair: u32) -> u32 {
-    let m = 2u * pair;
-    let ticket = atomicLoad(&bids[m]);
-    if ticket == 0u || ticket != atomicLoad(&bids[m + 1u]) { return INVALID; }
-    return m + (ticket & 1u);
+    let base = 3u * pair;
+    let ticket = atomicLoad(&bids[base]);
+    if ticket == 0u || ticket != atomicLoad(&bids[base + 1u]) { return INVALID; }
+    return 2u * pair + (ticket & 1u);
 }
 
 fn transfer(p: View, q: SplitOffer, spec: vec4u) {
@@ -302,7 +311,6 @@ fn stage(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn publish(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let pair = group.x;
-    let m = pair * 2u;
     let slot = winner(pair);
     let after = expected[pair] + select(vec4u(), vec4u(GROWTH, 1u), slot != INVALID);
     let post = inspect_pair(pair, after, ctx);
@@ -312,9 +320,9 @@ fn publish(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     } else if status[pair] != 0u {
         decisions[pair] = Decision(INVALID, BAD_INPUT, INVALID, status[pair], INVALID);
     } else if slot == INVALID {
-        let fits = room(mesh_desc_checked_rows(&patches, m).desc)
-            && room(mesh_desc_checked_rows(&patches, m + 1u).desc);
-        decisions[pair] = Decision(0u, select(NO_ROOM, NO_BID, fits), INVALID, 0u, expected[pair].w);
+        let missing = atomicLoad(&bids[3u * pair + 2u]);
+        let code = select(NO_BID, NO_ROOM, missing != 0u);
+        decisions[pair] = Decision(0u, code, INVALID, missing, expected[pair].w);
     } else if post != 0u || requests[slot].y != expected[pair].w {
         let stale = select(0u, STALE, requests[slot].y != expected[pair].w);
         decisions[pair] = Decision(0u, FAILED_CHECK, requests[slot].x, post | stale, expected[pair].w);
@@ -395,7 +403,8 @@ fn schedule(@builtin(workgroup_id) group: vec3u) {
     // stale requests to a newer revision or replay a discarded trial.
     for (var side = 0u; side < 2u; side++) {
         let at = m + side;
-        if result.outcome == NO_ROOM && requests[at].y == result.revision {
+        if result.outcome == NO_ROOM && (result.errors & (64u << side)) != 0u
+            && requests[at].y == result.revision {
             next_requests[at] = requests[at];
         }
         if result.outcome == PUBLISHED && followups[at].y == result.revision {

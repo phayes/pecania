@@ -346,7 +346,7 @@ fn main() {
         println!("{case:?} -> {selection} (result {result}, checks {bits:#04x})");
         assert_eq!(*case == Case::Clean, bank != INVALID);
     }
-    assert_eq!(trial.decisions[0], [0, 3, INVALID, 0, 0]);
+    assert_eq!(trial.decisions[0], [0, 3, INVALID, 0b1111_1000, 0]);
     assert_eq!(next.decisions[0], [1, 0, jobs[0][0][0], 0, 1]);
     println!("After growing the right patch, the retry published revision 1");
     assert_eq!(trial.decisions.last().unwrap()[0], 0);

@@ -48,7 +48,7 @@ impl Driver<'_> {
         let mesh = temporary("trial topology", original.mesh());
         let rows = temporary("trial labels", original_rows);
         let status = storage(device, "pair checks", &vec![INVALID; n]);
-        let bids = storage(device, "patch bids", &vec![INVALID; n * 2]);
+        let bids = storage(device, "patch bids and shortages", &vec![INVALID; n * 3]);
         let decisions = storage(device, "bank selection", &vec![[INVALID; 5]; n]);
         let observed = storage(device, "GPU observations", &vec![[0u32; 4]; n * 4]);
         let check = self
