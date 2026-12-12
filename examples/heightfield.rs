@@ -277,12 +277,82 @@ impl Buffers {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+#[repr(C)]
+struct Cached {
+    error: Error,
+    sample_index: u32,
+    parent: u32,
+    material: u32,
+    padding: u32,
+}
+
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+struct ChildRequest {
+    tolerance: u32,
+    cutoff: i32,
+}
+
+struct Child<'a> {
+    requests: &'a [ChildRequest],
+    passes: u32,
+}
+
 struct Output {
+    cache: Vec<Cached>,
     batch: Batch,
     vertices: Vec<Vertex>,
     labels: Vec<u32>,
     states: Vec<State>,
     pending: u32,
+}
+
+// The coarse allocation remains immutable after the child starts.
+// Both levels are validated and collected in the same final readback.
+struct Level {
+    data: Buffers,
+    states: Buffer,
+    jobs: Buffer,
+    reports: Buffer,
+}
+impl Level {
+    fn outputs(&self) -> [&Buffer; 7] {
+        [
+            self.data.gpu.mesh(),
+            &self.data.vertices,
+            &self.data.labels,
+            &self.data.cache,
+            &self.states,
+            &self.jobs,
+            &self.reports,
+        ]
+    }
+
+    fn read(&self, tail: &mut &[u32]) -> Output {
+        let layout = self.data.gpu.layout();
+        let sizes = layout.sizes();
+        let n = layout.meshes().len();
+        let batch = Batch::from_words(support::take(tail, sizes.mesh_words as usize)).unwrap();
+        let vertices = support::take(tail, sizes.rows.vertices as usize);
+        let labels = support::take(tail, sizes.rows.edges as usize);
+        let cache = support::take(tail, sizes.rows.faces as usize);
+        let states = support::take(tail, n);
+        let jobs: Vec<u32> = support::take(tail, n + 3);
+        let reports: Vec<[u32; ValidationReport::WORDS]> = support::take(tail, n);
+        for r in reports {
+            let report = ValidationReport::from_words(&r).unwrap();
+            assert!(report.valid(), "{report:?}");
+        }
+        Output {
+            batch,
+            vertices,
+            labels,
+            cache,
+            states,
+            pending: jobs[0],
+        }
+    }
 }
 
 impl App {
@@ -309,7 +379,19 @@ impl App {
     // Each phase is a bounded number of indirect batches. The CPU knows
     // the backing allocations and upper bounds only. All decisions about
     // active mesh IDs, interpolation errors and edits stay on the device.
+    #[cfg(test)]
     fn run(&self, scene: &Scene, lanes: u32, before: u32, after: u32) -> Output {
+        self.run_levels(scene, lanes, before, after, None).0
+    }
+
+    fn run_levels(
+        &self,
+        scene: &Scene,
+        lanes: u32,
+        before: u32,
+        after: u32,
+        child: Option<Child<'_>>,
+    ) -> (Output, Option<Output>) {
         assert!((1..=256).contains(&lanes));
         let d = &self.device;
         let config = Some(WorkgroupConfig::linear(lanes));
@@ -385,6 +467,7 @@ impl App {
                 (0, buffers.gpu.mesh()),
                 (3, &dirty),
                 (4, &states),
+                (8, &buffers.cache),
                 (10, &segments),
                 (11, check.reports()),
             ],
@@ -394,7 +477,13 @@ impl App {
         check.encode(&mut encoder);
         begin.encode(&mut encoder, count);
 
-        for (phase, budget) in [before, after].into_iter().enumerate() {
+        let mut parent = None;
+        let mut budgets = vec![before, after];
+        if let Some(child) = &child {
+            assert_eq!(child.requests.len(), n);
+            budgets.push(child.passes);
+        }
+        for (phase, budget) in budgets.into_iter().enumerate() {
             if phase == 1
                 && scene
                     .capacities
@@ -404,6 +493,42 @@ impl App {
             {
                 buffers = buffers.grow(d, &mut encoder, &scene.capacities);
                 resume.encode(&mut encoder, count);
+            }
+            if phase == 2 {
+                update_jobs(&mut encoder);
+                let check = self.validator.for_batch(&buffers.gpu).unwrap();
+                check.encode(&mut encoder);
+                // Reuse relocation with equal capacities to copy every live
+                // GPU field without bringing any counts back to the CPU.
+                let child_data = buffers.grow(d, &mut encoder, &scene.capacities);
+                let mut snapshot = |source: &Buffer| {
+                    let dest = reserve(d, "parent snapshot", source.size());
+                    encoder.copy_buffer_to_buffer(source, 0, &dest, 0, source.size());
+                    dest
+                };
+                parent = Some(Level {
+                    data: std::mem::replace(&mut buffers, child_data),
+                    states: snapshot(&states),
+                    jobs: snapshot(&jobs),
+                    reports: check.reports().clone(),
+                });
+                let requests = storage(d, "child levels", child.as_ref().unwrap().requests);
+                let promote = Pass::new(
+                    d,
+                    &self.refine,
+                    "begin_child",
+                    config,
+                    &[
+                        (0, buffers.gpu.mesh()),
+                        (1, &buffers.vertices),
+                        (2, &buffers.labels),
+                        (4, &states),
+                        (8, &buffers.cache),
+                        (11, check.reports()),
+                        (12, &requests),
+                    ],
+                );
+                promote.encode(&mut encoder, count);
             }
             if budget == 0 {
                 continue;
@@ -431,39 +556,26 @@ impl App {
         update_jobs(&mut encoder);
         let check = self.validator.for_batch(&buffers.gpu).unwrap();
         check.encode(&mut encoder);
-        let sizes = buffers.gpu.layout().sizes();
-        let words = support::finish(
-            d,
-            &self.queue,
-            encoder,
-            &[
-                buffers.gpu.mesh(),
-                &buffers.vertices,
-                &buffers.labels,
-                &states,
-                &jobs,
-                check.reports(),
-            ],
-        );
-        let mut tail = words.as_slice();
-        let batch = Batch::from_words(support::take(&mut tail, sizes.mesh_words as usize)).unwrap();
-        let vertices = support::take(&mut tail, sizes.rows.vertices as usize);
-        let labels = support::take(&mut tail, sizes.rows.edges as usize);
-        let states = support::take(&mut tail, n);
-        let jobs: Vec<u32> = support::take(&mut tail, n + 3);
-        let reports: Vec<[u32; ValidationReport::WORDS]> = support::take(&mut tail, n);
-        for r in reports {
-            let report = ValidationReport::from_words(&r).unwrap();
-            assert!(report.valid(), "{report:?}");
-        }
-        assert!(tail.is_empty());
-        Output {
-            batch,
-            vertices,
-            labels,
+        let last = Level {
+            data: buffers,
             states,
-            pending: jobs[0],
+            jobs,
+            reports: check.reports().clone(),
+        };
+        let mut reads = Vec::new();
+        if let Some(coarse) = &parent {
+            reads.extend(coarse.outputs());
         }
+        reads.extend(last.outputs());
+        let words = support::finish(d, &self.queue, encoder, &reads);
+        let mut tail = words.as_slice();
+        let levels = if let Some(coarse) = parent {
+            (coarse.read(&mut tail), Some(last.read(&mut tail)))
+        } else {
+            (last.read(&mut tail), None)
+        };
+        assert!(tail.is_empty());
+        levels
     }
 }
 
@@ -474,7 +586,20 @@ fn main() {
         64,
         false,
     );
-    let out = App::new().run(&scene, 64, 8, 128);
+    let requests = [1, 1, 2].map(|tolerance| ChildRequest {
+        tolerance,
+        cutoff: 18,
+    });
+    let (out, fine) = App::new().run_levels(
+        &scene,
+        64,
+        8,
+        128,
+        Some(Child {
+            requests: &requests,
+            passes: 128,
+        }),
+    );
     for (m, (s, d)) in out
         .states
         .iter()
@@ -499,4 +624,25 @@ fn main() {
         assert!(num <= den * u128::from(s.tolerance));
     }
     assert_eq!(out.pending, 0);
+    let fine = fine.unwrap();
+    assert_eq!(fine.pending, 0);
+    for (m, (d, s)) in fine
+        .batch
+        .layout()
+        .meshes()
+        .iter()
+        .zip(&fine.states)
+        .enumerate()
+    {
+        let parent = out.batch.layout().meshes()[m];
+        assert_eq!(s.status, DONE, "child {m}   {s:?}");
+        let (num, den) = s.peak.parts();
+        assert!(num <= den * u128::from(s.tolerance));
+        let cache = &fine.cache[d.face_base as usize..][..d.face_count as usize];
+        assert!(cache.iter().all(|row| row.parent < parent.face_count));
+        println!(
+            "child {m}   parent faces {}   child faces {}   peak {num}/{den}   tolerance {}",
+            parent.face_count, d.face_count, s.tolerance
+        );
+    }
 }

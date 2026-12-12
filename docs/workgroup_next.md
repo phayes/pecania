@@ -181,9 +181,9 @@ splitting an edge. Reject conflicting elevations at a vertex.
 The [adaptive heightfield](heightfield.md) now runs a full projected
 refinement loop in one submission, including growth, convergence and
 indirect dispatch. [CPU replay](../examples/support/heightfield_tests.rs)
-checks the creation stencil and winner at each step. Vertex ancestry
-survives a flip. A hierarchy of triangles still needs to preserve coarse
-face boundaries explicitly.
+checks the creation stencil and winner at each step. The [nested child
+level](heightfield.md#nested-refinement) preserves parent faces in XY and
+inherits constraints and materials.
 Collapses and ID reuse stay deferred. Before sharing a driver with the
 device tier, demonstrate a cross-patch edit with stale ribbon data and a
 neighbor out of capacity.

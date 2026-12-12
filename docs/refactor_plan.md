@@ -363,8 +363,8 @@ mixed batches, and its benchmark is within noise of the spike's variant A.
 Done when a mesh can be built, queried, refined by repeated split or
 insertion and flip batches, and read back valid, without a CPU readback
 between batches. The [adaptive heightfield example](heightfield.md) exercises
-the loop and tracks vertex ancestry. Preserving parent triangles through
-a later refinement is still open.
+the loop and tracks vertex ancestry. Its [second level](heightfield.md#nested-refinement)
+preserves parent triangles in projection, including per-side attributes.
 
 ### Phase 3: public runtime and standalone kernels
 

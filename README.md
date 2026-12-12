@@ -260,8 +260,10 @@ legalizes free diagonals and repeatedly inserts the sample with the
 largest vertical error. It splits an edge when the sample lies on it.
 Three tiles refine independently in one submission. An indirect dispatch
 list skips completed tiles. Two tiles run out of room and resume after
-a GPU copy into larger allocations. A combined readback checks the
-individual stopping states and final connectivity.
+a GPU copy into larger allocations. The example retains those meshes
+and builds a finer level inside the coarse triangles. It preserves the
+old edges as projected chains and inherits per-face materials. A combined
+readback checks both levels and their individual stopping states.
 
 The [shader](examples/shaders/heightfield.wesl) only reevaluates changed
 triangles. [Tests](examples/support/heightfield_tests.rs) check each step

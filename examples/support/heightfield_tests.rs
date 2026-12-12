@@ -415,3 +415,283 @@ fn rejects_conflicting_input_samples() {
     tile.samples.push([0, 0, 90]);
     Scene::new(&[tile], 0, 0, false);
 }
+
+fn triangles(out: &Output, m: usize) -> Vec<Triangle> {
+    let d = out.batch.layout().meshes()[m];
+    let words = out.batch.words();
+    (0..d.face_count)
+        .map(|f| {
+            [0, 1, 2].map(|i| {
+                let word = words[(d.fe + f * 3 + i) as usize];
+                words[(d.ev + word) as usize]
+            })
+        })
+        .collect()
+}
+
+fn endpoints(out: &Output, m: usize, e: u32) -> [u32; 2] {
+    let d = out.batch.layout().meshes()[m];
+    [0, 1].map(|i| out.batch.words()[(d.ev + e * 2 + i) as usize])
+}
+
+fn adjacent(out: &Output, m: usize, e: u32) -> [u32; 2] {
+    let d = out.batch.layout().meshes()[m];
+    [0, 1].map(|i| out.batch.words()[(d.ef + e * 2 + i) as usize])
+}
+
+// Check the partition in XY. Sampled elevations along a coarse segment
+// can change, so interpolation in 3D is deliberately not a nesting test.
+fn partition(
+    parent: &Output,
+    fine: &Output,
+    m: usize,
+    tile: &Tile,
+    request: ChildRequest,
+) -> usize {
+    let p = parent.batch.layout().meshes()[m];
+    let d = fine.batch.layout().meshes()[m];
+    let state = fine.states[m];
+    assert_eq!(state.status, DONE, "{state:?}");
+    assert_eq!(state.tolerance, request.tolerance);
+    let v = &fine.vertices[d.vertex_base as usize..][..d.vertex_count as usize];
+    assert_eq!(
+        &v[..p.vertex_count as usize],
+        &parent.vertices[p.vertex_base as usize..][..p.vertex_count as usize]
+    );
+    for (i, vertex) in v.iter().enumerate().skip(p.vertex_count as usize) {
+        assert!(
+            vertex
+                .parents
+                .iter()
+                .all(|&id| id == INVALID || (id as usize) < i)
+        );
+        assert!(tile.samples.contains(&vertex.value.point));
+    }
+    let points = v.iter().map(|v| v.value.point).collect::<Vec<_>>();
+    let old = triangles(parent, m);
+    let new = triangles(fine, m);
+    let tags = &fine.cache[d.face_base as usize..][..d.face_count as usize];
+    let mut areas = vec![0i128; old.len()];
+    let point = |v: u32| points[v as usize];
+    for (child, row) in new.iter().zip(tags) {
+        let owner = row.parent as usize;
+        let corners = old[owner].map(point);
+        let high = corners.map(|p| p[2]).into_iter().max().unwrap();
+        assert_eq!(row.material, 1 + u32::from(high >= request.cutoff));
+        let [a, b, c] = child.map(point);
+        let area = det(a, b, c);
+        assert!(area > 0);
+        areas[owner] += area;
+        for i in 0..3 {
+            for x in [a, b, c] {
+                assert!(
+                    det(corners[i], corners[(i + 1) % 3], x) >= 0,
+                    "child {child:?} crosses parent {:?}",
+                    old[owner]
+                );
+            }
+        }
+    }
+    for (f, t) in old.iter().enumerate() {
+        let [a, b, c] = t.map(point);
+        assert_eq!(areas[f], det(a, b, c), "parent {f}");
+    }
+    // Every original edge must be tiled by exactly the consecutive
+    // subsegments through all collinear vertices, on both incident sides.
+    let mut remaining = BTreeMap::new();
+    for e in 0..d.edge_count {
+        let mut ab = endpoints(fine, m, e);
+        ab.sort_unstable();
+        assert!(remaining.insert(ab, e).is_none());
+    }
+    // Rule out crossings and T-junctions directly, even if the
+    // overlapping and missing areas would cancel in a sum.
+    let segments = remaining
+        .keys()
+        .map(|ids| ids.map(point))
+        .collect::<Vec<_>>();
+    for (i, &[a, b]) in segments.iter().enumerate() {
+        for &[c, d] in &segments[..i] {
+            assert!(det(a, b, c) * det(a, b, d) >= 0 || det(c, d, a) * det(c, d, b) >= 0);
+        }
+        for &x in &points {
+            if x != a && x != b && det(a, b, x) == 0 {
+                assert!((0..2).any(|k| x[k] < a[k].min(b[k]) || x[k] > a[k].max(b[k])));
+            }
+        }
+    }
+    let mut subdivided = 0;
+    for e in 0..p.edge_count {
+        let [a, b] = endpoints(parent, m, e).map(point);
+        let mut chain = (0..d.vertex_count)
+            .filter(|&id| {
+                let x = point(id);
+                det(a, b, x) == 0
+                    && (0..2).all(|k| x[k] >= a[k].min(b[k]) && x[k] <= a[k].max(b[k]))
+            })
+            .collect::<Vec<_>>();
+        chain.sort_by_key(|&id| point(id));
+        assert!(chain.len() >= 2);
+        let label = parent.labels[(p.edge_base + e) as usize];
+        let wanted = if label == 0 { 0x80000000 | e } else { label };
+        let mut expected = adjacent(parent, m, e);
+        expected.sort_unstable();
+        if label == 0 && chain.len() > 2 {
+            subdivided += 1;
+        }
+        for pair in chain.windows(2) {
+            let mut key = [pair[0], pair[1]];
+            key.sort_unstable();
+            let child = remaining.remove(&key).expect("missing edge chain link");
+            assert_eq!(fine.labels[(d.edge_base + child) as usize], wanted);
+            let mut owners = adjacent(fine, m, child).map(|f| {
+                if f == INVALID {
+                    INVALID
+                } else {
+                    tags[f as usize].parent
+                }
+            });
+            owners.sort_unstable();
+            assert_eq!(owners, expected);
+        }
+    }
+    for (_, e) in remaining {
+        assert_eq!(fine.labels[(d.edge_base + e) as usize], 0);
+        let [a, b] = adjacent(fine, m, e);
+        assert_eq!(tags[a as usize].parent, tags[b as usize].parent);
+    }
+    let (num, den) = state.peak.parts();
+    if let Some(best) = maximum(&points, &new, tile) {
+        assert_eq!(num * best.den as u128, den * best.num as u128);
+    } else {
+        assert_eq!(num, 0);
+    }
+    assert!(num <= den * u128::from(request.tolerance));
+    subdivided
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn nested_refinement_preserves_each_parent_domain_and_both_sides_of_every_split() {
+    let app = App::new();
+    let mut regular = terrain(6, 9);
+    for [x, y, z] in &mut regular.samples {
+        *z = (*x - 3).pow(2) + (*y - 3).pow(2);
+    }
+    let tiles = [regular, terrain(5, 4), terrain(4, 5), terrain(3, 32)];
+    let requests = [0, 0, 1, 2].map(|tolerance| ChildRequest {
+        tolerance,
+        cutoff: 18,
+    });
+    let run = |lanes, full| {
+        app.run_levels(
+            &Scene::new(&tiles, 1, 64, full),
+            lanes,
+            8,
+            128,
+            Some(Child {
+                requests: &requests,
+                passes: 240,
+            }),
+        )
+    };
+    let (coarse, fine) = run(64, false);
+    verify(&tiles, &coarse);
+    let fine = fine.unwrap();
+    assert_eq!(fine.pending, 0);
+    let mut split = 0;
+    for (m, tile) in tiles.iter().enumerate() {
+        split += partition(&coarse, &fine, m, tile, requests[m]);
+    }
+    assert!(split > 0, "exercise subdivision of formerly free edges");
+    let (other, reference) = run(3, true);
+    let reference = reference.unwrap();
+    assert_eq!(other.batch, coarse.batch);
+    assert_eq!(fine.batch, reference.batch);
+    assert_eq!(fine.vertices, reference.vertices);
+    assert_eq!(fine.labels, reference.labels);
+    for (m, tile) in tiles.iter().enumerate() {
+        partition(&other, &reference, m, tile, requests[m]);
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn unfinished_parents_and_child_capacity_are_local_failures() {
+    let app = App::new();
+    let scene = Scene::new(
+        &[terrain(3, 0), terrain(3, 30), terrain(1, 0), terrain(3, 30)],
+        0,
+        0,
+        false,
+    );
+    let requests = [0, 0, 0, 31].map(|tolerance| ChildRequest {
+        tolerance,
+        cutoff: 5,
+    });
+    let (parent, fine) = app.run_levels(
+        &scene,
+        3,
+        0,
+        6,
+        Some(Child {
+            requests: &requests,
+            passes: 8,
+        }),
+    );
+    assert_eq!(
+        parent.states.iter().map(|s| s.status).collect::<Vec<_>>(),
+        [3, DONE, DONE, DONE]
+    );
+    let fine = fine.unwrap();
+    assert_eq!(
+        fine.states.iter().map(|s| s.status).collect::<Vec<_>>(),
+        [7, 3, DONE, 7]
+    );
+    assert_eq!(fine.vertices, parent.vertices);
+    assert_eq!(fine.batch, parent.batch);
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn a_breakline_split_inherits_two_different_materials_and_keeps_the_coarse_copy() {
+    let tile = Tile {
+        side: 2,
+        tolerance: 99,
+        samples: vec![[0, 0, 20], [2, 0, 0], [2, 2, 0], [0, 2, 0], [1, 1, 99]],
+    };
+    let tiles = [tile.clone(), tile];
+    let scene = Scene::new(&tiles, 1, 1, false);
+    let app = App::new();
+    let saved = app.run(&scene, 64, 0, 4);
+    let requests = [0, 99].map(|tolerance| ChildRequest {
+        tolerance,
+        cutoff: 10,
+    });
+    let (coarse, child) = app.run_levels(
+        &scene,
+        64,
+        0,
+        4,
+        Some(Child {
+            requests: &requests,
+            passes: 6,
+        }),
+    );
+    assert_eq!(coarse.batch, saved.batch);
+    assert_eq!(coarse.vertices, saved.vertices);
+    assert_eq!(coarse.labels, saved.labels);
+    assert_eq!(coarse.states, saved.states);
+    let child = child.unwrap();
+    for (m, tile) in tiles.iter().enumerate() {
+        partition(&coarse, &child, m, tile, requests[m]);
+    }
+    assert_eq!(child.states[0].splits, 1);
+    assert_eq!(child.states[1].splits, 0);
+    let mut materials = child.cache[..4]
+        .iter()
+        .map(|entry| entry.material)
+        .collect::<Vec<_>>();
+    materials.sort_unstable();
+    assert_eq!(materials, [1, 1, 2, 2]);
+}

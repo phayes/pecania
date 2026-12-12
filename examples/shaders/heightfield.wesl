@@ -35,6 +35,8 @@ const FULL = 3u;
 const BAD_INPUT = 4u;
 const BAD_FLIP = 5u;
 const BAD_CACHE = 6u;
+const PARENT_NOT_READY = 7u;
+const PARENT_EDGE = 0x80000000u;
 
 struct Sample {
     point: vec3i, // projected coordinates, elevation
@@ -48,6 +50,12 @@ struct Vertex {
 struct Cached {
     error: HeightError,
     index: u32, // sample buffer index, INVALID for no sample
+    parent: u32, // immutable coarse face ID after promotion
+    material: u32, // inherited from that face, independent of the error cache
+}
+struct ChildRequest {
+    tolerance: u32,
+    cutoff: i32, // level-specific material classification
 }
 struct State {
     status: u32,
@@ -83,6 +91,7 @@ struct State {
 @group(0) @binding(9) var<storage, read> samples: array<Sample>;
 @group(0) @binding(10) var<storage, read> segments: array<SegmentResult>;
 @group(0) @binding(11) var<storage, read> checks: array<ValidationReport>;
+@group(0) @binding(12) var<storage, read> child_requests: array<ChildRequest>;
 
 fn list(m: u32) -> DirtyFaces {
     return dirty_faces(&dirty, states[m].base, states[m].capacity);
@@ -96,6 +105,7 @@ fn begin(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let checked = mesh_desc_checked_rows(&mesh,m);
     let q = list(m);
     let ok = checked.ok && q.ok && q.capacity >= checked.desc.face_capacity
+        && checked.desc.face_base + checked.desc.face_capacity <= arrayLength(&cache)
         && segments[m].status == SEGMENT_OK && checks[m].status == VALIDATION_OK;
     if broadcast_u32(select(0u,1u,ok),0u,ctx) == 0u {
         if ctx.index == 0u { states[m].status = BAD_INPUT; }
@@ -103,7 +113,51 @@ fn begin(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     }
     dirty_reset(&dirty,q,ctx);
     for (var f = ctx.index; f < checked.desc.face_count; f += WORKGROUP_SIZE) {
+        cache[checked.desc.face_base+f].parent = INVALID;
+        cache[checked.desc.face_base+f].material = 0u;
         _ = mark_face(&dirty,q,f);
+    }
+}
+
+// Run on a fresh GPU copy of the settled level. Existing labels keep
+// their meaning. Every formerly free coarse edge becomes a support for
+// a collinear chain of protected children. Free edges introduced later
+// therefore have the same parent on both sides.
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn begin_child(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    let m = group.x;
+    let checked = mesh_desc_checked_rows(&mesh,m);
+    let d = checked.desc;
+    let request = child_requests[m];
+    let ready = checked.ok && checks[m].status == VALIDATION_OK
+        && states[m].status == DONE && request.tolerance <= states[m].tolerance
+        && d.vertex_base+d.vertex_capacity <= arrayLength(&vertices)
+        && d.edge_base+d.edge_capacity <= arrayLength(&labels)
+        && d.face_base+d.face_capacity <= arrayLength(&cache);
+    storageBarrier();
+    if broadcast_u32(select(0u,1u,ready),0u,ctx) == 0u {
+        if ctx.index == 0u { states[m].status = PARENT_NOT_READY; }
+        return;
+    }
+    for (var e = ctx.index; e < d.edge_count; e += WORKGROUP_SIZE) {
+        let at = d.edge_base+e;
+        if labels[at] == 0u { labels[at] = PARENT_EDGE | e; }
+    }
+    for (var f = ctx.index; f < d.face_count; f += WORKGROUP_SIZE) {
+        let ids = d.vertex_base+face_corners(&mesh,d,f);
+        let high = max(vertices[ids.x].value.point.z,
+            max(vertices[ids.y].value.point.z,vertices[ids.z].value.point.z));
+        cache[d.face_base+f].parent = f;
+        cache[d.face_base+f].material = select(1u,2u,high >= request.cutoff);
+    }
+    // Geometry and samples are unchanged. Keep the settled error cache,
+    // including any candidates below the previous tolerance.
+    storageBarrier();
+    if ctx.index == 0u {
+        states[m].status = RUN;
+        states[m].tolerance = request.tolerance;
+        states[m].winner = INVALID;
+        states[m].peak = HeightError();
     }
 }
 
@@ -215,7 +269,7 @@ fn evaluate(d: MeshDesc, f: u32, first: u32, n: u32) -> Cached {
             atomicStore(&failed,1u);
         }
         if err.site == HEIGHT_EDGE || err.site == HEIGHT_FACE {
-            let candidate = Cached(err,index);
+            let candidate = Cached(err,index,INVALID,0u);
             if prefer(candidate,f,best,f) { best = candidate; }
         }
     }
@@ -257,6 +311,11 @@ fn remember(d: MeshDesc, sample: Sample, parents: vec3u) {
     vertices[d.vertex_base+d.vertex_count] = Vertex(sample,parents,level+1u);
 }
 
+fn inherit(d: MeshDesc, source: u32, child: u32) {
+    cache[d.face_base+child].parent = cache[d.face_base+source].parent;
+    cache[d.face_base+child].material = cache[d.face_base+source].material;
+}
+
 fn note(q: DirtyFaces, f: u32) {
     if !mark_face(&dirty,q,f) { atomicStore(&failed,1u); }
 }
@@ -292,6 +351,7 @@ fn commit(m: u32, d: MeshDesc, q: DirtyFaces, f: u32) -> GrowthRows {
             for (var i = 0u; i < 2u; i++) {
                 if site.faces[i] == INVALID { continue; }
                 labels[d.edge_base+delta.spokes[i]] = 0u;
+                inherit(d,site.faces[i],delta.children[i]);
                 note(q,site.faces[i]);
                 note(q,delta.children[i]);
             }
@@ -308,6 +368,7 @@ fn commit(m: u32, d: MeshDesc, q: DirtyFaces, f: u32) -> GrowthRows {
         insert_initialize(&mesh,d,site,0u);
         for (var i = 0u; i < 3u; i++) {
             labels[d.edge_base+delta.spokes[i]] = 0u;
+            if i != 0u { inherit(d,f,delta.faces[i]); }
             note(q,delta.faces[i]);
         }
         insert_commit(&mesh,d,f,0u);
@@ -344,7 +405,9 @@ fn refine(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         var f = i;
         if !full { f = dirty_face_at(&dirty,q,i); }
         if f >= d.face_count { atomicStore(&failed,1u); continue; }
-        cache[d.face_base+f] = evaluate(d,f,first,count);
+        let value = evaluate(d,f,first,count);
+        cache[d.face_base+f].index = value.index;
+        cache[d.face_base+f].error = value.error;
     }
     dirty_clear(&dirty,q,ctx);
     workgroupBarrier();

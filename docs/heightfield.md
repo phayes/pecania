@@ -73,10 +73,10 @@ capacities. The example rebinds the larger buffers, retries tiles waiting
 for capacity, and leaves completed tiles alone. It needs no intermediate
 count readback, map or queue submission.
 
-After all recorded iterations, the GPU reports the final active count
-and validates the results. The host makes one combined readback and checks
-connectivity again on the CPU. Inspect the individual states even when
-the active count is zero.
+After each level, the GPU reports the final active count and validates
+the results. The host makes one combined readback for both levels and
+checks connectivity again on the CPU. Inspect the individual states even
+when the active count is zero.
 
 | Final status | Interpretation |
 |---|---|
@@ -86,6 +86,35 @@ the active count is zero.
 | `BAD_INPUT` | Input, recovery or binding check failed. |
 | `BAD_FLIP` | A geometry or topology check failed, or a requested flip batch made no progress. |
 | `BAD_CACHE` | Invalid cache inputs or a conflicting sample at a vertex. |
+| `PARENT_NOT_READY` | The parent did not converge, its checks failed or the requested tolerance increased. |
+
+## Nested refinement
+
+The example keeps the settled parent buffers and creates a second level
+without reading back the parent. A copy with the same capacities duplicates
+live counts, topology and attributes. For a child with a tighter tolerance,
+`begin_child` on that copy does three things.
+
+1. Keep all existing feature labels. Protect every other coarse edge
+   with the high bit and its local edge ID. This encoding is reserved in
+   this example. A split preserves the support on both pieces.
+2. Give each coarse face its own local ID as parent and assign a material
+   from the highest corner relative to the supplied elevation cutoff.
+   Initialize child triangles with that parent's ID and material. A split
+   uses the correct side's values independently on each side of a shared
+   edge. A free diagonal has both faces in the same parent, so flips
+   preserve both tags.
+3. Reuse the cached sample winners. The geometry, samples and interpolation
+   rule remain fixed at promotion. The cache includes winners below the
+   old tolerance. Reevaluate changed faces after each later edit.
+
+A missing or unfinished parent cannot seed a child. Child completion
+requires a new error check. Every coarse vertex remains unchanged. In XY
+each parent triangle is exactly tiled by its children. Coarse edges become
+collinear chains with shared vertices on both sides. Elevations at new
+vertices come from the samples, so the two levels can differ in 3D along
+the same projected edge. Rendering different levels side by side would
+need a separate transition policy.
 
 ## Verification
 
@@ -125,6 +154,16 @@ point set. This argument applies between successive insertions.
 The example still scans all edges during legalization and all cached
 winners during selection. Each reevaluated triangle tests every sample
 in its tile. An application with many samples per tile could use a spatial
-index. Vertex provenance describes construction. Flips can cross earlier
-unprotected face boundaries, so persistent nested triangles need a separate
-refinement policy.
+index.
+
+The nested run refined 32, 13 and 2 coarse faces into 37, 21 and 14
+child faces, respectively. The final peak errors were 1, 1 and 1 against
+tolerances 1, 1 and 2. Tests check positive area, vertex containment and
+the sum of child areas per parent. For each coarse edge they reconstruct
+the exact sequence of child segments and check both incident owners and
+the inherited label. They also check vertex permanence, each child's
+material, an independent final error scan and equivalence with a full
+GPU rescan. They directly reject edge crossings and T-junctions, compare
+the coarse snapshot against an independent run and split a breakline
+with a different material on each side. This is a two-level example with one shared sample set per
+tile. It does not implement a general multiresolution renderer.

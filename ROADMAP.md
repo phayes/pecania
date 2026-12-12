@@ -375,12 +375,13 @@ item 2.4 is the separate transaction for edits that add elements.
   topology as the CPU validator after host layout checks. Each workgroup
   produces a report even when its descriptor is refused. Run once on
   unverified input and again after external writes.
-- [ ] 2.7 Refinement on top of the edits: robust planar predicates,
+- [x] 2.7 Refinement on top of the edits: robust planar predicates,
   constraint recovery, parent-to-child refinement, capacity growth between
   dispatches, and processing only dirty elements. Requirements are under
   [mesh algorithms](#mesh-algorithms). The adaptive heightfield example is
   this phase's acceptance case. [Progressive refinement](examples/heightfield.rs)
-  works with vertex ancestry. Nested triangle refinement remains open.
+  covers vertex ancestry and a [nested child level](docs/heightfield.md#nested-refinement)
+  with protected coarse edges and inherited materials.
 - [ ] 2.8 Collapses, with ID retirement and reuse. Deferred until 2.7 works
   end to end. Decided for the patch code on 27 November 2026 and not yet
   reconfirmed for the flat layout: a collapse keeps one endpoint and
@@ -998,10 +999,11 @@ breakline between existing vertices](docs/segment_recovery.md) are in place. Rem
   robustness contract within the current numeric policy; any required precision
   extension needs an explicit design decision rather than an implicit f32
   tolerance presented as robust.
-- [ ] **Adaptive heightfield refinement example.** [Exact sample errors](shaders/flat/height.wesl)
+- [x] **Adaptive heightfield refinement example.** [Exact sample errors](shaders/flat/height.wesl)
   drive the [GPU loop](examples/shaders/heightfield.wesl). [Replay tests](examples/support/heightfield_tests.rs)
   cover changed triangles, full scans, capacity growth and inherited labels.
-  The remaining hierarchical work goes beyond vertex creation stencils. Progressively refine a
+  [Nested refinement](docs/heightfield.md#nested-refinement) preserves projected
+  coarse faces and their attributes. Progressively refine a
   coarse mesh by inserting vertices at points of greatest approximation error.
   Demonstrate constrained triangulation, incremental error evaluation using
   dirty neighborhoods, and GPU-resident convergence with GPU counts and
