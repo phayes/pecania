@@ -11,14 +11,14 @@ import mopmesh::workgroup::layout::{
 import mopmesh::workgroup::query::face_corners;
 import mopmesh::workgroup::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
 
-struct Surface {
+public struct Surface {
     first_patch: u32,
     patch_count: u32,
     first_element: u32,
     revision: u32,
     counts: vec4u,
 }
-struct Element {
+public struct Element {
     owner: u32,
     copies: u32,
     payload: u32,
@@ -26,7 +26,7 @@ struct Element {
     vertices: vec4u,
     edges: vec4u,
 }
-struct Report {
+public struct Report {
     bits: u32,
     first: u32,
 }
@@ -60,7 +60,7 @@ fn fail(report: ptr<function, Report>, check: u32, kind: u32, id: u32, participa
     (*report).first = min((*report).first, key);
 }
 
-fn bases(d: MeshDesc) -> vec3u {
+public fn bases(d: MeshDesc) -> vec3u {
     let v = d.vertex_base + d.edge_base + d.face_base;
     return vec3u(v, v + d.vertex_capacity, v + d.vertex_capacity + d.edge_capacity);
 }

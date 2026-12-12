@@ -8,12 +8,14 @@ pub fn sides([a, b, c]: Triangle) -> [Edge; 3] {
     [edge(a, b), edge(b, c), edge(c, a)]
 }
 
+#[derive(Clone)]
 pub struct Face {
     pub vertices: Triangle,
     pub owner: usize,
     pub material: u32,
 }
 
+#[derive(Clone)]
 pub struct Surface {
     pub patches: usize,
     pub centers: Vec<u32>,

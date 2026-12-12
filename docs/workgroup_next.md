@@ -115,24 +115,44 @@ insufficient reduction scratch disables the reader.
 
 ### C. Publish a contested edit across three patches
 
-Give each request a stable priority and determine every patch whose
-topology, attributes or replica records would change. Include the
-third patch even when the requested edge has only two face owners.
-Check the revision and capacity on all participants before bidding.
-Use ordered dispatches to resolve claims, assign global IDs, perform
-local splits into trial buffers, validate the resulting surface and
-publish a single visible revision. Initially copy the entire surface
-into a trial bank, including unchanged patches. If any winner fails
-validation, discard the entire trial for that surface. Keep the
-original snapshot immutable.
+The [junction example](../examples/patch_junction/main.rs) now submits
+two competing requests and a third at a disjoint junction. Its
+[edit passes](../examples/shaders/patch_junction_edit.wesl) implement a
+bounded experiment with three stable slots per surface, 30-bit priorities
+and an exact midpoint on an interior feature edge. Every copy must have
+both incident faces. The owner count alone cannot tell us where to bid.
 
-Run competing requests on two seams and a disjoint request alongside
-them. Swapping local row numbers must preserve the global result.
-Disjoint winners must be able to make progress in the same round.
-Use an independent GPU reader in a later pass to check that every
-visible row comes from the same revision. This checks the final state.
-Rebuild from the CPU reference after each round to catch a consistently
-wrong edit on all replicas.
+1. Reject invalid inputs, stale requests and unsupported edges. Check
+   capacity on every participating patch before reserving anything.
+   Report a separate patch mask for each missing resource.
+2. Bid for every copy using atomic maximum. Higher priority wins, then
+   lower slot. After the dispatch, require every claim and assign
+   disjoint global IDs in slot order.
+3. Predict the new global table by splitting oriented triangles in
+   global ID space. Separately apply the workgroup split to each
+   participating patch in a full trial copy. Retain the old IDs next
+   to the lower global endpoint. Children inherit the parent's copies,
+   including any overlap beyond the new minimum. Refresh revisions
+   even on untouched patches of a changed surface.
+4. Repeat strict local and global validation. One record selects the
+   complete surface. A later reader checks the revision of every
+   visible row. The [CPU reconstruction](../examples/patch_junction/split.rs)
+   operates directly on indexed triangles and checks that the retained
+   copies still cover the required one-ring.
+
+The [tests](../examples/patch_junction/edit_tests.rs) cover changed local
+numbering, priority ties, exhausted storage on a third copy, two winners
+and an invalid neighboring surface. One further case has two disjoint
+two-patch offers and a third spanning all four. When the spanning bid
+ranks second, it loses on one side and blocks the lowest bid on the
+other. The maximum eligible bid always wins. The round can leave some
+independent work for later.
+
+The [priority update literature](https://people.cs.georgetown.edu/~jfineman/papers/pupdate.pdf#page=8)
+explains this progress guarantee. [Dynamic Mesh Processing on the GPU](https://escholarship.org/content/qt1sm051d2/qt1sm051d2.pdf#page=13)
+uses neighbor locks and reschedules failed attempts. Keep the ordered
+passes for reproducibility in this experiment. Measure lost opportunities,
+copy volume and dispatch cost before choosing a general scheduler.
 
 ### D. Exercise failure, growth and reuse
 

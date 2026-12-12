@@ -1,10 +1,14 @@
 //! Independent reference for the Phase 4.0 junction experiment.
 //! cargo run --release --example patch_junction
+#[cfg(all(test, feature = "workgroup-gpu"))]
+mod edit_tests;
 #[cfg(feature = "workgroup-gpu")]
 mod gpu;
 #[cfg(all(test, feature = "workgroup-gpu"))]
 mod gpu_tests;
 mod reference;
+#[cfg(feature = "workgroup-gpu")]
+mod split;
 #[cfg(feature = "workgroup-gpu")]
 #[path = "../support/workgroup.rs"]
 mod support;
@@ -66,5 +70,35 @@ fn main() {
         );
         assert_eq!(results, [reference::Report::clean(); 3]);
         println!("GPU validated all three surfaces before reading them");
+        let jobs = surfaces.each_ref().map(gpu::edit::jobs);
+        let trial = gpu::edit::round(&device, &queue, &snapshot, &references, &jobs, 64);
+        strict(&trial.snapshot.topology);
+        let mut start = 0;
+        for (i, plans) in trial.plans.iter().enumerate() {
+            let accepted: Vec<_> = plans
+                .iter()
+                .filter(|p| p.status == gpu::edit::WON)
+                .map(|p| p.edge)
+                .collect();
+            let s = &surfaces[i];
+            assert_eq!(
+                trial.decisions[i],
+                [1, 1, gpu::edit::PUBLISHED, 0],
+                "plans {plans:?}"
+            );
+            let edges: Vec<_> = jobs[i][1..]
+                .iter()
+                .take(s.centers.len())
+                .map(|r| r[0])
+                .collect();
+            assert_eq!(accepted, edges);
+            let expected = split::reference(s, &edges, 1);
+            trial.check_table(i, &expected);
+            let patches = trial.snapshot.patches(start, s.patches);
+            assert_eq!(expected.inspect(patches), reference::Report::clean());
+            expected.reconstruct(patches);
+            start += s.patches;
+            println!("Surface {i} published splits of edges {accepted:?} at revision 1");
+        }
     }
 }

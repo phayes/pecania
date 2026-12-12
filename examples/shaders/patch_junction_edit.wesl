@@ -1,0 +1,352 @@
+// Bounded Phase 4 experiment. Three stable request slots per surface.
+// Each accepted split must be interior on every copy. A parent triangle
+// and both its children keep the same replica set until repartitioning.
+public import workgroup::context::WORKGROUP_SIZE;
+import workgroup::context::WorkgroupContext;
+import package::patch_junction::{Surface, Element, Report, bases};
+import mopmesh::workgroup::layout::{
+    INVALID, MeshDesc, mesh_desc_checked_rows, set_mesh_growth,
+};
+import mopmesh::workgroup::split::{
+    SPLIT_INTERIOR, SplitOffer, split_offer, split_delta, split_initialize, split_commit,
+};
+
+const JOBS = 3u;
+const GROW = vec3u(SPLIT_INTERIOR.vertices, SPLIT_INTERIOR.edges, SPLIT_INTERIOR.faces);
+const FEATURE = 42u << 1u;
+const DISABLED = 0u;
+const BAD_INPUT = 1u;
+const STALE = 2u;
+const UNSUPPORTED = 3u;
+const SHORTAGE = 4u;
+const LOST = 5u;
+const WON = 6u;
+
+struct Plan {
+    status: u32,
+    participants: u32,
+    ticket: u32,
+    edge: u32,
+    ids: vec4u,       // First new ID of each kind and output revision.
+    missing: vec4u,   // One bit per patch, one mask per resource.
+}
+
+// Bind the immutable original to bid, and only the trial to stage.
+// No entry point accesses more than eight storage buffers.
+@group(0) @binding(0) var<storage, read_write> mesh: array<u32>;
+@group(0) @binding(1) var<storage, read_write> rows: array<vec4u>;
+@group(0) @binding(2) var<storage, read> before: array<Surface>;
+@group(0) @binding(3) var<storage, read> source: array<Element>;
+@group(0) @binding(4) var<storage, read> precheck: array<Report>;
+// Global edge, input revision, priority (30 bits), reserved.
+@group(0) @binding(5) var<storage, read> jobs: array<vec4u>;
+@group(0) @binding(6) var<storage, read_write> claims: array<atomic<u32>>;
+@group(0) @binding(7) var<storage, read_write> plans: array<Plan>;
+@group(0) @binding(8) var<storage, read_write> after: array<Surface>;
+@group(0) @binding(9) var<storage, read_write> predicted: array<Element>;
+@group(0) @binding(10) var<storage, read> postcheck: array<Report>;
+
+fn passed(check: Report) -> bool {
+    return check.bits == 0u && check.first == INVALID;
+}
+
+fn local_edge(d: MeshDesc, id: u32) -> u32 {
+    let first = bases(d).y;
+    for (var i = 0u; i < d.edge_count; i++) {
+        if rows[first + i].x == id { return i; }
+    }
+    return INVALID;
+}
+
+fn counts(d: MeshDesc) -> vec3u {
+    return vec3u(d.vertex_count, d.edge_count, d.face_count);
+}
+
+fn prepare(i: u32) -> Plan {
+    let s = before[i / JOBS];
+    let r = jobs[i];
+    var p = Plan(DISABLED, 0u, 0u, r.x, vec4u(INVALID), vec4u());
+    if !passed(precheck[i / JOBS]) {
+        p.status = BAD_INPUT;
+        return p;
+    }
+    if r.x == INVALID { return p; }
+    p.status = STALE;
+    if s.revision >= INVALID - 1u || r.y != s.revision { return p; }
+    p.status = UNSUPPORTED;
+    if r.x >= s.counts.y || r.z >= (1u << 30u) { return p; }
+    let e = source[s.first_element + s.counts.x + r.x];
+    if e.payload != FEATURE || e.copies == 0u { return p; }
+    let a = source[s.first_element + e.vertices.x].payload;
+    let b = source[s.first_element + e.vertices.y].payload;
+    if a == b || ((a ^ b) & 0x00010001u) != 0u { return p; }
+    var missing = vec3u();
+    for (var side = 0u; side < s.patch_count; side++) {
+        let bit = 1u << side;
+        if (e.copies & bit) == 0u { continue; }
+        let d = mesh_desc_checked_rows(&mesh, s.first_patch + side).desc;
+        let offer = split_offer(&mesh, d, local_edge(d, r.x));
+        if !offer.ok || offer.boundary { return p; }
+        let left = vec3u(d.vertex_capacity, d.edge_capacity, d.face_capacity) - counts(d);
+        if left.x < GROW.x { missing.x |= bit; }
+        if left.y < GROW.y { missing.y |= bit; }
+        if left.z < GROW.z { missing.z |= bit; }
+    }
+    // Only a supported offer may request growth.
+    p.participants = e.copies;
+    if any(missing != vec3u()) {
+        p.missing = vec4u(missing, 0u);
+        p.status = SHORTAGE;
+        return p;
+    }
+    // Zero means unclaimed. Higher priority wins, then lower stable slot.
+    p.ticket = (r.z << 2u) | (JOBS - i % JOBS);
+    p.status = LOST;
+    return p;
+}
+
+@compute @workgroup_size(1)
+fn bid(@builtin(workgroup_id) group: vec3u) {
+    let i = group.x;
+    let p = prepare(i);
+    plans[i] = p;
+    if p.ticket == 0u { return; }
+    let s = before[i / JOBS];
+    for (var side = 0u; side < s.patch_count; side++) {
+        if (p.participants & (1u << side)) != 0u {
+            atomicMax(&claims[s.first_patch + side], p.ticket);
+        }
+    }
+}
+
+// The ordered pass boundary makes every bid visible. Reserve disjoint
+// global ID ranges by stable slot order, never by arrival order.
+@compute @workgroup_size(1)
+fn resolve(@builtin(workgroup_id) group: vec3u) {
+    let i = group.x;
+    let s = before[i];
+    var next = s;
+    for (var j = 0u; j < JOBS; j++) {
+        let slot = JOBS * i + j;
+        let p = plans[slot];
+        if p.ticket == 0u { continue; }
+        var won = true;
+        for (var side = 0u; side < s.patch_count; side++) {
+            if (p.participants & (1u << side)) != 0u &&
+                atomicLoad(&claims[s.first_patch + side]) != p.ticket {
+                won = false;
+            }
+        }
+        if won {
+            next.revision = s.revision + 1u;
+            plans[slot].status = WON;
+            plans[slot].ids = vec4u(next.counts.xyz, next.revision);
+            next.counts = vec4u(next.counts.xyz + GROW, 0u);
+        }
+    }
+    after[i] = next;
+}
+
+// Predict the new reference from global triangles. This pass cannot see
+// the patches or their tags. Every input element owns one output slot
+// plus its children, even when the parent keeps a different local row.
+fn face(parent: Element, v: vec3u, e: vec3u) -> Element {
+    return Element(parent.owner, parent.copies, parent.payload, 0u,
+        vec4u(v, 0u), vec4u(e, 0u));
+}
+
+fn endpoints(a: u32, b: u32) -> vec4u {
+    return vec4u(min(a,b), max(a,b), INVALID, 0u);
+}
+
+fn midpoint(a: u32, b: u32) -> u32 {
+    // Bid checked parity independently for both 16-bit coordinates.
+    return (a & b) + ((a ^ b) >> 1u);
+}
+
+fn predict_face(i: u32, out_base: vec3u, id: u32, t: Element) {
+    for (var j = 0u; j < JOBS; j++) {
+        let p = plans[JOBS * i + j];
+        if p.status != WON { continue; }
+        for (var k = 0u; k < 3u; k++) {
+            if t.edges[k] != p.edge { continue; }
+            let a = t.vertices[k];
+            let b = t.vertices[(k + 1u) % 3u];
+            let c = t.vertices[(k + 2u) % 3u];
+            let m = p.ids.x;
+            let side = u32(a > b);
+            let spoke = p.ids.y + 1u + side;
+            predicted[out_base.y + spoke] = Element(t.owner, t.copies, 0u, 0u,
+                endpoints(c, m), vec4u(vec3u(INVALID), 0u));
+            let left = vec3u(select(p.edge, p.ids.y, a > b), spoke, t.edges[(k + 2u) % 3u]);
+            let right = vec3u(select(p.ids.y, p.edge, a > b), t.edges[(k + 1u) % 3u], spoke);
+            let child = p.ids.z + side;
+            predicted[out_base.z + select(id, child, a > b)] = face(t, vec3u(a,m,c), left);
+            predicted[out_base.z + select(child, id, a > b)] = face(t, vec3u(m,b,c), right);
+            return;
+        }
+    }
+    predicted[out_base.z + id] = t;
+}
+
+fn element_bases(s: Surface) -> vec3u {
+    let e = s.first_element + s.counts.x;
+    return vec3u(s.first_element, e, e + s.counts.y);
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn predict(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    let i = group.x;
+    let s = before[i];
+    let old = element_bases(s);
+    let dest = element_bases(after[i]);
+    for (var v = ctx.index; v < s.counts.x; v += WORKGROUP_SIZE) {
+        predicted[dest.x + v] = source[old.x + v];
+    }
+    for (var id = ctx.index; id < s.counts.y; id += WORKGROUP_SIZE) {
+        var e = source[old.y + id];
+        for (var j = 0u; j < JOBS; j++) {
+            let p = plans[JOBS * i + j];
+            if p.status != WON || p.edge != id { continue; }
+            let m = p.ids.x;
+            let a = e.vertices.x;
+            let b = e.vertices.y;
+            let xy = midpoint(source[old.x + a].payload, source[old.x + b].payload);
+            predicted[dest.x + m] = Element(e.owner, e.copies, xy, 0u,
+                vec4u(vec3u(INVALID), 0u), vec4u(vec3u(INVALID), 0u));
+            e.vertices = endpoints(b,m);
+            predicted[dest.y + p.ids.y] = e;
+            e.vertices = endpoints(a,m);
+        }
+        predicted[dest.y + id] = e;
+    }
+    for (var id = ctx.index; id < s.counts.z; id += WORKGROUP_SIZE) {
+        predict_face(i, dest, id, source[old.z + id]);
+    }
+}
+
+// Each workgroup writes one disjoint patch. Flip the identity transfer
+// if the local directed edge runs from higher global ID to lower.
+fn transfer(d: MeshDesc, base: vec3u, q: SplitOffer, ids: vec4u) {
+    let delta = split_delta(d, q, 0u);
+    let a = rows[base.x + q.ends.x];
+    let b = rows[base.x + q.ends.y];
+    let reverse = a.x > b.x;
+    let old = rows[base.y + q.edge];
+    rows[base.x + delta.vertex] = vec4u(ids.x, old.y, ids.w, midpoint(a.w,b.w));
+    let other = vec4u(ids.y, old.yzw);
+    rows[base.y + q.edge] = select(old, other, reverse);
+    rows[base.y + delta.other] = select(other, old, reverse);
+    for (var k = 0u; k < 2u; k++) {
+        let side = k ^ u32(reverse);
+        let parent = rows[base.z + q.faces[k]];
+        let child = vec4u(ids.z + side, parent.yzw);
+        rows[base.z + q.faces[k]] = select(parent, child, reverse);
+        rows[base.z + delta.children[k]] = select(child, parent, reverse);
+        rows[base.y + delta.spokes[k]] = vec4u(ids.y + 1u + side, parent.y, ids.w, 0u);
+    }
+}
+
+// The fixture has few surfaces with contiguous patch ranges.
+fn surface_of(m: u32) -> u32 {
+    var i = 0u;
+    while i + 1u < arrayLength(&before) && before[i+1u].first_patch <= m { i++; }
+    return i;
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn stage(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    let m = group.x;
+    let i = surface_of(m);
+    let side = m - before[i].first_patch;
+    let revised = after[i].revision != before[i].revision;
+    let d = mesh_desc_checked_rows(&mesh, m).desc;
+    let base = bases(d);
+    var choice: Plan;
+    for (var j = 0u; j < JOBS; j++) {
+        let p = plans[JOBS * i + j];
+        if p.status == WON && (p.participants & (1u << side)) != 0u {
+            choice = p;
+        }
+    }
+    let split = choice.status == WON;
+    let live = counts(d) + select(vec3u(), GROW, split);
+    var q: SplitOffer;
+    // The bid proved an interior offer and room for rank zero on
+    // this exact copy. No other winner can touch it before commit.
+    if split && ctx.index == 0u {
+        q = split_offer(&mesh, d, local_edge(d, choice.edge));
+        split_initialize(&mesh, d, q, 0u);
+        transfer(d, base, q, choice.ids);
+    }
+    storageBarrier();
+    if split && ctx.index == 0u { split_commit(&mesh, d, q, 0u); }
+    if revised {
+        for (var k = 0u; k < 3u; k++) {
+            for (var j = ctx.index; j < live[k]; j += WORKGROUP_SIZE) {
+                rows[base[k] + j].z = after[i].revision;
+            }
+        }
+    }
+    storageBarrier();
+    if revised && ctx.index == 0u { set_mesh_growth(&mesh, m, live, after[i].revision); }
+}
+
+// A single record selects topology, attributes and table together.
+// Bank, revision, outcome and diagnostic bits. All zeroes fail closed.
+const ORIGINAL = 1u;
+const PUBLISHED = 2u;
+const REJECTED = 3u;
+const INVALID_INPUT = 4u;
+@group(0) @binding(11) var<storage, read_write> decisions: array<vec4u>;
+
+@compute @workgroup_size(1)
+fn publish(@builtin(workgroup_id) group: vec3u) {
+    let i = group.x;
+    let rev = before[i].revision;
+    if !passed(precheck[i]) {
+        decisions[i] = vec4u(INVALID, INVALID, INVALID_INPUT, precheck[i].bits);
+    } else if after[i].revision == rev {
+        decisions[i] = vec4u(0u, rev, ORIGINAL, 0u);
+    } else if !passed(postcheck[i]) {
+        decisions[i] = vec4u(0u, rev, REJECTED, postcheck[i].bits);
+    } else {
+        decisions[i] = vec4u(1u, after[i].revision, PUBLISHED, 0u);
+    }
+}
+
+// Independent reader in a later dispatch. Check every selected row's
+// revision, including untouched patches of a surface with a winner.
+@group(0) @binding(12) var<storage, read_write> trial_mesh: array<u32>;
+@group(0) @binding(13) var<storage, read> trial_rows: array<vec4u>;
+@group(0) @binding(14) var<storage, read_write> receipts: array<vec4u>;
+
+@compute @workgroup_size(1)
+fn read_visible(@builtin(workgroup_id) group: vec3u) {
+    let m = group.x;
+    let i = surface_of(m);
+    let choice = decisions[i];
+    receipts[m] = vec4u(INVALID);
+    let trial = choice.x == 1u && choice.z == PUBLISHED;
+    let original = choice.x == 0u && (choice.z == ORIGINAL || choice.z == REJECTED);
+    if !(trial || original) || before[i].revision >= INVALID - choice.x ||
+        choice.y != before[i].revision + choice.x { return; }
+    var d: MeshDesc;
+    if trial {
+        d = mesh_desc_checked_rows(&trial_mesh, m).desc;
+    } else {
+        d = mesh_desc_checked_rows(&mesh, m).desc;
+    }
+    if d.revision != choice.y { return; }
+    let base = bases(d);
+    let live = counts(d);
+    for (var k = 0u; k < 3u; k++) {
+        for (var j = 0u; j < live[k]; j++) {
+            let id = base[k] + j;
+            if trial {
+                if trial_rows[id].z != choice.y { return; }
+            } else if rows[id].z != choice.y { return; }
+        }
+    }
+    receipts[m] = vec4u(live, choice.y);
+}

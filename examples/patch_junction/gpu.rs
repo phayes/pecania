@@ -9,6 +9,20 @@ use reference::Report;
 use support::{Kernel, storage, take};
 use workgroup::config::WorkgroupConfig;
 
+pub mod edit;
+
+type Record = [Row; 3];
+
+fn record(item: &reference::Element) -> Record {
+    let [a, b, c] = item.vertices;
+    let [x, y, z] = item.edges;
+    [
+        [item.owner, item.copies, item.payload, 0],
+        [a, b, c, 0],
+        [x, y, z, 0],
+    ]
+}
+
 struct Table {
     surfaces: wgpu::Buffer,
     elements: wgpu::Buffer,
@@ -30,15 +44,10 @@ impl Table {
                 [start, r.patches as u32, elements.len() as u32, r.revision],
                 [v, e, f, 0],
             ]);
-            for item in r.elements.iter().flatten() {
-                let [a, b, c] = item.vertices;
-                let [x, y, z] = item.edges;
-                elements.push([
-                    [item.owner, item.copies, item.payload, 0],
-                    [a, b, c, 0],
-                    [x, y, z, 0],
-                ]);
-            }
+            elements.extend(r.elements.iter().flatten().map(record));
+            // Fixed offsets across banks. Each of three request slots
+            // can add one vertex, three edges and two faces in a round.
+            elements.extend([[[INVALID; 4]; 3]; 3 * 6]);
             start += r.patches as u32;
         }
         assert_eq!(start as usize, patches);
@@ -52,6 +61,59 @@ impl Table {
                 &vec![[INVALID; 2]; surfaces.len()],
             ),
         }
+    }
+}
+
+struct Verifier {
+    strict: Validator,
+    global: Kernel,
+    read: Kernel,
+}
+
+impl Verifier {
+    fn new(device: &wgpu::Device, lanes: u32, scratch: u32) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("junction checks"),
+            source: wgpu::ShaderSource::Wgsl(support::shader("patch_junction").into()),
+        });
+        let cfg = WorkgroupConfig::linear(lanes).with_scratch_words(scratch);
+        Self {
+            strict: Validator::with_rules(device, lanes, ValidationRules::simplicial()).unwrap(),
+            global: Kernel::new(device, &module, "inspect", Some(cfg)),
+            read: Kernel::new(device, &module, "observe", None),
+        }
+    }
+
+    // Both banks share the same checked layout. Reuse claims only
+    // between ordered dispatches, and refresh local reports every time.
+    fn encode(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        gpu: &GpuBatch,
+        mesh: &wgpu::Buffer,
+        rows: &wgpu::Buffer,
+        table: &Table,
+        skip_local: bool,
+    ) {
+        let local = self
+            .strict
+            .prepare(gpu.layout(), mesh, gpu.claims())
+            .unwrap();
+        if !skip_local {
+            local.encode(encoder);
+        }
+        let n = (table.surfaces.size() / 32) as u32;
+        self.global
+            .bind(&[
+                (0, mesh),
+                (1, rows),
+                (2, local.reports()),
+                (3, &table.surfaces),
+                (4, &table.elements),
+                (5, &table.seen),
+                (6, &table.reports),
+            ])
+            .encode(encoder, n);
     }
 }
 
@@ -85,38 +147,26 @@ pub fn inspect(
         queue.write_buffer(gpu.mesh(), 0, bytemuck::cast_slice(words));
     }
     let observed = storage(device, "reader", &vec![[0u32; 4]; n]);
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("junction checks"),
-        source: wgpu::ShaderSource::Wgsl(support::shader("patch_junction").into()),
-    });
-    let local = Validator::with_rules(device, lanes, ValidationRules::simplicial())
-        .unwrap()
-        .for_batch(&gpu)
-        .unwrap();
-    let cfg =
-        WorkgroupConfig::linear(lanes).with_scratch_words(conditions.scratch.unwrap_or(lanes));
-    let global = Kernel::new(device, &module, "inspect", Some(cfg)).bind(&[
-        (0, gpu.mesh()),
-        (1, &rows),
-        (2, local.reports()),
-        (3, &table.surfaces),
-        (4, &table.elements),
-        (5, &table.seen),
-        (6, &table.reports),
-    ]);
-    let read = Kernel::new(device, &module, "observe", None).bind(&[
-        (0, gpu.mesh()),
-        (1, &rows),
-        (3, &table.surfaces),
-        (6, &table.reports),
-        (7, &observed),
-    ]);
+    let verifier = Verifier::new(device, lanes, conditions.scratch.unwrap_or(lanes));
     let mut encoder = device.create_command_encoder(&Default::default());
-    if !conditions.skip_local {
-        local.encode(&mut encoder);
-    }
-    global.encode(&mut encoder, n as u32);
-    read.encode(&mut encoder, n as u32);
+    verifier.encode(
+        &mut encoder,
+        &gpu,
+        gpu.mesh(),
+        &rows,
+        &table,
+        conditions.skip_local,
+    );
+    verifier
+        .read
+        .bind(&[
+            (0, gpu.mesh()),
+            (1, &rows),
+            (3, &table.surfaces),
+            (6, &table.reports),
+            (7, &observed),
+        ])
+        .encode(&mut encoder, n as u32);
     let output = support::finish(
         device,
         queue,

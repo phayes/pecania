@@ -25,6 +25,7 @@ fn downstream_shader_can_link_packaged_library() {
         "simplify",
         "patch_pair",
         "patch_junction",
+        "patch_junction_edit",
         "weighted_boundary",
         "neighborhood",
         "bending",
