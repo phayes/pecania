@@ -1,26 +1,24 @@
 # Refactor plan: two tiers on one flat kernel
 
-Updated 12 December 2026. MOPMesh passed the Phase 1 Metal gate and
-implemented [Phase 2 tasks](phase2_plan.md#tasks) through P2.6, including
-CPU and GPU validation of packed meshes. [Gate A](workgroup_gate_a.md)
-measured this work on Metal. The second hardware
-backend (0.4) remains open. The [roadmap](../ROADMAP.md) tracks delivery.
-The [implementation notes](workgroup_next.md) cover the Phase 3 batch
-API, packaged kernels, default `workgroup-gpu` Rust runtime and examples
-through GPU refinement and coarsening. The [first Phase 4 experiment](device_pair.md)
-checks overlapping patches. Enable `patch-gpu` for the original patch runtime.
+Updated 12 December 2026. This plan explains the phase numbers and the
+engineering decisions behind them. Use the [roadmap](../ROADMAP.md#what-id-like-to-do-next)
+for priorities, the [README](../README.md) for current usage and the
+[paired Rust and WESL sketches](api_design.md) for the approved direction.
+The sketches are aspirational and will evolve during implementation.
+
+Phases 1–3 are implemented on Metal. A [second backend](#phase-0-foundations)
+remains open. The [implementation notes](workgroup_next.md) record the
+workgroup results and the Phase 4.0 experiments.
 
 ## Bottom line
 
-- **Two supported APIs.**
-  - The *workgroup tier*: one workgroup owns one whole mesh. Many meshes run
-    at once as many workgroups. An edit batch is one dispatch.
-  - The *device tier*: one mesh spans many workgroups, as patches with
-    ribbons, with coordination between dispatches.
-- **One layout and one edit kernel for both.** A mesh, or a patch of a
-  larger mesh, uses flat relations (edge to vertices, face to edges,
-  edge to faces and vertex to edge) and the same local edit functions. The device
-  tier adds only partitioning, ribbons and coordination between patches.
+- **One writer workgroup per mesh today.** `mopmesh::workgroup` is public
+  in both languages. Many meshes can run in parallel. Independent read-only
+  rows can use more groups without partitioning the mesh.
+- **Coordinated patches for a future device tier.** A larger surface can
+  use flat relations per patch and the same local edit functions. The
+  proposed `mopmesh::device` adds partitioning, ribbons, global identity
+  and coordination between dispatches.
 - **Functions take the caller's buffers.** The WESL core declares no bindings
   and no entry points. Functions take storage pointers, so they need WGSL's
   `unrestricted_pointer_parameters` and the `phayes/wgpu` fork. There is no
@@ -32,12 +30,10 @@ checks overlapping patches. Enable `patch-gpu` for the original patch runtime.
   caller provides, so mesh size is not tied to workgroup memory. Device
   limits still apply: a storage binding is 128 MiB by default, and IDs and
   offsets are 32-bit words with a few bits reserved.
-- **Today's patch code stays working until the device tier replaces it.** It
-  is frozen meanwhile: no new features and no port to Nibe.
+- **The original patch runtime is frozen.** Keep `patch-gpu` building
+  and tested until Phase 4 replaces it.
 
-What this adds, changes and removes:
-
-| | Now | After |
+| | Legacy patch code | Workgroup implementation and device goal |
 |---|---|---|
 | Stored mesh | Patch arena, masks, owner tables, per-patch ID maps | Flat relations per mesh or patch, plus a small descriptor |
 | WESL core | Value helpers, plus modules that fix bindings at group 1 | Binding-free functions over storage pointers |
@@ -50,14 +46,16 @@ What this adds, changes and removes:
 
 All by the owner on 8 December 2026, after the spike.
 
-1. The workgroup tier is a first-class API and supports meshes of any size.
-2. The device tier is a first-class API and is not dropped.
+1. The workgroup tier supports meshes within storage and indexing limits.
+2. The device tier remains a separate goal.
 3. Guidance on when to move from the first to the second comes last, from
    benchmarks.
 4. The device tier is rebuilt on the workgroup tier's kernel and layout.
 5. The initial integration used a path dependency on `/opt/nibe` for joint
    development. The 11 December migration uses the published crates (step 0.2).
-6. The plan and doc updates live on the spike branch.
+6. The plan and documents originated on the spike branch. The recorded
+   [revision map](workgroup_next.md#reproducing-earlier-measurements) links
+   earlier measurements to the rebased history.
 7. The legacy patch code is frozen until Phase 4 replaces it. It keeps
    building on the fork and its tests keep passing, but it gets no new
    features, no port to Nibe, and no fix for the settle failure the spike
@@ -85,9 +83,14 @@ By the owner on 9 December 2026, after the review of Phase 1:
    only the checks containment needs. A status such as "invalid topology"
    is a best-effort diagnostic, not a promise to detect bad input.
 
-Following from the spike's result and decision 4, and not stated separately
-by the owner: inside one workgroup the mesh has no patches or ribbons (the
-spike's variant A), and lane-per-patch is not pursued.
+The workgroup implementation uses the spike's variant A. A single mesh
+has no internal patches or ribbons.
+
+On 12 December 2026 the project adopted a [joint Rust and WESL API
+direction](api_design.md). Write both consumer examples first. Make the
+WESL functions useful with application bindings, expose the same algorithms
+through ready-made operations in Rust and preserve access to raw storage.
+Evaluate changes against independent consumers before stabilizing names.
 
 ## Design decisions and open questions
 
@@ -118,12 +121,14 @@ behind the first three decisions.
    can give transitive imports different names.
 6. **Device tier design (Phase 4).** The [first experiment](device_pair.md)
    verifies flat ribbons, owners, IDs and bounded retries for two patches.
-   More replicas, partitioning and slicing remain open.
+   The [junction experiment](workgroup_next.md#phase-40-experiment) adds
+   three- and four-way coverage, contention, rollback and growth. The
+   cost study, general partitioning and slicing remain open.
 
 ## Phases
 
-Each phase lists its steps and what "done" means. Later phases are less
-detailed on purpose; each gets its own plan when it starts.
+The steps below record original requirements and later decisions.
+The [delivery checklist](../ROADMAP.md#refactor-phases) tracks completion.
 
 ### Phase 0: foundations
 
@@ -272,8 +277,9 @@ owner's decisions on open decisions 1 to 3 (8 December 2026).
       invalid-topology reports mean. P2.1 added checked descriptor loads.
       Only the batch layout check can establish cross-mesh disjointness.
 
-Done when the library kernel passes the validator and CPU-model tests on
-mixed batches, and its benchmark is within noise of the spike's variant A.
+The original performance target was parity within measurement noise.
+The [Phase 1 gate](spike_workgroup_mesh.md#phase-1-benchmark-gate-p17)
+records the accepted measurements alongside the CPU and GPU checks.
 
 ### Phase 2: the rest of the workgroup tier
 
@@ -371,55 +377,54 @@ preserves parent triangles in projection, including per-side attributes.
 
 ### Phase 3: public runtime and standalone kernels
 
-3.1 **Entry-point wrappers.** Optional WESL modules that declare bindings and
-    entry points for callers who want a ready-made kernel. The packaged
-    [validator](../shaders/kernels/validate.wesl) and [summary](../shaders/kernels/summary.wesl)
-    link directly as read-only kernel roots. The [projected legalizer](../shaders/kernels/legalize.wesl)
-    is a bounded read-write kernel with protection flags.
+Phase 3 delivered the first public runtime. Its [API follow-up](../ROADMAP.md#what-id-like-to-do-next)
+is tracked separately so that an implemented operation and an approved
+design sketch have distinct status.
 
-3.2 **Rust runtime, behind a feature.** Upload of mesh batches, encoding into
-    the caller's command encoder, borrowed input and output buffers. No
-    submits or readbacks inside operators. [BatchScratch](../README.md#share-scratch-between-ordered-batches)
-    can serve multiple independent batches in submission order, including
-    CPU uploads and GPU builds. The default is private scratch allocated
-    once per batch and reused across the passes in 1.6. The frozen patch
-    runtime retains its original allocation policy until removal in 4.3.
+3.1 **Packaged kernels.** The [validator](../shaders/kernels/validate.wesl)
+and [summary](../shaders/kernels/summary.wesl) link directly as read-only
+roots. The [projected legalizer](../shaders/kernels/legalize.wesl) is a
+bounded read-write kernel with protection flags. The next pass extracts
+whole-mesh behavior shared by these wrappers and custom shaders.
 
-3.3 **Examples and README.** Rewrite the examples on the new API, then the
-    README, which documents only what is implemented.
+3.2 **Rust GPU runtime.** Default feature `workgroup-gpu` provides upload,
+borrowed buffers and reusable passes. Recording into the caller's encoder
+leaves submission and readback to the application. Private scratch is the
+default. [BatchScratch](../README.md#share-scratch-between-ordered-batches)
+can serve batches in submission order, including CPU uploads and GPU builds.
 
-3.4 **What the public Rust API keeps from the CPU side.** The roadmap's
-    earlier note stands: the public Rust API is for running the GPU shaders,
-    and CPU code used only to check the GPU belongs behind a non-default
-    feature. The CPU validator and layout check are not such code: callers
-    with unverified input need them, so they become public here, with the
-    builder. Brought forward after Gate A in the experimental
-    [workgroup API](../src/workgroup.rs).
+3.3 **Consumer documentation.** The [README](../README.md) starts with
+working workgroup examples. Keep proposed signatures in the [design
+guide](api_design.md) until [consumer tests](api_design.md#how-we-will-test-the-design)
+demonstrate them.
+
+3.4 **CPU API.** The [builder, layout and validators](../src/workgroup.rs)
+work with both GPU features disabled. Reference edit models remain in the
+test harness.
 
 ### Phase 4: the device tier on the kernel
 
-4.0 **Design and spike first.** This is a gate, not a formality. To settle:
-    - how a patch stores ribbon elements in the flat layout, and how the
-      in-patch kernel treats them;
-    - ownership, and mesh-wide against patch-local IDs;
-    - the cross-patch protocol. Today's bid-then-act rounds are the starting
-      point, and the deferred review of bid-then-act against RXMesh's
-      try-lock loop belongs here;
-    - partitioning, including what replaces the GPU build's sort and scan
-      (Nibe's device-wide algorithm convention);
-    - how much ribbon a patch needs for a complete walk around each of its
-      vertices, and how a true mesh boundary is told apart from the edge of
-      a patch's copy;
-    - whether attributes are stored once or copied with ribbons, who may
-      write a copied element, and when copies are refreshed;
-    - identity and provenance of an element that moves between patches;
-    - allocation across patches, patch slicing and rebalancing;
-    - recovery when a coordinated edit fails part-way;
-    - which of the kernel's preconditions the device tier's wrappers must
-      establish before calling it;
-    - what a valid mesh is across patches (ribbons, ownership and copies
-      included), what containment means there, and which validator checks
-      it (decision 9).
+4.0 **Design and experiments.** [Two patches](device_pair.md) established
+a seam split and bounded recovery. The [junction work](workgroup_next.md#phase-40-experiment)
+extends this to multiple owners and replicas. Measure the coordination
+cost before selecting a general protocol. Several decisions remain.
+
+- Which ribbon elements guarantee complete owner fans across arbitrary
+  partitions, and how do we distinguish physical boundaries from cuts?
+- How do we assign global identity, replicate attributes and refresh
+  copies when ownership changes? Which invariants can a validator check
+  without a trusted global table?
+- What preconditions must the driver establish for the local kernel?
+  How do we maintain containment, bound retries and preserve a published
+  snapshot when one patch fails?
+- How do the current bids compare with neighbor locks and rescheduling?
+  Do deferred queues or partial trial copies earn their cost?
+- How should partitioning, allocation, slicing and rebalancing use
+  device-wide primitives? What replaces the original GPU sort and scan?
+
+Before exposing a device API, apply the [same consumer tests](api_design.md#how-we-will-test-the-design)
+to operations shared with the workgroup tier. Keep patch coordination
+explicit in both languages.
 
 4.1 **Build it.** Parity with the legacy tests covers queries and flips. The
     legacy code has no cross-patch splits or insertions, so those need their
@@ -485,7 +490,7 @@ device tier may need some of them.
 | Sparse-request processing and dispatch fusion | 2.7 (dirty elements only) on the workgroup tier; Phase 4 for the device tier |
 | Collapses, QEM simplification | 2.8, after refinement works |
 | Isotropic remeshing | After 2.8; not scheduled |
-| Face-corner attributes, attribute-aware import | After 2.2; not scheduled |
+| Face-corner attributes and import | Transfer examples in 2.2 and 2.5, reusable policies in the [API pass](../ROADMAP.md#what-id-like-to-do-next). General import is unscheduled |
 | GPU-side buffer allocation and recycling | 2.4 within a mesh; pools across meshes not scheduled |
 | Robust constrained Delaunay, constraint recovery, parent-to-child refinement, adaptive heightfield example | 2.7 |
 | Legacy phase 5 steps 5 and 6 (cross-patch cost, lock review) | Superseded by 4.0 |
@@ -518,8 +523,8 @@ partitioner has a measured workload.
 - **One workgroup is at most 256 lanes** at WebGPU's default limit. The
   workgroup tier handles a large mesh correctly but slowly; that is what the
   device tier is for.
-- **The device tier is experimental.** The two-patch publication rule
-  needs new evidence at shared vertices with three or more owners.
-  Keep layout changes cheap until the design gate has passed.
+- **The device tier is experimental.** Fixed junctions exercise shared
+  vertices, but the tests assume a known global table. Keep layouts
+  flexible until partitioning and scheduling have been measured.
 - **Two code paths exist until Phase 4 lands.** The legacy code gets no
   fixes beyond keeping its tests passing.

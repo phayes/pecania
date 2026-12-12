@@ -1,16 +1,23 @@
-# Workgroup API and next steps
+# Workgroup implementation notes and device experiments
 
-Updated 12 December 2026. The current [Rust and WESL API](../README.md)
-uses `mopmesh::workgroup`. Rust enables `workgroup-gpu` by default.
-The original runtime is available with `patch-gpu`. The
-[roadmap](../ROADMAP.md#refactor-phases) tracks completion and the
-[implementation notes](#1-let-another-crate-own-a-batch) below record
-the decisions since [Gate A](workgroup_gate_a.md).
+Updated 12 December 2026. These notes record what was built and measured.
+The [roadmap](../ROADMAP.md#what-id-like-to-do-next) tracks priorities.
+See the [README](../README.md) for current Rust and WESL usage and the
+[API design](api_design.md) for aspirational consumer examples.
 
-## Recommended direction after the first device experiment
+- [Independent workgroup tests](#independent-workgroup-tests) run with
+  the default `workgroup-gpu` runtime.
+- [Phase 4.0](#phase-40-experiment) covers junctions, recovery and the
+  open cost study.
+- [Implementation history](#1-let-another-crate-own-a-batch) starts with
+  the public batch builder after [Gate A](workgroup_gate_a.md).
+- [Earlier measurements](#reproducing-earlier-measurements) map benchmark
+  revisions to the rebased history.
+
+## What the measurements tell us
 
 Keep **one writer workgroup per independently edited mesh**. One group
-can select conflicting edits, reserve complete rows and publish the new
+can resolve conflicts, reserve complete rows and publish the new
 counts. For read-only face queries, distribute independent rows across
 more groups on the same layout. The [measurements](face_queries.md)
 show why this matters for a batch dominated by one large mesh. Keep the
@@ -25,7 +32,7 @@ example for now. Sixteen rounds per list worked well on this device
 because no tile can reactivate between two list refreshes. A scheduler
 that admits new jobs during a phase has different requirements.
 
-## Proposed next stages
+## Verification and device experiments
 
 ### Independent workgroup tests
 
@@ -49,10 +56,19 @@ the exact set of manual exclusions.
 
 ### Phase 4.0 experiment
 
-The [two-patch experiment](device_pair.md) proved a seam split and a
-bounded retry for one pair. The next question is whether a local edit
-can keep **all** copies consistent when a third patch shares a vertex.
-Keep this work in examples until the ownership rules survive these tests.
+The [two-patch experiment](device_pair.md) demonstrated a seam split and
+a bounded retry. The junction experiment asks whether a local edit can
+keep **all** copies consistent when more patches share a vertex. These
+examples use fixed partitions. They expose no public device API.
+
+| Stage | State |
+|---|---|
+| [A. CPU reference](#a-establish-an-independent-reference-for-three-patches) | Complete for three- and four-way junctions |
+| [B. GPU validation](#b-validate-a-snapshot-without-editing-it) | Complete on Metal |
+| [C. Contested publication](#c-publish-a-contested-edit-across-three-patches) | Complete on Metal for fixed request slots |
+| [D. Recovery and growth](#d-exercise-failure-growth-and-reuse) | Complete on Metal through one bounded capacity retry |
+| [E. Cost study](#e-measure-the-cost-before-defining-the-device-api) | In progress. No scheduling decision yet |
+| [F. Device API](#f-turn-the-evidence-into-an-api) | Awaiting E and the [independent workgroup consumers](api_design.md#how-we-will-test-the-design) |
 
 ### A. Establish an independent reference for three patches
 
@@ -87,7 +103,7 @@ can detect even a wrong label shared by all copies.
 
 ### B. Validate a snapshot without editing it
 
-Run `cargo test --release --example patch_junction -- --include-ignored`
+Run `cargo test --release --example patch_junction -- --include-ignored --skip _benchmark`
 on a GPU. The [driver](../examples/patch_junction/gpu.rs) records three
 ordered passes. Strict local validation runs one group per patch.
 The [surface check](../examples/shaders/patch_junction.wesl) rejects
@@ -227,11 +243,12 @@ remaining limitations for [Phase 4.0](refactor_plan.md#phase-4-the-device-tier-o
 
 ### F. Turn the evidence into an API
 
-Only after the experiment, try a separate Rust consumer that prepares
-resources once, records edits and queries on its own encoder and reads
-results on the GPU. Reuse the workgroup conventions for planning,
-borrowing buffers, reporting shortfalls and retaining pipelines.
-Keep scheduling policy private until a second workload needs it.
+Once the cost study and workgroup consumer tests are complete, try
+`mopmesh::device` in a separate Rust project and an application-owned
+WESL pipeline. Reuse [planning, preparation and reporting conventions](api_design.md#conventions-to-prove).
+Show explicitly how a consumer names a global element, checks the published
+revision and recovers from a refusal. Keep the request slot count, priority
+encoding, copy strategy and scheduling policy private.
 
 Then test real partitioning, ribbon maintenance and slicing. Compare
 queries and flips with the existing patch suite. Give cross-patch
@@ -257,30 +274,19 @@ Implemented in [`mopmesh::workgroup`](../src/workgroup.rs), with
 topology and scratch without allocating storage for unused vertices or
 spare rows. The packer and validators are available outside tests.
 
-Bring part of 3.4 forward. Give the workgroup tier an experimental
-`mopmesh::workgroup` module alongside the existing patch API. Use indexed
-triangles and a vertex count, so callers can keep their own positions,
-including formats the library never sees. Reserve optional spare rows
-by kind. Validate winding, boundaries, one fan and unique edges. Retain
-the existing rule allowing isolated vertices and opposite-winding
-triangle pairs. Keep the topology contract identical on CPU and GPU.
-An [optional simplicial rule](../README.md#require-a-simplicial-surface)
-rejects opposite-winding pairs after all mandatory checks pass.
+This brought part of 3.4 forward. The public builder takes indexed
+triangles and a vertex count. Callers can keep positions in their own
+format and reserve spare rows by kind. The builder checks winding,
+boundaries, one fan per vertex and unique edges. Isolated vertices and
+opposite-winding triangle pairs are allowed. An [optional simplicial rule](../README.md#require-a-simplicial-surface)
+rejects the latter.
 
-- Plan the layout and check arithmetic before allocating the large packed
-  buffer. Return the required words for topology, claims and edits and
-  rows for each attribute domain. Validate actual application bindings
-  including per-face corners. Support raw packed input with the same
-  disjointness checks and topology diagnostics. Keep the validated words
-  immutable on the CPU.
-- Report the initial counts alongside the bases and capacities. Only bases
-  and capacities are stable after an upload. An element ID belongs to
-  one batch, mesh and kind. A flip preserves an edge slot, but changes
-  the endpoints it denotes.
-- Exercise this through an external integration test. Include inputs of
-  different sizes, empty meshes, isolated vertices, spare capacity,
-  short arrays, damaged descriptors and impossible size requests.
-  Reuse the same packer in the existing GPU tests.
+The [layout contract](../README.md#one-workgroup-per-mesh) covers planning,
+raw packed input, attribute strides and initial counts. Bases and capacities
+remain stable within an allocation after edits. A flip can preserve an
+edge slot while changing its endpoints. Integration tests cover mixed sizes,
+empty meshes, isolated vertices, spare capacity, short arrays, damaged
+descriptors and impossible sizes.
 
 ## 2. Prove the GPU boundary with a consumer
 
@@ -292,13 +298,11 @@ descriptor refusal, insufficient claims, invalid rows and a failed Nibe
 reduction. The [shader](../examples/shaders/workgroup.wesl) uses eight
 storage buffers including the application lock table.
 
-Bring forward a narrow part of 3.1–3.3. Keep the host runtime opt-in for
-this tier. Keep the WESL functions usable without its choices of bindings.
-A prepared operation owns its pipeline and bind group. Recording an
-operation takes a caller encoder and does no submission, readback or
-per-dispatch allocation. Check binding sizes, device limits, workgroup
-configuration and dispatch limits during setup. Allow storage buffers
-to be reused by consecutive operations.
+This brought parts of 3.1–3.3 forward. The runtime is now enabled by
+default. WESL functions remain usable with both Rust GPU features
+disabled. Setup checks bindings, device limits and launch dimensions.
+Recording takes the caller's encoder and performs no GPU allocation,
+submission or readback.
 
 [Shared scratch](../README.md#share-scratch-between-ordered-batches)
 is now opt-in. Reserve the largest claim binding and largest edit binding
@@ -310,51 +314,38 @@ The [submission test](../tests/flat_gpu.rs) records the last writer first
 and verifies an earlier result copied out before the overwrite. The CPU
 can read that copy after both submissions finish.
 
-The acceptance test uses one command encoder and one submission. Build
-two meshes with distinct vertex bases. Bind positions and corner UVs
-owned by the application. Compute summaries, apply a custom flip rule,
-compute new summaries in a second output and consume both on the GPU.
-Read back once at the end. Include one protected seam and one editable
-diagonal. Check topology, unchanged protected values, transferred corners,
-and detection of a stale summary.
+The example uses one encoder and one submission. It measures two meshes
+with distinct bases, applies a custom rule and consumes both old and new
+summaries on the GPU. One protected seam survives. The other diagonal
+changes and the old summary becomes stale. Three requirements follow.
 
-- Keep refusal visible without trusting offsets in a refused descriptor.
-  Use one slot per dispatched mesh. Initialize every attempted result,
-  including rejection, and test after a successful run over dirty scratch.
-  Keep the low-level flip functions' no-write contract. Reserve trusted
-  space up front if the consumer already uses eight storage bindings.
-- Keep the caller in charge of the descriptor revision. The example
-  increments it once per batch that commits changes on that mesh.
-  A summary captures the revision it read. Geometry caches also need a
-  position revision from the application. Treat revision wrap as requiring
-  cache invalidation. Avoid a CPU copy of current GPU counts.
-- Validation runs once after import or untrusted writes. If a GPU producer
-  is unverified, require a valid status before a consuming operation,
-  including when both passes share an encoder. Exercise stale success,
-  scratch exhaustion and bad topology separately.
+- Use a trusted, dispatch-indexed slot for each attempted mesh. Refused
+  descriptors cannot supply result offsets. The low-level flip functions
+  leave storage untouched on refusal.
+- Advance the revision once per changed mesh in a batch. Capture the
+  revision in each summary and invalidate caches before wrap. Track
+  position changes separately from topology.
+- Require a current successful validation after untrusted writes, even
+  when the validation and consumer share an encoder. Test a stale
+  success, short scratch and invalid connectivity separately.
 
 ## 3. Attributes and constraints before allocation
 
-The [policy helpers](../shaders/workgroup/policy.wesl) cover 2.2 and 2.3 for
-flips. The consumer checks both UV endpoints and explicit locks on both
-faces, the diagonal and all four vertices. Shader tests exercise all nine
-face rotations with nonzero bases. Future edits need the same protection
-rules and their own transfer and inheritance policies.
+The [policy helpers](../shaders/workgroup/policy.wesl) cover 2.2 and 2.3
+for flips. The consumer checks both UV endpoints and explicit locks on
+both faces, the diagonal and all four vertices. Shader tests exercise all
+nine face rotations with nonzero bases. The [split tests](../examples/support/split_tests.rs)
+also check chart-specific samples and inherited feature labels.
 
-Specify policies in terms of old and new local IDs. Build
-on the flip delta. A locked edge cannot be removed, a protected vertex
-cannot have its incident edges changed, and an attribute discontinuity
-cannot silently disappear. In particular a corner UV can differ across
-the two faces sharing a vertex. The earlier flip consumer test uses a value
-that follows the vertex and cannot prove seam preservation. Test the
-policy on discontinuous values and keep it in the consumer when the rule
-depends on an application format.
+The [proposed transfer conventions](api_design.md#attribute-transfer-and-recovery)
+build on these maps. They must preserve distinct values at corners
+sharing a geometric vertex and distinguish changed, moved and retired rows.
 
 ## 4. Grow by one fixed-cost operation
 
 [Fixed-cost reservation](../shaders/workgroup/growth.wesl) and its
 [workgroup tests](../tests/niffer/flat_growth.test.wesl) implement the
-first step below. The contract for the caller is
+reservation step for growing edits. Callers follow these rules.
 
 - Start with a checked descriptor and a snapshot of the live counts.
   Resolve conflicts first. Assign stable keys such as parent face IDs.
@@ -379,14 +370,12 @@ first step below. The contract for the caller is
   and revision once. No lane may abandon an admitted edit.
 
 [Interior face insertion](../examples/insert.rs) now exercises 2.4 and the
-first part of 2.5 on Metal. The CPU triangle model checks the admitted
-parents and every transferred attribute, including a shuffled 648-face
-grid at five lane counts. Recheck on another hardware backend. A
-request identifies a face and a point strictly inside it in a declared
-domain. A point on an edge belongs to the later split operation. Snapshot
-the live counts once. Reject bad geometry and resolve conflicting requests
-before allocating. Keep one request per face or supply a deterministic
-tie-breaker for duplicates.
+first part of 2.5 on Metal. The CPU triangle model checks admitted
+parents and transferred attributes, including a shuffled 648-face grid at
+five lane counts. A request identifies a face and a point strictly inside
+it in a declared domain. A point on an edge requires a split. Reject bad
+geometry and resolve conflicts before allocating. Keep one request per
+face or supply a deterministic tie-breaker for duplicates.
 
 1. Count available winners across every required resource. One insertion
    needs one vertex, three edges, two additional faces and all associated
@@ -455,11 +444,10 @@ the continuous height and scalar errors independently of ranking.
 
 ## 7. Device tier
 
-The [first device experiment](device_pair.md) checks local meshes,
-overlap, owner coverage and stale ribbon data. A seam split exercises
-capacity failure and a partially staged edit. It uses the workgroup
-split kernel in both copies, with a separate driver for ownership,
-global IDs, failure handling and publication.
+The [pair](device_pair.md) and [junction](#phase-40-experiment) examples
+reuse the local workgroup split kernel. The driver handles ownership,
+global IDs, errors and publication across patches. See [stage E](#e-measure-the-cost-before-defining-the-device-api)
+for the measurements needed before generalizing the driver.
 
 ## Reproducing earlier measurements
 

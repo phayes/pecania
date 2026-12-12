@@ -1,6 +1,7 @@
-## NOTE: PRIVATE EXPLORATION PROJECT - NOT READY FOR EXTERNAL USE. 
-
 # MOPMesh
+
+> **Private exploration project.** MOPMesh is not ready for external use.
+> APIs and buffer layouts can change.
 
 MOPMesh is an experimental WESL library for GPU triangle meshes. Pack
 independent meshes together and dispatch **one workgroup per mesh**.
@@ -15,9 +16,10 @@ owns positions, attributes and scheduling.
 - [Use the original patch API](docs/patch_runtime.md) for a mesh distributed
   across workgroups. Enable the `patch-gpu` feature for this runtime.
 
-APIs and buffer layouts can change. The workgroup implementation runs
-on Metal. Measurements on a second physical backend and a new device
-tier for large meshes are [open work](ROADMAP.md).
+This guide describes the **implemented API**. The [API design](docs/api_design.md)
+shows aspirational Rust and WESL examples that may change during implementation.
+The workgroup implementation runs on Metal. A second physical backend and
+a public device tier for large meshes are [open work](ROADMAP.md#acceptance-gates).
 
 ## Run a query from Rust
 
@@ -62,7 +64,7 @@ topology, [validate it](#upload-and-validate-with-wgpu) before use.
 | [recover](examples/recover.rs) | Recover a missing constraint between existing vertices |
 | [heightfield](examples/heightfield.rs) | Refine samples to a vertical error tolerance and preserve a coarser level |
 | [patch_pair](examples/patch_pair.rs) | [Split a seam](docs/device_pair.md) across two overlapping patches and publish both together |
-| [patch_junction](examples/patch_junction/main.rs) | [Check all copies](docs/workgroup_next.md#a-establish-an-independent-reference-for-three-patches) at three- and four-patch junctions |
+| [patch_junction](examples/patch_junction/main.rs) | [Validate junctions, resolve competing splits and retry after growth](docs/workgroup_next.md#phase-40-experiment) in the device experiment |
 
 Use the same command with the desired example name.
 
@@ -189,8 +191,10 @@ assert_eq!(batch.words().len(), sizes.mesh_words as usize);
 Upload `batch.words()` as a storage array of `u32`. Scratch lengths are
 also in words. For application arrays, supply the actual bound length in
 shader elements and the number of entries per vertex, edge or face.
-Capacities include spare rows. Descriptors describe the initial upload.
-After GPU edits use the device's current topology, counts and revisions.
+Capacities include spare rows. CPU descriptors describe the initial upload.
+Bases and capacities stay fixed for that allocation. After GPU edits use
+the device's current topology, counts and revisions. A [live summary](#record-a-live-summary)
+reads the current counts without rebuilding the batch.
 
 Use `Batch::from_words` to validate and adopt an existing buffer.
 `check_layout` and `validate_packed` also work on borrowed data with
@@ -989,10 +993,9 @@ niffer check   # compile the WESL tests; no GPU needed
 niffer test    # run them on the GPU
 ```
 
-See the [roadmap](ROADMAP.md) for implementation plans, the
-[refactor plan](docs/refactor_plan.md) for where the design is heading, the
-[technical design](MOPMesh_Technical_Design.md) for architecture, and the
-[benchmark notes](docs/approximate_benchmark.md) for timing methodology.
+See the [roadmap](ROADMAP.md) for priorities, the [technical design](MOPMesh_Technical_Design.md)
+for architecture, the [refactor plan](docs/refactor_plan.md) for phase details
+and the [benchmark notes](docs/approximate_benchmark.md) for timing methodology.
 
 The [patch runtime](docs/patch_runtime.md) follows [RXMesh](https://github.com/owensgroup/RXMesh)'s patch/ribbon architecture and uses Alum as a
 best-effort CPU reference in tests; results may differ from Alum's where our

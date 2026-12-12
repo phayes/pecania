@@ -1,9 +1,14 @@
-# Workgroup tier design review
+# Workgroup tier design review at P2.4
 
-11 December 2026 · Recommendations after P2.4 and the Nibe 0.2 migration.
-The [agreed plan](phase2_plan.md) remains the baseline. This assessment
-describes the P2.4 snapshot. See [next stages](workgroup_next.md) for
-progress since then.
+> **Historical review, 11 December 2026.** This assessment covers
+> [P2.4 reductions](phase2_plan.md#tasks) and the Nibe 0.2 migration.
+> For current usage see the [README](../README.md). The [API design](api_design.md)
+> contains the subsequent approved direction and aspirational examples.
+
+Several recommendations have since been implemented. The [public builder](../src/workgroup.rs),
+[GPU consumer](../examples/workgroup.rs) and [insertion example](../examples/insert.rs)
+exercise the contracts discussed below. The [implementation notes](workgroup_next.md)
+record the evidence. This review preserves the reasoning at that checkpoint.
 
 ## Keep the ownership model. Change what we prove next.
 
@@ -24,13 +29,13 @@ mesh or changing its IDs. The [face query experiment](face_queries.md) now measu
 
 ## Move one application through the API earlier
 
-Today a downstream shader can import the [flip functions](../shaders/workgroup/batch.wesl)
-and the [read-only queries](../shaders/workgroup/query.wesl). A Rust caller
-cannot build their input through the public API. The [flat builder](../src/workgroup/harness/layout.rs)
-is test-only, the [flip harness](../src/workgroup/harness/kernel.rs) allocates a
-uniform and bind group each time it encodes, and the [query harness](../src/workgroup/harness/query.rs)
-uploads and reads everything. Those helpers work for tests. Turning them
-directly into a public runtime would make the test workflow the default.
+At P2.4 a downstream shader could import the [flip functions](../shaders/workgroup/batch.wesl)
+and [read-only queries](../shaders/workgroup/query.wesl). Rust callers had
+no public builder. The [flat builder](../src/workgroup/harness/layout.rs)
+was test-only, the [flip harness](../src/workgroup/harness/kernel.rs) allocated
+a uniform and bind group each time it encoded, and the [query harness](../src/workgroup/harness/query.rs)
+uploaded and read everything. Turning those helpers directly into a public
+runtime would have made the test workflow the default.
 
 After P2.5 and P2.6, bring a small part of Phase 3 forward. Keep it
 experimental until an independent consumer can do all of the following.
@@ -55,12 +60,12 @@ workgroup and device tiers to expose the same storage or scheduling.
 
 **Validation has three scopes.** Host layout checks establish disjoint
 ranges across meshes. Operation setup checks actual binding lengths,
-strides, scratch and device limits. Mesh validators check topology. Today
-`check_layout` receives no attribute lengths and computes attribute ends in
+strides, scratch and device limits. Mesh validators check topology. At P2.4
+`check_layout` received no attribute lengths and computed attribute ends in
 `u64`. A base near `u32::MAX` can pass disjointness and still wrap in
 `base + id` or `3 * (face_base + face) + corner`. Test these explicitly.
-Agree whether padded buffers are allowed. The CPU currently requires exact
-length while the shader accepts a valid prefix.
+Agree whether padded buffers are allowed. The CPU then required exact
+length while the shader accepted a valid prefix.
 
 **Give every attempted mesh a fresh outcome.** A bad descriptor cannot
 safely address its own result block. The existing flip kernel leaves that
@@ -79,7 +84,7 @@ element ID for diagnostics. Compare CPU and GPU on the agreed scope, using
 one mutation per invariant plus a few faults that trigger multiple checks.
 
 **Separate identity from freshness.** An edge ID survives a flip while its
-endpoints change. The descriptor's `revision` is caller-owned today. Decide
+endpoints change. At P2.4 the caller owned the descriptor's `revision`. Decide
 who advances it before exposing caching. Keep batch identity and mesh index
 with host handles. Invalidate topology-derived data on edits and geometry
 results on position changes too. Keep live counts on the GPU when edits

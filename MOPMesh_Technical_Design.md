@@ -1,11 +1,12 @@
 # MOPMesh technical design and feasibility assessment
 
-Rust / WESL / WebGPU • first written 26 November 2026 • revised 11 December 2026
+Rust / WESL / WebGPU • first written 26 November 2026 • revised 12 December 2026
 
-This document describes the architecture MOPMesh is moving to, the code that
-exists today, and how the two relate. The [refactor plan](docs/refactor_plan.md)
-has the phases and open decisions, the [roadmap](ROADMAP.md) tracks progress,
-and the [README](README.md) documents the API that is implemented now.
+Use this document for the architecture and its evidence. The [roadmap](ROADMAP.md)
+tracks delivery and the [refactor plan](docs/refactor_plan.md) records phase
+decisions. The [README](README.md) covers current usage. The [API design](docs/api_design.md)
+pairs Rust and WESL consumer sketches. Those sketches are aspirational
+and may change during implementation.
 
 ## Executive summary
 
@@ -14,23 +15,18 @@ inspired by RXMesh, the Ribbon-matriX Mesh architecture introduced in 2021 and
 extended to dynamic topology in 2025. Its goal is GPU-resident triangle mesh
 processing on multiple GPU vendors, without a CUDA dependency.
 
-The design has two supported tiers built on one stored layout and one edit
-kernel:
+The workgroup tier is available in Rust and WESL as `mopmesh::workgroup`.
+One writer workgroup owns each mesh. The [Rust builder](src/workgroup.rs)
+packs and validates independent meshes. The default [GPU runtime](src/workgroup/gpu.rs)
+prepares operations for the application's encoder. A shader author can
+also use the [WESL functions](shaders/workgroup/) directly, including
+traversal, selection, growth and edit operations.
 
-- In the **workgroup tier**, one workgroup owns one whole mesh. Its
-  invocations cooperate on that mesh, and many meshes run at once as many
-  workgroups. An edit batch is one dispatch.
-- In the **device tier**, one mesh spans many workgroups as patches with
-  ribbons, as in RXMesh, with coordination between dispatches. Each patch is
-  stored and edited as the workgroup tier stores and edits a mesh.
-
-The workgroup tier implements flips, traversal and reductions. Its WESL
-modules are importable. The flat Rust builder and GPU runners are test-only.
-
-The public Rust runtime still uses the legacy patch-and-ribbon implementation for static queries, typed attributes, GPU construction, and edge
-flips inside patches and across patch borders. It works and is tested, but it
-is slow and heavy on small meshes, and it is frozen until the device tier is
-rebuilt.
+The future device tier will distribute a surface across overlapping
+patches. The [two-patch](docs/device_pair.md) and [junction](docs/workgroup_next.md#phase-40-experiment)
+examples test how those patches coordinate a split. The original
+[patch runtime](docs/patch_runtime.md) remains available under `patch-gpu`
+while the experiments run. It is frozen.
 
 A spike on 8 December 2026 measured the workgroup tier's design on meshes of
 about 8K faces. It settled Delaunay flips 31–167x faster than the legacy code
@@ -60,8 +56,9 @@ Performance parity with CUDA RXMesh is unproven.
 
 | Gate | Evidence required | State |
 |---|---|---|
-| Workgroup tier viable | Correct queries and edits on whole meshes in one workgroup; a measured advantage over the legacy code at small sizes | Shown for flips only, by the spike |
-| Device tier viable | Conflict-free edits across patches on the flat layout; bounded retries; no topology corruption | Not started; the legacy code shows cross-patch flips are possible |
+| Workgroup tier viable | Whole-mesh queries and edits, with an advantage on small meshes | Demonstrated on Metal. The direct comparison with the legacy runtime covers flips |
+| API usable from both languages | Independent Rust and WESL consumers of the same operations | [Basic checks](tools/check_consumer.py) exist. [Paired acceptance cases](docs/api_design.md#how-we-will-test-the-design) are planned |
+| Device tier viable | Conflict-free publication across patches, bounded retries and preservation on failure | Demonstrated on fixed fixtures. General partitioning, slicing and [cost measurements](docs/workgroup_next.md#e-measure-the-cost-before-defining-the-device-api) remain open |
 | Switchover understood | Both tiers measured on the same meshes across sizes and batch counts | Not started |
 | Production viable | More than one vendor and backend, reliable capacity handling, stable contracts and packaging | Not started |
 
@@ -123,29 +120,36 @@ candidates for investigation, not validated RXMesh execution paths. \[5–6\]
 | Stored mesh | Flat relations per mesh | The same flat relations per patch, plus ribbons and ownership |
 | Parallelism | Invocations cooperate within a mesh; many meshes run at once | Patches run at once, with coordination between dispatches |
 | An edit batch | One dispatch | Several coordinated dispatches |
-| Suits | Many small and medium meshes | One large mesh |
-| State | Flips, traversal and reductions implemented | Planned; today's patch code is its predecessor |
+| Target workload | Batches of independent meshes | One surface needing parallel edits across patches |
+| State | Default runtime and importable WESL | Experimental examples only |
 
-One workgroup has at most 256 invocations at WebGPU's default limit. The
-workgroup tier therefore handles a mesh of any size correctly, but a single
-large mesh uses a small part of the GPU. The device tier exists for that
-case. Where the switch pays is to be measured, not assumed.
+One workgroup has at most 256 invocations at WebGPU's default limit.
+Lanes can process multiple rows, so device storage and indexing limits
+bound the mesh size. A single large mesh may underuse the GPU. Independent
+[face queries](docs/face_queries.md) can already use many groups on the
+same layout. Editing introduces conflicts between writers.
 
-Both tiers share one edit kernel. The device tier adds partitioning, ribbons
-and coordination between patches; it does not have its own edit operations.
+Reuse the same local relations and edit functions in both tiers. The device
+tier also needs partitioning, ribbons, global identity and coordination.
+Measure the cost before recommending where to switch.
 
 ## Layers
 
 | Layer | Responsibility |
 |---|---|
-| WESL core | Layout accessors, traversal, selection of compatible edits, edit operations, operators. No bindings and no entry points; functions take the caller's storage buffers by pointer. |
-| WESL entry points (optional) | Ready-made kernels that declare bindings and call the core. |
-| Rust runtime (optional, behind a feature) | CPU mesh construction and validation, upload, pipelines, encoding into the caller's command encoder. |
-| Nibe and workgroup | Shared workgroup configuration and scratch, collectives, hashing, bitsets, allocation and geometry helpers. |
-| Applications | Compose the core with their own data, rules and pipeline stages. |
+| WESL core | Binding-free functions for layout, traversal, selection, edits and whole-mesh algorithms |
+| WESL entry points | Optional kernels with concrete bindings and dispatch conventions |
+| Rust host library | Planning, packing, CPU validation and report decoding without a GPU runtime |
+| Rust GPU runtime | Upload, borrowed storage, reusable pipelines and preparation under the default `workgroup-gpu` feature |
+| Nibe and workgroup | Shared lane configuration, scratch, collectives, hashing, bitsets, allocation and geometry |
+| Applications | Attribute formats, geometric rules, device, queue, encoder, scheduling and submission |
 
-The application owns the device, queue, command encoder and submission.
-Operators record commands and leave their results on the GPU.
+The public API should let a consumer run a complete operation, compose a
+custom algorithm or work directly with storage. The [consumer sketches](docs/api_design.md#ideal-consumer-examples)
+show how to move between those levels. Keep the same WESL algorithm
+behind a packaged entry point and a custom shader. Distinguish local
+queries, exclusive local edits and collectives that every lane must reach.
+Recording leaves results on the GPU.
 
 The legacy code has the same intent but meets it differently: its helpers
 take values, because Naga used to reject storage pointers, and its patch
@@ -166,8 +170,9 @@ kernel, between its own stages, on its own buffers.
 - Document storage layouts, capacity requirements, scratch sizes and
   synchronization preconditions with each function: which calls contain
   barriers and must be reached by every invocation in uniform control flow.
-- Consumers must turn on the WESL feature `unrestricted_pointer_parameters`
-  themselves; a package cannot carry that requirement.
+- Use a shader compiler with `unrestricted_pointer_parameters` support.
+  The [consumer setup](README.md#import-and-compile-wesl) registers the
+  packages together and selects read-only access for query shaders.
 - Common operations belong in the library. The Rust runtime uses the same
   implementations a consumer does.
 - Cover library linking with a downstream consumer test that has its own
@@ -180,22 +185,21 @@ kernel, between its own stages, on its own buffers.
 
 ## The flat layout
 
-A mesh, or a patch of a larger mesh, is a range of each buffer, described by
-a small descriptor of bases and counts. IDs are local to the mesh. One `u32`
-word per entry:
+A mesh, or a patch of a larger mesh, occupies a range of each buffer. Its
+descriptor holds bases, live counts and capacities. IDs are local to the
+mesh. Each relation stores `u32` words.
 
 | Relation | Words | Contents |
 |---|---:|---|
 | Edge to vertices | 2 per edge | The edge's two vertices, in its stored order |
 | Face to edges | 3 per face | Each edge with one bit saying whether the face runs it reversed, in winding order |
-| Edge to faces | 2 per edge | The face running the edge forward, then the one running it reversed; a missing face is a sentinel |
+| Edge to faces | 2 per edge | The face running the edge forward, then the one running it reversed. A missing face is a sentinel |
+| Vertex to edge | 1 per vertex | Incident edge and endpoint bit. A boundary vertex uses its outgoing boundary edge. An isolated vertex holds `INVALID` |
 
 - Face vertices are read through the first two relations.
 - Storing each face in the edge slot that matches its direction means a flip
   never searches for "the other face".
-- Layout v2 stores one incident edge and endpoint bit per vertex in a
-  fourth relation, VE. Boundary vertices use the outgoing boundary edge.
-  Isolated vertices hold `INVALID`. Edits repair affected entries.
+- Edits repair the affected vertex-to-edge seeds in layout v2.
 - The four relations share one packed buffer with the header and one
   descriptor per mesh. Flip claims and edit scratch use two additional
   buffers. The [layout module](shaders/workgroup/layout.wesl) defines the format.
@@ -222,36 +226,37 @@ elements are complete. Elements have mesh-wide IDs and patch-local slots.
   in the original design: a header, owned face and edge tasks, and per patch
   the vertex IDs, edge-to-vertices, face-to-edges and face IDs, with
   per-patch counts including ribbons. The arena has since gained patch
-  records and masks; the README has the current layout.
+  records and masks. See the [legacy buffer contracts](docs/patch_runtime.md).
 
-The README has the buffer contracts. The device tier will keep the ideas
-(patches, ribbons, ownership) and replace this storage with flat patches.
+The device experiments retain patches, ribbons and ownership while using
+flat relations inside each patch.
 
 ## Numeric representation
 
-GPU data uses native `u32`/`i32` integers and `f32` geometry, with `u32`
-indices and word offsets. Vectors and records contain independent 32-bit
-fields. There are no 16-bit formats, subword packing of numeric values,
-native or emulated 64-bit GPU values, or paired-float precision schemes in
-the committed design. Flag bits packed beside an index, as in the
-face-to-edges relation, are part of the layout and not a change of numeric
-width. Exceeding index or device limits is an error, not a reason to select a
-wider representation. Alternative widths or compression need a measured need
-and a separate design decision.
+GPU records use native `u32`, `i32` and `f32` fields. Indices and word
+offsets are `u32`. Flags can share an index word, as in the face-to-edge
+direction bit. Exceeding the index or device limit is an error. Host
+buffer sizing and overflow checks use `u64` or `usize` where needed.
 
-Host-side `u64`/`usize` arithmetic for buffer sizes, overflow checks and wgpu
-interfaces is unaffected.
-
-Robust planar predicates are the known pressure on this policy: exact
-orientation and in-circle tests on integer grid coordinates need wider
-intermediate integers. Any such extension needs its own decision.
+[Projected geometry](README.md#projected-geometry) uses Nibe's multiword
+integer intermediates for exact comparisons on a bounded signed grid.
+[Height-error evaluation](docs/heightfield.md) also needs wider intermediate
+results. The [numeric policy](ROADMAP.md#initial-release-numeric-representation)
+keeps the storage format unchanged.
 
 ## IDs and handles
 
-In the flat layout an element is a mesh-local `u32`, and an attribute value
-sits at the mesh's base plus that ID in the caller's array. Capacity for new
-elements is part of the descriptor. How a retired ID is told apart from its
-later reuse is undecided and arrives with collapses.
+A row index is local to a mesh, element kind and snapshot. Attributes
+use the corresponding base plus the local index. Face corners occupy
+three consecutive values per face. Bases and capacities are stable for
+one allocation. Live counts and revisions can change on the GPU.
+
+A flip can change an edge's endpoints while retaining its slot. A
+contraction can retire IDs and move surviving rows. Optional [handle
+tables](docs/collapse.md#dense-rows-and-long-lived-identity) distinguish
+a retired ID from later reuse by generation. Scope handles by batch,
+mesh and kind. Track topology revisions separately from identity, and
+track position changes separately from topology.
 
 The legacy Rust handles pair a patch with a local slot. They are
 mesh-relative and not generation-checked:
@@ -279,7 +284,7 @@ in WGSL.
 | 16-bit indices             | Native `u32` indices                              |
 | 64-bit atomics             | Claims on native 32-bit atomics; no 64-bit emulation |
 | Cross-block locks          | Within a workgroup, bids and barriers; across workgroups, non-blocking claims and separate dispatches |
-| Dynamic allocation         | Preallocated capacity per mesh, admission before writing, free lists later |
+| Dynamic allocation         | Preallocated capacity, stable admission, row retirement and relocation between dispatches |
 | Device lambdas / templates | WESL imports; the caller's rule runs in the caller's kernel; Rust generics |
 
 WGSL has no function pointers. Where RXMesh takes a lambda, MOPMesh's library
@@ -340,25 +345,22 @@ An edit batch on one mesh, as the spike built it for flips:
 Storage barriers separate the steps. A flip's footprint is its four corner
 vertices, and it rewrites 12 words in the spike's layout.
 
-Planned beyond the spike, each in the refactor plan:
+The library extends the spike in four ways.
 
-- **Priorities.** Caller-defined priorities with a deterministic tie-break,
-  so the selected set does not depend on invocation count, scheduling or ID
-  assignment. The spike's 32-bit bid limits a mesh to 65,535 edges; a
-  two-word claim is the candidate replacement.
-- **Bounds.** A dispatch runs a bounded number of rounds and leaves the rest
-  for the next. Statuses distinguish converged, deferred, and stopped at a
-  bound. Fan walks need their own bounds, reported and not silent.
-- **Edits that add elements.** Splits and face insertion follow one
-  transaction: reserve rows of every kind together, initialise the new rows,
-  commit rewrites of existing rows, then publish the new counts. Admission is
-  decided before anything is written, in a stable order, so a refused edit
-  changes nothing. Counts are snapshotted per round; invocations never loop
-  over a growing range.
-- **Attributes, constraints and provenance.** Edits report what they created
-  and changed so the caller's code can initialise, transfer or invalidate
-  attribute values. Protected edges and vertices are respected and passed on
-  through splits. Edits emit parent and child records and dirty marks.
+- [Selection](shaders/workgroup/select.wesl) removes the 65,535-edge
+  limit. [Optional ranked requests](docs/edit_priority.md) use caller
+  priorities and stable tie keys.
+- Bounded rounds distinguish deferred work from convergence. Bounded
+  [fan walks](shaders/workgroup/query.wesl) report a limit or a broken
+  relation separately from completion.
+- [Insertion](examples/insert.rs) and [splitting](examples/split.rs)
+  snapshot live counts and reserve complete rows for topology and
+  application data before initialization. Winners commit rewrites,
+  synchronize and publish the new counts. A refused request consumes no IDs.
+- [Corner maps](shaders/workgroup/policy.wesl), provenance and
+  [dirty lists](shaders/workgroup/dirty.wesl) let the application
+  transfer or invalidate attributes. Applications specify constraints,
+  interpolation and discontinuities.
 
 ## Edits across patches: the legacy protocol
 
@@ -381,16 +383,23 @@ at its defaults it does not always finish a Delaunay settle on small meshes
 
 ## Edits across patches: the device tier
 
-Undesigned. The refactor plan opens the device tier with a design and a
-spike. The questions include how a flat patch stores its ribbon, how the
-kernel treats copied elements, ownership and IDs, whether to keep the
-bid-then-act protocol above or use RXMesh's try-lock loop, allocation across
-patches, patch slicing, and recovery when a coordinated edit fails part-way.
+The [pair experiment](docs/device_pair.md) checks owners, local topology,
+seam agreement and owner neighborhoods. The [junction experiment](docs/workgroup_next.md#phase-40-experiment)
+adds an independent global reference, bids for all affected patches and
+one publication decision per surface. Ordered dispatches validate the trial
+before publication. Interruption or validation failure preserves the source.
+A capacity refusal on an unchanged surface can trigger one retry after
+relocation.
+
+These fixtures use known partitions and spare capacity. They establish a
+failure protocol under ordered use on one queue. The cost of trial copies,
+scheduling under contention and general ribbon maintenance is still open.
 
 ## Primary risks
 
-- Only flips have been measured in the workgroup tier. Splits and insertions
-  add allocation, mutable counts and more barriers.
+- [Refinement measurements](docs/heightfield.md#timing-independent-tiles)
+  cover growing batches on Metal. Only flips have a direct comparison to
+  the legacy edit path on small meshes.
 - The device tier's design could require changes to the flat layout.
 - Cross-patch transactions, migration and slicing were the hardest parts of
   the legacy code and remain the hardest parts of the device tier.
@@ -404,48 +413,30 @@ The [roadmap](ROADMAP.md) is the maintained checklist and the
 ## Project layout
 
 ```text
-src/                       CPU construction, handles, patches, public GPU API
-src/gpu/                   Legacy queries, editable meshes, flips, cross-patch rounds, GPU build, benchmarks
-shaders/                   The public WESL package (legacy core, topology, geometry and parallel modules)
-runtime_shaders/           Entry points with concrete bindings, and the spike kernels
-examples/                  Runnable downstream applications and their shaders
-tests/                     Host and GPU tests, downstream linking
-docs/                      Plans, benchmark reports and the spike report
-prior_art/REFERENCES.md    Recorded upstream revisions and setup instructions
+src/workgroup.rs           CPU batches, layout and validation API
+src/workgroup/gpu.rs       Default workgroup GPU runtime
+src/gpu/                   Legacy patch runtime
+shaders/workgroup/         Public WESL functions
+shaders/kernels/           Packaged WESL entry points
+runtime_shaders/           Internal harness and legacy entry points
+examples/                  Runnable applications and their shaders
+tests/                     CPU, GPU and downstream linking checks
+docs/                      API design, plans, measurements and experiments
+prior_art/REFERENCES.md    Recorded reference revisions and setup
 ```
-
-The new core will be added to `shaders/` beside the legacy modules, which are
-removed when the device tier replaces them. The `spike_*` files are
-throwaway and go when the library kernel matches their results.
 
 ## Host API today and its direction
 
-Today's host API is the legacy one. The caller supplies the device and queue
-and owns submission; query objects cache pipelines; results stay on the GPU.
+The [working summary example](README.md#run-a-query-from-rust) builds a
+`Batch`, uploads a `GpuBatch` and prepares a `Summarizer`. The application
+records the pass, submits and optionally reads back a report. Applications
+that own storage can [bind existing buffers](README.md#upload-and-validate-with-wgpu).
+Disabling both GPU features keeps CPU construction and the WESL package
+available.
 
-```rust,ignore
-use mopmesh::{MeshBuilder, gpu::{AdjacencyQuery, GpuMesh}};
-
-let mesh = MeshBuilder::new()
-    .positions(&positions)
-    .triangles(&triangles)
-    .patch_size(512)
-    .build()?;
-let gpu_mesh = GpuMesh::upload(&device, &mesh)?;
-let query = AdjacencyQuery::new(&device);
-let mut encoder = device.create_command_encoder(&Default::default());
-let adjacency = query.encode(&device, &mut encoder, &gpu_mesh)?;
-queue.submit([encoder.finish()]);
-```
-
-The new runtime keeps the same ownership model: encode into the caller's
-encoder, borrow the caller's buffers, never submit or read back inside an
-operator. It sits behind a Cargo feature, so the WESL package can be used
-without it.
-
-Runtime dependencies are `wgpu` (the fork), `wesl-core` and `bytemuck`; WESL
-compilation uses `wesl` at build time. Development tools include Alum, Naga,
-pollster and wesl. Exact versions are in `Cargo.lock`.
+The [proposed lifecycle](docs/api_design.md#rust-ownership-and-lifecycle)
+adds convenient defaults while retaining explicit pipeline and binding
+lifetimes. Consumer tests will decide how the two paths fit together.
 
 # 6. Validation and performance
 
@@ -471,10 +462,12 @@ Invariants every edit must keep:
 - In the device tier: each element has one owner, and copies resolve to live
   elements.
 
-The spike's validator checks the first two groups after every run and is
-itself tested on deliberately broken meshes. The legacy code has an invariant
-checker run after every edit test, and its results are compared with Alum and
-with CPU models.
+The [CPU validator](src/workgroup/packed.rs) and [GPU validator](shaders/workgroup/validate.wesl)
+share a [corpus of damaged inputs](src/workgroup/harness/validation.rs).
+The host establishes disjoint storage ranges. A topology check establishes
+connectivity. The application remains responsible for geometric validity.
+Device experiments also compare the published surface with an independent
+reconstruction from indexed triangles.
 
 ## Feasibility experiments
 
@@ -484,7 +477,8 @@ with CPU models.
 | Parallel interior flips | Cavity logic and conflict handling in one workgroup | Done in the legacy code |
 | Cross-patch flips | Coordination and ownership repair across dispatches | Done in the legacy code; costly in passes |
 | One workgroup per mesh | Whether small meshes need patches at all | Done as a spike: not for flips at 8K faces on the one GPU measured ([report](docs/spike_workgroup_mesh.md)) |
-| Repeated edge splits | Capacity pressure, allocation and growth | CPU simulation only ([results](docs/growth_simulation.md)) |
+| Repeated edge splits | Capacity pressure, allocation and growth | [CPU simulation](docs/growth_simulation.md) for the legacy design and [GPU refinement](docs/heightfield.md) for the workgroup tier |
+| Shared junctions | Publication, interruption and capacity recovery | [Three- and four-patch fixtures](docs/workgroup_next.md#phase-40-experiment) on Metal. Cost study open |
 
 ## Benchmark design
 
@@ -521,22 +515,17 @@ require separate review.
 
 ## Release scope
 
-The 0.1 scope planned before the refactor was a GPU-resident static mesh in
-the patch/ribbon representation, queries, typed attributes, geometry
-operations and experimental local cavities. Replaced on 8 December 2026: a
-first release is the workgroup tier's core, queries and edits, the public
-runtime and examples, and a clean consumer build (refactor phases 0 to 3),
-with the device tier and the switchover guidance following. It cannot be published
-to crates.io while it depends on the wgpu Git fork. The Cargo
-version does not mean any of this scope is complete.
+The first release targets the workgroup library, Rust runtime, runnable
+examples and independent consumers. The device tier and measured guidance
+on when to switch follow separately. The [release checklist](ROADMAP.md#release)
+tracks packaging, including the current wgpu Git dependency.
 
 ## Feasibility conclusion
 
-GPU mesh editing without CUDA is feasible in WGSL: the legacy code flips
-edges across patches correctly, and the spike shows that a whole small mesh
-can be edited in one dispatch, quickly and in little memory. What is not yet
-shown is the same for edits that add elements, for more than one GPU, and
-for a device tier built on the flat layout. Those are the next gates.
+The workgroup tier has demonstrated GPU-resident editing, refinement and
+coarsening on Metal. The remaining questions are whether independent
+consumers can use both APIs comfortably, how much coordinating patches
+costs, and which results hold across physical GPUs and backends.
 
 # 8. References and source map
 

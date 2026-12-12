@@ -1,7 +1,10 @@
 # Checking two overlapping patches on the GPU
 
-This Phase 4.0 experiment uses two [flat meshes](../README.md) per
-surface. Run it on a GPU with the same runtime as the other examples.
+This first Phase 4.0 experiment uses two [flat meshes](../README.md) per
+surface. The [junction experiment](workgroup_next.md#phase-40-experiment)
+extends the tests to three and four copies. Both use the workgroup
+runtime. The [device API](api_design.md#where-the-device-tier-fits)
+remains a proposal.
 
 ```sh
 cargo run --release --locked --example patch_pair

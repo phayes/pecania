@@ -1,10 +1,10 @@
 # Phase 2 plan: queries and validators first
 
-Agreed on 9 December 2026. Updated 11 December 2026. **P2.0 through
-P2.6 are implemented.** See the [Gate A results](workgroup_gate_a.md)
-and [next stages](workgroup_next.md). The Nibe 0.2
-migration preserves these milestones. The [API assessment](workgroup_api_review.md)
-proposes how to approach validation and the next consumer example.
+> **Historical plan, 9–11 December 2026.** P2.0 through P2.6 are
+> implemented. The [P2.4 assessment](workgroup_api_review.md) predates the
+> [Gate A results](workgroup_gate_a.md) and [public consumer](../examples/workgroup.rs).
+> See the [roadmap](../ROADMAP.md#what-id-like-to-do-next) for current
+> priorities and the [API design](api_design.md) for aspirational examples.
 
 The task numbers here differ from the [refactor plan](refactor_plan.md).
 P2.1–P2.4 implement its queries (2.1), P2.5 covers the validator part of
@@ -422,28 +422,17 @@ cover this checkpoint. The original criteria follow.
 
 ## The second half, in outline
 
-The [detailed plan](workgroup_next.md) proposes a small external Rust
-consumer before this sequence and suggests trying face insertion first.
+The [implementation notes](workgroup_next.md#1-let-another-crate-own-a-batch)
+record the public Rust consumer, attributes (2.2) and constraints (2.3).
+Interior face insertion exercised the [transaction](workgroup_next.md#4-grow-by-one-fixed-cost-operation)
+(2.4) before edge splits (2.5). Admission uses stable keys before Nibe's
+`allocate_ranges_ordered` and accounts for caller attributes before
+publication. Each edit repairs affected incident-edge seeds.
 
-Order as in the refactor plan: attributes (2.2), constraints (2.3), the
-edit transaction (2.4), edge split and face insertion (2.5), then the
-refinement pieces (2.7) with the adaptive heightfield as the acceptance
-case. The [progressive heightfield](heightfield.md) has since passed that
-gate. [Collapses](collapse.md) now include concurrent contractions within
-one workgroup, handle retirement and reuse.
-
-Known before detail is written:
-
-- **Admission order** (open decision 4) must be decided before allocation
-  is built. Candidates are appended in whatever order lanes reach a
-  counter. Establish a stable input order before using Nibe's
-  `allocate_ranges_ordered`.
-- **Publication** of new counts includes the caller's attribute room, not
-  only the relation rows.
-- **Refinement is its own gate.** Exact predicates, boundary splits,
-  constraint recovery and growing capacity between dispatches are each
-  substantial.
-- Each edit extends both validators and adds its VE repair.
+The [adaptive heightfield](heightfield.md) passed the refinement gate
+(2.7), including exact predicates, boundary splits, constraint recovery
+and growth between dispatches. [Collapses](collapse.md) cover concurrent
+contractions within one workgroup, handle retirement and reuse (2.8).
 
 ## Risks
 

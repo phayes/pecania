@@ -1,54 +1,91 @@
 # Implementation roadmap
 
-Refactor progress updated 12 December 2026. The legacy record was last verified against
-the code on 27 November 2026.
+Updated 12 December 2026. This is the delivery checklist. A check marks
+completion within the stated coverage. Production readiness has separate
+[acceptance gates](#acceptance-gates).
 
-This is the maintained execution checklist. The
-[technical design](MOPMesh_Technical_Design.md) explains the architecture,
-the [refactor plan](docs/refactor_plan.md) gives each refactor phase's steps
-and open decisions, and the [README](README.md) documents the implemented
-API, buffer layouts and commands. Checked items mean implemented and verified
-within the stated coverage, not production readiness. Update this checklist
-with each milestone and keep API contracts in the README alongside the code.
+| Where to start | What it covers |
+|---|---|
+| [What I'd like to do next](#what-id-like-to-do-next) | Approved priorities and tests for the Rust and WESL APIs |
+| [API design and consumer examples](docs/api_design.md) | Aspirational code that may change as we implement it |
+| [README](README.md) | Implemented APIs, runnable examples and buffer contracts |
+| [Technical design](MOPMesh_Technical_Design.md) and [refactor plan](docs/refactor_plan.md) | Architecture, rationale and phase numbering |
+| [Current evidence](#current-position-and-evidence), [requirements](#requirements-for-every-phase) and [refactor phases](#refactor-phases) | Results, tests and open work |
+| [Later work](#after-the-refactor-phases) and [discoveries](#discoveries-and-implementation-consequences) | Longer-term goals and their dependencies |
 
-How this file is organised:
-
-1. [Direction](#direction) and [current position](#current-position-and-evidence).
-2. [Requirements for every phase](#requirements-for-every-phase).
-3. [Refactor phases](#refactor-phases): the work ahead, numbered 0 to 5.
-4. [Legacy patch code: record](#legacy-patch-code-record): what was built
-   before the refactor, with its measurements. Phase numbers inside that
-   section are the old numbering and are written "legacy phase N" elsewhere.
-5. [After the refactor phases](#after-the-refactor-phases): detailed
-   requirements the phases point to, later work, and the separate Bevy
-   crate.
-6. [Legacy milestones: record](#legacy-milestones-record).
-7. [Discoveries](#discoveries-and-implementation-consequences).
+The [legacy patch record](#legacy-patch-code-record) and [legacy milestones](#legacy-milestones-record)
+use the old phase numbers. The legacy code was last checked against that
+record on 27 November 2026.
 
 ## Direction
 
-Decided on 8 December 2026. The
-[spike report](docs/spike_workgroup_mesh.md) has the measurements behind it.
+Build a **WESL-native mesh processing library with a first-class Rust
+runtime**. A shader author should be able to compose a complete algorithm
+with their own bindings. A Rust application should be able to run useful
+operations without writing a shader. Both paths use the same public WESL
+functions. The [December spike](docs/spike_workgroup_mesh.md) motivated
+the ownership model.
 
-- **Two supported APIs.** A *workgroup tier*, where one workgroup owns one
-  whole mesh of any size and many meshes run at once, and a *device tier*,
-  where one mesh spans many workgroups as patches with ribbons.
-- **One flat layout and one edit kernel for both.** The device tier is to be
-  rebuilt on the workgroup tier's kernel.
+- **`mopmesh::workgroup` is available in both languages.** One writer
+  workgroup owns each mesh during edits. Many independent meshes run at
+  once. Independent read-only rows can span groups.
+- **`mopmesh::device` is a future tier.** Several workgroups would edit
+  one mesh using overlapping patches. Reuse flat relations and local edit
+  functions. Make ownership, global IDs and ordered publication explicit.
 - **The WESL core takes the caller's buffers by storage pointer**, which
   needs the `phayes/wgpu` fork. The fork is pinned in Cargo.toml.
 - **MOPMesh uses Nibe 0.2** for collectives, collections and geometry,
   and **workgroup 0.1** for the shared lane configuration and scratch.
-- **The existing patch code is the legacy device tier.** It stays working
-  and tested until the rebuild replaces it, but is frozen: no new features,
-  no port to Nibe and no fix for its known issues.
+- **`patch-gpu` is frozen.** Keep the original `mopmesh::gpu` runtime
+  building and tested until its replacement meets the Phase 4 checks.
+
+## What I'd like to do next
+
+**Direction approved 12 December 2026.** Phase 3 delivered working APIs.
+The next pass improves how people use them. We can make breaking changes
+while the project is greenfield. The [paired examples](docs/api_design.md#ideal-consumer-examples)
+are **aspirational**. Revise them as implementation and consumer tests
+reveal better names, signatures, resource lifetimes or error handling.
+
+1. [x] **Write the ideal consumers first.** Sketch a [live summary](docs/api_design.md#1-read-a-live-summary),
+   [projected legalization](docs/api_design.md#2-legalize-two-projected-meshes)
+   and a [custom edit that preserves UV seams](docs/api_design.md#3-protect-a-seam-and-transfer-corner-uvs).
+   The sketches are complete. Step 6 covers the runnable consumers.
+2. [ ] **Set naming and execution conventions.** Classify local queries,
+   local writes and collectives. Document who owns each buffer, when a
+   barrier is required, how much scratch is needed and what remains valid
+   after refusal. Start with a traversal, a reduction and a flip.
+3. [ ] **Refactor WESL around those consumers.** Extract `summarize_mesh`
+   first. Compare the packaged entry point with a shader using its own
+   bindings on success, bad descriptors and short scratch. Then apply the
+   pattern to legalization and the phases of a custom edit.
+4. [ ] **Simplify Rust.** Give the common path defaults and keep reusable
+   pipelines, borrowed buffers and explicit preparation. Prove both paths
+   agree, allocate no GPU resources while encoding and leave submission
+   and readback to the caller.
+5. [ ] **Define attribute transfer through edits.** Start with a protected
+   seam and a continuous flip, then an interior and a boundary split.
+   Check provenance, dirty rows, capacity refusals and relocation against
+   a CPU reconstruction. Keep interpolation and material rules in the app.
+6. [ ] **Test both APIs from a separate consumer project.** Extend the
+   [existing consumer check](tools/check_consumer.py) to exercise the
+   [paired cases](docs/api_design.md#how-we-will-test-the-design) with only public
+   imports. Move verified examples into the README as each one works.
+7. [ ] **Apply the conventions to the device tier.** Require step 6 and the
+   [Phase 4.0 cost study](docs/workgroup_next.md#e-measure-the-cost-before-defining-the-device-api)
+   first. Keep the scheduler, replica tables and trial storage experimental
+   until the measurements justify exposing them.
+
+The cost study can proceed alongside steps 1–6. The junction experiments
+have demonstrated validation, contested publication, rollback and one
+capacity retry. Costs and the scheduling decision are still open.
 
 ## Current position and evidence
 
 ### The workgroup tier
 
-The [Phase 2 tasks](docs/phase2_plan.md#tasks) are complete through **P2.6**
-(GPU topology validation). [Gate A](docs/workgroup_gate_a.md) measured the
+Phases 1–3 are implemented on Metal. The smaller [P2.0–P2.6 tasks](docs/phase2_plan.md#tasks)
+cover queries and validation. [Gate A](docs/workgroup_gate_a.md) measured the
 shared fan traversal, validation and reductions on Metal. The
 [public consumer](examples/workgroup.rs) uses the default Rust runtime,
 a custom flip rule and corner UVs. [Face insertion](examples/insert.rs)
@@ -67,9 +104,8 @@ kernels](shaders/kernels/), a [runtime](src/workgroup/gpu.rs) and a
 
 [Contraction rounds](docs/collapse.md) and [heightfield simplification](docs/simplification.md)
 exercise coarsening, cluster costs, feature preservation and an independent
-error measurement. The [first device experiment](docs/device_pair.md)
-checks agreement across a pair of overlapping patches and splits a
-seam edge with one publication decision for both copies.
+error measurement. The [device experiments](docs/workgroup_next.md#phase-40-experiment)
+reuse the same local operations on overlapping patches.
 
 Edge flips are built as library code (refactor phase 1, 8 December 2026):
 binding-free WESL under `shaders/workgroup/` for the packed layout, the edge
@@ -176,6 +212,10 @@ results are compared with Alum; integer scan results use arithmetic checks.
   refinement. The direct comparison to the legacy code at small sizes
   covers flips only. The [growth measurements](docs/heightfield.md#timing-independent-tiles)
   compare scheduling and storage policies within the new tier.
+- **API usability under review.** The [current checks](tools/check_consumer.py)
+  build separate consumers. The [next tests](docs/api_design.md#how-we-will-test-the-design)
+  require both languages to use the same algorithms with application-owned
+  buffers, including a mixed pipeline with no intermediate readback.
 - **Device tier viability under investigation.** Requires conflict-free edits across
   patches on the flat layout, preserved topology on failure, and bounded
   retries. The legacy code shows cross-patch flips are possible; its measured
@@ -332,9 +372,9 @@ and P1.8 (retiring the spike) and step 1.12 are done.
   Windowed long scans are left for later, as the plan allows.
 - [x] 1.7 Shared `WorkgroupContext` and `WORKGROUP_SIZE` from `workgroup`,
   plus Nibe's `lowbias32` and bitset helpers. The legacy code keeps `PATCH_LANES`.
-- [x] 1.8 A minimal CPU builder for the flat layout, a host test harness, a
-  CPU model of selection, and the spike's validator as test support
-  (`src/workgroup/harness/`, test-only for now).
+- [x] 1.8 A minimal CPU builder, a host test harness, a CPU model of
+  selection and the spike's validator. The [builder and validators](src/workgroup.rs)
+  became public in 3.4. The [reference models](src/workgroup/harness/) remain test support.
 - [x] 1.9 A downstream linking test for the new core, as far as the owner's
   decision allows: an in-repository consumer kernel,
   `tests/shaders/flat_consumer.wesl`, linked through MOPMesh's and Nibe's
@@ -415,6 +455,9 @@ item 2.4 is the separate transaction for edits that add elements.
 
 ### Refactor phase 3 — Public runtime and standalone kernels: complete
 
+This records the initial runtime. Track improvements to its public API in
+[What I'd like to do next](#what-id-like-to-do-next).
+
 - [x] 3.1 [Optional WESL entry points](shaders/kernels) for construction, validation,
   topology summaries, [face geometry](docs/face_queries.md) and [bounded projected legalization](shaders/kernels/legalize.wesl),
   linkable directly from the WESL package.
@@ -444,8 +487,14 @@ item 2.4 is the separate transaction for edits that add elements.
   The [junction experiment](docs/workgroup_next.md#phase-40-experiment)
   validates three and four copies, resolves competing seam splits and
   publishes disjoint winners together. A failed trial preserves its
-  source and a capacity refusal can retry once after growth. General
-  partitioning, slicing and a measured scheduling policy remain open.
+  source and a capacity refusal can retry once after growth.
+  - [x] [A–D](docs/workgroup_next.md#phase-40-experiment) Reference, GPU
+    validation, contention, failure recovery and bounded retry on fixed fixtures.
+  - [ ] [E](docs/workgroup_next.md#e-measure-the-cost-before-defining-the-device-api)
+    Measure editing, validation, copying and scheduling against a whole mesh.
+  - [ ] [F](docs/workgroup_next.md#f-turn-the-evidence-into-an-api)
+    Try the API with independent consumers. Resolve general partitioning,
+    slicing and scheduling before committing to a public format.
 - [ ] 4.1 Build it: queries and flips at parity with the legacy tests, plus
   cross-patch splits and insertions, patch slicing and capacity growth
   across patches with their own acceptance tests.
@@ -969,8 +1018,9 @@ follows them. Each says where it is scheduled.
 
 ### Rendering attributes and import
 
-Constraints are refactor step 2.3. Face-corner attributes and import follow
-2.2 and are not scheduled.
+Workgroup examples already transfer corner UVs and propagate feature labels.
+The [API pass](#what-id-like-to-do-next) will make those policies easier
+to compose. General rendering import and welding remain unscheduled.
 
 - [ ] **Face-corner attributes.** Store UVs, shading normals and tangents per
   face corner, independently of geometric vertices, preserving texture seams
@@ -993,9 +1043,9 @@ Constraints are refactor step 2.3. Face-corner attributes and import follow
 
 ### Attribute-aware edits and incremental GPU processing
 
-Scheduled across refactor steps 1.10, 2.2, 2.4, 2.5 and 2.8. Their design
-should inform splits and collapses before those APIs are stabilized; the
-broader downstream uses remain later work.
+Steps 1.10, 2.2, 2.4, 2.5 and 2.8 established the workgroup mechanisms.
+The remaining requirements here span operations, downstream applications
+and the future device tier.
 
 - [ ] **Attribute-aware topology edits.** Expose custom WESL policies to
   initialize, interpolate, transfer, preserve, recompute or invalidate vertex,
@@ -1074,8 +1124,8 @@ breakline between existing vertices](docs/segment_recovery.md) are in place. Rem
 
 ### Measurement and portability
 
-Measurement runs alongside the phases, not at the end: the spike came before
-the design was fixed, and refactor steps 0.3 and 0.4 come before the core.
+Measurement runs alongside each phase. Step 0.3 checked shader uniformity.
+Step 0.4 still needs a second hardware backend.
 
 - [x] [Measure independent growth](docs/heightfield.md#timing-independent-tiles)
   on 1 to 256 small tiles. Compare cached and recomputed errors, relocation,
@@ -1103,8 +1153,8 @@ the design was fixed, and refactor steps 0.3 and 0.4 come before the core.
 ### Release
 
 The [standalone consumer check](tools/check_consumer.py) builds the
-documented WESL-only and flat GPU configurations in separate Cargo
-projects. This catches accidental [feature unification](https://doc.rust-lang.org/cargo/reference/features.html#feature-unification)
+documented WESL-only, workgroup GPU and legacy patch configurations in
+separate Cargo projects. This catches accidental [feature unification](https://doc.rust-lang.org/cargo/reference/features.html#feature-unification)
 with test dependencies. On Metal both shaders passed Tint and the
 summary example returned the expected counts. The registry package
 check remains open. Cargo refuses to package the versionless Git

@@ -1,13 +1,14 @@
 # Phase 1 plan: the workgroup-tier flip kernel
 
-Status: agreed on 8 December 2026, with its forks decided. Tasks P1.0 to
-P1.6 were built the same day. The P1.7 benchmark gate ran on 9 December
-2026; the owner accepted the library kernel's cost against variant A the
-same day, and its other questions await the owner. P1.8, retiring the
-spike, was done on 9 December 2026. See
-[what turned out differently](#what-turned-out-differently). This is the
-detailed plan for Phase 1 of the [refactor plan](refactor_plan.md), which
-turns the spike's variant A into supported library code, for edge flips only.
+> **Historical plan, 8–9 December 2026.** Phase 1 delivered the workgroup
+> flip kernel. The [refactor plan](refactor_plan.md) records subsequent
+> phases. See the [README](../README.md) for the public API and the
+> [roadmap](../ROADMAP.md#what-id-like-to-do-next) for current priorities.
+
+Tasks P1.0–P1.6 were built on 8 December. The P1.7 benchmark gate ran
+on 9 December and the owner accepted the library kernel's cost against
+variant A. P1.8 retired the spike that day. See [what turned out
+differently](#what-turned-out-differently).
 
 Codex was consulted on every design question below. Where this plan differs
 from its advice, the difference is marked. Some of Codex's answer was cut

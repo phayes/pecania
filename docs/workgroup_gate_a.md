@@ -164,5 +164,6 @@ loading, fan traversal, edits, validation and the test drivers.
   establish that a discontinuous UV seam survives. Make that the next
   consumer test, before extending the format to growing edits.
 
-The [next stages](workgroup_next.md) move the first external Rust consumer
-ahead of allocation and splitting. The second-backend gate remains open.
+**Follow-up.** The [workgroup consumer](workgroup_next.md#2-prove-the-gpu-boundary-with-a-consumer)
+subsequently exercised a discontinuous seam before insertion and splitting.
+The second-backend gate remains open.

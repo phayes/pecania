@@ -1,0 +1,500 @@
+# Designing the Rust and WESL APIs together
+
+**Direction approved 12 December 2026.** MOPMesh is a WESL-native mesh
+processing library with a first-class Rust runtime. A Rust user should be
+able to solve an ordinary mesh problem without writing a shader. A WESL
+user should be able to write a new algorithm without adopting our runtime,
+binding numbers or application data formats.
+
+> **All code on this page is aspirational.** The examples sketch the
+> experience we want. They are not compiled examples or a commitment to
+> these names, signatures, bindings or report layouts. We expect to change
+> them as we implement the operations and discover what works in real
+> applications. Use the [README](../README.md) for working code and the
+> [roadmap](../ROADMAP.md#what-id-like-to-do-next) for the delivery order.
+
+Start with a [summary](#1-read-a-live-summary), a [built-in edit](#2-legalize-two-projected-meshes)
+or a [custom UV policy](#3-protect-a-seam-and-transfer-corner-uvs). The
+[conventions](#conventions-to-prove) and [consumer checks](#how-we-will-test-the-design)
+explain how we will evaluate these designs.
+
+## Three ways into the library
+
+| I want to… | From Rust | From WESL |
+|---|---|---|
+| Run an operation | Build a batch, upload it and record a prepared pass | Call a whole-mesh function from my entry point or link a packaged kernel |
+| Write an algorithm | Prepare buffers and pipelines, schedule passes and consume reports | Traverse connectivity, choose edits and transfer my attributes |
+| Bring my own storage | Plan capacities, check existing buffers and relocate them when needed | Read descriptors, address rows and use individual relations |
+
+Each level should work on the same data. A program can build in Rust,
+run a packaged query, edit in its own WESL and draw from the result in
+one submission. There should be no conversion to a second mesh format.
+The packaged kernels should be thin callers of the same public WESL
+functions available to a shader author.
+
+## Ideal consumer examples
+
+These are three independent uses of the workgroup tier. Each starts with
+what the developer wants to do and ends with a result we can test. Rust
+snippets assume an application-owned `device`, `queue` and command encoder.
+Names under `app::` stand for application code. WESL snippets assume the
+[shared package setup](../README.md#import-and-compile-wesl), zero-filled
+workgroup memory and one workgroup per mesh along x.
+
+### 1. Read a live summary
+
+**Aspirational Rust.** Count boundary edges on a quad and on a triangle
+with an isolated vertex. The ordinary path needs no lane count, scratch
+calculation, pipeline construction or staging buffer.
+
+```rust,ignore
+use mopmesh::workgroup::{Batch, MeshInput};
+
+let meshes = Batch::build(&[
+    MeshInput::new(4, &[[0, 1, 2], [0, 2, 3]]),
+    MeshInput::new(4, &[[0, 1, 2]]),
+])?;
+let gpu = meshes.upload(&device)?;
+let summary = gpu.summarize()?;
+
+summary.encode(&mut encoder);
+app::draw_boundaries(&mut encoder, &gpu, summary.reports());
+queue.submit([encoder.finish()]);
+```
+
+`reports()` exposes GPU storage. The drawing pass checks the outcome and
+revision before using a slot. For a CPU assertion, replace the drawing
+and submission lines with an explicit copy, submission and readback.
+Prepare staging outside the recording loop.
+
+```rust,ignore
+use mopmesh::workgroup::SummaryReport;
+
+let copy = summary.reports().prepare_readback(&device)?;
+copy.encode(&mut encoder);
+queue.submit([encoder.finish()]);
+let reports = copy.readback().await?;
+assert_eq!(reports.len(), 2);
+
+for (i, report) in reports.iter().enumerate() {
+    match report {
+        SummaryReport::Ready(s) => {
+            assert_eq!(s.boundary_edges, [4, 3][i]);
+            assert_eq!(s.isolated_vertices, [0, 1][i]);
+            assert_eq!(s.euler_characteristic(), 1);
+        }
+        SummaryReport::InsufficientScratch { missing_words } =>
+            return Err(format!("mesh {i} needs {missing_words} more scratch words").into()),
+        other => return Err(format!("mesh {i} cannot be summarized, {other:?}").into()),
+    }
+}
+```
+
+**Aspirational WESL.** The same summary belongs inside an application shader.
+The application chooses the bindings, checks the output range and writes
+the report. The library checks the descriptor, makes the decision uniform
+across lanes, runs the reduction and reports scratch exhaustion.
+
+```wgsl
+public import workgroup::context::WORKGROUP_SIZE;
+import workgroup::context::WorkgroupContext;
+import mopmesh::workgroup::summary::{SummaryReport, summarize_mesh};
+
+@group(0) @binding(0) var<storage, read> meshes: array<u32>;
+@group(0) @binding(1) var<storage, read_write> results: array<SummaryReport>;
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn main(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    if group.x >= arrayLength(&results) { return; }
+    let summary = summarize_mesh(&meshes, group.x, ctx);
+    if ctx.index == 0u { results[group.x] = summary; }
+}
+```
+
+Link this read-only version with `mesh_read_only`. Each lane receives
+the same logical result, so another collective could use it before lane
+zero writes it out. Keep any subsequent barriers in uniform control flow.
+The report address comes from the dispatch even when the descriptor is
+bad. The descriptor check covers local ranges. Check disjointness across
+the batch separately and validate connectivity after import or untrusted
+writes before relying on the answer.
+
+**Expected result.** The quad has four vertices, five edges and two faces.
+The second mesh has four live vertices but only three on its surface. Both
+give Euler characteristic one. The current WESL counts list used and
+isolated vertices separately. Rust includes both in the live vertex count.
+After a successful run, try a bad descriptor and then short scratch.
+Neither failure may expose the previous success.
+
+**Today** the [Rust example](../examples/summary.rs) uses `GpuBatch::upload`,
+`Summarizer::new` and `for_batch`. The [custom shader](../examples/shaders/workgroup_counts.wesl)
+and [packaged kernel](../shaders/kernels/summary.wesl) each assemble the
+checks around `mesh_topology_counts`. Extract that shared behavior first.
+
+### 2. Legalize two projected meshes
+
+**Aspirational Rust.** Improve the diagonals of a planar triangulation on
+an integer grid. Leave one diagonal protected. Keep the before and after
+reports in distinct storage and let a later GPU pass inspect both.
+
+```rust,ignore
+use mopmesh::workgroup::{Batch, MeshInput, gpu::GridAttributes};
+
+let quad = MeshInput::new(4, &[[0, 1, 2], [0, 2, 3]]);
+let meshes = Batch::build(&[quad, quad])?;
+let xy = [[0i32, 0], [2, 0], [3, 2], [0, 1]].repeat(2);
+let positions = app::storage(&device, &xy);
+let mut flags = meshes.layout().edge_values(0u32)?;
+let diagonal = meshes.mesh(1)?.edge_between(0, 2)?;
+flags.set(1, diagonal, 1)?;
+let protected = app::storage(&device, flags.as_slice());
+
+let gpu = meshes.upload(&device)?;
+let attributes = GridAttributes::new(&positions).protected_edges(&protected);
+let before = gpu.summarize()?;
+let edit = gpu.legalize(&attributes)?;
+let after = gpu.summarize()?;
+
+before.encode(&mut encoder);
+edit.encode(&mut encoder);
+after.encode(&mut encoder);
+app::inspect(&mut encoder, before.reports(), edit.reports(), after.reports());
+queue.submit([encoder.finish()]);
+```
+
+The two input meshes have no spare rows, so their position arrays happen
+to be adjacent. With padding, use the planned vertex bases and capacities.
+The edge lookup uses local endpoints on **mesh 1**. A caller should never
+need to search the packed edge words just to mark a feature. For an
+unconstrained mesh, the shorthand would be `gpu.legalize(&positions)?`.
+
+**Aspirational Rust with explicit preparation.** A renderer should be able
+to retain a pipeline across batches. Replace the `edit` setup above with
+the following. The operation binds the same application buffers. Encode
+the prepared pass as often as needed while those bindings remain valid.
+
+```rust,ignore
+use mopmesh::workgroup::gpu::{GridConfig, GridLegalizer};
+
+let config = GridConfig::default().lanes(128).pass_limit(16);
+let legalizer = GridLegalizer::new(&device, config)?;
+let edit = legalizer.prepare(&gpu, &attributes)?;
+```
+
+**Aspirational WESL.** Use the complete algorithm in a larger compute
+pipeline. Here the application writes a flag that its next dispatch uses
+to decide whether to schedule another bounded pass. The shader owns its
+bindings and workgroup state. The operation owns the synchronized phases.
+
+```wgsl
+public import workgroup::context::WORKGROUP_SIZE;
+import workgroup::context::WorkgroupContext;
+import mopmesh::workgroup::grid::{
+    GridState, LegalizationReport, GRID_BUDGET, legalize_mesh,
+};
+
+struct TileResult {
+    report: LegalizationReport,
+    resume: u32,
+}
+
+@group(1) @binding(0) var<storage, read_write> meshes: array<u32>;
+@group(1) @binding(1) var<storage, read_write> claims: array<atomic<u32>>;
+@group(1) @binding(2) var<storage, read_write> edits: array<u32>;
+@group(1) @binding(3) var<storage, read> xy: array<vec2i>;
+@group(1) @binding(4) var<storage, read> protected_edges: array<u32>;
+@group(1) @binding(5) var<storage, read_write> tiles: array<TileResult>;
+var<workgroup> state: GridState;
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn update(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    let m = group.x;
+    if m >= arrayLength(&tiles) { return; }
+    let r = legalize_mesh(&meshes, &claims, &edits, &xy, &protected_edges,
+                          m, 16u, &state, ctx);
+    if ctx.index == 0u {
+        tiles[m] = TileResult(r, select(0u, 1u, r.status == GRID_BUDGET));
+    }
+}
+```
+
+**Expected result.** The first diagonal changes from `0–2` to `1–3`. The
+second stays `0–2`. Both finish with zero outstanding requests, unchanged
+counts and only the first revision advanced. With a zero pass budget the
+first mesh reports work remaining and keeps its original revision. A
+blocked or refused mesh needs inspection. A blind retry would hide the
+problem.
+
+The caller supplies a valid planar embedding. Checks on winding, coordinate
+span and triangle area cannot rule out overlapping triangles. This
+operation preserves protected edges and vertex data. If an edge, face or
+corner carries additional meaning, use a custom edit policy.
+
+**Today** the [Rust example](../examples/legalize.rs) uses a prepared
+`GridLegalizer` and explicit edge flags. The [packaged kernel](../shaders/kernels/legalize.wesl)
+contains the control flow that the proposed `legalize_mesh` should expose.
+
+### 3. Protect a seam and transfer corner UVs
+
+**Aspirational Rust.** Use the two quads and coordinates from example 2,
+this time without edge locks. Give just one corner on the second mesh a
+different UV at the shared vertex. Compose an application pipeline with
+the runtime's ordinary summary pass over the same storage.
+
+```rust,ignore
+use mopmesh::workgroup::{Batch, MeshInput};
+
+let quad = MeshInput::new(4, &[[0, 1, 2], [0, 2, 3]]);
+let inputs = [quad, quad];
+let plan = Batch::plan(&inputs)?;
+let mut corners = plan.layout().corner_values([0.0f32; 2])?;
+for m in 0..2 {
+    corners.set_face(m, 0, [[0., 0.], [1., 0.], [1., 1.]])?;
+    corners.set_face(m, 1, [[0., 0.], [1., 1.], [0., 1.]])?;
+}
+corners.set(1, 1, 0, [0.5, 0.])?; // mesh 1, face 1, corner 0
+
+let gpu = plan.build()?.upload(&device)?;
+let xy = [[0i32, 0], [2, 0], [3, 2], [0, 1]].repeat(2);
+let positions = app::storage(&device, &xy);
+let uv = app::storage(&device, corners.as_slice());
+let rule = app::SeamFlip::new(&device, mopmesh::shader_packages())?;
+let edit = rule.prepare(
+    gpu.layout(), gpu.mesh(), gpu.claims(), gpu.edits(), &positions, &uv,
+)?;
+let summary = gpu.summarize()?;
+
+edit.encode(&mut encoder);
+summary.encode(&mut encoder);
+app::draw(&mut encoder, gpu.mesh(), &uv, edit.reports(), summary.reports());
+queue.submit([encoder.finish()]);
+```
+
+`app::SeamFlip` compiles the shader below. It checks the layout and bound
+lengths, binds the five supplied buffers and provides one report slot per
+mesh. With existing GPU storage, pass those same resources from the
+application and skip the upload. Require validation after untrusted writes.
+The example assumes a valid integer projection, including the predicate
+span limits, and no additional constraints.
+
+**Aspirational WESL.** Compare the two old UVs at **each** endpoint of the
+diagonal. Here the app deliberately uses exact equality. Request a flip
+only when both charts agree and the projected rule wants the new edge.
+Snapshot all six source values in destination winding order before
+overwriting either face.
+
+```wgsl
+public import workgroup::context::WORKGROUP_SIZE;
+import workgroup::context::WorkgroupContext;
+import mopmesh::workgroup::grid::delaunay_grid;
+import mopmesh::workgroup::flip::{
+    FlipState, FlipReport, flip_begin, flip_offer, flip_request, flip_select,
+    flip_selected, flip_apply_one, flip_end, flip_corners,
+};
+
+@group(0) @binding(0) var<storage, read_write> mesh: array<u32>;
+@group(0) @binding(1) var<storage, read_write> claims: array<atomic<u32>>;
+@group(0) @binding(2) var<storage, read_write> edits: array<u32>;
+@group(0) @binding(3) var<storage, read> xy: array<vec2i>;
+@group(0) @binding(4) var<storage, read_write> uv: array<vec2f>;
+@group(0) @binding(5) var<storage, read_write> reports: array<FlipReport>;
+var<workgroup> state: FlipState;
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn edit(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    let m = group.x;
+    if m >= arrayLength(&reports) { return; }
+    let batch = flip_begin(&mesh, &claims, &edits, m, &state, ctx);
+    let d = batch.desc;
+
+    for (var e = ctx.index; e < batch.edge_count; e += WORKGROUP_SIZE) {
+        let q = flip_offer(&mesh, d, e);
+        var want = false;
+        if q.ok {
+            let src = flip_corners(d, q);
+            let seam = any(uv[src.a.x] != uv[src.a.y])
+                    || any(uv[src.b.x] != uv[src.b.y]);
+            let v = d.vertex_base + vec4u(q.a, q.b, q.c, q.d);
+            want = !seam && delaunay_grid(xy[v.x], xy[v.y], xy[v.z], xy[v.w]).wanted;
+        }
+        flip_request(&edits, batch, q, want, &state);
+    }
+
+    let count = flip_select(&mesh, &claims, &edits, batch, &state, ctx);
+    for (var i = ctx.index; i < count; i += WORKGROUP_SIZE) {
+        let q = flip_selected(&mesh, &edits, batch, i);
+        if !q.ok { continue; }
+        let src = flip_corners(d, q);
+        let a = array(uv[src.first.x], uv[src.first.y], uv[src.first.z]);
+        let b = array(uv[src.second.x], uv[src.second.y], uv[src.second.z]);
+        let delta = flip_apply_one(&mesh, &edits, batch, q);
+        let dst = 3u * (d.face_base + delta.faces);
+        for (var k = 0u; k < 3u; k++) {
+            uv[dst.x + k] = a[k];
+            uv[dst.y + k] = b[k];
+        }
+    }
+
+    let result = flip_end(&mesh, &edits, batch, &state, ctx);
+    if ctx.index == 0u { reports[m] = result; }
+}
+```
+
+The proposed `batch` holds values and offsets. Storage pointers stay in
+function arguments. Every lane visits the same three collective phases.
+On refusal, `flip_begin` supplies an empty range, selection returns zero
+and `flip_end` produces a fresh refusal without touching descriptor-relative
+storage. Lanes record one decision per edge, including false. Only a
+selected owner writes the delta's rows. The proposed `flip_end` includes
+the synchronization after those writes and publishes a changed revision
+once. These are design targets for the wrapper.
+
+**Expected result.** Only mesh 0 flips. Check its two triangles and UVs
+against an independent reconstruction. Mesh 1 keeps both distinct UVs at
+vertex 0, its original diagonal and its revision. Then make only vertex 2
+discontinuous, rotate both faces and repeat with nonzero bases. A test
+that gives every corner of a vertex the same value cannot prove this.
+
+**Today** [the runnable consumer](../examples/workgroup.rs) and its
+[shader](../examples/shaders/workgroup.wesl) also handle locks, validation
+and stale reports. The [current batch functions](../shaders/workgroup/batch.wesl)
+require explicit descriptor checks, `flip_applied` after individual
+writes and caller-managed revision publication. Follow that order in
+working code.
+
+## Conventions to prove
+
+### Rust ownership and lifecycle
+
+| Proposed verb | What the caller gets |
+|---|---|
+| `plan()` | Checked bases, capacities and storage requirements before a large allocation |
+| `build()` | Validated CPU topology, either directly or from a plan |
+| `upload()` | A GPU batch with private scratch by default |
+| `prepare()` | A reusable operation with checked bindings, output storage and launch configuration |
+| `encode()` | Commands recorded on the caller's encoder |
+| `reports()` | GPU results suitable for another pass, with their valid range |
+| `readback()` | Explicit access to a copy after the caller submits it |
+
+- The application owns the device, queue and submission. Preparation can
+  allocate. Recording must not allocate GPU resources, compile pipelines,
+  submit, wait or map. A convenience like `gpu.legalize(&positions)?` should
+  prepare the same operation as the explicit path, with safe defaults.
+- Keep the reusable pipeline distinct from bindings for a particular batch.
+  Decide during implementation whether convenience calls retain a device
+  handle or need an explicit runtime object. Verify that repeated use does
+  not silently rebuild pipelines or introduce a global cache.
+- Offer borrowed topology, scratch, attributes and report buffers. Check
+  usages, aliasing, strides, exact bound lengths and device limits before
+  encoding. Share scratch only across [ordered uses](../README.md#share-scratch-between-ordered-batches).
+  Consume or copy reports before reusing a pass.
+- A CPU layout describes an allocation. Its bases and capacities remain
+  stable until relocation. Live counts and topology revisions belong to
+  the GPU. Rebind after relocation. Track position changes separately
+  and invalidate cached revisions before wrap.
+
+### WESL execution and traversal
+
+| Kind | Who calls it | Synchronization |
+|---|---|---|
+| Local query, e.g. `edge_vertices` | Any lane with valid input | No barrier. Reads require a stable snapshot |
+| Local edit, e.g. `split_initialize` | The admitted owner of disjoint rows | No hidden collective. Finish all admitted work before publication |
+| Collective, e.g. `flip_select` | All lanes, even those with no candidates | Same order in uniform control flow. Pass `ctx` last |
+
+**Aspirational WESL.** Group related queries where a shader author can
+find them. These two local queries operate on a validated mesh without
+workgroup state.
+
+```wgsl
+import mopmesh::workgroup::query::{face_vertices, face_neighbors};
+import mopmesh::workgroup::layout::{MeshDesc, INVALID};
+
+fn touches_border(d: MeshDesc, face: u32) -> bool {
+    let n = face_neighbors(&mesh, d, face);
+    return any(n == vec3u(INVALID));
+}
+
+fn triangle_xy(d: MeshDesc, face: u32) -> array<vec2i, 3> {
+    let v = d.vertex_base + face_vertices(&mesh, d, face);
+    return array(xy[v.x], xy[v.y], xy[v.z]);
+}
+```
+
+Here `mesh` and `xy` are application bindings and `face` is an in-range
+local ID. Document trusted and checked access separately. A missing
+neighbor denotes a boundary only under the stated validity contract.
+A bounded vertex walk must distinguish completion, a step limit and broken
+connectivity. Never use a partial walk as the full fan. Today's
+[query module](../shaders/workgroup/query.wesl) has `face_neighbours`,
+`face_corners` and the vertex fan states. The trusted `face_vertices`
+accessor lives in [layout](../shaders/workgroup/layout.wesl).
+
+Keep `workgroup::context`, its scratch configuration and
+`nibe_gpu::collectives` shared with the application. Document storage
+words, workgroup scratch per lane, zero-fill, barriers and failure behavior
+for each public collective. Pay attention to cumulative scratch failures
+when composing multiple reductions in one entry point.
+
+### Attribute transfer and recovery
+
+The library owns **addressing and edit facts**. Applications own **values
+and policies**. Distinguish mesh-local IDs, absolute attribute rows and
+long-lived handles. A corner is `3 * (face_base + face) + corner`. Two
+corners can have the same geometric vertex and different UVs or normals.
+
+| Operation | Library supplies | Application decides |
+|---|---|---|
+| Flip | Old and new triangles, corner map and changed edge | Reject a seam, transfer continuous UVs, preserve a material or invalidate a face cache |
+| Split or insert | Parent IDs, new rows, orientation and dirty regions | Place the point, interpolate each side independently and inherit feature labels |
+| Contract | Kept and retired IDs, moved rows and generations | Merge attributes, enforce constraints and rebuild affected simulation data |
+| Relocate | Checked capacities and old-to-new ranges for each domain | Which arrays to copy and which derived data to recompute |
+
+Before a growing edit writes anything, admit only complete records across
+topology, attributes and provenance. A refusal preserves existing values.
+Reserve, initialize, commit and publish in that order. A successful edit
+can still leave other requests pending. Report the accepted set and the
+limiting resource. Growth can move every base even when one mesh is short.
+
+Separate host setup errors from GPU outcomes. Each attempted mesh needs
+a fresh slot at a trusted index. A refused descriptor, invalid topology,
+insufficient scratch, stale revision, contention and exhausted capacity
+call for different remedies. Never present a failed trial as a capacity
+retry. A report from a previous dispatch may be well formed and stale.
+
+## How we will test the design
+
+Extend the [independent consumer projects](../tools/check_consumer.py)
+outside the library workspace. Use public dependencies, fresh feature
+resolution and application-owned shaders. No test harness imports, private
+shader modules or copied implementations of library algorithms.
+
+| Exercise | Evidence required |
+|---|---|
+| Rust only | The default path runs examples 1 and 2 without custom shaders. Reuse the explicit pipeline with a second batch and compare reports |
+| WESL only | Disable both Rust GPU runtimes. Link a consumer with its own bindings and entry points. Check generated WGSL and run it against the packaged results |
+| Mixed pipeline | Record the custom flip and summary together. Verify corner values, rejection, revision changes and subsequent GPU consumption without an intervening CPU read |
+| Storage and failure | Repeat with padded borrowed buffers, an empty mesh, a short binding, reused dirty scratch, a bad descriptor and a moved allocation. Check untouched neighbors and stale-result rejection |
+| Growing edit | Split an interior seam and a boundary edge. Exhaust one attribute array, grow between dispatches and compare a successful retry with a sufficiently sized first attempt |
+
+Move each working example into the [current guide](../README.md) with its
+tests. If a consumer has to decode packed words for a routine operation
+or duplicate synchronization logic, review the public interface first.
+
+## Where the device tier fits
+
+Use the same vocabulary in Rust and WESL. Keep the ownership models visible
+and let each tier expose its own scheduling and storage rules.
+
+| | `mopmesh::workgroup` today | `mopmesh::device` proposed |
+|---|---|---|
+| Edit ownership | One writer workgroup per mesh | Many patch owners for one surface |
+| Identity | Mesh-local rows, optional stable handles | Global identity and patch-local replicas |
+| Synchronization | Workgroup barriers within a round | Ordered dispatches and joint publication |
+| Growth | Repack a batch between dispatches | Coordinate affected copies, retries and possible repartitioning |
+
+Independent read-only work can already [span workgroups](face_queries.md)
+without changing edit ownership. The frozen `mopmesh::gpu` patch runtime
+is separate. The [junction experiment](workgroup_next.md#phase-40-experiment)
+uses three request slots, 30-bit priorities, dense reference tables and
+full trial copies. Keep those choices private. Measure their cost and
+prove the workgroup consumers before proposing a public device interface.
