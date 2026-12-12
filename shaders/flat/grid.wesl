@@ -75,3 +75,14 @@ public fn delaunay_grid(a: vec2i, b: vec2i, c: vec2i, d: vec2i) -> GridFlip {
     if circle == first { return GridFlip(GRID_ILLEGAL, true); }
     return GridFlip(GRID_LEGAL, false);
 }
+
+// Replace b by a in a surviving triangle (b,x,y). A consistently
+// oriented planar input can have either winding. Reject collinearity
+// on both sides of the move. This says nothing about distant geometry.
+public fn replace_corner_grid(b: vec2i, x: vec2i, y: vec2i, a: vec2i) -> u32 {
+    if !grid_span_ok(b, x, y, a) { return GRID_SPAN; }
+    let old = orient2d_grid(b, x, y);
+    let proposed = orient2d_grid(a, x, y);
+    if old == 0 || proposed == 0 { return GRID_DEGENERATE; }
+    return select(GRID_WINDING, GRID_LEGAL, old == proposed);
+}

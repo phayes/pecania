@@ -167,3 +167,7 @@ mod recycle_tests;
 #[cfg(test)]
 #[path = "support/coarsen_tests.rs"]
 mod coarsen_tests;
+
+#[cfg(test)]
+#[path = "support/project_tests.rs"]
+mod project_tests;

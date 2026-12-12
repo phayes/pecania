@@ -330,3 +330,45 @@ central vertex of an open disk onto its boundary, and exercise all 64
 stored edge directions of the three-face fan. For the same contraction
 on that fan, the single and batch paths produce byte-identical topology,
 handle tables and corner data.
+
+## A placement rule for heightfields
+
+[The example policy](../examples/shaders/simplify.wesl) assumes an
+**already embedded** oriented triangulation on an integer XY grid.
+No crossed or overlapping triangles or duplicate positions are allowed.
+Topology validation alone cannot establish this. Heights can vary.
+The rule leaves all surviving vertex positions fixed.
+
+For b→a, reject a boundary b and any removal of a pinned vertex.
+Walk the entire fan at b, including both deleted triangles. Check all
+incident feature edges and face locks. Reject a frozen vertex anywhere
+in the closed neighbourhood. A pin preserves a position. Freezing a
+vertex additionally preserves its incidence. Mark seams and material
+boundaries as features before this pass.
+
+[`collapse_wedge`](../shaders/flat/policy.wesl) returns the face's
+old and proposed corner indices in winding order, and the slot being
+replaced. Ignore the proposed triangle if that face disappears. Otherwise
+[`replace_corner_grid`](../shaders/flat/grid.wesl) requires both signs of
+the oriented double areas to be equal and nonzero. Reject a span above
+2³¹−1 on either axis before subtracting signed coordinates. Both mesh
+windings work.
+
+The link of an interior b is a simple polygon. Each surviving triangle
+checks that a lies strictly on the inner side of the corresponding side
+of that polygon. The two incident sides already contain a. This puts
+a in the polygon's kernel, so the fan from a covers that same polygon
+without overlap. All other triangles are untouched. In particular a can
+lie on the boundary of a hole. A protected segment cannot have b as an
+endpoint. If an unprotected spoke merges into a protected side, the
+surviving side keeps its label. The result preserves the projected
+domain. It gives no height-error or triangle quality bound.
+
+[The tests](../examples/support/project_tests.rs) compare 5,184 directed
+choices with independent i128 determinants, including concave fans,
+rotated corners, both windings and individual locks. Separate cases
+cover determinants of ±1 near the signed range limit and exact
+acceptance and refusal at axis spans 2³¹−1 and 2³¹. An annulus tests
+a contraction onto a pinned hole vertex. The mesh retains the labelled
+side, winding, material and total projected area. Freezing the target
+or locking just one deleted triangle blocks the operation.

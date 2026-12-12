@@ -1,8 +1,10 @@
-// Application attributes and constraints on a checked flip offer.
+// Application attributes and constraints on checked offers.
 // These are value functions. The caller supplies the storage, formats,
 // seam comparisons and lock bits. Use a checked descriptor, q.ok and
 // arrays checked for the full capacity at the strides below.
-import super::layout::MeshDesc;
+import super::layout::{MeshDesc, MeshWords, INVALID};
+import super::collapse::{CollapseOffer, COLLAPSE_ALLOWED};
+import super::query::{VertexFan, VERTEX_FAN_WALKING, face_corners};
 import super::quad::Quad;
 
 // Absolute indices into the caller's vertex, edge and face arrays.
@@ -61,4 +63,37 @@ public struct FlipProtection {
 public fn flip_allowed(protection: FlipProtection) -> bool {
     return !(protection.diagonal || any(protection.vertices)
         || any(protection.faces) || protection.discontinuity);
+}
+
+// One triangle in the removed endpoint's fan. All indices are local.
+// before and after retain the face's slot order, so 'corner' is the
+// slot whose original vertex is replaced. Ignore after if erased.
+public struct CollapseWedge {
+    ok: bool,
+    erased: bool,
+    corner: u32,
+    before: vec3u,
+    after: vec3u,
+}
+
+// Pass a step returned by vertex_fan_next around q.removed. The last
+// step of an open fan has an edge but no face (ok = false). Inspect
+// that edge separately when checking locks.
+public fn collapse_wedge(mesh: MeshWords, d: MeshDesc, q: CollapseOffer, fan: VertexFan) -> CollapseWedge {
+    var w: CollapseWedge;
+    if q.status != COLLAPSE_ALLOWED || fan.state != VERTEX_FAN_WALKING
+        || fan.center != q.removed || fan.face == INVALID { return w; }
+    w.before = face_corners(mesh, d, fan.face);
+    if any(w.before >= vec3u(d.vertex_count)) { return w; }
+    for (var k = 0u; k < 3u; k++) {
+        if w.before[k] != q.removed { continue; }
+        if w.before[(k + 1u) % 3u] != fan.far { return w; }
+        w.ok = true;
+        w.erased = any(w.before == vec3u(q.kept));
+        w.corner = k;
+        w.after = w.before;
+        w.after[k] = q.kept;
+        break;
+    }
+    return w;
 }
