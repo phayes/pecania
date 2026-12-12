@@ -3,11 +3,10 @@
 // Results use dispatch IDs, so even a refused descriptor gets a fresh slot.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import mopmesh::workgroup::validate::{ValidationReport, VALIDATION_OK};
 import mopmesh::workgroup::layout::{MeshDesc, mesh_desc_checked, mesh_desc_checked_rows, set_mesh_revision};
-import mopmesh::workgroup::reduce::{TopologyCounts, mesh_topology_counts};
+import mopmesh::workgroup::summary::{SUMMARY_READY, SummaryReport, summarize_mesh};
 import mopmesh::workgroup::quad::Quad;
 import mopmesh::workgroup::grid::delaunay_grid;
 import mopmesh::workgroup::policy::{flip_rows, flip_corners, FlipProtection, flip_allowed};
@@ -17,15 +16,9 @@ import mopmesh::workgroup::batch::{
     flip_candidate_count, flip_selected, flip_apply_one, flip_applied, flip_end,
 };
 
-struct Summary {
-    ready: u32,
-    missing: u32,
-    revision: u32,
-    counts: TopologyCounts,
-}
 struct Result {
-    before: Summary,
-    after: Summary,
+    before: SummaryReport,
+    after: SummaryReport,
     attempted: u32,
     flips: u32,
     old_current: u32,
@@ -49,22 +42,20 @@ struct Locks {
 @group(0) @binding(6) var<storage, read_write> results: array<Result>;
 @group(0) @binding(7) var<storage, read> locks: array<Locks>;
 
-fn summarize(m: u32, ctx: WorkgroupContext) -> Summary {
-    let checked = mesh_desc_checked_rows(&mesh, m);
-    let ok = checked.ok && reports[m].status == VALIDATION_OK;
-    var out: Summary;
-    if broadcast_u32(select(0u, 1u, ok), 0u, ctx) != 0u {
-        out.revision = checked.desc.revision;
-        out.counts = mesh_topology_counts(&mesh, checked.desc, ctx);
-        out.missing = scratch_max_missing(ctx);
-        out.ready = select(0u, 1u, out.missing == 0u);
+// A zero report means validation prevented a measurement. Overwrite
+// even this slot so an old successful measurement cannot authorize edits.
+fn measure_validated(m: u32, ctx: WorkgroupContext) -> SummaryReport {
+    let valid = reports[m].status == VALIDATION_OK;
+    if broadcast_u32(select(0u, 1u, valid), 0u, ctx) == 0u {
+        return SummaryReport();
     }
-    return out;
+    return summarize_mesh(&mesh, m, ctx);
 }
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn measure_before(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
-    let value = summarize(group.x, ctx);
+    if group.x >= arrayLength(&results) || group.x >= arrayLength(&reports) { return; }
+    let value = measure_validated(group.x, ctx);
     if ctx.index == 0u {
         results[group.x].before = value;
     }
@@ -72,7 +63,8 @@ fn measure_before(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn measure_after(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
-    let value = summarize(group.x, ctx);
+    if group.x >= arrayLength(&results) || group.x >= arrayLength(&reports) { return; }
+    let value = measure_validated(group.x, ctx);
     if ctx.index == 0u {
         results[group.x].after = value;
     }
@@ -106,11 +98,12 @@ var<workgroup> state: FlipState;
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn edit(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let m = group.x;
+    if m >= arrayLength(&results) || m >= arrayLength(&reports) { return; }
     let checked = mesh_desc_checked(&mesh, m, arrayLength(&claims), arrayLength(&edits));
     let desc = checked.desc;
     let before = results[m].before;
     let ok = checked.ok && reports[m].status == VALIDATION_OK
-        && before.ready == 1u && before.revision == desc.revision;
+        && before.status == SUMMARY_READY && before.revision == desc.revision;
     if broadcast_u32(select(0u, 1u, ok), 0u, ctx) == 0u {
         if ctx.index == 0u {
             results[m].attempted = 0u;
@@ -159,11 +152,12 @@ fn edit(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
 @compute @workgroup_size(1)
 fn consume(@builtin(workgroup_id) group: vec3u) {
     let m = group.x;
+    if m >= arrayLength(&results) || m >= arrayLength(&reports) { return; }
     let checked = mesh_desc_checked_rows(&mesh, m);
     let ok = checked.ok && reports[m].status == VALIDATION_OK;
     let revision = checked.desc.revision;
     let old = results[m].before;
     let current = results[m].after;
-    results[m].old_current = select(0u, 1u, ok && old.ready == 1u && old.revision == revision);
-    results[m].new_current = select(0u, 1u, ok && current.ready == 1u && current.revision == revision);
+    results[m].old_current = select(0u, 1u, ok && old.status == SUMMARY_READY && old.revision == revision);
+    results[m].new_current = select(0u, 1u, ok && current.status == SUMMARY_READY && current.revision == revision);
 }

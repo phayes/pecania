@@ -5,7 +5,8 @@ mod support;
 use mopmesh::{
     ElementKind, wgpu,
     workgroup::{
-        AttributeBinding, Batch, MeshInput, ValidationReport,
+        AttributeBinding, Batch, Counts, MeshInput, SummaryReport, TopologySummary,
+        ValidationReport,
         gpu::{GpuBatch, ValidationPass, Validator},
     },
 };
@@ -16,15 +17,16 @@ const LANES: u32 = 64;
 const FACES: [[u32; 3]; 2] = [[0, 1, 2], [0, 2, 3]];
 const XY: [[i32; 2]; 4] = [[0, 0], [2, 0], [3, 2], [0, 1]];
 const MESHES: usize = 2;
-// Match the u32-only Summary and Result in workgroup.wesl.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
-struct Summary {
-    ready: u32,
-    missing: u32,
-    revision: u32,
-    counts: [u32; 5],
+type Summary = [u32; SummaryReport::WORDS];
+
+fn ready(words: &Summary) -> TopologySummary {
+    match SummaryReport::from_words(words) {
+        Some(SummaryReport::Ready(s)) => s,
+        other => panic!("expected a ready summary, got {other:?}"),
+    }
 }
+
+// Match the u32-only Result in workgroup.wesl.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
 struct MeshResult {
@@ -46,8 +48,8 @@ fn main() {
         println!(
             "mesh {m}   flips {}   revision {} -> {}   previous summary {}",
             result.flips,
-            result.before.revision,
-            result.after.revision,
+            ready(&result.before).revision,
+            ready(&result.after).revision,
             if result.old_current == 1 {
                 "current"
             } else {
@@ -224,25 +226,23 @@ impl Demo {
         for (m, desc) in updated.layout().meshes().iter().enumerate() {
             let changed = u32::from(m == 0);
             let r = out.results[m];
-            let before = Summary {
-                ready: 1,
-                missing: 0,
-                revision: 0,
-                counts: [4, 0, 5, 2, 4],
-            };
+            let before = ready(&r.before);
             assert_eq!(
-                r,
-                MeshResult {
-                    before,
-                    after: Summary {
-                        revision: changed,
-                        ..before
-                    },
-                    attempted: 1,
-                    flips: changed,
-                    old_current: 1 - changed,
-                    new_current: 1
+                before.counts,
+                Counts {
+                    vertices: 4,
+                    edges: 5,
+                    faces: 2
                 }
+            );
+            assert_eq!((before.isolated_vertices, before.boundary_edges), (0, 4));
+            assert_eq!(before.revision, 0);
+            let mut expected_summary = before;
+            expected_summary.revision = changed;
+            assert_eq!(ready(&r.after), expected_summary);
+            assert_eq!(
+                [r.attempted, r.flips, r.old_current, r.new_current],
+                [1, changed, 1 - changed, 1]
             );
             assert_eq!(desc.revision, changed);
             // The new faces are [2,3,1] and [3,0,1]. Check every corner
@@ -370,7 +370,7 @@ mod tests {
         let protected = |locks: &[[u32; 3]], corners: &[[f32; 2]]| {
             let out = run(locks, corners);
             assert_eq!(out.results[1].flips, 0);
-            assert_eq!(out.results[1].after.revision, 0);
+            assert_eq!(ready(&out.results[1].after).revision, 0);
             assert_eq!(&out.corners[start..], &corners[start..]);
             assert_eq!(
                 &out.topology[d.ev as usize..],
@@ -426,7 +426,7 @@ mod tests {
         demo.consume.encode(&mut encoder, n);
         let words = support::finish(&device, &queue, encoder, &[&demo.results]);
         let results: &[MeshResult] = bytemuck::cast_slice(&words);
-        assert_eq!(results[0].after.revision, 1);
+        assert_eq!(ready(&results[0].after).revision, 1);
         assert_eq!(results[0].old_current, 0);
         assert_eq!(results[0].new_current, 1);
         assert_eq!(results[0].attempted, 0);
@@ -483,8 +483,12 @@ mod tests {
         assert_eq!(out.topology, demo.topology.words());
         for result in out.results {
             for summary in [result.before, result.after] {
-                assert_eq!(summary.ready, 0);
-                assert_eq!(summary.missing, LANES);
+                assert_eq!(
+                    SummaryReport::from_words(&summary),
+                    Some(SummaryReport::InsufficientScratch {
+                        missing_words: LANES
+                    })
+                );
             }
             assert_eq!(
                 result.attempted | result.flips | result.old_current | result.new_current,

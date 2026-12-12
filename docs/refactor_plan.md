@@ -146,8 +146,9 @@ The [delivery checklist](../ROADMAP.md#refactor-phases) tracks completion.
       pointers on Metal. `tests/nibe_package.rs` checks the linked names,
       GPU results and scratch exhaustion.
     - The [read-only example](../examples/shaders/workgroup_counts.wesl) calls
-      Nibe through the public MOPMesh reduction and reads the allocator
-      status through `workgroup`. The [flip consumer](../tests/shaders/flat_consumer.wesl)
+      [the summary collective](../shaders/workgroup/summary.wesl), which
+      reduces counts with Nibe and checks the shared scratch status.
+      The [flip consumer](../tests/shaders/flat_consumer.wesl)
       exercises the read-write path.
 
 0.3 **Uniformity check.** WGSL requires barriers in uniform control flow, and

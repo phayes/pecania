@@ -985,58 +985,109 @@ fn runtime_kernels_link_with_the_host_overrides() {
     }
 }
 
-/// Exercise the packaged read-only example, including a reused result
-/// whose descriptor is now invalid. The valid mesh next to it still runs.
+/// The application chooses its own binding order and last-lane writer.
+/// Both entry points must replace earlier successes on the same buffers.
 #[test]
 #[ignore = "requires a GPU adapter"]
-fn workgroup_counts_example_reports_refusal_in_its_own_slot() {
-    use super::layout::{DESC_WORDS, HEADER_WORDS, MeshInput};
+fn workgroup_counts_matches_packaged_summary_on_success_and_failure() {
     use crate::compute as pipeline;
+    use crate::workgroup::{
+        Batch, DESC_WORDS, HEADER_WORDS, MeshInput, SummaryReport, gpu::Summarizer,
+    };
     use wgpu::util::DeviceExt;
     use workgroup::config::WorkgroupConfig;
 
-    let wgsl = link_example("workgroup_counts", true);
     let (device, queue) = test_support::device(wgpu::Limits::default());
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("flat counts"),
-        source: wgpu::ShaderSource::Wgsl(wgsl.into()),
-    });
-    let constants = super::WorkgroupConstants::new(WorkgroupConfig::linear(64));
-    let kernel = pipeline::compute_pipeline_with(
-        &device,
-        "flat counts",
-        &module,
-        "count",
-        None,
-        wgpu::PipelineCompilationOptions {
-            constants: &constants.as_wgpu(),
-            ..Default::default()
-        },
-    );
-
-    let triangle = || MeshInput::new(&[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], &[[0, 1, 2]]);
-    let mut batch = FlatBatch::build(&[triangle(), triangle()]).unwrap();
-    batch.words[HEADER_WORDS + DESC_WORDS] = INVALID; // second mesh's EV offset
-    let storage = |words: &[u32]| {
-        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("flat counts"),
-            contents: bytemuck::cast_slice(words),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+    let source = link_example("workgroup_counts", true);
+    let module = |wgsl: &str| {
+        device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("summary comparison"),
+            source: wgpu::ShaderSource::Wgsl(wgsl.into()),
         })
     };
-    let mesh = storage(&batch.words);
-    let success = [1, 0, 3, 0, 3, 1, 3];
-    let results = storage(&[[UNWRITTEN; 7], success].concat());
-    let bindings = pipeline::bind_buffers(
-        &device,
-        "flat counts",
-        &kernel.get_bind_group_layout(0),
-        &[&mesh, &results],
-    );
-    let mut encoder = device.create_command_encoder(&Default::default());
-    pipeline::dispatch(&mut encoder, "flat counts", &kernel, &bindings, 2);
-    let words = test_support::read_words(&device, &queue, encoder, &results);
-    assert_eq!(words, [success, [0; 7]].concat());
+    let app = module(&source);
+    let packaged = module(Summarizer::WGSL);
+    let storage = |words: &[u32]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("summary comparison"),
+            contents: bytemuck::cast_slice(words),
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+        })
+    };
+    let batch = Batch::build(&[
+        MeshInput::new(4, &[[0, 1, 2], [0, 2, 3]]),
+        MeshInput::new(4, &[[0, 1, 2]]),
+    ])
+    .unwrap();
+    let mesh = storage(batch.words());
+    let write = |at: usize, value: u32| {
+        queue.write_buffer(&mesh, 4 * at as u64, bytemuck::bytes_of(&value))
+    };
+    let second = HEADER_WORDS + DESC_WORDS;
+    write(second + 12, 17); // caller revision
+    let ready = [[1, 0, 0, 4, 0, 5, 2, 4], [1, 0, 17, 3, 1, 3, 1, 3]];
+    let refused = [2, 0, 0, 0, 0, 0, 0, 0];
+    let short = [3, 1, 0, 0, 0, 0, 0, 0];
+    let tail = [UNWRITTEN; SummaryReport::WORDS];
+    for (shader, entry) in [(&packaged, "summarize"), (&app, "count")] {
+        let results = storage(&[tail; 4].concat());
+        let one = storage(&tail);
+        for lanes in [1, 3, 64, 128, 256] {
+            let prepare = |scratch| {
+                let constants = super::WorkgroupConstants::new(
+                    WorkgroupConfig::linear(lanes).with_scratch_words(scratch),
+                );
+                pipeline::compute_pipeline_with(
+                    &device,
+                    entry,
+                    shader,
+                    entry,
+                    None,
+                    wgpu::PipelineCompilationOptions {
+                        constants: &constants.as_wgpu(),
+                        ..Default::default()
+                    },
+                )
+            };
+            let enough = prepare(2 * lanes);
+            let small = prepare(2 * lanes - 1);
+            let run = |kernel: &wgpu::ComputePipeline, output: &wgpu::Buffer, groups| {
+                let bindings = if entry == "count" {
+                    [output, &mesh]
+                } else {
+                    [&mesh, output]
+                };
+                let bindings = pipeline::bind_buffers(
+                    &device,
+                    entry,
+                    &kernel.get_bind_group_layout(0),
+                    &bindings,
+                );
+                let mut encoder = device.create_command_encoder(&Default::default());
+                pipeline::dispatch(&mut encoder, entry, kernel, &bindings, groups);
+                test_support::read_words(&device, &queue, encoder, output)
+            };
+            let check = |kernel, expected: [[u32; SummaryReport::WORDS]; 2]| {
+                // Group 2 has a result but no mesh. Slot 3 is outside the dispatch.
+                assert_eq!(
+                    run(kernel, &results, 3),
+                    [expected[0], expected[1], refused, tail].concat(),
+                    "{entry} at {lanes} lanes"
+                );
+            };
+            check(&enough, ready);
+            write(second, INVALID); // corrupt just the second EV range
+            check(&enough, [ready[0], refused]);
+            check(&small, [short, refused]);
+            write(second, batch.words()[second]);
+            check(&enough, ready);
+            check(&small, [short; 2]);
+            // Group 1 has a valid mesh but no output slot.
+            assert_eq!(run(&enough, &one, 2), ready[0]);
+        }
+    }
 }
 
 #[test]

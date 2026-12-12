@@ -128,8 +128,10 @@ Neither failure may expose the previous success.
 
 **Today** the [Rust example](../examples/summary.rs) uses `GpuBatch::upload`,
 `Summarizer::new` and `for_batch`. The [custom shader](../examples/shaders/workgroup_counts.wesl)
-and [packaged kernel](../shaders/kernels/summary.wesl) each assemble the
-checks around `mesh_topology_counts`. Extract that shared behavior first.
+and [packaged kernel](../shaders/kernels/summary.wesl) now call
+[`summarize_mesh`](../shaders/workgroup/summary.wesl). See the
+[working WESL example](../README.md#summarize-a-mesh-in-wesl) for
+bindings, report status and scratch requirements.
 
 ### 2. Legalize two projected meshes
 
@@ -394,6 +396,10 @@ working code.
   and invalidate cached revisions before wrap.
 
 ### WESL execution and traversal
+
+The [calling conventions](../README.md#wesl-calling-conventions) now cover
+the existing fan walk, summary and flip phases. The proposed names below
+remain provisional.
 
 | Kind | Who calls it | Synchronization |
 |---|---|---|

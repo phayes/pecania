@@ -100,11 +100,9 @@ require a compiler supporting `unrestricted_pointer_parameters`.
 
 ## Import and compile WESL
 
-Most library functions declare no bindings. Copy
-[workgroup_counts.wesl](examples/shaders/workgroup_counts.wesl) to
-`my_shaders/workgroup_counts.wesl` for a complete shader using the read-only
-topology functions and a Nibe reduction. Its [two bindings](#workgroup-shaders)
-are supplied by the application.
+Most library functions declare no bindings. Save the [summary shader](#summarize-a-mesh-in-wesl)
+below as `my_shaders/workgroup_counts.wesl`. It calls a complete mesh
+operation and chooses its own storage bindings.
 
 Cargo resolves [Nibe](https://github.com/phayes/nibe) 0.2 and
 [workgroup](https://github.com/phayes/workgroup) 0.1 from crates.io.
@@ -146,6 +144,52 @@ Pass the resulting WGSL to your GPU API. See the [workgroup setup](#workgroup-sh
 for pipeline constants. For an editing kernel, omit `mesh_read_only`.
 For a built-in query, [compile a packaged kernel](#compile-a-packaged-kernel)
 directly.
+
+### Summarize a mesh in WESL
+
+Dispatch one group per mesh along x. This shader puts its results at
+binding 0 and the mesh at binding 1. The [packaged kernel](#compile-a-packaged-kernel)
+uses the opposite order. Both call the same [collective](shaders/workgroup/summary.wesl).
+
+```wgsl
+public import workgroup::context::WORKGROUP_SIZE;
+import workgroup::context::WorkgroupContext;
+import mopmesh::workgroup::summary::{SummaryReport, summarize_mesh};
+
+@group(0) @binding(0) var<storage, read_write> results: array<SummaryReport>;
+@group(0) @binding(1) var<storage, read> mesh: array<u32>;
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn count(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    if group.x >= arrayLength(&results) { return; }
+    let summary = summarize_mesh(&mesh, group.x, ctx);
+    if ctx.index == WORKGROUP_SIZE - 1u {
+        results[group.x] = summary;
+    }
+}
+```
+
+Every lane receives the same values and can use them immediately. Only
+one writes the report. The [example](examples/shaders/workgroup_counts.wesl)
+uses the last lane. The dispatch index identifies the slot even if the
+descriptor is unusable. Allocate a slot for every attempted mesh.
+
+| Status from `mopmesh::workgroup::summary` | Meaning |
+|---|---|
+| `SUMMARY_READY` (1) | Use `revision` and `counts` on a validated mesh |
+| `SUMMARY_REFUSED` (2) | Bad header, mesh index, descriptor or local relation range |
+| `SUMMARY_INSUFFICIENT_SCRATCH` (3) | `missing` is the largest ordinary scratch shortfall recorded so far in this workgroup |
+
+The eight words are status, missing words, revision, vertices with edges,
+isolated vertices, edges, faces and boundary edges. Counts and revision
+are zero on failure. Zero status means no measurement, either unwritten
+or skipped by the application. See the [Rust decoder](#record-a-live-summary).
+
+Reserve two free ordinary scratch words per lane and keep workgroup memory
+zero-initialized. A bad descriptor takes precedence over an earlier
+scratch failure. The helper checks the descriptor and reads topology.
+Check batch disjointness separately and validate after untrusted writes.
+See [calling conventions](#wesl-calling-conventions) for composing operations.
 
 ## One workgroup per mesh
 
@@ -878,6 +922,63 @@ rows before publishing them. The CPU descriptors still show counts and
 revisions at initial upload. See the [API](src/workgroup/gpu/growth.rs) and
 [one-submission test](tests/flat_gpu.rs).
 
+### WESL calling conventions
+
+Use `mopmesh::workgroup` for functions that compose inside a shader and
+`mopmesh::kernels` for ready-made entry points. New whole-mesh operations
+use a verb and `_mesh`. Pass storage pointers explicitly and put the
+unchanged entry-point `ctx` last when required. Mesh indices identify
+descriptors. Vertex, edge and face IDs are local to that mesh.
+
+| Kind | Who calls it | Storage and synchronization |
+|---|---|---|
+| Local query such as `vertex_fan_next` | Any lane | Stable input, no barrier or shared scratch |
+| Local write such as `flip_apply_one` | The lane assigned the selected quad | Disjoint writes, no barrier inside the call |
+| Collective such as `summarize_mesh` or `flip_select` | Every lane in uniform control flow and the same order | Shared scratch or state as specified by the operation. Include lanes with no rows |
+
+**Traversal.** Start a [vertex fan](shaders/workgroup/query.wesl) with
+`vertex_fan_begin`. Call `vertex_fan_next` before consuming the first
+edge. Consume a step only while `VERTEX_FAN_WALKING`. Check `face` before
+indexing face data. The last edge of an open fan has `face == INVALID`.
+Only `VERTEX_FAN_DONE` confirms completion. Handle `VERTEX_FAN_LIMIT` and `VERTEX_FAN_BROKEN`
+separately and discard partial aggregates.
+
+**Reduction.** Keep the descriptor and rows stable during a [summary](#summarize-a-mesh-in-wesl).
+The collective synchronizes its workgroup scratch. To order other lanes'
+writes to the mesh in the same dispatch, call `storageBarrier()` after
+earlier writes and before any later overwrite. Scratch can be reused
+after return. A recorded shortfall persists for the workgroup's lifetime.
+Storage reads affect [WGSL uniformity analysis](https://www.w3.org/TR/WGSL/#uniformity)
+even if every lane gets the same result. Before branching around further
+collectives, use a uniform decision such as Nibe's `broadcast_u32` from
+lane zero. The [shader tests](tests/niffer/flat_summary.test.wesl) exercise
+that branch and reuse the entire scratch allocation.
+
+**Flip.** Give one group exclusive write access to each edited mesh.
+Validate the layout and topology, then check the descriptor against the
+actual claim and edit buffers with `mesh_desc_checked`. On refusal, skip
+the batch and write a fresh outcome to an independently addressed slot.
+Old scratch contents are unusable. For capacities V and E reserve
+`V + ceil(V / 32)` atomic claim words, `16 + 6 * E` edit words and one
+workgroup [FlipState](shaders/workgroup/select.wesl). The basic batch
+uses no Nibe reduction scratch. Keep the application's attributes disjoint
+and check their lengths and strides.
+
+1. Call `flip_begin` together. One lane per edge records a `flip_offer`
+   and a `flip_request`, even for a negative decision.
+2. Call `flip_select` together. For custom transfer, all lanes also call
+   `flip_candidate_count`. Distribute its indices across lanes. Only a
+   successful `flip_selected` authorizes a local write.
+3. Snapshot the old attribute sources, call `flip_apply_one` exactly once
+   per winner and transfer the values. All lanes finish with
+   `flip_applied` and `flip_end`. The [batch functions](shaders/workgroup/batch.wesl)
+   synchronize these phases. Without custom transfer, `flip_apply`
+   handles the loop and `flip_applied`.
+4. One lane publishes the new revision if connectivity changed. Synchronize
+   storage before reading it again in the group. Use a later ordered
+   dispatch for another workgroup. Consume or copy results before reuse.
+   The [UV example](examples/shaders/workgroup.wesl) shows the full sequence.
+
 ### Workgroup shaders
 
 - [Validate topology](shaders/workgroup/validate.wesl) before editing meshes
@@ -892,13 +993,9 @@ revisions at initial upload. See the [API](src/workgroup/gpu/growth.rs) and
   choose a direction and a priority per edge. Check placement, seams and locks
   separately. [Handle tables](shaders/workgroup/retire.wesl) distinguish
   a retired ID from its later reuse.
-- [Count elements](examples/shaders/workgroup_counts.wesl) uses two storage
-  buffers. Set `compiler.options.features.set("mesh_read_only", true)`
-  before linking this example. Dispatch one group per mesh along x.
-  Each result holds seven `u32` words in order — descriptor accepted,
-  scratch words missing, vertices with edges, isolated vertices, edges,
-  faces and boundary edges. Use the counts only when the first two words
-  are `1, 0`. The descriptor check assumes a validated layout and topology.
+- [Summarize a mesh](#summarize-a-mesh-in-wesl) from an application shader.
+  The read-only example uses `mesh_read_only`. A [read-write application](examples/shaders/workgroup.wesl)
+  can call the same operation between edits.
 - [Flip edges with your own rule](tests/shaders/flat_consumer.wesl) uses
   the default read-write mode and transfers corner attributes. A flip
   needs three storage buffers for topology and edit scratch, plus the

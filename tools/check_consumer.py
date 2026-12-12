@@ -128,9 +128,11 @@ def link_shaders(library, readme, app, require_tint):
     heading = "## Import and compile WESL"
     project(app, block(readme, heading, "toml"))
     (app / "my_shaders").mkdir()
-    shutil.copyfile(
-        library / "examples/shaders/workgroup_counts.wesl", app / "my_shaders/workgroup_counts.wesl"
-    )
+    shader = block(readme, "### Summarize a mesh in WESL", "wgsl")
+    example = library / "examples/shaders/workgroup_counts.wesl"
+    if not example.read_text(encoding="utf-8").rstrip().endswith(shader):
+        raise RuntimeError("README summary differs from the GPU-tested example")
+    (app / "my_shaders/workgroup_counts.wesl").write_text(shader, encoding="utf-8")
     source = "fn main() -> Result<(), Box<dyn std::error::Error>> {\n"
     source += block(readme, "## One workgroup per mesh") + "\n"
     kernels = [(heading, "count"), ("### Compile a packaged kernel", "summarize")]

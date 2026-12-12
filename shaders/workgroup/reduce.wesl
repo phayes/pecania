@@ -2,6 +2,7 @@
 // workgroup together: each lane counts its own share of the elements, then
 // one Nibe reduction combines the lanes' counts. The functions only read the
 // mesh, so a kernel linked with the `mesh_read_only` condition may use them.
+// For a checked descriptor and scratch outcome use summary::summarize_mesh.
 //
 // Every lane must call each function, in workgroup-uniform control flow, with
 // the same descriptor and the entry point's `WorkgroupContext`. The kernel

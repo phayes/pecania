@@ -51,14 +51,15 @@ reveal better names, signatures, resource lifetimes or error handling.
    [projected legalization](docs/api_design.md#2-legalize-two-projected-meshes)
    and a [custom edit that preserves UV seams](docs/api_design.md#3-protect-a-seam-and-transfer-corner-uvs).
    The sketches are complete. Step 6 covers the runnable consumers.
-2. [ ] **Set naming and execution conventions.** Classify local queries,
-   local writes and collectives. Document who owns each buffer, when a
-   barrier is required, how much scratch is needed and what remains valid
-   after refusal. Start with a traversal, a reduction and a flip.
-3. [ ] **Refactor WESL around those consumers.** Extract `summarize_mesh`
-   first. Compare the packaged entry point with a shader using its own
-   bindings on success, bad descriptors and short scratch. Then apply the
-   pattern to legalization and the phases of a custom edit.
+2. [x] **Set naming and execution conventions.** The [calling conventions](README.md#wesl-calling-conventions)
+   cover local queries, writes and collectives for a traversal, a reduction
+   and a flip. They specify scratch, synchronization, ownership and refusal.
+3. [ ] **Refactor WESL around those consumers.**
+   - [x] [`summarize_mesh`](shaders/workgroup/summary.wesl) serves the
+     [packaged kernel](shaders/kernels/summary.wesl) and application shaders.
+     A GPU test compares both binding orders on success, bad descriptors
+     and short scratch.
+   - [ ] Apply the same pattern to legalization and the phases of a custom edit.
 4. [ ] **Simplify Rust.** Give the common path defaults and keep reusable
    pipelines, borrowed buffers and explicit preparation. Prove both paths
    agree, allocate no GPU resources while encoding and leave submission

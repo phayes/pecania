@@ -22,7 +22,8 @@ impl TopologySummary {
     }
 }
 
-/// One output slot of `mopmesh::kernels::summary`.
+/// One output slot of the WESL collective `mopmesh::workgroup::summary::summarize_mesh`
+/// or its packaged entry point `mopmesh::kernels::summary`.
 /// A ready summary assumes a valid mesh. It is not a validation report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -30,7 +31,8 @@ pub enum SummaryReport {
     Ready(TopologySummary),
     /// Bad header, descriptor or relation range.
     Refused,
-    /// The workgroup reduction needed more scratch.
+    /// Largest ordinary scratch shortfall recorded by this workgroup.
+    /// In a custom shader this can include an earlier failed allocation.
     InsufficientScratch {
         missing_words: u32,
     },
@@ -49,7 +51,7 @@ impl SummaryReport {
         Self::from_words(&super::report::decode_words::<{ Self::WORDS }>(bytes)?)
     }
 
-    /// Decode one slot of little-endian u32 words. Reject unwritten, inconsistent or unknown
+    /// Decode one slot of little-endian u32 words. Reject unwritten, skipped, inconsistent or unknown
     /// outcomes. An old well-formed result must be checked by revision.
     pub fn from_words(words: &[u32]) -> Option<Self> {
         match *words {
