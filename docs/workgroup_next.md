@@ -178,9 +178,12 @@ weights, a signed 128-bit numerator and a positive 64-bit denominator.
 Use the sample location to choose between inserting in a face and
 splitting an edge. Reject conflicting elevations at a vertex.
 
-Keep adaptive heightfield refinement as the acceptance test for 2.7.
-Compare incremental per-face errors and stopping decisions to full
-recomputation.
+The [adaptive heightfield](heightfield.md) now runs a full projected
+refinement loop in one submission, including growth, convergence and
+indirect dispatch. [CPU replay](../examples/support/heightfield_tests.rs)
+checks the creation stencil and winner at each step. Vertex ancestry
+survives a flip. A hierarchy of triangles still needs to preserve coarse
+face boundaries explicitly.
 Collapses and ID reuse stay deferred. Before sharing a driver with the
 device tier, demonstrate a cross-patch edit with stale ribbon data and a
 neighbor out of capacity.

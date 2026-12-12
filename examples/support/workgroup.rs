@@ -34,6 +34,21 @@ pub fn shader(name: &str) -> String {
         .to_string()
 }
 
+pub enum Dispatch<'a> {
+    Meshes(u32),
+    Indirect(&'a wgpu::Buffer),
+}
+impl From<u32> for Dispatch<'_> {
+    fn from(value: u32) -> Self {
+        Self::Meshes(value)
+    }
+}
+impl<'a> From<&'a wgpu::Buffer> for Dispatch<'a> {
+    fn from(value: &'a wgpu::Buffer) -> Self {
+        Self::Indirect(value)
+    }
+}
+
 /// One entry point and its resources, reusable across command encoders.
 pub struct Pass {
     pipeline: wgpu::ComputePipeline,
@@ -84,11 +99,18 @@ impl Pass {
         Self { pipeline, bindings }
     }
 
-    pub fn encode(&self, encoder: &mut wgpu::CommandEncoder, meshes: u32) {
+    pub fn encode<'a>(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        dispatch: impl Into<Dispatch<'a>>,
+    ) {
         let mut pass = encoder.begin_compute_pass(&Default::default());
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bindings, &[]);
-        pass.dispatch_workgroups(meshes, 1, 1);
+        match dispatch.into() {
+            Dispatch::Meshes(meshes) => pass.dispatch_workgroups(meshes, 1, 1),
+            Dispatch::Indirect(args) => pass.dispatch_workgroups_indirect(args, 0),
+        }
     }
 }
 

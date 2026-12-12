@@ -147,7 +147,7 @@ fn workgroup_consumers_are_valid_wgsl() {
         resolver.add_package(package);
     }
     let compiler = wesl::Compiler::default().with_resolver(resolver);
-    for name in ["recover", "workgroup", "insert", "split"] {
+    for name in ["heightfield", "recover", "workgroup", "insert", "split"] {
         let wgsl = compiler
             .compile_module(&format!("package::{name}").parse().unwrap())
             .unwrap()

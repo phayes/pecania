@@ -1,0 +1,502 @@
+//! Adaptive refinement of a sampled heightfield. One encoder, one
+//! submission and one readback for a batch of independent tiles.
+//! Run with `cargo run --release --no-default-features --features flat-gpu --example heightfield`.
+#[path = "support/workgroup.rs"]
+mod support;
+#[cfg(test)]
+#[path = "support/heightfield_tests.rs"]
+mod tests;
+
+use bytemuck::{Pod, Zeroable};
+use mopmesh::{
+    ElementKind,
+    flat::{
+        Batch, Counts, INVALID, MeshInput, ValidationReport,
+        gpu::{AttributeCopy, GpuBatch, Validator},
+    },
+    wgpu::{self, Buffer, BufferUsages as Usage},
+};
+use std::collections::BTreeMap;
+use support::{Pass, storage};
+use workgroup::config::WorkgroupConfig;
+
+const DONE: u32 = 2;
+const BREAKLINE: u32 = 42;
+
+#[derive(Clone)]
+struct Tile {
+    side: i32,
+    samples: Vec<[i32; 3]>,
+    tolerance: u32,
+}
+
+fn terrain(side: i32, tolerance: u32) -> Tile {
+    let mut samples = Vec::new();
+    for y in 0..=side {
+        for x in 0..=side {
+            // Two ridges. The taller one crosses the protected diagonal.
+            let height = (30 - 6 * (x - 2).abs() - 5 * (y - 2).abs()).max(0)
+                + (21 - 5 * (x - 4).abs() - 6 * (y - 1).abs()).max(0);
+            samples.push([x, y, height]);
+        }
+    }
+    Tile {
+        side,
+        samples,
+        tolerance,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+#[repr(C)]
+struct Sample {
+    point: [i32; 3],
+    id: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+#[repr(C)]
+struct Vertex {
+    value: Sample,
+    parents: [u32; 3],
+    level: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+#[repr(C)]
+struct Error {
+    numerator: [u32; 4],
+    denominator: [u32; 2],
+    site: u32,
+    slot: u32,
+}
+impl Error {
+    fn parts(&self) -> (u128, u128) {
+        let wide = |words: &[u32]| {
+            words
+                .iter()
+                .rev()
+                .fold(0u128, |n, &x| n << 32 | u128::from(x))
+        };
+        (wide(&self.numerator), wide(&self.denominator).max(1))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+#[repr(C)]
+struct State {
+    status: u32,
+    first: u32,
+    samples: u32,
+    tolerance: u32,
+    base: u32,
+    capacity: u32,
+    passes: u32,
+    flips: u32,
+    evaluated: u32,
+    full_work: u32,
+    splits: u32,
+    inserted: u32,
+    peak: Error,
+    winner: u32,
+    pauses: u32,
+    measurements: u32,
+    full_mode: u32,
+}
+
+struct Scene {
+    batch: Batch,
+    vertices: Vec<Vertex>,
+    labels: Vec<u32>,
+    samples: Vec<Sample>,
+    states: Vec<State>,
+    capacities: Vec<Counts>,
+    dirty_words: usize,
+}
+
+impl Scene {
+    // Small example limits bound storage and diagnostic counters. Every
+    // extra sample costs at most one vertex, three edges and two faces.
+    fn new(tiles: &[Tile], first_room: u32, last_room: u32, full: bool) -> Self {
+        const FACES: [[u32; 3]; 2] = [[0, 1, 2], [0, 2, 3]];
+        assert!(!tiles.is_empty() && tiles.len() <= 256 && first_room <= last_room);
+        let mut samples = Vec::new();
+        let mut states = Vec::new();
+        let mut capacities = Vec::new();
+        let mut inputs = Vec::new();
+        let mut corners = Vec::new();
+        let mut dirty_words = 0u32;
+        for tile in tiles {
+            let n = tile.side;
+            assert!(n > 0 && (4..=4096).contains(&tile.samples.len()));
+            let mut map = BTreeMap::new();
+            for &[x, y, h] in &tile.samples {
+                assert!((0..=n).contains(&x) && (0..=n).contains(&y));
+                assert!(
+                    map.insert([x, y], (h, 0)).is_none(),
+                    "one elevation per position"
+                );
+            }
+            // Identify samples by coordinates, independently of upload order.
+            for (id, entry) in map.values_mut().enumerate() {
+                entry.1 = id as u32;
+            }
+            let value = |[x, y]: [i32; 2]| {
+                let (z, id) = map[&[x, y]];
+                Sample {
+                    point: [x, y, z],
+                    id,
+                }
+            };
+            corners.push([[0, 0], [n, 0], [n, n], [0, n]].map(value));
+            let count = tile.samples.len() as u32;
+            let extra = first_room.min(count - 4);
+            inputs.push(MeshInput::new(4, &FACES).with_spare(Counts {
+                vertices: extra,
+                edges: 3 * extra,
+                faces: 2 * extra,
+            }));
+            let extra = last_room.min(count - 4);
+            let cap = Counts {
+                vertices: 4 + extra,
+                edges: 5 + 3 * extra,
+                faces: 2 + 2 * extra,
+            };
+            capacities.push(cap);
+            states.push(State {
+                first: samples.len() as u32,
+                samples: count,
+                tolerance: tile.tolerance,
+                base: dirty_words,
+                capacity: cap.faces,
+                full_mode: u32::from(full),
+                winner: INVALID,
+                ..State::zeroed()
+            });
+            dirty_words += 1 + cap.faces.div_ceil(32) + cap.faces;
+            samples.extend(tile.samples.iter().map(|&[x, y, _]| value([x, y])));
+        }
+        let batch = Batch::build(&inputs).unwrap();
+        let rows = batch.layout().sizes().rows;
+        let mut vertices = vec![Vertex::zeroed(); rows.vertices as usize];
+        let mut labels = vec![0; rows.edges as usize];
+        for (&d, quad) in batch.layout().meshes().iter().zip(corners) {
+            for (i, value) in quad.into_iter().enumerate() {
+                vertices[d.vertex_base as usize + i] = Vertex {
+                    value,
+                    parents: [INVALID; 3],
+                    level: 0,
+                };
+            }
+            // First appearance order leaves the diagonal at local edge 2.
+            labels[d.edge_base as usize..][..5].copy_from_slice(&[1, 1, 0, 1, 1]);
+        }
+        Self {
+            batch,
+            vertices,
+            labels,
+            samples,
+            states,
+            capacities,
+            dirty_words: dirty_words as usize,
+        }
+    }
+}
+
+struct App {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    refine: wgpu::ShaderModule,
+    recover: wgpu::ShaderModule,
+    validator: Validator,
+}
+
+struct Buffers {
+    gpu: GpuBatch,
+    vertices: Buffer,
+    labels: Buffer,
+    cache: Buffer,
+}
+
+fn reserve(device: &wgpu::Device, name: &str, size: u64) -> Buffer {
+    assert!(size <= device.limits().max_storage_buffer_binding_size);
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(name),
+        size,
+        usage: Usage::COPY_SRC | Usage::COPY_DST | Usage::STORAGE,
+        mapped_at_creation: false,
+    })
+}
+
+impl Buffers {
+    fn grow(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        capacities: &[Counts],
+    ) -> Self {
+        let larger = self.gpu.layout().grow_to(capacities).unwrap().sizes().rows;
+        let vertices = reserve(
+            device,
+            "larger vertex array",
+            u64::from(larger.vertices) * 32,
+        );
+        let labels = reserve(device, "larger edge labels", u64::from(larger.edges) * 4);
+        let cache = reserve(device, "larger face errors", u64::from(larger.faces) * 48);
+        let attributes = [
+            AttributeCopy {
+                kind: ElementKind::Vertex,
+                row_bytes: 32,
+                source: &self.vertices,
+                destination: &vertices,
+            },
+            AttributeCopy {
+                kind: ElementKind::Edge,
+                row_bytes: 4,
+                source: &self.labels,
+                destination: &labels,
+            },
+            AttributeCopy {
+                kind: ElementKind::Face,
+                row_bytes: 48,
+                source: &self.cache,
+                destination: &cache,
+            },
+        ];
+        let growth = self
+            .gpu
+            .prepare_growth(device, capacities, &attributes)
+            .unwrap();
+        let gpu = growth.encode(encoder);
+        Self {
+            gpu,
+            vertices,
+            labels,
+            cache,
+        }
+    }
+}
+
+struct Output {
+    batch: Batch,
+    vertices: Vec<Vertex>,
+    labels: Vec<u32>,
+    states: Vec<State>,
+    pending: u32,
+}
+
+impl App {
+    fn new() -> Self {
+        let (device, queue) = support::device();
+        let shader = |name| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(name),
+                source: wgpu::ShaderSource::Wgsl(support::shader(name).into()),
+            })
+        };
+        let refine = shader("heightfield");
+        let recover = shader("recover");
+        let validator = Validator::new(&device, 64).unwrap();
+        Self {
+            device,
+            queue,
+            refine,
+            recover,
+            validator,
+        }
+    }
+
+    // Each phase is a bounded number of indirect batches. The CPU knows
+    // the backing allocations and upper bounds only. All decisions about
+    // active mesh IDs, interpolation errors and edits stay on the device.
+    fn run(&self, scene: &Scene, lanes: u32, before: u32, after: u32) -> Output {
+        assert!((1..=256).contains(&lanes));
+        let d = &self.device;
+        let config = Some(WorkgroupConfig::linear(lanes));
+        let n = scene.states.len();
+        let count = n as u32;
+        let mut buffers = Buffers {
+            gpu: GpuBatch::upload(d, &scene.batch).unwrap(),
+            vertices: storage(d, "vertex stencils", &scene.vertices),
+            labels: storage(d, "protected edges", &scene.labels),
+            cache: reserve(
+                d,
+                "face errors",
+                u64::from(scene.batch.layout().sizes().rows.faces) * 48,
+            ),
+        };
+        let dirty = reserve(d, "dirty faces", scene.dirty_words as u64 * 4);
+        let states = storage(d, "per-mesh state", &scene.states);
+        let samples = storage(d, "samples", &scene.samples);
+        let mut empty = vec![0u32; 3 + n];
+        empty[1..3].fill(1);
+        let jobs = storage(d, "active mesh IDs", &empty);
+        let args = d.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("indirect workgroup counts"),
+            size: 12,
+            usage: Usage::COPY_DST | Usage::INDIRECT,
+            mapped_at_creation: false,
+        });
+        let schedule = Pass::new(
+            d,
+            &self.refine,
+            "schedule",
+            None,
+            &[(4, &states), (5, &jobs)],
+        );
+        let resume = Pass::new(d, &self.refine, "resume", None, &[(4, &states)]);
+        let update_jobs = |encoder: &mut wgpu::CommandEncoder| {
+            encoder.clear_buffer(&jobs, 0, Some(4));
+            schedule.encode(encoder, count);
+            encoder.copy_buffer_to_buffer(&jobs, 0, &args, 0, 12);
+        };
+
+        let mut encoder = d.create_command_encoder(&Default::default());
+        // Force a breakline opposite to the free tie choice of the square.
+        let check = self.validator.for_batch(&buffers.gpu).unwrap();
+        let points: Vec<_> = scene
+            .vertices
+            .iter()
+            .map(|v| [v.value.point[0], v.value.point[1]])
+            .collect();
+        let points = storage(d, "initial grid positions", &points);
+        let requests = storage(d, "breaklines", &vec![[1u32, 3, BREAKLINE, 1]; n]);
+        let segments = storage(d, "recovery reports", &vec![[INVALID; 3]; n]);
+        let recover = Pass::new(
+            d,
+            &self.recover,
+            "recover",
+            config,
+            &[
+                (0, buffers.gpu.mesh()),
+                (1, check.reports()),
+                (2, &points),
+                (3, &buffers.labels),
+                (4, &requests),
+                (5, &segments),
+            ],
+        );
+        let begin = Pass::new(
+            d,
+            &self.refine,
+            "begin",
+            config,
+            &[
+                (0, buffers.gpu.mesh()),
+                (3, &dirty),
+                (4, &states),
+                (10, &segments),
+                (11, check.reports()),
+            ],
+        );
+        check.encode(&mut encoder);
+        recover.encode(&mut encoder, count);
+        check.encode(&mut encoder);
+        begin.encode(&mut encoder, count);
+
+        for (phase, budget) in [before, after].into_iter().enumerate() {
+            if phase == 1
+                && scene
+                    .capacities
+                    .iter()
+                    .zip(buffers.gpu.layout().meshes())
+                    .any(|(cap, base)| cap.vertices > base.vertex_capacity)
+            {
+                buffers = buffers.grow(d, &mut encoder, &scene.capacities);
+                resume.encode(&mut encoder, count);
+            }
+            if budget == 0 {
+                continue;
+            }
+            let common = [
+                (0, buffers.gpu.mesh()),
+                (1, &buffers.vertices),
+                (2, &buffers.labels),
+                (3, &dirty),
+                (4, &states),
+                (5, &jobs),
+            ];
+            let mut a = common.to_vec();
+            a.extend([(6, buffers.gpu.claims()), (7, buffers.gpu.edits())]);
+            let legalize = Pass::new(d, &self.refine, "legalize", config, &a);
+            let mut b = common.to_vec();
+            b.extend([(8, &buffers.cache), (9, &samples)]);
+            let refine = Pass::new(d, &self.refine, "refine", config, &b);
+            for _ in 0..budget {
+                update_jobs(&mut encoder);
+                legalize.encode(&mut encoder, &args);
+                refine.encode(&mut encoder, &args);
+            }
+        }
+        update_jobs(&mut encoder);
+        let check = self.validator.for_batch(&buffers.gpu).unwrap();
+        check.encode(&mut encoder);
+        let sizes = buffers.gpu.layout().sizes();
+        let words = support::finish(
+            d,
+            &self.queue,
+            encoder,
+            &[
+                buffers.gpu.mesh(),
+                &buffers.vertices,
+                &buffers.labels,
+                &states,
+                &jobs,
+                check.reports(),
+            ],
+        );
+        let mut tail = words.as_slice();
+        let batch = Batch::from_words(support::take(&mut tail, sizes.mesh_words as usize)).unwrap();
+        let vertices = support::take(&mut tail, sizes.rows.vertices as usize);
+        let labels = support::take(&mut tail, sizes.rows.edges as usize);
+        let states = support::take(&mut tail, n);
+        let jobs: Vec<u32> = support::take(&mut tail, n + 3);
+        let reports: Vec<[u32; ValidationReport::WORDS]> = support::take(&mut tail, n);
+        for r in reports {
+            let report = ValidationReport::from_words(&r).unwrap();
+            assert!(report.valid(), "{report:?}");
+        }
+        assert!(tail.is_empty());
+        Output {
+            batch,
+            vertices,
+            labels,
+            states,
+            pending: jobs[0],
+        }
+    }
+}
+
+fn main() {
+    let scene = Scene::new(
+        &[terrain(5, 2), terrain(4, 4), terrain(3, 32)],
+        1,
+        64,
+        false,
+    );
+    let out = App::new().run(&scene, 64, 8, 128);
+    for (m, (s, d)) in out
+        .states
+        .iter()
+        .zip(out.batch.layout().meshes())
+        .enumerate()
+    {
+        let (num, den) = s.peak.parts();
+        let depth = out.vertices[d.vertex_base as usize..][..d.vertex_count as usize]
+            .iter()
+            .map(|v| v.level)
+            .max()
+            .unwrap();
+        let segments = out.labels[d.edge_base as usize..][..d.edge_count as usize]
+            .iter()
+            .filter(|&&label| label == BREAKLINE)
+            .count();
+        println!(
+            "tile {m}   vertices {}   depth {depth}   breakline edges {segments}   peak {num}/{den}   tolerance {}   evaluated {}/{} faces   growth pauses {}",
+            d.vertex_count, s.tolerance, s.evaluated, s.full_work, s.pauses
+        );
+        assert_eq!(s.status, DONE, "{s:?}");
+        assert!(num <= den * u128::from(s.tolerance));
+    }
+    assert_eq!(out.pending, 0);
+}

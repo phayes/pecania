@@ -1158,6 +1158,7 @@ fn flat_export_wgsl() {
         ("insert", false),
         ("split", false),
         ("recover", false),
+        ("heightfield", false),
     ] {
         write(
             &format!("{name}.wgsl"),

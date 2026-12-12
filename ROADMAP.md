@@ -56,7 +56,9 @@ now exercises ordered growth, constraints and caller attributes.
 [Edge splits](examples/split.rs) cover interior and boundary rounds.
 Refinement (2.7) now has [exact projected flip decisions](shaders/flat/grid.wesl),
 [capacity growth between dispatches](src/flat/gpu/growth.rs) and
-[segment recovery](docs/segment_recovery.md).
+[segment recovery](docs/segment_recovery.md). The
+[heightfield example](docs/heightfield.md) combines them with incremental
+error updates, indirect dispatch and GPU convergence.
 
 Edge flips are built as library code (refactor phase 1, 8 December 2026):
 binding-free WESL under `shaders/flat/` for the packed layout, the edge
@@ -377,7 +379,8 @@ item 2.4 is the separate transaction for edits that add elements.
   constraint recovery, parent-to-child refinement, capacity growth between
   dispatches, and processing only dirty elements. Requirements are under
   [mesh algorithms](#mesh-algorithms). The adaptive heightfield example is
-  this phase's acceptance case.
+  this phase's acceptance case. [Progressive refinement](examples/heightfield.rs)
+  works with vertex ancestry. Nested triangle refinement remains open.
 - [ ] 2.8 Collapses, with ID retirement and reuse. Deferred until 2.7 works
   end to end. Decided for the patch code on 27 November 2026 and not yet
   reconfirmed for the flat layout: a collapse keeps one endpoint and
@@ -996,7 +999,9 @@ breakline between existing vertices](docs/segment_recovery.md) are in place. Rem
   extension needs an explicit design decision rather than an implicit f32
   tolerance presented as robust.
 - [ ] **Adaptive heightfield refinement example.** [Exact sample errors](shaders/flat/height.wesl)
-  and [independent comparisons](tests/flat_height.rs) are in place. Progressively refine a
+  drive the [GPU loop](examples/shaders/heightfield.wesl). [Replay tests](examples/support/heightfield_tests.rs)
+  cover changed triangles, full scans, capacity growth and inherited labels.
+  The remaining hierarchical work goes beyond vertex creation stencils. Progressively refine a
   coarse mesh by inserting vertices at points of greatest approximation error.
   Demonstrate constrained triangulation, incremental error evaluation using
   dirty neighborhoods, and GPU-resident convergence with GPU counts and

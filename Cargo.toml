@@ -105,3 +105,7 @@ required-features = ["flat-gpu"]
 [[example]]
 name = "recover"
 required-features = ["flat-gpu"]
+
+[[example]]
+name = "heightfield"
+required-features = ["flat-gpu"]
