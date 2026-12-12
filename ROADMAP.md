@@ -47,9 +47,9 @@ Decided on 8 December 2026. The
 
 ### The workgroup tier
 
-The [Phase 2 tasks](docs/phase2_plan.md#tasks) are complete through **P2.4**
-(per-mesh reductions). Next are **P2.5** (CPU validator of raw packed
-input) and **P2.6** (GPU validator). The [API assessment](docs/workgroup_api_review.md)
+The [Phase 2 tasks](docs/phase2_plan.md#tasks) are complete through **P2.5**
+(CPU validation of packed input). Next is **P2.6** (GPU validator).
+The [API assessment](docs/workgroup_api_review.md)
 proposes changes to the sequence after validation.
 
 Edge flips are built as library code (refactor phase 1, 8 December 2026):
@@ -356,11 +356,10 @@ item 2.4 below is a later milestone for edits that add elements.
   - Validate interior placement in the operation's declared geometric or
     projected domain. A point on an edge is a split of that edge.
   - Preserve winding and initialise attributes through caller policies.
-- [ ] 2.6 Complete input validation for the CPU builder. The test builder
-  already handles spare rows and manifold checks. Building
-  small meshes on the GPU in one workgroup is a follow-up. The validation
-  also stands alone as the CPU validator for packed buffers the builder did
-  not make, and its layout check rejects ranges that wrap in `u32`.
+- [x] 2.6 The CPU builder checks manifold inputs and supports spare rows.
+  [Packed validation](src/gpu/flat/packed.rs) also checks independently
+  supplied buffers, including ranges that wrap in `u32` and supplied
+  attribute strides. Building small meshes on the GPU is a follow-up.
 - [ ] 2.9 A GPU validator, built right after 2.1 and before the edits of
   2.5: a workgroup-tier function with a result block per mesh, checking the
   same definition as the CPU validator. A one-off for unverified meshes,

@@ -175,12 +175,7 @@ fn check_one_pass_on(
     // Every word agrees, padding and neighbours included, and every mesh is
     // valid.
     assert_eq!(words, expected_words(batch, &meshes));
-    for (m, input) in inputs.iter().enumerate() {
-        let r: MeshRelations = batch.relations(&words, m);
-        r.check().unwrap_or_else(|e| panic!("{}: {e}", input.name));
-        check_edited(&input.triangles, input.positions.len(), &r.triangles())
-            .unwrap_or_else(|e| panic!("{}: {e}", input.name));
-    }
+    check_valid(batch, inputs, &words);
     (counts, words)
 }
 
@@ -493,6 +488,9 @@ fn descriptor_corruptions(batch: &FlatBatch, m: usize) -> Vec<(&'static str, usi
         ("edge count", 4, d.edge_capacity + 1),
         ("face count", 5, d.face_capacity + 1),
         ("edge capacity past the limit", 7, MAX_EDGE_CAPACITY + 1),
+        ("vertex base wraps", 9, u32::MAX),
+        ("edge base wraps", 10, u32::MAX),
+        ("face base wraps", 11, u32::MAX),
         // Relations outside the buffer, in the prefix, wrapping, or
         // overlapping each other.
         ("EV in the header", 0, 0),
@@ -928,6 +926,9 @@ fn model_settle(
 
 /// Checks that every mesh read back in `words` is valid.
 fn check_valid(batch: &FlatBatch, inputs: &[Input], words: &[u32]) {
+    let descs =
+        super::packed::validate_packed(words, batch.claim_words, batch.edit_words, &[]).unwrap();
+    assert_eq!(descs, batch.descs);
     for (m, input) in inputs.iter().enumerate() {
         let r = batch.relations(words, m);
         r.check().unwrap_or_else(|e| panic!("{}: {e}", input.name));

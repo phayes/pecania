@@ -123,6 +123,10 @@ pub enum LayoutError {
     /// Mesh `mesh`'s descriptor has a count above its capacity, or a range
     /// past the end of its buffer; `reason` says which.
     BadDescriptor { mesh: usize, reason: String },
+    /// Descriptor rows cannot be addressed in this caller-supplied array.
+    AttributeRange { mesh: usize, binding: usize },
+    /// The caller supplied a zero stride for this attribute array.
+    ZeroStride { binding: usize },
     /// Two ranges of the named buffer overlap: those of meshes `first` and
     /// `second`, which are equal when one mesh's own relations overlap.
     Overlap {
@@ -463,11 +467,13 @@ impl FlatBatch {
 
 /// Checks that `words` is a valid packed buffer whose meshes need at most
 /// `claim_words` and `edit_words` of scratch: the header matches this
-/// layout and the buffer's length, every count is within its capacity,
+/// layout and fits within the buffer (trailing padding is allowed), every count is within its capacity,
 /// every edge capacity is at most [`MAX_EDGE_CAPACITY`], every range lies
 /// inside its buffer, and no two meshes' ranges overlap in
 /// the mesh buffer, the claim and edit buffers, or the caller's vertex, edge
-/// and face arrays. Returns the descriptors, or the first fault.
+/// and face index spaces. This checks that each base plus capacity fits
+/// in a shader word. Checking the actual attribute bindings also requires
+/// their lengths and strides, supplied to `validate_packed`.
 pub fn check_layout(
     words: &[u32],
     claim_words: u32,
@@ -486,8 +492,8 @@ pub fn check_layout(
     if magic != MESH_MAGIC || version != MESH_LAYOUT_VERSION {
         return Err(bad("wrong magic or version"));
     }
-    if total as usize != words.len() {
-        return Err(bad("total words differ from the buffer's length"));
+    if total as usize > words.len() {
+        return Err(bad("total words exceed the buffer's length"));
     }
     if stride as usize != DESC_WORDS || (base as usize) < HEADER_WORDS {
         return Err(bad("descriptor base or stride not this layout's"));
@@ -554,8 +560,10 @@ pub fn check_layout(
             (d.face_base, d.face_capacity),
         ];
         for (i, (start, len)) in attributes.into_iter().enumerate() {
-            let start = u64::from(start);
-            ranges[3 + i].push((start, start + u64::from(len), m));
+            let end = start
+                .checked_add(len)
+                .ok_or_else(|| fault("attribute range wraps"))?;
+            ranges[3 + i].push((u64::from(start), u64::from(end), m));
         }
         descs.push(d);
     }

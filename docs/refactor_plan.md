@@ -1,8 +1,8 @@
 # Refactor plan: two tiers on one flat kernel
 
 Updated 11 December 2026. The branch passed the Phase 1 Metal gate and
-implemented [Phase 2 tasks](phase2_plan.md#tasks) through P2.4, including
-per-mesh reductions. CPU and GPU validators are next. The second hardware
+implemented [Phase 2 tasks](phase2_plan.md#tasks) through P2.5, including
+CPU validation of packed meshes. The GPU validator is next. The second hardware
 backend (0.4) remains open. The [roadmap](../ROADMAP.md) tracks delivery.
 The [API assessment](workgroup_api_review.md) proposes changes for discussion.
 

@@ -1,7 +1,7 @@
 # Phase 2 plan: queries and validators first
 
 Agreed on 9 December 2026. Updated 11 December 2026. **P2.0 through
-P2.4 are implemented. P2.5, the CPU validator, is next.** The Nibe 0.2
+P2.5 are implemented. P2.6, the GPU validator, is next.** The Nibe 0.2
 migration preserves these milestones. The [API assessment](workgroup_api_review.md)
 proposes how to approach validation and the next consumer example.
 
@@ -357,6 +357,15 @@ found at `src/gpu/flat/layout.rs`), then each mesh against the definition
 in `layout.wesl`, VE included. It reports the first fault by kind. Still
 crate-private; Phase 3 makes it public. `violations_in` loses its unused
 vertex-group argument.
+
+Implemented in [packed.rs](../src/gpu/flat/packed.rs). A binding may
+have extra words after the declared layout. No relation can use those
+words. The caller supplies actual lengths and strides for each attribute
+it intends to use, including corner arrays. Layout and binding checks
+precede topology checks. Faults are ordered by mesh, then by the nine
+variants of `FaultKind`, then by local element ID. The CPU constructs each
+vertex link from oriented face corners and detects repeated unordered
+pairs with a set. This gives independent checks for the GPU fan walks.
 
 **P2.6 GPU validator.** `shaders/flat/validate.wesl` and a kernel. One
 workgroup per mesh, a result block per mesh with a count per kind of

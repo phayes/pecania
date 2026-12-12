@@ -39,7 +39,8 @@
 // - Each mesh's claim and edit scratch ranges, sized by `flip_claim_words`
 //   and `flip_edit_words`, lie inside their buffers and overlap no other
 //   mesh's.
-// - The caller's per-vertex, per-edge and per-face arrays have room for
+// - Each attribute base plus capacity fits in a u32. The caller's
+//   per-vertex, per-edge and per-face arrays have room for
 //   each mesh's base plus its capacity, and no two meshes share elements.
 //
 // A valid mesh:
@@ -248,7 +249,8 @@ public fn mesh_desc_checked(mesh: MeshWords, m: u32, claim_words: u32, edit_word
 // - each count is at most its capacity, and the edge capacity at most
 //   `MAX_EDGE_CAPACITY`;
 // - each of the four relations' ranges lies inside the total length, after
-//   the header and descriptor table, and clear of the other three.
+//   the header and descriptor table, and clear of the other three;
+// - attribute bases plus capacities fit in a u32 before applying strides.
 //
 // It does not check scratch, other meshes' ranges, the caller's own arrays
 // or the mesh's topology. The result is read from storage, so a kernel that
@@ -275,6 +277,11 @@ public fn mesh_desc_checked_rows(mesh: MeshWords, m: u32) -> CheckedMeshDesc {
     // Counts and capacities.
     if d.vertex_count > d.vertex_capacity || d.edge_count > d.edge_capacity
         || d.face_count > d.face_capacity || d.edge_capacity > MAX_EDGE_CAPACITY {
+        return refused;
+    }
+    if d.vertex_base > 0xffffffffu - d.vertex_capacity
+        || d.edge_base > 0xffffffffu - d.edge_capacity
+        || d.face_base > 0xffffffffu - d.face_capacity {
         return refused;
     }
 

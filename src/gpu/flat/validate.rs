@@ -124,25 +124,12 @@ pub struct Violations {
     pub total: usize,
     /// Those that can't flip because their other diagonal is already an edge.
     pub blocked: usize,
-    /// Those that can flip and have all four corners in one vertex group;
-    /// zero when no groups were given.
-    pub in_group: usize,
 }
 
 /// Counts the interior edges of `triangles` that the Delaunay rule would
 /// flip. The GPU evaluates the same formula in its own `f32` arithmetic, so
 /// an edge within rounding of the threshold may be counted differently.
 pub fn violations(positions: &[[f32; 4]], triangles: &[[u32; 3]]) -> Violations {
-    violations_in(positions, triangles, None)
-}
-
-/// Like [`violations`], also counting those inside one of the vertex
-/// groups `labels`.
-pub fn violations_in(
-    positions: &[[f32; 4]],
-    triangles: &[[u32; 3]],
-    labels: Option<&[u32]>,
-) -> Violations {
     let mut opposite: HashMap<[u32; 2], u32> = HashMap::new();
     for t in triangles {
         for i in 0..3 {
@@ -169,9 +156,6 @@ pub fn violations_in(
             if !joined {
                 out.worst_excess = out.worst_excess.max(sum - (std::f32::consts::PI + 1e-3));
             }
-            let grouped =
-                labels.is_some_and(|l| [b, c, d].iter().all(|&v| l[v as usize] == l[a as usize]));
-            out.in_group += usize::from(grouped && !joined);
         }
     }
     out

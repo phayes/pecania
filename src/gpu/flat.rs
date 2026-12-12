@@ -5,6 +5,9 @@
 pub mod kernel;
 pub mod layout;
 pub mod model;
+pub mod packed;
+#[cfg(test)]
+mod packed_tests;
 pub mod query;
 #[cfg(test)]
 mod query_tests;
