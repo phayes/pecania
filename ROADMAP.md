@@ -48,9 +48,10 @@ Decided on 8 December 2026. The
 ### The workgroup tier
 
 The [Phase 2 tasks](docs/phase2_plan.md#tasks) are complete through **P2.6**
-(GPU topology validation). Next is the Gate A performance review.
-The [API assessment](docs/workgroup_api_review.md)
-proposes changes to the sequence after validation.
+(GPU topology validation). [Gate A](docs/workgroup_gate_a.md) measured the
+shared fan traversal, validation and reductions on Metal. The
+[next stages](docs/workgroup_next.md) propose bringing the first external Rust
+consumer forward, before edits that grow a mesh.
 
 Edge flips are built as library code (refactor phase 1, 8 December 2026):
 binding-free WESL under `shaders/flat/` for the packed layout, the edge
@@ -339,7 +340,7 @@ item 2.4 below is a later milestone for edits that add elements.
 - [x] 2.1 Flat queries, including a checked descriptor, stored incident
   edge per vertex, traversal, face neighbours, centroids, areas, normals,
   boundary flags, smoothing and per-mesh reductions. Tested through
-  `runtime_shaders/flat_query.wesl`. Gate A still needs timings.
+  `runtime_shaders/flat_query.wesl`. [Gate A timings](docs/workgroup_gate_a.md).
 - [ ] 2.2 Attributes at a per-mesh base in the caller's arrays, with hooks
   for the caller to initialise, transfer or invalidate values (see
   [attribute-aware edits](#attribute-aware-edits-and-incremental-gpu-processing)).

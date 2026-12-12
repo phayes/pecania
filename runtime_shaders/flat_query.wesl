@@ -56,7 +56,7 @@ import nibe_gpu::geom::triangle::{
     triangle_centroid_3d, triangle_area_3d, triangle_normal, triangle_area_vector,
 };
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;
-import nibe_gpu::collectives::reduce::{reduce_sum_f32, reduce_min_max_f32, reduce_min_max_vec3f};
+import nibe_gpu::collectives::reduce::{reduce_sum_f32, reduce_min_max_f32, reduce_min_max_vec3f, MinMax_f32, MinMax_vec3f};
 import workgroup::scratch::scratch_max_missing;
 import package::shaders::flat::layout::{
     INVALID, MeshDesc, CheckedMeshDesc, mesh_desc_checked_rows, edge_vertices, vertex_edge,
@@ -233,6 +233,46 @@ fn topology(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     }
 }
 
+fn mesh_area(d: MeshDesc, ctx: WorkgroupContext) -> f32 {
+    // Total area: each lane sums its faces, then one reduction.
+    var area = 0.0;
+    for (var f = ctx.index; f < d.face_count; f += WORKGROUP_SIZE) {
+        let corners = face_corners(&mesh, d, f);
+        if corners.x != INVALID {
+            area += triangle_area_3d(position(d, corners.x), position(d, corners.y), position(d, corners.z));
+        }
+    }
+    return reduce_sum_f32(area, ctx);
+}
+
+fn mesh_bounds(d: MeshDesc, ctx: WorkgroupContext) -> MinMax_vec3f {
+    // Bounding box of the vertices with an edge: one reduction.
+    var low = vec3(largest());
+    var high = vec3(-largest());
+    for (var v = ctx.index; v < d.vertex_count; v += WORKGROUP_SIZE) {
+        if vertex_edge(&mesh, d, v) != INVALID {
+            low = min(low, position(d, v));
+            high = max(high, position(d, v));
+        }
+    }
+    return reduce_min_max_vec3f(low, high, ctx);
+}
+
+fn mesh_lengths(d: MeshDesc, ctx: WorkgroupContext) -> MinMax_f32 {
+    // Shortest and longest edge: one reduction.
+    var shortest = largest();
+    var longest = -largest();
+    for (var e = ctx.index; e < d.edge_count; e += WORKGROUP_SIZE) {
+        let ends = edge_vertices(&mesh, d, e);
+        if ends.x < d.vertex_count && ends.y < d.vertex_count {
+            let length = distance(position(d, ends.x), position(d, ends.y));
+            shortest = min(shortest, length);
+            longest = max(longest, length);
+        }
+    }
+    return reduce_min_max_f32(shortest, longest, ctx);
+}
+
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn summary(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     if group.x >= params.mesh_count {
@@ -247,39 +287,9 @@ fn summary(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     // Element counts: one reduction.
     let counts = mesh_topology_counts(&mesh, d, ctx);
 
-    // Total area: each lane sums its faces, then one reduction.
-    var area = 0.0;
-    for (var f = ctx.index; f < d.face_count; f += WORKGROUP_SIZE) {
-        let corners = face_corners(&mesh, d, f);
-        if corners.x != INVALID {
-            area += triangle_area_3d(position(d, corners.x), position(d, corners.y), position(d, corners.z));
-        }
-    }
-    let total_area = reduce_sum_f32(area, ctx);
-
-    // Bounding box of the vertices with an edge: one reduction.
-    var low = vec3(largest());
-    var high = vec3(-largest());
-    for (var v = ctx.index; v < d.vertex_count; v += WORKGROUP_SIZE) {
-        if vertex_edge(&mesh, d, v) != INVALID {
-            low = min(low, position(d, v));
-            high = max(high, position(d, v));
-        }
-    }
-    let bounds = reduce_min_max_vec3f(low, high, ctx);
-
-    // Shortest and longest edge: one reduction.
-    var shortest = largest();
-    var longest = -largest();
-    for (var e = ctx.index; e < d.edge_count; e += WORKGROUP_SIZE) {
-        let ends = edge_vertices(&mesh, d, e);
-        if ends.x < d.vertex_count && ends.y < d.vertex_count {
-            let length = distance(position(d, ends.x), position(d, ends.y));
-            shortest = min(shortest, length);
-            longest = max(longest, length);
-        }
-    }
-    let lengths = reduce_min_max_f32(shortest, longest, ctx);
+    let total_area = mesh_area(d, ctx);
+    let bounds = mesh_bounds(d, ctx);
+    let lengths = mesh_lengths(d, ctx);
 
     // Whether any reduction ran out of scratch, then the block.
     let missing = scratch_max_missing(ctx);
@@ -295,5 +305,55 @@ fn summary(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         for (var k = 0u; k < SUMMARY_WORDS; k++) {
             summaries[SUMMARY_WORDS * group.x + k] = words[k];
         }
+    }
+}
+
+// Time the individual operations behind summary on identical bindings.
+// This entry point is linked only by the benchmark. params.limit selects
+// the operation. Output slots match the corresponding summary words.
+@if(bench_reductions)
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn measure(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    if group.x >= params.mesh_count {
+        return;
+    }
+    let checked = load(group.x, ctx);
+    if !checked.ok {
+        return;
+    }
+    let d = checked.desc;
+    let at = SUMMARY_WORDS * group.x;
+    if params.limit == 1u {
+        let counts = mesh_topology_counts(&mesh, d, ctx);
+        if ctx.index == 0u {
+            summaries[at + 1u] = counts.vertices;
+            summaries[at + 2u] = counts.isolated;
+            summaries[at + 3u] = counts.edges;
+            summaries[at + 4u] = counts.faces;
+            summaries[at + 5u] = counts.boundary_edges;
+        }
+    } else if params.limit == 2u {
+        let area = mesh_area(d, ctx);
+        if ctx.index == 0u {
+            summaries[at + 7u] = bitcast<u32>(area);
+        }
+    } else if params.limit == 3u {
+        let bounds = mesh_bounds(d, ctx);
+        if ctx.index == 0u {
+            for (var k = 0u; k < 3u; k++) {
+                summaries[at + 8u + k] = bitcast<u32>(bounds.min[k]);
+                summaries[at + 11u + k] = bitcast<u32>(bounds.max[k]);
+            }
+        }
+    } else {
+        let lengths = mesh_lengths(d, ctx);
+        if ctx.index == 0u {
+            summaries[at + 14u] = bitcast<u32>(lengths.min);
+            summaries[at + 15u] = bitcast<u32>(lengths.max);
+        }
+    }
+    let missing = scratch_max_missing(ctx);
+    if ctx.index == 0u {
+        summaries[at] = missing;
     }
 }

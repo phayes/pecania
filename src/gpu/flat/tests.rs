@@ -1152,6 +1152,7 @@ fn flat_export_wgsl() {
     write("flat_consumer.wgsl", &link_consumer());
     write("flat_counts.wgsl", &super::query_tests::link_flat_counts());
     write("flat_query.wgsl", &super::query::QueryKernel::wgsl());
+    write("flat_measure.wgsl", &super::bench::wgsl());
     write("flat_validate.wgsl", &super::validation::wgsl());
     write(
         "nibe_link.wgsl",

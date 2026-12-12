@@ -2,9 +2,10 @@
 
 Updated 11 December 2026. The branch passed the Phase 1 Metal gate and
 implemented [Phase 2 tasks](phase2_plan.md#tasks) through P2.6, including
-CPU and GPU validation of packed meshes. Gate A is next. The second hardware
+CPU and GPU validation of packed meshes. [Gate A](workgroup_gate_a.md)
+measured this work on Metal. The second hardware
 backend (0.4) remains open. The [roadmap](../ROADMAP.md) tracks delivery.
-The [API assessment](workgroup_api_review.md) proposes changes for discussion.
+The [next stages](workgroup_next.md) propose bringing forward a small part of Phase 3.
 
 ## Bottom line
 

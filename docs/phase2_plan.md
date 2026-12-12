@@ -1,7 +1,8 @@
 # Phase 2 plan: queries and validators first
 
 Agreed on 9 December 2026. Updated 11 December 2026. **P2.0 through
-P2.6 are implemented. Gate A is next.** The Nibe 0.2
+P2.6 are implemented.** See the [Gate A results](workgroup_gate_a.md)
+and [next stages](workgroup_next.md). The Nibe 0.2
 migration preserves these milestones. The [API assessment](workgroup_api_review.md)
 proposes how to approach validation and the next consumer example.
 
@@ -407,7 +408,8 @@ checks before stopping. This keeps bad indices out of dependent reads.
 The [parity tests](../src/gpu/flat/validation.rs) reuse the CPU corpus
 and change inputs between dispatches over the same report slots.
 
-**Gate A.** Stop here for the owner.
+**Gate A.** The [Metal report and review](workgroup_gate_a.md)
+cover this checkpoint. The original criteria follow.
 
 - A benchmark run on AC power, when the owner says: the library flip row
   with and without the `edge_joined` commit, against the `b162981`
@@ -417,6 +419,9 @@ and change inputs between dispatches over the same report slots.
 - The plan for the second half, in detail.
 
 ## The second half, in outline
+
+The [detailed plan](workgroup_next.md) proposes a small external Rust
+consumer before this sequence and suggests trying face insertion first.
 
 Order as in the refactor plan: attributes (2.2), constraints (2.3), the
 edit transaction (2.4), edge split and face insertion (2.5), then the
@@ -439,8 +444,8 @@ Known before detail is written:
 ## Risks
 
 - **Gate V measured stored VE and the descriptor check together.** Gate A
-  still needs to isolate the shared fan step and time the new operations.
-  Compare like dependency versions or measure the dependency change separately.
+  isolated the shared fan step with matching dependency versions. Repeat
+  on other hardware before assuming the same costs elsewhere.
 - **Reductions may be slow on small meshes** at large workgroup sizes
   without subgroups, from barrier count alone.
 - **The validators can share a blind spot** if both are written from the
