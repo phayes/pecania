@@ -406,3 +406,109 @@ fn retry_after_conflict_uses_the_new_seed_and_neighbors() {
     check_children(&retry, &second, 0, 1);
     assert_eq!(second.batch.layout().meshes()[0].revision, 2);
 }
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn ranked_splits_claim_and_allocate_in_the_same_order() {
+    let app = App::new();
+    let reordered = |mut a: Input| {
+        let n = a.points.len() as u32;
+        a.points.reverse();
+        a.triangles.reverse();
+        for t in &mut a.triangles {
+            let [x, y, z] = *t;
+            *t = [n - 1 - y, n - 1 - z, n - 1 - x];
+        }
+        a
+    };
+    let inputs = [
+        grid(false, 7),
+        reordered(grid(false, 7)),
+        grid(true, 3),
+        reordered(grid(true, 3)),
+        grid(false, 9),
+    ];
+    let mut scene = Scene::new(&inputs);
+    let mut expected = vec![];
+    for (m, src) in inputs.iter().enumerate() {
+        scene.data.rounds[m].ranked = 1;
+        let d = scene.batch.layout().meshes()[m];
+        let mut requests = vec![];
+        for j in 0..d.edge_count {
+            let e = if m % 2 == 0 { j } else { d.edge_count - 1 - j };
+            let [a, b] = endpoints(&scene.batch, d, e);
+            let [x, y] = src.points[a as usize];
+            let [u, v] = src.points[b as usize];
+            if !(if src.boundary {
+                y == 0 && v == 0
+            } else {
+                x != u && y != v
+            }) {
+                continue;
+            }
+            // Separate two-cell blocks. Even a monotone run of equal
+            // bids has multiple independent winners, exhausting capacity.
+            if (x.min(u) / 6) % 3 == 2 || (y.min(v) / 6) % 3 == 2 {
+                continue;
+            }
+            let point = [(x + u) / 2, (y + v) / 2];
+            let id = point[0] as u32 + 1000 * point[1] as u32;
+            let key = if m == 4 { [u32::MAX; 2] } else { [id % 5, id] };
+            scene.request(m, e, point, id + 1);
+            scene.data.edges[(d.edge_base + e) as usize].key = key;
+            let vertices: std::collections::BTreeSet<_> = src
+                .triangles
+                .iter()
+                .filter(|t| t.contains(&a) && t.contains(&b))
+                .flatten()
+                .copied()
+                .collect();
+            requests.push((key, e, vertices));
+        }
+        requests.sort_by_key(|(key, e, _)| std::cmp::Reverse((*key, *e)));
+        let mut claimed = std::collections::BTreeSet::new();
+        let mut wins = 0;
+        for (_, e, vertices) in requests {
+            // All requests bid in this round, even if already losing at
+            // another vertex. Capacity counts only conflict-free winners.
+            let won = vertices.is_disjoint(&claimed);
+            claimed.extend(vertices);
+            let status = if !won {
+                CONFLICT
+            } else if wins >= src.room {
+                NO_ROOM
+            } else {
+                DONE
+            };
+            expected.push((m, e, status, wins));
+            wins += u32::from(won);
+        }
+        assert!(wins > src.room, "mesh {m} had {wins} wins");
+    }
+    let mut reference = None;
+    for lanes in [1, 3, 64, 128, 256] {
+        let out = app.run(&scene, WorkgroupConfig::linear(lanes));
+        for &(m, e, status, rank) in &expected {
+            assert_eq!(out.status(m, e), status);
+            if status == DONE {
+                let d = scene.batch.layout().meshes()[m];
+                assert_eq!(
+                    out.data.edges[(d.edge_base + e) as usize].vertex,
+                    d.vertex_count + rank
+                );
+                check_children(&scene, &out, m, e);
+            }
+        }
+        let new_points = |m: usize| {
+            let d = scene.batch.layout().meshes()[m];
+            &out.data.vertices[(d.vertex_base + d.vertex_count) as usize..]
+                [..inputs[m].room as usize]
+        };
+        assert_eq!(new_points(0), new_points(1));
+        assert_eq!(new_points(2), new_points(3));
+        if let Some(old) = &reference {
+            assert_eq!(old, &out);
+        }
+        reference = Some(out);
+    }
+}

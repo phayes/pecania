@@ -7,7 +7,7 @@
 // and b,a,d become a,n,c and n,a,d. Their new children are n,b,c
 // and b,n,d. A missing side contributes no child or spoke.
 import super::layout::{
-    INVALID, MeshWords, MeshDesc, ClaimWords, edge_vertices, edge_faces,
+    INVALID, MeshWords, MeshDesc, ClaimWords, EditWords, edge_vertices, edge_faces,
     pack_face_edge, packed_edge, packed_reversed, vertex_edge,
 };
 @if(!mesh_read_only)
@@ -15,6 +15,7 @@ import super::layout::{
     set_edge_vertices, set_edge_faces, set_edge_face, set_face_edges, set_vertex_edge,
 };
 import super::face::checked_face;
+import super::order::{EditOrder, edit_slot};
 import super::growth::GrowthRows;
 public import super::grid::strictly_between_grid;
 
@@ -75,18 +76,41 @@ public fn split_offer(mesh: MeshWords, d: MeshDesc, e: u32) -> SplitOffer {
 // before bidding. Synchronize storage after clearing, after the bids,
 // and after testing the winners. Ineligible edges must not bid.
 public fn split_claim(claims: ClaimWords, d: MeshDesc, q: SplitOffer) {
-    if !q.ok { return; }
-    let ids = vec4(q.ends, q.opposite);
-    for (var i = 0u; i < 4u; i++) {
-        if ids[i] != INVALID { atomicMin(&(*claims)[d.claim_base + ids[i]], q.edge); }
-    }
+    claim_slot(claims, d, q, q.edge);
 }
 
 public fn split_won(claims: ClaimWords, d: MeshDesc, q: SplitOffer) -> bool {
-    if !q.ok { return false; }
+    return won_slot(claims, d, q, q.edge);
+}
+
+// Use a single completed order over the original edges throughout:
+// claims, winner checks and the flags passed to reserve_growth. The
+// dense slots are unique even when application keys are duplicated.
+public fn split_claim_ordered(
+    claims: ClaimWords, d: MeshDesc, q: SplitOffer, edits: EditWords, order: EditOrder,
+) {
+    claim_slot(claims, d, q, edit_slot(edits, order, q.edge));
+}
+
+public fn split_won_ordered(
+    claims: ClaimWords, d: MeshDesc, q: SplitOffer, edits: EditWords, order: EditOrder,
+) -> bool {
+    return won_slot(claims, d, q, edit_slot(edits, order, q.edge));
+}
+
+fn claim_slot(claims: ClaimWords, d: MeshDesc, q: SplitOffer, slot: u32) {
+    if !q.ok || slot == INVALID { return; }
     let ids = vec4(q.ends, q.opposite);
     for (var i = 0u; i < 4u; i++) {
-        if ids[i] != INVALID && atomicLoad(&(*claims)[d.claim_base + ids[i]]) != q.edge { return false; }
+        if ids[i] != INVALID { atomicMin(&(*claims)[d.claim_base + ids[i]], slot); }
+    }
+}
+
+fn won_slot(claims: ClaimWords, d: MeshDesc, q: SplitOffer, slot: u32) -> bool {
+    if !q.ok || slot == INVALID { return false; }
+    let ids = vec4(q.ends, q.opposite);
+    for (var i = 0u; i < 4u; i++) {
+        if ids[i] != INVALID && atomicLoad(&(*claims)[d.claim_base + ids[i]]) != slot { return false; }
     }
     return true;
 }

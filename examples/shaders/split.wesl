@@ -6,11 +6,12 @@ public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import mopmesh::flat::layout::{INVALID, MeshDesc, mesh_desc_checked, packed_edge};
+import mopmesh::flat::order::{edit_keys, set_edit_key, sort_edits, edit_slot};
 import mopmesh::flat::validate::{ValidationReport, VALIDATION_OK};
 import mopmesh::flat::growth::{GrowthRoom, GrowthRows, reserve_growth, publish_growth};
 import mopmesh::flat::split::{
     SplitOffer, split_cost, strictly_between_grid, split_offer,
-    split_claim, split_won, split_delta, split_initialize, split_commit,
+    split_claim_ordered, split_won_ordered, split_delta, split_initialize, split_commit,
 };
 
 struct Vertex {
@@ -22,6 +23,8 @@ struct Vertex {
 struct Edge {
     feature: u32,
     dirty: u32,
+    priority: u32,
+    tie: u32,
     request: u32, // 1 free edge, 2 also permit subdividing a feature
     x: i32,
     y: i32,
@@ -48,6 +51,7 @@ struct Result {
 }
 
 struct Round {
+    ranked: u32,
     boundary: u32,
     result: Result,
 }
@@ -157,6 +161,15 @@ fn split(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let boundary = rounds[m].boundary != 0u;
     let total = d.edge_count;
     let status = d.edit_base + total;
+    // Two flag/status words plus four ordering words fit in flip scratch.
+    let raw = edit_keys(&edits, status + total, total, rounds[m].ranked != 0u);
+    if raw.ranked {
+        for (var e = ctx.index; e < total; e += WORKGROUP_SIZE) {
+            let row = edges[d.edge_base + e];
+            set_edit_key(&edits, raw, e, vec2(row.priority, row.tie));
+        }
+    }
+    let order = sort_edits(&edits, raw, ctx);
     for (var v = ctx.index; v < d.vertex_count; v += WORKGROUP_SIZE) {
         atomicStore(&claims[d.claim_base + v], INVALID);
     }
@@ -167,30 +180,30 @@ fn split(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         if request.request != 0u {
             let q = split_offer(&mesh, d, e);
             decision = classify(d, q, request, boundary);
-            if decision == NO_ROOM { split_claim(&claims, d, q); }
+            if decision == NO_ROOM { split_claim_ordered(&claims, d, q, &edits, order); }
         }
         edits[status + e] = decision;
     }
     storageBarrier();
     for (var e = ctx.index; e < total; e += WORKGROUP_SIZE) {
         var winner = edits[status + e] == NO_ROOM;
-        if winner && !split_won(&claims, d, split_offer(&mesh, d, e)) {
+        if winner && !split_won_ordered(&claims, d, split_offer(&mesh, d, e), &edits, order) {
             winner = false;
             edits[status + e] = CONFLICT;
         }
-        edits[d.edit_base + e] = select(0u, 1u, winner);
+        edits[d.edit_base + edit_slot(&edits, order, e)] = select(0u, 1u, winner);
     }
     // Caller arrays include all spare rows. Each original edge has a
     // provenance slot, so only topology capacity limits this plan.
     let room = GrowthRoom(GrowthRows(INVALID, INVALID, INVALID), INVALID);
     let plan = reserve_growth(&edits, d.edit_base, total, d, split_cost(boundary), room, ctx);
     for (var e = ctx.index; e < total; e += WORKGROUP_SIZE) {
-        let rank = edits[d.edit_base + e];
+        let rank = edits[d.edit_base + edit_slot(&edits, order, e)];
         if rank < plan.admitted { initialize(d, split_offer(&mesh, d, e), rank); }
     }
     storageBarrier();
     for (var e = ctx.index; e < total; e += WORKGROUP_SIZE) {
-        let rank = edits[d.edit_base + e];
+        let rank = edits[d.edit_base + edit_slot(&edits, order, e)];
         if rank < plan.admitted {
             commit(d, split_offer(&mesh, d, e), rank);
             edits[status + e] = DONE;

@@ -61,6 +61,7 @@ struct Face {
     material: u32,
     locked: u32,
     dirty: u32,
+    key: [u32; 2],
     requested: u32,
     x: i32,
     y: i32,
@@ -77,6 +78,7 @@ struct Record {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 struct Control {
+    ranked: u32,
     room: [u32; 4], // free vertex, edge, face and provenance rows
     ok: u32,
     missing: u32,

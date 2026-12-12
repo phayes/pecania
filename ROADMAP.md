@@ -186,7 +186,7 @@ These apply to the refactor phases and everything after them.
 
 ### Cross-cutting edit requirements
 
-- [ ] **Caller-defined stable edit priorities, free by default if possible.**
+- [x] **Caller-defined stable edit priorities for workgroup flips, splits and insertions.**
   Seek stable selection, conflict resolution and capacity admission using
   application-defined priority and deterministic tie-break keys. If stability
   adds no runtime or memory cost, provide it by default without a separate
@@ -198,8 +198,9 @@ These apply to the refactor phases and everything after them.
   and request orders. Topology correctness, constraints and transactional
   failure guarantees always apply.
   [Ranked flips](docs/edit_priority.md) implement caller priorities and
-  tie keys as an opt-in path with measured overhead. Stable priorities
-  for growing edits still need conflict selection and capacity admission.
+  tie keys as an opt-in path with measured overhead. [Ordered growth](shaders/flat/order.wesl)
+  uses the same priorities for split claims and allocation in both growing
+  edits. Extend this requirement to future operations and the device tier.
 - **Valid input required; containment on any input.** Decided on 9 December
   2026 (refactor plan, decision 9). Every edit requires a valid mesh and
   leaves one. Kernels refuse invalid local descriptors. Given disjoint

@@ -84,7 +84,18 @@ fn verify(inputs: &[Input], scene: &Scene, out: &Output) {
         let mut ranks = vec![INVALID; triangles.len()];
         let mut statuses = vec![NONE; triangles.len()];
         let mut requests = src.requests.clone();
-        requests.sort_by_key(|r| r.0);
+        let mut slots: Vec<_> = (0..d.face_count).collect();
+        if control.ranked != 0 {
+            slots.sort_by_key(|&f| {
+                let key = data.faces[(d.face_base + f) as usize].key;
+                std::cmp::Reverse((key, f))
+            });
+        }
+        let mut inverse = vec![0; slots.len()];
+        for (slot, f) in slots.into_iter().enumerate() {
+            inverse[f as usize] = slot;
+        }
+        requests.sort_by_key(|r| inverse[r.0 as usize]);
         for (f, point, value) in requests {
             let tri = src.triangles[f as usize];
             let parent = data.faces[(d.face_base + f) as usize];
@@ -109,7 +120,7 @@ fn verify(inputs: &[Input], scene: &Scene, out: &Output) {
             *status = INSERTED;
             let rank = control.admitted;
             control.admitted += 1;
-            ranks[f as usize] = rank;
+            ranks[inverse[f as usize]] = rank;
             let vertex = after.vertex_count;
             let first_spoke = after.edge_count;
             let first_child = after.face_count;
@@ -499,4 +510,55 @@ fn refusal_is_local_and_does_not_publish_misleading_counts() {
         &scene.batch.words()[d.ev as usize..]
     );
     assert!(out.reports.iter().all(ValidationReport::valid));
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn ranked_insertions_use_the_same_capacity_after_renumbering() {
+    let app = Application::new();
+    let original = grid(19, 127);
+    let mut reordered = original.clone();
+    reordered.points.reverse();
+    reordered.triangles.reverse();
+    let n = reordered.points.len() as u32;
+    for t in &mut reordered.triangles {
+        let [a, b, c] = *t;
+        *t = [n - 1 - c, n - 1 - a, n - 1 - b];
+    }
+    reordered.requests.reverse();
+    for r in &mut reordered.requests {
+        r.0 = reordered.triangles.len() as u32 - 1 - r.0;
+    }
+    let inputs = [original, reordered, quad(1), grid(3, 0), quad(1)];
+    let mut scene = Scene::new(&inputs).unwrap();
+    for (m, src) in inputs.iter().enumerate().take(4) {
+        scene.data.controls[m].ranked = 1;
+        let d = scene.batch.layout().meshes()[m];
+        for &(f, _, value) in &src.requests {
+            scene.data.faces[(d.face_base + f) as usize].key = if m == 2 {
+                [0; 2] // duplicate pairs fall back to the larger face ID
+            } else {
+                [value % 3, u32::MAX - value]
+            };
+        }
+    }
+    let mut reference = None;
+    for lanes in [1, 3, 64, 128, 256] {
+        let out = app.run(&scene, WorkgroupConfig::linear(lanes));
+        verify(&inputs, &scene, &out);
+        let new_points = |m: usize| {
+            let d = scene.batch.layout().meshes()[m];
+            assert_eq!(out.data.controls[m].admitted, 127);
+            &out.data.vertices[(d.vertex_base + d.vertex_count) as usize..][..127]
+        };
+        assert_eq!(new_points(0), new_points(1));
+        let first_parent =
+            |m: usize| out.data.records[scene.batch.layout().meshes()[m].face_base as usize].parent;
+        assert_eq!(first_parent(2), 1);
+        assert_eq!(first_parent(4), 0);
+        if let Some(old) = &reference {
+            assert_eq!(old, &out);
+        }
+        reference = Some(out);
+    }
 }

@@ -429,6 +429,30 @@ for that mesh at `FLIP_RETRY`. Finish the batch in either case.
 See the [consumer shader](tests/shaders/flat_priority.wesl) and
 [measurements](docs/edit_priority.md).
 
+### Carry priorities through growth
+
+The [order helpers](shaders/flat/order.wesl) use the same descending
+priority, tie key and local ID as ranked flips. Set `ranked` in a mesh's
+control row in the insertion or split examples and supply `key` on
+each original face or edge. With `ranked = 0` the examples use increasing
+local ID and skip sorting.
+
+1. Use `edit_keys(&edits, base, count, true)` for a disjoint range of
+   four words per original item. Check `ok` and call `set_edit_key` once
+   per item with its `vec2u`. Call `sort_edits` with all lanes.
+2. Use the returned `EditOrder` until the end of the round. For splits,
+   pass the same order to `split_claim_ordered` and `split_won_ordered`.
+   Write eligibility flags by `edit_slot` and call `reserve_growth`.
+3. Fetch each awarded rank by that same slot. Numbers of new rows,
+   provenance and the capacity cut now follow the same order. Keep
+   per-item decisions indexed by the original ID. Use `edit_item`
+   for the inverse mapping.
+
+For disjoint edits a higher-priority request can take the last row.
+For conflicting splits it can win the shared vertices first. Use
+distinct stable pairs for independence from local IDs. Rebuild the
+order when the items or priorities change. See [storage and cost](docs/edit_priority.md#capacity-and-conflicts).
+
 ### Insert points in faces
 
 ```sh
@@ -452,12 +476,11 @@ placement test for another domain. The [topology operations](shaders/flat/insert
 do not read positions or impose an attribute format.
 
 **Transaction.** Start with verified topology and a fixed descriptor.
-A request is keyed by its original face ID. This host rejects duplicate
-keys. Locks on the face or any corner prevent insertion. Old edges retain
-their endpoints and locks. Eligible faces get ranks in increasing ID
+The host accepts at most one request per original face ID. Locks on the face or any corner prevent insertion. Old edges retain
+their endpoints and locks. Eligible faces get ranks in slot
 order, limited by topology, application room and available provenance.
 Read decisions only when `result.ok` is 1. Then the rank or `INVALID`
-for each original face starts at `edit_base`. The decisions start at
+for each slot starts at `edit_base`. The decisions start at
 `edit_base + result.original_faces`. Both arrays have the original
 length even after the descriptor's face count grows. A refusal code
 of 1 means descriptor or edit storage, 2 means failed or absent topology
@@ -505,8 +528,8 @@ in the same dispatch.
   Both halves inherit its label. Each side supplies its own corner value
   for the new point, keeping seams and materials separate.
 - Clear the live vertex claims to `INVALID`. Eligible requests bid
-  with their original edge IDs on all three or four vertices. The
-  lowest ID wins each vertex. Only edges winning every vertex proceed
+  with their slots on all three or four vertices. The lowest slot wins
+  each vertex. Only edges winning every vertex proceed
   to ordered reservation. This conservative round can leave room unused.
   A conflict may be retried against the next snapshot.
 - Initialize all new rows before committing rewrites. The [library](shaders/flat/split.wesl)

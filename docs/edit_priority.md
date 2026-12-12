@@ -57,3 +57,41 @@ requests or the effect of a different priority on convergence.
 ```sh
 MOPMESH_BENCH=1 cargo test --locked --release --all-features --lib flat_ranked_benchmark -- --ignored --nocapture
 ```
+
+## Capacity and conflicts
+
+[Insertions](../examples/shaders/insert.wesl) and [splits](../examples/shaders/split.wesl)
+need a total order across the mesh to decide which requests get space.
+[EditKeys](../shaders/flat/order.wesl) holds the locations of pairs of
+u32 values. A collective merge sort produces an `EditOrder` with unique
+slots. The merge compares items from two runs by binary searching the
+other run. Each item's destination counts the items that precede it in
+the merged run. The local ID breaks ties, so destinations are distinct.
+The two arrays exchange roles after every merge. Use the returned order
+for both lookup directions. Their offsets depend on the number of merges.
+
+The original flags and decisions cost two words per row. Ordering adds
+four scratch words per row for keys and two index arrays. The examples
+reuse the flip edit buffer, which has six words per edge plus the result
+block. They store the request keys in their application rows. Callers
+can generate keys during the pass instead. For a valid manifold surface
+there are at most two faces per edge and three edges per face, so the
+same scratch also fits ordering by face.
+
+The sort uses O(n log² n) comparisons and O(log n) storage barriers.
+For large jobs check dispatch time on the target adapter. A range
+check proves addressability and leaves watchdog limits to the caller.
+The identity order skips the sort. A caller that already has a dense
+order can write flags by slot directly. The scan uses Nibe's
+`allocate_ranges_ordered` in both cases.
+
+[Tests of the permutation](../tests/niffer/flat_order.test.wesl) cover
+short and wrapping ranges, an odd number of items, exact fits, empty
+and singleton inputs, repeated maximal keys, and odd and even numbers
+of merge levels. [Insertion tests](../examples/support/insert_tests.rs)
+check partial capacity after permuting input and requests. [Split tests](../examples/support/split_tests.rs)
+compare the order to CPU claims on vertex sets, including duplicate keys,
+and confirm that reversed vertex and triangle IDs give the same new
+points in the same order for distinct stable keys. This guarantee applies
+to the geometric choices and award ranks. Local topology and provenance
+references continue to use each mesh's own IDs.

@@ -4,6 +4,7 @@ public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import mopmesh::flat::layout::{INVALID, MeshDesc, mesh_desc_checked, flip_edit_words};
+import mopmesh::flat::order::{edit_keys, set_edit_key, sort_edits, edit_slot};
 import mopmesh::flat::validate::{ValidationReport, VALIDATION_OK};
 import mopmesh::flat::growth::{GrowthRoom, reserve_growth, publish_growth};
 import mopmesh::flat::insert::{
@@ -27,6 +28,8 @@ struct Face {
     material: u32,
     locked: u32,
     dirty: u32,
+    priority: u32,
+    tie: u32,
     requested: u32,
     x: i32,
     y: i32,
@@ -47,6 +50,7 @@ struct Result {
     refusal: u32,
 }
 struct Control {
+    ranked: u32,
     room: GrowthRoom,
     result: Result,
 }
@@ -135,7 +139,7 @@ fn insert(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         refusal = REFUSED_DESCRIPTOR;
     } else if m >= arrayLength(&checks) || checks[m].status != VALIDATION_OK {
         refusal = REFUSED_TOPOLOGY;
-    } else if d.face_count > flip_edit_words(d.edge_capacity) / 2u
+    } else if d.face_count > flip_edit_words(d.edge_capacity) / 6u
         || d.vertex_base + d.vertex_capacity > arrayLength(&vertices)
         || d.edge_base + d.edge_capacity > arrayLength(&edges)
         || d.face_base + d.face_capacity > arrayLength(&faces) {
@@ -148,10 +152,19 @@ fn insert(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     }
     let n = d.face_count;
     let status = d.edit_base + n;
+    // Flags, outcomes and four optional ordering words per original face.
+    let raw = edit_keys(&edits, status + n, n, controls[m].ranked != 0u);
+    if raw.ranked {
+        for (var f = ctx.index; f < n; f += WORKGROUP_SIZE) {
+            let row = faces[d.face_base + f];
+            set_edit_key(&edits, raw, f, vec2(row.priority, row.tie));
+        }
+    }
+    let order = sort_edits(&edits, raw, ctx);
     for (var f = ctx.index; f < n; f += WORKGROUP_SIZE) {
         let decision = classify(d, f);
         edits[status + f] = decision;
-        edits[d.edit_base + f] = select(0u, 1u, decision == NO_ROOM);
+        edits[d.edit_base + edit_slot(&edits, order, f)] = select(0u, 1u, decision == NO_ROOM);
     }
 
     var room = controls[m].room;
@@ -166,12 +179,12 @@ fn insert(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     }
     // A failed plan admits no winners. Only visit the original face IDs.
     for (var f = ctx.index; f < n; f += WORKGROUP_SIZE) {
-        let rank = edits[d.edit_base + f];
+        let rank = edits[d.edit_base + edit_slot(&edits, order, f)];
         if rank < plan.admitted { initialize(d, f, rank); }
     }
     storageBarrier();
     for (var f = ctx.index; f < n; f += WORKGROUP_SIZE) {
-        let rank = edits[d.edit_base + f];
+        let rank = edits[d.edit_base + edit_slot(&edits, order, f)];
         if rank < plan.admitted {
             insert_commit(&mesh, d, f, rank);
             let at = d.face_base + f;

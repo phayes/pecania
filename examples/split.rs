@@ -49,6 +49,7 @@ struct Vertex {
 struct Edge {
     feature: u32,
     dirty: u32,
+    key: [u32; 2],
     request: u32,
     point: [i32; 2],
     samples: [u32; 2],
@@ -71,6 +72,7 @@ struct Face {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable, PartialEq, Eq)]
 struct Round {
+    ranked: u32,
     boundary: u32,
     ok: u32,
     eligible: u32,
