@@ -83,7 +83,7 @@ reveal better names, signatures, resource lifetimes or error handling.
      replace packed-word indexing in the legalization and UV walkthroughs.
      [CPU tests](tests/flat_access.rs) cover winding order, spare capacity,
      imported gaps, reordered bases and overflow.
-5. [ ] **Define attribute transfer through edits.** Start with a protected
+5. [x] **Define attribute transfer through edits.** Start with a protected
    seam and a continuous flip, then an interior and a boundary split.
    Check provenance, dirty rows, capacity refusals and relocation against
    a CPU reconstruction. Keep interpolation and material rules in the app.
@@ -97,8 +97,9 @@ reveal better names, signatures, resource lifetimes or error handling.
    - [x] [Relocate shortened attribute arrays](README.md#grow-a-batch-between-dispatches)
      with explicit opt-in. [Tests](tests/flat_gpu.rs) cover missing spare
      rows, shifted bases, gaps, aliasing and incomplete final rows.
-   - [ ] Retry splits on larger GPU allocations when a single attribute runs
-     out of room. Compare against a sufficiently sized first attempt.
+   - [x] [Retry only splits that ran out of room](README.md#retry-only-splits-that-ran-out-of-room)
+     after replacing a short face array. Check both windings, partial
+     admission, stale reports and all live rows against a full first attempt.
 6. [ ] **Test both APIs from a separate consumer project.** Extend the
    [existing consumer check](tools/check_consumer.py) to exercise the
    [paired cases](docs/api_design.md#how-we-will-test-the-design) with only public

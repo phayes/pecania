@@ -8,10 +8,10 @@ mod tests;
 
 use bytemuck::{Pod, Zeroable};
 use mopmesh::{
-    wgpu,
+    ElementKind, wgpu,
     workgroup::{
         Batch, Counts, INVALID, MeshInput, ValidationReport,
-        gpu::{GpuBatch, Validator},
+        gpu::{AttributeCopy, GpuBatch, Runtime, ValidationPass},
     },
 };
 use support::{Kernel, storage};
@@ -82,6 +82,7 @@ struct Round {
     limited_by: u32,
     short_live: u32,
     refusal: u32,
+    revision: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,13 +179,28 @@ impl Scene {
         // The new point has a different chart value on each side.
         target.samples = [100, 200];
     }
+
+    // Reserve space for one additional interior split per mesh, which
+    // also moves every following mesh's bases in this packed example.
+    fn expanded(&self) -> Vec<Counts> {
+        self.batch
+            .layout()
+            .meshes()
+            .iter()
+            .map(|d| Counts {
+                vertices: d.vertex_capacity + 1,
+                edges: d.edge_capacity + 3,
+                faces: d.face_capacity + 2,
+            })
+            .collect()
+    }
 }
 
 struct App {
     device: wgpu::Device,
     queue: wgpu::Queue,
     module: wgpu::ShaderModule,
-    validator: Validator,
+    runtime: Runtime,
 }
 
 const DONE: u32 = 7;
@@ -202,7 +218,164 @@ impl Output {
         assert_eq!(result.ok, 1);
         assert!(e < result.original_edges);
         let d = self.batch.layout().meshes()[m];
-        self.edits[(d.edit_base + result.original_edges + e) as usize]
+        self.edits[(d.edit_base + e) as usize]
+    }
+}
+
+// One allocation. Rebuild validation and split bindings when it moves.
+struct Storage {
+    gpu: GpuBatch,
+    check: ValidationPass,
+    vertices: wgpu::Buffer,
+    edges: wgpu::Buffer,
+    faces: wgpu::Buffer,
+    rounds: wgpu::Buffer,
+}
+
+impl Storage {
+    fn upload(app: &App, scene: &Scene) -> Self {
+        let gpu = app.runtime.upload(&scene.batch).unwrap();
+        let data = &scene.data;
+        Self {
+            check: gpu.validate().unwrap(),
+            gpu,
+            vertices: storage(&app.device, "vertices", &data.vertices),
+            edges: storage(&app.device, "edges", &data.edges),
+            faces: storage(&app.device, "faces", &data.faces),
+            rounds: storage(&app.device, "rounds", &data.rounds),
+        }
+    }
+
+    fn encode(&self, encoder: &mut wgpu::CommandEncoder, kernel: &Kernel) {
+        self.check.encode(encoder);
+        let n = self.gpu.layout().meshes().len();
+        if n != 0 {
+            kernel
+                .bind(&[
+                    (0, self.gpu.mesh()),
+                    (1, self.gpu.claims()),
+                    (2, self.gpu.edits()),
+                    (3, self.check.reports()),
+                    (4, &self.vertices),
+                    (5, &self.edges),
+                    (6, &self.faces),
+                    (7, &self.rounds),
+                ])
+                .encode(encoder, n as u32);
+        }
+        // Validation only borrows claim storage. Decisions in edits survive.
+        self.check.encode(encoder);
+    }
+
+    // Only faces may be short here. The first round guarded every write
+    // with growth_bindings and every live input had to exist at upload.
+    fn grow_for_retry(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        capacities: &[Counts],
+    ) -> Self {
+        fn array<T: Pod>(device: &wgpu::Device, n: u32) -> wgpu::Buffer {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(std::any::type_name::<T>()),
+                size: u64::from(n.max(1)) * size_of::<T>() as u64,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_SRC
+                    | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        }
+        let n = self.gpu.layout().grow_to(capacities).unwrap().sizes().rows;
+        let vertices = array::<Vertex>(device, n.vertices);
+        let edges = array::<Edge>(device, n.edges);
+        let faces = array::<Face>(device, n.faces);
+        let rounds = array::<Round>(device, capacities.len() as u32);
+        let full = [
+            AttributeCopy {
+                kind: ElementKind::Vertex,
+                row_bytes: size_of::<Vertex>() as u32,
+                source: &self.vertices,
+                destination: &vertices,
+            },
+            AttributeCopy {
+                kind: ElementKind::Edge,
+                row_bytes: size_of::<Edge>() as u32,
+                source: &self.edges,
+                destination: &edges,
+            },
+        ];
+        let prefix = AttributeCopy {
+            kind: ElementKind::Face,
+            row_bytes: size_of::<Face>() as u32,
+            source: &self.faces,
+            destination: &faces,
+        };
+        let growth = self
+            .gpu
+            .prepare_growth_with_prefixes(capacities, &full, &[prefix])
+            .unwrap();
+        let gpu = growth.encode(encoder);
+
+        // Carry the previous reports and their matching decisions together.
+        // Only original_edges decisions per mesh are live. Copy the upper
+        // bound to avoid a trip to the CPU. Claims and ranks are rebuilt.
+        encoder.copy_buffer_to_buffer(&self.rounds, 0, &rounds, 0, rounds.size());
+        for (old, new) in self.gpu.layout().meshes().iter().zip(gpu.layout().meshes()) {
+            if old.edge_capacity != 0 {
+                encoder.copy_buffer_to_buffer(
+                    self.gpu.edits(),
+                    u64::from(old.edit_base) * 4,
+                    gpu.edits(),
+                    u64::from(new.edit_base) * 4,
+                    u64::from(old.edge_capacity) * 4,
+                );
+            }
+        }
+        Self {
+            check: gpu.validate().unwrap(),
+            gpu,
+            vertices,
+            edges,
+            faces,
+            rounds,
+        }
+    }
+
+    fn buffers(&self) -> [&wgpu::Buffer; 7] {
+        [
+            self.gpu.mesh(),
+            &self.vertices,
+            &self.edges,
+            &self.faces,
+            &self.rounds,
+            self.gpu.edits(),
+            self.check.reports(),
+        ]
+    }
+
+    fn output(&self, words: &mut &[u32]) -> Output {
+        fn read<T: Pod>(words: &mut &[u32], buffer: &wgpu::Buffer) -> Vec<T> {
+            support::take(words, buffer.size() as usize / size_of::<T>())
+        }
+        let batch = Batch::from_words(read(words, self.gpu.mesh())).unwrap();
+        let data = Attributes {
+            vertices: read(words, &self.vertices),
+            edges: read(words, &self.edges),
+            faces: read(words, &self.faces),
+            rounds: read(words, &self.rounds),
+        };
+        let edits = read(words, self.gpu.edits());
+        let reports: Vec<u32> = read(words, self.check.reports());
+        for slot in reports
+            .as_chunks::<{ ValidationReport::WORDS }>()
+            .0
+            .iter()
+            .take(self.check.len() as usize)
+        {
+            let report = ValidationReport::from_words(slot).unwrap();
+            assert!(report.valid(), "{report:?}");
+        }
+        Output { batch, data, edits }
     }
 }
 
@@ -213,75 +386,45 @@ impl App {
             label: Some("subdivide edges"),
             source: wgpu::ShaderSource::Wgsl(support::shader("split").into()),
         });
-        let validator = Validator::new(&device, 64).unwrap();
         Self {
+            runtime: Runtime::new(&device),
             device,
             queue,
             module,
-            validator,
         }
     }
 
-    fn run(&self, scene: &Scene, config: WorkgroupConfig) -> Output {
-        let device = &self.device;
-        let data = &scene.data;
-        let gpu = GpuBatch::upload(device, &scene.batch).unwrap();
-        let check = self.validator.for_batch(&gpu).unwrap();
-        let vertices = storage(device, "vertices", &data.vertices);
-        let edges = storage(device, "edges", &data.edges);
-        let faces = storage(device, "faces", &data.faces);
-        let rounds = storage(device, "rounds", &data.rounds);
-        let pass = Kernel::new(device, &self.module, "split", Some(config)).bind(&[
-            (0, gpu.mesh()),
-            (1, gpu.claims()),
-            (2, gpu.edits()),
-            (3, check.reports()),
-            (4, &vertices),
-            (5, &edges),
-            (6, &faces),
-            (7, &rounds),
-        ]);
-        let n = gpu.layout().meshes().len();
-        let mut encoder = device.create_command_encoder(&Default::default());
-        check.encode(&mut encoder);
-        if n != 0 {
-            pass.encode(&mut encoder, n as u32);
-        }
-        check.encode(&mut encoder);
-        let words = support::finish(
-            device,
-            &self.queue,
-            encoder,
-            &[
-                gpu.mesh(),
-                &vertices,
-                &edges,
-                &faces,
-                &rounds,
-                gpu.edits(),
-                check.reports(),
-            ],
-        );
+    fn kernel(&self, entry: &str, config: WorkgroupConfig) -> Kernel {
+        Kernel::new(&self.device, &self.module, entry, Some(config))
+    }
 
+    fn run(&self, scene: &Scene, config: WorkgroupConfig) -> Output {
+        let input = Storage::upload(self, scene);
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        input.encode(&mut encoder, &self.kernel("split", config));
+        let words = support::finish(&self.device, &self.queue, encoder, &input.buffers());
+        input.output(&mut words.as_slice())
+    }
+
+    // Preselect the new capacities on the host. The GPU decides which
+    // requests to retry. Read both snapshots only after the second round.
+    fn run_with_retry(
+        &self,
+        scene: &Scene,
+        config: WorkgroupConfig,
+        capacities: &[Counts],
+    ) -> (Output, Output) {
+        let first = Storage::upload(self, scene);
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        first.encode(&mut encoder, &self.kernel("split", config));
+        let grown = first.grow_for_retry(&self.device, &mut encoder, capacities);
+        grown.encode(&mut encoder, &self.kernel("retry", config));
+        let buffers = [first.buffers(), grown.buffers()].concat();
+        let words = support::finish(&self.device, &self.queue, encoder, &buffers);
         let mut rest = words.as_slice();
-        let batch = Batch::from_words(support::take(&mut rest, scene.batch.words().len())).unwrap();
-        let data = Attributes {
-            vertices: support::take(&mut rest, data.vertices.len()),
-            edges: support::take(&mut rest, data.edges.len()),
-            faces: support::take(&mut rest, data.faces.len()),
-            rounds: support::take(&mut rest, data.rounds.len()),
-        };
-        let edits = support::take(&mut rest, gpu.edits().size() as usize / 4);
-        for slot in rest
-            .as_chunks::<{ ValidationReport::WORDS }>()
-            .0
-            .iter()
-            .take(n)
-        {
-            let report = ValidationReport::from_words(slot).unwrap();
-            assert!(report.valid(), "{report:?}");
-        }
-        Output { batch, data, edits }
+        let outputs = (first.output(&mut rest), grown.output(&mut rest));
+        assert!(rest.is_empty());
+        outputs
     }
 }
 
@@ -292,7 +435,8 @@ fn main() {
     scene.request(0, diagonal, [3, 3], 17);
     scene.request(1, boundary, [3, 0], 42);
     let app = App::new();
-    let output = app.run(&scene, WorkgroupConfig::linear(64));
+    let config = WorkgroupConfig::linear(64);
+    let output = app.run(&scene, config);
     for (m, edge) in [diagonal, boundary].into_iter().enumerate() {
         assert_eq!(output.status(m, edge), DONE);
         let d = output.batch.layout().meshes()[m];
@@ -306,4 +450,15 @@ fn main() {
             row.vertex, row.feature, d.face_count
         );
     }
+
+    // Repeat with one face missing from the boundary mesh's spare rows.
+    scene.data.faces.pop();
+    let (first, retry) = app.run_with_retry(&scene, config, &scene.expanded());
+    assert_eq!(first.status(0, diagonal), DONE);
+    assert_eq!(first.data.rounds[1].limited_by, 32); // GROWTH_FACE_VALUES
+    assert_eq!(retry.data.rounds[0].admitted, 0);
+    assert_eq!(retry.status(1, boundary), DONE);
+    let row = |out: &Output| out.data.edges[out.batch.layout().edge_row(1, boundary).unwrap()];
+    assert_eq!(row(&retry), row(&output));
+    println!("Grew face storage and retried only the boundary split in one submission.");
 }

@@ -53,9 +53,8 @@ fn check_children(scene: &Scene, out: &Output, m: usize, e: u32) {
     let old = &scene.data;
     let new = &out.data;
     let [a, b] = endpoints(&scene.batch, d, e);
-    let i = (d.edge_base + e) as usize;
-    let parent = old.edges[i];
-    let record = new.edges[i];
+    let parent = old.edges[(d.edge_base + e) as usize];
+    let record = new.edges[(updated.edge_base + e) as usize];
     let n = record.vertex;
     assert_eq!(record.request, 0);
     assert_eq!(record.dirty, 1);
@@ -63,7 +62,7 @@ fn check_children(scene: &Scene, out: &Output, m: usize, e: u32) {
     assert_eq!(endpoints(&out.batch, updated, record.other), [n, b]);
     assert_eq!(record.feature, parent.feature);
     assert_eq!(
-        new.edges[(d.edge_base + record.other) as usize],
+        new.edges[(updated.edge_base + record.other) as usize],
         Edge {
             feature: parent.feature,
             dirty: 1,
@@ -71,7 +70,7 @@ fn check_children(scene: &Scene, out: &Output, m: usize, e: u32) {
         }
     );
     assert_eq!(
-        new.vertices[(d.vertex_base + n) as usize],
+        new.vertices[(updated.vertex_base + n) as usize],
         Vertex {
             point: parent.point,
             dirty: 1,
@@ -91,14 +90,14 @@ fn check_children(scene: &Scene, out: &Output, m: usize, e: u32) {
             [n, opposite]
         );
         assert_eq!(
-            new.edges[(d.edge_base + record.spokes[k]) as usize],
+            new.edges[(updated.edge_base + record.spokes[k]) as usize],
             Edge {
                 dirty: 1,
                 ..Default::default()
             }
         );
         for v in tri {
-            assert_eq!(new.vertices[(d.vertex_base + v) as usize].dirty, 1);
+            assert_eq!(new.vertices[(updated.vertex_base + v) as usize].dirty, 1);
         }
         let attrs = old.faces[(d.face_base + f) as usize];
         for (face, replaced) in [(f, b), (record.children[k], a)] {
@@ -115,7 +114,7 @@ fn check_children(scene: &Scene, out: &Output, m: usize, e: u32) {
                 }
             });
             assert_eq!(
-                new.faces[(d.face_base + face) as usize],
+                new.faces[(updated.face_base + face) as usize],
                 Face {
                     dirty: 1,
                     material: attrs.material,
@@ -125,9 +124,10 @@ fn check_children(scene: &Scene, out: &Output, m: usize, e: u32) {
             );
         }
         for w in &scene.batch.words()[(d.fe + 3 * f) as usize..][..3] {
-            let index = (d.edge_base + (w >> 1)) as usize;
-            assert_eq!(new.edges[index].dirty, 1);
-            assert_eq!(new.edges[index].feature, old.edges[index].feature);
+            let before = old.edges[(d.edge_base + (w >> 1)) as usize];
+            let after = new.edges[(updated.edge_base + (w >> 1)) as usize];
+            assert_eq!(after.dirty, 1);
+            assert_eq!(after.feature, before.feature);
         }
     }
 }
@@ -412,6 +412,276 @@ fn neighbors_distinguish_room_from_missing_live_rows_in_one_binding() {
     }
     let start = middle.face_base as usize;
     assert_eq!(&out.data.faces[start..], &scene.data.faces[start..]);
+}
+
+// Compare live rows in local ID order. Growth moves every array and
+// two successful publications advance the revision twice.
+fn same_live_meshes(expected: &Output, moved: &Output) {
+    fn rows<T>(data: &[T], base: u32, n: u32) -> &[T] {
+        &data[base as usize..][..n as usize]
+    }
+    let old = expected.batch.layout().meshes();
+    let new = moved.batch.layout().meshes();
+    assert_eq!(old.len(), new.len());
+    for (a, b) in old.iter().zip(new) {
+        assert_eq!(
+            (a.vertex_count, a.edge_count, a.face_count),
+            (b.vertex_count, b.edge_count, b.face_count)
+        );
+        for (from, to, len) in [
+            (a.ev, b.ev, 2 * a.edge_count),
+            (a.ef, b.ef, 2 * a.edge_count),
+            (a.fe, b.fe, 3 * a.face_count),
+            (a.ve, b.ve, a.vertex_count),
+        ] {
+            assert_eq!(
+                rows(expected.batch.words(), from, len),
+                rows(moved.batch.words(), to, len)
+            );
+        }
+        assert_eq!(
+            rows(&expected.data.vertices, a.vertex_base, a.vertex_count),
+            rows(&moved.data.vertices, b.vertex_base, b.vertex_count)
+        );
+        assert_eq!(
+            rows(&expected.data.edges, a.edge_base, a.edge_count),
+            rows(&moved.data.edges, b.edge_base, b.edge_count)
+        );
+        assert_eq!(
+            rows(&expected.data.faces, a.face_base, a.face_count),
+            rows(&moved.data.faces, b.face_base, b.face_count)
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn retry_only_capacity_losers_after_moving_bases_in_one_submission() {
+    let app = App::new();
+    for boundary in [false, true] {
+        for ranked in [false, true] {
+            let mut scene = Scene::new(&[square(true), two_squares(boundary)]);
+            // This neighbor has a valid conflict but no capacity shortage.
+            scene.request(0, 0, [3, 0], 11);
+            scene.request(0, 1, [6, 3], 12);
+            let mesh = scene.batch.mesh(1).unwrap();
+            let end = if boundary { 1 } else { 2 };
+            let a = mesh.edge_between(0, end).unwrap();
+            let b = mesh.edge_between(4, 4 + end).unwrap();
+            let y = if boundary { 0 } else { 3 };
+            if boundary {
+                scene.batch = reverse_edge(&scene.batch, 1, a);
+                scene.batch = reverse_edge(&scene.batch, 1, b);
+                scene.request(1, 1, [6, 3], 13);
+            }
+            scene.request(1, a, [3, y], 21);
+            scene.request(1, b, [13, y], 22);
+            scene.data.rounds[1].ranked = u32::from(ranked);
+            let old = scene.batch.layout().meshes()[1];
+            scene.data.edges[(old.edge_base + a) as usize].key = [1, 5];
+            scene.data.edges[(old.edge_base + b) as usize].key = [2, 5];
+            let config = WorkgroupConfig::linear(if ranked { 3 } else { 64 });
+            let full = app.run(&scene, config);
+            check_children(&scene, &full, 0, 0);
+            check_children(&scene, &full, 1, a);
+            check_children(&scene, &full, 1, b);
+            let order = if ranked { [b, a] } else { [a, b] };
+            for room in [0, 1] {
+                let mut short = scene.clone();
+                let extra = room * if boundary { 1 } else { 2 };
+                short
+                    .data
+                    .faces
+                    .truncate((old.face_base + old.face_count + extra) as usize);
+                let (first, retry) = app.run_with_retry(&short, config, &short.expanded());
+                let moved = retry.batch.layout().meshes()[1];
+                assert_ne!(old.vertex_base, moved.vertex_base);
+                assert_ne!(old.edge_base, moved.edge_base);
+                assert_ne!(old.face_base, moved.face_base);
+                assert_ne!(old.edit_base, moved.edit_base);
+                let first_round = first.data.rounds[1];
+                assert_eq!(
+                    (
+                        first_round.ok,
+                        first_round.eligible,
+                        first_round.admitted,
+                        first_round.limited_by
+                    ),
+                    (1, 2, room, SHORT_FACES)
+                );
+                assert_eq!(first_round.revision, room);
+                assert_eq!(first.batch.layout().meshes()[1].revision, room);
+                let last = retry.data.rounds[1];
+                assert_eq!(
+                    (last.ok, last.eligible, last.admitted, last.limited_by),
+                    (1, 2 - room, 2 - room, 0)
+                );
+                assert_eq!(last.revision, room + 1);
+                assert_eq!(moved.revision, room + 1);
+                check_children(&short, &first, 0, 0);
+                assert_eq!(first.status(0, 1), CONFLICT);
+                for e in 0..first.batch.layout().meshes()[0].edge_count {
+                    assert_eq!(retry.status(0, e), 0);
+                }
+                assert_eq!(retry.data.rounds[0].eligible, 0);
+                assert_eq!(retry.data.rounds[0].revision, 1);
+                assert_eq!(retry.batch.layout().meshes()[0].revision, 1);
+                if boundary {
+                    assert_eq!(first.status(1, 1), CONFLICT);
+                    assert_eq!(retry.status(1, 1), 0);
+                }
+                for (i, &e) in order.iter().enumerate() {
+                    if i < room as usize {
+                        check_children(&short, &first, 1, e);
+                        assert_eq!(retry.status(1, e), 0);
+                    } else {
+                        assert_eq!(first.status(1, e), NO_ROOM);
+                        check_children(&short, &retry, 1, e);
+                    }
+                }
+                same_live_meshes(&full, &retry);
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn retry_refuses_stale_or_failed_results_even_with_a_capacity_decision() {
+    let app = App::new();
+    let mut scene = Scene::new(&vec![square(false); 12]);
+    let mut decisions = vec![0; scene.batch.layout().sizes().edit_words as usize];
+    for m in 0..12 {
+        scene.request(m, 2, [3, 3], 7);
+        let d = scene.batch.layout().meshes()[m];
+        decisions[(d.edit_base + 2) as usize] = NO_ROOM;
+        scene.data.rounds[m] = Round {
+            ok: 1,
+            original_edges: d.edge_count,
+            eligible: 1,
+            limited_by: SHORT_FACES,
+            ..Default::default()
+        };
+    }
+    scene.data.rounds[0].revision = 1;
+    scene.data.rounds[1].ok = 0;
+    scene.data.rounds[1].refusal = 4;
+    scene.data.rounds[2].original_edges = INVALID;
+    scene.data.rounds[3].original_edges -= 1; // incomplete interior split
+    scene.data.rounds[4].original_edges -= 3; // one split but zero admissions
+    scene.data.rounds[5].eligible = 6;
+    scene.data.rounds[6].admitted = 2;
+    scene.data.rounds[7].limited_by = 0;
+    scene.data.rounds[8].eligible = 0;
+    // A stray NO_ROOM cannot activate a completed round.
+    scene.data.rounds[9].eligible = 0;
+    scene.data.rounds[9].limited_by = 0;
+    // Mesh 10 is the positive control. Mesh 11 lacks a live input.
+    let last = scene.batch.layout().meshes()[11];
+    scene.data.faces.truncate((last.face_base + 1) as usize);
+    let input = Storage::upload(&app, &scene);
+    app.queue
+        .write_buffer(input.gpu.edits(), 0, bytemuck::cast_slice(&decisions));
+    let mut encoder = app.device.create_command_encoder(&Default::default());
+    input.encode(
+        &mut encoder,
+        &app.kernel("retry", WorkgroupConfig::linear(3)),
+    );
+    let words = support::finish(&app.device, &app.queue, encoder, &input.buffers());
+    let out = input.output(&mut words.as_slice());
+    for &r in &out.data.rounds[..9] {
+        assert_eq!(
+            r,
+            Round {
+                refusal: 5,
+                ..Default::default()
+            }
+        );
+    }
+    let quiet = scene.batch.layout().meshes()[9];
+    assert_eq!(
+        &out.edits[..quiet.edit_base as usize],
+        &decisions[..quiet.edit_base as usize]
+    );
+    assert_eq!(out.status(9, 2), 0);
+    assert_eq!(out.data.rounds[9].eligible, 0);
+    check_children(&scene, &out, 10, 2);
+    assert_eq!(out.data.rounds[11].refusal, 3);
+    assert_eq!(out.data.rounds[11].short_live, SHORT_FACES);
+    assert_eq!(
+        &out.edits[last.edit_base as usize..],
+        &decisions[last.edit_base as usize..]
+    );
+    for m in (0..10).chain([11]) {
+        let d = scene.batch.layout().meshes()[m];
+        assert_eq!(out.batch.layout().meshes()[m], d);
+        let v = d.vertex_base as usize..(d.vertex_base + d.vertex_capacity) as usize;
+        let e = d.edge_base as usize..(d.edge_base + d.edge_capacity) as usize;
+        let f = d.face_base as usize
+            ..((d.face_base + d.face_capacity) as usize).min(scene.data.faces.len());
+        assert_eq!(out.data.vertices[v.clone()], scene.data.vertices[v]);
+        assert_eq!(out.data.edges[e.clone()], scene.data.edges[e]);
+        assert_eq!(out.data.faces[f.clone()], scene.data.faces[f]);
+        for (base, len) in [
+            (d.ev, d.edge_capacity * 2),
+            (d.ef, d.edge_capacity * 2),
+            (d.fe, d.face_capacity * 3),
+            (d.ve, d.vertex_capacity),
+        ] {
+            let r = base as usize..(base + len) as usize;
+            assert_eq!(out.batch.words()[r.clone()], scene.batch.words()[r]);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn still_limited_retry_can_supply_a_second_move() {
+    let app = App::new();
+    let config = WorkgroupConfig::linear(3);
+    let scene = |room| {
+        let mut input = two_squares(false);
+        input.room = room;
+        let mut scene = Scene::new(&[input]);
+        for (start, x) in [(0, 3), (4, 13)] {
+            let e = scene
+                .batch
+                .mesh(0)
+                .unwrap()
+                .edge_between(start, start + 2)
+                .unwrap();
+            scene.request(0, e, [x, 3], start + 1);
+        }
+        scene
+    };
+    let expected = app.run(&scene(2), config);
+    let initial = scene(0);
+    let first = Storage::upload(&app, &initial);
+    let mut encoder = app.device.create_command_encoder(&Default::default());
+    let retry = app.kernel("retry", config);
+    first.encode(&mut encoder, &app.kernel("split", config));
+    let middle = first.grow_for_retry(&app.device, &mut encoder, &initial.expanded());
+    middle.encode(&mut encoder, &retry);
+    let last = middle.grow_for_retry(&app.device, &mut encoder, &scene(1).expanded());
+    last.encode(&mut encoder, &retry);
+    let buffers = [first.buffers(), middle.buffers(), last.buffers()].concat();
+    let words = support::finish(&app.device, &app.queue, encoder, &buffers);
+    let mut rest = words.as_slice();
+    for (stage, eligible, admitted, revision, limits) in [
+        (first, 2, 0, 0, 7),
+        (middle, 2, 1, 1, 7),
+        (last, 1, 1, 2, 0),
+    ] {
+        let out = stage.output(&mut rest);
+        let r = out.data.rounds[0];
+        assert_eq!(
+            (r.ok, r.eligible, r.admitted, r.revision, r.limited_by),
+            (1, eligible, admitted, revision, limits)
+        );
+        if revision == 2 {
+            same_live_meshes(&expected, &out);
+        }
+    }
 }
 
 fn grid(boundary: bool, room: u32) -> Input {

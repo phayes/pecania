@@ -972,7 +972,7 @@ cargo test --release --example split -- --ignored
 ```
 
 The [host](examples/split.rs) supplies one point per requested edge.
-The [shader](examples/shaders/split.wesl) runs one round per mesh.
+The [shader](examples/shaders/split.wesl) runs one round per mesh per dispatch.
 A mesh chooses either interior or boundary edges, so the cost of each
 winner in a mesh is fixed. Different meshes can choose different rounds
 in the same dispatch.
@@ -1003,7 +1003,7 @@ in the same dispatch.
 - Initialize all new rows before committing rewrites. The [library](shaders/workgroup/split.wesl)
   repairs the incident seeds, including when the only face runs the
   edge in reverse. Publish once per mesh. After success, read decisions
-  at `edit_base + result.original_edges` by original edge ID. Read
+  at `edit_base + edge_id` for `edge_id < result.original_edges`. Read
   provenance on the parent only for `DONE` edges. With stored endpoints
   `a → b`, the original ID now means `a → n` and the new ID means
   `n → b`, including for a reverse-facing boundary. Recompute derived
@@ -1043,10 +1043,42 @@ Check limits again after each growth. Further winners can require more room.
 In the split example, consume decisions only when `result.ok == 1`. A
 successful plan can have `NO_ROOM` edges. When `ok == 0`, `refusal`
 distinguishes layout or order storage (1), failed validation (2), missing
-live attributes (3) and scan scratch exhaustion (4). For refusal 3,
+live attributes (3), scan scratch exhaustion (4) and an unusable previous
+result on retry (5). For refusal 3,
 `result.short_live` names missing inputs. Growing storage cannot
 recover those values. For refusal 4,
 `missing` reports the scratch shortfall in words.
+
+### Retry only splits that ran out of room
+
+The [split example](examples/split.rs) deliberately removes the last
+spare face from a two-mesh batch. The interior split succeeds. The
+boundary split wins its claims but cannot initialize its child face.
+`run_with_retry` records both rounds and the move in one command encoder.
+It chooses the larger capacities up front, so it pays for relocation even
+if there are no pending edits. The GPU decides which requests may retry.
+
+1. Record validation, `split` and validation again. The first round uses
+   `growth_bindings` to keep every live face backed by a complete row.
+2. [Grow the batch](#grow-a-batch-between-dispatches) with the face
+   array in `prefixes`. Copy the round reports and the decision words
+   together into fresh storage. Copying one word per old edge slot
+   covers every original edge without reading the current counts.
+3. Rebind, validate and run `retry`. It checks the previous result,
+   published revision and edge counts, then rechecks each `NO_ROOM`
+   request against the new snapshot. It clears the other decisions for
+   this round. Conflicts stay pending for a separate policy decision.
+   Only a round that admits an edit advances the mesh revision.
+
+Use the immediately preceding reports and decisions from the **same**
+batch. Keep the request rows, boundary mode, ordering policy and topology unchanged
+across the move. A revision cannot detect overwritten scratch or changes
+to application data. A refused retry replaces the previous result in
+the new allocation. Correct its cause and begin a fresh `split` round.
+Preserve each round's results if you need to know
+which parent produced each new row. [Tests](examples/support/split_tests.rs)
+compare all live topology and attribute rows against a single fully
+sized attempt, including after partial admission.
 
 ### Recompute only changed faces
 

@@ -489,6 +489,10 @@ a fresh slot at a trusted index. A refused descriptor, invalid topology,
 insufficient scratch, stale revision, contention and exhausted capacity
 call for different remedies. Never present a failed trial as a capacity
 retry. A report from a previous dispatch may be well formed and stale.
+The [split retry](../README.md#retry-only-splits-that-ran-out-of-room)
+keeps decisions paired with their reports, checks the published revision
+and retries only previous winners excluded by capacity. The application
+chooses the new sizes and records both rounds before submitting.
 
 ## How we will test the design
 
