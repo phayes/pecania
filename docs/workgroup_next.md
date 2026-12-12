@@ -95,6 +95,32 @@ depends on an application format.
 
 ## 4. Grow by one fixed-cost operation
 
+[Fixed-cost reservation](../shaders/flat/growth.wesl) and its
+[workgroup tests](../tests/niffer/flat_growth.test.wesl) implement the
+first step below. The contract for the caller is
+
+- Start with a checked descriptor and a snapshot of the live counts.
+  Resolve conflicts first. Assign stable keys such as parent face IDs.
+  Fill one scratch word per key with 1 for eligible, 0 otherwise.
+  The caller owns this disjoint range, which may reuse edit storage.
+  Do not reuse the output as input flags without rewriting every word.
+- Supply the row cost per edit and remaining application room, measured
+  in whole vertices, edges and faces. Include every array and corner
+  stride. Limit complete records by the tightest additional resource.
+  The kernel checks topology capacity independently.
+- Use one reserving workgroup per mesh until publication. Call
+  `reserve_growth` in uniform control flow. It runs Nibe's
+  `allocate_ranges_ordered` on each consecutive tile, adds the previous
+  tile totals and keeps only ranks below the tightest resource limit.
+  Provide at least one ordinary scratch word per lane with zero-filled
+  workgroup memory. A short range or any recorded scratch exhaustion
+  refuses the plan. Ignore all output slots on refusal.
+- On success, pass each non-`INVALID` rank to `growth_rows` to find its
+  first new IDs. Pass `plan.admitted` to get the final counts. Reservation
+  writes only scratch. The caller must initialize all admitted rows,
+  commit all rewrites, synchronize storage and publish the new counts
+  and revision once. No lane may abandon an admitted edit.
+
 Use interior face insertion to prove 2.4 and the first part of 2.5. A
 request identifies a face and a point strictly inside it in a declared
 domain. A point on an edge belongs to the later split operation. Snapshot

@@ -109,7 +109,8 @@ behind the first three decisions.
    batch's edits, which ones are admitted must not depend on scheduling. The
    spike appends candidates in whatever order lanes reach an atomic counter,
    so admitting "in lane order" over that list would not be stable. Admission
-   has to follow the stable request key. Its cost is unmeasured.
+   follows the stable request key in [fixed-cost reservation](../shaders/flat/growth.wesl).
+   Its cost is unmeasured.
 5. **Shader dependencies.** Register `mopmesh::shader_packages()` with
    the resolver. Tests cover direct and transitive imports and check that
    the host can set the linked overrides. Registering the root alone
@@ -300,8 +301,9 @@ mixed batches, and its benchmark is within noise of the spike's variant A.
     - *Reserve* vertex, edge and face rows together, with room for
       attributes and provenance records. A batch decides admission before it
       writes anything, in the stable order of open decision 4. A refused
-      edit changes nothing and leaks no IDs. Nibe's `id_counter` set
-      functions already reserve several kinds at once.
+      edit changes nothing and leaks no IDs. For fixed costs, [ordered
+      ranks](../shaders/flat/growth.wesl) reserve all kinds together
+      using Nibe's `allocate_ranges_ordered`.
     - *Initialise* the new rows and attributes.
     - *Commit* the rewrites of existing rows.
     - *Publish* the new live counts, behind a `storageBarrier()`.

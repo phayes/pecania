@@ -259,6 +259,11 @@ The [workgroup example](examples/shaders/workgroup.wesl) uses the last
 of eight storage bindings for three lock columns indexed independently
 by vertex, edge and face rows.
 
+For edits that add elements, [ordered reservation](shaders/flat/growth.wesl)
+assigns new rows in stable key order. It checks topology and application
+room before the caller changes any existing rows. See the [reservation
+contract](docs/workgroup_next.md#4-grow-by-one-fixed-cost-operation).
+
 ### Workgroup shaders
 
 - [Validate topology](shaders/flat/validate.wesl) before editing meshes
