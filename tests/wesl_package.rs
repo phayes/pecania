@@ -2,6 +2,7 @@
 fn downstream_shader_can_link_packaged_library() {
     for name in [
         "consumer",
+        "flat_priority",
         "scan_consumer",
         "geometry_consumer",
         "patch_consumer",
@@ -46,7 +47,9 @@ fn compile_consumer(name: &str) -> String {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/shaders"
     ));
-    resolver.add_package(&mopmesh::mopmesh::PACKAGE);
+    for package in mopmesh::shader_packages() {
+        resolver.add_package(package);
+    }
     let compiled = wesl::Compiler::default()
         .with_resolver(resolver)
         .compile_module(&format!("package::{name}").parse().unwrap())

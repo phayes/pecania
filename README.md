@@ -401,6 +401,34 @@ assigns new rows in stable key order. It checks topology and application
 room before the caller changes any existing rows. See the [reservation
 contract](docs/workgroup_next.md#4-grow-by-one-fixed-cost-operation).
 
+### Choose which conflicting flip wins
+
+`mopmesh::flat::select::flip_select` gives distinct bids by hashing local
+edge IDs with a seed. Use it when those IDs are stable or any compatible
+set of flips is acceptable. Use [flip_select_ranked](shaders/flat/select.wesl)
+when the application supplies priorities.
+
+```wesl
+// Group and binding are up to the caller.
+@group(0) @binding(3) var<storage, read> keys: array<vec2u>;
+// After flip_begin and the flip_request loop, in uniform control flow:
+let ready = flip_select_ranked(&mesh, &claims, &edits, d, s, &keys,
+    rounds, fan_limit, &state, ctx);
+flip_apply(&mesh, &edits, d, s, &state, ctx);
+flip_end(&edits, s, &state, ctx);
+```
+
+At `d.edge_base + e`, supply a priority in X and a stable tie key in Y.
+Higher values win, comparing X first. A flip needs the highest bid at
+each of its four corners. Keep keys fixed during selection and update
+them when a slot changes meaning. For the same geometric choice after
+renumbering, use distinct pairs for conflicting edges, an equivalent
+request set and a sufficient fan limit. Equal pairs fall back to the
+higher local edge ID. A short table returns false and leaves all requests
+for that mesh at `FLIP_RETRY`. Finish the batch in either case.
+See the [consumer shader](tests/shaders/flat_priority.wesl) and
+[measurements](docs/edit_priority.md).
+
 ### Insert points in faces
 
 ```sh

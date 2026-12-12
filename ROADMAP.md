@@ -197,6 +197,9 @@ These apply to the refactor phases and everything after them.
   thread scheduling; verify equivalent inputs under different ID assignments
   and request orders. Topology correctness, constraints and transactional
   failure guarantees always apply.
+  [Ranked flips](docs/edit_priority.md) implement caller priorities and
+  tie keys as an opt-in path with measured overhead. Stable priorities
+  for growing edits still need conflict selection and capacity admission.
 - **Valid input required; containment on any input.** Decided on 9 December
   2026 (refactor plan, decision 9). Every edit requires a valid mesh and
   leaves one. Kernels refuse invalid local descriptors. Given disjoint

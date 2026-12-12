@@ -21,6 +21,9 @@
 //         flip_end(&edits, s, &state, ctx);
 //     }
 //
+// For caller priorities, replace flip_select with flip_select_ranked
+// from the same module. Finish the batch even if the key table is short.
+//
 // Load the descriptor with `mesh_desc_checked`, as above, and return before
 // calling anything here when it refuses; `broadcast_u32` is Nibe's, and
 // makes lane 0's answer workgroup-uniform. A workgroup past the header's

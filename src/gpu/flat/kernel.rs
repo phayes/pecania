@@ -223,6 +223,18 @@ impl GpuBatch {
         kernel: &FlipKernel,
         params: Params,
     ) {
+        self.encode_with_input(device, encoder, kernel, params, &self.positions);
+    }
+
+    /// Use a different read-only rule input at binding 3.
+    pub(super) fn encode_with_input(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        kernel: &FlipKernel,
+        params: Params,
+        input: &wgpu::Buffer,
+    ) {
         let claimed = self.descs.len() as u32 + params.extra_meshes;
         let words = [
             claimed,
@@ -243,7 +255,7 @@ impl GpuBatch {
             &self.mesh,
             &self.claims,
             &self.edits,
-            &self.positions,
+            input,
             &self.valence,
             &uniform,
         ];

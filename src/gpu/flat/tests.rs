@@ -1150,6 +1150,7 @@ fn flat_export_wgsl() {
     );
     write("flat_flip_fault.wgsl", &compile("flat_flip_fault"));
     write("flat_consumer.wgsl", &link_test_shader("flat_consumer"));
+    write("flat_priority.wgsl", &link_test_shader("flat_priority"));
     write("flat_grid.wgsl", &link_test_shader("flat_grid"));
     write("flat_height.wgsl", &link_test_shader("flat_height"));
     for (name, read_only) in [
@@ -1570,3 +1571,5 @@ fn flat_consumer_flips_with_its_own_rule_and_attributes() {
         }
     }
 }
+
+mod priority;

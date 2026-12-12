@@ -303,12 +303,29 @@ pub fn select(
     rounds: u32,
     fan_limit: u32,
 ) -> Selection {
+    select_by(
+        mesh,
+        candidates,
+        |e| [bid(e, seed), 0, 0],
+        rounds,
+        fan_limit,
+    )
+}
+
+// Compare the entire tuple directly, independently of the GPU digit passes.
+fn select_by(
+    mesh: &Mesh,
+    candidates: &[Quad],
+    rank: impl Fn(u32) -> [u32; 3],
+    rounds: u32,
+    fan_limit: u32,
+) -> Selection {
     let mut statuses = vec![PENDING; candidates.len()];
     let mut taken = vec![false; mesh.vertex_count as usize];
     let mut round = 0;
     while round < rounds && statuses.contains(&PENDING) {
         // Candidates next to a taken corner lose; the others bid.
-        let mut claim = vec![0u32; mesh.vertex_count as usize];
+        let mut claim = vec![[0u32; 3]; mesh.vertex_count as usize];
         for (q, status) in candidates.iter().zip(&mut statuses) {
             if *status != PENDING {
                 continue;
@@ -318,13 +335,13 @@ pub fn select(
                 continue;
             }
             for v in q.corners() {
-                claim[v as usize] = claim[v as usize].max(bid(q.edge, seed));
+                claim[v as usize] = claim[v as usize].max(rank(q.edge));
             }
         }
 
         // A candidate holding all its corners is decided by the check.
         for (q, status) in candidates.iter().zip(&mut statuses) {
-            let mine = bid(q.edge, seed);
+            let mine = rank(q.edge);
             if *status != PENDING || q.corners().iter().any(|&v| claim[v as usize] != mine) {
                 continue;
             }
@@ -382,6 +399,16 @@ pub fn pass(
     rounds: u32,
     fan_limit: u32,
 ) -> (Vec<u32>, PassCounts) {
+    pass_by(mesh, wants, |e| [bid(e, seed), 0, 0], rounds, fan_limit)
+}
+
+pub fn pass_by(
+    mesh: &mut Mesh,
+    wants: &mut dyn FnMut(&Mesh, &Quad) -> bool,
+    rank: impl Fn(u32) -> [u32; 3],
+    rounds: u32,
+    fan_limit: u32,
+) -> (Vec<u32>, PassCounts) {
     // Offer every edge.
     let mut statuses = vec![NOT_REQUESTED; mesh.edge_count() as usize];
     let mut counts = PassCounts::default();
@@ -400,7 +427,7 @@ pub fn pass(
     }
 
     // Select and apply.
-    let selection = select(mesh, &candidates, seed, rounds, fan_limit);
+    let selection = select_by(mesh, &candidates, rank, rounds, fan_limit);
     counts.requested = candidates.len() as u32;
     counts.rounds = selection.rounds;
     for (q, &status) in candidates.iter().zip(&selection.statuses) {
