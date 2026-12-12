@@ -61,3 +61,57 @@ allowed 1,384 and rejected 30 boundary chords, six edges of isolated
 triangles, 78 extra common neighbours and 12 tetrahedron edges. Swapping
 every stored edge's endpoints and reversing both EF slots and the
 corresponding FE and VE bits preserved every decision.
+
+## Dense rows and long-lived identity
+
+A local row index is useful while a pass owns the current snapshot.
+A long-lived reference needs a separate identity. [Row retirement](../shaders/flat/retire.wesl)
+keeps the version 2 layout dense and moves at most one row per deletion.
+It works independently for vertices, edges and faces. No global renumbering
+or second copy of the mesh is needed.
+
+`retire_rows(n, erased)` accepts one to three distinct live indices in
+any order, with `INVALID` in the remaining slots. For k deletions, as many
+survivors remain in the final k slots as there are holes below n−k.
+Pair these survivors and holes in ascending order. This also covers
+deleting only tail rows and deleting every live row. `remaining_row`
+maps survivors forward and returns `INVALID` for a retired row.
+`source_row` maps new rows back. Complete all reads of the tail before
+overwriting it. An application can use these moves for its own data.
+
+For handles, reserve three u32 words per row of capacity in a separate
+table for each mesh and kind. The base passed to `handle_table` is in
+words. Each triple i stores the ID of row i, the row of ID i and the
+generation of ID i. The first two columns are inverse permutations over
+the **entire capacity**. Live rows form the prefix. Initialize once with
+`initialize_handles` from old capacity zero. Use `row_handle` to capture
+an `ElementHandle` and `handle_row` to resolve it given the current count.
+
+For example, deleting rows 0, 2 and 7 from eight fresh rows moves ID 5
+to row 0 and ID 6 to row 2. IDs 0, 2 and 7 go to the free suffix with
+generation 1. A subsequent append at row 5 uses ID 0 with generation 1.
+The old handle (0, 0) still fails. Keep these rules in the calling kernel.
+
+- Scope a handle by batch instance, mesh and kind. Resetting or replacing
+  a mesh or shrinking its capacity requires a new scope. On growth copy
+  **all** prior capacity, including the free suffix and its generations,
+  then initialize only the new suffix with the old capacity as the start.
+- Require exclusive access throughout planning and commit. Resolve
+  handles within that interval. Check every table with `can_retire_handles`
+  and preflight application data. If any check fails, leave everything
+  unchanged. All writes after acceptance must be infallible.
+- Reserve generation u32 max for a saturated free ID. Before appending,
+  use `can_append_handles` to check the entire new range. A saturated ID
+  blocks growth past its slot until a new scope is created. This prevents
+  stale handles from becoming valid again after generation wrap.
+- Have one lane call `retire_handles` per table after all previous readers
+  finish. Synchronize storage after moving rows and updating tables, then
+  publish live counts. Append only in a later edit. Invalidate cached row
+  indices. Track the revision separately from the stable handle.
+
+The [GPU comparison](../tests/flat_collapse.rs) checks the complete
+permutation, generations, both row maps and untouched guards for 43,923
+requests up to capacity 12. This includes all permutations of up to six
+live rows crossed with all deletion sets of size one to three. [Shader tests](../tests/niffer/flat_retire.test.wesl)
+include a second deletion after relocation, reuse, growth, late refusal
+on wrap or an invalid inverse and arithmetic near the u32 limit.

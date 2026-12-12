@@ -1150,6 +1150,7 @@ fn flat_export_wgsl() {
     );
     write("flat_flip_fault.wgsl", &compile("flat_flip_fault"));
     write("flat_consumer.wgsl", &link_test_shader("flat_consumer"));
+    write("flat_retire.wgsl", &link_test_shader("flat_retire"));
     write("flat_collapse.wgsl", &link_test_shader("flat_collapse"));
     write("flat_priority.wgsl", &link_test_shader("flat_priority"));
     write("flat_grid.wgsl", &link_test_shader("flat_grid"));

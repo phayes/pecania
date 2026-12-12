@@ -397,7 +397,8 @@ item 2.4 is the separate transaction for edits that add elements.
   with protected coarse edges and inherited materials.
 - [ ] 2.8 Collapses, with ID retirement and reuse. The [local topology
   check](docs/collapse.md) now agrees with a full CPU rebuild for both
-  directions of the tested edges. Decided for the patch code on 27 November 2026 and not yet
+  directions of the tested edges. [Row retirement and handles](docs/collapse.md#dense-rows-and-long-lived-identity)
+  support generation-checked reuse and growth. Decided for the patch code on 27 November 2026 and not yet
   reconfirmed for the flat layout: a collapse keeps one endpoint and
   rewrites in place, with no new IDs at commit. The CPU simulation found the
   footprint {b} ∪ link(b) exact (see the
