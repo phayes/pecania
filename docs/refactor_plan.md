@@ -534,8 +534,9 @@ sizes and checks motion, drift and normal error. [Bounded GPU iteration](../test
 distinguishes convergence, fixed steps, stalls, budget stops and failures.
 [Splitting normal queries](smoothing.md#splitting-read-only-normal-queries)
 helps large, uneven meshes. Combining dispatches in one compute pass
-also benefits equal meshes on Metal. Compare a cached
-neighborhood for long walks, including construction and invalidation costs.
+also benefits equal meshes on Metal. [Sharing one long fan](fan_cache.md)
+helped all four disc sizes including index construction. Multiple long
+fans, nearly cancelling sums and other adapters still need comparisons.
 
 Next extend traversal to loops and components. Use the validators for
 diagnostics on untrusted input. Define cotangent and curvature conventions

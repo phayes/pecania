@@ -19,6 +19,9 @@ type Row = [f32; 4];
 enum Shape {
     Torus(usize),
     Disc(usize),
+    ShuffledDisc(usize),
+    TiltedDisc(usize),
+    OpenFan(usize),
 }
 
 // Dense allocations, no spare rows. On the torus every vertex has six
@@ -40,6 +43,44 @@ impl Shape {
                         faces.extend([[a, b, c], [a, c, d]]);
                     }
                 }
+            }
+            Self::OpenFan(n) => {
+                positions.push([0., 0., 0.25, w]);
+                for i in 0..=n {
+                    let (y, x) = (0.5 * TAU * i as f64 / n as f64).sin_cos();
+                    positions.push([x as f32, y as f32, 0., w]);
+                    if i > 0 {
+                        faces.push([0, i as u32, i as u32 + 1]);
+                    }
+                }
+            }
+            Self::TiltedDisc(n) => {
+                let first = positions.len();
+                let mut tris = Self::Disc(n).append(copy, positions);
+                for [x, y, z, _] in &mut positions[first..] {
+                    *z += *x * 0.5 - *y * 0.25;
+                }
+                // Keep the center away from both lane zero and job zero.
+                positions.swap(first, first + n);
+                for v in tris.iter_mut().flatten() {
+                    if *v == 0 {
+                        *v = n as u32;
+                    } else if *v == n as u32 {
+                        *v = 0;
+                    }
+                }
+                return tris;
+            }
+            Self::ShuffledDisc(n) => {
+                let mut faces = Self::Disc(n).append(copy, positions);
+                let mut seed = 0x1290bd3e_u32;
+                for end in (1..faces.len()).rev() {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    faces.swap(end, seed as usize % (end + 1));
+                }
+                return faces;
             }
             Self::Disc(n) => {
                 positions.push([0., 0., 0.25, w]);

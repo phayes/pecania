@@ -184,7 +184,7 @@ sample checks all rows against the direct result and the independent
 f64 reconstruction, and verifies the report stamps. Separate tests
 force walk failures, insufficient workgroup scratch and stale input.
 
-## What to try next
+## Sharing a long walk
 
 Splitting rows left most of the cost of the degree-4,096 disc intact.
 The same one-pass test pipeline took 8,593.0 µs unsplit and 7,355.6 µs
@@ -193,10 +193,9 @@ the short walks. The long walk still runs on one lane. The measurements
 do not isolate its share of the total or explain the entire difference.
 [Merrill and Garland](https://mgarland.org/papers/2016/spmv/) balance
 work within sparse matrix rows using indexed storage. For a mesh we
-would first need an indexable list of incident triangles. Compare
-cooperative reduction over such a list with repeated linked walks.
-Include construction time, extra storage, floating-point error and
-rebuilding after topology changes. [Adaptive sparse matrix kernels](https://www.computermachines.org/joe/publications/pdfs/hipc2015_spmv.pdf#page=4)
+can [index the busiest vertex's incident triangles](fan_cache.md)
+and share its reduction across a group. That experiment includes
+construction, storage, numerical error and selective rebuilding. [Adaptive sparse matrix kernels](https://www.computermachines.org/joe/publications/pdfs/hipc2015_spmv.pdf#page=4)
 also suggest keeping short rows on one lane.
 
 ## Reproduction

@@ -585,8 +585,9 @@ describe the workloads in delivery order.
     check the final residual, position versions and normals.
   - [x] [Split independent normal queries](docs/smoothing.md#splitting-read-only-normal-queries)
     across groups in a benchmark. Compare one compute pass with two.
-  - [ ] Compare a cooperative reduction for long fans and include setup
-    costs before changing default scheduling.
+  - [x] [Measure cooperative reduction for one long fan per mesh](docs/fan_cache.md),
+    including detection, construction and selective rebuilding.
+    Leave the public defaults unchanged pending broader workloads.
   - [ ] Extend the same operators to boundary loops, connected components,
     manifold diagnostics, cotangent weights and curvature estimates.
   - [ ] Evaluate Taubin and tangential smoothing with the same fixed

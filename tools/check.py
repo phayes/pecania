@@ -33,6 +33,7 @@ MANUAL = (
     "workgroup::harness::face_rows::flat_face_rows_benchmark",
     "workgroup::harness::smoothing::flat_smoothing_benchmark",
     "workgroup::harness::smoothing::normal_jobs::split_normal_benchmark",
+    "workgroup::harness::smoothing::normal_jobs::fan::indexed_fan_benchmark",
     "workgroup::harness::tests::priority::flat_ranked_benchmark",
     "gpu::spike_bench::faces::cross_tier_face_benchmark",
     "gpu::spike_bench::spike_workgroup_mesh_benchmark",

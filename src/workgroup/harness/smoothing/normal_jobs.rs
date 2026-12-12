@@ -8,6 +8,8 @@ use crate::workgroup::harness::{WorkgroupConstants, tests::link_test_shader};
 use wgpu::util::DeviceExt;
 use workgroup::config::WorkgroupConfig;
 
+mod fan;
+
 struct Schedule {
     jobs: Vec<[u32; 3]>,
     spans: Vec<[u32; 2]>,

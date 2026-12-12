@@ -1165,6 +1165,7 @@ fn flat_export_wgsl() {
         "flat_legalize_lanes.wgsl",
         &link_test_shader("flat_legalize_lanes"),
     );
+    write("flat_fan_cache.wgsl", &link_test_shader("flat_fan_cache"));
     write("flat_height.wgsl", &link_test_shader("flat_height"));
     write(
         "flat_normal_jobs.wgsl",
@@ -1237,7 +1238,7 @@ pub(crate) fn link_test_shader(name: &str) -> String {
         resolver.add_package(package);
     }
     let mut compiler = wesl::Compiler::default();
-    if name == "flat_normal_jobs" {
+    if matches!(name, "flat_normal_jobs" | "flat_fan_cache") {
         compiler.options.features.set("mesh_read_only", true);
     }
     compiler
