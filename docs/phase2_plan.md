@@ -276,7 +276,8 @@ the edit.
 which rules count, with a `pillow_allowed` flag among them, so a caller
 who needs a simplicial complex can ask for one. Other optional rules go on
 the same struct as they come up. Not part of tasks P2.5 and P2.6 as first
-built; decide its shape before the validators become public in Phase 3.
+built. The [optional rule](../README.md#require-a-simplicial-surface)
+is now available on CPU and GPU through `ValidationRules`.
 
 The definition does gain VE: every vertex with an edge stores one of its
 edges with the right end, a boundary vertex stores its boundary edge, and
@@ -399,10 +400,11 @@ boundary flag. The degree bounds the fan walk exactly, including the last
 open edge. For duplicate detection walk the smaller fan, reporting the
 higher ID of a repeated pair.
 
-Each attempted mesh receives a fresh 20-word report at its dispatch ID.
+Each attempted mesh receives a fresh 22-word report at its dispatch ID.
+P2.6 first used 20 words. The optional pillow rule adds two words.
 Word 0 distinguishes refusal, short claim storage, invalid topology and
-success. Word 1 gives the number of fault kinds examined. The next nine
-words count bad rows per kind and the final nine give their lowest local
+success. Word 1 gives the number of fault kinds examined. The next ten
+words count bad rows per kind and the final ten give their lowest local
 IDs or `INVALID`. The group finishes the current set of independent
 checks before stopping. This keeps bad indices out of dependent reads.
 The [parity tests](../src/gpu/flat/validation.rs) reuse the CPU corpus

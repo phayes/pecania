@@ -54,7 +54,11 @@ const WORDS: usize = Report::WORDS;
 fn clean(status: ValidationStatus) -> Report {
     Report {
         status,
-        checked: if status == OK { KINDS as u32 } else { 0 },
+        checked: if status == OK {
+            FaultKind::Pillow as u32
+        } else {
+            0
+        },
         count: [0; KINDS],
         first: [INVALID; KINDS],
     }

@@ -211,6 +211,36 @@ offsets, bases and capacities fixed. Validate the layout again if a
 producer can change them. The shader cannot check overlap between meshes.
 See the [GPU integration tests](tests/flat_gpu.rs).
 
+### Require a simplicial surface
+
+The default accepts two opposite-winding triangles on the same three
+vertices. They form a closed two-face component, or pillow. Use
+`ValidationRules::simplicial()` to reject these pairs in addition to
+the mandatory checks. Empty meshes and isolated vertices still pass.
+
+```rust
+use mopmesh::flat::{ValidationRules, gpu::Validator};
+
+let rules = ValidationRules::simplicial();
+let sizes = batch.layout().sizes();
+rules.validate_packed(batch.words(), sizes.claim_words, sizes.edit_words, &[])?;
+let strict = Validator::with_rules(&device, 128, rules)?;
+strict.for_batch(&buffers)?.encode(&mut encoder);
+```
+
+The CPU reports the lower face ID of the first pair. The GPU also
+counts the pairs. `report.fault_count(FaultKind::Pillow)` returns
+`Some(0)` if it passed. A value of `None` with a valid status means
+the rule was disabled. A mandatory fault also stops the check before
+this rule. The lower face ID has the partner across every edge. For custom
+shaders call `validate_mesh_with_rules` with `ValidationRules(false)`,
+or set boolean override 1001 to false on the packaged validator.
+Building and editing retain the original topology contract.
+
+**Report format change.** The experimental validation slot grew from
+20 to 22 words. Use `ValidationReport::BYTES` and rebuild linked shaders
+with the same package version. The packed mesh layout is unchanged.
+
 ### Build small meshes from GPU triangle buffers
 
 ```rust
@@ -356,7 +386,7 @@ let wgsl = compiler.with_resolver(resolver)
 
 | WESL module | Entry | Group 0 bindings in order | Result words per mesh |
 |---|---|---|---:|
-| `mopmesh::kernels::validate` | `validate` | mesh (read), claims, reports | 20 |
+| `mopmesh::kernels::validate` | `validate` | mesh (read), claims, reports | 22 |
 | `mopmesh::kernels::summary` | `summarize` | mesh (read), reports | 8 |
 | `mopmesh::kernels::faces` | `by_mesh` or `by_job` | mesh (read), positions (read), geometry, reports, jobs (read, by_job only) | 4 |
 | `mopmesh::kernels::build` | `build` | mesh (write), claims, edits, counts (read), triangle indices (read), reports | 6 |
@@ -776,7 +806,7 @@ revisions at initial upload. See the [API](src/flat/gpu/growth.rs) and
   disjoint scratch ranges and the lengths and strides of caller arrays.
   The [read-only kernel](shaders/kernels/validate.wesl) takes one
   atomic claim word per live vertex at `claim_base` and writes one
-  20-word report per workgroup. Only `VALIDATION_OK` allows editing.
+  22-word report per workgroup. Only `VALIDATION_OK` allows editing.
   This checks connectivity. Geometric checks belong to the caller.
 - [Count elements](examples/shaders/flat_counts.wesl) uses two storage
   buffers. Set `compiler.options.features.set("mesh_read_only", true)`

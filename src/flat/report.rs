@@ -19,6 +19,7 @@ impl FaultKind {
         Self::VertexEdge,
         Self::VertexFan,
         Self::DuplicateEdge,
+        Self::Pillow,
     ];
 }
 
@@ -90,7 +91,9 @@ impl ValidationReport {
             (0, 0, None) => ValidationStatus::Refused,
             (1, 0, None) => ValidationStatus::InsufficientScratch,
             (2, n, Some(failed)) if n == failed => ValidationStatus::InvalidTopology,
-            (3, n, None) if n == KINDS as u32 => ValidationStatus::Valid,
+            (3, n, None) if n == FaultKind::Pillow as u32 || n == KINDS as u32 => {
+                ValidationStatus::Valid
+            }
             _ => return None,
         };
         Some(Self {
@@ -106,7 +109,9 @@ impl ValidationReport {
         self.status
     }
 
-    /// Whether the shader completed all checks successfully.
+    /// Whether the shader completed all requested checks successfully.
+    /// For a simplicial result also require
+    /// `report.fault_count(FaultKind::Pillow) == Some(0)`.
     pub fn valid(&self) -> bool {
         self.status == ValidationStatus::Valid
     }

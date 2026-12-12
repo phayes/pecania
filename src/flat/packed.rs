@@ -40,6 +40,9 @@ pub enum FaultKind {
     VertexFan,
     /// The higher numbered edge of a repeated unordered pair.
     DuplicateEdge,
+    /// Lower face ID of a pair on the same three vertices in opposite
+    /// winding. Only checked when [ValidationRules::pillow_allowed] is false.
+    Pillow,
 }
 
 /// Invalid packed layout, binding, or topology.
@@ -52,6 +55,23 @@ pub enum ValidationError {
         kind: FaultKind,
         element: u32,
     },
+}
+
+/// Optional restrictions on otherwise valid topology. The default
+/// permits two triangles on the same three vertices in opposite winding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ValidationRules {
+    /// Whether a two-face closed component is allowed.
+    pub pillow_allowed: bool,
+}
+
+impl Default for ValidationRules {
+    fn default() -> Self {
+        Self {
+            pillow_allowed: true,
+        }
+    }
 }
 
 /// Validate all packed ranges, including scratch for flips and capacity
@@ -67,18 +87,40 @@ pub fn validate_packed(
     edit_words: u32,
     attributes: &[AttributeBinding],
 ) -> Result<Vec<MeshDesc>, ValidationError> {
-    let descs = check_layout(words, claim_words, edit_words).map_err(ValidationError::Layout)?;
-    check_attributes(&descs, attributes).map_err(ValidationError::Layout)?;
-    for (mesh, d) in descs.iter().enumerate() {
-        if let Err((kind, element)) = check_topology(words, d) {
-            return Err(ValidationError::Topology {
-                mesh,
-                kind,
-                element: element as u32,
-            });
+    ValidationRules::default().validate_packed(words, claim_words, edit_words, attributes)
+}
+
+impl ValidationRules {
+    /// Require a simplicial complex. Isolated vertices are allowed.
+    pub const fn simplicial() -> Self {
+        Self {
+            pillow_allowed: false,
         }
     }
-    Ok(descs)
+
+    /// Apply these rules after all mandatory [validate_packed] checks
+    /// on each mesh. Faults are ordered by mesh, kind and row.
+    pub fn validate_packed(
+        self,
+        words: &[u32],
+        claim_words: u32,
+        edit_words: u32,
+        attributes: &[AttributeBinding],
+    ) -> Result<Vec<MeshDesc>, ValidationError> {
+        let descs =
+            check_layout(words, claim_words, edit_words).map_err(ValidationError::Layout)?;
+        check_attributes(&descs, attributes).map_err(ValidationError::Layout)?;
+        for (mesh, d) in descs.iter().enumerate() {
+            if let Err((kind, element)) = check_topology(words, d, self) {
+                return Err(ValidationError::Topology {
+                    mesh,
+                    kind,
+                    element: element as u32,
+                });
+            }
+        }
+        Ok(descs)
+    }
 }
 
 pub(super) fn check_attributes(
@@ -106,7 +148,11 @@ pub(super) fn check_attributes(
 
 /// Only called after validating all ranges. In particular the live rows
 /// are inside the packed buffer, even when their contents are arbitrary.
-fn check_topology(words: &[u32], d: &MeshDesc) -> Result<(), (FaultKind, usize)> {
+fn check_topology(
+    words: &[u32],
+    d: &MeshDesc,
+    rules: ValidationRules,
+) -> Result<(), (FaultKind, usize)> {
     use FaultKind::*;
     let live = |base: u32, count: u32| &words[base as usize..][..count as usize];
     let ev = live(d.ev, 2 * d.edge_count);
@@ -199,6 +245,16 @@ fn check_topology(words: &[u32], d: &MeshDesc) -> Result<(), (FaultKind, usize)>
     for (e, &[a, b]) in ev.as_chunks::<2>().0.iter().enumerate() {
         if !edges.insert((a.min(b), a.max(b))) {
             return Err((DuplicateEdge, e));
+        }
+    }
+    if !rules.pillow_allowed {
+        // In a validated mesh an oppositely wound duplicate uses all
+        // three reverse incidences. Count only the smaller face ID.
+        for (f, face) in faces.iter().enumerate() {
+            let [a, b, c] = face.map(|edge| ef[(edge ^ 1) as usize]);
+            if a != INVALID && a > f as u32 && a == b && a == c {
+                return Err((Pillow, f));
+            }
         }
     }
     Ok(())

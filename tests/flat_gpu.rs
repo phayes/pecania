@@ -815,3 +815,106 @@ fn summary_short_scratch_replaces_a_previous_success() {
         Some(SummaryReport::InsufficientScratch { missing_words: 1 })
     );
 }
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn optional_simplicial_rule_is_per_mesh_and_never_reuses_old_results() {
+    use mopmesh::flat::ValidationRules;
+    let (device, queue) = gpu_device();
+    let mut faces = vec![[0, 1, 2]];
+    for i in 1..=137 {
+        let a = 3 * i;
+        faces.push([a, a + 1, a + 2]);
+    }
+    for i in (1..=137).rev() {
+        let a = 3 * i;
+        let mut reverse = [a + 2, a + 1, a];
+        reverse.rotate_left(i as usize % 3);
+        faces.push(reverse);
+    }
+    let batch = Batch::build(&[
+        MeshInput::new(0, &[]),
+        MeshInput::new(415, &faces),
+        MeshInput::new(4, &[[0, 1, 2], [1, 0, 3], [2, 1, 3], [0, 2, 3]]),
+        MeshInput::new(4, &TRIANGLE),
+    ])
+    .unwrap();
+    let buffers = GpuBatch::upload(&device, &batch).unwrap();
+    let d = batch.layout().meshes()[1];
+    let at = d.ev;
+    // Pinch the first pillow onto vertex 0 of the standalone triangle.
+    // Its two triangles remain reciprocal but the apex has two fans.
+    let mut pinched = batch.words().to_vec();
+    for endpoint in &mut pinched[d.ev as usize..][..2 * d.edge_count as usize] {
+        if *endpoint == 3 {
+            *endpoint = 0;
+        }
+    }
+    pinched[d.ve as usize + 3] = INVALID;
+    let sizes = batch.layout().sizes();
+    assert_eq!(
+        ValidationRules::simplicial().validate_packed(
+            &pinched,
+            sizes.claim_words,
+            sizes.edit_words,
+            &[]
+        ),
+        Err(mopmesh::flat::ValidationError::Topology {
+            mesh: 1,
+            kind: FaultKind::VertexFan,
+            element: 0
+        })
+    );
+    let run = |pass: &mopmesh::flat::gpu::ValidationPass| {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        pass.encode(&mut encoder);
+        read_words(&device, &queue, encoder, pass.reports())
+            .as_chunks::<{ ValidationReport::WORDS }>()
+            .0
+            .iter()
+            .map(|r| ValidationReport::from_words(r).unwrap())
+            .collect::<Vec<_>>()
+    };
+    for lanes in [1, 3, 64, 128, 256] {
+        let ordinary = Validator::new(&device, lanes)
+            .unwrap()
+            .for_batch(&buffers)
+            .unwrap();
+        let strict = Validator::with_rules(&device, lanes, ValidationRules::simplicial())
+            .unwrap()
+            .prepare_into(
+                buffers.layout(),
+                buffers.mesh(),
+                buffers.claims(),
+                ordinary.reports(),
+            )
+            .unwrap();
+        for check in run(&ordinary) {
+            assert!(check.valid());
+            assert_eq!(check.fault_count(FaultKind::Pillow), None);
+        }
+        let checked = run(&strict);
+        assert_eq!(checked[1].first_fault(), Some((FaultKind::Pillow, 1)));
+        assert_eq!(checked[1].fault_count(FaultKind::Pillow), Some(137));
+        for i in [0, 2, 3] {
+            assert!(checked[i].valid());
+            assert_eq!(checked[i].fault_count(FaultKind::Pillow), Some(0));
+        }
+        queue.write_buffer(buffers.mesh(), 4 * u64::from(at), &INVALID.to_le_bytes());
+        let broken = run(&strict);
+        assert_eq!(broken[1].first_fault(), Some((FaultKind::EdgeVertex, 0)));
+        assert_eq!(broken[1].fault_count(FaultKind::Pillow), None);
+        queue.write_buffer(
+            buffers.mesh(),
+            4 * u64::from(at),
+            &batch.words()[at as usize].to_le_bytes(),
+        );
+        assert_eq!(run(&strict), checked);
+        queue.write_buffer(buffers.mesh(), 0, bytemuck::cast_slice(&pinched));
+        let invalid = run(&strict);
+        assert_eq!(invalid[1].first_fault(), Some((FaultKind::VertexFan, 0)));
+        assert_eq!(invalid[1].fault_count(FaultKind::Pillow), None);
+        queue.write_buffer(buffers.mesh(), 0, bytemuck::cast_slice(batch.words()));
+        assert!(run(&ordinary)[1].valid());
+    }
+}

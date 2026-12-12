@@ -380,7 +380,7 @@ fn mapped_report_bytes_are_little_endian_and_need_one_complete_slot() {
     let mut validation = [0; ValidationReport::WORDS];
     validation[0] = 3;
     validation[1] = 9;
-    validation[11..].fill(u32::MAX);
+    validation[2 + FaultKind::ALL.len()..].fill(u32::MAX);
     check(
         &validation,
         ValidationReport::from_words(&validation).unwrap(),
@@ -450,5 +450,45 @@ fn empty_build_plan_and_report_decoding_do_not_require_wgpu() {
         [11, 0, 0, 0, 0, 0],
     ] {
         assert_eq!(BuildReport::from_words(&slot), None);
+    }
+}
+
+#[test]
+fn optional_simplicial_rule_reports_the_lower_face_and_respects_precedence() {
+    use mopmesh::flat::ValidationRules;
+    let rules = ValidationRules::simplicial();
+    for forward in [[0, 1, 2], [1, 2, 0], [2, 0, 1]] {
+        for reverse in [[2, 1, 0], [1, 0, 2], [0, 2, 1]] {
+            // Two disconnected pillows and a singleton boundary face.
+            let faces = [[3, 4, 5], forward, [6, 7, 8], [8, 7, 6], reverse];
+            let batch =
+                Batch::build(&[MeshInput::new(1, &[]), MeshInput::new(10, &faces)]).unwrap();
+            let sizes = batch.layout().sizes();
+            let check = |rules: ValidationRules, words: &[u32]| {
+                rules.validate_packed(words, sizes.claim_words, sizes.edit_words, &[])
+            };
+            assert!(check(ValidationRules::default(), batch.words()).is_ok());
+            assert_eq!(
+                check(rules, batch.words()),
+                Err(ValidationError::Topology {
+                    mesh: 1,
+                    kind: FaultKind::Pillow,
+                    element: 1,
+                })
+            );
+            let mut bad = batch.words().to_vec();
+            bad[batch.layout().meshes()[1].fe as usize + 12] = INVALID;
+            assert_eq!(
+                check(rules, &bad),
+                Err(ValidationError::Topology {
+                    mesh: 1,
+                    kind: FaultKind::FaceEdge,
+                    element: 4,
+                })
+            );
+        }
+
+        assert!(Batch::build(&[MeshInput::new(3, &[forward, forward])]).is_err());
+        assert!(Batch::build(&[MeshInput::new(3, &[forward, [0, 2, 1], forward])]).is_err());
     }
 }

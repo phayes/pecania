@@ -18,7 +18,8 @@ including formats the library never sees. Reserve optional spare rows
 by kind. Validate winding, boundaries, one fan and unique edges. Retain
 the existing rule allowing isolated vertices and opposite-winding
 triangle pairs. Keep the topology contract identical on CPU and GPU.
-A stricter application policy can be added independently of core safety.
+An [optional simplicial rule](../README.md#require-a-simplicial-surface)
+rejects opposite-winding pairs after all mandatory checks pass.
 
 - Plan the layout and check arithmetic before allocating the large packed
   buffer. Return the required words for topology, claims and edits and

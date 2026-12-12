@@ -386,7 +386,8 @@ item 2.4 is the separate transaction for edits that add elements.
 - [x] 2.9 [GPU validation](shaders/flat/validate.wesl) checks the same
   topology as the CPU validator after host layout checks. Each workgroup
   produces a report even when its descriptor is refused. Run once on
-  unverified input and again after external writes.
+  unverified input and again after external writes. Both validators accept
+  an [optional simplicial rule](README.md#require-a-simplicial-surface).
 - [x] 2.7 Refinement on top of the edits: robust planar predicates,
   constraint recovery, parent-to-child refinement, capacity growth between
   dispatches, and processing only dirty elements. Requirements are under

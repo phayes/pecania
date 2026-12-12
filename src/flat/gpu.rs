@@ -266,7 +266,7 @@ enum Operation {
     Faces,
     FaceJobs,
     Build,
-    Validate,
+    Validate(super::ValidationRules),
     Summarize,
     Legalize(u32),
 }
@@ -276,7 +276,7 @@ impl Operation {
         match self {
             Self::Faces => "by_mesh",
             Self::FaceJobs => "by_job",
-            Self::Validate => "validate",
+            Self::Validate(_) => "validate",
             Self::Build => "build",
             Self::Summarize => "summarize",
             Self::Legalize(_) => "legalize",
@@ -285,7 +285,7 @@ impl Operation {
     fn source(self) -> &'static str {
         match self {
             Self::Faces | Self::FaceJobs => FaceQuery::WGSL,
-            Self::Validate => Validator::WGSL,
+            Self::Validate(_) => Validator::WGSL,
             Self::Build => TriangleBuilder::WGSL,
             Self::Summarize => Summarizer::WGSL,
             Self::Legalize(_) => GridLegalizer::WGSL,
@@ -295,7 +295,7 @@ impl Operation {
         match self {
             Self::Faces => 4,
             Self::FaceJobs => 5,
-            Self::Validate => 3,
+            Self::Validate(_) => 3,
             Self::Summarize => 2,
             Self::Build | Self::Legalize(_) => 6,
         }
@@ -303,7 +303,7 @@ impl Operation {
     fn report_words(self) -> usize {
         match self {
             Self::Faces | Self::FaceJobs => FaceReport::WORDS,
-            Self::Validate => ValidationReport::WORDS,
+            Self::Validate(_) => ValidationReport::WORDS,
             Self::Build => BuildReport::WORDS,
             Self::Summarize => SummaryReport::WORDS,
             Self::Legalize(_) => LegalizationReport::WORDS,
@@ -314,15 +314,15 @@ impl Operation {
         match self {
             Self::Faces | Self::FaceJobs => 0,
             Self::Build => 16 + 32 + 16 + (4 * u64::from(lanes)).next_multiple_of(16),
-            Self::Validate => 16 + 80,              // 19 atomic words
-            Self::Legalize(_) => 16 + 80 + 64 + 32, // broadcast, validation, flip state, projection
+            Self::Validate(_) => 16 + 96,           // 21 atomic words
+            Self::Legalize(_) => 16 + 96 + 64 + 32, // broadcast, validation, flip state, projection
             Self::Summarize => 16 + 32 + (8 * u64::from(lanes)).next_multiple_of(16), // arena + two scratch words/lane
         }
     }
     fn config(self, lanes: u32) -> WorkgroupConfig {
         let config = WorkgroupConfig::linear(lanes);
         match self {
-            Self::Faces | Self::FaceJobs | Self::Validate | Self::Legalize(_) => config,
+            Self::Faces | Self::FaceJobs | Self::Validate(_) | Self::Legalize(_) => config,
             Self::Build => config.with_scratch_words(lanes),
             Self::Summarize => config.with_scratch_words(2 * lanes),
         }
@@ -383,6 +383,9 @@ impl ReportKernel {
         let mut constants: Vec<_> = names.iter().map(|(n, v)| (n.as_str(), *v)).collect();
         if let Operation::Legalize(limit) = op {
             constants.push(("1000", f64::from(limit)));
+        }
+        if let Operation::Validate(rules) = op {
+            constants.push(("1001", f64::from(u32::from(rules.pillow_allowed))));
         }
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some(op.entry()),
@@ -522,7 +525,17 @@ impl Validator {
 
     /// Create a linear pipeline with one workgroup per mesh.
     pub fn new(device: &wgpu::Device, lanes: u32) -> Result<Self, SetupError> {
-        ReportKernel::new(device, Operation::Validate, lanes).map(Self)
+        Self::with_rules(device, lanes, super::ValidationRules::default())
+    }
+
+    /// Specialize the optional checks on the same workgroup pipeline.
+    /// Override 1001 controls whether opposite-winding pairs are allowed.
+    pub fn with_rules(
+        device: &wgpu::Device,
+        lanes: u32,
+        rules: super::ValidationRules,
+    ) -> Result<Self, SetupError> {
+        ReportKernel::new(device, Operation::Validate(rules), lanes).map(Self)
     }
 
     /// Validate the current topology in an uploaded batch, reusing its claims.
@@ -656,7 +669,7 @@ impl<R> ReportPass<R> {
 #[test]
 fn workgroup_limits_match_specialized_linked_shaders() {
     for op in [
-        Operation::Validate,
+        Operation::Validate(Default::default()),
         Operation::Summarize,
         Operation::Legalize(16),
         Operation::Build,

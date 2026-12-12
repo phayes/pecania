@@ -6,7 +6,7 @@ import super::layout::{
     INVALID, ClaimWords, MeshDesc, MeshWords, mesh_desc_checked_rows,
     edge_vertices, edge_faces, face_edges, packed_start, packed_end, vertex_edge,
 };
-import super::query::{vertex_valence, vertex_fan_begin, vertex_fan_next, VERTEX_FAN_WALKING};
+import super::query::{face_neighbours, vertex_valence, vertex_fan_begin, vertex_fan_next, VERTEX_FAN_WALKING};
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 
@@ -26,7 +26,12 @@ public const FAULT_EDGE_BACKLINK: u32 = 5u;
 public const FAULT_VERTEX_EDGE: u32 = 6u;
 public const FAULT_VERTEX_FAN: u32 = 7u;
 public const FAULT_DUPLICATE_EDGE: u32 = 8u;
-public const FAULT_KINDS: u32 = 9u;
+public const FAULT_PILLOW: u32 = 9u;
+public const FAULT_KINDS: u32 = 10u;
+
+public struct ValidationRules {
+    pillow_allowed: bool,
+}
 
 // Kinds below checked have been examined. For each kind, count is
 // the number of bad rows and first is the lowest such ID, or INVALID.
@@ -182,6 +187,13 @@ fn duplicate(mesh: MeshWords, d: MeshDesc, claims: ClaimWords, e: u32) -> bool {
 // No walk has a policy limit. The actual degree is a sufficient bound.
 public fn validate_mesh(mesh: MeshWords, m: u32, claims: ClaimWords, state: State,
                         ctx: WorkgroupContext) -> ValidationReport {
+    return validate_mesh_with_rules(mesh,m,claims,state,ValidationRules(true),ctx);
+}
+
+// Supply uniform rules. Mandatory checks always run first. Set
+// pillow_allowed to false to require distinct unordered triangles.
+public fn validate_mesh_with_rules(mesh: MeshWords, m: u32, claims: ClaimWords, state: State,
+                        rules: ValidationRules, ctx: WorkgroupContext) -> ValidationReport {
     if ctx.index == 0u {
         atomicStore(&(*state).failed, 0u);
         for (var i = 0u; i < FAULT_KINDS; i++) {
@@ -235,6 +247,19 @@ public fn validate_mesh(mesh: MeshWords, m: u32, claims: ClaimWords, state: Stat
     for (var e = ctx.index; e < d.edge_count; e += WORKGROUP_SIZE) {
         if duplicate(mesh, d, claims, e) {
             fault(state, FAULT_DUPLICATE_EDGE, e);
+        }
+    }
+    if rules.pillow_allowed {
+        let failed = workgroupUniformLoad(&(*state).failed);
+        return report(state, select(VALIDATION_OK, VALIDATION_INVALID, failed != 0u), FAULT_PILLOW);
+    }
+    if stage_failed(state) {
+        return report(state, VALIDATION_INVALID, FAULT_PILLOW);
+    }
+    for (var f = ctx.index; f < d.face_count; f += WORKGROUP_SIZE) {
+        let across = face_neighbours(mesh, d, f);
+        if across.x != INVALID && across.x > f && all(across == vec3u(across.x)) {
+            fault(state, FAULT_PILLOW, f);
         }
     }
     let failed = workgroupUniformLoad(&(*state).failed);

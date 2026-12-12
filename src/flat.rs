@@ -24,7 +24,8 @@
 //! [`validate_packed`] additionally checks supplied attributes and topology.
 //! Use [`Batch::from_words`] to import and retain validated topology.
 //! Validation covers connectivity. Geometry and application constraints
-//! remain with the caller. Opposite-winding pairs of faces are permitted.
+//! remain with the caller. Opposite-winding pairs of faces are permitted
+//! by default. Use [`ValidationRules::simplicial`] to reject them.
 mod build;
 mod faces;
 pub use faces::{FaceGeometry, FaceReport};
@@ -47,7 +48,7 @@ pub use layout::{
 use layout::{
     check_surface, flip_claim_words, flip_edit_words, mesh_relation_words, write_relations,
 };
-pub use packed::{AttributeBinding, FaultKind, ValidationError, validate_packed};
+pub use packed::{AttributeBinding, FaultKind, ValidationError, ValidationRules, validate_packed};
 
 /// Row counts by element kind. A face has three corners.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
