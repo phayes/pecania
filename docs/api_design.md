@@ -496,18 +496,19 @@ chooses the new sizes and records both rounds before submitting.
 
 ## How we will test the design
 
-Extend the [independent consumer projects](../tools/check_consumer.py)
-outside the library workspace. Use public dependencies, fresh feature
-resolution and application-owned shaders. No test harness imports, private
-shader modules or copied implementations of library algorithms.
+The [independent consumer projects](../tools/check_consumer.py) exercise
+these cases outside the library workspace with public dependencies,
+fresh feature resolution and application-owned shaders. They use no
+private shader imports, test harnesses or copies of library algorithms.
+Repeat the [checks](../README.md#development-and-references) on each new backend.
 
-| Exercise | Evidence required |
+| Exercise | Evidence on Metal |
 |---|---|
 | Rust only | Verified in the [summary](../examples/summary.rs) and [legalization](../examples/legalize.rs) programs. The default path and an explicit pipeline agree on typed reports and topology for two layouts with different protected meshes |
 | WESL only | [Link](../tools/check_consumer.py) with both Rust GPU runtimes disabled. The [separate runner](../tools/consumers/shaders.rs) executes that WGSL and matches the packaged summaries, legalization reports and edited topology |
-| Mixed pipeline | The [UV program](../examples/workgroup.rs) verifies per-corner transfer, seam protection, revision changes and a GPU consumer of both summaries in one submission |
-| Storage and failure | Repeat with padded borrowed buffers, an empty mesh, a short binding, reused dirty scratch, a bad descriptor and a moved allocation. Check untouched neighbors and stale-result rejection |
-| Growing edit | The [split program](../examples/split.rs) exhausts face storage for an interior seam and a boundary edge in turn. Both retries match a sufficiently sized first attempt |
+| Mixed pipeline | The [UV program](../examples/workgroup.rs) verifies per-corner transfer and seam protection. A GPU pass rejects the stale summary of the edited mesh and accepts the unchanged neighbor's summary in the same submission |
+| Storage and failure | The [borrowed storage program](../tools/consumers/storage.rs) detects short and aliased bindings, reuses dirty scratch and checks four passes across success, a bad live count and repair. An empty neighbor, spare rows and guard words survive all three runs |
+| Growing edit | The [split program](../examples/split.rs) exhausts face storage for an interior seam and a boundary edge in turn. After relocation, both retries match a sufficiently sized first attempt |
 
 Move each working example into the [current guide](../README.md) with its
 tests. If a consumer has to decode packed words for a routine operation
@@ -529,5 +530,6 @@ Independent read-only work can already [span workgroups](face_queries.md)
 without changing edit ownership. The frozen `mopmesh::gpu` patch runtime
 is separate. The [junction experiment](workgroup_next.md#phase-40-experiment)
 uses three request slots, 30-bit priorities, dense reference tables and
-full trial copies. Keep those choices private. Measure their cost and
-prove the workgroup consumers before proposing a public device interface.
+full trial copies. Keep those choices private. The [cost study](workgroup_next.md#e-measure-the-cost-before-defining-the-device-api)
+and paired workgroup consumers establish a baseline. Test the conventions
+on a device experiment before proposing a public device interface.

@@ -100,10 +100,10 @@ reveal better names, signatures, resource lifetimes or error handling.
    - [x] [Retry only splits that ran out of room](README.md#retry-only-splits-that-ran-out-of-room)
      after replacing a short face array. Check both windings, partial
      admission, stale reports and all live rows against a full first attempt.
-6. [ ] **Test both APIs from a separate consumer project.** Extend the
-   [existing consumer check](tools/check_consumer.py) to exercise the
-   [paired cases](docs/api_design.md#how-we-will-test-the-design) with only public
-   imports. Move verified examples into the README as each one works.
+6. [x] **Test both APIs from separate consumer projects.** The
+   [consumer check](tools/check_consumer.py) exercises the
+   [paired cases](docs/api_design.md#how-we-will-test-the-design) on Metal
+   with public imports. The [guide](README.md) links the running examples.
    - [x] Run the Rust [summary](examples/summary.rs) and [legalization](examples/legalize.rs)
      programs without custom shaders. Reuse an explicit pipeline on two
      layouts and compare reports and connectivity with the defaults.
@@ -116,7 +116,9 @@ reveal better names, signatures, resource lifetimes or error handling.
    - [x] [Compare a growing edit](README.md#retry-only-splits-that-ran-out-of-room)
      with a full first attempt outside the project. Exhaust the face
      array on both interior and boundary splits.
-   - [ ] Exercise borrowed storage, reuse, failure and stale results.
+   - [x] [Reuse borrowed storage](tools/consumers/storage.rs) across
+     success, refusal and recovery. Check empty domains, short and aliased
+     bindings, dirty scratch, spare rows, guard words and neighbor results.
 7. [ ] **Apply the conventions to the device tier.** Require step 6 and the
    [Phase 4.0 cost study](docs/workgroup_next.md#e-measure-the-cost-before-defining-the-device-api)
    first. Keep the scheduler, replica tables and trial storage experimental
@@ -124,8 +126,9 @@ reveal better names, signatures, resource lifetimes or error handling.
 
 The fixed junction experiments demonstrated validation, contested
 publication, rollback and one capacity retry. The [cost study](docs/workgroup_next.md#e2-deferred-requests)
-supports full scans and trial copies on these fixtures. The next priority
-is the public workgroup API.
+supports full scans and trial copies on these fixtures. The workgroup
+consumers now pass on Metal. Next, evaluate how the device tier can use
+the same conventions while keeping patch ownership explicit.
 
 ## Current position and evidence
 
@@ -259,10 +262,10 @@ results are compared with Alum; integer scan results use arithmetic checks.
   refinement. The direct comparison to the legacy code at small sizes
   covers flips only. The [growth measurements](docs/heightfield.md#timing-independent-tiles)
   compare scheduling and storage policies within the new tier.
-- **API usability under review.** The [current checks](tools/check_consumer.py)
-  build separate consumers. The [next tests](docs/api_design.md#how-we-will-test-the-design)
-  require both languages to use the same algorithms with application-owned
-  buffers, including a mixed pipeline with no intermediate readback.
+- **Workgroup API demonstrated on Metal.** [Independent consumers](tools/check_consumer.py)
+  exercise the [paired cases](docs/api_design.md#how-we-will-test-the-design)
+  with application-owned buffers, including a mixed pipeline with no
+  intermediate readback. Registry packaging and other backends remain open.
 - **Device tier viability under investigation.** Requires conflict-free edits across
   patches on the flat layout, preserved topology on failure, and bounded
   retries. The legacy code shows cross-patch flips are possible; its measured

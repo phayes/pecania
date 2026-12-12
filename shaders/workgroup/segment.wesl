@@ -6,7 +6,7 @@ import nibe_gpu::math::integer::wide::{
     mul_wide_i64, sub_i128, add_i128, sign_i128,
 };
 import super::grid::{grid_span_ok, strictly_between_grid, area2_grid};
-import super::layout::{MeshWords, MeshDesc, INVALID, vertex_edge, edge_vertices, edge_faces};
+import super::layout::{MeshWords, MeshDesc, INVALID, attribute_rows_fit, vertex_edge, edge_vertices, edge_faces};
 import super::quad::{quad_of, JOIN_NO, edge_joined};
 @if(!mesh_read_only)
 import super::quad::flip_quad;
@@ -97,8 +97,8 @@ public fn recover_segment_grid(
     var reason = SEGMENT_OK;
     if any(ends >= vec2(desc.vertex_count)) || ends.x == ends.y || label == 0u {
         reason = SEGMENT_TARGET;
-    } else if desc.vertex_base + desc.vertex_count > arrayLength(points)
-        || desc.edge_base + desc.edge_count > arrayLength(labels) {
+    } else if !attribute_rows_fit(desc.vertex_base, desc.vertex_count, arrayLength(points))
+        || !attribute_rows_fit(desc.edge_base, desc.edge_count, arrayLength(labels)) {
         reason = SEGMENT_BINDINGS;
     } else if vertex_edge(mesh, desc, ends.x) == INVALID || vertex_edge(mesh, desc, ends.y) == INVALID {
         reason = SEGMENT_TARGET;

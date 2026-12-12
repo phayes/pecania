@@ -8,7 +8,7 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::geom::triangle::{triangle_centroid_3d, triangle_area_3d, triangle_normal};
-import super::super::workgroup::layout::{INVALID, mesh_desc_checked_rows};
+import super::super::workgroup::layout::{INVALID, attribute_rows_fit, mesh_desc_checked_rows};
 import super::super::workgroup::query::face_corners;
 
 // Trusted schedule. For each mesh include every part in 0..parts
@@ -38,8 +38,8 @@ fn process_faces(ctx: WorkgroupContext, job: Job) {
         || job.parts > (0x7fffffffu / WORKGROUP_SIZE) { return; }
     let checked = mesh_desc_checked_rows(&mesh, m);
     let d = checked.desc;
-    let ok = checked.ok && d.vertex_base + d.vertex_count <= arrayLength(&positions)
-        && d.face_base + d.face_count <= arrayLength(&geometry);
+    let ok = checked.ok && attribute_rows_fit(d.vertex_base, d.vertex_count, arrayLength(&positions))
+        && attribute_rows_fit(d.face_base, d.face_count, arrayLength(&geometry));
     // Only consume the report in a subsequent pass. All groups read
     // identical immutable inputs, so all agree on the preflight result.
     if job.part == 0u && ctx.index == 0u {

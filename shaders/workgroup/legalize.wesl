@@ -5,7 +5,9 @@ import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import nibe_gpu::geom::predicates::orient2d_grid;
-import super::layout::{MeshWords, ClaimWords, EditWords, MeshDesc, mesh_desc_checked, set_mesh_revision};
+import super::layout::{
+    MeshWords, ClaimWords, EditWords, MeshDesc, attribute_rows_fit, mesh_desc_checked, set_mesh_revision,
+};
 import super::validate::{ValidationState, VALIDATION_OK, validate_mesh};
 import super::face::checked_face;
 import super::grid::delaunay_grid;
@@ -149,8 +151,8 @@ public fn legalize_mesh(
     var problem = 0u;
     if !checked.ok {
         problem = REFUSED_LAYOUT;
-    } else if d.vertex_base + d.vertex_count > arrayLength(points)
-        || d.edge_base + d.edge_count > arrayLength(protected_edges) {
+    } else if !attribute_rows_fit(d.vertex_base, d.vertex_count, arrayLength(points))
+        || !attribute_rows_fit(d.edge_base, d.edge_count, arrayLength(protected_edges)) {
         problem = REFUSED_BINDINGS;
     }
     result.status = broadcast_u32(problem, 0u, ctx);

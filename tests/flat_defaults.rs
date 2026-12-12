@@ -128,6 +128,75 @@ fn default_and_explicit_passes_agree_on_distinct_reports_and_topology() {
     }
 }
 
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn empty_attribute_domains_ignore_their_bases_on_both_face_schedules_and_legalization() {
+    use mopmesh::workgroup::{DESC_WORDS, FaceReport, HEADER_WORDS, gpu::FaceQuery};
+    let (device, queue) = device().unwrap();
+    let mut words = Batch::build(&[
+        MeshInput::new(0, &[]),
+        MeshInput::new(2, &[]),
+        MeshInput::new(4, &QUAD).with_spare(Counts {
+            faces: 8,
+            ..Counts::default()
+        }),
+    ])
+    .unwrap()
+    .into_words();
+    // All domains are empty on mesh 0. Mesh 1 has isolated vertices.
+    words[HEADER_WORDS + 9..HEADER_WORDS + 12].fill(u32::MAX);
+    let second = HEADER_WORDS + DESC_WORDS;
+    words[second + 10..second + 12].fill(u32::MAX);
+    let batch = Batch::from_words(words).unwrap();
+    let gpu = batch.upload(&device).unwrap();
+    let mut xy = vec![[-3, -3], [-4, -4]];
+    xy.extend(POINTS);
+    let xyz: Vec<_> = xy
+        .iter()
+        .map(|&[x, y]| [x as f32, y as f32, 0., 1.])
+        .collect();
+    let points = storage(&device, "grid", &xy);
+    let positions = storage(&device, "positions", &xyz);
+    let geometry = storage(&device, "face geometry", &[[0u32; 8]; 10]);
+    let edit = gpu.legalize(&points).unwrap();
+    let query = |extra| {
+        FaceQuery::new(&device, 1)
+            .unwrap()
+            .with_extra_groups(extra)
+            .for_batch(&gpu, &positions, &geometry)
+            .unwrap()
+    };
+    let direct = query(0);
+    let scheduled = query(32);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    edit.encode(&mut encoder);
+    direct.encode(&mut encoder);
+    scheduled.encode(&mut encoder);
+    let words = finish(
+        &device,
+        &queue,
+        encoder,
+        &[edit.reports(), direct.reports(), scheduled.reports()],
+    )
+    .unwrap();
+    let mut rest = words.as_slice();
+    let results = take::<[u32; LegalizationReport::WORDS]>(&mut rest, 3);
+    let faces = take::<[u32; FaceReport::WORDS]>(&mut rest, 3);
+    assert_eq!(faces, take::<[u32; FaceReport::WORDS]>(&mut rest, 3));
+    for m in 0..3 {
+        let changed = u32::from(m == 2);
+        assert!(matches!(LegalizationReport::from_words(&results[m]),
+            Some(LegalizationReport::Converged(p)) if p.flips == changed && p.revision == changed));
+        assert_eq!(
+            FaceReport::from_words(&faces[m]),
+            Some(FaceReport::Ready {
+                revision: changed,
+                faces: 2 * changed
+            })
+        );
+    }
+}
+
 // Observe native backend resources while all pipelines, passes and the
 // encoder are alive. Enable wgpu's counters feature in dev-dependencies.
 fn resources(device: &wgpu::Device) -> [isize; 4] {

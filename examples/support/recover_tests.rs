@@ -240,6 +240,26 @@ fn blocked_segments_are_rejected_before_any_edits() {
 
 #[test]
 #[ignore = "requires a GPU adapter"]
+fn isolated_endpoints_need_no_edge_labels() {
+    use mopmesh::workgroup::HEADER_WORDS;
+    let input = Input {
+        points: vec![[0, 0], [1, 0]],
+        faces: vec![],
+        ends: [0, 1],
+        protected: vec![],
+    };
+    let mut scene = Scene::new(&[input], 1);
+    let mut words = scene.batch.into_words();
+    words[HEADER_WORDS + 10] = u32::MAX; // Arbitrary base for zero edge capacity.
+    scene.batch = Batch::from_words(words).unwrap();
+    let output = App::new().run(&scene, 3, 1).pop().unwrap();
+    assert_eq!(output.results, [[2, INVALID, 0]]); // SEGMENT_TARGET
+    assert_eq!(output.labels, scene.labels);
+    assert_eq!(output.batch, scene.batch);
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
 fn zero_budget_can_label_an_existing_edge_but_cannot_flip() {
     let mut existing = corridor();
     existing.ends = [2, 4];

@@ -68,7 +68,7 @@ examples use fixed partitions. They expose no public device API.
 | [C. Contested publication](#c-publish-a-contested-edit-across-three-patches) | Complete on Metal for fixed request slots |
 | [D. Recovery and growth](#d-exercise-failure-growth-and-reuse) | Complete on Metal through one bounded capacity retry |
 | [E. Cost study](#e-measure-the-cost-before-defining-the-device-api) | Keep full scans and trial copies for these fixed fixtures on Metal |
-| [F. Device API](#f-turn-the-evidence-into-an-api) | Awaiting the [independent workgroup consumers](api_design.md#how-we-will-test-the-design) |
+| [F. Device API](#f-turn-the-evidence-into-an-api) | Ready to prototype after the [independent workgroup consumers](api_design.md#how-we-will-test-the-design) passed on Metal |
 
 ### A. Establish an independent reference for three patches
 
@@ -350,8 +350,7 @@ in [Phase 4](refactor_plan.md#phase-4-the-device-tier-on-the-kernel).
 
 ### F. Turn the evidence into an API
 
-Once the workgroup consumer tests are complete, try
-`mopmesh::device` in a separate Rust project and an application-owned
+Try `mopmesh::device` in a separate Rust project and an application-owned
 WESL pipeline. Reuse [planning, preparation and reporting conventions](api_design.md#conventions-to-prove).
 Show explicitly how a consumer names a global element, checks the published
 revision and recovers from a refusal. Keep the request slot count, priority

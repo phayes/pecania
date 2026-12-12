@@ -910,6 +910,10 @@ In WESL, `mopmesh::workgroup::layout` provides `vertex_rows_fit`,
 and the number of shader elements, such as `corner_rows_fit(d, arrayLength(&uv))`.
 These checks cover the full allocation, including spare rows. Zero capacity
 requires no elements. Check that ranges are disjoint across meshes separately.
+For a pass that only touches live rows, use
+`attribute_rows_fit(base, count, length)` with the live count. An empty
+prefix fits at any base, even outside the array. A [bound runtime array](https://www.w3.org/TR/WGSL/#buffer-binding-determines-runtime-sized-array-element-count)
+still needs at least one physical element. Check capacity before growing.
 
 The [flip example](examples/shaders/workgroup.wesl) uses binding 7 for
 locks and a record of this pass. It checks capacities before editing.
@@ -1389,11 +1393,16 @@ python3 tools/check_consumer.py --gpu --require-tint
 The [consumer check](tools/check_consumer.py) stages tracked sources in
 Cargo's package file list. It reports the Git revision and any local
 edits included in the build. It runs the README's CPU and shader examples,
-links the summary and legalization programs and compiles the Rust recording
-snippets. With `--gpu` it runs both programs and checks their results.
+links five standalone shader modules and compiles the Rust recording
+snippets and programs. With `--gpu` it runs the summary and legalization
+programs and checks their results.
 The mixed project runs the shader-only project's WGSL against the Rust
 operations. It also runs the [custom UV edit](examples/workgroup.rs) and
 [split retry](examples/split.rs) with their own WESL sources.
+The [borrowed storage check](tools/consumers/storage.rs) reuses the same
+bindings for validation, legalization, summary and face queries. A bad
+live count must produce fresh refusals for that mesh. After repair the
+same passes must work again with neighboring meshes and padding intact.
 The fourth project builds the [patch-only query](docs/patch_runtime.md#patch-only-rust-setup)
 with the workgroup runtime disabled. Each project resolves its own
 lockfile. Cargo metadata checks the source path

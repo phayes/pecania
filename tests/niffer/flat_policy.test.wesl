@@ -1,9 +1,19 @@
 // Check nonzero bases and all pairs of rotations of the two faces.
 import mopmesh::workgroup::layout::{
-    empty_mesh_desc, vertex_rows_fit, edge_rows_fit, face_rows_fit, corner_rows_fit,
+    empty_mesh_desc, attribute_rows_fit, vertex_rows_fit, edge_rows_fit, face_rows_fit, corner_rows_fit,
 };
 import mopmesh::workgroup::quad::Quad;
 import mopmesh::workgroup::policy::{flip_rows, flip_corners, FlipProtection, flip_allowed};
+
+@expects(1u)
+fn test_live_attribute_prefix_can_be_empty_or_end_before_capacity() -> u32 {
+    return u32(attribute_rows_fit(0xffffffffu, 0u, 0u)
+        && !attribute_rows_fit(0xffffffffu, 1u, 0xffffffffu)
+        && attribute_rows_fit(0xfffffffdu, 2u, 0xffffffffu)
+        && !attribute_rows_fit(0xfffffffdu, 3u, 0xffffffffu)
+        && attribute_rows_fit(3u, 2u, 5u)
+        && !attribute_rows_fit(3u, 3u, 5u));
+}
 
 @expects(1u)
 fn test_attribute_ranges_include_spares_and_never_wrap() -> u32 {

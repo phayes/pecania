@@ -57,7 +57,7 @@ Performance parity with CUDA RXMesh is unproven.
 | Gate | Evidence required | State |
 |---|---|---|
 | Workgroup tier viable | Whole-mesh queries and edits, with an advantage on small meshes | Demonstrated on Metal. The direct comparison with the legacy runtime covers flips |
-| API usable from both languages | Independent Rust and WESL consumers of the same operations | [Standalone projects](tools/check_consumer.py) agree on summaries and projected legalization. See the [paired acceptance cases](docs/api_design.md#how-we-will-test-the-design) for the remaining checks |
+| API usable from both languages | Independent Rust and WESL consumers of the same operations | [Standalone projects](tools/check_consumer.py) agree on summaries and projected legalization on Metal. The [mixed checks](docs/api_design.md#how-we-will-test-the-design) cover corner transfer, relocation, stale results and borrowed storage |
 | Device tier viable | Conflict-free publication across patches, bounded retries and preservation on failure | Demonstrated on fixed fixtures. General partitioning, slicing and [cost measurements](docs/workgroup_next.md#e-measure-the-cost-before-defining-the-device-api) remain open |
 | Switchover understood | Both tiers measured on the same meshes across sizes and batch counts | Not started |
 | Production viable | More than one vendor and backend, reliable capacity handling, stable contracts and packaging | Not started |
@@ -428,15 +428,16 @@ prior_art/REFERENCES.md    Recorded reference revisions and setup
 ## Host API today and its direction
 
 The [working summary example](README.md#run-a-query-from-rust) builds a
-`Batch`, uploads a `GpuBatch` and prepares a `Summarizer`. The application
+`Batch`, uploads a `GpuBatch` and calls `summarize()`. The application
 records the pass, submits and optionally reads back a report. Applications
 that own storage can [bind existing buffers](README.md#upload-and-validate-with-wgpu).
 Disabling both GPU features keeps CPU construction and the WESL package
 available.
 
-The [proposed lifecycle](docs/api_design.md#rust-ownership-and-lifecycle)
-adds convenient defaults while retaining explicit pipeline and binding
-lifetimes. Consumer tests will decide how the two paths fit together.
+The [lifecycle](docs/api_design.md#rust-ownership-and-lifecycle) supports
+defaults on the uploaded batch and explicit pipeline and binding lifetimes.
+The [borrowed storage example](tools/consumers/storage.rs) reuses four
+passes and checks that a refusal replaces an earlier successful result.
 
 # 6. Validation and performance
 
@@ -523,9 +524,9 @@ tracks packaging, including the current wgpu Git dependency.
 ## Feasibility conclusion
 
 The workgroup tier has demonstrated GPU-resident editing, refinement and
-coarsening on Metal. The remaining questions are whether independent
-consumers can use both APIs comfortably, how much coordinating patches
-costs, and which results hold across physical GPUs and backends.
+coarsening on Metal. Independent Rust and WESL consumers now exercise
+the same algorithms. The remaining questions include how patch costs
+scale to larger surfaces and which results hold across GPUs and backends.
 
 # 8. References and source map
 

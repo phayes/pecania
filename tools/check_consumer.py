@@ -269,7 +269,9 @@ def check_mixed(library, readme, app, linked, gpu):
     (app / "src/bin").mkdir()
     shutil.copyfile(library / "examples/support/workgroup.rs", app / "src/lib.rs")
     shutil.copyfile(library / "examples/support/buffers.rs", app / "src/buffers.rs")
-    shutil.copyfile(library / "tools/consumers/shaders.rs", app / "src/bin/shaders.rs")
+    checks = ("storage", "shaders")
+    for name in checks:
+        shutil.copyfile(library / f"tools/consumers/{name}.rs", app / f"src/bin/{name}.rs")
     # The examples use the same application helpers as the WGSL runner.
     # Re-export them under their usual module path, with no test helpers.
     (app / "src/bin/support").mkdir()
@@ -281,7 +283,7 @@ def check_mixed(library, readme, app, linked, gpu):
         shutil.copyfile(library / f"examples/{name}.rs", app / f"src/bin/{name}.rs")
         shader = f"examples/shaders/{name}.wesl"
         shutil.copyfile(library / shader, app / shader)
-    check_binaries(library, app, ["shaders", *EDIT_PROGRAMS], gpu, dependencies)
+    check_binaries(library, app, [*checks, *EDIT_PROGRAMS], gpu, dependencies)
 
 
 def check_patch(library, app):
