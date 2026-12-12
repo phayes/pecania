@@ -169,9 +169,10 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
         ("validate", "validate"),
         ("summary", "summarize"),
         ("legalize", "legalize"),
+        ("build", "build"),
     ] {
         let mut compiler = wesl::Compiler::default();
-        if module != "legalize" {
+        if matches!(module, "validate" | "summary") {
             compiler.options.features.set("mesh_read_only", true);
         }
         let compiler = compiler.with_resolver(&resolver);

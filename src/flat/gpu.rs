@@ -23,12 +23,17 @@
 //!     Ok(pass.reports().clone())
 //! }
 //! ```
+mod build;
+pub use build::{BuildPass, TriangleBuffers, TriangleBuilder};
 mod growth;
 mod legalize;
 pub use growth::{AttributeCopy, Growth, GrowthError};
 pub use legalize::{GridBuffers, GridLegalizer, LegalizationPass};
 
-use super::{Batch, BatchLayout, LegalizationReport, SummaryReport, ValidationReport};
+use super::{
+    Batch, BatchLayout, BuildReport, Counts, LayoutError, LegalizationReport, SummaryReport,
+    ValidationReport,
+};
 use std::fmt;
 use wgpu::util::DeviceExt;
 use workgroup::config::WorkgroupConfig;
@@ -37,6 +42,8 @@ use workgroup::config::WorkgroupConfig;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SetupError {
+    /// Requested mesh capacities do not fit the packed layout.
+    Layout(LayoutError),
     /// A byte length, workgroup dimension or dispatch count exceeds a device limit.
     Limit {
         resource: &'static str,
@@ -64,6 +71,7 @@ pub enum SetupError {
 impl fmt::Display for SetupError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Layout(error) => error.fmt(f),
             Self::Limit {
                 resource,
                 needed,
@@ -170,6 +178,40 @@ pub struct GpuBatch {
 }
 
 impl GpuBatch {
+    /// Allocate storage for GPU construction. Record only the header and
+    /// descriptors in this encoder. Every mesh starts empty at revision
+    /// zero. Run [TriangleBuilder] after this command. No submission or
+    /// host copy of the full topology is needed.
+    pub fn allocate_empty(
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        capacities: &[Counts],
+    ) -> Result<Self, SetupError> {
+        let layout = BatchLayout::empty(capacities).map_err(SetupError::Layout)?;
+        Self::check_limits(&layout, &device.limits())?;
+        let (batch, prefix) = Self::with_prefix(device, layout);
+        encoder.copy_buffer_to_buffer(&prefix, 0, batch.mesh(), 0, prefix.size());
+        Ok(batch)
+    }
+
+    fn with_prefix(device: &wgpu::Device, layout: BatchLayout) -> (Self, wgpu::Buffer) {
+        let sizes = layout.sizes();
+        let mut words = vec![0; layout.descriptor_at(layout.meshes().len())];
+        layout.write_prefix(&mut words);
+        let prefix = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("flat header and descriptors"),
+            usage: wgpu::BufferUsages::COPY_SRC,
+            contents: bytemuck::cast_slice(&words),
+        });
+        let batch = Self {
+            layout,
+            mesh: storage(device, "flat mesh", bytes(sizes.mesh_words)),
+            claims: storage(device, "flat claims", bytes(sizes.claim_words)),
+            edits: storage(device, "flat edits", bytes(sizes.edit_words)),
+        };
+        (batch, prefix)
+    }
+
     /// Check topology and flip storage plus the one-dimensional dispatch
     /// limit before packing or uploading. Check attribute sizes separately.
     pub fn check_limits(layout: &BatchLayout, limits: &wgpu::Limits) -> Result<(), SetupError> {
@@ -219,6 +261,7 @@ impl GpuBatch {
 
 #[derive(Debug, Clone, Copy)]
 enum Operation {
+    Build,
     Validate,
     Summarize,
     Legalize(u32),
@@ -228,6 +271,7 @@ impl Operation {
     fn entry(self) -> &'static str {
         match self {
             Self::Validate => "validate",
+            Self::Build => "build",
             Self::Summarize => "summarize",
             Self::Legalize(_) => "legalize",
         }
@@ -235,6 +279,7 @@ impl Operation {
     fn source(self) -> &'static str {
         match self {
             Self::Validate => Validator::WGSL,
+            Self::Build => TriangleBuilder::WGSL,
             Self::Summarize => Summarizer::WGSL,
             Self::Legalize(_) => GridLegalizer::WGSL,
         }
@@ -243,12 +288,13 @@ impl Operation {
         match self {
             Self::Validate => 3,
             Self::Summarize => 2,
-            Self::Legalize(_) => 6,
+            Self::Build | Self::Legalize(_) => 6,
         }
     }
     fn report_words(self) -> usize {
         match self {
             Self::Validate => ValidationReport::WORDS,
+            Self::Build => BuildReport::WORDS,
             Self::Summarize => SummaryReport::WORDS,
             Self::Legalize(_) => LegalizationReport::WORDS,
         }
@@ -256,6 +302,7 @@ impl Operation {
     fn workgroup_bytes(self, lanes: u32) -> u64 {
         // Round every variable to 16 bytes. Each uses a broadcast slot.
         match self {
+            Self::Build => 16 + 32 + 16 + (4 * u64::from(lanes)).next_multiple_of(16),
             Self::Validate => 16 + 80,              // 19 atomic words
             Self::Legalize(_) => 16 + 80 + 64 + 32, // broadcast, validation, flip state, projection
             Self::Summarize => 16 + 32 + (8 * u64::from(lanes)).next_multiple_of(16), // arena + two scratch words/lane
@@ -265,6 +312,7 @@ impl Operation {
         let config = WorkgroupConfig::linear(lanes);
         match self {
             Self::Validate | Self::Legalize(_) => config,
+            Self::Build => config.with_scratch_words(lanes),
             Self::Summarize => config.with_scratch_words(2 * lanes),
         }
     }
@@ -564,6 +612,7 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Validate,
         Operation::Summarize,
         Operation::Legalize(16),
+        Operation::Build,
     ] {
         let module = naga::front::wgsl::parse_str(op.source()).unwrap();
         let info = naga::valid::Validator::new(

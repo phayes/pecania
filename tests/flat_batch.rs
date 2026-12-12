@@ -418,3 +418,37 @@ fn legalization_reports_distinguish_refusal_progress_and_convergence() {
     assert_eq!(progress.remaining, 2);
     assert!(Report::from_bytes(&bytes[1..]).is_none());
 }
+
+#[test]
+fn empty_build_plan_and_report_decoding_do_not_require_wgpu() {
+    use mopmesh::flat::{BatchLayout, BuildReport};
+    let caps = Counts {
+        vertices: 4,
+        edges: 5,
+        faces: 2,
+    };
+    let plan = BatchLayout::empty(&[caps, Counts::default()]).unwrap();
+    assert_eq!(plan.sizes().rows, caps);
+    assert_eq!(plan.meshes()[0].vertex_count, 0);
+    let raw = [1u32, 0, 1, 4, 5, 2];
+    let bytes: Vec<_> = raw.into_iter().flat_map(u32::to_le_bytes).collect();
+    assert_eq!(
+        BuildReport::from_bytes(&bytes),
+        Some(BuildReport::Built {
+            counts: caps,
+            revision: 1
+        })
+    );
+    for slot in [
+        [0; 6],
+        [1, 0, 1, 2, 3, 1],
+        [1, 0, 1, 4, 4, 1],
+        [1, 0, 1, 4, 1, 1],
+        [7, 0, 0, 1, 0, 0],
+        [9, INVALID, 0, 0, 0, 0],
+        [10, 0, 0, 0, 0, 0],
+        [11, 0, 0, 0, 0, 0],
+    ] {
+        assert_eq!(BuildReport::from_words(&slot), None);
+    }
+}

@@ -25,9 +25,11 @@
 //! Use [`Batch::from_words`] to import and retain validated topology.
 //! Validation covers connectivity. Geometry and application constraints
 //! remain with the caller. Opposite-winding pairs of faces are permitted.
+mod build;
 #[cfg(feature = "flat-gpu")]
 pub mod gpu;
 pub(crate) mod layout;
+pub use build::{BuildFailure, BuildReport};
 mod legalize;
 pub(crate) mod packed;
 pub use legalize::{GridError, Legalization, LegalizationReport};
@@ -108,6 +110,16 @@ pub struct BatchLayout {
 }
 
 impl BatchLayout {
+    /// Plan empty destinations without allocating any relation storage.
+    /// Each mesh starts with zero live rows and the specified capacities.
+    pub fn empty(capacities: &[Counts]) -> Result<Self, LayoutError> {
+        let inputs: Vec<_> = capacities
+            .iter()
+            .map(|&c| MeshInput::new(0, &[]).with_spare(c))
+            .collect();
+        Ok(BatchPlan::new(&inputs)?.layout)
+    }
+
     // The packer or layout validator has proved all endpoints fit in u32.
     fn checked(meshes: Vec<MeshDesc>, mesh_words: u32, table_base: u32) -> Self {
         let mut sizes = BufferSizes {

@@ -20,7 +20,7 @@ pub(super) fn packaged(name: &str) -> String {
         resolver.add_package(package);
     }
     let mut compiler = wesl::Compiler::default();
-    if name != "legalize" {
+    if matches!(name, "validate" | "summary") {
         compiler.options.features.set("mesh_read_only", true);
     }
     compiler

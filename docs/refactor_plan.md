@@ -328,8 +328,8 @@ mixed batches, and its benchmark is within noise of the spike's variant A.
 2.6 **Building a mesh.** The Phase 1 builder gains the current validation
     (oriented manifold, no repeated corners, opposite-winding pairs
     [allowed](phase2_plan.md#6-what-a-valid-mesh-is)) and spare
-    capacity. Building small meshes on the GPU inside one workgroup is a
-    follow-up. The same validation, as a function on its own, is the CPU
+    capacity. The [workgroup builder](../shaders/flat/build.wesl) constructs
+    small meshes from GPU count and triangle rows. The same validation, as a function on its own, is the CPU
     validator of decision 9: it checks a packed buffer a caller did not
     build with the builder, descriptors included. The layout check must
     reject ranges that are disjoint as numbers but wrap in the shader's

@@ -1,10 +1,10 @@
 //! Repack a live GPU batch between dispatches. No CPU snapshot of the
 //! current counts, relation rows or caller attributes is needed.
-use super::{GpuBatch, SetupError, binding, bytes, storage};
+use super::{GpuBatch, SetupError, binding};
 use crate::ElementKind;
 use crate::flat::{Counts, LayoutError, MeshDesc};
 use std::fmt;
-use wgpu::{Buffer, BufferUsages as Usage, util::DeviceExt};
+use wgpu::{Buffer, BufferUsages as Usage};
 
 /// Move a caller-owned array to a distinct storage buffer. The byte stride
 /// covers a whole vertex, edge or face including any padding. For three
@@ -139,7 +139,6 @@ impl GpuBatch {
             .map_err(GrowthError::Layout)?;
         let limits = device.limits();
         Self::check_limits(&layout, &limits).map_err(GrowthError::Storage)?;
-        let sizes = layout.sizes();
         let owned = [self.mesh(), self.claims(), self.edits()];
         for (i, a) in attributes.iter().enumerate() {
             if a.row_bytes == 0 || !a.row_bytes.is_multiple_of(4) {
@@ -158,24 +157,13 @@ impl GpuBatch {
             {
                 return Err(issue(SetupError::AliasedBuffers));
             }
-            a.check(self.layout.sizes().rows, sizes.rows, &limits)
+            a.check(self.layout.sizes().rows, layout.sizes().rows, &limits)
                 .map_err(issue)?;
         }
-        let mut words = vec![0; layout.descriptor_at(layout.meshes().len())];
-        layout.write_prefix(&mut words);
-        let prefix = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("flat growth header and descriptors"),
-            usage: Usage::COPY_SRC,
-            contents: bytemuck::cast_slice(&words),
-        });
+        let (destination, prefix) = Self::with_prefix(device, layout);
         Ok(Growth {
             source: self,
-            destination: GpuBatch {
-                layout,
-                mesh: storage(device, "flat mesh", bytes(sizes.mesh_words)),
-                claims: storage(device, "flat claims", bytes(sizes.claim_words)),
-                edits: storage(device, "flat edits", bytes(sizes.edit_words)),
-            },
+            destination,
             prefix,
             attributes: attributes.to_vec(),
         })

@@ -121,3 +121,7 @@ required-features = ["flat-gpu"]
 [[test]]
 name = "flat_legalize"
 required-features = ["flat-gpu"]
+
+[[test]]
+name = "flat_build"
+required-features = ["flat-gpu"]

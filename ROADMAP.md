@@ -380,7 +380,9 @@ item 2.4 is the separate transaction for edits that add elements.
 - [x] 2.6 The [CPU builder](src/flat.rs) checks manifold inputs and supports
   spare rows. [Packed validation](src/flat/packed.rs) also checks independently
   supplied buffers, including ranges that wrap in `u32` and supplied
-  attribute strides. Building small meshes on the GPU is a follow-up.
+  attribute strides. [GPU construction](shaders/flat/build.wesl) for small
+  meshes checks GPU-supplied counts and indices, with [tests](tests/flat_build.rs)
+  for CPU agreement, capacity and retries.
 - [x] 2.9 [GPU validation](shaders/flat/validate.wesl) checks the same
   topology as the CPU validator after host layout checks. Each workgroup
   produces a report even when its descriptor is refused. Run once on
@@ -401,7 +403,7 @@ item 2.4 is the separate transaction for edits that add elements.
 
 ### Refactor phase 3 — Public runtime and standalone kernels: complete
 
-- [x] 3.1 [Optional WESL entry points](shaders/kernels) for validation and
+- [x] 3.1 [Optional WESL entry points](shaders/kernels) for construction, validation,
   topology summaries and [bounded projected legalization](shaders/kernels/legalize.wesl),
   linkable directly from the WESL package.
 - [x] 3.2 [Optional Rust runtime](src/flat/gpu.rs) for upload, borrowed

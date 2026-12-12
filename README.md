@@ -79,7 +79,7 @@ Choose the Cargo features for the part that uses wgpu.
 | --- | --- |
 | Default (`patch-gpu`) | Existing `mopmesh::gpu` patch queries and edits |
 | `--no-default-features` | No GPU runtime |
-| `--no-default-features --features flat-gpu` | `mopmesh::flat::gpu` upload, validation, summaries, legalization and growth |
+| `--no-default-features --features flat-gpu` | `mopmesh::flat::gpu` upload, construction, validation, summaries, legalization and growth |
 | `--features flat-gpu` with defaults | Both runtimes |
 
 Both runtimes re-export their wgpu version as `mopmesh::wgpu`.
@@ -210,6 +210,49 @@ offsets, bases and capacities fixed. Validate the layout again if a
 producer can change them. The shader cannot check overlap between meshes.
 See the [GPU integration tests](tests/flat_gpu.rs).
 
+### Build small meshes from GPU triangle buffers
+
+```rust
+use mopmesh::flat::{Counts, gpu::{GpuBatch, TriangleBuilder}};
+
+let capacities = [Counts { vertices: 4, edges: 6, faces: 2 }];
+let buffers = GpuBatch::allocate_empty(&device, &mut encoder, &capacities)?;
+let builder = TriangleBuilder::new(&device, 64)?;
+let pass = builder.for_batch(&buffers, &counts, &triangles)?;
+pass.encode(&mut encoder);
+// In the next kernel, check each report for BUILD_OK before processing that mesh.
+```
+
+The caller supplies two storage buffers, which an earlier GPU pass can
+write in the same submission. Put `[vertex_count, face_count]` as two
+u32 words per mesh in `counts`. Put three consecutive local indices
+per triangle in `triangles`, starting at word `3 * face_base` for each
+mesh. Reserve full face capacity in the binding. Vertex positions are
+separate. Three edges per triangle suffice when counts are unknown.
+`BatchLayout::empty` plans this storage before allocating buffers.
+Use `prepare` or `prepare_into` with `TriangleBuffers` for your own storage.
+
+[Construction](shaders/flat/build.wesl) requires an empty destination.
+It checks index bounds, distinct corners, unique directed sides and
+single vertex fans before writing topology. It numbers edges by first
+appearance in the input, just like the CPU builder. Isolated vertices
+get the `INVALID` seed. Construction leaves all spare rows untouched. A nonempty success
+increments the revision once. An empty mesh is also a success.
+
+Only `BUILD_OK` means the current attempt succeeded. A refusal leaves
+the entire destination topology untouched, including any previous mesh.
+Check the report independently of the descriptor. Reuse the pass to
+retry a failed mesh after correcting the input. Already populated
+neighbors will report `Occupied`. For optional CPU inspection decode
+`BuildReport::from_bytes`. Capacity failures give vertex and face
+requirements and either an exact edge count or a lower bound.
+The scan uses the same claim and edit scratch as flips.
+
+Use this path for batches of small meshes. Incident-list searches cost
+the sum of squared outgoing degrees. A single high-valence vertex can
+dominate the dispatch. The [GPU tests](tests/flat_build.rs) compare
+every live row with the CPU builder and check failure isolation.
+
 ### Record a live summary
 
 ```rust
@@ -257,16 +300,18 @@ let wgsl = compiler.with_resolver(resolver)
 |---|---|---|---:|
 | `mopmesh::kernels::validate` | `validate` | mesh (read), claims, reports | 20 |
 | `mopmesh::kernels::summary` | `summarize` | mesh (read), reports | 8 |
+| `mopmesh::kernels::build` | `build` | mesh (write), claims, edits, counts (read), triangle indices (read), reports | 6 |
 | `mopmesh::kernels::legalize` | `legalize` | mesh (write), claims, edits, points (read), protected edges (read), reports | 6 |
 
 Use `mesh_read_only` for validate and summary. Omit that option when
-compiling legalize. The latter takes an optional u32 override at ID
+compiling build or legalize. Build needs one ordinary workgroup scratch
+word per lane and zero-initialized workgroup memory. Legalize takes an optional u32 override at ID
 1000 for the pass limit, defaulting to 16.
 
 Use one workgroup per mesh along X and supply pipeline constants from
 `WorkgroupConfig::linear(lanes)` with WESL's `EscapeMangler`. Summary
 needs at least two ordinary scratch words per lane and zero-initialized
-workgroup memory. With `flat-gpu`, `Validator::WGSL`, `Summarizer::WGSL`
+workgroup memory. With `flat-gpu`, `TriangleBuilder::WGSL`, `Validator::WGSL`, `Summarizer::WGSL`
 and `GridLegalizer::WGSL` also expose the linked sources. The binding-free functions remain in
 `mopmesh::flat` for custom kernels.
 

@@ -1173,6 +1173,7 @@ fn flat_export_wgsl() {
         "flat_legalize.wgsl",
         &super::validation::packaged("legalize"),
     );
+    write("flat_build.wgsl", &super::validation::packaged("build"));
     write("flat_summary.wgsl", &super::validation::packaged("summary"));
     write(
         "nibe_link.wgsl",
