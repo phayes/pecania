@@ -19,6 +19,7 @@ fn downstream_shader_can_link_packaged_library() {
         "delaunay",
         "flat_counts",
         "workgroup",
+        "insert",
     ] {
         let mut resolver = wesl::resolver::StandardResolver::new(concat!(
             env!("CARGO_MANIFEST_DIR"),

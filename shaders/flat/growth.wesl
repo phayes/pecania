@@ -3,7 +3,9 @@
 // Resolve conflicts and write 0 or 1 to each slot before reservation.
 // Afterward the same slots hold admitted ranks, or INVALID. No topology
 // or application data is changed until the caller starts initialization.
-import super::layout::{INVALID, MeshDesc};
+import super::layout::{INVALID, MeshDesc, MeshWords};
+@if(!mesh_read_only)
+import super::layout::set_mesh_growth;
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::allocate::allocate_ranges_ordered;
@@ -90,8 +92,11 @@ public fn reserve_growth(
         total += allocation.total;
     }
     storageBarrier();
-    plan.missing = scratch_max_missing(ctx);
-    if plan.missing != 0u {
+    // Keep the uniform result separate. The descriptor-derived fields
+    // make the aggregate plan nonuniform in Tint's analysis.
+    let missing = scratch_max_missing(ctx);
+    if missing != 0u {
+        plan.missing = missing;
         // Failed scan outputs are undefined. Leave no apparent winners.
         for (var tile = 0u; tile < n; tile += min(WORKGROUP_SIZE, n - tile)) {
             if ctx.index < n - tile {
@@ -116,4 +121,18 @@ public fn growth_rows(plan: GrowthPlan, edits: u32) -> GrowthRows {
         plan.start.edges + edits * plan.cost.edges,
         plan.start.faces + edits * plan.cost.faces,
     );
+}
+
+// Finish a successful plan for this mesh. All lanes must have completed
+// every admitted edit, including the caller's attribute and provenance
+// writes. Keep the same live counts from reservation to publication.
+// A refusal or an empty prefix leaves both counts and revision untouched.
+@if(!mesh_read_only)
+public fn publish_growth(mesh: MeshWords, m: u32, plan: GrowthPlan, revision: u32, ctx: WorkgroupContext) {
+    storageBarrier();
+    if ctx.index == 0u && plan.ok && plan.admitted > 0u {
+        let end = growth_rows(plan, plan.admitted);
+        set_mesh_growth(mesh, m, vec3(end.vertices, end.edges, end.faces), revision);
+    }
+    storageBarrier();
 }

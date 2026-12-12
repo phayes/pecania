@@ -93,3 +93,7 @@ required-features = ["flat-gpu"]
 [[example]]
 name = "workgroup"
 required-features = ["flat-gpu"]
+
+[[example]]
+name = "insert"
+required-features = ["flat-gpu"]

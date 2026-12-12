@@ -1,6 +1,6 @@
 # Workgroup tier after validation
 
-11 December 2026. Proposed order following [Gate A](workgroup_gate_a.md).
+Updated 12 December 2026. Order following [Gate A](workgroup_gate_a.md).
 The numbered items in the [refactor plan](refactor_plan.md) still track
 the larger goals. Keep the existing patch runtime working throughout.
 
@@ -121,7 +121,10 @@ first step below. The contract for the caller is
   commit all rewrites, synchronize storage and publish the new counts
   and revision once. No lane may abandon an admitted edit.
 
-Use interior face insertion to prove 2.4 and the first part of 2.5. A
+[Interior face insertion](../examples/insert.rs) now exercises 2.4 and the
+first part of 2.5 on Metal. The CPU triangle model checks the admitted
+parents and every transferred attribute, including a shuffled 648-face
+grid at five lane counts. Recheck on another hardware backend. A
 request identifies a face and a point strictly inside it in a declared
 domain. A point on an edge belongs to the later split operation. Snapshot
 the live counts once. Reject bad geometry and resolve conflicting requests

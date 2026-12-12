@@ -1150,7 +1150,11 @@ fn flat_export_wgsl() {
     );
     write("flat_flip_fault.wgsl", &compile("flat_flip_fault"));
     write("flat_consumer.wgsl", &link_consumer());
-    for (name, read_only) in [("flat_counts", true), ("workgroup", false)] {
+    for (name, read_only) in [
+        ("flat_counts", true),
+        ("workgroup", false),
+        ("insert", false),
+    ] {
         write(
             &format!("{name}.wgsl"),
             &super::query_tests::link_example(name, read_only),

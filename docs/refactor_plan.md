@@ -1,6 +1,6 @@
 # Refactor plan: two tiers on one flat kernel
 
-Updated 11 December 2026. The branch passed the Phase 1 Metal gate and
+Updated 12 December 2026. The branch passed the Phase 1 Metal gate and
 implemented [Phase 2 tasks](phase2_plan.md#tasks) through P2.6, including
 CPU and GPU validation of packed meshes. [Gate A](workgroup_gate_a.md)
 measured this work on Metal. The second hardware
@@ -307,6 +307,8 @@ mixed batches, and its benchmark is within noise of the spike's variant A.
     - *Initialise* the new rows and attributes.
     - *Commit* the rewrites of existing rows.
     - *Publish* the new live counts, behind a `storageBarrier()`.
+      The [insertion shader](../examples/shaders/insert.wesl) exercises all
+      four steps, including simultaneous adjacent faces.
     - Counts are snapshotted once per round through a uniform load. Lanes
       stripe over that fixed range, and elements created in a round are
       first visited in the next one. Loops never chase a growing count.
@@ -315,10 +317,11 @@ mixed batches, and its benchmark is within noise of the spike's variant A.
 
 2.5 **Edge split and face insertion.** Interior first. A point on an edge is
     a split, not an insertion. Each adds one vertex, three edges and two
-    faces. Each must write the new rows of all three relations, rewrite the
+    faces. Each must write the new rows of all four relations, rewrite the
     faces it keeps and the edge-to-face entries of the surrounding edges,
     set the incident-edge entries, pass on constraints, and emit provenance
-    (parent and new IDs) and dirty marks.
+    (parent and new IDs) and dirty marks. [Face insertion](../shaders/flat/insert.wesl)
+    is implemented with an integer-grid example. Edge splits remain open.
 
 2.6 **Building a mesh.** The Phase 1 builder gains the current validation
     (oriented manifold, no repeated corners, opposite-winding pairs

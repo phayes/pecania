@@ -16,14 +16,14 @@ connectivity buffers, and provides ready-made queries. The WESL package lives in
 
 **The workgroup tier is in development.** [One workgroup per mesh](#one-workgroup-per-mesh)
 supports packing and validation in Rust and flips, traversal, reductions
-and validation in WESL. The existing patch API remains available.
+and interior face insertion in WESL. The existing patch API remains available.
 The [refactor plan](docs/refactor_plan.md)
 describes how the future device tier will use the same flat layout across
 many workgroups.
 
 MOPMesh is experimental: public APIs and buffer layouts may change. It supports
 oriented manifold triangle meshes, including boundaries and disconnected
-components. Edge flips are the only edit implemented so far.
+components. The workgroup tier supports flips and interior face insertion.
 
 ## Start with a shader
 
@@ -263,6 +263,54 @@ For edits that add elements, [ordered reservation](shaders/flat/growth.wesl)
 assigns new rows in stable key order. It checks topology and application
 room before the caller changes any existing rows. See the [reservation
 contract](docs/workgroup_next.md#4-grow-by-one-fixed-cost-operation).
+
+### Insert points in faces
+
+```sh
+cargo run --release --no-default-features --features flat-gpu --example insert
+cargo test --release --no-default-features --features flat-gpu --example insert -- --include-ignored
+```
+
+The [host example](examples/insert.rs) gives each quad two requests in
+reverse order. One has room for both. The other admits face 0 and leaves
+face 1 pending. One workgroup handles each mesh. The [shader](examples/shaders/insert.wesl)
+uses eight storage buffers and reuses the flip edit buffer for selection
+and status. Each accepted request consumes one vertex, three edges, two
+additional faces and one provenance record.
+
+**Domain.** The application supplies points on a common integer grid.
+`strictly_inside_grid` uses Nibe's exact orientation predicate for either
+winding. It rejects a span greater than 2³¹−1 on either axis across the
+four input points, degenerate triangles and points on or outside a side.
+A point on an edge needs a separate edge split. Choose a different
+placement test for another domain. The [topology operations](shaders/flat/insert.wesl)
+do not read positions or impose an attribute format.
+
+**Transaction.** Start with verified topology and a fixed descriptor.
+A request is keyed by its original face ID. This host rejects duplicate
+keys. Locks on the face or any corner prevent insertion. Old edges retain
+their endpoints and locks. Eligible faces get ranks in increasing ID
+order, limited by topology, application room and available provenance.
+Read decisions only when `result.ok` is 1. Then the rank or `INVALID`
+for each original face starts at `edit_base`. The decisions start at
+`edit_base + result.original_faces`. Both arrays have the original
+length even after the descriptor's face count grows. A refusal code
+of 1 means descriptor or edit storage, 2 means failed or absent topology
+validation, 3 means insufficient attribute or staging room and 4 means
+scan scratch exhaustion. Validate after the last untrusted write, since
+a validation report does not track later changes.
+The shader overwrites the first `admitted` provenance
+records starting at the mesh's face base. Consume these before reusing
+the buffer. A refused or empty plan leaves counts and revision unchanged.
+
+**Transfer.** For corners `a,b,c` and point `p`, the original face becomes
+`a,b,p`. Two new faces hold `b,c,p` and `c,a,p`. The example preserves
+the parent's material and original corner values and takes the new
+corner value from the request. It marks affected vertices, edges and faces
+dirty. After all new rows are initialized, synchronize storage, commit
+the original faces and their incident edge slots, then call
+`publish_growth` from every lane. The next round reads the new counts.
+See [CPU and GPU comparisons](examples/support/insert_tests.rs).
 
 ### Workgroup shaders
 

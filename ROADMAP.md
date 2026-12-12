@@ -1,6 +1,6 @@
 # Implementation roadmap
 
-Refactor progress updated 11 December 2026. The legacy record was last verified against
+Refactor progress updated 12 December 2026. The legacy record was last verified against
 the code on 27 November 2026.
 
 This is the maintained execution checklist. The
@@ -50,8 +50,10 @@ Decided on 8 December 2026. The
 The [Phase 2 tasks](docs/phase2_plan.md#tasks) are complete through **P2.6**
 (GPU topology validation). [Gate A](docs/workgroup_gate_a.md) measured the
 shared fan traversal, validation and reductions on Metal. The
-[next stages](docs/workgroup_next.md) propose bringing the first external Rust
-consumer forward, before edits that grow a mesh.
+[public consumer](examples/workgroup.rs) uses the optional Rust runtime,
+a custom flip rule and corner UVs. [Face insertion](examples/insert.rs)
+now exercises ordered growth, constraints and caller attributes.
+Interior edge splits remain open in 2.5.
 
 Edge flips are built as library code (refactor phase 1, 8 December 2026):
 binding-free WESL under `shaders/flat/` for the packed layout, the edge
@@ -335,28 +337,30 @@ and P1.8 (retiring the spike) and step 1.12 are done.
 The [Phase 2 plan](docs/phase2_plan.md#tasks) numbers its smaller tasks
 with a `P` prefix. P2.0–P2.4 cover the benchmark cleanup and roadmap item
 2.1. P2.5 covers the raw validator in 2.6 and P2.6 covers 2.9. Roadmap
-item 2.4 below is a later milestone for edits that add elements.
+item 2.4 is the separate transaction for edits that add elements.
 
 - [x] 2.1 Flat queries, including a checked descriptor, stored incident
   edge per vertex, traversal, face neighbours, centroids, areas, normals,
   boundary flags, smoothing and per-mesh reductions. Tested through
   `runtime_shaders/flat_query.wesl`. [Gate A timings](docs/workgroup_gate_a.md).
-- [ ] 2.2 Attributes at a per-mesh base in the caller's arrays, with hooks
-  for the caller to initialise, transfer or invalidate values (see
-  [attribute-aware edits](#attribute-aware-edits-and-incremental-gpu-processing)).
-- [ ] 2.3 Constraints: protected edges and vertices (see
-  [rendering attributes and import](#rendering-attributes-and-import)).
-- [ ] 2.4 The edit transaction for edits that add elements: reserve,
-  initialise, commit, publish. Per-mesh capacity for rows and IDs, admission
-  in a stable order, and no change on refusal.
+- [x] 2.2 Caller-owned attributes use per-mesh bases. [Flip maps](shaders/flat/policy.wesl)
+  and [insertion deltas](shaders/flat/insert.wesl) support transfer,
+  initialization and invalidation in application shaders.
+- [x] 2.3 Protected edges, vertices, faces and seams for flips and
+  insertion. Edge splits must add inheritance in 2.5.
+- [x] 2.4 [Fixed-cost edit transaction](shaders/flat/growth.wesl) with
+  stable admission, initialization, commit and publication. Tested
+  with face insertion, including each resource limiting the prefix.
 - [ ] 2.5 Interior edge splits and arbitrary face insertion, with provenance
   and dirty marks.
-  - Insert a vertex anywhere inside a triangle and replace it with three
+  - [x] Insert a vertex anywhere inside a triangle and replace it with three
     triangles. Accept caller-supplied positions and attributes, including a
     heightfield sample at the point of maximum approximation error.
-  - Validate interior placement in the operation's declared geometric or
+  - [x] Validate interior placement in the operation's declared geometric or
     projected domain. A point on an edge is a split of that edge.
-  - Preserve winding and initialise attributes through caller policies.
+  - [x] Preserve winding and initialise attributes through caller policies
+    for [interior face insertion](examples/shaders/insert.wesl).
+  - [ ] Split an interior edge, preserving the constraints on both pieces.
 - [x] 2.6 The [CPU builder](src/flat.rs) checks manifold inputs and supports
   spare rows. [Packed validation](src/flat/packed.rs) also checks independently
   supplied buffers, including ranges that wrap in `u32` and supplied
@@ -377,18 +381,15 @@ item 2.4 below is a later milestone for edits that add elements.
   footprint {b} ∪ link(b) exact (see the
   [growth simulation](docs/growth_simulation.md)).
 
-### Refactor phase 3 — Public runtime and standalone kernels: not started
+### Refactor phase 3 — Public runtime and standalone kernels: in progress
 
 - [ ] 3.1 Optional WESL entry-point modules that declare bindings.
-- [ ] 3.2 The Rust runtime behind a Cargo feature: batch upload, encoding
-  into the caller's encoder, borrowed buffers, and written contracts for
-  scratch capacity, lifetime and concurrent use.
+- [x] 3.2 [Optional Rust runtime](src/flat/gpu.rs) for upload, borrowed
+  buffers and validation with the caller's encoder. See the [storage and
+  lifetime contract](README.md#upload-and-validate-with-wgpu).
 - [ ] 3.3 Examples and the README rewritten on the new API.
-- [ ] 3.4 Decide what the public Rust API keeps from the CPU side. The
-  legacy note stands: the public Rust API is for running the GPU shaders,
-  and CPU code used only to check the GPU belongs behind a non-default
-  feature. The CPU validator and layout check are for callers, so they
-  become public here with the builder.
+- [x] 3.4 The public [builder, layout and validators](src/flat.rs) are
+  available without either GPU runtime. Reference edit models stay in tests.
 
 ### Refactor phase 4 — Device tier on the kernel: not started
 

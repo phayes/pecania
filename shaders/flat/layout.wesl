@@ -62,8 +62,8 @@
 // `mesh_desc_checked` and edits nothing when it refuses. A descriptor that
 // is wrong in itself is then refused before anything is written, and,
 // provided no two meshes' ranges overlap, an edit writes only its own
-// mesh's rows below their counts and its own scratch ranges, and every loop
-// ends. Beyond that, the results on an invalid mesh are unspecified.
+// mesh's live rows, reserved new rows within capacity, descriptor counts,
+// revision and scratch ranges. Every loop ends. Beyond that, the results on an invalid mesh are unspecified.
 //
 // `mesh_desc_checked` cannot see other meshes' ranges or the caller's own
 // arrays. Whether ranges overlap, and whether the caller's arrays have room,
@@ -379,6 +379,26 @@ public fn set_mesh_revision(mesh: MeshWords, m: u32, revision: u32) {
     if !mesh_desc_checked_rows(mesh, m).ok { return; }
     let header = mesh_header(mesh);
     let at = header.desc_base + m * header.desc_stride;
+    (*mesh)[at + REVISION_WORD] = revision;
+}
+
+// Publish nondecreasing live counts and the caller's revision in one
+// lane after synchronizing all writes. Counts are vertex, edge, face.
+// Readers may resume after another storage barrier or in a later dispatch.
+// Requires a checked layout and complete initialization of every new row.
+@if(!mesh_read_only)
+public fn set_mesh_growth(mesh: MeshWords, m: u32, counts: vec3u, revision: u32) {
+    let checked = mesh_desc_checked_rows(mesh, m);
+    let d = checked.desc;
+    if !checked.ok || any(counts < vec3(d.vertex_count, d.edge_count, d.face_count))
+        || any(counts > vec3(d.vertex_capacity, d.edge_capacity, d.face_capacity)) {
+        return;
+    }
+    let header = mesh_header(mesh);
+    let at = header.desc_base + m * header.desc_stride;
+    (*mesh)[at + 3u] = counts.x;
+    (*mesh)[at + 4u] = counts.y;
+    (*mesh)[at + 5u] = counts.z;
     (*mesh)[at + REVISION_WORD] = revision;
 }
 
