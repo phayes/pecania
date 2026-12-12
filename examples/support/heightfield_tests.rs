@@ -252,7 +252,7 @@ pub(super) fn verify(tiles: &[Tile], out: &Output) {
 fn every_insertion_matches_full_cpu_reevaluation_and_preserves_constraints() {
     let tiles = [terrain(5, 2), terrain(4, 4), terrain(3, 32)];
     let scene = Scene::new(&tiles, 1, 64, false);
-    let out = App::new().run(&scene, 64, 8, 128);
+    let out = App::new().prepare(64).run(&scene, 8, 128);
     verify(&tiles, &out);
     assert_eq!(out.states[0].pauses, 1);
     assert!(out.states[0].evaluated < out.states[0].full_work / 2);
@@ -273,7 +273,9 @@ fn ordering_workgroup_size_and_growth_do_not_change_the_result() {
         *z = if *x == 2 || *y == 2 { 7 } else { 0 };
     }
     let mut tiles = [plane, tied, terrain(5, 1)];
-    let full = app.run(&Scene::new(&tiles, 128, 128, true), 64, 0, 160);
+    let full = app
+        .prepare(64)
+        .run(&Scene::new(&tiles, 128, 128, true), 0, 160);
     verify(&tiles, &full);
     assert!(full.states.iter().all(|s| s.evaluated == s.full_work));
     assert_eq!(full.states[0].measurements, 1);
@@ -283,7 +285,9 @@ fn ordering_workgroup_size_and_growth_do_not_change_the_result() {
             tile.samples.rotate_left(3);
             tile.samples.reverse();
         }
-        let result = app.run(&Scene::new(&tiles, extra, 128, false), lanes, 6, 160);
+        let result = app
+            .prepare(lanes)
+            .run(&Scene::new(&tiles, extra, 128, false), 6, 160);
         verify(&tiles, &result);
         same_live(&result, &full);
     }
@@ -326,26 +330,26 @@ pub(super) fn same_live(result: &Output, full: &Output) {
 fn exhausted_pending_failed_and_converged_are_distinct() {
     let app = App::new();
     let tiles = [terrain(4, 0), terrain(4, 40)];
-    let full = app.run(&Scene::new(&tiles, 0, 0, false), 3, 8, 0);
+    let full = app.prepare(3).run(&Scene::new(&tiles, 0, 0, false), 8, 0);
     assert_eq!(full.states[0].status, 3);
     assert_eq!(full.states[0].pauses, 1);
     assert_eq!(full.states[0].passes, 1);
     assert_eq!(full.states[1].status, DONE);
     assert_eq!(full.pending, 0);
     assert_eq!(full.batch.layout().meshes()[0].vertex_count, 4);
-    let partial = app.run(&Scene::new(&tiles, 2, 2, false), 3, 1, 0);
+    let partial = app.prepare(3).run(&Scene::new(&tiles, 2, 2, false), 1, 0);
     assert_eq!(partial.states[0].status, 0);
     assert_eq!(partial.states[1].status, DONE);
     assert_eq!(partial.pending, 1);
     assert_eq!(partial.batch.layout().meshes()[0].vertex_count, 5);
     let mut bad = Scene::new(&tiles, 2, 2, false);
     bad.states[0].capacity = 1;
-    let result = app.run(&bad, 64, 8, 0);
+    let result = app.prepare(64).run(&bad, 8, 0);
     assert_eq!(result.states[0].status, 4);
     assert_eq!(result.states[1].status, DONE);
     let mut conflict = Scene::new(&tiles, 2, 2, false);
     conflict.samples[0].point[2] += 1;
-    let result = app.run(&conflict, 64, 8, 0);
+    let result = app.prepare(64).run(&conflict, 8, 0);
     assert_eq!(result.states[0].status, 6);
     assert_eq!(result.states[1].status, DONE);
 }
@@ -371,7 +375,9 @@ fn insertion_and_edge_split_keep_exact_integer_extremes() {
         samples,
         tolerance: 0,
     }];
-    let out = App::new().run(&Scene::new(&tiles, 1, 8, false), 64, 5, 64);
+    let out = App::new()
+        .prepare(64)
+        .run(&Scene::new(&tiles, 1, 8, false), 5, 64);
     let state = out.states[0];
     assert_eq!(state.status, DONE);
     assert_eq!(state.peak.parts().0, 0);
@@ -386,12 +392,13 @@ fn insertion_and_edge_split_keep_exact_integer_extremes() {
 #[ignore = "requires a GPU adapter"]
 fn corner_only_and_every_initial_capacity_of_a_small_lattice() {
     let app = App::new();
+    let prepared = app.prepare(3);
     let mut lattice = terrain(2, 0);
     for [x, y, z] in &mut lattice.samples {
         *z = (*x).pow(2) + (*y).pow(2);
     }
     let tiles = [terrain(1, 0), lattice];
-    let full = app.run(&Scene::new(&tiles, 5, 5, false), 3, 0, 32);
+    let full = prepared.run(&Scene::new(&tiles, 5, 5, false), 0, 32);
     verify(&tiles, &full);
     assert_eq!(full.states[0].winner, INVALID);
     assert_eq!(full.states[0].peak.parts(), (0, 1));
@@ -400,7 +407,7 @@ fn corner_only_and_every_initial_capacity_of_a_small_lattice() {
         // Grow before the first step, during edits or legalization and
         // after the old allocation can no longer admit the winner.
         for budget in [extra, 16] {
-            let out = app.run(&Scene::new(&tiles, extra, 5, false), 3, budget, 32);
+            let out = prepared.run(&Scene::new(&tiles, extra, 5, false), budget, 32);
             verify(&tiles, &out);
             assert_eq!(out.vertices, full.vertices);
             assert_eq!(out.labels, full.labels);
@@ -587,9 +594,8 @@ fn nested_refinement_preserves_each_parent_domain_and_both_sides_of_every_split(
         cutoff: 18,
     });
     let run = |lanes, full| {
-        app.run_levels(
+        app.prepare(lanes).run_levels(
             &Scene::new(&tiles, 1, 64, full),
-            lanes,
             8,
             128,
             Some(Child {
@@ -632,9 +638,8 @@ fn unfinished_parents_and_child_capacity_are_local_failures() {
         tolerance,
         cutoff: 5,
     });
-    let (parent, fine) = app.run_levels(
+    let (parent, fine) = app.prepare(3).run_levels(
         &scene,
-        3,
         0,
         6,
         Some(Child {
@@ -666,14 +671,14 @@ fn a_breakline_split_inherits_two_different_materials_and_keeps_the_coarse_copy(
     let tiles = [tile.clone(), tile];
     let scene = Scene::new(&tiles, 1, 1, false);
     let app = App::new();
-    let saved = app.run(&scene, 64, 0, 4);
+    let prepared = app.prepare(64);
+    let saved = prepared.run(&scene, 0, 4);
     let requests = [0, 99].map(|tolerance| ChildRequest {
         tolerance,
         cutoff: 10,
     });
-    let (coarse, child) = app.run_levels(
+    let (coarse, child) = prepared.run_levels(
         &scene,
-        64,
         0,
         4,
         Some(Child {
@@ -697,4 +702,46 @@ fn a_breakline_split_inherits_two_different_materials_and_keeps_the_coarse_copy(
         .collect::<Vec<_>>();
     materials.sort_unstable();
     assert_eq!(materials, [1, 1, 2, 2]);
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn rebinding_the_scheduler_preserves_earlier_bindings() {
+    let app = App::new();
+    let d = &app.device;
+    let schedule = Kernel::new(d, &app.refine, "schedule", None);
+    let inputs = |statuses: &[u32]| {
+        statuses
+            .iter()
+            .map(|&status| State {
+                status,
+                ..State::zeroed()
+            })
+            .collect::<Vec<_>>()
+    };
+    let a = inputs(&[DONE, 0]);
+    let b = inputs(&[DONE, DONE, 0, DONE]);
+    let states_a = storage(d, "first states", &a);
+    let states_b = storage(d, "second states", &b);
+    let jobs_a = storage(d, "first queue", &[0, 1, 1, INVALID, INVALID, 77]);
+    let jobs_b = storage(d, "second queue", &[1u32, 1, 1, 90, INVALID, 91, 92]);
+    let first = schedule.bind(&[(4, &states_a), (5, &jobs_a)]);
+    let second = schedule.bind(&[(4, &states_b), (5, &jobs_b)]);
+    drop(schedule);
+    let mut encoder = d.create_command_encoder(&Default::default());
+    first.encode(&mut encoder, 2);
+    second.encode(&mut encoder, 4);
+    first.encode(&mut encoder, 2);
+    let words = support::finish(
+        d,
+        &app.queue,
+        encoder,
+        &[&jobs_a, &jobs_b, &states_a, &states_b],
+    );
+    let mut tail = words.as_slice();
+    assert_eq!(support::take::<u32>(&mut tail, 6), [2, 1, 1, 1, 1, 77]);
+    assert_eq!(support::take::<u32>(&mut tail, 7), [2, 1, 1, 90, 2, 91, 92]);
+    assert_eq!(support::take::<State>(&mut tail, a.len()), a);
+    assert_eq!(support::take::<State>(&mut tail, b.len()), b);
+    assert!(tail.is_empty());
 }

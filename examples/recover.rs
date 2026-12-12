@@ -13,7 +13,7 @@ use mopmesh::{
     },
     wgpu,
 };
-use support::{Pass, storage};
+use support::{Kernel, storage};
 use workgroup::config::WorkgroupConfig;
 
 #[derive(Clone)]
@@ -125,20 +125,20 @@ impl App {
         let requests = storage(device, "segments", &scene.requests);
         let n = scene.requests.len();
         let results = storage(device, "results", &vec![[INVALID; 3]; n]);
-        let pass = Pass::new(
+        let pass = Kernel::new(
             device,
             &self.module,
             "recover",
             Some(WorkgroupConfig::linear(lanes)),
-            &[
-                (0, gpu.mesh()),
-                (1, check.reports()),
-                (2, &points),
-                (3, &labels),
-                (4, &requests),
-                (5, &results),
-            ],
-        );
+        )
+        .bind(&[
+            (0, gpu.mesh()),
+            (1, check.reports()),
+            (2, &points),
+            (3, &labels),
+            (4, &requests),
+            (5, &results),
+        ]);
         let buffers = [gpu.mesh(), &labels, &results, check.reports()];
         let stride: u64 = buffers.iter().map(|b| b.size()).sum();
         let history = device.create_buffer(&wgpu::BufferDescriptor {

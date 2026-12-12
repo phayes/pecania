@@ -77,12 +77,13 @@ fn quartiles(values: &[f64]) -> [f64; 3] {
     })
 }
 
-fn compare(label: &str, a: &Measurements, b: &Measurements) {
-    let delta: Vec<_> = a.gpu.iter().zip(&b.gpu).map(|(a, b)| a - b).collect();
+fn compare(label: &str, a: &[f64], b: &[f64]) {
+    assert_eq!(a.len(), b.len());
+    let delta: Vec<_> = a.iter().zip(b).map(|(a, b)| a - b).collect();
     let [l, m, h] = quartiles(&delta);
     let positive = delta.iter().filter(|&&d| d > 0.).count();
     println!(
-        "{label} paired gpu={m:.1} [{l:.1},{h:.1}] positive={positive}/{}",
+        "{label} paired={m:.1} [{l:.1},{h:.1}] positive={positive}/{}",
         delta.len()
     );
 }
@@ -98,6 +99,12 @@ fn growing_tiles_benchmark() {
     println!("ns per GPU tick {}", app.queue.get_timestamp_period());
     let base = [terrain(5, 2), terrain(4, 4), terrain(3, 32), terrain(5, 2)];
     let lanes = 64;
+    let start = Instant::now();
+    let prepared = app.prepare(lanes);
+    println!(
+        "one-time pipeline preparation {:.2} ms",
+        start.elapsed().as_secs_f64() * 1000.
+    );
     const WARMUPS: usize = 6;
     const RUNS: usize = 24;
     println!("{lanes} lanes, {WARMUPS} warmups then {RUNS} samples, microseconds");
@@ -111,11 +118,16 @@ fn growing_tiles_benchmark() {
         let dirty = Scene::new(&tiles, 64, 64, false);
         let grow = Scene::new(&tiles, 1, 64, false);
         let empty = Scene::new(&idle, 64, 64, false);
-        let reference = app.run(&full, lanes, 4, 60);
+        let initial = Instant::now();
+        let reference = prepared.run(&full, 4, 60);
+        println!(
+            "n={n} reference wall {:.2} ms",
+            initial.elapsed().as_secs_f64() * 1000.
+        );
         tests::verify(&tiles, &reference);
         let last = reference.states.iter().map(|s| s.passes).max().unwrap();
         assert!((5..=64).contains(&last));
-        let control = app.run(&empty, lanes, 1, 1);
+        let control = prepared.run(&empty, 1, 1);
         tests::verify(&idle, &control);
         assert!(
             control
@@ -124,7 +136,7 @@ fn growing_tiles_benchmark() {
                 .all(|s| s.passes == 1 && s.inserted + s.splits == 0)
         );
         // Tight uses an offline oracle for these particular inputs.
-        // All variants create pipelines for both phases.
+        // All variants reuse the same prepared pipelines.
         let scenes = [
             ("rescan", &full, 64, &reference),
             ("dirty", &dirty, 64, &reference),
@@ -144,7 +156,7 @@ fn growing_tiles_benchmark() {
                 timer.micros.set(0.);
                 let start = Instant::now();
                 timer.start.set(Some(start));
-                let result = app.run(scene, lanes, first, budget - first);
+                let result = prepared.run(scene, first, budget - first);
                 let wall = start.elapsed().as_secs_f64() * 1e6;
                 let gpu = timer.micros.get();
                 let encode = timer.encode.get();
@@ -192,7 +204,56 @@ fn growing_tiles_benchmark() {
             ("dirty-tight", 1, 3),
             ("idle64-idle2", 4, 5),
         ] {
-            compare(&format!("n={n} {label}"), &samples[a], &samples[b]);
+            compare(
+                &format!("n={n} {label} gpu"),
+                &samples[a].gpu,
+                &samples[b].gpu,
+            );
+        }
+        if n == 256 {
+            // Both paths use the same warm modules and the same seven kernels.
+            // Driver caches may survive pipeline recreation.
+            let mut reuse = Measurements::default();
+            let mut recreate = Measurements::default();
+            for round in 0..WARMUPS + RUNS {
+                for k in 0..2 {
+                    let fresh = (round + k) % 2 == 0;
+                    let (name, sample) = if fresh {
+                        ("recreate", &mut recreate)
+                    } else {
+                        ("reuse", &mut reuse)
+                    };
+                    let start = Instant::now();
+                    timer.start.set(Some(start));
+                    let kernels = fresh.then(|| app.prepare(lanes));
+                    let out = kernels.as_ref().unwrap_or(&prepared).run(&dirty, 4, 60);
+                    drop(kernels);
+                    let wall = start.elapsed().as_secs_f64() * 1e6;
+                    let encode = timer.encode.get();
+                    tests::same_live(&out, &reference);
+                    if round >= WARMUPS {
+                        sample.encode.push(encode);
+                        sample.total.push(wall);
+                        sample.gpu.push(timer.micros.get());
+                        println!(
+                            "raw,{n},{},{name},{:.2},{encode:.2},{wall:.2}",
+                            round - WARMUPS,
+                            timer.micros.get()
+                        );
+                    }
+                }
+            }
+            for (name, sample) in [("reuse", &reuse), ("recreate", &recreate)] {
+                println!(
+                    "n={n} {name} gpu={:.1} encode={:.1} wall={:.1}",
+                    quartiles(&sample.gpu)[1],
+                    quartiles(&sample.encode)[1],
+                    quartiles(&sample.total)[1]
+                );
+            }
+            compare("recreate-reuse setup", &recreate.encode, &reuse.encode);
+            compare("recreate-reuse wall", &recreate.total, &reuse.total);
+            compare("recreate-reuse gpu", &recreate.gpu, &reuse.gpu);
         }
     }
 }

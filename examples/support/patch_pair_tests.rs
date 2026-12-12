@@ -324,21 +324,15 @@ fn a_consumer_rejects_old_or_unwritten_decisions() {
         label: None,
         source: wgpu::ShaderSource::Wgsl(support::shader("patch_pair").into()),
     });
-    let observe = Pass::new(
-        &device,
-        &shader,
-        "observe",
-        None,
-        &[
-            (0, &trial),
-            (1, &old),
-            (3, &specs),
-            (7, &decisions),
-            (8, &mesh),
-            (9, &labels),
-            (10, &seen),
-        ],
-    );
+    let observe = Kernel::new(&device, &shader, "observe", None).bind(&[
+        (0, &trial),
+        (1, &old),
+        (3, &specs),
+        (7, &decisions),
+        (8, &mesh),
+        (9, &labels),
+        (10, &seen),
+    ]);
     let mut encoder = device.create_command_encoder(&Default::default());
     observe.encode(&mut encoder, 8u32);
     let out = support::finish(&device, &queue, encoder, &[&seen]);

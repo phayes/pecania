@@ -230,3 +230,43 @@ Their costs can overlap other work, so do not subtract the control.
 - With pipeline creation in each run, setup alone took 21.76 ms
   for 256 preallocated dirty tiles, out of 40.95 ms median wall time.
   Measure reuse before changing the cache or the mesh layout.
+
+## Pipeline reuse
+
+The preceding baseline is reproducible at `aefdb14`. The current
+example prepares all seven pipelines once for a chosen workgroup size.
+Retain the value from `app.prepare(lanes)` across workloads. Each run
+binds its own buffers, including fresh bindings after growth and at the
+parent-to-child transition. No work list, counter, cache or mesh from a
+previous run is part of the prepared operation.
+
+The [example helper](../examples/support/workgroup.rs) keeps the device,
+pipeline and its inferred layout together. A bound pass keeps the pipeline
+and its own bind group. Rebinding cannot change a previously prepared pass.
+The [regression test](../examples/support/heightfield_tests.rs) records
+two workloads of different lengths in A, B, A order and checks both
+queues, untouched sentinel words and input states. This follows
+[Apple's advice on persistent pipeline objects](https://developer.apple.com/library/archive/documentation/3DDrawing/Conceptual/MTLBestPracticesGuide/PersistentObjects.html).
+[WebGPU's default layout rule](https://www.w3.org/TR/webgpu/#default-pipeline-layout)
+also rules out borrowing another pipeline's automatically inferred bind
+group, even if the binding numbers match.
+
+The benchmark finishes with a paired comparison on 256 dirty tiles at 64
+rounds on the same M1 Max. Each trial uses the same shader modules,
+allocates new buffers and runs the same GPU commands. The control recreates
+the seven pipelines once per batch. Both variants warm up six times, then
+run 24 times in alternating order. Values are milliseconds.
+
+| Interval | Recreate median | Reuse median | Paired saving, median [middle half] |
+|---|---:|---:|---:|
+| Setup and recording | 14.74 | 0.49 | 14.25 [13.95, 14.55] |
+| GPU span | 11.14 | 10.75 | 0.43 [−0.53, 1.55] |
+| Total wall | 31.05 | 16.32 | 14.91 [13.87, 15.82] |
+
+Reusing pipelines reduced setup and wall time in all 24 pairs. GPU changes
+are too variable to infer a speedup. The remaining wall time includes
+submission, validation outside the timed GPU span, waiting and readback.
+These are warm costs. The initial synchronous preparation took 21 ms in
+this process and 672 ms in an earlier launch. The first reference call
+also took 58 ms in this process. Driver caches and work deferred to first
+use can affect both numbers. Neither is a cold-start guarantee.

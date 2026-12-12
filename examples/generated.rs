@@ -11,7 +11,7 @@ use mopmesh::{
     },
     wgpu::{self, BufferUsages as Usage},
 };
-use support::{Pass, storage, take};
+use support::{Kernel, storage, take};
 use workgroup::config::WorkgroupConfig;
 
 const MESHES: u32 = 8;
@@ -59,13 +59,7 @@ fn run(test_faults: bool) -> [usize; N] {
         source: wgpu::ShaderSource::Wgsl(support::shader("generated").into()),
     });
     let pass = |entry, bindings: &[(u32, &wgpu::Buffer)]| {
-        Pass::new(
-            &device,
-            &module,
-            entry,
-            Some(WorkgroupConfig::linear(64)),
-            bindings,
-        )
+        Kernel::new(&device, &module, entry, Some(WorkgroupConfig::linear(64))).bind(bindings)
     };
     let generate = pass(
         "generate",

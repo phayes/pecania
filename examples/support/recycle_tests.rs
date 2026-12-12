@@ -102,13 +102,7 @@ fn split_and_contract_reuse_only_fresh_handles_in_one_submission() {
             buffers.push((1, gpu.claims()));
             "contract"
         };
-        Pass::new(
-            &device,
-            &module,
-            entry,
-            Some(WorkgroupConfig::linear(64)),
-            &buffers,
-        )
+        Kernel::new(&device, &module, entry, Some(WorkgroupConfig::linear(64))).bind(&buffers)
     };
     let request = |rev: u32| {
         let jobs = std::array::from_fn::<_, N, _>(|m| {
@@ -135,7 +129,7 @@ fn split_and_contract_reuse_only_fresh_handles_in_one_submission() {
     let inverse1 = slots();
     let replay = slots();
     let mut snapshots = vec![];
-    let mut record = |encoder: &mut Encoder, pass: Pass, inverse: &Buffer| {
+    let mut record = |encoder: &mut Encoder, pass: support::Pass, inverse: &Buffer| {
         pass.encode(encoder, N as u32);
         check.encode(encoder);
         snapshots.push(snapshot(

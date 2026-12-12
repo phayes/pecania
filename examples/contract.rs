@@ -16,7 +16,7 @@ use mopmesh::{
     },
     wgpu,
 };
-use support::{Pass, storage, take};
+use support::{Kernel, storage, take};
 use workgroup::config::WorkgroupConfig;
 
 #[path = "support/scene.rs"]
@@ -90,7 +90,7 @@ fn execute<T: bytemuck::Pod>(
         bindings.push((7, buffer));
         config = config.with_scratch_words(lanes);
     }
-    let edit = Pass::new(device, &module, name, Some(config), &bindings);
+    let edit = Kernel::new(device, &module, name, Some(config)).bind(&bindings);
     let mut encoder = device.create_command_encoder(&Default::default());
     check.encode(&mut encoder);
     edit.encode(&mut encoder, count as u32);

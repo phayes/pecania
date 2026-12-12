@@ -486,22 +486,22 @@ fn alternating_square_has_zero_sample_error_and_large_interior_error() {
             label: Some("check crossing"),
             source: wgpu::ShaderSource::Wgsl(support::shader("simplify").into()),
         });
-        let measure = Pass::new(
+        let measure = Kernel::new(
             &device,
             &module,
             "measure",
             Some(WorkgroupConfig::linear(3)),
-            &[
-                (0, gpu.mesh()),
-                (1, &pts),
-                (2, &jobs),
-                (5, &status),
-                (6, check.reports()),
-                (8, &old),
-                (9, &pts),
-                (10, &errors),
-            ],
-        );
+        )
+        .bind(&[
+            (0, gpu.mesh()),
+            (1, &pts),
+            (2, &jobs),
+            (5, &status),
+            (6, check.reports()),
+            (8, &old),
+            (9, &pts),
+            (10, &errors),
+        ]);
         let mut encoder = device.create_command_encoder(&Default::default());
         check.encode(&mut encoder);
         measure.encode(&mut encoder, 1);

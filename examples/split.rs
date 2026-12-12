@@ -14,7 +14,7 @@ use mopmesh::{
     },
     wgpu,
 };
-use support::{Pass, storage};
+use support::{Kernel, storage};
 use workgroup::config::WorkgroupConfig;
 
 // Positions on a common integer grid. One kind of split per mesh in a
@@ -228,22 +228,16 @@ impl App {
         let edges = storage(device, "edges", &data.edges);
         let faces = storage(device, "faces", &data.faces);
         let rounds = storage(device, "rounds", &data.rounds);
-        let pass = Pass::new(
-            device,
-            &self.module,
-            "split",
-            Some(config),
-            &[
-                (0, gpu.mesh()),
-                (1, gpu.claims()),
-                (2, gpu.edits()),
-                (3, check.reports()),
-                (4, &vertices),
-                (5, &edges),
-                (6, &faces),
-                (7, &rounds),
-            ],
-        );
+        let pass = Kernel::new(device, &self.module, "split", Some(config)).bind(&[
+            (0, gpu.mesh()),
+            (1, gpu.claims()),
+            (2, gpu.edits()),
+            (3, check.reports()),
+            (4, &vertices),
+            (5, &edges),
+            (6, &faces),
+            (7, &rounds),
+        ]);
         let n = gpu.layout().meshes().len();
         let mut encoder = device.create_command_encoder(&Default::default());
         check.encode(&mut encoder);

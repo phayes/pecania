@@ -14,7 +14,7 @@ use mopmesh::{
     wgpu,
 };
 use scene::Scene;
-use support::{Pass, storage, take};
+use support::{Kernel, storage, take};
 use workgroup::config::WorkgroupConfig;
 
 const RUNNING: u32 = 1;
@@ -202,38 +202,26 @@ fn record(
         (5, &controls),
         (6, check.reports()),
     ];
-    let initialize = Pass::new(device, &policy, "initialize", Some(collective), &bindings);
-    let propose = Pass::new(device, &policy, "propose", Some(linear), &bindings);
-    let coarsen = Pass::new(
-        device,
-        &edit,
-        "coarsen",
-        Some(collective),
-        &[
-            (0, gpu.mesh()),
-            (1, gpu.claims()),
-            (2, &handles),
-            (3, &labels),
-            (4, &jobs),
-            (5, check.reports()),
-            (6, &reports),
-            (7, &scratch),
-        ],
-    );
-    let advance = Pass::new(
-        device,
-        &policy,
-        "advance",
-        Some(linear),
-        &[
-            (0, gpu.mesh()),
-            (2, &jobs),
-            (4, &clusters),
-            (5, &controls),
-            (6, check.reports()),
-            (7, &reports),
-        ],
-    );
+    let initialize = Kernel::new(device, &policy, "initialize", Some(collective)).bind(&bindings);
+    let propose = Kernel::new(device, &policy, "propose", Some(linear)).bind(&bindings);
+    let coarsen = Kernel::new(device, &edit, "coarsen", Some(collective)).bind(&[
+        (0, gpu.mesh()),
+        (1, gpu.claims()),
+        (2, &handles),
+        (3, &labels),
+        (4, &jobs),
+        (5, check.reports()),
+        (6, &reports),
+        (7, &scratch),
+    ]);
+    let advance = Kernel::new(device, &policy, "advance", Some(linear)).bind(&[
+        (0, gpu.mesh()),
+        (2, &jobs),
+        (4, &clusters),
+        (5, &controls),
+        (6, check.reports()),
+        (7, &reports),
+    ]);
 
     // Only the audit needs the original rows. Preserve a snapshot before
     // editing and run one final comparison in the same submission.
@@ -244,22 +232,16 @@ fn record(
         "height and scalar maxima",
         &vec![Quality::zeroed(); count],
     );
-    let measure = Pass::new(
-        device,
-        &policy,
-        "measure",
-        Some(linear),
-        &[
-            (0, gpu.mesh()),
-            (1, &labels),
-            (2, &jobs),
-            (5, &controls),
-            (6, check.reports()),
-            (8, &original),
-            (9, &points),
-            (10, &errors),
-        ],
-    );
+    let measure = Kernel::new(device, &policy, "measure", Some(linear)).bind(&[
+        (0, gpu.mesh()),
+        (1, &labels),
+        (2, &jobs),
+        (5, &controls),
+        (6, check.reports()),
+        (8, &original),
+        (9, &points),
+        (10, &errors),
+    ]);
     let mut encoder = device.create_command_encoder(&Default::default());
     check.encode(&mut encoder);
     initialize.encode(&mut encoder, groups);

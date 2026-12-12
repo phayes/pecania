@@ -10,7 +10,7 @@ use mopmesh::{
     wgpu,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use support::{Pass, storage, take};
+use support::{Kernel, storage, take};
 use workgroup::config::WorkgroupConfig;
 
 type Tags = [u32; 4];

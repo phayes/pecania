@@ -1072,10 +1072,11 @@ the design was fixed, and refactor steps 0.3 and 0.4 come before the core.
 - [x] [Measure independent growth](docs/heightfield.md#timing-independent-tiles)
   on 1 to 256 small tiles. Compare cached and recomputed errors, relocation,
   host setup, empty rounds and a known convergence budget on Metal.
+- [x] [Reuse prepared pipelines](docs/heightfield.md#pipeline-reuse) across
+  batches, bind fresh resources after growth and measure setup separately.
 - [ ] Extend the measurements to recycled IDs, sparse edit requests,
   larger real inputs and GPU construction through refinement with a
-  downstream consumer. Check the cost of repeated pipeline creation
-  and recording rounds after convergence.
+  downstream consumer. Reduce scheduling overhead after convergence.
 - [ ] Measure where scratch lives: storage against workgroup memory for the
   claim table on small meshes (refactor step 1.3).
 - [ ] Evaluate optional subgroups using native 32-bit values.

@@ -41,13 +41,21 @@ pub struct Pass {
     bindings: wgpu::BindGroup,
 }
 
-impl Pass {
+/// Prepared once per device, module, entry point and set of overrides.
+/// Keep the inferred layout with the exact pipeline that created it.
+pub struct Kernel {
+    device: wgpu::Device,
+    pipeline: wgpu::ComputePipeline,
+    layout: wgpu::BindGroupLayout,
+    name: String,
+}
+
+impl Kernel {
     pub fn new(
         device: &wgpu::Device,
         module: &wgpu::ShaderModule,
         name: &str,
         config: Option<WorkgroupConfig>,
-        buffers: &[(u32, &wgpu::Buffer)],
     ) -> Self {
         let names = config
             .map(|cfg| {
@@ -70,6 +78,16 @@ impl Pass {
                 ..Default::default()
             },
         });
+        Self {
+            device: device.clone(),
+            layout: pipeline.get_bind_group_layout(0),
+            pipeline,
+            name: name.into(),
+        }
+    }
+
+    /// Rebind after replacing any allocation, including during growth.
+    pub fn bind(&self, buffers: &[(u32, &wgpu::Buffer)]) -> Pass {
         let entries: Vec<_> = buffers
             .iter()
             .map(|&(binding, buffer)| wgpu::BindGroupEntry {
@@ -77,14 +95,19 @@ impl Pass {
                 resource: buffer.as_entire_binding(),
             })
             .collect();
-        let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(name),
-            layout: &pipeline.get_bind_group_layout(0),
+        let bindings = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(&self.name),
+            layout: &self.layout,
             entries: &entries,
         });
-        Self { pipeline, bindings }
+        Pass {
+            pipeline: self.pipeline.clone(),
+            bindings,
+        }
     }
+}
 
+impl Pass {
     pub fn encode<'a>(
         &self,
         encoder: &mut wgpu::CommandEncoder,

@@ -10,7 +10,7 @@ use mopmesh::{
     },
     wgpu,
 };
-use support::{Pass, storage};
+use support::{Kernel, Pass, storage};
 use workgroup::config::WorkgroupConfig;
 
 const LANES: u32 = 64;
@@ -143,37 +143,27 @@ impl Demo {
             source: wgpu::ShaderSource::Wgsl(support::shader("workgroup").into()),
         });
         let common = [(0, gpu.mesh()), (5, check.reports()), (6, &results)];
-        let before = Pass::new(
-            device,
-            &module,
-            "measure_before",
-            Some(measure_config),
-            &common,
-        );
-        let after = Pass::new(
-            device,
-            &module,
-            "measure_after",
-            Some(measure_config),
-            &common,
-        );
-        let consume = Pass::new(device, &module, "consume", None, &common);
-        let edit = Pass::new(
+        let before =
+            Kernel::new(device, &module, "measure_before", Some(measure_config)).bind(&common);
+        let after =
+            Kernel::new(device, &module, "measure_after", Some(measure_config)).bind(&common);
+        let consume = Kernel::new(device, &module, "consume", None).bind(&common);
+        let edit = Kernel::new(
             device,
             &module,
             "edit",
             Some(WorkgroupConfig::linear(LANES)),
-            &[
-                (0, gpu.mesh()),
-                (1, gpu.claims()),
-                (2, gpu.edits()),
-                (3, &positions),
-                (4, &uv),
-                (5, check.reports()),
-                (6, &results),
-                (7, &locks),
-            ],
-        );
+        )
+        .bind(&[
+            (0, gpu.mesh()),
+            (1, gpu.claims()),
+            (2, gpu.edits()),
+            (3, &positions),
+            (4, &uv),
+            (5, check.reports()),
+            (6, &results),
+            (7, &locks),
+        ]);
         Self {
             topology,
             corners,

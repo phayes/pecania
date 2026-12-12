@@ -16,7 +16,7 @@ use mopmesh::{
     },
     wgpu,
 };
-use support::{Pass, storage, take};
+use support::{Kernel, storage, take};
 use workgroup::config::WorkgroupConfig;
 
 #[derive(Clone, Debug)]
@@ -254,22 +254,16 @@ impl Application {
         let faces = storage(device, "faces", &data.faces);
         let records = storage(device, "provenance", &data.records);
         let controls = storage(device, "controls", &data.controls);
-        let insert = Pass::new(
-            device,
-            &self.module,
-            "insert",
-            Some(config),
-            &[
-                (0, gpu.mesh()),
-                (1, gpu.edits()),
-                (2, check.reports()),
-                (3, &vertices),
-                (4, &edges),
-                (5, &faces),
-                (6, &records),
-                (7, &controls),
-            ],
-        );
+        let insert = Kernel::new(device, &self.module, "insert", Some(config)).bind(&[
+            (0, gpu.mesh()),
+            (1, gpu.edits()),
+            (2, check.reports()),
+            (3, &vertices),
+            (4, &edges),
+            (5, &faces),
+            (6, &records),
+            (7, &controls),
+        ]);
         let n = gpu.layout().meshes().len();
         let mut encoder = device.create_command_encoder(&Default::default());
         check.encode(&mut encoder);

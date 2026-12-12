@@ -56,7 +56,7 @@ impl Driver<'_> {
             .prepare(original.layout(), &mesh, original.claims())
             .unwrap();
         let pass = |name, cfg, buffers: &[(u32, &wgpu::Buffer)]| {
-            Pass::new(device, module, name, cfg, buffers)
+            Kernel::new(device, module, name, cfg).bind(buffers)
         };
         let inspect = pass(
             "inspect",
@@ -163,38 +163,26 @@ impl Driver<'_> {
         let specs = storage(device, "next surface ranges", &vec![[INVALID; 4]; pairs]);
         let jobs = storage(device, "next requests", &vec![[[INVALID; 4]; 2]; pairs]);
         let fresh = storage(device, "explicit follow-ups", followups);
-        let schedule = Pass::new(
-            device,
-            &self.module,
-            "schedule",
-            None,
-            &[
-                (0, &first.mesh),
-                (3, &input.specs),
-                (5, &input.jobs),
-                (7, &first.decisions),
-                (8, input.original.mesh()),
-                (13, &specs),
-                (14, &jobs),
-                (15, &fresh),
-            ],
-        );
-        let repack = Pass::new(
-            device,
-            &self.module,
-            "repack",
-            Some(self.config),
-            &[
-                (0, &first.mesh),
-                (1, &first.rows),
-                (7, &first.decisions),
-                (8, input.original.mesh()),
-                (9, &input.original_rows),
-                (11, original.mesh()),
-                (12, &original_rows),
-                (13, &specs),
-            ],
-        );
+        let schedule = Kernel::new(device, &self.module, "schedule", None).bind(&[
+            (0, &first.mesh),
+            (3, &input.specs),
+            (5, &input.jobs),
+            (7, &first.decisions),
+            (8, input.original.mesh()),
+            (13, &specs),
+            (14, &jobs),
+            (15, &fresh),
+        ]);
+        let repack = Kernel::new(device, &self.module, "repack", Some(self.config)).bind(&[
+            (0, &first.mesh),
+            (1, &first.rows),
+            (7, &first.decisions),
+            (8, input.original.mesh()),
+            (9, &input.original_rows),
+            (11, original.mesh()),
+            (12, &original_rows),
+            (13, &specs),
+        ]);
         schedule.encode(encoder, pairs as u32);
         repack.encode(encoder, 2 * pairs as u32);
         Input {

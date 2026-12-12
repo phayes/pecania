@@ -20,7 +20,7 @@ use mopmesh::{
     wgpu::{self, Buffer, BufferUsages as Usage},
 };
 use std::collections::BTreeMap;
-use support::{Pass, storage};
+use support::{Kernel, storage};
 use workgroup::config::WorkgroupConfig;
 
 const DONE: u32 = 2;
@@ -387,29 +387,57 @@ impl App {
         }
     }
 
+    fn prepare(&self, lanes: u32) -> Refinement<'_> {
+        assert!((1..=256).contains(&lanes));
+        let d = &self.device;
+        let config = Some(WorkgroupConfig::linear(lanes));
+        let kernel = |name| Kernel::new(d, &self.refine, name, config);
+        Refinement {
+            app: self,
+            schedule: Kernel::new(d, &self.refine, "schedule", None),
+            resume: Kernel::new(d, &self.refine, "resume", None),
+            recover: Kernel::new(d, &self.recover, "recover", config),
+            begin: kernel("begin"),
+            promote: kernel("begin_child"),
+            legalize: kernel("legalize"),
+            refine: kernel("refine"),
+        }
+    }
+}
+
+// One lane configuration. No scene buffers or bind groups survive a run.
+struct Refinement<'a> {
+    app: &'a App,
+    schedule: Kernel,
+    resume: Kernel,
+    recover: Kernel,
+    begin: Kernel,
+    promote: Kernel,
+    legalize: Kernel,
+    refine: Kernel,
+}
+
+impl Refinement<'_> {
+    #[cfg(test)]
+    fn run(&self, scene: &Scene, before: u32, after: u32) -> Output {
+        self.run_levels(scene, before, after, None).0
+    }
+
     // Each phase is a bounded number of indirect batches. The CPU knows
     // the backing allocations and upper bounds only. All decisions about
     // active mesh IDs, interpolation errors and edits stay on the device.
-    #[cfg(test)]
-    fn run(&self, scene: &Scene, lanes: u32, before: u32, after: u32) -> Output {
-        self.run_levels(scene, lanes, before, after, None).0
-    }
-
     fn run_levels(
         &self,
         scene: &Scene,
-        lanes: u32,
         before: u32,
         after: u32,
         child: Option<Child<'_>>,
     ) -> (Output, Option<Output>) {
-        assert!((1..=256).contains(&lanes));
-        let d = &self.device;
+        let d = &self.app.device;
         #[cfg(test)]
-        let timing = self.timer.as_ref().map(|t| &t.queries);
+        let timing = self.app.timer.as_ref().map(|t| &t.queries);
         #[cfg(not(test))]
         let timing: Option<&wgpu::QuerySet> = None;
-        let config = Some(WorkgroupConfig::linear(lanes));
         let n = scene.states.len();
         let count = n as u32;
         let mut buffers = Buffers {
@@ -434,14 +462,8 @@ impl App {
             usage: Usage::COPY_DST | Usage::INDIRECT,
             mapped_at_creation: false,
         });
-        let schedule = Pass::new(
-            d,
-            &self.refine,
-            "schedule",
-            None,
-            &[(4, &states), (5, &jobs)],
-        );
-        let resume = Pass::new(d, &self.refine, "resume", None, &[(4, &states)]);
+        let schedule = self.schedule.bind(&[(4, &states), (5, &jobs)]);
+        let resume = self.resume.bind(&[(4, &states)]);
         let update_jobs = |encoder: &mut wgpu::CommandEncoder, last: bool| {
             encoder.clear_buffer(&jobs, 0, Some(4));
             let end = timing
@@ -457,7 +479,7 @@ impl App {
 
         let mut encoder = d.create_command_encoder(&Default::default());
         // Force a breakline opposite to the free tie choice of the square.
-        let check = self.validator.for_batch(&buffers.gpu).unwrap();
+        let check = self.app.validator.for_batch(&buffers.gpu).unwrap();
         let points: Vec<_> = scene
             .vertices
             .iter()
@@ -466,34 +488,22 @@ impl App {
         let points = storage(d, "initial grid positions", &points);
         let requests = storage(d, "breaklines", &vec![[1u32, 3, BREAKLINE, 1]; n]);
         let segments = storage(d, "recovery reports", &vec![[INVALID; 3]; n]);
-        let recover = Pass::new(
-            d,
-            &self.recover,
-            "recover",
-            config,
-            &[
-                (0, buffers.gpu.mesh()),
-                (1, check.reports()),
-                (2, &points),
-                (3, &buffers.labels),
-                (4, &requests),
-                (5, &segments),
-            ],
-        );
-        let begin = Pass::new(
-            d,
-            &self.refine,
-            "begin",
-            config,
-            &[
-                (0, buffers.gpu.mesh()),
-                (3, &dirty),
-                (4, &states),
-                (8, &buffers.cache),
-                (10, &segments),
-                (11, check.reports()),
-            ],
-        );
+        let recover = self.recover.bind(&[
+            (0, buffers.gpu.mesh()),
+            (1, check.reports()),
+            (2, &points),
+            (3, &buffers.labels),
+            (4, &requests),
+            (5, &segments),
+        ]);
+        let begin = self.begin.bind(&[
+            (0, buffers.gpu.mesh()),
+            (3, &dirty),
+            (4, &states),
+            (8, &buffers.cache),
+            (10, &segments),
+            (11, check.reports()),
+        ]);
         check.encode(&mut encoder);
         let start = timing.map(|query_set| wgpu::ComputePassTimestampWrites {
             query_set,
@@ -523,7 +533,7 @@ impl App {
             }
             if phase == 2 {
                 update_jobs(&mut encoder, false);
-                let check = self.validator.for_batch(&buffers.gpu).unwrap();
+                let check = self.app.validator.for_batch(&buffers.gpu).unwrap();
                 check.encode(&mut encoder);
                 // Reuse relocation with equal capacities to copy every live
                 // GPU field without bringing any counts back to the CPU.
@@ -540,21 +550,15 @@ impl App {
                     reports: check.reports().clone(),
                 });
                 let requests = storage(d, "child levels", child.as_ref().unwrap().requests);
-                let promote = Pass::new(
-                    d,
-                    &self.refine,
-                    "begin_child",
-                    config,
-                    &[
-                        (0, buffers.gpu.mesh()),
-                        (1, &buffers.vertices),
-                        (2, &buffers.labels),
-                        (4, &states),
-                        (8, &buffers.cache),
-                        (11, check.reports()),
-                        (12, &requests),
-                    ],
-                );
+                let promote = self.promote.bind(&[
+                    (0, buffers.gpu.mesh()),
+                    (1, &buffers.vertices),
+                    (2, &buffers.labels),
+                    (4, &states),
+                    (8, &buffers.cache),
+                    (11, check.reports()),
+                    (12, &requests),
+                ]);
                 promote.encode(&mut encoder, count);
             }
             if budget == 0 {
@@ -570,10 +574,10 @@ impl App {
             ];
             let mut a = common.to_vec();
             a.extend([(6, buffers.gpu.claims()), (7, buffers.gpu.edits())]);
-            let legalize = Pass::new(d, &self.refine, "legalize", config, &a);
+            let legalize = self.legalize.bind(&a);
             let mut b = common.to_vec();
             b.extend([(8, &buffers.cache), (9, &samples)]);
-            let refine = Pass::new(d, &self.refine, "refine", config, &b);
+            let refine = self.refine.bind(&b);
             for _ in 0..budget {
                 update_jobs(&mut encoder, false);
                 legalize.encode(&mut encoder, &args);
@@ -581,7 +585,7 @@ impl App {
             }
         }
         update_jobs(&mut encoder, true);
-        let check = self.validator.for_batch(&buffers.gpu).unwrap();
+        let check = self.app.validator.for_batch(&buffers.gpu).unwrap();
         check.encode(&mut encoder);
         let last = Level {
             data: buffers,
@@ -595,12 +599,12 @@ impl App {
         }
         reads.extend(last.outputs());
         #[cfg(test)]
-        if let Some(timer) = &self.timer {
+        if let Some(timer) = &self.app.timer {
             encoder.resolve_query_set(&timer.queries, 0..2, &timer.resolved, 0);
             reads.push(&timer.resolved);
             timer.recorded();
         }
-        let words = support::finish(d, &self.queue, encoder, &reads);
+        let words = support::finish(d, &self.app.queue, encoder, &reads);
         let mut tail = words.as_slice();
         let levels = if let Some(coarse) = parent {
             (coarse.read(&mut tail), Some(last.read(&mut tail)))
@@ -608,8 +612,8 @@ impl App {
             (last.read(&mut tail), None)
         };
         #[cfg(test)]
-        if let Some(timer) = &self.timer {
-            timer.read(&mut tail, self.queue.get_timestamp_period());
+        if let Some(timer) = &self.app.timer {
+            timer.read(&mut tail, self.app.queue.get_timestamp_period());
         }
         assert!(tail.is_empty());
         levels
@@ -627,9 +631,8 @@ fn main() {
         tolerance,
         cutoff: 18,
     });
-    let (out, fine) = App::new().run_levels(
+    let (out, fine) = App::new().prepare(64).run_levels(
         &scene,
-        64,
         8,
         128,
         Some(Child {

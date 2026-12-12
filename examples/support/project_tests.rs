@@ -18,13 +18,13 @@ fn inspect(scene: &Scene, lanes: u32) -> Vec<[u32; 4]> {
         label: Some("projected locks and winding"),
         source: wgpu::ShaderSource::Wgsl(support::shader("simplify").into()),
     });
-    let inspect = Pass::new(
+    let inspect = Kernel::new(
         &device,
         &module,
         "inspect",
         Some(WorkgroupConfig::linear(lanes)),
-        &[(0, gpu.mesh()), (1, &attributes), (2, &proposals)],
-    );
+    )
+    .bind(&[(0, gpu.mesh()), (1, &attributes), (2, &proposals)]);
     let mut encoder = device.create_command_encoder(&Default::default());
     inspect.encode(&mut encoder, scene.bases.len() as u32);
     let words = support::finish(&device, &queue, encoder, &[&proposals]);
