@@ -25,8 +25,12 @@
 //! Use [`Batch::from_words`] to import and retain validated topology.
 //! Validation covers connectivity. Geometry and application constraints
 //! remain with the caller. Opposite-winding pairs of faces are permitted.
+#[cfg(feature = "flat-gpu")]
+pub mod gpu;
 pub(crate) mod layout;
 pub(crate) mod packed;
+mod report;
+pub use report::{ValidationReport, ValidationStatus};
 
 pub use layout::{
     DESC_WORDS, HEADER_WORDS, INVALID, LayoutError, MAX_EDGE_CAPACITY, MESH_LAYOUT_VERSION,
@@ -124,6 +128,15 @@ impl BatchLayout {
                 .max(d.edit_base + flip_edit_words(d.edge_capacity) as u32);
         }
         Self { meshes, sizes }
+    }
+
+    /// Check only the layout of a packed topology, including disjoint
+    /// relation, scratch and attribute ranges. Use this when the GPU will
+    /// validate the relation rows. Use [Batch::from_words] for CPU validation.
+    pub fn from_words(words: &[u32]) -> Result<Self, LayoutError> {
+        let bound_words = fit(words.len() as u64)?;
+        let meshes = check_layout(words, u32::MAX, u32::MAX)?;
+        Ok(Self::checked(meshes, bound_words))
     }
 
     /// Initial descriptors, in mesh ID order.

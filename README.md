@@ -168,6 +168,37 @@ Use `Batch::from_words` to validate and adopt an existing buffer.
 `check_layout` and `validate_packed` also work on borrowed data with
 explicit claim and edit buffer lengths. See [consumer tests](tests/flat_batch.rs).
 
+### Upload and validate with wgpu
+
+Enable `flat-gpu` to record validation on the application's device.
+Use `GpuBatch::check_limits(plan.layout(), &device.limits())` before
+packing when the input size is uncertain. After packing, a typical
+sequence is
+
+```rust
+use mopmesh::flat::gpu::{GpuBatch, Validator};
+
+let buffers = GpuBatch::upload(&device, &batch)?;
+let validator = Validator::new(&device, 128)?; // reuse per device
+let check = validator.for_batch(&buffers)?;   // reuse per batch
+check.encode(&mut encoder);
+// Bind check.reports() in your next pass and require VALIDATION_OK.
+```
+
+Reuse the pipeline and bindings. Recording allocates no GPU buffers,
+submits no work and performs no readback. The caller controls the queue.
+Validation and edits may reuse the claims in successive passes. Avoid
+concurrent writers. Every validation replaces all report slots. Consume
+or copy each result before reusing the pass. For readback, decode each
+slot with `mopmesh::flat::ValidationReport::from_words`.
+
+To use your own storage, call `BatchLayout::from_words` to check disjoint
+ranges and `validator.prepare(&layout, &mesh, &claims)` to bind whole
+buffers. The topology rows can be untrusted. Keep the validated header,
+offsets, bases and capacities fixed. Validate the layout again if a
+producer can change them. The shader cannot check overlap between meshes.
+See the [GPU integration tests](tests/flat_gpu.rs).
+
 ### Workgroup shaders
 
 - [Validate topology](shaders/flat/validate.wesl) before editing meshes
@@ -383,6 +414,17 @@ reduces the results on the GPU.
 
 ## Rust host setup
 
+The WESL package, CPU builders and report decoder are always available.
+Choose the Cargo features for the part that uses wgpu.
+
+| Features | Rust GPU API |
+| --- | --- |
+| Default (`patch-gpu`) | Existing `mopmesh::gpu` patch queries and edits |
+| `--no-default-features` | No GPU runtime |
+| `--no-default-features --features flat-gpu` | `mopmesh::flat::gpu` storage and validation |
+| `--features flat-gpu` with defaults | Both runtimes |
+
+Both runtimes re-export their wgpu version as `mopmesh::wgpu`.
 The runtime uses the [`phayes/wgpu`](https://github.com/phayes/wgpu) fork of
 wgpu 31, pinned by commit in `Cargo.toml`, and works with a device and queue
 supplied by your application. Your application must use the same fork
@@ -456,15 +498,15 @@ Run the hardware-independent tests, including downstream WESL linking and WGSL
 validation:
 
 ```sh
-cargo test --locked --all-targets
-cargo test --locked --doc
+cargo test --locked --all-features --all-targets
+cargo test --locked --all-features --doc
 ```
 
 Include the GPU tests on a machine with a GPU adapter. Use a release build:
 the suite has not finished in a debug build.
 
 ```sh
-cargo test --locked --release --all-targets -- --include-ignored --skip _benchmark --skip _simulation --skip flat_export_wgsl
+cargo test --locked --release --all-features --all-targets -- --include-ignored --skip _benchmark --skip _simulation --skip flat_export_wgsl
 ```
 
 Tests of single WESL functions live in `tests/niffer/` and run with

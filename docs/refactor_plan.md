@@ -5,7 +5,9 @@ implemented [Phase 2 tasks](phase2_plan.md#tasks) through P2.6, including
 CPU and GPU validation of packed meshes. [Gate A](workgroup_gate_a.md)
 measured this work on Metal. The second hardware
 backend (0.4) remains open. The [roadmap](../ROADMAP.md) tracks delivery.
-The [next stages](workgroup_next.md) propose bringing forward a small part of Phase 3.
+The [next stages](workgroup_next.md) bring forward parts of Phase 3.
+The experimental Rust batch API and optional `flat-gpu` upload and
+validation passes are available. The patch runtime remains the default.
 
 ## Bottom line
 

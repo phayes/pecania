@@ -64,7 +64,7 @@ impl Rows {
         Self { offsets, entries }
     }
     /// Row start offsets, one per row plus the total item count.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "patch-gpu"))]
     pub(crate) fn offsets(&self) -> &[u32] {
         &self.offsets
     }

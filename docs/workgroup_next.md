@@ -37,6 +37,10 @@ A stricter application policy can be added independently of core safety.
 
 ## 2. Prove the GPU boundary with a consumer
 
+[Optional runtime](../src/flat/gpu.rs) implemented for storage and validation.
+[Integration tests](../tests/flat_gpu.rs) exercise recordings over reusable
+storage and direct bindings. The consumer example is the next checkpoint.
+
 Bring forward a narrow part of 3.1–3.3. Keep the host runtime opt-in for
 this tier. Keep the WESL functions usable without its choices of bindings.
 A prepared operation owns its pipeline and bind group. Recording an

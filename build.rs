@@ -15,7 +15,7 @@ fn main() {
         .expect("emit MOPMesh shader package");
 
     // Link each runtime shader to WGSL in `OUT_DIR`.
-    for name in [
+    let patch = [
         "fill",
         "face_vertices",
         "vertex_faces",
@@ -47,12 +47,26 @@ fn main() {
         "baseline_face_neighbors",
         "nibe_link",
         "flat_flip",
-    ] {
+    ];
+    let flat = ["flat_validate"];
+    let enabled = |feature| std::env::var_os(feature).is_some();
+    for name in patch
+        .into_iter()
+        .filter(|_| enabled("CARGO_FEATURE_PATCH_GPU"))
+        .chain(
+            flat.into_iter()
+                .filter(|_| enabled("CARGO_FEATURE_FLAT_GPU")),
+        )
+    {
         let mut resolver = wesl::resolver::StandardResolver::new(".");
         for package in dependencies {
             resolver.add_package(package);
         }
-        let compiled = wesl::Compiler::default()
+        let mut options = wesl::CompileOptions::default();
+        if name == "flat_validate" {
+            options.features.set("mesh_read_only", true);
+        }
+        let compiled = wesl::Compiler::new(options)
             .with_resolver(resolver)
             .compile_module(&format!("package::runtime_shaders::{name}").parse().unwrap())
             .unwrap_or_else(|e| panic!("compile runtime shader {name}: {e}"));

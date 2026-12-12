@@ -77,7 +77,7 @@ pub struct MeshBuilder<'a> {
 /// they differ in patch shape and so in ribbon overhead. Only breadth-first is
 /// used outside tests; the others exist to compare against the GPU split.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(all(test, feature = "patch-gpu")), allow(dead_code))]
 pub(crate) enum Partition {
     /// Grows each patch across shared edges from the lowest unassigned face.
     /// Gives compact, connected patches; runs on the CPU only.
@@ -95,7 +95,7 @@ pub(crate) enum Partition {
 #[derive(Clone, Copy, Debug)]
 enum Split<'a> {
     Method(Partition),
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(all(test, feature = "patch-gpu")), allow(dead_code))]
     Given(&'a [u32]),
 }
 
@@ -127,14 +127,14 @@ impl<'a> MeshBuilder<'a> {
         self
     }
     /// How faces are split into patches; [`Partition::BreadthFirst`] by default.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "patch-gpu"))]
     pub(crate) fn partition(mut self, method: Partition) -> Self {
         self.split = Split::Method(method);
         self
     }
     /// Uses a given owning patch per face instead of a split method. Patch IDs
     /// must cover `0..P` without gaps; each patch may own any number of faces.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "patch-gpu"))]
     pub(crate) fn face_patches(mut self, face_patch: &'a [u32]) -> Self {
         self.split = Split::Given(face_patch);
         self

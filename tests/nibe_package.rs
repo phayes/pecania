@@ -1,4 +1,7 @@
 //! Link and run shaders as a downstream user of all three WESL packages.
+#[path = "support/device.rs"]
+mod device;
+use device::{gpu_device, read_words};
 use wgpu::util::DeviceExt;
 use workgroup::config::WorkgroupConfig;
 
@@ -142,9 +145,7 @@ fn consumer_reduces_and_sets_bits() {
             pass.set_bind_group(0, &bindings, &[]);
             pass.dispatch_workgroups(groups, 1, 1);
         }
-        queue.submit([encoder.finish()]);
-
-        let words = read_words(&device, &queue, &results);
+        let words = read_words(&device, &queue, encoder, &results);
         let (rows, rest) = words.as_chunks::<3>();
         assert!(rest.is_empty());
         // Nibe needs one word per lane. The consumer must observe a failed
@@ -165,7 +166,12 @@ fn consumer_reduces_and_sets_bits() {
         assert_eq!(rows.iter().map(|p| p[0]).collect::<Vec<_>>(), sums);
         assert_eq!(rows.iter().map(|p| p[1]).sum::<u32>(), distinct);
         assert_eq!(
-            read_words(&device, &queue, &flags),
+            read_words(
+                &device,
+                &queue,
+                device.create_command_encoder(&Default::default()),
+                &flags
+            ),
             expected_flags,
             "{lanes} lanes"
         );
@@ -197,37 +203,4 @@ fn consumer_pipeline(
         },
         cache: None,
     })
-}
-
-fn read_words(device: &wgpu::Device, queue: &wgpu::Queue, buffer: &wgpu::Buffer) -> Vec<u32> {
-    let readback = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("test readback"),
-        size: buffer.size(),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&Default::default());
-    encoder.copy_buffer_to_buffer(buffer, 0, &readback, 0, buffer.size());
-    queue.submit([encoder.finish()]);
-    let (tx, rx) = std::sync::mpsc::channel();
-    readback
-        .slice(..)
-        .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
-    device
-        .poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: Some(std::time::Duration::from_secs(30)),
-        })
-        .unwrap();
-    rx.recv().unwrap().unwrap();
-    let words = bytemuck::cast_slice(&readback.slice(..).get_mapped_range().unwrap()).to_vec();
-    readback.unmap();
-    words
-}
-
-fn gpu_device() -> (wgpu::Device, wgpu::Queue) {
-    let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
-        .expect("GPU adapter required for this test");
-    pollster::block_on(adapter.request_device(&Default::default())).unwrap()
 }

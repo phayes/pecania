@@ -5,10 +5,16 @@ edition = "2024"
 license = "BSD-2-Clause"
 description = "Portable patch-based triangle mesh processing"
 
+[features]
+default = ["patch-gpu"]
+patch-gpu = ["dep:wgpu", "dep:bytemuck"]
+flat-gpu = ["dep:wgpu", "dep:bytemuck", "dep:wesl"]
+
 [dependencies]
+wesl = { version = "0.6.0", optional = true }
 wesl-core = "0.1.0"
-wgpu = { git = "https://github.com/phayes/wgpu", rev = "644baca7df94cbb4f20115c440abb5247a1f211b" }
-bytemuck = "1"
+wgpu = { optional = true, git = "https://github.com/phayes/wgpu", rev = "644baca7df94cbb4f20115c440abb5247a1f211b" }
+bytemuck = { version = "1", optional = true }
 # The generated package references both shader packages by crate name.
 nibe_gpu = "0.2"
 workgroup = "0.1"
@@ -19,9 +25,67 @@ nibe_gpu = "0.2"
 workgroup = "0.1"
 
 [dev-dependencies]
+bytemuck = "1"
 # `counters` lets the benchmarks count the GPU buffers and bind groups each query creates.
 wgpu = { git = "https://github.com/phayes/wgpu", rev = "644baca7df94cbb4f20115c440abb5247a1f211b", features = ["counters"] }
 pollster = "0.4"
 naga = { git = "https://github.com/phayes/wgpu", rev = "644baca7df94cbb4f20115c440abb5247a1f211b", features = ["wgsl-in"] }
 alum = { version = "0.7.1", default-features = false }
 wesl = "0.6.0"
+
+# The original runtime examples and integration tests import mopmesh::gpu.
+[[example]]
+name = "bench_alum"
+required-features = ["patch-gpu"]
+
+[[example]]
+name = "delaunay_flips"
+required-features = ["patch-gpu"]
+
+[[example]]
+name = "neighborhood"
+required-features = ["patch-gpu"]
+
+[[example]]
+name = "smoothing"
+required-features = ["patch-gpu"]
+
+[[example]]
+name = "weighted_boundary"
+required-features = ["patch-gpu"]
+
+[[test]]
+name = "bench_delaunay"
+required-features = ["patch-gpu"]
+
+[[test]]
+name = "gpu_edited"
+required-features = ["patch-gpu"]
+
+[[test]]
+name = "gpu_flip_consumer"
+required-features = ["patch-gpu"]
+
+[[test]]
+name = "gpu_geometry"
+required-features = ["patch-gpu"]
+
+[[test]]
+name = "gpu_local_query"
+required-features = ["patch-gpu"]
+
+[[test]]
+name = "gpu_reduce"
+required-features = ["patch-gpu"]
+
+[[test]]
+name = "gpu_smooth"
+required-features = ["patch-gpu"]
+
+[[test]]
+name = "gpu_topology"
+required-features = ["patch-gpu"]
+
+[[test]]
+name = "flat_gpu"
+required-features = ["flat-gpu"]

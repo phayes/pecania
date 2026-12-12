@@ -28,22 +28,15 @@ fn flat_validation_kernel_passes_naga_validation() {
     .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
 }
 
-const KINDS: usize = 9;
-const WORDS: usize = 2 + 2 * KINDS;
-const REFUSED: u32 = 0;
-const SCRATCH: u32 = 1;
-const INVALID_TOPOLOGY: u32 = 2;
-const OK: u32 = 3;
+use crate::flat::{ValidationReport as Report, ValidationStatus};
+use ValidationStatus::{
+    InsufficientScratch as SCRATCH, InvalidTopology as INVALID_TOPOLOGY, Refused as REFUSED,
+    Valid as OK,
+};
+const KINDS: usize = FaultKind::ALL.len();
+const WORDS: usize = Report::WORDS;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Report {
-    pub status: u32,
-    checked: u32,
-    count: [u32; KINDS],
-    first: [u32; KINDS],
-}
-
-fn clean(status: u32) -> Report {
+fn clean(status: ValidationStatus) -> Report {
     Report {
         status,
         checked: if status == OK { KINDS as u32 } else { 0 },
@@ -124,12 +117,7 @@ impl Validator {
             .as_chunks::<WORDS>()
             .0
             .iter()
-            .map(|r| Report {
-                status: r[0],
-                checked: r[1],
-                count: r[2..2 + KINDS].try_into().unwrap(),
-                first: r[2 + KINDS..].try_into().unwrap(),
-            })
+            .map(|r| Report::from_words(r).expect("inconsistent shader report"))
             .collect()
     }
 }
@@ -151,17 +139,6 @@ impl GpuBatch {
 impl Report {
     pub fn invalid_topology(&self) -> bool {
         self.status == INVALID_TOPOLOGY
-    }
-
-    pub fn valid(&self) -> bool {
-        *self == clean(OK)
-    }
-
-    fn first_fault(&self) -> Option<(usize, u32)> {
-        self.count
-            .iter()
-            .position(|&n| n > 0)
-            .map(|kind| (kind, self.first[kind]))
     }
 }
 
@@ -197,7 +174,7 @@ fn flat_validation_matches_cpu_and_overwrites_stale_results() {
                     assert_eq!(r.status, INVALID_TOPOLOGY, "{name} {lanes} {r:?}");
                     assert_eq!(
                         r.first_fault(),
-                        Some((kind as usize, element)),
+                        Some((kind, element)),
                         "{name} {lanes} {r:?}"
                     );
                     assert_eq!(r.count[kind as usize], 1, "{name}");
@@ -231,7 +208,7 @@ fn flat_validation_matches_cpu_and_overwrites_stale_results() {
         bad[d.fe as usize + 3] = INVALID;
         bad[d.ef as usize + 5] = 20;
         let r = run(&bad)[2];
-        assert_eq!(r.first_fault(), Some((FaultKind::EdgeVertex as usize, 0)));
+        assert_eq!(r.first_fault(), Some((FaultKind::EdgeVertex, 0)));
         assert_eq!(&r.count[..3], &[3, 1, 1]);
         assert_eq!(&r.first[..3], &[0, 1, 2]);
 

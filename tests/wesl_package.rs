@@ -65,6 +65,16 @@ fn validate(wgsl: &str) {
     .expect("portable WGSL validation");
 }
 
+#[cfg(feature = "flat-gpu")]
+#[test]
+fn flat_validator_is_valid_wgsl() {
+    validate(include_str!(concat!(
+        env!("OUT_DIR"),
+        "/flat_validate.wgsl"
+    )));
+}
+
+#[cfg(feature = "patch-gpu")]
 #[test]
 fn built_in_gpu_query_is_valid_portable_wgsl() {
     validate(include_str!(concat!(

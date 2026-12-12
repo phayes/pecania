@@ -7,7 +7,12 @@
 //! design is heading.
 mod attribute;
 pub mod flat;
+#[cfg(feature = "patch-gpu")]
 pub mod gpu;
+
+/// The wgpu version used by the enabled runtimes.
+#[cfg(any(feature = "patch-gpu", feature = "flat-gpu"))]
+pub use wgpu;
 mod handle;
 mod mesh;
 mod patch;
