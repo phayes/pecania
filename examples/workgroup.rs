@@ -63,6 +63,8 @@ struct Demo {
     corners: Vec<[f32; 2]>,
     gpu: GpuBatch,
     uv: wgpu::Buffer,
+    #[cfg(test)]
+    locks: wgpu::Buffer,
     results: wgpu::Buffer,
     check: ValidationPass,
     before: Pass,
@@ -95,9 +97,19 @@ impl Demo {
         // A seam in mesh 1. Vertex 0 has a different UV in the second face.
         let seam = topology.layout().meshes()[1];
         corners[3 * (seam.face_base as usize + 1)] = [7., 1.];
+        let rows = sizes.rows;
+        let length = rows.vertices.max(rows.edges).max(rows.faces);
+        let lock_column = |kind| AttributeBinding {
+            kind,
+            len: length,
+            stride: 1,
+        };
         topology
             .layout()
             .check_attributes(&[
+                lock_column(ElementKind::Vertex),
+                lock_column(ElementKind::Edge),
+                lock_column(ElementKind::Face),
                 AttributeBinding {
                     kind: ElementKind::Vertex,
                     len: points.len() as u32,
@@ -110,6 +122,11 @@ impl Demo {
                 },
             ])
             .unwrap();
+        let locks = storage(
+            device,
+            "vertex, edge and face locks",
+            &vec![[0u32; 3]; length as usize],
+        );
         let gpu = GpuBatch::upload(device, &topology).unwrap();
         let positions = storage(device, "positions", &points);
         let uv = storage(device, "UVs", &corners);
@@ -152,6 +169,7 @@ impl Demo {
                 (4, &uv),
                 (5, check.reports()),
                 (6, &results),
+                (7, &locks),
             ],
         );
         Self {
@@ -159,6 +177,8 @@ impl Demo {
             corners,
             gpu,
             uv,
+            #[cfg(test)]
+            locks,
             results,
             check,
             before,
@@ -264,6 +284,97 @@ mod tests {
     use super::*;
     use mopmesh::flat::{HEADER_WORDS, INVALID, ValidationStatus};
     const CLAIM_BASE_WORD: usize = 13;
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn corner_transfer_for_all_rotations_of_both_faces() {
+        let (device, queue) = support::device();
+        let demo = Demo::new(&device, WorkgroupConfig::linear(LANES));
+        for i in 0..3 {
+            for j in 0..3 {
+                let mut rotated = FACES;
+                rotated[0].rotate_left(i);
+                rotated[1].rotate_left(j);
+                let batch = Batch::build(&[MeshInput::new(4, &rotated), MeshInput::new(4, &FACES)])
+                    .unwrap();
+                assert_eq!(batch.layout(), demo.topology.layout());
+                let mut uv = demo.corners.clone();
+                for (slot, &v) in rotated.as_flattened().iter().enumerate() {
+                    uv[slot] = [v as f32, 0.];
+                }
+                queue.write_buffer(demo.gpu.mesh(), 0, bytemuck::cast_slice(batch.words()));
+                queue.write_buffer(&demo.uv, 0, bytemuck::cast_slice(&uv));
+                demo.verify(&demo.run(&device, &queue));
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn each_lock_or_discontinuous_endpoint_preserves_only_its_mesh() {
+        let (device, queue) = support::device();
+        let demo = Demo::new(&device, WorkgroupConfig::linear(LANES));
+        let d = demo.topology.layout().meshes()[1];
+        let start = 3 * d.face_base as usize;
+        let mut continuous = demo.corners.clone();
+        continuous[start + 3] = continuous[start];
+        let mut locks = vec![[0u32; 3]; demo.locks.size() as usize / 12];
+        let run = |locks: &[[u32; 3]], corners: &[[f32; 2]]| {
+            queue.write_buffer(
+                demo.gpu.mesh(),
+                0,
+                bytemuck::cast_slice(demo.topology.words()),
+            );
+            queue.write_buffer(&demo.uv, 0, bytemuck::cast_slice(corners));
+            queue.write_buffer(&demo.locks, 0, bytemuck::cast_slice(locks));
+            let out = demo.run(&device, &queue);
+            assert!(out.reports.iter().all(ValidationReport::valid));
+            Batch::from_words(out.topology.clone()).unwrap();
+            assert_eq!(out.results[0].flips, 1);
+            assert_eq!(out.results[1].attempted, 1);
+            out
+        };
+        let protected = |locks: &[[u32; 3]], corners: &[[f32; 2]]| {
+            let out = run(locks, corners);
+            assert_eq!(out.results[1].flips, 0);
+            assert_eq!(out.results[1].after.revision, 0);
+            assert_eq!(&out.corners[start..], &corners[start..]);
+            assert_eq!(
+                &out.topology[d.ev as usize..],
+                &demo.topology.words()[d.ev as usize..]
+            );
+        };
+        // The diagonal is local edge 2, connecting vertices 2 and 0.
+        // Both old ends and both prospective new ends must be unlocked.
+        for (base, ids, column) in [
+            (d.vertex_base, 0..4, 0),
+            (d.edge_base, 2..3, 1),
+            (d.face_base, 0..2, 2),
+        ] {
+            for id in ids {
+                let i = (base + id) as usize;
+                locks[i][column] = 1;
+                protected(&locks, &continuous);
+                locks[i][column] = 0;
+            }
+        }
+        for (slot, component) in [(0, 0), (2, 0), (3, 1), (4, 1)] {
+            let mut seam = continuous.clone();
+            seam[start + slot][component] += 0.5;
+            protected(&locks, &seam);
+        }
+        // The flip preserves the four outer edges. Their locks do not
+        // veto the diagonal change.
+        for e in [0, 1, 3, 4] {
+            locks[(d.edge_base + e) as usize][1] = 1;
+        }
+        let out = run(&locks, &continuous);
+        assert_eq!(out.results[1].flips, 1);
+        assert_eq!(
+            &out.corners[start..],
+            &[[2., 1.], [3., 1.], [1., 1.], [3., 1.], [0., 1.], [1., 1.]]
+        );
+    }
 
     #[test]
     #[ignore = "requires a GPU adapter"]

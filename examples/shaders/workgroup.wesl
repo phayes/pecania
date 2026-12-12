@@ -9,6 +9,7 @@ import mopmesh::flat::validate::{ValidationReport, VALIDATION_OK};
 import mopmesh::flat::layout::{MeshDesc, mesh_desc_checked, mesh_desc_checked_rows, set_mesh_revision};
 import mopmesh::flat::reduce::{TopologyCounts, mesh_topology_counts};
 import mopmesh::flat::quad::Quad;
+import mopmesh::flat::policy::{flip_rows, flip_corners, FlipProtection, flip_allowed};
 import mopmesh::flat::select::{FlipState, flip_scratch, flip_select};
 import mopmesh::flat::batch::{
     FLIP_FAN_LIMIT, FLIP_RESULT_FLIPPED, flip_begin, flip_offer, flip_request,
@@ -30,6 +31,14 @@ struct Result {
     new_current: u32,
 }
 
+// One column for each kind, addressed independently. This demo uses the
+// maximum of the three attribute lengths so the columns share one binding.
+struct Locks {
+    vertex: u32,
+    edge: u32,
+    face: u32,
+}
+
 @group(0) @binding(0) var<storage, read_write> mesh: array<u32>;
 @group(0) @binding(1) var<storage, read_write> claims: array<atomic<u32>>;
 @group(0) @binding(2) var<storage, read_write> edits: array<u32>;
@@ -37,6 +46,7 @@ struct Result {
 @group(0) @binding(4) var<storage, read_write> uv: array<vec2f>;
 @group(0) @binding(5) var<storage, read> reports: array<ValidationReport>;
 @group(0) @binding(6) var<storage, read_write> results: array<Result>;
+@group(0) @binding(7) var<storage, read> locks: array<Locks>;
 
 fn summarize(m: u32, ctx: WorkgroupContext) -> Summary {
     let checked = mesh_desc_checked_rows(&mesh, m);
@@ -83,11 +93,17 @@ fn wants_flip(desc: MeshDesc, q: Quad) -> bool {
     if !(dot(c - d, c - d) < dot(a - b, a - b) && positive(a, d, c) && positive(d, b, c)) {
         return false;
     }
-    let f = 3u * (desc.face_base + q.first);
-    let g = 3u * (desc.face_base + q.second);
-    // q.first runs a-b-c, q.second runs b-a-d, from their respective slots.
-    return all(uv[f + q.first_slot] == uv[g + (q.second_slot + 1u) % 3u])
-        && all(uv[f + (q.first_slot + 1u) % 3u] == uv[g + q.second_slot]);
+    let src = flip_corners(desc, q);
+    let seam = any(uv[src.a.x] != uv[src.a.y]) || any(uv[src.b.x] != uv[src.b.y]);
+    let rows = flip_rows(desc, q);
+    let v = rows.vertices;
+    let f = rows.faces;
+    return flip_allowed(FlipProtection(
+        locks[rows.diagonal].edge != 0u,
+        vec4(locks[v.x].vertex, locks[v.y].vertex, locks[v.z].vertex, locks[v.w].vertex) != vec4u(),
+        vec2(locks[f.x].face, locks[f.y].face) != vec2u(),
+        seam,
+    ));
 }
 
 var<workgroup> state: FlipState;
@@ -120,18 +136,16 @@ fn edit(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     for (var i = ctx.index; i < count; i += WORKGROUP_SIZE) {
         let q = flip_selected(&mesh, &edits, desc, s, i);
         if !q.ok { continue; }
-        // Selected quads have no shared vertices. Snapshot the four
-        // values before overwriting either face's corner array.
-        let f = 3u * (desc.face_base + q.first);
-        let g = 3u * (desc.face_base + q.second);
-        let a = uv[f + q.first_slot];
-        let b = uv[g + q.second_slot];
-        let c = uv[f + (q.first_slot + 2u) % 3u];
-        let d = uv[g + (q.second_slot + 2u) % 3u];
-        _ = flip_apply_one(&mesh, &edits, desc, s, q);
-        // The returned faces are a-d-c and d-b-c.
-        uv[f] = a; uv[f + 1u] = d; uv[f + 2u] = c;
-        uv[g] = d; uv[g + 1u] = b; uv[g + 2u] = c;
+        // Snapshot all six sources before overwriting either destination.
+        let src = flip_corners(desc, q);
+        let first = array(uv[src.first.x], uv[src.first.y], uv[src.first.z]);
+        let second = array(uv[src.second.x], uv[src.second.y], uv[src.second.z]);
+        let delta = flip_apply_one(&mesh, &edits, desc, s, q);
+        let base = 3u * (desc.face_base + delta.faces);
+        for (var k = 0u; k < 3u; k++) {
+            uv[base.x + k] = first[k];
+            uv[base.y + k] = second[k];
+        }
     }
     flip_applied(&state, ctx);
     flip_end(&edits, s, &state, ctx);

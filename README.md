@@ -230,6 +230,35 @@ one lane can call `set_mesh_revision` on a checked descriptor. Invalidate
 cached versions before a revision wraps. A cache of geometry also needs
 to track changes to positions independently of connectivity.
 
+### Attributes and protected edits
+
+The [flip policy helpers](shaders/flat/policy.wesl) take values and
+declare no bindings. The application decides how to store lock bits
+and compare attribute values. For each valid offer `q` on mesh `d`,
+
+- `flip_rows(d, q)` supplies absolute indices for the diagonal, both
+  faces and the four vertices affected by the flip. The low-level
+  `Quad` and `FlipDelta` use mesh-local IDs.
+- `flip_corners(d, q)` assumes three consecutive entries per face.
+  Compare the two slots for each endpoint `a` and `b` to find a
+  discontinuity. For continuous values, snapshot the six sources in
+  `first` and `second` before writing either face. They are in the
+  new winding order.
+- `flip_allowed(protection)` applies the supplied constraints. A lock
+  on the diagonal preserves that edge and its endpoint pair. A vertex
+  lock protects its
+  incident edges, including prospective new ones. A face lock protects
+  its triangle. All four outer edges keep their endpoint pairs, so a
+  lock on one of them alone permits the flip. Pass a discontinuity
+  flag for seams and material boundaries.
+
+Apply the rule before `flip_request`. The low-level functions cannot
+see application constraints. After `flip_apply_one` use the delta
+to refresh values such as edge length, face area and vertex valence.
+The [workgroup example](examples/shaders/workgroup.wesl) uses the last
+of eight storage bindings for three lock columns indexed independently
+by vertex, edge and face rows.
+
 ### Workgroup shaders
 
 - [Validate topology](shaders/flat/validate.wesl) before editing meshes

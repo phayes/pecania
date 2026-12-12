@@ -287,10 +287,13 @@ mixed batches, and its benchmark is within noise of the spike's variant A.
 2.2 **Attributes.** One value per mesh-local ID, in the caller's arrays at a
     per-mesh base. Edits report what they created and changed so the
     caller's kernel can initialise, transfer or invalidate values.
+    [Flip rows and corner sources](../shaders/flat/policy.wesl) are available.
 
 2.3 **Constraints.** Protected edges and vertices that flips, splits and
     insertions respect, and how a constraint passes to the pieces of a split
-    edge. This comes before splits so they are written against it.
+    edge. The [flip example](../examples/shaders/workgroup.wesl) implements
+    the rule for vertex, edge and face locks and application-defined seams.
+    Add inheritance as each new edit is implemented.
 
 2.4 **The edit transaction.** One contract for every edit that adds
     elements: reserve, initialise, commit, publish.

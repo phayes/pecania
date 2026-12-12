@@ -42,8 +42,8 @@ A stricter application policy can be added independently of core safety.
 storage and direct bindings. The [consumer example](../examples/workgroup.rs)
 meets the single-submission check below on Metal. Its failure tests cover
 descriptor refusal, insufficient claims, invalid rows and a failed Nibe
-reduction. The [shader](../examples/shaders/workgroup.wesl) binds seven
-storage buffers, leaving one for application-specific data.
+reduction. The [shader](../examples/shaders/workgroup.wesl) uses eight
+storage buffers including the application lock table.
 
 Bring forward a narrow part of 3.1–3.3. Keep the host runtime opt-in for
 this tier. Keep the WESL functions usable without its choices of bindings.
@@ -78,11 +78,17 @@ and detection of a stale summary.
 
 ## 3. Attributes and constraints before allocation
 
-For 2.2 and 2.3, specify policies in terms of old and new local IDs. Build
+The [policy helpers](../shaders/flat/policy.wesl) cover 2.2 and 2.3 for
+flips. The consumer checks both UV endpoints and explicit locks on both
+faces, the diagonal and all four vertices. Shader tests exercise all nine
+face rotations with nonzero bases. Future edits need the same protection
+rules and their own transfer and inheritance policies.
+
+Specify policies in terms of old and new local IDs. Build
 on the flip delta. A locked edge cannot be removed, a protected vertex
 cannot have its incident edges changed, and an attribute discontinuity
 cannot silently disappear. In particular a corner UV can differ across
-the two faces sharing a vertex. The existing consumer test uses a value
+the two faces sharing a vertex. The earlier flip consumer test uses a value
 that follows the vertex and cannot prove seam preservation. Test the
 policy on discontinuous values and keep it in the consumer when the rule
 depends on an application format.
