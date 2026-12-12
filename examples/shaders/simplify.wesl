@@ -4,8 +4,9 @@
 // Each edge has a feature ID in x. Each face has a lock in y.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import mopmesh::flat::layout::{INVALID, MeshDesc, mesh_desc_checked_rows, mesh_header};
+import mopmesh::flat::layout::{INVALID, MeshDesc, mesh_desc_checked_rows, mesh_header, edge_vertices};
 import mopmesh::flat::query::face_corners;
+import nibe_gpu::math::integer::wide::{mul_wide_i32, cmp_i64};
 import mopmesh::flat::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
 import mopmesh::flat::qem::{
     GridQuadric, add_quadrics, quadric_ok, vertex_quadric, plane_quadric, quadric_cost, quadric_fits,
@@ -230,5 +231,157 @@ fn advance(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             controls[m].contracted += outcome.z;
             jobs[m].y = d.revision;
         }
+    }
+}
+
+// Optional exact audit. Both surfaces must be embedded on the same
+// domain. All retained vertices are original points. Compare continuous
+// piecewise affine height and scalar values, excluding material labels.
+// Each vector stores height numerator/denominator and scalar n/d.
+struct Quality {
+    samples: vec4u,
+    continuous: vec4u,
+}
+
+@group(0) @binding(8) var<storage, read_write> original: array<u32>;
+@group(0) @binding(9) var<storage, read> source_points: array<vec4u>;
+@group(0) @binding(10) var<storage, read_write> quality: array<Quality>;
+var<workgroup> maxima: array<Quality, 256>;
+var<workgroup> areas: array<vec2i, 256>;
+const ZERO_ERROR = vec4u(0u, 1u, 0u, 1u);
+
+fn unpack(data: vec4u) -> vec4i {
+    return vec4i(vec4u(data.xyz, data.w >> 8u));
+}
+
+fn higher(a: vec2u, b: vec2u) -> vec2u {
+    let x = mul_wide_i32(i32(a.x), i32(b.y));
+    let y = mul_wide_i32(i32(b.x), i32(a.y));
+    let order = cmp_i64(x, y);
+    return select(a, b, order < 0 || (order == 0 && b.y < a.y));
+}
+
+// Zero denominators propagate a missing sample or invalid surface.
+fn peak(a: vec4u, b: vec4u) -> vec4u {
+    if a.y == 0u || b.y == 0u { return vec4u(); }
+    return vec4u(higher(a.xy, b.xy), higher(a.zw, b.zw));
+}
+
+fn determinant(a: vec2i, b: vec2i) -> i32 {
+    return a.x * b.y - a.y * b.x;
+}
+
+fn ratio(delta: vec2i, den: i32) -> vec4u {
+    return vec4u(u32(abs(delta.x)), u32(abs(den)), u32(abs(delta.y)), u32(abs(den)));
+}
+
+// Locate an original sample in any closed final triangle containing
+// it. Interpolation agrees across shared edges in both channels.
+fn at_sample(d: MeshDesc, vb: u32, p: vec4i) -> vec4u {
+    for (var f = 0u; f < d.face_count; f++) {
+        let ids = face_corners(&mesh, d, f);
+        let a = vec4i(point(vb, ids.x));
+        let b = vec4i(point(vb, ids.y));
+        let c = vec4i(point(vb, ids.z));
+        let u = determinant(b.xy - p.xy, c.xy - p.xy);
+        let v = determinant(c.xy - p.xy, a.xy - p.xy);
+        let w = determinant(a.xy - p.xy, b.xy - p.xy);
+        let sides = vec3i(u, v, w);
+        if any(sides < vec3i(0)) && any(sides > vec3i(0)) { continue; }
+        return ratio(u * (a.zw - p.zw) + v * (b.zw - p.zw) + w * (c.zw - p.zw), u + v + w);
+    }
+    return vec4u();
+}
+
+// Compare old segment ab with new segment cd. Contacts and overlaps
+// only add old vertices, already covered above. All component differences
+// fit i32. Each determinant has magnitude <= 2*127², and even the sum
+// of the three absolute products fits i32. Comparing ratios needs i64.
+fn at_crossing(a: vec4i, b: vec4i, c: vec4i, d: vec4i) -> vec4u {
+    let r = b - a;
+    let s = d - c;
+    let q = c - a;
+    let den = determinant(r.xy, s.xy);
+    let t = determinant(q.xy, s.xy);
+    let u = determinant(q.xy, r.xy);
+    if min(t, u) <= min(0, den) || max(t, u) >= max(0, den) { return ZERO_ERROR; }
+    return ratio(t * r.zw - u * s.zw - den * q.zw, den);
+}
+
+fn signed_area(ids: vec3u, vb: u32, initial: bool) -> i32 {
+    var p: array<vec2i, 3>;
+    for (var i = 0u; i < 3u; i++) {
+        let v = vb + ids[i];
+        if initial { p[i] = vec2i(source_points[v].xy); }
+        else { p[i] = vec2i(attributes[v].xy); }
+    }
+    return determinant(p[1] - p[0], p[2] - p[0]);
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn measure(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    let m = group.x;
+    if WORKGROUP_SIZE > 256u {
+        if ctx.index == 0u { quality[m] = Quality(); }
+        return;
+    }
+    let before = mesh_desc_checked_rows(&original, m);
+    let after = mesh_desc_checked_rows(&mesh, m);
+    let vb = jobs[m].x;
+    let state = controls[m].status;
+    var local: Quality;
+    var area = vec2i(0);
+    if before.ok && after.ok && checked_input(m) && (state == RUNNING || state == SETTLED)
+        && before.desc.face_count > 0u && before.desc.face_count <= MAX_QEM_PLANES / 3u
+        && after.desc.face_count <= before.desc.face_count {
+        let d = after.desc;
+        let old = before.desc;
+        local.samples = ZERO_ERROR;
+        // Require a consistent nonzero winding and equal signed area.
+        // These are sanity checks, not a proof of identical domains.
+        let orientation = sign(signed_area(face_corners(&original, old, 0u), vb, true));
+        for (var f = ctx.index; f < old.face_count; f += WORKGROUP_SIZE) {
+            let x = signed_area(face_corners(&original, old, f), vb, true);
+            if x == 0 || sign(x) != orientation { local.samples = vec4u(); }
+            area.x += x;
+        }
+        for (var f = ctx.index; f < d.face_count; f += WORKGROUP_SIZE) {
+            let x = signed_area(face_corners(&mesh, d, f), vb, false);
+            if x == 0 || sign(x) != orientation { local.samples = vec4u(); }
+            area.y += x;
+        }
+        for (var v = ctx.index; v < old.vertex_count; v += WORKGROUP_SIZE) {
+            let p = unpack(source_points[vb + v]);
+            local.samples = peak(local.samples, at_sample(d, vb, p));
+        }
+        local.continuous = local.samples;
+        for (var i = ctx.index; i < old.edge_count; i += WORKGROUP_SIZE) {
+            let pair = edge_vertices(&original, old, i);
+            let a = unpack(source_points[vb + pair.x]);
+            let b = unpack(source_points[vb + pair.y]);
+            for (var j = 0u; j < d.edge_count; j++) {
+                let ends = edge_vertices(&mesh, d, j);
+                let c = vec4i(point(vb, ends.x));
+                let e = vec4i(point(vb, ends.y));
+                local.continuous = peak(local.continuous, at_crossing(a, b, c, e));
+            }
+        }
+    }
+    let lane = ctx.index;
+    maxima[lane] = local;
+    areas[lane] = area;
+    workgroupBarrier();
+    for (var stride = 1u; stride < WORKGROUP_SIZE; stride *= 2u) {
+        if lane % (2u * stride) == 0u && lane + stride < WORKGROUP_SIZE {
+            let b = maxima[lane + stride];
+            areas[lane] += areas[lane + stride];
+            maxima[lane].samples = peak(maxima[lane].samples, b.samples);
+            maxima[lane].continuous = peak(maxima[lane].continuous, b.continuous);
+        }
+        workgroupBarrier();
+    }
+    if lane == 0u {
+        if areas[0].x != areas[0].y { quality[m] = Quality(); }
+        else { quality[m] = maxima[0]; }
     }
 }

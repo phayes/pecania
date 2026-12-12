@@ -145,3 +145,60 @@ same surface. Failed jobs stay failed. Discard the output of a failed
 postcondition, since the topology can already have changed. There is no
 rollback. Fault injection tests invalidate checks on each side of a
 commit and confirm that old records cannot update clusters twice.
+
+## Measuring the actual error
+
+The final `measure` pass compares the simplified surface with a snapshot
+of the original. It reports two maxima for each channel. The first only
+checks the original vertices. The second is the maximum absolute error
+**over the whole projected domain**, including the space between samples.
+
+The two surfaces must be valid, continuous and piecewise affine on the
+same closed domain, with one consistent winding. The GPU checks nonzero
+signed areas, winding and equal total projected area. Every final vertex must be an original vertex. The
+proof applies to the vertical height difference and to each linearly
+interpolated scalar separately. It does not cover discontinuous corner
+data, material labels, normalized normals or nearest-surface distance.
+
+Agarwal et al. use the vertices of the triangulation overlay to measure
+maximum vertical difference in [Computing Similarity between Piecewise-Linear
+Functions](https://users.cs.duke.edu/~pankaj/publications/papers/terr-similarity.pdf#page=3).
+In our case the vertical scale and offset stay fixed. Consider the
+intersection of a triangle from each surface. It is convex.
+The difference is affine there. Its absolute value has a maximum at a
+corner of that intersection. Each such corner is either an original
+sample or a strict crossing between an original and final edge. Endpoint
+contacts and the ends of collinear overlaps are already samples.
+Continuity lets either adjacent triangle provide the value on an edge.
+
+The GPU locates original samples using exact barycentric weights. At
+crossings, it interpolates each edge at the exact intersection parameter.
+Results are rational pairs, compared by wide cross products. A zero
+denominator signals an invalid result, including a sample outside the
+final surface. The report does not check all embedding preconditions.
+The [independent reference](../examples/support/simplify_tests.rs)
+instead clips each original edge to every remaining triangle and checks
+the differences at the two ends of each clipped segment.
+
+For example, a square with alternating high and low corners has zero
+error at all vertices after flipping its diagonal. At the crossing,
+the difference equals the full height range. The GPU test demonstrates
+a height difference of 127 and a scalar difference of 255.
+
+On an M1 Max, the example produced the following results after at most
+32 rounds. Each of the four meshes settled. Values are in grid units,
+rounded to three decimals.
+
+| Grid | Cost limit | Weight | Changed rounds | Faces before → after | Height max | Scalar at samples | Scalar overall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 9×9 | 0 | 0 | 0 | 128 → 128 | 0 | 0 | 0 |
+| 9×9 | 600 | 0 | 14 | 128 → 50 | 3 | 137.200 | 147 |
+| 9×9 | 600 | 1 | 15 | 128 → 50 | 3 | 130.667 | 130.667 |
+| 13×13 | 1,200 | 1 | 29 | 288 → 78 | 3 | 130.667 | 130.667 |
+
+This is an optional check after simplification. It uses an extra copy
+of the original rows, 10 KiB of workgroup storage, and at most 256 lanes.
+It compares each original sample to final triangles and each original
+edge to final edges. That quadratic cost is appropriate for the small
+reference case. The measurement does not enforce a tolerance while
+selecting contractions.

@@ -193,8 +193,9 @@ the link condition, select disjoint edits, retire IDs and repair topology
 within a workgroup. A [projected placement rule](collapse.md#a-placement-rule-for-heightfields)
 protects features. The [bounded quadric cost](simplification.md) ranks
 admissible candidates. A [GPU loop](../examples/simplify.rs) now
-distinguishes convergence from an exhausted round budget. Measure
-geometric error independently from the cost used for ranking.
+distinguishes convergence from an exhausted round budget. The
+[quality check](simplification.md#measuring-the-actual-error) measures
+the continuous height and scalar errors independently of ranking.
 
 ## 7. Device tier
 

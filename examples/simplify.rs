@@ -30,7 +30,15 @@ struct Control {
     contracted: u32,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+struct Quality {
+    samples: [u32; 4],
+    continuous: [u32; 4],
+}
+
 struct Output {
+    quality: Vec<Quality>,
     scene: Scene,
     states: Vec<Control>,
     #[cfg(test)]
@@ -227,6 +235,31 @@ fn record(
         ],
     );
 
+    // Only the audit needs the original rows. Preserve a snapshot before
+    // editing and run one final comparison in the same submission.
+    let original = storage(device, "original topology", input.topology.words());
+    let points = storage(device, "original attributes", &input.labels);
+    let errors = storage(
+        device,
+        "height and scalar maxima",
+        &vec![Quality::zeroed(); count],
+    );
+    let measure = Pass::new(
+        device,
+        &policy,
+        "measure",
+        Some(linear),
+        &[
+            (0, gpu.mesh()),
+            (1, &labels),
+            (2, &jobs),
+            (5, &controls),
+            (6, check.reports()),
+            (8, &original),
+            (9, &points),
+            (10, &errors),
+        ],
+    );
     let mut encoder = device.create_command_encoder(&Default::default());
     check.encode(&mut encoder);
     initialize.encode(&mut encoder, groups);
@@ -251,7 +284,15 @@ fn record(
             history.push(snapshot);
         }
     }
-    let buffers = vec![gpu.mesh(), &handles, &labels, &controls, check.reports()];
+    measure.encode(&mut encoder, groups);
+    let buffers = vec![
+        gpu.mesh(),
+        &handles,
+        &labels,
+        &controls,
+        &errors,
+        check.reports(),
+    ];
     #[cfg(test)]
     let buffers: Vec<_> = buffers
         .into_iter()
@@ -265,6 +306,7 @@ fn record(
     let handles = take(&mut words, input.handles.len());
     let labels = take(&mut words, input.labels.len());
     let states = take(&mut words, count);
+    let quality = take(&mut words, count);
     for report in take::<[u32; ValidationReport::WORDS]>(&mut words, count) {
         assert!(ValidationReport::from_words(&report).unwrap().valid());
     }
@@ -276,6 +318,7 @@ fn record(
     let clusters = take(&mut words, vertices);
     assert!(words.is_empty());
     Output {
+        quality,
         scene: Scene {
             topology,
             handles,
@@ -312,6 +355,16 @@ fn main() {
             state.rounds,
             before.face_count,
             after.face_count
+        );
+        let q = output.quality[m];
+        let values = |[h, d, s, e]: [u32; 4]| {
+            assert!(d > 0 && e > 0);
+            (h as f64 / d as f64, s as f64 / e as f64)
+        };
+        let (hs, ss) = values(q.samples);
+        let (h, s) = values(q.continuous);
+        println!(
+            "  Max height error {hs:.3} at samples, {h:.3} overall. Scalar error {ss:.3} at samples, {s:.3} overall."
         );
     }
 }

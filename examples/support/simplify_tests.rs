@@ -238,6 +238,7 @@ fn replay(input: &Scene, out: &Output, m: usize, setting: [u32; 2]) {
     assert_eq!((state.rounds, state.contracted), (rounds, edits));
     assert_eq!(state.status, if settled { SETTLED } else { RUNNING });
     let gpu = Surface::read(&out.scene, m);
+    verify_quality(&original, &gpu, out.quality[m]);
     assert_eq!(gpu.faces, surface.faces);
     assert_eq!(gpu.edges, surface.edges);
     let mut area = 0;
@@ -298,6 +299,7 @@ fn every_winner_round_matches_full_replay() {
             output.scene.topology.words().to_vec(),
             output.scene.handles,
             output.scene.labels,
+            output.quality,
             output.states,
             output.trace,
         );
@@ -322,6 +324,7 @@ fn round_limit_and_bad_inputs_do_not_masquerade_as_convergence() {
         replay(&input, &out, 0, settings[0]);
         assert_eq!(out.states[0].status, RUNNING);
         for m in [1, 2] {
+            assert_eq!(out.quality[m], Quality::zeroed());
             assert_eq!(out.states[m].status, 3);
             assert_eq!(out.states[m].contracted, 0);
             let old = Surface::read(&input, m);
@@ -362,6 +365,7 @@ fn invalid_checks_cannot_replay_old_pairs_or_resume_a_failed_job() {
         },
     );
     assert!(out.states.iter().all(|s| s.status == 4));
+    assert!(out.quality.iter().all(|q| *q == Quality::zeroed()));
     assert_eq!(out.states[0].rounds, 1);
     assert_eq!(out.states[1].rounds, 0);
     assert_eq!(out.scene.topology.words(), once.scene.topology.words());
@@ -373,4 +377,151 @@ fn invalid_checks_cannot_replay_old_pairs_or_resume_a_failed_job() {
     assert_eq!(&out.trace[1][2..2 + split], &out.trace[0][2..2 + split]);
     assert_eq!(&out.clusters[..split], &once.clusters[..split]);
     assert_eq!(&out.clusters[split..], &fresh.clusters[split..]);
+}
+
+// Clip every old edge to every new triangle in rational arithmetic.
+// The two interpolants are linear on the clipped segment, so checking
+// its two endpoints suffices. This does not solve line intersections
+// pairwise or locate query points like the GPU implementation.
+type Ratio = (i128, i128);
+fn greater((a, b): Ratio, (c, d): Ratio) -> bool {
+    a * d > c * b
+}
+
+fn weights(t: [Point; 3], p: Point) -> [i128; 3] {
+    let delta = t.map(|v| [v[0] as i128 - p[0] as i128, v[1] as i128 - p[1] as i128]);
+    [0, 1, 2].map(|i| {
+        let [x, y] = delta[(i + 1) % 3];
+        let [u, v] = delta[(i + 2) % 3];
+        x * v - y * u
+    })
+}
+
+fn clipped(a: [i128; 3], b: [i128; 3]) -> Option<[Ratio; 2]> {
+    let (mut lo, mut hi) = ((0, 1), (1, 1));
+    for (x, y) in a.into_iter().zip(b) {
+        if x < 0 && y < 0 {
+            return None;
+        }
+        if x < 0 && greater((-x, y - x), lo) {
+            lo = (-x, y - x);
+        }
+        if y < 0 && greater(hi, (x, x - y)) {
+            hi = (x, x - y);
+        }
+    }
+    (!greater(lo, hi)).then_some([lo, hi])
+}
+
+fn verify_quality(before: &Surface, after: &Surface, got: Quality) {
+    let mut expected = [(0, 1); 4];
+    let value = |v: Point| [i128::from(v[2]), i128::from(v[3] >> 8)];
+    for &(u, v) in before.edges.keys() {
+        let endpoints = [u, v].map(|i| before.points[i as usize]);
+        let [p, q] = endpoints.map(value);
+        for &face in after.faces.values() {
+            let t = face.map(|i| after.points[i as usize]);
+            let [a, b] = endpoints.map(|pt| weights(t, pt));
+            let area: i128 = a.iter().sum();
+            assert!(area > 0);
+            let Some(segment) = clipped(a, b) else {
+                continue;
+            };
+            for (n, d) in segment {
+                for k in 0..2 {
+                    let old = (p[k] * (d - n) + q[k] * n) * area;
+                    let new: i128 = (0..3)
+                        .map(|i| (a[i] * (d - n) + b[i] * n) * value(t[i])[k])
+                        .sum();
+                    let ratio = ((new - old).abs(), area * d);
+                    if greater(ratio, expected[2 + k]) {
+                        expected[2 + k] = ratio;
+                    }
+                    if (n == 0 || n == d) && greater(ratio, expected[k]) {
+                        expected[k] = ratio;
+                    }
+                }
+            }
+        }
+    }
+    for (got, (n, d)) in [got.samples, got.continuous]
+        .as_flattened()
+        .chunks_exact(2)
+        .zip(expected)
+    {
+        assert_ne!(got[1], 0);
+        assert_eq!(i128::from(got[0]) * d, i128::from(got[1]) * n);
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn alternating_square_has_zero_sample_error_and_large_interior_error() {
+    let (device, queue) = support::device();
+    let positions = [
+        [0u32, 0, 0, 0],
+        [127, 0, 127, 255 << 8],
+        [127, 127, 0, 0],
+        [0, 127, 127, 255 << 8],
+    ];
+    let compare = |a: &[Triangle], b: &[Triangle], positions: [Point; 4]| {
+        let original = Batch::build(&[MeshInput::new(4, a)]).unwrap();
+        let flipped = Batch::build(&[MeshInput::new(4, b)]).unwrap();
+        let old = storage(&device, "old diagonal", original.words());
+        let pts = storage(&device, "sampled heights", &positions);
+        let gpu = GpuBatch::upload(&device, &flipped).unwrap();
+        let validator = Validator::with_rules(&device, 3, ValidationRules::simplicial()).unwrap();
+        let check = validator.for_batch(&gpu).unwrap();
+        let jobs = storage(&device, "base", &[[0u32; 4]]);
+        let status = storage(
+            &device,
+            "settled",
+            &[Control {
+                status: SETTLED,
+                ..Control::zeroed()
+            }],
+        );
+        let errors = storage(&device, "height and scalar", &[Quality::zeroed()]);
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("check crossing"),
+            source: wgpu::ShaderSource::Wgsl(support::shader("simplify").into()),
+        });
+        let measure = Pass::new(
+            &device,
+            &module,
+            "measure",
+            Some(WorkgroupConfig::linear(3)),
+            &[
+                (0, gpu.mesh()),
+                (1, &pts),
+                (2, &jobs),
+                (5, &status),
+                (6, check.reports()),
+                (8, &old),
+                (9, &pts),
+                (10, &errors),
+            ],
+        );
+        let mut encoder = device.create_command_encoder(&Default::default());
+        check.encode(&mut encoder);
+        measure.encode(&mut encoder, 1);
+        let words = support::finish(&device, &queue, encoder, &[&errors]);
+        take::<Quality>(&mut words.as_slice(), 1)[0]
+    };
+    let a = [[0, 1, 2], [0, 2, 3]];
+    let b = [[0, 1, 3], [1, 2, 3]];
+    let reverse = |faces: [Triangle; 2]| faces.map(|[x, y, z]| [y, x, z]);
+    let quality = compare(&a, &b, positions);
+    assert_eq!(compare(&b, &a, positions), quality); // reverse D
+    assert_eq!(compare(&reverse(a), &reverse(b), positions), quality);
+    assert_eq!(compare(&a, &reverse(b), positions), Quality::zeroed());
+    let mut collinear = positions;
+    collinear[2] = [64, 63, 0, 0];
+    assert_eq!(compare(&a, &b, collinear), Quality::zeroed());
+    assert_eq!(quality.samples, [0, 1, 0, 1]);
+    let [z, d, s, e] = quality.continuous;
+    assert_ne!(d, 0);
+    assert_ne!(e, 0);
+    assert_eq!(z, 127 * d);
+    assert_eq!(s, 255 * e);
 }
