@@ -8,8 +8,8 @@ The sketches are aspirational and will evolve during implementation.
 
 Phases 1–3 are implemented on Metal. A [second backend](#phase-0-foundations)
 remains open. The [implementation notes](workgroup_next.md) record the
-workgroup results and the Phase 4.0 experiments. Finish the flip comparison,
-then focus on [Phase 3.5](#phase-35-workgroup-algorithms-and-tools)
+workgroup results and the Phase 4.0 experiments. With the [flip comparison](flip_comparison.md)
+complete on Metal, focus on [Phase 3.5](#phase-35-workgroup-algorithms-and-tools)
 before building a general partitioner. Phase numbers preserve the earlier
 experiments. The roadmap gives the execution order.
 
@@ -610,7 +610,7 @@ targeted experiment before choosing a partition format.
 a seam split and bounded recovery. The [junction work](workgroup_next.md#phase-40-experiment)
 extends this to multiple owners and replicas. [The cost study](workgroup_next.md#e-measure-the-cost-before-defining-the-device-api)
 and [private consumers](workgroup_next.md#f-turn-the-evidence-into-an-api)
-cover fixed fixtures. Close the current investigation with G2. The
+cover fixed fixtures. [G2](flip_comparison.md) closed this investigation. The
 following decisions belong to the work resumed after Checkpoint B.
 
 - Which ribbon elements guarantee complete owner fans across arbitrary

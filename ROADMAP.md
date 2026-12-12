@@ -46,7 +46,7 @@ writing a shader. Both paths use the same public WESL functions. The
 
 ## What I'd like to do next
 
-**Finish the flip comparison, then pause general device-tier work.**
+**Focus on workgroup algorithms. General device work is paused.**
 The workgroup core and its [Rust and WESL consumers](#workgroup-api-milestones)
 run on Metal. The next goal is a set of useful algorithms for batches of
 independent meshes. Use those workloads to decide which operations need
@@ -54,7 +54,7 @@ multiple writers on one connected surface.
 
 | Order | Work | Evidence to take forward |
 |---|---|---|
-| 1 | Finish [Phase 4.0 G](docs/workgroup_next.md#g-compare-the-two-runtimes) | G1 measured read-only face geometry. G2 compares flips on fresh, shared inputs, counting completed edits and checking the result. |
+| 1 | [Phase 4.0 G](docs/workgroup_next.md#g-compare-the-two-runtimes) complete on Metal | G1 measured read-only face geometry. G2 compared flips on fresh, shared inputs and checked every result. |
 | 2 | **Checkpoint A** | Record practical mesh and batch sizes per operation. Compare the available tools with the applications we want to support. |
 | 3 | [Phase 3.5a](#phase-35-workgroup-algorithms-and-tools) | Analyze a surface, smooth it under constraints and recompute normals from the new positions. |
 | 4 | Phase 3.5b | Simplify general 3D meshes to a target budget with explicit feature and attribute policies. |
@@ -102,8 +102,10 @@ benchmark gate (9 December 2026, Metal only) put it at 0.7–1.65x the
 spike's variant A for one all-edges batch. A Delaunay settle took 1.07–1.52x
 with one dispatch per batch, and 0.82–1.30x settling in one dispatch. See
 [the gate's results](docs/spike_workgroup_mesh.md#phase-1-benchmark-gate-p17).
-The measurements below are the spike's. A throwaway spike measured the design for edge flips on meshes of about 8K
-faces, in batches of 1 to 256 meshes:
+The [G2 comparison](docs/flip_comparison.md) measures the current
+workgroup kernel on larger surfaces and independent batches. The older
+spike measured edge flips in batches of 1 to 256 meshes with about 8K
+faces each.
 
 - One Delaunay settle took 31–167x less GPU time than the legacy code, and
   one all-edges batch 3–23x less (median times; the low end is at 8
@@ -276,8 +278,8 @@ aspirational. The [README](README.md) documents what callers can use today.
 - **Workgroup tier demonstrated on Metal.** Whole-mesh queries and
   edits now include insertion, splitting, capacity refusals and bounded
   refinement. The [face comparison](docs/face_queries.md#compare-the-two-runtimes)
-  measures independent reads through 2,097,152 faces. Editing one large
-  surface has different costs. G2 will measure those for flips.
+  measures independent reads through 2,097,152 faces. The [flip comparison](docs/flip_comparison.md)
+  separates one round of edits from settling through 524,288 faces.
 - **Workgroup API demonstrated on Metal.** [Independent consumers](tools/check_consumer.py)
   exercise the [paired cases](docs/api_design.md#how-we-will-test-the-design)
   with application-owned buffers, including a mixed pipeline with no
@@ -601,10 +603,10 @@ Loop and midpoint subdivision, and general spatial queries such as accelerated
 closest points and ray intersections. Choose among them using application demand at the
 checkpoints. They have no assigned delivery phase.
 
-### Refactor phase 4 — Device tier on the kernel: in progress
+### Refactor phase 4 — Device tier on the kernel: paused after G2
 
-Finish G2 before Checkpoint A. General partitioning, ribbon updates,
-slicing and a public device interface wait for Checkpoint B. Keep the
+General partitioning, ribbon updates, slicing and a public device
+interface wait for Checkpoint B. Keep the
 [legacy runtime](docs/patch_runtime.md) frozen and tested meanwhile.
 
 - [ ] 4.0 Design and spike: ribbons and ownership over flat patches, IDs,
@@ -632,8 +634,8 @@ slicing and a public device interface wait for Checkpoint B. Keep the
     experiment supports both a single submission and sizing after readback.
   - [x] [G1. Face queries](docs/face_queries.md#compare-the-two-runtimes)
     measured on Metal with the public APIs and a fused patch control.
-  - [ ] [G2. Flip comparison](docs/workgroup_next.md#g-compare-the-two-runtimes)
-    on larger shared inputs. Report throughput, refusals and residual work.
+  - [x] [G2. Flip comparison](docs/flip_comparison.md) measured throughput,
+    refusals and residual work on larger shared inputs on Metal.
   - [ ] After Checkpoint B, exercise arbitrary partitions, changing
     ownership, ribbon maintenance and repeated edits. Test slicing and
     scheduling with a real consumer before choosing a public format.

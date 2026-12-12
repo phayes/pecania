@@ -1,35 +1,26 @@
-//! The benchmark that times edge flips on many small meshes with the
-//! library's flip kernel and the legacy patch path, and a correctness test
-//! of the legacy path on the same inputs. Results, and those of the retired
-//! spike kernels and benchmark-only variants, are reported in
-//! `docs/spike_workgroup_mesh.md`. Enable both runtimes with `--all-features`.
+//! Cross-tier comparisons on the same input geometry. The historical
+//! spike is recorded in docs/spike_workgroup_mesh.md. Use both runtimes.
 mod faces;
 
-use super::bench::wait;
 use super::bench_meshes::BenchMesh;
-use super::spike_baseline::{Baseline, BaselineBatch, BaselineInput, BaselineStats};
-use super::test_support;
-use crate::test_support::read_buffer as read_words;
+use super::spike_baseline::{Baseline, BaselineInput, BaselineStats};
+use super::{GpuError, pipeline};
+use crate::test_support::{read_buffer as read_words, wait};
 use crate::workgroup::harness::kernel::{
     FlipKernel, GpuBatch, Params as FlatParams, Rule as FlatRule,
 };
-use crate::workgroup::harness::layout::{FlatBatch as PackedBatch, MeshInput};
+use crate::workgroup::harness::layout::{
+    DESC_WORDS, FlatBatch as PackedBatch, HEADER_WORDS, MeshInput,
+};
 use crate::workgroup::harness::spike_mesh;
 use crate::workgroup::harness::timing::PassTimer;
 use crate::workgroup::harness::validate::{Violations, check_edited, violations};
-use std::time::Duration;
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
-/// Selection rounds allowed per pass of the library kernel.
 const MAX_ROUNDS: u32 = 48;
-/// Batches allowed before a settle is reported as not finished.
 const MAX_BATCHES: u32 = 400;
-/// The note on rows that settle in one dispatch.
-const IN_KERNEL_NOTE: &str =
-    "one dispatch; batches = passes of the mesh that ran most; rounds not recorded";
 
-/// A mixed batch for the correctness tests: the four inputs at about `faces`
-/// triangles, each nudged differently, so every mesh in the batch differs
-/// in size or shape from its neighbours.
 fn mixed(faces: u32) -> Vec<BenchMesh> {
     spike_mesh::inputs(faces)
         .iter()
@@ -38,45 +29,6 @@ fn mixed(faces: u32) -> Vec<BenchMesh> {
         .collect()
 }
 
-/// Panics unless each mesh's `triangles` are a valid surface over the
-/// vertices, faces and edge counts of its input. Returns each mesh's
-/// remaining Delaunay violations.
-fn check_triangles(
-    kernel: &str,
-    inputs: &[BenchMesh],
-    triangles: &[Vec<[u32; 3]>],
-) -> Vec<Violations> {
-    assert_eq!(inputs.len(), triangles.len());
-    inputs
-        .iter()
-        .zip(triangles)
-        .enumerate()
-        .map(|(m, (input, triangles))| {
-            check_edited(&input.triangles, input.positions.len(), triangles)
-                .unwrap_or_else(|e| panic!("{kernel}, mesh {m} ({}): {e}", input.name));
-            let positions: Vec<[f32; 4]> = input
-                .positions
-                .iter()
-                .map(|&[x, y, z]| [x, y, z, 1.])
-                .collect();
-            violations(&positions, triangles)
-        })
-        .collect()
-}
-
-/// How a library-kernel row runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Schedule {
-    /// One dispatch of one pass requesting every edge.
-    AllEdges,
-    /// Delaunay batches, one pass per dispatch, the seed set to the batch's
-    /// index, a readback between dispatches, until a batch flips nothing.
-    PerDispatch,
-    /// Delaunay passes in one dispatch, seed 0, until each mesh settles.
-    InKernel,
-}
-
-/// Lays `meshes` out in the library's packed layout with no spare rows.
 fn packed(meshes: &[BenchMesh]) -> PackedBatch {
     let inputs: Vec<_> = meshes
         .iter()
@@ -85,446 +37,647 @@ fn packed(meshes: &[BenchMesh]) -> PackedBatch {
     PackedBatch::build(&inputs).expect("the benchmark's inputs lay out")
 }
 
-/// Panics unless every mesh of `words`, a packed buffer in `batch`'s
-/// layout, has consistent relations and is still a valid surface over the
-/// vertices, faces and edge counts of its input. Returns each mesh's
-/// remaining Delaunay violations.
-fn check_packed(
-    kernel: &str,
-    inputs: &[BenchMesh],
-    batch: &PackedBatch,
-    words: &[u32],
-) -> Vec<Violations> {
-    assert_eq!(inputs.len(), batch.descs.len());
-    inputs
-        .iter()
-        .zip(&batch.descs)
-        .enumerate()
-        .map(|(m, (input, d))| {
-            let fail = |e: String| panic!("{kernel}, mesh {m} ({}): {e}", input.name);
-            let relations = batch.relations(words, m);
-            relations.check().unwrap_or_else(fail);
-            let triangles = relations.triangles();
-            check_edited(&input.triangles, input.positions.len(), &triangles).unwrap_or_else(fail);
-            let positions = &batch.positions[d.vertex_base as usize..][..d.vertex_count as usize];
-            violations(positions, &triangles)
-        })
-        .collect()
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Schedule {
+    AllEdges,
+    PerDispatch,
+    InKernel,
 }
 
-/// Runs baseline Delaunay batches until one flips nothing. Returns every
-/// batch's outcome counts.
-fn settle_baseline(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    kernel: &Baseline,
-    batch: &mut BaselineBatch,
-) -> Vec<BaselineStats> {
-    let mut batches = Vec::new();
-    loop {
-        let mut encoder = device.create_command_encoder(&Default::default());
-        let statuses = kernel.encode_delaunay(device, &mut encoder, batch);
-        queue.submit([encoder.finish()]);
-        let stats = Baseline::stats(&read_words(device, queue, &statuses));
-        batches.push(stats);
-        if stats.flipped == 0 {
-            return batches;
-        }
-        assert!(
-            batches.len() < MAX_BATCHES as usize,
-            "the baseline did not settle"
-        );
-    }
-}
-
-#[test]
-#[ignore = "requires a GPU adapter"]
-fn spike_baseline_keeps_meshes_valid_and_settles() {
-    let (device, queue) = test_support::device(wgpu::Limits::default());
-    let kernel = Baseline::new(&device);
-    let inputs = mixed(8192);
-    let input = BaselineInput::new(&inputs);
-
-    // One batch requesting every edge.
-    let mut batch = input.upload(&device);
-    let mut encoder = device.create_command_encoder(&Default::default());
-    let edges = input.mesh.edge_count() as u32;
-    let statuses = kernel.encode_all(&device, &mut encoder, &mut batch, edges);
-    queue.submit([encoder.finish()]);
-    let stats = Baseline::stats(&read_words(&device, &queue, &statuses));
-    println!("baseline, all edges of {edges}: {stats:?}");
-    check_triangles(
-        "baseline, all edges",
-        &inputs,
-        &input.read(&device, &queue, &batch),
-    );
-    assert!(stats.flipped > 0);
-
-    // Delaunay batches until one flips nothing.
-    let mut batch = input.upload(&device);
-    let batches = settle_baseline(&device, &queue, &kernel, &mut batch);
-    let left = check_triangles(
-        "baseline, settle",
-        &inputs,
-        &input.read(&device, &queue, &batch),
-    );
-    let flipped: u32 = batches.iter().map(|b| b.flipped).sum();
-    println!(
-        "baseline: settled in {} batches, {flipped} flips, last batch {:?}",
-        batches.len(),
-        batches.last().unwrap()
-    );
-    for (m, left) in left.iter().enumerate() {
-        println!("baseline, {}: left {left:?}", inputs[m].name);
-    }
-}
-
-/// What one timed run of a kernel on one batch cost and did.
-#[derive(Clone, Copy, Default)]
+/// One fresh upload, including all submissions needed for a settle.
+/// Outstanding requests are counted on the last pass of each mesh.
+/// The in-kernel path returns cumulative flips but only final statuses.
+#[derive(Default, Debug)]
 struct Run {
-    /// Sum of the GPU time of every compute pass.
+    span: Duration,
     gpu: Duration,
-    /// Wall time of the timed submissions; readbacks between settle batches
-    /// are not counted.
     wall: Duration,
-    /// Batches run; a settle counts its last batch, which flips nothing.
-    batches: u32,
-    /// Compute passes recorded.
+    through_readback: Duration,
     passes: u32,
+    batches: u32,
     flips: u64,
-    /// Selection rounds, summed over batches, of the mesh that ran the
-    /// most. Zero for a settle run in one dispatch, which does not record
-    /// them.
-    rounds: u32,
-    /// Requests that reported a patch out of room.
-    out_of_room: u32,
-}
-
-/// The result of a kernel's runs on one batch: every timed run, and the
-/// violations left in each mesh by the last one.
-struct Outcome {
-    runs: Vec<Run>,
-    left: Vec<Violations>,
-    /// Bytes of resident topology storage, and of per-batch scratch.
+    last: BaselineStats,
+    fan_limit: u32,
+    refused: u64,
+    limited: bool,
+    left: Violations,
     resident: u64,
     scratch: u64,
 }
 
-/// Benchmark settings and the timer.
+impl Run {
+    fn outstanding(&self) -> u32 {
+        self.last.lost + self.last.retry + self.last.joined + self.last.out_of_room + self.fan_limit
+    }
+
+    fn stop(&self, schedule: Schedule) -> &'static str {
+        if schedule == Schedule::AllEdges {
+            "once"
+        } else if self.limited {
+            "budget"
+        } else if self.last.joined != 0 && self.outstanding() == self.last.joined {
+            "blocked"
+        } else if self.outstanding() != 0 {
+            "stalled"
+        } else if self.left.total != 0 {
+            "residual"
+        } else {
+            "clean"
+        }
+    }
+
+    /// An all-edges batch selects disjoint quads. Each flip removes
+    /// exactly one original diagonal, and no other flip can recreate it.
+    fn check(&mut self, inputs: &[BenchMesh], triangles: &[Vec<[u32; 3]>], schedule: Schedule) {
+        let edges = |tris: &[[u32; 3]]| {
+            tris.iter()
+                .flat_map(|&[a, b, c]| [[a, b], [b, c], [c, a]])
+                .map(|[a, b]| [a.min(b), a.max(b)])
+                .collect::<HashSet<_>>()
+        };
+        assert_eq!(inputs.len(), triangles.len());
+        let mut removed = 0;
+        for (m, (input, faces)) in inputs.iter().zip(triangles).enumerate() {
+            check_edited(&input.triangles, input.positions.len(), faces)
+                .unwrap_or_else(|e| panic!("mesh {m} ({}): {e}", input.name));
+            removed += edges(&input.triangles).difference(&edges(faces)).count() as u64;
+            let positions: Vec<_> = input
+                .positions
+                .iter()
+                .map(|&[x, y, z]| [x, y, z, 1.])
+                .collect();
+            let v = violations(&positions, faces);
+            self.left.total += v.total;
+            self.left.blocked += v.blocked;
+            self.left.worst_excess = self.left.worst_excess.max(v.worst_excess);
+        }
+        if schedule == Schedule::AllEdges {
+            assert_eq!(removed, self.flips, "reported flips vs removed diagonals");
+        } else {
+            // Later flips can undo earlier ones.
+            assert!(
+                removed <= self.flips,
+                "more missing diagonals than reported flips"
+            );
+        }
+    }
+}
+
+#[test]
+fn no_flips_alone_does_not_prove_convergence() {
+    let mut run = Run::default();
+    let schedule = Schedule::PerDispatch;
+    run.left.total = 1;
+    assert_eq!(run.stop(schedule), "residual");
+    run.last.joined = 1;
+    assert_eq!(run.stop(schedule), "blocked");
+    run.last.out_of_room = 2;
+    assert_eq!(run.stop(schedule), "stalled");
+    assert_eq!(run.outstanding(), 3);
+    run.limited = true;
+    assert_eq!(run.stop(schedule), "budget");
+    assert_eq!(run.stop(Schedule::AllEdges), "once");
+}
+
+fn check_flat(limits: &wgpu::Limits, batch: &PackedBatch) -> Result<(), GpuError> {
+    if batch.descs.len() > limits.max_compute_workgroups_per_dimension as usize {
+        return Err(GpuError::LimitsExceeded {
+            resource: "mesh groups",
+        });
+    }
+    // Match harness::kernel::GpuBatch::upload, including its padding row.
+    for (name, bytes) in [
+        ("mesh", 4 * batch.words.len() as u64),
+        ("claims", 4 * u64::from(batch.claim_words.max(1))),
+        ("edits", 4 * u64::from(batch.edit_words.max(1))),
+        ("positions", 16 * (batch.positions.len() as u64 + 1)),
+        ("valence", 4 * batch.positions.len().max(1) as u64),
+    ] {
+        pipeline::check_binding(limits, bytes, name)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn flip_limits_cover_scratch_and_mesh_count() {
+    let mut batch = packed(&mixed(512));
+    let mut limits = wgpu::Limits::default();
+    check_flat(&limits, &batch).unwrap();
+    // Isolate the edit binding even when the topology is larger.
+    batch.edit_words = batch.words.len() as u32 + 1;
+    limits.max_buffer_size = 4 * u64::from(batch.edit_words) - 1;
+    assert_eq!(
+        check_flat(&limits, &batch),
+        Err(GpuError::LimitsExceeded { resource: "edits" })
+    );
+    limits.max_compute_workgroups_per_dimension = 3;
+    assert_eq!(
+        check_flat(&limits, &batch),
+        Err(GpuError::LimitsExceeded {
+            resource: "mesh groups"
+        })
+    );
+}
+
 struct Bench<'a> {
     device: &'a wgpu::Device,
     queue: &'a wgpu::Queue,
-    timer: PassTimer,
-    warmup: usize,
-    runs: usize,
+    timer: Option<PassTimer>,
+    limit: u32,
 }
 
 impl Bench<'_> {
-    /// Times `kernel`, the library's flip kernel, on fresh uploads of
-    /// `batch`. `schedule` says whether it requests every edge once or
-    /// settles the Delaunay rule, and how.
+    fn after_upload(&self) -> Instant {
+        // Flush mapped-at-creation staging copies before timing the first edit.
+        self.queue.submit([]).expect("initial upload failed");
+        wait(self.device);
+        Instant::now()
+    }
+
+    fn submit<T>(
+        &self,
+        run: &mut Run,
+        record: impl FnOnce(&mut wgpu::CommandEncoder) -> Result<T, GpuError>,
+    ) -> Result<T, GpuError> {
+        if let Some(timer) = &self.timer {
+            let mut result = None;
+            let sample = timer.sample(self.device, self.queue, |enc| result = Some(record(enc)));
+            // Setup can legitimately hit a limit before recording any passes.
+            let output = result.unwrap()?;
+            assert!(sample.passes != 0);
+            run.passes += sample.passes;
+            run.span += sample.span;
+            run.gpu += sample.gpu;
+            run.wall += sample.wall;
+            Ok(output)
+        } else {
+            // The correctness suite also runs on adapters without timestamps.
+            let mut encoder = self.device.create_command_encoder(&Default::default());
+            let output = record(&mut encoder)?;
+            self.queue
+                .submit([encoder.finish()])
+                .expect("flip submission failed");
+            Ok(output)
+        }
+    }
+
     fn flat(
         &self,
         kernel: &FlipKernel,
         inputs: &[BenchMesh],
         batch: &PackedBatch,
         schedule: Schedule,
-    ) -> Outcome {
+    ) -> Result<Run, GpuError> {
         let (device, queue) = (self.device, self.queue);
-        let mut out = Outcome {
-            runs: Vec::new(),
-            left: Vec::new(),
-            resident: 0,
-            scratch: 0,
+        check_flat(&device.limits(), batch)?;
+        let gpu = GpuBatch::upload(device, batch, 0);
+        let mut run = Run {
+            resident: gpu.resident_bytes(),
+            scratch: gpu.scratch_bytes() + gpu.valence.size(),
+            ..Default::default()
         };
-        for run in 0..self.warmup + self.runs {
-            let gpu = GpuBatch::upload(device, batch, 0);
-            wait(device);
-            let mut total = Run::default();
-            let mut rounds = vec![0; batch.descs.len()];
-            loop {
-                // One dispatch: one batch, or every pass of an in-kernel settle.
-                let params = match schedule {
-                    Schedule::AllEdges => FlatParams::once(FlatRule::All, 0),
-                    Schedule::PerDispatch => FlatParams::once(FlatRule::Delaunay, total.batches),
-                    Schedule::InKernel => FlatParams {
-                        passes: MAX_BATCHES,
-                        ..FlatParams::once(FlatRule::Delaunay, 0)
-                    },
-                };
-                let params = FlatParams {
-                    rounds: MAX_ROUNDS,
-                    ..params
-                };
-                let sample = self.timer.sample(device, queue, |encoder| {
-                    gpu.encode(device, encoder, kernel, params);
-                });
-                let results = gpu.result_blocks(device, queue);
-
-                // Count what it did.
-                for (sum, r) in rounds.iter_mut().zip(&results) {
-                    *sum += r.last.rounds;
-                    assert_eq!(r.last.retry, 0, "the library kernel ran out of rounds");
-                    if schedule == Schedule::InKernel {
-                        assert!(r.settled, "the library kernel did not settle");
-                    }
-                }
-                total.gpu += sample.gpu;
-                total.wall += sample.wall;
-                total.passes += sample.passes;
-                if schedule == Schedule::InKernel {
-                    total.batches = results.iter().map(|r| r.passes).max().unwrap_or(0);
-                    total.flips = results.iter().map(|r| u64::from(r.flips_total)).sum();
-                    break;
-                }
-                let flipped: u64 = results.iter().map(|r| u64::from(r.last.flipped)).sum();
-                total.batches += 1;
-                total.flips += flipped;
-                if schedule == Schedule::AllEdges || flipped == 0 {
-                    break;
-                }
-                assert!(
-                    total.batches < MAX_BATCHES,
-                    "the library kernel did not settle"
+        let fused = schedule == Schedule::InKernel;
+        let start = self.after_upload();
+        loop {
+            let rule = if schedule == Schedule::AllEdges {
+                FlatRule::All
+            } else {
+                FlatRule::Delaunay
+            };
+            let params = FlatParams {
+                passes: if fused { self.limit } else { 1 },
+                rounds: MAX_ROUNDS,
+                // Keep the same ranking in both workgroup schedules.
+                ..FlatParams::once(rule, 0)
+            };
+            self.submit(&mut run, |enc| {
+                gpu.encode(device, enc, kernel, params);
+                Ok(())
+            })?;
+            let results = gpu.result_blocks(device, queue);
+            assert_eq!(results.len(), batch.descs.len());
+            run.last = BaselineStats::default();
+            run.fan_limit = 0;
+            for (r, d) in results.iter().zip(&batch.descs) {
+                let p = r.last;
+                assert!((1..=params.passes).contains(&r.passes));
+                assert_eq!(p.invalid, 0);
+                assert_eq!(r.settled, p.settled());
+                assert_eq!(r.converged, p.requested == 0);
+                assert_eq!(
+                    p.requested,
+                    p.flipped + p.lost + p.retry + p.joined + p.fan_limit
                 );
+                let offered = p.requested + p.boundary + p.degenerate;
+                assert!(offered <= d.edge_count);
+                if schedule == Schedule::AllEdges {
+                    assert_eq!(offered, d.edge_count);
+                }
+                if !fused {
+                    assert_eq!(p.flipped, r.flips_total);
+                }
+                run.flips += u64::from(r.flips_total);
+                run.last.flipped += p.flipped;
+                run.last.lost += p.lost;
+                run.last.retry += p.retry;
+                run.last.joined += p.joined;
+                run.last.ineligible += p.boundary + p.degenerate;
+                run.fan_limit += p.fan_limit;
             }
-            if schedule != Schedule::InKernel {
-                total.rounds = rounds.into_iter().max().unwrap_or(0);
+            if fused {
+                run.batches = results.iter().map(|r| r.passes).max().unwrap();
+                run.limited = results.iter().any(|r| !r.settled);
+                break;
             }
-            if run >= self.warmup {
-                out.runs.push(total);
+            run.batches += 1;
+            if schedule == Schedule::AllEdges || results.iter().all(|r| r.settled) {
+                break;
             }
-            if run + 1 == self.warmup + self.runs {
-                let words = read_words(device, queue, &gpu.mesh);
-                out.left = check_packed("library", inputs, batch, &words);
-                out.resident = gpu.resident_bytes();
-                out.scratch = gpu.scratch_bytes();
+            if run.batches == self.limit {
+                run.limited = true;
+                break;
             }
         }
-        out
+        run.through_readback = start.elapsed();
+        let words = read_words(device, queue, &gpu.mesh);
+        let prefix = HEADER_WORDS + DESC_WORDS * inputs.len();
+        assert_eq!(&words[..prefix], &batch.words[..prefix], "layout changed");
+        let triangles: Vec<_> = (0..inputs.len())
+            .map(|m| {
+                let relations = batch.relations(&words, m);
+                relations.check().unwrap();
+                relations.triangles()
+            })
+            .collect();
+        run.check(inputs, &triangles, schedule);
+        Ok(run)
     }
 
-    /// Times today's flip query on fresh uploads of `input`: one batch
-    /// requesting every edge, or Delaunay batches until one flips nothing.
     fn baseline(
         &self,
         kernel: &Baseline,
         inputs: &[BenchMesh],
         input: &BaselineInput,
-        settle: bool,
-    ) -> Outcome {
+        schedule: Schedule,
+    ) -> Result<Run, GpuError> {
+        assert_ne!(schedule, Schedule::InKernel);
         let (device, queue) = (self.device, self.queue);
         let edges = input.mesh.edge_count() as u32;
-        let mut out = Outcome {
-            runs: Vec::new(),
-            left: Vec::new(),
-            resident: 0,
-            scratch: 0,
+        let all = schedule == Schedule::AllEdges;
+        let mut batch = input.upload(device)?;
+        let mut run = Run {
+            resident: batch.topology_bytes(),
+            scratch: batch.scratch_bytes(all),
+            ..Default::default()
         };
-        for run in 0..self.warmup + self.runs {
-            let mut batch = input.upload(device);
-            wait(device);
-            let mut total = Run::default();
-            loop {
-                let mut statuses = None;
-                let sample = self.timer.sample(device, queue, |encoder| {
-                    statuses = Some(if settle {
-                        kernel.encode_delaunay(device, encoder, &mut batch)
-                    } else {
-                        kernel.encode_all(device, encoder, &mut batch, edges)
-                    });
-                });
-                let stats = Baseline::stats(&read_words(device, queue, &statuses.unwrap()));
-                total.gpu += sample.gpu;
-                total.wall += sample.wall;
-                total.passes += sample.passes;
-                total.batches += 1;
-                total.flips += u64::from(stats.flipped);
-                total.out_of_room += stats.out_of_room;
-                if !settle || stats.flipped == 0 {
-                    break;
+        let start = self.after_upload();
+        loop {
+            let statuses = self.submit(&mut run, |encoder| {
+                if all {
+                    kernel.encode_all(device, encoder, &mut batch, edges)
+                } else {
+                    kernel.encode_delaunay(device, encoder, &mut batch)
                 }
-                assert!(total.batches < MAX_BATCHES, "the baseline did not settle");
+            })?;
+            let words = read_words(device, queue, &statuses);
+            assert_eq!(words.len(), batch.gpu.edge_capacity() as usize);
+            run.last = Baseline::stats(&words, edges, all);
+            run.batches += 1;
+            run.flips += u64::from(run.last.flipped);
+            run.refused += u64::from(run.last.out_of_room);
+            if all || (run.last.flipped == 0 && run.last.retry == 0 && run.last.lost == 0) {
+                break;
             }
-            if run >= self.warmup {
-                out.runs.push(total);
-            }
-            if run + 1 == self.warmup + self.runs {
-                out.left = check_triangles("baseline", inputs, &input.read(device, queue, &batch));
-                out.resident = batch.topology_bytes();
-                out.scratch = batch.scratch_bytes();
+            if run.batches == self.limit {
+                run.limited = true;
+                break;
             }
         }
-        out
+        run.through_readback = start.elapsed();
+        run.check(inputs, &input.read(device, queue, &batch), schedule);
+        Ok(run)
     }
 }
 
-/// Formats the smallest, median and largest of `values` as `min–max (median)`.
-fn range(mut values: Vec<f64>) -> String {
-    values.sort_by(f64::total_cmp);
-    let (min, max) = (values[0], values[values.len() - 1]);
-    format!("{min:.2}–{max:.2} ({:.2})", values[values.len() / 2])
-}
-
-/// Prints one table row for a kernel's runs on a batch of `faces` faces.
-fn print_row(input: &str, meshes: usize, faces: usize, kernel: &str, out: &Outcome, note: &str) {
-    let ms = |d: Duration| d.as_secs_f64() * 1e3;
-    let gpu: Vec<f64> = out.runs.iter().map(|r| ms(r.gpu)).collect();
-    let wall: Vec<f64> = out.runs.iter().map(|r| ms(r.wall)).collect();
-    let mut by_gpu = out.runs.clone();
-    by_gpu.sort_by_key(|r| r.gpu);
-    let median = by_gpu[by_gpu.len() / 2];
-    let counts = |of: fn(&Run) -> u64| {
-        let (min, max) = out
-            .runs
-            .iter()
-            .map(of)
-            .fold((u64::MAX, 0), |(lo, hi), v| (lo.min(v), hi.max(v)));
-        if min == max {
-            format!("{min}")
-        } else {
-            format!("{min}–{max}")
-        }
-    };
-    let total: usize = out.left.iter().map(|v| v.total).sum();
-    let blocked: usize = out.left.iter().map(|v| v.blocked).sum();
-    println!(
-        "| {input} | {meshes} | {kernel} | {} | {:.3} | {} | {} | {} | {} | {} | {:.0} | {} | {total} ({blocked}) | {:.1} | {:.1} | {note} |",
-        range(gpu),
-        ms(median.gpu) / f64::from(median.batches),
-        range(wall),
-        counts(|r| u64::from(r.batches)),
-        counts(|r| u64::from(r.passes)),
-        counts(|r| u64::from(r.rounds)),
-        counts(|r| r.flips),
-        median.flips as f64 / ms(median.gpu),
-        counts(|r| u64::from(r.out_of_room)),
-        out.resident as f64 / faces as f64,
-        out.scratch as f64 / faces as f64,
-    );
-}
-
-/// Run: `MOPMESH_BENCH=1 cargo test --release --features patch-gpu --lib spike_workgroup_mesh_benchmark -- --ignored --nocapture`.
-/// Without `MOPMESH_BENCH` it returns at once. Settings, all optional:
-/// - `MOPMESH_BENCH_FACES`: target faces per mesh, default `8192`.
-/// - `SPIKE_BATCHES`: comma-separated meshes per batch, default `1,8,64,256`.
-/// - `SPIKE_LANES`: comma-separated workgroup sizes, default `128,256`.
-/// - `SPIKE_KERNELS`: any of `baseline,lib`, default both. `baseline` is the
-///   legacy patch path; `lib` is the library's flip kernel (`flat_flip`).
-/// - `MOPMESH_BENCH_RUNS`: timed runs per row, default 5, after 1 warm-up.
 #[test]
-#[ignore = "benchmark; run in release with --ignored --nocapture"]
+#[ignore = "requires a GPU adapter"]
+fn shared_flip_inputs_count_progress_and_distinguish_budget_from_convergence() {
+    let (device, queue) = crate::test_support::device(wgpu::Limits::default());
+    let mut bench = Bench {
+        device: &device,
+        queue: &queue,
+        timer: None,
+        limit: MAX_BATCHES,
+    };
+    let patch = Baseline::new(&device);
+    let flat = FlipKernel::without_zero_fill(&device, 128);
+    for inputs in [mixed(8192), vec![spike_mesh::inputs(32768).swap_remove(0)]] {
+        let batch = packed(&inputs);
+        let joined = BaselineInput::new(&inputs);
+        let edges = joined.mesh.edge_count() as u32;
+        assert_eq!(edges, batch.descs.iter().map(|d| d.edge_count).sum::<u32>());
+        let mut counts = None;
+        for schedule in [
+            Schedule::AllEdges,
+            Schedule::PerDispatch,
+            Schedule::InKernel,
+        ] {
+            let mut runs = vec![bench.flat(&flat, &inputs, &batch, schedule).unwrap()];
+            let work = (runs[0].flips, runs[0].batches, runs[0].left);
+            if schedule == Schedule::PerDispatch {
+                counts = Some(work);
+            }
+            if schedule == Schedule::InKernel {
+                assert_eq!(Some(work), counts);
+            }
+            if schedule != Schedule::InKernel {
+                runs.push(bench.baseline(&patch, &inputs, &joined, schedule).unwrap());
+            }
+            for run in runs {
+                assert!(run.flips > 0 && !run.limited, "{run:?}");
+                if schedule == Schedule::AllEdges {
+                    assert_eq!(
+                        run.last.flipped + run.outstanding() + run.last.ineligible,
+                        edges
+                    );
+                } else {
+                    assert_eq!(run.last.flipped + run.last.retry, 0);
+                    if inputs.len() == 1 {
+                        assert_eq!(run.stop(schedule), "clean", "{run:?}");
+                    }
+                }
+            }
+        }
+    }
+    let inputs = mixed(512);
+    let batch = packed(&inputs);
+    bench.limit = 1;
+    for run in [
+        bench.flat(&flat, &inputs, &batch, Schedule::InKernel),
+        bench.flat(&flat, &inputs, &batch, Schedule::PerDispatch),
+        bench.baseline(
+            &patch,
+            &inputs,
+            &BaselineInput::new(&inputs),
+            Schedule::PerDispatch,
+        ),
+    ] {
+        let run = run.unwrap();
+        assert_eq!(run.stop(Schedule::PerDispatch), "budget");
+        assert!(run.flips > 0 && run.left.total > 0);
+    }
+}
+
+/// Each pair runs in opposite order. Rotate the starting point between
+/// pairs. Over 2*n repetitions each path occupies each position twice.
+fn order(n: usize, run: usize) -> Vec<usize> {
+    let mut paths = (0..n).collect::<Vec<_>>();
+    paths.rotate_left((run / 2) % n);
+    if run % 2 == 1 {
+        paths.reverse();
+    }
+    paths
+}
+
+#[test]
+fn comparisons_balance_run_positions() {
+    for n in 1..=5 {
+        let mut counts = vec![vec![0; n]; n];
+        for run in 0..2 * n {
+            for (i, p) in order(n, run).into_iter().enumerate() {
+                counts[i][p] += 1;
+            }
+        }
+        assert_eq!(counts, vec![vec![2; n]; n]);
+    }
+}
+
+fn setting(name: &str, default: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| default.into())
+}
+
+fn numbers(name: &str, default: &str) -> Vec<u32> {
+    setting(name, default)
+        .split(',')
+        .map(|s| {
+            s.trim()
+                .parse()
+                .expect("a comma-separated list of integers")
+        })
+        .collect()
+}
+
+/// See docs/flip_comparison.md for the input filters and CSV columns.
+#[test]
+#[ignore = "benchmark, requires timestamps and MOPMESH_BENCH=1"]
 fn spike_workgroup_mesh_benchmark() {
     if std::env::var_os("MOPMESH_BENCH").is_none() {
-        println!("set MOPMESH_BENCH=1 to run the workgroup-mesh spike benchmark");
         return;
     }
-    let setting =
-        |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.into());
-    let numbers = |name: &str, default: &str| -> Vec<u32> {
-        setting(name, default)
-            .split(',')
-            .map(|s| {
-                s.trim()
-                    .parse()
-                    .expect("a comma-separated list of integers")
-            })
-            .collect()
-    };
-    let faces = numbers("MOPMESH_BENCH_FACES", "8192")[0];
-    let batch_sizes = numbers("SPIKE_BATCHES", "1,8,64,256");
-    let lane_counts = numbers("SPIKE_LANES", "128,256");
-    let kernels = setting("SPIKE_KERNELS", "baseline,lib");
-    let wants = |kernel: &str| kernels.split(',').any(|k| k.trim() == kernel);
-
-    // Open the default adapter with its own limits and timestamps.
-    let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
-        .expect("GPU adapter required");
+    let adapter =
+        pollster::block_on(wgpu::Instance::default().request_adapter(&Default::default())).unwrap();
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+        required_features: wgpu::Features::TIMESTAMP_QUERY,
         required_limits: adapter.limits(),
         ..Default::default()
     }))
     .unwrap();
-    assert!(device.features().contains(wgpu::Features::TIMESTAMP_QUERY));
     let bench = Bench {
-        timer: PassTimer::new(&device, &queue),
+        timer: Some(PassTimer::new(&device, &queue)),
         device: &device,
         queue: &queue,
-        warmup: 1,
-        runs: numbers("MOPMESH_BENCH_RUNS", "5")[0] as usize,
+        limit: MAX_BATCHES,
     };
     let info = adapter.get_info();
-    println!("# Workgroup-mesh spike benchmark");
-    if cfg!(debug_assertions) {
-        println!("WARNING: debug build; timings are not representative");
-    }
+    let limits = device.limits();
     println!(
-        "adapter: {} ({:?}); {} timed runs after {} warm-up",
-        info.name, info.backend, bench.runs, bench.warmup
+        "# {} {:?}, binding={} buffer={} lanes={} groups={}",
+        info.name,
+        info.backend,
+        limits.max_storage_buffer_binding_size,
+        limits.max_buffer_size,
+        limits.max_compute_invocations_per_workgroup,
+        limits.max_compute_workgroups_per_dimension
     );
+    if cfg!(debug_assertions) {
+        println!("# WARNING: debug timings");
+    }
+    let kernels = setting("SPIKE_KERNELS", "baseline,lib");
+    let wants = |kernel: &str| kernels.split(',').any(|k| k.trim() == kernel);
     let baseline = wants("baseline").then(|| Baseline::new(&device));
-    let library: Vec<(u32, FlipKernel)> = lane_counts
-        .iter()
+    let lane_limit = limits
+        .max_compute_invocations_per_workgroup
+        .min(limits.max_compute_workgroup_size_x);
+    let library: Vec<_> = numbers("SPIKE_LANES", "128,256")
+        .into_iter()
         .filter(|_| wants("lib"))
-        .map(|&l| (l, FlipKernel::without_zero_fill(&device, l)))
-        .collect();
-    println!("the library kernel skips workgroup zero-fill");
-
-    for settle in [false, true] {
-        println!(
-            "\n## {}\n",
-            if settle {
-                "Delaunay settle: batches until one flips nothing"
-            } else {
-                "One batch requesting every edge"
+        .filter(|&l| {
+            if (1..=lane_limit).contains(&l) {
+                return true;
             }
-        );
-        println!(
-            "| input | meshes | kernel | GPU ms: min–max (median) | GPU ms per batch | wall ms | batches | dispatches | rounds | flips | flips per GPU ms | out of room | violations left (blocked) | resident B/face | scratch B/face | notes |"
-        );
-        println!("|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|");
-        for input in spike_mesh::inputs(faces) {
+            println!(
+                "# skipped all workgroup cases at {l} lanes, supported range 1..={lane_limit}"
+            );
+            false
+        })
+        .map(|l| (l, FlipKernel::without_zero_fill(&device, l)))
+        .collect();
+    let runs = numbers("MOPMESH_BENCH_RUNS", "0")[0] as usize;
+    assert!(wants("baseline") || wants("lib"));
+    if baseline.is_none() && library.is_empty() {
+        return;
+    }
+    let shapes = numbers("SPIKE_INPUTS", "0,1,2,3");
+    assert!(shapes.iter().all(|&i| i < 4));
+    let batch_sizes = numbers("SPIKE_BATCHES", "1,8,64,256");
+    println!(
+        "shape,meshes,faces,edges,patches,path,lanes,run,span_ms,gpu_sum_ms,wall_ms,through_readback_ms,batches,passes,flips,flips_per_ms,outstanding,lost,retry,joined,fan_limit,refused_last,refused_total,violations,blocked,worst_rad,stop,topology_bytes,scratch_bytes"
+    );
+    for faces in numbers("MOPMESH_BENCH_FACES", "8192") {
+        let shapes_in = spike_mesh::inputs(faces);
+        for &shape in &shapes {
+            let input = &shapes_in[shape as usize];
             for &meshes in &batch_sizes {
-                let meshes = meshes as usize;
-                let copies: Vec<BenchMesh> = (0..meshes as u32)
-                    .map(|i| spike_mesh::varied(&input, i))
-                    .collect();
-                let total_faces = meshes * input.triangles.len();
-                if let Some(kernel) = &baseline {
-                    let joined = BaselineInput::new(&copies);
-                    let out = bench.baseline(kernel, &copies, &joined, settle);
-                    let owned = joined.mesh.patches().iter().map(|p| p.owned_face_count());
-                    let note = format!(
-                        "{} patches owning {}–{} faces",
-                        joined.mesh.patches().len(),
-                        owned.clone().min().unwrap_or(0),
-                        owned.max().unwrap_or(0)
-                    );
-                    print_row(&input.name, meshes, total_faces, "baseline", &out, &note);
-                }
-                if !library.is_empty() {
-                    let batch = packed(&copies);
+                assert!(meshes > 0);
+                let copies: Vec<_> = (0..meshes).map(|i| spike_mesh::varied(input, i)).collect();
+                let count = copies.len() * input.triangles.len();
+                let batch = packed(&copies);
+                let edges = batch.descs.iter().map(|d| d.edge_count).sum::<u32>();
+                let joined = baseline.as_ref().map(|_| BaselineInput::new(&copies));
+                let patches = joined.as_ref().map_or(0, |j| {
+                    assert_eq!(edges as usize, j.mesh.edge_count());
+                    j.mesh.patches().len()
+                });
+                let case = Case {
+                    shape,
+                    inputs: &copies,
+                    batch: &batch,
+                    edges,
+                    faces: count,
+                    patches,
+                };
+                for settle in [false, true] {
+                    let schedule = if settle {
+                        Schedule::PerDispatch
+                    } else {
+                        Schedule::AllEdges
+                    };
+                    let mut paths = Vec::new();
+                    if let Some((kernel, input)) = baseline.as_ref().zip(joined.as_ref()) {
+                        paths.push(Method::Patch(kernel, input, schedule));
+                    }
                     for (lanes, kernel) in &library {
-                        // The library kernel: one pass per dispatch, and for
-                        // a settle also with every pass in one dispatch.
-                        let schedules = if settle {
-                            vec![Schedule::PerDispatch, Schedule::InKernel]
-                        } else {
-                            vec![Schedule::AllEdges]
-                        };
-                        for schedule in schedules {
-                            let out = bench.flat(kernel, &copies, &batch, schedule);
-                            let (name, note) = if schedule == Schedule::InKernel {
-                                (format!("L {lanes}, in-kernel"), IN_KERNEL_NOTE)
-                            } else {
-                                (format!("L {lanes}"), "")
-                            };
-                            print_row(&input.name, meshes, total_faces, &name, &out, note);
+                        paths.push(Method::Mesh(*lanes, kernel, schedule));
+                        if settle {
+                            paths.push(Method::Mesh(*lanes, kernel, Schedule::InKernel));
                         }
                     }
+                    case.measure(&bench, paths, runs);
                 }
+            }
+        }
+    }
+}
+
+struct Case<'a> {
+    shape: u32,
+    inputs: &'a [BenchMesh],
+    batch: &'a PackedBatch,
+    edges: u32,
+    faces: usize,
+    patches: usize,
+}
+
+#[derive(Clone, Copy)]
+enum Method<'a> {
+    Patch(&'a Baseline, &'a BaselineInput, Schedule),
+    Mesh(u32, &'a FlipKernel, Schedule),
+}
+
+impl Case<'_> {
+    fn measure(&self, bench: &Bench<'_>, mut paths: Vec<Method<'_>>, runs: usize) {
+        let key = format!(
+            "{},{},{},{},{}",
+            self.shape,
+            self.inputs.len(),
+            self.faces,
+            self.edges,
+            self.patches
+        );
+        let run = |method: Method<'_>, rep: usize| {
+            let (path, lanes, schedule, result) = match method {
+                Method::Patch(kernel, input, s) => (
+                    if s == Schedule::AllEdges {
+                        "patch-all"
+                    } else {
+                        "patch-settle"
+                    },
+                    0,
+                    s,
+                    bench.baseline(kernel, self.inputs, input, s),
+                ),
+                Method::Mesh(l, kernel, s) => (
+                    match s {
+                        Schedule::AllEdges => "mesh-all",
+                        Schedule::PerDispatch => "mesh-settle",
+                        Schedule::InKernel => "mesh-fused",
+                    },
+                    l,
+                    s,
+                    bench.flat(kernel, self.inputs, self.batch, s),
+                ),
+            };
+            let r = match result {
+                Ok(r) => r,
+                Err(GpuError::LimitsExceeded { resource }) if rep == 0 => {
+                    println!("# skipped {key},{path},{lanes} at device limit for {resource}");
+                    return false;
+                }
+                Err(e) => panic!("{key},{path},{lanes}: {e:?}"),
+            };
+            if rep != 0 {
+                let ms = |d: Duration| d.as_secs_f64() * 1e3;
+                let span = ms(r.span);
+                assert!(span > 0.);
+                println!(
+                    "{key},{path},{lanes},{rep},{span:.4},{:.4},{:.4},{:.4},{},{},{},{:.2},{},{},{},{},{},{},{},{},{},{:.8},{},{},{}",
+                    ms(r.gpu),
+                    ms(r.wall),
+                    ms(r.through_readback),
+                    r.batches,
+                    r.passes,
+                    r.flips,
+                    r.flips as f64 / span,
+                    r.outstanding(),
+                    r.last.lost,
+                    r.last.retry,
+                    r.last.joined,
+                    r.fan_limit,
+                    r.last.out_of_room,
+                    r.refused,
+                    r.left.total,
+                    r.left.blocked,
+                    r.left.worst_excess,
+                    r.stop(schedule),
+                    r.resident,
+                    r.scratch
+                );
+            }
+            true
+        };
+        // A failed preflight removes only this method. Every successful
+        // warmup and timing run gets a fresh upload and the same checks.
+        paths.retain(|&path| run(path, 0));
+        if paths.is_empty() {
+            return;
+        }
+        let runs = if runs == 0 { 2 * paths.len() } else { runs };
+        if !runs.is_multiple_of(2) || (!runs.is_multiple_of(paths.len()) && paths.len() > 2) {
+            println!("# {key} uses a partial order cycle, position counts may differ");
+        }
+        for rep in 0..runs {
+            for i in order(paths.len(), rep) {
+                run(paths[i], rep + 1);
             }
         }
     }

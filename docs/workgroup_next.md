@@ -10,7 +10,7 @@ See the [README](../README.md) for current Rust and WESL usage and the
 - [Phase 4.0](#phase-40-experiment) covers junctions, recovery and the
   measured costs of fixed partitions.
 - [Phase 3.5](refactor_plan.md#phase-35-workgroup-algorithms-and-tools)
-  starts after the G2 flip comparison and before general partitioning.
+  follows the [flip comparison](flip_comparison.md) and precedes general partitioning.
 - [Implementation history](#1-let-another-crate-own-a-batch) starts with
   the public batch builder after [Gate A](workgroup_gate_a.md).
 - [Earlier measurements](#reproducing-earlier-measurements) map benchmark
@@ -71,7 +71,7 @@ examples use fixed partitions. They expose no public device API.
 | [D. Recovery and growth](#d-exercise-failure-growth-and-reuse) | Complete on Metal through one bounded capacity retry |
 | [E. Cost study](#e-measure-the-cost-before-defining-the-device-api) | Keep full scans and trial copies for these fixed fixtures on Metal |
 | [F. Device API](#f-turn-the-evidence-into-an-api) | [Per-request results](#f1-report-only-published-splits), [published vertex lookup](#f2-resolve-the-published-midpoint) and [recovery](#f3-recover-from-a-capacity-refusal) tested on Metal |
-| [G. Compare the two runtimes](#g-compare-the-two-runtimes) | Read-only face queries measured on Metal. Edit comparisons remain open. |
+| [G. Compare the two runtimes](#g-compare-the-two-runtimes) | Read-only face queries and flips measured on Metal |
 
 ### A. Establish an independent reference for three patches
 
@@ -483,16 +483,15 @@ uses the same positions and triangles across the public APIs. A separate
 single-pass control measures the legacy patch layout with the same Nibe
 math. Keep independent face reads on the packed workgroup layout.
 
-**G2. Flip comparison next.** Extend the [existing harness](../src/gpu/spike_bench.rs).
-Start each run from fresh copies of the same input. Compare one round of
-requests for every edge separately from settling a mesh. Record elapsed
-GPU time, wall time, completed flips, outstanding requests, capacity
-refusals and remaining violations as applicable. Validate topology after
-each run. Different valid choices may complete different amounts of work.
-Include individual surfaces and batches and report where a device or
-algorithm limit prevents a run.
+**G2. Flips measured on Metal.** The [comparison](flip_comparison.md)
+separates a batch requesting every edge from settling the angle rule.
+The [harness](../src/gpu/spike_bench.rs) validates each fresh run,
+including warmups. On 64 grids of 512 faces the workgroup loop completed
+16,384 flips in 1.11 ms of GPU time. On one grid of 32,768 faces it took
+18.31 ms for the same number. This is a reason to preserve independent
+meshes when the application already has them.
 
-Use the frozen patch runtime for both comparisons. The public device
+Both comparisons used the frozen patch runtime. The public device
 tier does not exist yet. G2 ends this investigation until the
 [workgroup algorithms](../ROADMAP.md#phase-35-workgroup-algorithms-and-tools)
 have exercised the relevant limits. Keep the fixed junction cases as

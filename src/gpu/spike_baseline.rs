@@ -3,7 +3,7 @@
 //! so the cross-patch passes are recorded once per batch.
 use super::bench_meshes::BenchMesh;
 use super::editable::inspect;
-use super::{EdgeFlipQuery, EditCapacity, FlipStatus, GpuEditableMesh, pipeline};
+use super::{EdgeFlipQuery, EditCapacity, FlipStatus, GpuEditableMesh, GpuError, pipeline};
 use crate::test_support::read_buffer as read_words;
 use crate::{Mesh, MeshBuilder};
 use wgpu::util::DeviceExt;
@@ -33,6 +33,8 @@ pub struct BaselineBatch {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct BaselineStats {
     pub flipped: u32,
+    /// Boundary edges and degenerate quads have no candidate.
+    pub ineligible: u32,
     /// Lost a shared vertex to another flip.
     pub lost: u32,
     /// A cross-patch flip still waiting when the rounds ran out.
@@ -67,15 +69,20 @@ impl BaselineInput {
     }
 
     /// Uploads the joined mesh with the default spare capacity.
-    pub fn upload(&self, device: &wgpu::Device) -> BaselineBatch {
-        BaselineBatch {
-            gpu: GpuEditableMesh::upload(device, &self.mesh, EditCapacity::default()).unwrap(),
+    pub fn upload(&self, device: &wgpu::Device) -> Result<BaselineBatch, GpuError> {
+        pipeline::check_binding(
+            &device.limits(),
+            16 * self.positions.len() as u64,
+            "patch positions",
+        )?;
+        Ok(BaselineBatch {
+            gpu: GpuEditableMesh::upload(device, &self.mesh, EditCapacity::default())?,
             positions: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("spike baseline positions"),
                 contents: bytemuck::cast_slice(&self.positions),
                 usage: wgpu::BufferUsages::STORAGE,
             }),
-        }
+        })
     }
 
     /// Reads `batch` back and returns each original mesh's triangles, with
@@ -89,6 +96,8 @@ impl BaselineInput {
     ) -> Vec<Vec<[u32; 3]>> {
         let arena = read_words(device, queue, batch.gpu.arena());
         let masks = read_words(device, queue, batch.gpu.masks());
+        let maps = read_words(device, queue, batch.gpu.maps());
+        inspect::check_invariants(&arena, &masks, &maps);
         let mut meshes = vec![Vec::new(); self.vertex_starts.len() - 1];
         for view in inspect::patch_views(&arena, &masks) {
             for face in view.owned_faces {
@@ -96,7 +105,9 @@ impl BaselineInput {
                     .vertex_starts
                     .partition_point(|&start| start <= face[0])
                     - 1;
-                meshes[m].push(face.map(|v| v - self.vertex_starts[m]));
+                let range = self.vertex_starts[m]..self.vertex_starts[m + 1];
+                assert!(face.iter().all(|v| range.contains(v)), "joined components");
+                meshes[m].push(face.map(|v| v - range.start));
             }
         }
         meshes
@@ -113,13 +124,15 @@ impl BaselineBatch {
     /// sizes `EdgeFlipQuery` and its cross-patch rounds allocate: per edge
     /// ID, 7 words of flip state, 2 of statuses and a 6-word request; per
     /// vertex ID, claims, partners, a taken word and a 14-word record;
-    /// 8 words per patch; and a copy of the masks. Small fixed buffers are
+    /// 8 words per patch; a copy of the masks and, for an explicit edge list,
+    /// a request bitset. Small fixed buffers are
     /// left out.
-    pub fn scratch_bytes(&self) -> u64 {
+    pub fn scratch_bytes(&self, all: bool) -> u64 {
         let edges = u64::from(self.gpu.edge_capacity());
         let vertices = u64::from(self.gpu.vertex_capacity());
         let patches = u64::from(self.gpu.patch_count());
-        4 * (15 * edges + 17 * vertices + 8 * patches) + self.gpu.masks().size()
+        let mask = if all { edges.div_ceil(32) } else { 0 };
+        4 * (15 * edges + 17 * vertices + 8 * patches + mask) + self.gpu.masks().size()
     }
 }
 
@@ -175,8 +188,8 @@ impl Baseline {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         batch: &mut BaselineBatch,
-    ) -> wgpu::Buffer {
-        let pass = self.query.begin_pass(device, &mut batch.gpu).unwrap();
+    ) -> Result<wgpu::Buffer, GpuError> {
+        let pass = self.query.begin_pass(device, &mut batch.gpu)?;
         let own = pipeline::bind_buffers(
             device,
             "spike baseline Delaunay",
@@ -190,11 +203,8 @@ impl Baseline {
             &[&own, pass.bind_group()],
             pass.patch_grid(),
         );
-        let statuses = self
-            .query
-            .finish_pass(device, encoder, &batch.gpu, pass)
-            .unwrap();
-        statuses.buffer().clone()
+        let statuses = self.query.finish_pass(device, encoder, &batch.gpu, pass)?;
+        Ok(statuses.buffer().clone())
     }
 
     /// Records one batch requesting every edge ID below `edge_count`.
@@ -205,26 +215,28 @@ impl Baseline {
         encoder: &mut wgpu::CommandEncoder,
         batch: &mut BaselineBatch,
         edge_count: u32,
-    ) -> wgpu::Buffer {
+    ) -> Result<wgpu::Buffer, GpuError> {
         let edges: Vec<u32> = (0..edge_count).collect();
-        let statuses = self
-            .query
-            .encode(device, encoder, &mut batch.gpu, &edges)
-            .unwrap();
-        statuses.buffer().clone()
+        let statuses = self.query.encode(device, encoder, &mut batch.gpu, &edges)?;
+        Ok(statuses.buffer().clone())
     }
 
-    /// Counts the outcomes in a batch's status words.
-    pub fn stats(words: &[u32]) -> BaselineStats {
+    /// The benchmark never adds or removes edge IDs. Check that the
+    /// unused suffix stays empty and every requested ID has a final status.
+    pub fn stats(words: &[u32], edges: u32, all: bool) -> BaselineStats {
+        let (live, spare) = words.split_at(edges as usize);
+        assert!(spare.iter().all(|&w| w == 0));
         let mut stats = BaselineStats::default();
-        for &word in words {
+        for &word in live {
             match FlipStatus::from_word(word) {
                 Some(FlipStatus::Flipped) => stats.flipped += 1,
+                Some(FlipStatus::Boundary | FlipStatus::Degenerate) => stats.ineligible += 1,
                 Some(FlipStatus::LostClaim) => stats.lost += 1,
                 Some(FlipStatus::Retry) => stats.retry += 1,
                 Some(FlipStatus::Connected) => stats.joined += 1,
                 Some(FlipStatus::OutOfCapacity) => stats.out_of_room += 1,
-                _ => {}
+                None if word == 0 && !all => {}
+                _ => panic!("unexpected final patch status {word}"),
             }
         }
         stats

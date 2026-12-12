@@ -39,7 +39,8 @@ the distribution of the same 32,768 faces matters.
 | One mesh of 32,768 faces | 933.5 µs | 17.2 µs |
 
 These are median GPU times for a read-only query on an Apple M1 Max with
-64 lanes per group. Editing needs its own measurements.
+64 lanes per group. The [flip measurements](flip_comparison.md) show
+what changes when each mesh has a single writer group.
 
 **Edge collapse.** Imagine a cylinder with four vertices around its middle
 ring. Collapsing either of two opposite edges is legal in isolation. Their

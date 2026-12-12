@@ -57,7 +57,7 @@ Performance parity with CUDA RXMesh is unproven.
 
 | Gate | Evidence required | State |
 |---|---|---|
-| Workgroup tier viable | Whole-mesh queries and edits, with an advantage on small meshes | Demonstrated on Metal. The [face comparison](docs/face_queries.md#compare-the-two-runtimes) is complete. The new [flip comparison](docs/workgroup_next.md#g-compare-the-two-runtimes) remains open |
+| Workgroup tier viable | Whole-mesh queries and edits, with an advantage on small meshes | Demonstrated on Metal for [face geometry](docs/face_queries.md#compare-the-two-runtimes) and [edge flips](docs/flip_comparison.md) |
 | API usable from both languages | Independent Rust and WESL consumers of the same operations | [Standalone projects](tools/check_consumer.py) agree on summaries and projected legalization on Metal. The [mixed checks](docs/api_design.md#how-we-will-test-the-design) cover corner transfer, relocation, stale results and borrowed storage |
 | Algorithms compose through the public API | Run each default from Rust and WESL, then change a policy using public WESL operations | [Planned for Phase 3.5](docs/refactor_plan.md#phase-35-workgroup-algorithms-and-tools) |
 | Device tier viable | Conflict-free publication across patches, bounded retries and preservation on failure | [Measured on fixed fixtures](docs/workgroup_next.md#e-measure-the-cost-before-defining-the-device-api). General partitioning, slicing and their costs remain open |
