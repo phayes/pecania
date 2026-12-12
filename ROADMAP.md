@@ -523,6 +523,9 @@ The GPU build is public as `GpuMeshBuilder` (see the
   optional asynchronous status inspection for callers that need diagnostics.
   Verify invalid input, empty output and failed edits cannot trigger invalid
   downstream processing or rendering.
+  The [workgroup example](examples/generated.rs) covers this path through
+  actual indexed draws, including stale edit results and a corrupted mesh.
+  Large-mesh construction and cross-patch scheduling remain in 4.2.
 - [x] **Host writes for GPU-built attributes.** `GpuAttribute::write_values`
   replaces an attribute from a slice, for meshes with no CPU attributes.
 

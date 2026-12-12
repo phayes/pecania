@@ -1155,6 +1155,7 @@ fn flat_export_wgsl() {
     write("flat_height.wgsl", &link_test_shader("flat_height"));
     for (name, read_only) in [
         ("flat_counts", true),
+        ("generated", false),
         ("workgroup", false),
         ("insert", false),
         ("split", false),

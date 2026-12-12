@@ -14,6 +14,7 @@ fn downstream_shader_can_link_packaged_library() {
         validate(&compile_consumer(name));
     }
     for name in [
+        "generated",
         "weighted_boundary",
         "neighborhood",
         "bending",

@@ -52,6 +52,7 @@ topology, [validate it](#upload-and-validate-with-wgpu) before use.
 
 | Example | What it adds |
 |---|---|
+| [generated](examples/generated.rs) | Generate triangles, build, edit and draw with no intervening readback |
 | [legalize](examples/legalize.rs) | Improve projected diagonals and preserve protected edges with a built-in pass |
 | [workgroup](examples/workgroup.rs) | Record validation, a custom flip, corner UV transfer and a freshness check in one submission |
 | [insert](examples/insert.rs) | Add interior vertices with bounded capacity |
@@ -252,6 +253,28 @@ Use this path for batches of small meshes. Incident-list searches cost
 the sum of squared outgoing degrees. A single high-valence vertex can
 dominate the dispatch. The [GPU tests](tests/flat_build.rs) compare
 every live row with the CPU builder and check failure isolation.
+
+### Draw directly after a GPU edit
+
+```sh
+cargo run --release --no-default-features --features flat-gpu --example generated
+```
+
+The [example](examples/generated.rs) records one command buffer from
+generation through an offscreen draw. Its [shader](examples/shaders/generated.wesl)
+compacts successful, nonempty build IDs into an indirect edit dispatch.
+It copies only the three dispatch dimensions into a separate indirect
+buffer so the job list can stay bound during editing. A validation pass
+then checks the results. The CPU reads back diagnostics and pixels after
+drawing.
+
+Use [`write_draw_indices`](shaders/flat/draw.wesl) on validated meshes
+to reuse the input triangle buffer as a u32 index buffer. The output
+indices include `vertex_base`. Bind the whole vertex and index buffers
+at offset zero. Write a 20-byte `DrawIndexed` command for **every**
+slot, including five zeros for any absent, failed, stale or empty job.
+The example draws once per slot with `draw_indexed_indirect`. Its
+one-flip completion test is specific to the tiny input tiles.
 
 ### Record a live summary
 
