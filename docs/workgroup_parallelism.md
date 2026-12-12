@@ -66,7 +66,7 @@ The [API sketches](api_design.md) may change during implementation.
 |---|---|---|
 | Normals, cotangent weights and curvature | Gather incident triangles for a vertex | Each vertex has one output writer. Combine per-mesh extrema or error counts when needed |
 | Quality, features and diagnostics | Check individual triangles, edges or vertex neighborhoods | Count defects, find the worst triangle or combine validity checks |
-| Connected components | Gather neighboring labels from a snapshot and update one vertex | Repeat until no label changes or the round budget runs out |
+| Connected components | Gather neighboring labels from a snapshot and update one vertex | Stop when no label changes. A label travels one edge per round, so a long strip may exhaust the budget before convergence |
 | Constrained smoothing | Read neighbors from one position buffer and write a new position to another | Finish the whole step before swapping buffers. Reduce maximum displacement for a tolerance test |
 | 3D simplification | Score legal edge collapses using quadric error metrics | Select compatible edits within the remaining face budget and refresh affected costs |
 | Isotropic remeshing | Compare edge lengths with local targets and propose edits | Order split, collapse, flip, relaxation and projection phases so each sees the previous result |

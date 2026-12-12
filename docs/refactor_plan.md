@@ -454,7 +454,9 @@ ownership, inputs and failure behavior.
 Where practical, let the GPU decide whether each mesh should continue.
 Record bounded work with explicit storage limits. Use a loop within one
 group or a sequence of ordered dispatches, with no mandatory CPU readback
-between steps. Document any required host intervention and measure its cost.
+between steps. Bound work per dispatch as well as the total round count.
+For large inputs, split rounds across dispatches and skip finished meshes.
+Document any required host intervention and measure its cost.
 
 Test a mixed batch where one mesh already meets its goal, another needs
 several rounds and a third cannot proceed. Report work completed and the
@@ -484,7 +486,9 @@ For 3.5b, use a [sequential greedy algorithm](https://doc.cgal.org/latest/Surfac
 on the CPU as the quality reference. A GPU control should choose the
 globally cheapest legal contraction per mesh after each update. Match
 placement, costs and stable tie keys. Verify the accepted edge sequence
-on a deterministic fixture before allowing more edits per round.
+on a deterministic fixture before allowing more edits per round. Choose
+exactly representable costs or gaps wider than the rounding error. Test
+exact ties separately.
 
 As in [this GPU simplification study](https://pmc.ncbi.nlm.nih.gov/articles/PMC8341488/),
 record time and quality together. Time the GPU control, a small batch and
@@ -559,6 +563,16 @@ another is constrained. Independently measure surface deviation and
 attribute error. A low quadric cost alone does not bound either.
 
 #### 3.5c. Remesh toward a target edge length
+
+First implement a bounded closest-point query for projection. Keep an
+immutable copy of the original triangles on the GPU. For small fixtures,
+scan all source triangles per free vertex, skip zero-area triangles and
+break distance ties by source face ID. Set and report a triangle limit
+before dispatch. Refuse oversized inputs or a missing valid projection
+without publishing partial results. Check points on faces, edges and
+vertices against a CPU reference. Keep protected vertices fixed.
+This gives the remesher a reference implementation before we consider
+an acceleration structure.
 
 Start with one target per mesh. Combine split, collapse and flip rounds with
 tangential relaxation. [CGAL's remeshing sequence](https://doc.cgal.org/6.2/PMP_Remeshing/group__PMP__local__remeshing__grp.html)
@@ -685,7 +699,7 @@ device tier may need some of them.
 | Face-corner attributes and import | Transfer examples in 2.2 and 2.5, transfer contracts in the [API milestones](../ROADMAP.md#workgroup-api-milestones). General import is unscheduled |
 | GPU-side buffer allocation and recycling | 2.4 within a mesh; pools across meshes not scheduled |
 | Grid predicates, segment recovery, parent-to-child refinement, adaptive heightfield example | 2.7 |
-| General constrained triangulation, subdivision, spatial queries | Candidates for later work, reviewed at the Phase 3.5 checkpoints |
+| General constrained triangulation, subdivision, general spatial queries | Candidates for later work. Bounded projection for remeshing is part of 3.5c |
 | Legacy phase 5 steps 5 and 6 (cross-patch cost, lock review) | Superseded by 4.0 |
 | GPU build follow-ups; static API review follow-ups | Frozen with the legacy code; revisited in Phase 4 |
 | Persistent scratch buffers | [Sizing, lifetime and ordered reuse](../README.md#share-scratch-between-ordered-batches) in 3.2 |

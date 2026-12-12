@@ -449,11 +449,25 @@ fn relax_vertex(d: MeshDesc, v: u32) {
 }
 ```
 
-Use the previous destination and its flags as the next dispatch's inputs.
-The normal pass checks every position it needs, including adjacent corners
-of pinned vertices. A failed check invalidates that normal. If a mesh
-fails preflight, its report blocks all consumers even if old row flags
-remain. Test reuse after a failure with the output flags initially set.
+The enclosing step counts failed live rows across all lanes. Publish a
+ready report for the mesh only after preflight succeeds and the count is
+zero. On failure, write a fresh failure report. Each following pass checks
+the input report first and propagates failure for that mesh even if old
+row flags remain set. Other meshes can continue.
+
+The application assigns a fresh position generation to each upload or
+independent overwrite. Each successful step publishes its destination
+with the current topology revision and a new position generation. Reserve
+distinct generations for branches and replays while older results can
+still be used. The normal pass checks both values against the expected
+input, checks every needed position including neighbors of pinned
+vertices, and records the same pair on success. Draw only when both
+reports are ready and match the expected snapshot.
+
+Test a failed interior row on step one with old ready flags in every
+destination. Step two, normals and drawing must all reject that mesh.
+Repair the input and rerun with the same bindings. Also try using the
+previous normals after a position change with unchanged topology.
 
 **Expected result.** The free center reaches heights 0.125 and 0.0625.
 The locked center and all boundary positions stay unchanged. The

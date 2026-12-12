@@ -584,8 +584,10 @@ describe the workloads in delivery order.
   error metrics (QEM), target face counts and attribute-aware costs.
   Verify protected geometry, per-corner seams and the actual approximation
   error. Report why a target could not be reached.
-- [ ] **3.5c. Isotropic remeshing.** Combine splits, collapses, flips and
-  tangential relaxation. Compare edge lengths, triangle quality and
+- [ ] **3.5c. Isotropic remeshing.** First test [bounded projection onto
+  the original triangles](docs/refactor_plan.md#35c-remesh-toward-a-target-edge-length).
+  Combine splits, collapses, flips and tangential relaxation with
+  projection. Compare edge lengths, triangle quality and
   distance to the original surface. Test adaptive target lengths once
   the uniform case works.
 - [ ] **Checkpoint B, after 3.5c.** Compare full pipelines on one large
@@ -595,8 +597,8 @@ describe the workloads in delivery order.
   if no measured workload warrants a general scheduler.
 
 Further candidates include general constrained Delaunay triangulation,
-Loop and midpoint subdivision, and spatial queries such as closest points
-and ray intersections. Choose among them using application demand at the
+Loop and midpoint subdivision, and general spatial queries such as accelerated
+closest points and ray intersections. Choose among them using application demand at the
 checkpoints. They have no assigned delivery phase.
 
 ### Refactor phase 4 — Device tier on the kernel: in progress

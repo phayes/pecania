@@ -120,7 +120,7 @@ candidates for investigation, not validated RXMesh execution paths. \[5–6\]
 |---|---|---|
 | Edit ownership | One workgroup per mesh | Multiple patch owners per mesh |
 | Stored mesh | Flat relations per mesh | The same flat relations per patch, plus ribbons and ownership |
-| Parallelism | Invocations cooperate within a mesh; many meshes run at once | Patches run at once, with coordination between dispatches |
+| Parallelism | Many meshes run at once. Independent reads on one mesh can also span groups | Patches run at once, with coordination between dispatches |
 | An edit batch | One dispatch | Several coordinated dispatches |
 | Target workload | Batches of independent meshes | One surface needing parallel edits across patches |
 | State | Default runtime and importable WESL | Experimental examples only |

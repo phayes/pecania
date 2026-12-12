@@ -135,7 +135,9 @@ individual pass times and instrumented wall time. Overlapping passes
 can contribute twice to the sum. Wall time includes command recording,
 timestamp resolution and copy, submission and a wait. The public legacy
 path allocates and binds during recording. The four other paths reuse
-prepared bindings and output buffers.
+prepared bindings and output buffers. The legacy span may include first
+use of fresh storage. The CSV derives its group count for this path from
+three patch grids and three dispatches of one group per 64 faces.
 
 Five warmups precede 20 samples per method, one query per submission.
 Each method visits every position four times and follows each other
@@ -170,11 +172,19 @@ groups than the patch count suggested. The default beats the fused patch
 control on all nine cases here. This evidence supports sharing read-only
 work on the existing packed layout.
 
-The six-pass gap includes repeated corner gathers and intermediate
-storage. [Kernel fusion](https://developer.nvidia.com/blog/kernel-fusion-in-nvidia-cuda-optimizing-memory-traffic-and-launch-overhead/)
-can reduce both transfers and launches. The fused control still has
-different addressing and mask checks. It reads the static arena
-directly. [RXMesh](https://damassets.autodesk.net/content/dam/autodesk/research/publications-assets/pdf/RXMesh_authorversion.pdf#page=1)
+Small inputs tell us little about cost per face. Each submission runs
+one query, and Legacy pays for six passes. Between the two largest grids,
+the extra time per additional face was about 0.19 ns for Default, 0.26 ns
+for Fused and 0.94 ns for Legacy. These slopes include changes in patch
+count. The experiment cannot separate fixed pass overhead from repeated
+corner gathers and intermediate traffic. [Kernel fusion](https://developer.nvidia.com/blog/kernel-fusion-in-nvidia-cuda-optimizing-memory-traffic-and-launch-overhead/)
+can reduce both transfers and launches.
+
+Budget also finished ahead of Fused on all nine inputs with comparable
+group counts. Fused reads the static arena directly with different
+addressing and mask checks. Its pipeline disables workgroup memory
+initialization. Neither face kernel needs shared arrays.
+[RXMesh](https://damassets.autodesk.net/content/dam/autodesk/research/publications-assets/pdf/RXMesh_authorversion.pdf#page=1)
 also exploits reuse in shared memory. Test that idea separately with
 neighborhood queries that reuse rows across lanes. These timings say
 little about edits or about choosing a tier on other hardware.
