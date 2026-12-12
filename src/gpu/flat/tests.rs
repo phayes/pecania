@@ -1152,6 +1152,7 @@ fn flat_export_wgsl() {
     write("flat_consumer.wgsl", &link_test_shader("flat_consumer"));
     write("flat_retire.wgsl", &link_test_shader("flat_retire"));
     write("flat_collapse.wgsl", &link_test_shader("flat_collapse"));
+    write("flat_select.wgsl", &link_test_shader("flat_select"));
     write("flat_priority.wgsl", &link_test_shader("flat_priority"));
     write("flat_grid.wgsl", &link_test_shader("flat_grid"));
     write("flat_height.wgsl", &link_test_shader("flat_height"));

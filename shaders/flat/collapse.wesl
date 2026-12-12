@@ -1,9 +1,9 @@
 // Topological eligibility for contracting one edge of a validated
-// simplicial triangle surface. Per lane, no writes, no barriers.
+// simplicial triangle surface. Per lane, no topology writes, no barriers.
 // The application must separately check geometry, constraints and
 // attribute transfer. Recompute after any change to either endpoint star.
 import super::layout::{
-    INVALID, MeshWords, MeshDesc, packed_edge, edge_faces,
+    INVALID, MeshWords, MeshDesc, ClaimWords, packed_edge, edge_faces,
 };
 import super::split::{split_offer, SplitOffer};
 import super::query::{
@@ -82,4 +82,36 @@ public fn collapse_offer(mesh: MeshWords, d: MeshDesc, edge: u32, keep_second: b
     let site = split_offer(mesh, d, edge);
     let k = u32(keep_second);
     return CollapseOffer(check_links(mesh, d, site), site.ends[k], site.ends[1u - k], site);
+}
+
+// One conflict round for contractions with a fixed retained endpoint.
+// Use one unique slot per eligible directed offer, e.g. the original
+// edge or edit_slot if each edge supplies at most one direction.
+// Clear the live vertex claims to INVALID first. Synchronize storage
+// after clearing, after claiming, and after checking all winners.
+// Keep the topology and all policy inputs unchanged throughout.
+public fn collapse_claim(mesh: MeshWords, claims: ClaimWords, d: MeshDesc, q: CollapseOffer, slot: u32) {
+    if q.status != COLLAPSE_ALLOWED || slot == INVALID { return; }
+    atomicMin(&(*claims)[d.claim_base + q.removed], slot);
+    var fan = vertex_fan_begin(mesh, d, q.removed, d.edge_count);
+    loop {
+        fan = vertex_fan_next(mesh, d, fan);
+        if fan.state != VERTEX_FAN_WALKING { break; }
+        atomicMin(&(*claims)[d.claim_base + fan.far], slot);
+    }
+}
+
+// The removed vertex and every neighbour must agree. This includes
+// the kept endpoint and the last neighbour of an open boundary fan.
+// Only test an offer that bid in this round with the same slot.
+public fn collapse_won(mesh: MeshWords, claims: ClaimWords, d: MeshDesc, q: CollapseOffer, slot: u32) -> bool {
+    if q.status != COLLAPSE_ALLOWED || slot == INVALID { return false; }
+    if atomicLoad(&(*claims)[d.claim_base + q.removed]) != slot { return false; }
+    var fan = vertex_fan_begin(mesh, d, q.removed, d.edge_count);
+    loop {
+        fan = vertex_fan_next(mesh, d, fan);
+        if fan.state != VERTEX_FAN_WALKING { break; }
+        if atomicLoad(&(*claims)[d.claim_base + fan.far]) != slot { return false; }
+    }
+    return fan.state == VERTEX_FAN_DONE;
 }

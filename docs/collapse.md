@@ -199,3 +199,45 @@ Capacity, saturation and stale input independently invalidate the output
 request. These examples demonstrate identity and label handling. Their
 split policy copies the second endpoint's sample on each chart and
 assigns no new positions.
+
+## Selecting concurrent contractions
+
+Use one unique slot per directed offer. For one direction per edge this
+can be the original local edge number, or its `edit_slot` in a completed
+[priority order](edit_priority.md). Use `INVALID` to skip an offer.
+A smaller slot wins. Keep the same offers, slots and mesh until the
+entire round has finished.
+
+1. Clear the claim of each live vertex to `INVALID` and synchronize storage.
+2. Call [`collapse_claim`](../shaders/flat/collapse.wesl) for each
+   eligible offer b→a. It bids for b and **all** its neighbours.
+3. Synchronize storage and use `collapse_won` to check the same slots.
+   Every claimed vertex must agree. Losing bids can block other offers
+   until the next round, so this independent set need not be maximal.
+4. Finish all checks and synchronize storage before applying any winner.
+   Discard cached offers after mutation. Recompute geometry and costs
+   where affected.
+
+Every simplex changed by b→a has all its vertices in that claim, both
+before and after substitution. No endpoint of a different winner belongs
+to the claim. Neither the link nor
+the boundary status of either endpoint of the other winner changes.
+No face is rewritten by two winners, and no kept vertex is removed.
+By induction all the local tests still hold in any order, even if two
+kept vertices are adjacent. This covers a
+**fixed** position at a. Repositioning it could change other triangles
+in a's fan. Nonlocal checks such as self-intersection need separate work.
+Shared tables and row moves also need their own synchronization.
+
+On a triangulated cylinder four vertices around, opposite edges of the
+middle ring can pass the individual tests and have disjoint incident
+triangles. Contracting both would leave just two vertices on that ring.
+[The test](../tests/flat_collapse.rs) requests these two contractions
+in isolation and checks that only the lower slot wins. Two short strips
+exercise overlapping targets and adjacent, disjoint targets. Only one
+offer wins in the first case and both win in the second. Over the full set of
+surfaces it computes the claims independently by scanning triangles,
+checks all bids and flags, then replays the winners in both orders using
+the global CPU rebuild. For up to five winners it checks every permutation
+and every intermediate surface. The extended test selected 43 edits on
+Metal, up to six on one connected mesh.

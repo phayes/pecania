@@ -4,6 +4,7 @@ fn downstream_shader_can_link_packaged_library() {
         "consumer",
         "flat_priority",
         "flat_collapse",
+        "flat_select",
         "flat_retire",
         "scan_consumer",
         "geometry_consumer",

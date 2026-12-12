@@ -197,3 +197,182 @@ fn retirements_match_full_permutations_for_every_small_deletion_set() {
         assert_eq!(&r[40..52], &forward);
     }
 }
+
+// One independently checked candidate per edge. Use triangle incidence
+// to find every neighbour, then compare the complete bid table, including
+// losing bids. A greedy maximal independent set would give different flags.
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn claims_cover_the_closed_neighbourhood_and_winners_commute() {
+    let mut surfaces = vec![
+        cases::grid(4, 3, true, false),
+        cases::grid(4, 2, false, false),
+        cases::grid(4, 2, false, false),
+    ];
+    surfaces.extend(inputs());
+    surfaces.push(cases::grid(11, 11, false, false));
+    let inputs: Vec<_> = surfaces
+        .iter()
+        .map(|faces| {
+            let n = faces.iter().flatten().max().map_or(0, |x| x + 2);
+            MeshInput::new(n, faces).with_spare(Counts {
+                vertices: 3,
+                edges: 4,
+                faces: 1,
+            })
+        })
+        .collect();
+    let batch = Batch::build(&inputs).unwrap();
+    let sizes = batch.layout().sizes();
+    let rows = sizes.claim_words.max(sizes.rows.edges) as usize;
+    let run = |read_only| {
+        classify::run_sized::<1>(
+            "flat_select",
+            batch.words(),
+            2 * rows,
+            inputs.len() as u32,
+            read_only,
+        )
+    };
+    let gpu = run(true);
+    assert_eq!(gpu, run(false));
+    let mut expected = vec![[INVALID]; 2 * rows];
+    let mut maximum = 0;
+    let mut total = 0;
+    for (m, (d, input)) in batch.layout().meshes().iter().zip(inputs).enumerate() {
+        let n = input.vertex_count;
+        let old = signature(n, input.triangles);
+        let mut bids = vec![];
+        let mut slots = BTreeSet::new();
+        for e in 0..d.edge_count {
+            let at = (d.ev + 2 * e) as usize;
+            let mut pair = [batch.words()[at], batch.words()[at + 1]];
+            let keep_second = match m {
+                1 => pair[1] == 1,
+                2 => matches!(pair[1], 1 | 2),
+                _ => (e + m as u32) % 2 == 1,
+            };
+            if keep_second {
+                pair.swap(0, 1);
+            }
+            let [keep, drop] = pair;
+            let sorted = [keep.min(drop), keep.max(drop)];
+            let slot = match m {
+                0 => {
+                    if matches!(sorted, [4, 5] | [6, 7]) {
+                        e
+                    } else {
+                        INVALID
+                    }
+                }
+                1 => {
+                    if matches!(sorted, [0, 1] | [1, 2]) {
+                        e
+                    } else {
+                        INVALID
+                    }
+                }
+                2 => {
+                    if matches!(sorted, [0, 1] | [2, 3]) {
+                        e
+                    } else {
+                        INVALID
+                    }
+                }
+                _ if m % 3 == 0 => e,
+                _ if m % 3 == 1 && e % 3 == 0 => INVALID,
+                _ => e.wrapping_mul(2654435769),
+            };
+            let flag = rows + (d.edge_base + e) as usize;
+            expected[flag] = [0];
+            if slot == INVALID || !rebuild(n, input.triangles, old, keep, drop) {
+                continue;
+            }
+            assert!(slots.insert(slot));
+            let touched: BTreeSet<_> = input
+                .triangles
+                .iter()
+                .filter(|t| t.contains(&drop))
+                .flatten()
+                .map(|&v| (d.claim_base + v) as usize)
+                .collect();
+            for &v in &touched {
+                expected[v][0] = expected[v][0].min(slot);
+            }
+            bids.push((pair, flag, slot, touched));
+        }
+        if m < 3 {
+            assert_eq!(bids.len(), 2);
+        }
+        let mut winners = vec![];
+        let mut taken = BTreeSet::new();
+        for (pair, flag, slot, touched) in bids {
+            if touched.iter().all(|&v| expected[v] == [slot]) {
+                expected[flag] = [1];
+                assert!(touched.iter().all(|&v| taken.insert(v)));
+                winners.push(pair);
+            }
+        }
+        if m < 3 {
+            assert_eq!(winners.len(), if m == 2 { 2 } else { 1 });
+        }
+        let replay = |order: &[[u32; 2]]| {
+            let mut faces = input.triangles.to_vec();
+            for &[keep, drop] in order {
+                assert!(rebuild(n, &faces, signature(n, &faces), keep, drop));
+                faces.retain(|t| !(t.contains(&keep) && t.contains(&drop)));
+                for x in faces.iter_mut().flatten() {
+                    if *x == drop {
+                        *x = keep;
+                    }
+                }
+            }
+            faces
+        };
+        let first = replay(&winners);
+        if winners.len() <= 5 {
+            for mut rank in 0..(1..=winners.len()).product::<usize>() {
+                let mut order = winners.clone();
+                for i in (1..=order.len()).rev() {
+                    order.swap(i - 1, rank % i);
+                    rank /= i;
+                }
+                assert_eq!(first, replay(&order));
+            }
+        }
+        winners.reverse();
+        assert_eq!(first, replay(&winners));
+        if old[1] == 1 {
+            maximum = maximum.max(winners.len());
+        }
+        total += winners.len();
+    }
+    for (i, (a, b)) in gpu.iter().zip(expected).enumerate() {
+        assert_eq!(*a, b, "claim/flag word {i}");
+    }
+    assert!(maximum >= 3);
+    println!("{total} winners, up to {maximum} on a connected surface");
+}
+
+#[test]
+fn claiming_only_incident_triangles_misses_a_collision_on_a_cylinder() {
+    let cylinder = cases::grid(4, 3, true, false);
+    let old = signature(12, &cylinder);
+    let quad = |u, v| {
+        cylinder
+            .iter()
+            .filter(|t| t.contains(&u) && t.contains(&v))
+            .flatten()
+            .copied()
+            .collect::<BTreeSet<_>>()
+    };
+    assert!(quad(4, 5).is_disjoint(&quad(6, 7)));
+    assert!(rebuild(12, &cylinder, old, 4, 5));
+    assert!(rebuild(12, &cylinder, old, 6, 7));
+    let next: Vec<_> = cylinder
+        .iter()
+        .filter(|t| !(t.contains(&4) && t.contains(&5)))
+        .map(|t| t.map(|v| if v == 5 { 4 } else { v }))
+        .collect();
+    assert!(!rebuild(12, &next, signature(12, &next), 6, 7));
+}

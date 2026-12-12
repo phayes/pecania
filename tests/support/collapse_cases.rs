@@ -2,7 +2,7 @@ use mopmesh::flat::{Batch, MeshInput};
 use std::collections::BTreeSet;
 pub type Triangle = [u32; 3];
 
-fn grid(nx: u32, ny: u32, wrap_x: bool, wrap_y: bool) -> Vec<Triangle> {
+pub fn grid(nx: u32, ny: u32, wrap_x: bool, wrap_y: bool) -> Vec<Triangle> {
     let id = |x, y| (y % ny) * nx + x % nx;
     let mut faces = vec![];
     for y in 0..ny - u32::from(!wrap_y) {
