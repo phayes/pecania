@@ -59,7 +59,8 @@ public fn growth_limit(d: MeshDesc, cost: GrowthRows, room: GrowthRoom) -> u32 {
 // eligible. Every other input word is ineligible. Only consume output
 // slots when ok is true. Missing ordinary scratch or a short binding
 // refuses the whole plan. Every successful plan admits the prefix of
-// eligible slots in increasing ID, independent of workgroup size.
+// eligible slots in increasing slot order, independent of workgroup size.
+// With a ranked order, slots follow priority instead of mesh-local IDs.
 public fn reserve_growth(
     ranks: ptr<storage, array<u32>, read_write>, base: u32, count: u32,
     d: MeshDesc, cost: GrowthRows, room: GrowthRoom, ctx: WorkgroupContext,

@@ -135,6 +135,20 @@ fn begin_child(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         && d.edge_base+d.edge_capacity <= arrayLength(&labels)
         && d.face_base+d.face_capacity <= arrayLength(&cache);
     storageBarrier();
+    // The parent snapshot owns its diagnostics. Count only work done
+    // at this level, including zero work for a refused promotion.
+    if ctx.index == 0u {
+        states[m].passes = 0u;
+        states[m].flips = 0u;
+        states[m].evaluated = 0u;
+        states[m].full_work = 0u;
+        states[m].splits = 0u;
+        states[m].inserted = 0u;
+        states[m].pauses = 0u;
+        states[m].measurements = 0u;
+        states[m].winner = INVALID;
+        states[m].peak = HeightError();
+    }
     if broadcast_u32(select(0u,1u,ready),0u,ctx) == 0u {
         if ctx.index == 0u { states[m].status = PARENT_NOT_READY; }
         return;
@@ -156,8 +170,6 @@ fn begin_child(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     if ctx.index == 0u {
         states[m].status = RUN;
         states[m].tolerance = request.tolerance;
-        states[m].winner = INVALID;
-        states[m].peak = HeightError();
     }
 }
 

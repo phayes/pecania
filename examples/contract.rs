@@ -66,7 +66,7 @@ fn execute<T: bytemuck::Pod>(
     let reports = storage(
         device,
         "collapse results",
-        &vec![[1u32; 4]; count + records],
+        &vec![[0u32; 4]; count + records],
     );
     let validator = Validator::with_rules(device, lanes, ValidationRules::simplicial()).unwrap();
     let check = validator.for_batch(&gpu).unwrap();

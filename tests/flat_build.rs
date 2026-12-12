@@ -57,7 +57,7 @@ fn matches_cpu_edge_ids_orientations_and_seeds_at_every_lane_count() {
     }
     let inputs = [
         MeshInput::new(0, &[]),
-        MeshInput::new(5, &[]),
+        MeshInput::new(257, &[]),
         MeshInput::new(3, &[[0, 1, 2], [0, 2, 1]]),
         MeshInput::new(4, &[[0, 1, 2], [2, 1, 3], [0, 2, 3], [1, 0, 3]]),
         MeshInput::new(138, &fan),
@@ -97,7 +97,8 @@ fn matches_cpu_edge_ids_orientations_and_seeds_at_every_lane_count() {
             .unwrap();
         let verify = validate.for_batch(&gpu).unwrap();
         for buf in [gpu.claims(), gpu.edits()] {
-            queue.write_buffer(buf, 0, &vec![0xad; buf.size() as usize]);
+            let dirt = storage(&device, &vec![0xad_u8; buf.size() as usize]);
+            encoder.copy_buffer_to_buffer(&dirt, 0, buf, 0, buf.size());
         }
         build.encode(&mut encoder);
         verify.encode(&mut encoder);
@@ -146,14 +147,15 @@ fn refusals_preserve_every_word_and_a_retry_can_fill_the_same_destination() {
         faces: 4,
     };
     let empty = MeshInput::new(0, &[]).with_spare(room);
-    let mut inputs = [empty; 10];
+    let mut inputs = [empty; 11];
     inputs[0] = MeshInput::new(3, &[[0, 1, 2]]);
     inputs[6].spare.edges = 4;
     inputs[7].spare.edges = 2;
+    inputs[10].spare.edges = 4;
     let batch = Batch::build(&inputs).unwrap();
     let gpu = GpuBatch::upload(&device, &batch).unwrap();
     let mut triangles = vec![[INVALID; 3]; batch.layout().sizes().rows.faces as usize];
-    let mut counts = [[9u32, 2]; 10];
+    let mut counts = [[9u32, 2]; 11];
     let mut put = |m: usize, faces: &[[u32; 3]]| {
         let d = batch.layout().meshes()[m];
         triangles[d.face_base as usize..][..faces.len()].copy_from_slice(faces);
@@ -166,6 +168,9 @@ fn refusals_preserve_every_word_and_a_retry_can_fill_the_same_destination() {
     put(5, &[[4, 1, 2], [4, 2, 1], [4, 3, 5], [4, 5, 3]]); // two closed fans
     put(6, &[[0, 1, 2], [2, 1, 3]]); // five edges, exceeds exact room
     put(7, &[[0, 1, 2], [2, 1, 3]]); // lower bound alone exceeds room
+    // Same disconnected fan as mesh 4. The exact edge count is known
+    // before fan validation, which requires a complete set of edge IDs.
+    put(10, &[[0, 1, 2], [0, 3, 4]]);
     counts[8] = [10, 0];
     counts[9] = [1, u32::MAX];
     let rows = storage(&device, &counts);
@@ -203,6 +208,7 @@ fn refusals_preserve_every_word_and_a_retry_can_fill_the_same_destination() {
             capacity(9, 3, 2, false),
             capacity(10, 0, 0, false),
             capacity(1, 0, INVALID, false),
+            capacity(9, 6, 2, true),
         ]
     );
     let d = batch.layout().meshes()[1];
@@ -312,15 +318,36 @@ fn short_workgroup_scratch_or_index_binding_does_not_touch_the_destination() {
             ..Default::default()
         },
     });
-    for (index, error) in [
-        (&triangles, Failure::Scratch { missing_words: 1 }),
-        (&short, Failure::Input),
+    // Only the nonempty side scan uses per-lane scratch. An invalid
+    // index fails before the scan, and no faces require no scan at all.
+    let invalid = storage(&device, &[0u32, 1, 3]);
+    let empty = storage(&device, &[0u32, 0]);
+    for (input, index, expected) in [
+        (
+            &counts,
+            &triangles,
+            Report::Refused(Failure::Scratch { missing_words: 1 }),
+        ),
+        (&counts, &short, Report::Refused(Failure::Input)),
+        (
+            &counts,
+            &invalid,
+            Report::Refused(Failure::Index { face: 0 }),
+        ),
+        (
+            &empty,
+            &triangles,
+            Report::Built {
+                counts: Counts::default(),
+                revision: 0,
+            },
+        ),
     ] {
         let entries: Vec<_> = [
             gpu.mesh(),
             gpu.claims(),
             gpu.edits(),
-            &counts,
+            input,
             index,
             &reports_buffer,
         ]
@@ -347,10 +374,7 @@ fn short_workgroup_scratch_or_index_binding_does_not_touch_the_destination() {
             read_words(&device, &queue, encoder, gpu.mesh()),
             batch.words()
         );
-        assert_eq!(
-            reports(&device, &queue, &reports_buffer),
-            vec![Report::Refused(error)]
-        );
+        assert_eq!(reports(&device, &queue, &reports_buffer), vec![expected]);
     }
 }
 

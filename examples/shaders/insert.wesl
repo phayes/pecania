@@ -134,12 +134,16 @@ fn insert(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let d = checked.desc;
     // Reuse flip storage. Validate the whole staging range before writing
     // flags. Per-mesh limits can further restrict the physical room.
+    let n = d.face_count;
+    let status = d.edit_base + n;
+    // Flags, outcomes and four optional ordering words per original face.
+    let raw = edit_keys(&edits, status + n, n, controls[m].ranked != 0u);
     var refusal = 0u;
     if !checked.ok {
         refusal = REFUSED_DESCRIPTOR;
     } else if m >= arrayLength(&checks) || checks[m].status != VALIDATION_OK {
         refusal = REFUSED_TOPOLOGY;
-    } else if d.face_count > flip_edit_words(d.edge_capacity) / 6u
+    } else if !raw.ok || d.face_count > flip_edit_words(d.edge_capacity) / 6u
         || d.vertex_base + d.vertex_capacity > arrayLength(&vertices)
         || d.edge_base + d.edge_capacity > arrayLength(&edges)
         || d.face_base + d.face_capacity > arrayLength(&faces) {
@@ -150,10 +154,6 @@ fn insert(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         if ctx.index == 0u { controls[m].result = Result(0u, 0u, 0u, 0u, 0u, reason); }
         return;
     }
-    let n = d.face_count;
-    let status = d.edit_base + n;
-    // Flags, outcomes and four optional ordering words per original face.
-    let raw = edit_keys(&edits, status + n, n, controls[m].ranked != 0u);
     if raw.ranked {
         for (var f = ctx.index; f < n; f += WORKGROUP_SIZE) {
             let row = faces[d.face_base + f];

@@ -41,6 +41,8 @@ fn run(test_faults: bool) -> [usize; N] {
         })
     };
     let positions = allocate("positions", 8 * u64::from(rows.vertices), Usage::VERTEX);
+    // Reuse one stream. generate must write local IDs before every build
+    // because emit replaces them with absolute IDs for indexed drawing.
     let indices = allocate("triangle stream", 12 * u64::from(rows.faces), Usage::INDEX);
     let draws = allocate("indexed draws", 20 * u64::from(MESHES), Usage::INDIRECT);
     let counts = storage(&device, "input sizes", &[[0u32; 2]; N]);

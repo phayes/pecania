@@ -76,7 +76,7 @@ fn split_and_contract_reuse_only_fresh_handles_in_one_submission() {
     let gpu = GpuBatch::upload(&device, &input.topology).unwrap();
     let handles = storage(&device, "identity", &input.handles);
     let labels = storage(&device, "attributes", &input.labels);
-    let reports = storage(&device, "result slots", &[[1u32; 4]; N]);
+    let reports = storage(&device, "result slots", &[[0u32; 4]; N]);
     let mut encoder = device.create_command_encoder(&Default::default());
     let check = Validator::with_rules(&device, 64, ValidationRules::simplicial())
         .unwrap()
@@ -130,6 +130,8 @@ fn split_and_contract_reuse_only_fresh_handles_in_one_submission() {
     let replay = slots();
     let mut snapshots = vec![];
     let mut record = |encoder: &mut Encoder, pass: support::Pass, inverse: &Buffer| {
+        // A stale success from the previous edit must never satisfy the next check.
+        encoder.clear_buffer(&reports, 0, None);
         pass.encode(encoder, N as u32);
         check.encode(encoder);
         snapshots.push(snapshot(
@@ -207,12 +209,20 @@ fn split_and_contract_reuse_only_fresh_handles_in_one_submission() {
             if active {
                 let other_id = input.handles[eb + 5][0];
                 let generation = input.handles[eb + other_id as usize][2];
-                let status = match step {
-                    3 => 6,
-                    5 => 3,
-                    _ => 1,
+                let expected = match step {
+                    0 | 2 => [1, revision, other_id, generation + revision / 2],
+                    1 | 4 => {
+                        // Subdivision appends n -> b. Its inverse keeps b,
+                        // whose original row precedes the retired tail.
+                        let edge = if m == 1 || m == 2 { 0 } else { 2 };
+                        let kept = tests::ends(&input, d, edge)[1];
+                        [1, revision, kept, input.handles[vb + kept as usize][0]]
+                    }
+                    3 => [6, 0, 0, 0],
+                    5 => [3, 0, 0, 0],
+                    _ => unreachable!(),
                 };
-                assert_eq!(results[m][0], status);
+                assert_eq!(results[m], expected, "mesh {m} step {step}");
                 if step == 0 || step == 2 {
                     assert_eq!(
                         inverse[m],

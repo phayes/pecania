@@ -7,7 +7,7 @@ import nibe_gpu::collectives::broadcast::broadcast_u32;
 import mopmesh::flat::layout::{INVALID, mesh_desc_checked_rows, set_mesh_growth};
 import mopmesh::flat::split::{split_offer, split_cost, split_delta, split_initialize, split_commit};
 import mopmesh::flat::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
-import mopmesh::flat::collapse::{collapse_offer, COLLAPSE_ALLOWED};
+import mopmesh::flat::collapse::{collapse_offer, COLLAPSE_ALLOWED, COLLAPSE_INVALID};
 import mopmesh::flat::contract::{plan_collapse, apply_collapse, publish_collapse};
 import mopmesh::flat::retire::{
     RowRetirement, HandleTable, handle_table, row_handle, handle_row, ElementHandle,
@@ -100,7 +100,10 @@ fn contract(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         && can_retire_handles(&handles, vt, plan.vertices)
         && can_retire_handles(&handles, et, plan.edges)
         && can_retire_handles(&handles, ft, plan.faces);
-    let failure = select(LINK_FAILURE, BAD_STORAGE, offer.status == COLLAPSE_ALLOWED);
+    // With fresh strict validation both offer queries should be valid.
+    // Reserve BAD_INPUT for an unexpected failure of that invariant.
+    let denied = select(LINK_FAILURE, BAD_INPUT, offer.status == COLLAPSE_INVALID);
+    let failure = select(denied, BAD_STORAGE, offer.status == COLLAPSE_ALLOWED);
     if refused(m, select(failure, DONE, ready), ctx) { return; }
     apply_collapse(&mesh, &claims, d, plan, ctx);
     if ctx.index == 0u {
@@ -148,7 +151,7 @@ fn subdivide(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         && can_append_handles(&handles, et, d.edge_count, end.y)
         && can_append_handles(&handles, ft, d.face_count, end.z);
     let fits = all(end <= vec3u(d.vertex_capacity, d.edge_capacity, d.face_capacity));
-    let failure = select(NO_ROOM, EXHAUSTED_ID, fits);
+    let failure = select(BAD_INPUT, select(NO_ROOM, EXHAUSTED_ID, fits), q.ok);
     if refused(m, select(failure, DONE, ready), ctx) { return; }
     storageBarrier();
     if ctx.index == 0u {

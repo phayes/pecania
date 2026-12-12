@@ -94,7 +94,7 @@ fn flat_ranked_matches_tuple_maxima_even_on_duplicate_keys_and_missing_rows() {
             u32::MAX - model::lowbias32(e ^ m as u32),
         ]
     });
-    let d = batch.descs.last().unwrap();
+    let d = batch.descs.iter().rfind(|d| d.edge_count > 0).unwrap();
     let short = (d.edge_base + d.edge_count - 1) as usize;
     for lanes in [1, 3, 64, 128, 256] {
         let kernel = FlipKernel::from_wgsl(&device, &source, lanes);

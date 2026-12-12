@@ -200,8 +200,9 @@ fn main() {
             assert_eq!([status, id], [1, INVALID]);
         } else {
             assert_eq!(status, 0);
-            assert_eq!(out.labels[id as usize], FEATURE);
-            let mut pair = edge(&out.batch, out.batch.layout().meshes()[0], id);
+            let desc = out.batch.layout().meshes()[0];
+            assert_eq!(out.labels[(desc.edge_base + id) as usize], FEATURE);
+            let mut pair = edge(&out.batch, desc, id);
             pair.sort_unstable();
             assert_eq!(pair, [0, 1]);
         }

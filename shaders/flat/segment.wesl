@@ -191,6 +191,8 @@ public fn recover_segment_grid(
                 if !q.ok || edge_joined(mesh, desc, q, desc.edge_count) != JOIN_NO {
                     status = SEGMENT_INVALID;
                 } else {
+                    // The guards above establish the preconditions. The
+                    // flip commits unconditionally and returns a delta.
                     _ = flip_quad(mesh, desc, q);
                 }
             }

@@ -149,7 +149,11 @@ fn split(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     if m >= arrayLength(&rounds) { return; }
     let checked = mesh_desc_checked(&mesh, m, arrayLength(&claims), arrayLength(&edits));
     let d = checked.desc;
-    let ready = checked.ok && m < arrayLength(&checks) && checks[m].status == VALIDATION_OK
+    // Check the order before using any edit_slot result as a subscript.
+    let total = d.edge_count;
+    let status = d.edit_base + total;
+    let raw = edit_keys(&edits, status + total, total, rounds[m].ranked != 0u);
+    let ready = checked.ok && raw.ok && m < arrayLength(&checks) && checks[m].status == VALIDATION_OK
         && d.vertex_base + d.vertex_capacity <= arrayLength(&vertices)
         && d.edge_base + d.edge_capacity <= arrayLength(&edges)
         && d.face_base + d.face_capacity <= arrayLength(&faces);
@@ -159,10 +163,6 @@ fn split(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     }
 
     let boundary = rounds[m].boundary != 0u;
-    let total = d.edge_count;
-    let status = d.edit_base + total;
-    // Two flag/status words plus four ordering words fit in flip scratch.
-    let raw = edit_keys(&edits, status + total, total, rounds[m].ranked != 0u);
     if raw.ranked {
         for (var e = ctx.index; e < total; e += WORKGROUP_SIZE) {
             let row = edges[d.edge_base + e];

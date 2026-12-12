@@ -7,7 +7,9 @@
 Use `recover_segment_grid` on an embedded planar triangulation with valid
 connectivity. The endpoints are existing local vertex IDs with incident
 triangles. All live vertices have distinct `vec2i` positions in one
-projection. Either winding works. Each axis span must fit in a positive
+projection. This includes isolated vertices. Their coordinates count
+toward the span and an isolated point on the open segment still blocks
+recovery. Spare rows are ignored. Either winding works. Each axis span must fit in a positive
 signed 32-bit integer. Supply a checked descriptor and call uniformly
 from one workgroup per mesh, with one `SegmentState` in workgroup memory.
 The caller checks the embedding. The connectivity validators do not

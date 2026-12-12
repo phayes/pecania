@@ -32,6 +32,8 @@ pub enum BuildReport {
     /// Vertex and face requirements come from the input count row.
     /// Until the side scan finishes, edges is only a lower bound (possibly
     /// zero). For a conservative bound allow three edges per face.
+    /// An exact edge count can still precede a vertex fan failure.
+    /// Check the result again after growing the destination.
     Capacity { required: Counts, edges_exact: bool },
     /// The destination, input or workgroup configuration was unsuitable.
     Refused(BuildFailure),

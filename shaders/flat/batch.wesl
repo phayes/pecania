@@ -21,8 +21,10 @@
 //         flip_end(&edits, s, &state, ctx);
 //     }
 //
-// For caller priorities, replace flip_select with flip_select_ranked
-// from the same module. Finish the batch even if the key table is short.
+// For caller priorities, use flip_select_ranked(..., s, &keys, ROUNDS,
+// FLIP_FAN_LIMIT, &state, ctx). It takes the key table and drops the seed.
+// If it returns false, finish this batch but stop the settle loop until
+// the key table is fixed. FLIP_RETRY alone cannot diagnose a short table.
 //
 // Load the descriptor with `mesh_desc_checked`, as above, and return before
 // calling anything here when it refuses; `broadcast_u32` is Nibe's, and

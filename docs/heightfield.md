@@ -87,8 +87,16 @@ count readback, map or queue submission.
 
 After each level, the GPU reports the final active count and validates
 the results. The host makes one combined readback for both levels and
-checks connectivity again on the CPU. Inspect the individual states even
-when the active count is zero.
+checks connectivity again on the CPU. A failed parent validation blocks
+only that tile on the GPU. The example then requires a valid topology
+for every tile before constructing the host `Batch`. A corrupt mesh
+fails this final check even if the shader isolated it successfully.
+Inspect the individual states even when the active count is zero.
+
+Counters are per level. Growth and list refreshes preserve them.
+Promotion saves the parent snapshot and resets the child's passes,
+edits, evaluation counts and pauses. A refused promotion has zero
+child work. Each successful split or insertion adds one vertex.
 
 | Final status | Interpretation |
 |---|---|

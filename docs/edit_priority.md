@@ -7,6 +7,10 @@ priority table. `flip_select_ranked` takes eight bytes per edge in a
 caller-owned read-only table. It works for any pair of unsigned 32-bit
 values, including zero and the largest u32. See [API use](../README.md#choose-which-conflicting-flip-wins).
 
+If `flip_select_ranked` returns false, finish the batch and stop the
+settle loop. Supply the missing key rows before another pass. A short
+table and a zero-round budget can produce identical retry counts.
+
 ## Correctness
 
 In each round, discard any request that touches an already taken vertex.
@@ -66,7 +70,9 @@ need a total order across the mesh to decide which requests get space.
 u32 values. A collective merge sort produces an `EditOrder` with unique
 slots. The merge compares items from two runs by binary searching the
 other run. Each item's destination counts the items that precede it in
-the merged run. The local ID breaks ties, so destinations are distinct.
+the merged run. For identical keys the larger local ID wins. Thus a
+table of zero keys reverses the identity order for splits and insertions,
+which normally admit the smallest ID first.
 The two arrays exchange roles after every merge. Use the returned order
 for both lookup directions. Their offsets depend on the number of merges.
 

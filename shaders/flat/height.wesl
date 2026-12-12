@@ -71,8 +71,10 @@ public fn height_error_grid(a: vec3i, b: vec3i, c: vec3i, p: vec3i) -> HeightErr
     return out;
 }
 
-// Compare two located samples, returning -1, 0 or 1. Each cross product
-// can require up to 156 magnitude bits. Do not truncate to 128 bits.
+// Require height_located for both samples before comparing. A refused
+// sample has no error ratio and must be excluded from the reduction.
+// Return -1, 0 or 1. Each cross product can require up to 156 magnitude
+// bits. Do not truncate to 128 bits.
 public fn height_error_cmp(a: HeightError, b: HeightError) -> i32 {
     let x = mul_wide_i128_i64(a.numerator,b.denominator);
     let y = mul_wide_i128_i64(neg_i128(b.numerator),a.denominator);

@@ -463,6 +463,10 @@ fn partition(
     let state = fine.states[m];
     assert_eq!(state.status, DONE, "{state:?}");
     assert_eq!(state.tolerance, request.tolerance);
+    assert_eq!(
+        state.splits + state.inserted,
+        d.vertex_count - p.vertex_count
+    );
     let v = &fine.vertices[d.vertex_base as usize..][..d.vertex_count as usize];
     assert_eq!(
         &v[..p.vertex_count as usize],
@@ -656,6 +660,12 @@ fn unfinished_parents_and_child_capacity_are_local_failures() {
         fine.states.iter().map(|s| s.status).collect::<Vec<_>>(),
         [7, 3, DONE, 7]
     );
+    for m in [0, 3] {
+        assert!(parent.states[m].passes > 0);
+        assert_eq!(fine.states[m].passes, 0);
+        assert_eq!(fine.states[m].measurements, 0);
+        assert_eq!(fine.states[m].winner, INVALID);
+    }
     assert_eq!(fine.vertices, parent.vertices);
     assert_eq!(fine.batch, parent.batch);
 }
@@ -828,4 +838,123 @@ fn all_paused_jobs_stay_put_until_an_explicit_resize() {
                 .all(|s| s.status == RUN && s.passes == 1)
         );
     }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn parent_validation_and_short_child_storage_block_only_the_affected_tiles() {
+    // Read the shader reports directly. The deliberately corrupt topology
+    // must never be admitted to the example's validated host Batch.
+    let app = App::new();
+    let d = &app.device;
+    let mut scene = Scene::new(&vec![terrain(1, 2); 3], 0, 0, false);
+    let desc = scene.batch.layout().meshes();
+    let gpu = GpuBatch::upload(d, &scene.batch).unwrap();
+    let check = app.validator.for_batch(&gpu).unwrap();
+    app.queue.write_buffer(
+        gpu.mesh(),
+        u64::from(desc[1].ev) * 4,
+        bytemuck::bytes_of(&INVALID),
+    );
+    for s in &mut scene.states {
+        s.status = DONE;
+        s.passes = 17;
+    }
+    let states = storage(d, "parent states", &scene.states);
+    let labels = storage(d, "parent labels", &scene.labels);
+    let cache = storage(
+        d,
+        "short cache",
+        &vec![Cached::zeroed(); desc[2].face_base as usize],
+    );
+    let promote = app.prepare(3).promote.bind(&[
+        (0, gpu.mesh()),
+        (1, &storage(d, "vertices", &scene.vertices)),
+        (2, &labels),
+        (4, &states),
+        (8, &cache),
+        (11, check.reports()),
+        (
+            12,
+            &storage(
+                d,
+                "children",
+                &[ChildRequest {
+                    tolerance: 1,
+                    cutoff: 0,
+                }; 3],
+            ),
+        ),
+    ]);
+    let mut encoder = d.create_command_encoder(&Default::default());
+    check.encode(&mut encoder);
+    promote.encode(&mut encoder, 3);
+    let words = support::finish(
+        d,
+        &app.queue,
+        encoder,
+        &[check.reports(), &states, &cache, &labels, gpu.mesh()],
+    );
+    let mut tail = words.as_slice();
+    let reports = support::take::<[u32; ValidationReport::WORDS]>(&mut tail, 3);
+    assert_eq!(
+        reports
+            .iter()
+            .map(|r| ValidationReport::from_words(r).unwrap().valid())
+            .collect::<Vec<_>>(),
+        [true, false, true]
+    );
+    let result = support::take::<State>(&mut tail, 3);
+    assert_eq!(
+        result.iter().map(|s| s.status).collect::<Vec<_>>(),
+        [RUN, 7, 7]
+    );
+    assert!(result.iter().all(|s| s.passes == 0));
+    let faces = support::take::<Cached>(&mut tail, desc[2].face_base as usize);
+    assert_eq!((faces[1].parent, faces[1].material), (1, 2));
+    assert!(
+        faces[desc[1].face_base as usize..]
+            .iter()
+            .all(|&row| row == Cached::zeroed())
+    );
+    let mut expected = scene.labels;
+    assert_eq!(expected[2], 0);
+    expected[2] = 0x8000_0000 | 2;
+    assert_eq!(support::take::<u32>(&mut tail, expected.len()), expected);
+    let mut damaged = scene.batch.words().to_vec();
+    damaged[desc[1].ev as usize] = INVALID;
+    assert_eq!(tail, damaged);
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn stale_jobs_do_not_retry_failed_flips() {
+    // Invoke legalization before protecting the diagonal. Recovery would
+    // reject the out-of-domain points before a normal run reached this pass.
+    let app = App::new();
+    let d = &app.device;
+    let mut scene = Scene::new(&[terrain(1, 0), terrain(1, 0)], 0, 0, false);
+    scene.vertices[0].value.point[0] = i32::MIN;
+    let gpu = GpuBatch::upload(d, &scene.batch).unwrap();
+    let states = storage(d, "states", &scene.states);
+    let pass = app.prepare(3).legalize.bind(&[
+        (0, gpu.mesh()),
+        (1, &storage(d, "vertices", &scene.vertices)),
+        (2, &storage(d, "labels", &scene.labels)),
+        (3, &storage(d, "dirty list", &vec![0u32; scene.dirty_words])),
+        (4, &states),
+        (5, &storage(d, "stale jobs", &[2u32, 1, 1, 0, 1])),
+        (6, gpu.claims()),
+        (7, gpu.edits()),
+    ]);
+    let mut encoder = d.create_command_encoder(&Default::default());
+    for _ in 0..16 {
+        pass.encode(&mut encoder, 2);
+    }
+    let words = support::finish(d, &app.queue, encoder, &[&states, gpu.mesh()]);
+    let mut tail = words.as_slice();
+    let result = support::take::<State>(&mut tail, 2);
+    assert_eq!((result[0].status, result[0].passes), (5, 1));
+    assert_eq!((result[1].status, result[1].passes), (MEASURE, 1));
+    assert_eq!(tail, scene.batch.words());
 }

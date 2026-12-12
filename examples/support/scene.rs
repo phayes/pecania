@@ -17,7 +17,14 @@ impl Scene {
         let mut labels = vec![];
         let mut bases = vec![];
         for d in topology.layout().meshes() {
-            bases.push(u32::try_from(handles.len()).unwrap());
+            // Each handle takes three words. Prove all offsets fit before
+            // emitting any labels or passing the base to the shader.
+            let end = handles.len() as u64
+                + u64::from(d.vertex_capacity)
+                + u64::from(d.edge_capacity)
+                + u64::from(d.face_capacity);
+            assert!(end <= u64::from(u32::MAX / 3));
+            bases.push(handles.len() as u32);
             for capacity in [d.vertex_capacity, d.edge_capacity, d.face_capacity] {
                 for i in 0..capacity {
                     handles.push([i, i, 0]);
@@ -26,7 +33,6 @@ impl Scene {
                 }
             }
         }
-        assert!(handles.len() <= u32::MAX as usize / 3);
         Self {
             topology,
             handles,

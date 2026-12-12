@@ -250,8 +250,12 @@ fn no_writes_on_stale_keys_revisions_or_late_generation_failure() {
     let q = MeshInput::new(4, &[[0, 1, 2], [0, 2, 3]]);
     let mut input = Scene::new(Batch::build(&[q; 6]).unwrap());
     // Last preflight fails on the face table after vertex and edge success.
-    let fb = input.bases[4] + 4 + 5;
-    input.handles[fb as usize][2] = INVALID;
+    let d = input.topology.layout().meshes()[4];
+    let fb = input.bases[4] + d.vertex_capacity + d.edge_capacity;
+    let ef = d.ef as usize;
+    let face = *input.topology.words()[ef..ef + 2].iter().min().unwrap();
+    assert!(face < d.face_count);
+    input.handles[(fb + face) as usize][2] = INVALID;
     let jobs = [
         [INVALID, 0, 0, 0],
         [0, 2, 0, 0],
