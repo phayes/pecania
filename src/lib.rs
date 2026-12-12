@@ -20,3 +20,17 @@ pub use patch::{DirectedEdge, Patch};
 // Packaged sources can be linked by downstream WESL compilers independently
 // of the host mesh API. No GPU device or MOPMesh entry point is required.
 wesl_core::wesl_pkg!(pub mopmesh);
+
+/// MOPMesh, Nibe and their shared workgroup configuration, ready to register
+/// with a WESL resolver. This lets application shaders import all three by
+/// name and use the same workgroup size and scratch memory as the library.
+///
+/// ```
+/// let mut resolver = wesl::resolver::StandardResolver::new("my_shaders");
+/// for package in mopmesh::shader_packages() {
+///     resolver.add_package(package);
+/// }
+/// ```
+pub fn shader_packages() -> impl Iterator<Item = &'static wesl_core::StaticPackage> {
+    std::iter::once(&mopmesh::PACKAGE).chain(mopmesh::PACKAGE.dependencies.iter().copied())
+}

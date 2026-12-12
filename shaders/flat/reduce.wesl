@@ -5,15 +5,15 @@
 //
 // Every lane must call each function, in workgroup-uniform control flow, with
 // the same descriptor and the entry point's `WorkgroupContext`. The kernel
-// must run with workgroup memory zero-filled (wgpu's default), and Nibe's
-// scratch must have room for the reduction: if it ran out, Nibe's
-// `scratch_max_missing(ctx)` is nonzero and the results must be discarded.
+// must run with workgroup memory zero-filled (wgpu's default), and the
+// shared scratch must have room for the reduction. Discard the results when
+// `workgroup::scratch::scratch_max_missing(ctx)` is nonzero.
 //
 // Geometry is not computed here, since the positions are the caller's: see
 // the crate's query kernel for area, bounds and edge lengths in the same
 // pattern.
 import super::layout::{INVALID, MeshWords, MeshDesc, edge_faces, vertex_edge};
-import nibe_gpu::workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::reduce::reduce_sum_count_u32;
 
 // Element counts of one mesh.

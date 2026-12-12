@@ -1,7 +1,7 @@
 // Checks flip selection on fixed footprints: candidates listed by hand on a
 // small mesh, decided by `flip_select` with every lane cooperating, at each
 // workgroup size.
-import nibe_gpu::workgroup::context::WorkgroupContext;
+import workgroup::context::WorkgroupContext;
 import mopmesh::flat::layout::{mesh_desc, flip_claim_words, flip_edit_words};
 import mopmesh::flat::quad::{
     FLIP_PENDING, FLIP_SELECTED, FLIP_JOINED, FLIP_LOST_CLAIM, FLIP_RETRY, quad_of,

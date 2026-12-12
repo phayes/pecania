@@ -9,8 +9,6 @@ mod delaunay;
 mod fixtures;
 #[path = "support/fresh_flips.rs"]
 mod fresh_flips;
-#[path = "support/wesl_options.rs"]
-mod wesl_options;
 use mopmesh::{
     Mesh, MeshBuilder,
     gpu::{
@@ -46,7 +44,7 @@ impl LocalQueries {
             "/tests/shaders"
         ));
         resolver.add_package(&mopmesh::mopmesh::PACKAGE);
-        let wgsl = wesl::Compiler::new(wesl_options::wesl_options())
+        let wgsl = wesl::Compiler::default()
             .with_resolver(resolver)
             .compile_module(&"package::local_query_consumer".parse().unwrap())
             .expect("link the local query consumer")

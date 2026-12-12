@@ -14,7 +14,7 @@
 // Dispatch one workgroup per mesh. A workgroup past the header's mesh
 // count, or whose mesh's descriptor `mesh_desc_checked` refuses, writes
 // nothing.
-import nibe_gpu::workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import mopmesh::flat::layout::{MeshDesc, mesh_desc_checked};
 import mopmesh::flat::quad::Quad;

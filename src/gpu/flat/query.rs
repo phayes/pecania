@@ -4,8 +4,9 @@
 //! every entry point and reads every output back.
 use super::kernel::{compile_with, read_words};
 use crate::gpu::pipeline;
-use wesl::Mangler;
+use crate::gpu::test_support::WorkgroupConstants;
 use wgpu::util::DeviceExt;
+use workgroup::config::WorkgroupConfig;
 
 /// What output rows hold before the kernel runs, so rows it must not write
 /// can be told apart.
@@ -22,12 +23,12 @@ pub struct QueryKernel {
 }
 
 impl QueryKernel {
-    /// The kernel with `lanes` per workgroup and Nibe's default scratch.
+    /// The kernel with `lanes` per workgroup and default workgroup scratch.
     pub fn new(device: &wgpu::Device, lanes: u32) -> Self {
         Self::from_wgsl(device, &Self::wgsl(), lanes, None)
     }
 
-    /// The kernel with `lanes` per workgroup and Nibe's ordinary scratch
+    /// The kernel with `lanes` per workgroup and ordinary scratch
     /// overridden to `scratch_words` words, for the `summary` entry point.
     pub fn with_scratch(device: &wgpu::Device, lanes: u32, scratch_words: u32) -> Self {
         Self::from_wgsl(device, &Self::wgsl(), lanes, Some(scratch_words))
@@ -40,8 +41,8 @@ impl QueryKernel {
 
     /// A kernel with the entry points and bindings of `flat_query.wesl`,
     /// from linked `wgsl`, with `lanes` per workgroup and, if given,
-    /// `scratch_words` of Nibe's ordinary scratch. Workgroup memory is
-    /// zero-filled, as Nibe's scratch requires.
+    /// `scratch_words` of ordinary scratch. The scratch allocator requires
+    /// zero-initialized workgroup memory.
     pub fn from_wgsl(
         device: &wgpu::Device,
         wgsl: &str,
@@ -52,12 +53,8 @@ impl QueryKernel {
             label: Some("flat query"),
             source: wgpu::ShaderSource::Wgsl(wgsl.into()),
         });
-        let mangle = |module: &str, name: &str| {
-            wesl::mangler::EscapeMangler.mangle(&module.parse().unwrap(), name)
-        };
-        let size = mangle("nibe_gpu::workgroup::context", "WORKGROUP_SIZE");
-        let scratch = mangle("nibe_gpu::workgroup::scratch", "SCRATCH_SIZE");
-        let entry = |name: &str, constants: &[(&str, f64)]| {
+        let entry = |name: &str, config| {
+            let constants = WorkgroupConstants::new(config);
             pipeline::compute_pipeline_with(
                 device,
                 "flat query",
@@ -65,20 +62,18 @@ impl QueryKernel {
                 name,
                 None,
                 wgpu::PipelineCompilationOptions {
-                    constants,
+                    constants: &constants.as_wgpu(),
                     zero_initialize_workgroup_memory: true,
                 },
             )
         };
-        let lanes_only = [(size.as_str(), f64::from(lanes))];
-        let mut with_scratch = lanes_only.to_vec();
-        if let Some(words) = scratch_words {
-            with_scratch.push((scratch.as_str(), f64::from(words)));
-        }
+        let config = WorkgroupConfig::linear(lanes);
+        // Only the summary entry point uses the scratch override.
+        let summary = scratch_words.map_or(config, |words| config.with_scratch_words(words));
         Self {
-            geometry: entry("geometry", &lanes_only),
-            topology: entry("topology", &lanes_only),
-            summary: entry("summary", &with_scratch),
+            geometry: entry("geometry", config),
+            topology: entry("topology", config),
+            summary: entry("summary", summary),
         }
     }
 }

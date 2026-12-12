@@ -876,7 +876,7 @@ fn flat_summaries_match_the_cpu_at_every_workgroup_size() {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn flat_summary_reports_scratch_running_out() {
-    // With Nibe's scratch at one word per lane, the reductions that need
+    // With workgroup scratch at one word per lane, the reductions that need
     // more run out, and every mesh's block says so: the bounding box needs
     // four words per lane, so three per lane are missing. The default
     // scratch is enough.
@@ -934,6 +934,108 @@ fn mesh_rows(batch: &FlatBatch, m: usize, out: &QueryOutputs) -> Vec<u32> {
         out.edge_info[4 * eb..4 * (eb + ec)].to_vec(),
     ]
     .concat()
+}
+
+pub(super) fn link_flat_counts() -> String {
+    let mut resolver = wesl::resolver::StandardResolver::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/examples/shaders"
+    ));
+    for package in crate::shader_packages() {
+        resolver.add_package(package);
+    }
+    let mut compiler = wesl::Compiler::default();
+    compiler.options.features.set("mesh_read_only", true);
+    compiler
+        .with_resolver(resolver)
+        .compile_module(&"package::flat_counts".parse().unwrap())
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn runtime_kernels_link_with_the_host_overrides() {
+    use workgroup::config::WorkgroupConfig;
+    let config = WorkgroupConfig::linear(64);
+    for (wgsl, config) in [
+        (
+            include_str!(concat!(env!("OUT_DIR"), "/nibe_link.wgsl")),
+            config,
+        ),
+        (
+            include_str!(concat!(env!("OUT_DIR"), "/flat_flip.wgsl")),
+            config,
+        ),
+        (QueryKernel::wgsl().as_str(), config.with_scratch_words(128)),
+    ] {
+        let module = naga::front::wgsl::parse_str(wgsl).unwrap();
+        for (name, _) in config
+            .pipeline_constants(&wesl::mangler::EscapeMangler)
+            .unwrap()
+        {
+            assert!(
+                module
+                    .overrides
+                    .iter()
+                    .any(|(_, item)| item.name.as_ref() == Some(&name)),
+                "missing override {name}"
+            );
+        }
+    }
+}
+
+/// Exercise the packaged read-only example, including a reused result
+/// whose descriptor is now invalid. The valid mesh next to it still runs.
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn flat_counts_example_reports_refusal_in_its_own_slot() {
+    use super::layout::{DESC_WORDS, HEADER_WORDS, MeshInput};
+    use crate::gpu::pipeline;
+    use wgpu::util::DeviceExt;
+    use workgroup::config::WorkgroupConfig;
+
+    let wgsl = link_flat_counts();
+    let (device, queue) = test_support::device(wgpu::Limits::default());
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("flat counts"),
+        source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+    });
+    let constants = test_support::WorkgroupConstants::new(WorkgroupConfig::linear(64));
+    let kernel = pipeline::compute_pipeline_with(
+        &device,
+        "flat counts",
+        &module,
+        "count",
+        None,
+        wgpu::PipelineCompilationOptions {
+            constants: &constants.as_wgpu(),
+            ..Default::default()
+        },
+    );
+
+    let triangle = || MeshInput::new(&[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], &[[0, 1, 2]]);
+    let mut batch = FlatBatch::build(&[triangle(), triangle()]).unwrap();
+    batch.words[HEADER_WORDS + DESC_WORDS] = INVALID; // second mesh's EV offset
+    let storage = |words: &[u32]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("flat counts"),
+            contents: bytemuck::cast_slice(words),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        })
+    };
+    let mesh = storage(&batch.words);
+    let success = [1, 0, 3, 0, 3, 1, 3];
+    let results = storage(&[[UNWRITTEN; 7], success].concat());
+    let bindings = pipeline::bind_buffers(
+        &device,
+        "flat counts",
+        &kernel.get_bind_group_layout(0),
+        &[&mesh, &results],
+    );
+    let mut encoder = device.create_command_encoder(&Default::default());
+    pipeline::dispatch(&mut encoder, "flat counts", &kernel, &bindings, 2);
+    let words = test_support::read_words(&device, &queue, encoder, &results);
+    assert_eq!(words, [success, [0; 7]].concat());
 }
 
 #[test]

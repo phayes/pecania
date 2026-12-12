@@ -1,12 +1,14 @@
 # Phase 2 plan: queries and validators first
 
-Status: agreed by the owner on 9 December 2026, with every fork decided as
-recommended (pillows tentatively). P2.0 was done the same day. This is the detailed plan for the first half of Phase 2 of the
-[refactor plan](refactor_plan.md): step 2.1 (queries), step 2.9 (the GPU
-validator) and the validator half of step 2.6. The second half (attributes,
-constraints, the edit transaction, splits and insertions, refinement) is
-outlined at the end and gets its own detail at the gate that closes this
-half.
+Agreed on 9 December 2026. Updated 11 December 2026. **P2.0 through
+P2.4 are implemented. P2.5, the CPU validator, is next.** The Nibe 0.2
+migration preserves these milestones. The [API assessment](workgroup_api_review.md)
+proposes how to approach validation and the next consumer example.
+
+The task numbers here differ from the [refactor plan](refactor_plan.md).
+P2.1–P2.4 implement its queries (2.1), P2.5 covers the validator part of
+the builder (2.6), and P2.6 is its GPU validator (2.9). The edit transaction
+(roadmap 2.4) belongs to the second half, outlined below.
 
 Codex was consulted on the four design questions the owner raised. Its
 advice and this plan's own view are given separately under each fork. The
@@ -211,16 +213,9 @@ What the library exposes:
 Float sums depend on the lane count and the `subgroups` setting, as Nibe
 already documents. The plan documents the same and tests with tolerances.
 
-Nothing is requested of Nibe now. Two candidates are noted, each generic,
-to be raised with the owner only when a task needs one:
-
-- **An argmin and argmax that carry a caller's `u32`.** Nibe's return the
-  winning lane. A mesh wants the winning element, with ties going to the
-  lowest ID. Until it exists: reduce the minimum, then reduce the minimum
-  ID among elements that hold it. Two calls where one would do.
-- **Reductions fused into one call** (say minimum and maximum together),
-  sharing barriers. Only if Gate A's numbers show the barrier count
-  matters.
+Nibe 0.2 covers both earlier requests. Its argmin and argmax functions
+accept caller indices, so ties can use the lowest element ID. P2.4 already
+uses fused min/max and sum/count reductions.
 
 ### 4. The benchmark-only variants
 
@@ -256,10 +251,8 @@ accessor once for both.
 
 *Recommended: a WESL link condition*, `mesh_read_only`, that switches the
 `MeshWords` alias to read access and leaves out every function that
-writes. One source, one access mode per linked shader. Nibe already
-switches declarations on a condition (`unrestricted_pointer_parameters`);
-whether an alias can be switched this way is unproven and is the first
-thing task P2.3 tries.
+writes. One source, one access mode per linked shader. P2.3 confirmed
+that switching the alias works.
 
 *Alternative: queries require a read-write binding.* Nothing to build, but
 a consumer cannot bind the mesh read-only in a pipeline that only reads.
@@ -313,8 +306,8 @@ per vertex of capacity, `INVALID` where unused. The Rust builder writes
 it. `flip_quad` repairs it and its comment's word count changes. The CPU
 model and `check_edited` learn it. Rows from the vertex count up to the
 capacity are not read, by the validators either; the edit that creates a
-vertex writes its entry. The builder has no spare capacity until step 2.6,
-so "unused" is tested with isolated vertices. Tests: every flip test also
+vertex writes its entry. The test builder supports spare capacity. Tests cover
+spare rows and isolated vertices. Every flip test also
 checks VE; a mesh whose every interior vertex's entry names an edge about
 to flip.
 
@@ -405,8 +398,8 @@ Known before detail is written:
 
 - **Admission order** (open decision 4) must be decided before allocation
   is built. Candidates are appended in whatever order lanes reach a
-  counter, so "in lane order" is not stable. Nibe's roadmap tracks the
-  same dependency.
+  counter. Establish a stable input order before using Nibe's
+  `allocate_ranges_ordered`.
 - **Publication** of new counts includes the caller's attribute room, not
   only the relation rows.
 - **Refinement is its own gate.** Exact predicates, boundary splits,
@@ -416,10 +409,9 @@ Known before detail is written:
 
 ## Risks
 
-- **VE's cost on flips is unmeasured**, and the owner accepted the flip
-  kernel's cost without it.
-- **The read-only condition may not work on an alias.** The fallback is
-  fork 5's alternative.
+- **Gate V measured stored VE and the descriptor check together.** Gate A
+  still needs to isolate the shared fan step and time the new operations.
+  Compare like dependency versions or measure the dependency change separately.
 - **Reductions may be slow on small meshes** at large workgroup sizes
   without subgroups, from barrier count alone.
 - **The validators can share a blind spot** if both are written from the
@@ -515,14 +507,14 @@ Recorded while building P2.4, on 9 December 2026.
   `shaders/flat/reduce.wesl`.** They are collectives that import Nibe's
   `reduce` and take the entry point's context, unlike the per-lane
   functions of `query.wesl`, which a kernel can use without pulling in Nibe
-  collectives or their scratch. The module imports only `layout` and Nibe,
+  collectives or their scratch. The module imports `layout`, Nibe and `workgroup`,
   and links under `mesh_read_only`.
 - **One function, `mesh_topology_counts`, gives every count** for one Nibe
   call: `reduce_sum_count_u32` sums the boundary edges and the vertices with
   an edge together. Edge and face counts come from the descriptor. The
   Euler characteristic is left to the caller as `vertices - edges + faces`,
   and isolated vertices are counted apart and left out of it.
-- **The library leaves the scratch check to the caller.** Nibe's
+- **The library leaves the scratch check to the caller.** The `workgroup` package's
   `scratch_max_missing` is a collective of its own, and covers every
   reduction the workgroup has made, so the kernel calls it once after all
   of them and reports it in word 0 of the result block.

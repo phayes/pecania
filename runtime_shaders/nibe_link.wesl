@@ -1,5 +1,5 @@
 // Checks that MOPMesh kernels link and run Nibe: a workgroup collective that
-// uses Nibe's workgroup scratch, and a storage-pointer function from
+// uses shared workgroup scratch, and a storage-pointer function from
 // `collections::device`.
 //
 // Each invocation takes one word of `values` (zero past the end), sets bit
@@ -7,8 +7,8 @@
 // workgroup `g` writes the sum of its values to `results[2g]` and how many of
 // its invocations newly set their bit to `results[2g + 1]`.
 
-public import nibe_gpu::workgroup::context::WORKGROUP_SIZE;
-import nibe_gpu::workgroup::context::WorkgroupContext;
+public import workgroup::context::WORKGROUP_SIZE;
+import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import nibe_gpu::collections::device::bitset::bitset_try_set;
 

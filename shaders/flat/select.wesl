@@ -19,8 +19,8 @@ import super::quad::{
     FLIP_PENDING, FLIP_SELECTED, FLIP_JOINED, FLIP_LOST_CLAIM, FLIP_RETRY, FLIP_FAN_LIMIT,
     FLIP_INVALID_TOPOLOGY, JOIN_NO, JOIN_YES, JOIN_LIMIT, JOIN_INVALID, quad_of, edge_joined,
 };
-import nibe_gpu::workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import nibe_gpu::hash::integer::lowbias32_u32;
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
+import nibe_gpu::hash::integer::lowbias32;
 import nibe_gpu::collections::bitset::{bitset_word_index, bitset_test};
 import nibe_gpu::collections::device::bitset::bitset_try_set;
 
@@ -105,7 +105,7 @@ public fn set_flip_candidate(edits: EditWords, s: FlipScratch, i: u32, c: FlipCa
 // Returns the bid of `edge` under `seed`. Distinct edges always get distinct
 // bids for the same seed.
 public fn flip_bid(edge: u32, seed: u32) -> u32 {
-    return lowbias32_u32(edge ^ seed);
+    return lowbias32(edge ^ seed);
 }
 
 // Returns whether any of the four corners is taken by a selected flip.

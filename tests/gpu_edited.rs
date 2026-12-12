@@ -7,8 +7,6 @@ mod delaunay;
 mod fresh_flips;
 #[path = "support/replay.rs"]
 mod replay;
-#[path = "support/wesl_options.rs"]
-mod wesl_options;
 use mopmesh::{
     Mesh, MeshBuilder,
     gpu::{

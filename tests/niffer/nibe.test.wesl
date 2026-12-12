@@ -1,7 +1,7 @@
 // Checks that tests can use Nibe beside MOPMesh: a workgroup collective that
 // follows the run's workgroup size, and a function that takes a pointer to a
-// storage buffer, which needs the `unrestricted_pointer_parameters` flag.
-import nibe_gpu::workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
+// storage buffer. The WGSL compiler must support unrestricted pointers.
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import nibe_gpu::collections::device::bitset::bitset_try_set;
 import mopmesh::topology::edge::edge_face_count;

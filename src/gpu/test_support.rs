@@ -6,9 +6,26 @@ use wgpu::util::DeviceExt;
 
 #[path = "../../tests/support/fixtures.rs"]
 pub mod fixtures;
-#[path = "../../tests/support/wesl_options.rs"]
-mod wesl_options;
-pub use wesl_options::wesl_options;
+
+/// Own the linked override names while wgpu borrows them for pipeline creation.
+pub struct WorkgroupConstants(Vec<(String, f64)>);
+
+impl WorkgroupConstants {
+    pub fn new(config: workgroup::config::WorkgroupConfig) -> Self {
+        Self(
+            config
+                .pipeline_constants(&wesl::mangler::EscapeMangler)
+                .unwrap(),
+        )
+    }
+
+    pub fn as_wgpu(&self) -> Vec<(&str, f64)> {
+        self.0
+            .iter()
+            .map(|(name, value)| (name.as_str(), *value))
+            .collect()
+    }
+}
 
 /// Edge slots staged per chunk; the value of `STAGED_EDGES` in
 /// `topology::patch_staging`. A patch with more edge slots than this is

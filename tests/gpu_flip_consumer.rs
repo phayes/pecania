@@ -6,8 +6,6 @@
 mod delaunay;
 #[path = "support/replay.rs"]
 mod replay;
-#[path = "support/wesl_options.rs"]
-mod wesl_options;
 use mopmesh::{
     Mesh, MeshBuilder,
     gpu::{EdgeFlipQuery, EdgeQuery, EditCapacity, FaceVertexQuery, FlipStatus, GpuEditableMesh},
@@ -396,7 +394,7 @@ fn consumer_pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
         "/tests/shaders"
     ));
     resolver.add_package(&mopmesh::mopmesh::PACKAGE);
-    let wgsl = wesl::Compiler::new(wesl_options::wesl_options())
+    let wgsl = wesl::Compiler::default()
         .with_resolver(resolver)
         .compile_module(&"package::flip_consumer".parse().unwrap())
         .unwrap()

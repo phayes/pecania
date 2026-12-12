@@ -1,16 +1,12 @@
-/// The WESL flag that compiles Nibe's functions taking storage or workgroup
-/// pointers. MOPMesh's shaders need it, and the WGSL compiler must support the
-/// language feature of the same name.
-const POINTERS_FEATURE: &str = "unrestricted_pointer_parameters";
-
 fn main() {
     println!("cargo:rerun-if-changed=runtime_shaders");
     println!("cargo:rerun-if-changed=wesl.toml");
     println!("cargo:rerun-if-changed=shaders");
 
-    // Package `shaders/`, with Nibe as a dependency its modules can import.
+    // Register the same workgroup instance for direct and transitive imports.
+    let dependencies = [&nibe_gpu::nibe_gpu::PACKAGE, &workgroup::workgroup::PACKAGE];
     wesl::package::PackageBuilder::new("mopmesh")
-        .add_package(&nibe_gpu::nibe_gpu::PACKAGE)
+        .add_packages(dependencies)
         .scan_toml(".")
         .expect("scan MOPMesh shader package")
         .validate()
@@ -52,11 +48,11 @@ fn main() {
         "nibe_link",
         "flat_flip",
     ] {
-        let mut options = wesl::CompileOptions::default();
-        options.features.set(POINTERS_FEATURE, true);
         let mut resolver = wesl::resolver::StandardResolver::new(".");
-        resolver.add_package(&nibe_gpu::nibe_gpu::PACKAGE);
-        let compiled = wesl::Compiler::new(options)
+        for package in dependencies {
+            resolver.add_package(package);
+        }
+        let compiled = wesl::Compiler::default()
             .with_resolver(resolver)
             .compile_module(&format!("package::runtime_shaders::{name}").parse().unwrap())
             .unwrap_or_else(|e| panic!("compile runtime shader {name}: {e}"));

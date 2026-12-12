@@ -1,6 +1,6 @@
 # Implementation roadmap
 
-Last reviewed: 8 December 2026. The legacy record was last verified against
+Refactor progress updated 11 December 2026. The legacy record was last verified against
 the code on 27 November 2026.
 
 This is the maintained execution checklist. The
@@ -37,8 +37,8 @@ Decided on 8 December 2026. The
   rebuilt on the workgroup tier's kernel.
 - **The WESL core takes the caller's buffers by storage pointer**, which
   needs the `phayes/wgpu` fork. This branch already builds on it.
-- **MOPMesh depends on Nibe** for workgroup configuration, collectives and
-  utilities.
+- **MOPMesh uses Nibe 0.2** for collectives, collections and geometry,
+  and **workgroup 0.1** for the shared lane configuration and scratch.
 - **The existing patch code is the legacy device tier.** It stays working
   and tested until the rebuild replaces it, but is frozen: no new features,
   no port to Nibe and no fix for its known issues.
@@ -46,6 +46,11 @@ Decided on 8 December 2026. The
 ## Current position and evidence
 
 ### The workgroup tier
+
+The [Phase 2 tasks](docs/phase2_plan.md#tasks) are complete through **P2.4**
+(per-mesh reductions). Next are **P2.5** (CPU validator of raw packed
+input) and **P2.6** (GPU validator). The [API assessment](docs/workgroup_api_review.md)
+proposes changes to the sequence after validation.
 
 Edge flips are built as library code (refactor phase 1, 8 December 2026):
 binding-free WESL under `shaders/flat/` for the packed layout, the edge
@@ -183,9 +188,10 @@ These apply to the refactor phases and everything after them.
   failure guarantees always apply.
 - **Valid input required; containment on any input.** Decided on 9 December
   2026 (refactor plan, decision 9). Every edit requires a valid mesh and
-  leaves one. On any input, valid or not, it never writes outside its own
-  mesh's rows or past a capacity, and every loop ends; on an invalid mesh
-  the results are otherwise unspecified. Validity is checked by separate
+  leaves one. Kernels refuse invalid local descriptors. Given disjoint
+  ranges and sufficient caller buffers, each edit stays within its mesh
+  and every loop ends even on malformed topology. Other results on
+  malformed topology are unspecified. Validity is checked by separate
   validators, on the CPU and on the GPU, that a caller runs once on
   unverified input. Edits keep only the checks containment needs, and each
   new edit adds its invariants to both validators. Statuses that report bad
@@ -226,20 +232,12 @@ reasoning, the open decisions and what "done" means for each phase.
 
 ### Refactor phase 0 — Foundations: done except 0.4, which needs hardware
 
-- [x] 0.1 Build on the `phayes/wgpu` fork at the commit Nibe pins. Done on
-  the spike branch; the existing suite passes in release.
-- [x] 0.2 Nibe as a path or git dependency: a `nibe_gpu` crate inside the
-  Nibe repository that reads its `shaders/` directly, registered in
-  MOPMesh's build and runtime resolvers with the
-  `unrestricted_pointer_parameters` feature on. Prove it by compiling and
-  running a kernel that imports Nibe, and by a downstream test crate.
-  Done: Nibe's `crates/nibe_gpu` on its branch `claude/nibe-gpu-path-crate`,
-  taken by absolute path; `runtime_shaders/nibe_link.wesl` runs correctly
-  on Metal; `tests/nibe_package.rs` links and runs a consumer that
-  registers both packages. *Deferred by the owner:* downstream packaging,
-  linking through a public MOPMesh module, and a `wesl` name-mangling
-  question; see open decision 5 in the
-  [refactor plan](docs/refactor_plan.md#open-decisions).
+- [x] 0.1 Build on the pinned `phayes/wgpu` fork for WGSL pointer support.
+- [x] 0.2 Link Nibe in runtime kernels and downstream shaders. Updated
+  11 December 2026 to the published `nibe_gpu` 0.2 and `workgroup` 0.1
+  crates. [Package registration and examples](README.md#import-and-compile-wesl)
+  use `mopmesh::shader_packages()`. Tests check the shared size override
+  and a scratch failure reported across package boundaries.
 - [x] 0.3 Check barrier placement with Tint on the spike's kernels. Every
   variant the spike's tests and benchmark compile passes Nibe's
   `tools/tint-check` and a local `tint`; the tool rejects a deliberately
@@ -260,14 +258,10 @@ reasoning, the open decisions and what "done" means for each phase.
   rewrite of the test-only validators. See
   [known issues](#the-slow-cavity-migration-test).
 
-Side quest, outside the plan's numbered steps:
-[niffer](https://github.com/phayes/niffer) is set up for tests of single
-WESL functions, ready for the binding-free functions of phase 1.
-[`niffer.toml`](niffer.toml) registers MOPMesh's shaders, Nibe and the
-pointer flag; tests live in `tests/niffer/` and run with `niffer check` and
-`niffer test`, at 1, 3, 64, 128 and 256 lanes. The seed tests cover the Nibe
-link and the connectivity and triangle helpers, which until now were only
-linked, never run.
+[niffer](https://github.com/phayes/niffer) tests WESL functions in
+`tests/niffer/` at 1, 3, 64, 128 and 256 lanes. [Its configuration](niffer.toml)
+resolves both dependencies from Cargo. Run `niffer check` to compile the
+tests and `niffer test` to execute them.
 
 The existing GPU tests stay in Rust. A niffer 0.1.0 test is one workgroup
 over `u32` buffers that start as one repeated word, and its result is a
@@ -278,7 +272,7 @@ path. niffer also cannot attach a buffer to a binding that a library module
 declares, such as `topology::patch_map`'s `maps`, so the legacy modules with
 their own bindings cannot be tested through it.
 
-### Refactor phase 1 — Workgroup-tier core, flips: built and benchmarked; owner decisions and spike retirement left
+### Refactor phase 1 — Workgroup-tier core, flips: complete on Metal
 
 The [Phase 1 plan](docs/phase1_plan.md) is agreed (8 December 2026): three
 caller-owned storage buffers, one-word bids, a simple retry contract, and
@@ -310,8 +304,8 @@ and P1.8 (retiring the spike) and step 1.12 are done.
 - [x] 1.6 Bounded batches with the simple retry contract, and a settle that
   needs no CPU readback: in one dispatch, or as pre-recorded dispatches.
   Windowed long scans are left for later, as the plan allows.
-- [x] 1.7 Nibe's `WorkgroupContext`, `WORKGROUP_SIZE`, `lowbias32` and
-  bitset helpers in the new tier (the legacy code keeps `PATCH_LANES`).
+- [x] 1.7 Shared `WorkgroupContext` and `WORKGROUP_SIZE` from `workgroup`,
+  plus Nibe's `lowbias32` and bitset helpers. The legacy code keeps `PATCH_LANES`.
 - [x] 1.8 A minimal CPU builder for the flat layout, a host test harness, a
   CPU model of selection, and the spike's validator as test support
   (`src/gpu/flat/`, test-only for now).
@@ -332,18 +326,20 @@ and P1.8 (retiring the spike) and step 1.12 are done.
   2026. The headers promise containment for any mesh in a valid layout;
   an invalid layout (a corrupt descriptor) is outside it. The owner
   narrowed decision 9 the same day: a descriptor wrong in itself is to be
-  refused by the kernel, which phase 2 builds, and overlap between meshes
-  stays with the layout validator.
+  refused by the kernel (built in P2.1). Overlap between meshes stays
+  with the layout validator.
 
 ### Refactor phase 2 — The rest of the workgroup tier: started
 
-The first half (2.1, 2.9 and the validator part of 2.6) has a detailed
-[phase 2 plan](docs/phase2_plan.md), agreed on 9 December 2026. Its first
-task, removing the phase 1 benchmark-only variants, is done.
+The [Phase 2 plan](docs/phase2_plan.md#tasks) numbers its smaller tasks
+with a `P` prefix. P2.0–P2.4 cover the benchmark cleanup and roadmap item
+2.1. P2.5 covers the raw validator in 2.6 and P2.6 covers 2.9. Roadmap
+item 2.4 below is a later milestone for edits that add elements.
 
-- [ ] 2.1 Queries on the flat layout: traversal around vertices and edges,
-  face vertices, centroids, areas, normals, boundary flags, smoothing and
-  per-mesh reductions. Adds a stored incident edge per vertex.
+- [x] 2.1 Flat queries, including a checked descriptor, stored incident
+  edge per vertex, traversal, face neighbours, centroids, areas, normals,
+  boundary flags, smoothing and per-mesh reductions. Tested through
+  `runtime_shaders/flat_query.wesl`. Gate A still needs timings.
 - [ ] 2.2 Attributes at a per-mesh base in the caller's arrays, with hooks
   for the caller to initialise, transfer or invalidate values (see
   [attribute-aware edits](#attribute-aware-edits-and-incremental-gpu-processing)).
@@ -360,7 +356,8 @@ task, removing the phase 1 benchmark-only variants, is done.
   - Validate interior placement in the operation's declared geometric or
     projected domain. A point on an edge is a split of that edge.
   - Preserve winding and initialise attributes through caller policies.
-- [ ] 2.6 The CPU builder gains full validation and spare capacity. Building
+- [ ] 2.6 Complete input validation for the CPU builder. The test builder
+  already handles spare rows and manifold checks. Building
   small meshes on the GPU in one workgroup is a follow-up. The validation
   also stands alone as the CPU validator for packed buffers the builder did
   not make, and its layout check rejects ranges that wrap in `u32`.
@@ -1039,11 +1036,11 @@ Not started. Follows refactor phase 3.
 
 - [ ] Stabilize public Rust/WESL contracts, packaging and reproducible dependency setup.
 - [ ] Establish automated CPU/shader checks and a practical GPU validation matrix.
-- [ ] Validate the package in a clean consumer project, with the pointer
-  feature turned on by the consumer.
+- [ ] Validate the release package in a clean consumer project with a WGSL
+  compiler supporting unrestricted pointers.
 - [ ] Publish benchmark methodology/results, examples, topology constraints and release notes.
 - [ ] Publish to crates.io when acceptance criteria are met. Blocked while
-  MOPMesh depends on a wgpu fork and on Nibe by path.
+  MOPMesh depends on a wgpu fork.
 
 The 0.1 scope planned before the refactor was static queries, attributes,
 geometry and experimental local cavities, all on the patch code. Replaced on

@@ -1,10 +1,10 @@
 # Refactor plan: two tiers on one flat kernel
 
-Status: proposed on 8 December 2026. On this branch so far: the throwaway
-spike and Phase 0, except step 0.4, which needs hardware.
-The [spike report](spike_workgroup_mesh.md) has the measurements this plan
-rests on. The [roadmap](../ROADMAP.md) tracks progress against the phases
-below.
+Updated 11 December 2026. The branch passed the Phase 1 Metal gate and
+implemented [Phase 2 tasks](phase2_plan.md#tasks) through P2.4, including
+per-mesh reductions. CPU and GPU validators are next. The second hardware
+backend (0.4) remains open. The [roadmap](../ROADMAP.md) tracks delivery.
+The [API assessment](workgroup_api_review.md) proposes changes for discussion.
 
 ## Bottom line
 
@@ -14,15 +14,15 @@ below.
   - The *device tier*: one mesh spans many workgroups, as patches with
     ribbons, with coordination between dispatches.
 - **One layout and one edit kernel for both.** A mesh, or a patch of a
-  larger mesh, is stored in the flat layout the spike used (edge to vertices,
-  face to edges, edge to faces) and edited by the same functions. The device
+  larger mesh, uses flat relations (edge to vertices, face to edges,
+  edge to faces and vertex to edge) and the same local edit functions. The device
   tier adds only partitioning, ribbons and coordination between patches.
 - **Functions take the caller's buffers.** The WESL core declares no bindings
   and no entry points. Functions take storage pointers, so they need WGSL's
   `unrestricted_pointer_parameters` and the `phayes/wgpu` fork. There is no
   second, value-only engine.
-- **MOPMesh depends on Nibe** for workgroup configuration, collectives,
-  hashing, bitsets, allocation and geometry helpers.
+- **MOPMesh uses Nibe** for collectives, hashing, bitsets and geometry.
+  Both libraries use `workgroup` for lane configuration and shared scratch.
 - **Scratch lives mostly in storage.** The spike's kernel declares 20 bytes
   of workgroup memory. Claim tables and candidate lists are in buffers the
   caller provides, so mesh size is not tied to workgroup memory. Device
@@ -37,7 +37,7 @@ What this adds, changes and removes:
 |---|---|---|
 | Stored mesh | Patch arena, masks, owner tables, per-patch ID maps | Flat relations per mesh or patch, plus a small descriptor |
 | WESL core | Value helpers, plus modules that fix bindings at group 1 | Binding-free functions over storage pointers |
-| Workgroup size | `PATCH_LANES` constant | Nibe's `WORKGROUP_SIZE` override and `WorkgroupContext` |
+| Workgroup size | `PATCH_LANES` constant | `workgroup::context::{WORKGROUP_SIZE, WorkgroupContext}` |
 | Small-mesh edits | Interior pass plus up to 154 cross-patch passes | One dispatch per batch |
 | Large-mesh edits | Cross-patch rounds over the patch arena | Device tier over flat patches (Phase 4) |
 | Utilities | MOPMesh's own scan, hash, bit and geometry helpers | Nibe |
@@ -51,8 +51,8 @@ All by the owner on 8 December 2026, after the spike.
 3. Guidance on when to move from the first to the second comes last, from
    benchmarks.
 4. The device tier is rebuilt on the workgroup tier's kernel and layout.
-5. MOPMesh takes Nibe as a path or git dependency on `/opt/nibe`, so Nibe can
-   change alongside it.
+5. The initial integration used a path dependency on `/opt/nibe` for joint
+   development. The 11 December migration uses the published crates (step 0.2).
 6. The plan and doc updates live on the spike branch.
 7. The legacy patch code is frozen until Phase 4 replaces it. It keeps
    building on the fork and its tests keep passing, but it gets no new
@@ -85,69 +85,30 @@ Following from the spike's result and decision 4, and not stated separately
 by the owner: inside one workgroup the mesh has no patches or ribbons (the
 spike's variant A), and lane-per-patch is not pursued.
 
-## Open decisions
+## Design decisions and open questions
 
-Each has a recommendation. They are settled in the phase named.
+The [Phase 1 plan](phase1_plan.md) records the alternatives and measurements
+behind the first three decisions.
 
-1. **Binding budget (Phase 1).** The spike binds eight storage buffers, which
-   is WebGPU's default limit, and leaves none for a caller's own data.
-   - *Recommended:* pack each mesh's descriptor and three relations into one
-     `array<u32>`, keep claims in one `array<atomic<u32>>`, and candidates in
-     one scratch `array<u32>`. That is three buffers. The remaining five must
-     also hold positions, statuses, attributes and provenance.
-   - *Alternative:* keep one buffer per relation and require callers to raise
-     the limit.
-   - Packing changes the function signatures, not only the bindings. WGSL
-     forbids passing the same buffer to two pointer parameters when one is
-     written, even at disjoint offsets. So each function takes one pointer to
-     the packed array plus offsets, where the spike's `flip_quad` takes three
-     pointers.
-   - Query kernels that only read need their own accessors: a pointer to a
-     read-only buffer and a pointer to a writable one are different types.
-   - Measure the cost of the extra offset arithmetic before fixing the API.
-2. **Scratch placement (Phase 1).** The owner's original preference was hot
-   scratch in workgroup memory. The spike put the claim table in storage and
-   did not measure the alternative.
-   - *Recommended:* storage is the general path, because it does not tie
-     mesh size to workgroup memory. This goes against that preference and is
-     the owner's call.
-     Measure a workgroup-memory claim table for small meshes as an optional
-     fast path. At 4,225 vertices, one claim word per vertex is about 17 KB,
-     which may cost occupancy; two words per vertex is about 34 KB, over the
-     32 KB budget.
-   - The caller owns the scratch buffers. Sizes: one or two claim words per
-     vertex, and one to five candidate words per edge (the spike used five;
-     one word per edge with a re-read of the quad is untested).
-   - Neither placement was compared in the spike, and no mesh larger than
-     8K faces was measured.
-3. **Wider bids and caller priorities (Phase 1).** The spike's 32-bit bid
-   limits a mesh to 65,535 edges and a batch to 61 rounds, and its priority
-   is a 10-bit hash. The roadmap asks for stable, caller-defined edit
-   priorities, free by default if possible.
-   - *Candidate design, from Codex's review, untested:* two atomic words per
-     vertex (priority, then a unique stable key) and a separate "taken" bit
-     per vertex. Each round clears the two words; candidates take the maximum
-     priority at each footprint vertex; after a barrier, candidates that
-     match the winning priority take the maximum key; after another barrier,
-     a candidate that holds both words at every footprint vertex is
-     selected. This needs no packed round counter or edge index and no
-     64-bit atomics.
-   - It adds a barrier per round and a second claim word. Measure it against
-     the spike's single word before promising stable priorities at no cost.
+1. **Bindings.** The flip path uses three caller-owned storage buffers.
+   The mesh buffer holds all four relations. Claims are atomic and
+   candidates, statuses and results share the edit buffer. The
+   `mesh_read_only` condition selects a read-only pointer for query kernels.
+2. **Scratch.** Mesh-sized scratch lives in storage. A faster path using
+   workgroup memory for small claim tables would need measurements.
+3. **Bids.** One `lowbias32(edge ^ seed)` word per vertex, with a separate
+   taken bit. This gives a unique bid for fixed IDs. Caller priorities
+   and stability across renumbering remain open.
 4. **Order of admission when room runs out (Phase 2).** Stable selection is
    not enough for stable results: when a mesh has room for only some of a
    batch's edits, which ones are admitted must not depend on scheduling. The
    spike appends candidates in whatever order lanes reach an atomic counter,
    so admitting "in lane order" over that list would not be stable. Admission
    has to follow the stable request key. Its cost is unmeasured.
-5. **How Nibe is packaged for a path dependency (Phase 0).** Settled in
-   step 0.2: a `nibe_gpu` crate in Nibe's repository.
-   - *Deferred by the owner:* how downstream consumers register and link
-     Nibe, including the transitive proof through a public MOPMesh module.
-   - *Deferred, possibly a `wesl` issue to raise:* with only MOPMesh
-     registered, Nibe links under `import_`-prefixed names that depend on
-     registration order. In every case tried it still linked one copy of
-     each Nibe module, so names changed but state was not duplicated.
+5. **Shader dependencies.** Register `mopmesh::shader_packages()` with
+   the resolver. Tests cover direct and transitive imports and check that
+   the host can set the linked overrides. Registering the root alone
+   can give transitive imports different names.
 6. **Device tier design (Phase 4).** Ribbons, ownership and IDs over flat
    patches are undesigned. Phase 4 opens with a design and a spike.
 
@@ -158,49 +119,25 @@ detailed on purpose; each gets its own plan when it starts.
 
 ### Phase 0: foundations
 
-0.1 **Toolchain.** Done on this branch: MOPMesh builds on `phayes/wgpu` at
-    the commit Nibe pins, and the existing suite passes in release.
+0.1 **Toolchain.** MOPMesh pins `phayes/wgpu` for WGSL unrestricted pointer
+    support. This choice is independent of the compiler used by Nibe's tools.
 
-0.2 **Nibe as a dependency.** The spike avoided Nibe. The plan as written:
-    - Nibe's repository root is the `nibe-cli` crate, and the staged
-      `nibe_gpu` package under `target/nibe-package/cargo` is stale (0.1.1,
-      no `workgroup` submodules). A path dependency needs a `nibe_gpu` crate
-      that lives in the Nibe repository and reads `shaders/` directly.
-    - Mechanism to verify, in this order: a small crate whose `build.rs`
-      scans Nibe's `shaders/` with `wesl`'s `PackageBuilder` and whose
-      `lib.rs` exposes the result, as MOPMesh's own crate does; failing that,
-      a committed generated `lib.rs` like the one `nibe package cargo`
-      writes, with its include paths adjusted. Neither has been built.
-    - MOPMesh needs Nibe as both a normal and a build dependency, because the
-      package code `wesl` generates refers to its dependencies' packages. It
-      registers Nibe with `PackageBuilder::add_package` and on the runtime
-      shader resolver.
-    - `wesl` 0.6's package `validate()` checks each module's raw source. It
-      applies no feature flags and does not validate dependencies, so it
-      proves nothing about flagged modules linking. The proof is compiling
-      consumer kernels with the feature `unrestricted_pointer_parameters`
-      turned on in the compile options.
-    - A package cannot carry a feature requirement. Every downstream project
-      that compiles MOPMesh's shaders must turn the feature on itself;
-      document that.
-    - Done when one MOPMesh kernel imports a Nibe collective and a
-      `collections::device` function, links, and runs correctly on Metal,
-      and a separate downstream test crate does the same through MOPMesh's
-      package.
-    - *Done, with one part deferred.* The first mechanism worked: Nibe's
-      `crates/nibe_gpu` (branch `claude/nibe-gpu-path-crate`) packages
-      `shaders/` in its build script. MOPMesh takes it by absolute path,
-      `/opt/nibe/crates/nibe_gpu`, and builds only while that checkout has
-      the crate. `runtime_shaders/nibe_link.wesl` calls `reduce_sum_u32` and
-      `bitset_try_set` and is checked against the CPU on Metal. The
-      downstream integration test `tests/nibe_package.rs` checks that
-      MOPMesh's package lists Nibe as a dependency, and compiles and runs a
-      consumer that registers both packages. Downstream linking through a
-      public MOPMesh module is deferred; see open decision 5.
+0.2 **Shader dependencies.** Cargo and niffer resolve the released
+    `nibe_gpu` 0.2 and `workgroup` 0.1 packages. Both are build and normal
+    dependencies because generated WESL package code refers to both.
+    The build script registers them for runtime shaders. Consumers can
+    register the whole set through [one helper](../README.md#import-and-compile-wesl).
+    Nibe 0.2 removed the old WESL feature gate.
+    - `runtime_shaders/nibe_link.wesl` exercises reductions and storage
+      pointers on Metal. `tests/nibe_package.rs` checks the linked names,
+      GPU results and scratch exhaustion.
+    - The [read-only example](../examples/shaders/flat_counts.wesl) calls
+      Nibe through the public MOPMesh reduction and reads the allocator
+      status through `workgroup`. The [flip consumer](../tests/shaders/flat_consumer.wesl)
+      exercises the read-write path.
 
 0.3 **Uniformity check.** WGSL requires barriers in uniform control flow, and
-    no tool has checked the spike's kernels. Run them through Tint, using
-    Nibe's `tools/tint-check` if it fits. That tool compiles exported WGSL
+    the project checks this with Tint using Nibe's `tools/tint-check`. That tool compiles exported WGSL
     through Chrome; it does not specialise overrides or run kernels, so it
     checks the uniformity rule and nothing more. This is a gate: Phase 2
     makes counts mutable, and loop bounds read from writable storage are
@@ -211,7 +148,7 @@ detailed on purpose; each gets its own plan when it starts.
       `atomicLoad`, which is the Phase 2 hazard above. The ignored test
       `spike_export_wgsl` wrote the files; it was retired with the spike
       kernels (step 1.11), and `flat_export_wgsl` now writes the library
-      kernels, their benchmark variants and the Nibe link kernel. Rerun
+      kernels, the counts and flip consumers and the Nibe link kernel. Rerun
       the check on every new kernel the same way.
 
 0.4 **A second backend.** Rerun the workgroup-mesh benchmark on Vulkan or
@@ -222,9 +159,9 @@ detailed on purpose; each gets its own plan when it starts.
     variants A and B, at commit `ebabf28`.
 
 0.5 **Workgroup zero-fill.** MOPMesh's pipelines turn off wgpu's zero-fill of
-    workgroup memory; Nibe's `workgroup::scratch` arenas rely on it. Make the
+    workgroup memory; `workgroup::scratch` arenas rely on it. Make the
     setting per pipeline, and keep zero-fill on for any kernel that reaches
-    Nibe scratch, directly or through a collective. Several collectives use
+    workgroup scratch, directly or through a collective. Several collectives use
     it internally, including the reductions and `allocate_ranges_ordered`
     (see the [Nibe table](#what-the-workgroup-tier-takes-from-nibe)). New
     kernels therefore start with zero-fill on; turning it off is a measured
@@ -324,11 +261,8 @@ owner's decisions on open decisions 1 to 3 (8 December 2026).
     - *Done on 9 December 2026.* The layout module's header defines a valid
       layout and a valid mesh and states what holds on any mesh; the quad,
       selection and batch headers refer to it and say what their own
-      invalid-topology reports mean. The headers promise containment for
-      any mesh in a valid layout, not for an invalid layout: no function
-      checks a descriptor, so a corrupt one can direct writes anywhere.
-      That is narrower than decision 9's "any input at all" and is for the
-      owner to confirm or change.
+      invalid-topology reports mean. P2.1 added checked descriptor loads.
+      Only the batch layout check can establish cross-mesh disjointness.
 
 Done when the library kernel passes the validator and CPU-model tests on
 mixed batches, and its benchmark is within noise of the spike's variant A.
@@ -340,9 +274,10 @@ mixed batches, and its benchmark is within noise of the spike's variant A.
     vertices, centroids, areas, normals, boundary flags, smoothing with
     separate source and destination, and per-mesh reductions. Traversal from
     a vertex needs one stored incident edge per vertex. That is enough for a
-    manifold vertex if a boundary vertex is walked in both directions and an
-    unused vertex has an invalid entry. Every edit that moves an edge's
-    endpoints, a flip included, must repair it.
+    manifold vertex with the correct boundary seed. Layout v2 stores the
+    outgoing boundary edge for a boundary vertex, and `INVALID` for an
+    unused vertex. Every edit that moves endpoints repairs the affected
+    seeds. Built in P2.1–P2.4.
 
 2.2 **Attributes.** One value per mesh-local ID, in the caller's arrays at a
     per-mesh base. Edits report what they created and changed so the
@@ -477,22 +412,21 @@ win and why.
 
 ## What the workgroup tier takes from Nibe
 
-Nibe's roadmap has a replacement table written against the patch code. Much
-of it (the patch ID maps, neighbour staging, `exclusive_scan_64`) has no
-counterpart in the flat kernel. This is the list for the new tier; check each
-function's semantics when adopting it.
+The first row uses the standalone `workgroup` package. Other paths are
+relative to `nibe_gpu`. Allocation, dispatch helpers and geometric predicates
+are candidates for later work.
 
-| Need | Nibe module | Notes |
+| Need | Module | Notes |
 |---|---|---|
-| Workgroup size and lane index | `workgroup::context` (`WORKGROUP_SIZE`, `WorkgroupContext`) | |
-| Flattened dispatch index | `workgroup::dispatch` | |
-| Priority hash | `hash::integer` (`lowbias32_u32`) | |
+| Workgroup size and lane index | `workgroup::context` | Shared by the application, MOPMesh and Nibe |
+| Dispatch sizing | `dispatch` | Current flat kernels index meshes by `group.x` |
+| Priority hash | `hash::integer` (`lowbias32`) | |
 | Sharing one lane's value with the workgroup | `collectives::broadcast` (`broadcast_u32`) | |
-| Per-mesh sums, minima and maxima | `collectives::reduce` | Uses Nibe scratch |
-| Admission of row and ID requests | `collectives::allocate`, `collections::device::id_counter` | `allocate_ranges_ordered` uses Nibe scratch; `id_counter` needs the pointer flag |
-| Flag and mask bits | `collections::bitset`, `collections::device::bitset` | The `device` module needs the pointer flag |
+| Per-mesh sums, minima and maxima | `collectives::reduce` | Uses workgroup scratch |
+| Admission of row and ID requests | `collectives::allocate`, `collections::device::id_counter` | Ordered allocation follows lane order. Establish request order first. |
+| Flag and mask bits | `collections::bitset`, `collections::device::bitset` | The device functions take storage pointers |
 | Triangle area, normal, centroid | `geom::triangle` | |
-| The Delaunay rule in the example | `geom::delaunay` (`delaunay_flip_needed_vec3f`) | Takes the tangent of the tolerance and has numeric preconditions; not a robust predicate for constrained triangulation |
+| The Delaunay rule in the example | `geom::delaunay` (`delaunay_flip_needed`) | Takes the tangent of the tolerance and has numeric preconditions; not a robust predicate for constrained triangulation |
 | `normalize_or_zero` | `math::vector` | Returns zero below a squared length of 2^-102, where MOPMesh's checks for exactly zero |
 | Position checks in the builder | `bits::float` | |
 
@@ -527,24 +461,14 @@ device tier may need some of them.
 | Persistent scratch buffers | Scratch is caller-owned from Phase 1. The roadmap also asks for capacity, lifetime and concurrent-use contracts; write those in 1.6 and 3.2 |
 | Batches of small, independently growing meshes | The workgroup tier's main case; benchmark in Phases 1 and 5 |
 | Additional GPU vendors and backends | 0.4, then Phase 5 |
-| Release: stable contracts, packaging, a clean-consumer check, publishing | After Phase 3. The fork and the Nibe path dependency block publishing to crates.io until both have releases |
+| Release: stable contracts, packaging, a clean-consumer check, publishing | After Phase 3. The wgpu Git dependency still blocks publishing to crates.io |
 | Bevy meshlet experiment | Unchanged; after Phase 2 |
 
-## Changes for Nibe
+## Future upstream needs
 
-Nibe's `docs/dev/roadmap.md` was edited with this plan to say the following.
-The work itself is not started.
-
-- A path-dependable `nibe_gpu` crate in the repository (step 0.2).
-- The MOPMesh adoption section should describe both tiers. The replacement
-  table there applies to the legacy code and is superseded by the table
-  above for the workgroup tier.
-- The device-wide algorithm convention keeps its driver, but it is now needed
-  for Phase 4, not next.
-- New follow-ups this plan needs: admission of ID requests in a stable order
-  (2.4; Nibe's planned lane-order admission is stable only if the requests
-  reach it in a stable order), and free lists for recycled IDs when
-  collapses arrive.
+The current workgroup tier needs no changes to Nibe. Prototype stable
+admission using ordered allocation before asking for new primitives. Revisit
+device-wide algorithms in Phase 4 and reusable IDs when tackling collapses.
 
 ## Risks
 
@@ -554,9 +478,9 @@ The work itself is not started.
 - **The fork.** MOPMesh and its consumers depend on an unreleased Naga
   feature until it ships upstream. Browser support does not follow from the
   native fork.
-- **Nibe linking through a MOPMesh module is unproven**; step 0.2 proved
-  direct linking only (open decision 5). MOPMesh also builds only while
-  `/opt/nibe` has the `nibe_gpu` crate checked out.
+- **Shared configuration.** Keep the package registration and scratch
+  tests when upgrading either dependency. A duplicated override or allocator
+  can compile and still give wrong results.
 - **One workgroup is at most 256 lanes** at WebGPU's default limit. The
   workgroup tier handles a large mesh correctly but slowly; that is what the
   device tier is for.

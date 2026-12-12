@@ -9,8 +9,8 @@
 // balances valence, requesting an edge when its ends have at least three more
 // edges between them than c and d (exact integer arithmetic, for comparing
 // with the CPU model).
-public import nibe_gpu::workgroup::context::WORKGROUP_SIZE;
-import nibe_gpu::workgroup::context::WorkgroupContext;
+public import workgroup::context::WORKGROUP_SIZE;
+import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import package::shaders::flat::layout::{MeshDesc, mesh_desc_checked, edge_vertices};
 import package::shaders::flat::quad::Quad;

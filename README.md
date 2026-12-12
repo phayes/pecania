@@ -14,15 +14,15 @@ connectivity buffers, and provides ready-made queries. The WESL package lives in
 [`shaders/`](shaders/); the runtime's entry points live separately in
 [`runtime_shaders/`](runtime_shaders/).
 
-**A refactor is planned.** This README documents the current patch-based
-API, which stays working in the meantime. The
-[refactor plan](docs/refactor_plan.md) replaces it in stages with two
-supported tiers built on one flat mesh layout: one workgroup per whole mesh,
-and patches across many workgroups for large meshes.
+**The workgroup tier is in development.** [One workgroup per mesh](#one-workgroup-per-mesh)
+already supports flips, traversal and reductions in WESL. The public Rust
+mesh API still uses patches. The [refactor plan](docs/refactor_plan.md)
+describes how the future device tier will use the same flat layout across
+many workgroups.
 
 MOPMesh is experimental: public APIs and buffer layouts may change. It supports
 oriented manifold triangle meshes, including boundaries and disconnected
-components. Topology edits currently support edge flips within a patch.
+components. Edge flips are the only edit implemented so far.
 
 ## Start with a shader
 
@@ -93,49 +93,68 @@ Most helpers take values and declare no resource bindings or entry points.
 You can use them with your own buffer layouts. The patch readers and flip-pass
 helpers also provide an opt-in binding layout, described below.
 
-MOPMesh's package depends on [Nibe](https://github.com/phayes/nibe), a WESL
-library of GPU collectives and collections, imported as `nibe_gpu::...`. For a
-Rust consumer, add MOPMesh and Nibe from local checkouts, and the WESL
-compiler:
+Cargo resolves [Nibe](https://github.com/phayes/nibe) 0.2 and
+[workgroup](https://github.com/phayes/workgroup) 0.1 from crates.io.
+A Rust consumer can link all three shader packages with these dependencies.
 
 ```toml
 [dependencies]
 mopmesh = { path = "../mopmesh" }
-nibe_gpu = { path = "../nibe/crates/nibe_gpu" }
 wesl = "0.6.0"
 ```
 
-Save the first shader as `my_shaders/weighted_boundary.wesl`, register both
-packages, turn on the `unrestricted_pointer_parameters` flag, and compile it
-to WGSL:
+Save the first shader as `my_shaders/weighted_boundary.wesl`. Register the
+packages together so that direct imports and imports through MOPMesh share
+the same workgroup configuration and scratch memory.
 
 ```rust
 let mut resolver = wesl::resolver::StandardResolver::new("my_shaders");
-resolver.add_package(&mopmesh::mopmesh::PACKAGE);
-resolver.add_package(&nibe_gpu::nibe_gpu::PACKAGE);
-let mut options = wesl::CompileOptions::default();
-options.features.set("unrestricted_pointer_parameters", true);
-let wgsl = wesl::Compiler::new(options)
+for package in mopmesh::shader_packages() {
+    resolver.add_package(package);
+}
+let wgsl = wesl::Compiler::default()
     .with_resolver(resolver)
     .compile_module(&"package::weighted_boundary".parse().unwrap())?
     .to_string();
 ```
-
-The flag is needed to import Nibe's functions that take storage or workgroup
-pointers, and MOPMesh's new core will need it too; a package cannot turn it
-on for you. Without it, those functions are left out and imports of them
-fail. The resulting WGSL needs a
-compiler that supports WGSL's `unrestricted_pointer_parameters` language
-feature, such as the wgpu fork described under
-[Rust host setup](#rust-host-setup). Registering Nibe lets your shader
-import it directly; how consumers should link it is not settled yet.
 
 Pass the resulting string to your GPU API's shader-module creation function.
 [`examples/support/boundary.rs`](examples/support/boundary.rs) shows the wgpu
 pipeline, bindings, and dispatch. The package and example shaders are linked
 and validated as WGSL by [`tests/wesl_package.rs`](tests/wesl_package.rs).
 
-## Traverse a mesh inside your kernel
+## One workgroup per mesh
+
+The [flat modules](shaders/flat/) operate on a packed batch of independent
+meshes. Each workgroup owns one mesh. Lanes process successive stripes of
+its elements, so a mesh can have more elements than lanes. The caller owns
+the bindings and supplies positions and other attributes separately.
+The [layout](shaders/flat/layout.wesl) is at version 2. Its Rust builder
+and GPU harness are still internal to the test suite.
+
+- [Count elements](examples/shaders/flat_counts.wesl) uses two storage
+  buffers. Set `compiler.options.features.set("mesh_read_only", true)`
+  before linking this example. Dispatch one group per mesh along x.
+  Each result holds seven `u32` words in order — descriptor accepted,
+  scratch words missing, vertices with edges, isolated vertices, edges,
+  faces and boundary edges. Use the counts only when the first two words
+  are `1, 0`. The descriptor check assumes a validated layout and topology.
+- [Flip edges with your own rule](tests/shaders/flat_consumer.wesl) uses
+  the default read-write mode and transfers corner attributes. A flip
+  needs three storage buffers for topology and edit scratch, plus the
+  caller's data.
+
+Both examples need a WGSL compiler supporting `unrestricted_pointer_parameters`,
+such as the fork under [Rust host setup](#rust-host-setup). Nibe 0.2
+links with default WESL options. The old WESL flag is unnecessary.
+Import `workgroup::context` for lane configuration and `nibe_gpu::collectives`
+for operations across lanes. For Rust pipeline setup, add `workgroup = "0.1"`
+and use `workgroup::config::WorkgroupConfig::linear(lanes)` with
+`pipeline_constants(&wesl::mangler::EscapeMangler)`. Keep workgroup
+zero-initialization enabled for reductions. The [consumer test](tests/nibe_package.rs)
+checks normal operation and scratch exhaustion.
+
+## Traverse a patch inside your kernel
 
 MOPMesh divides a mesh into patches. Each patch contains owned elements plus
 copies of nearby elements, called its *ribbon*, so neighborhoods of owned
@@ -392,19 +411,21 @@ Run the hardware-independent tests, including downstream WESL linking and WGSL
 validation:
 
 ```sh
-cargo test --all-targets
+cargo test --locked --all-targets
+cargo test --locked --doc
 ```
 
 Include the GPU tests on a machine with a GPU adapter. Use a release build:
 the suite has not finished in a debug build.
 
 ```sh
-cargo test --release --all-targets -- --include-ignored --nocapture
+cargo test --locked --release --all-targets -- --include-ignored --skip _benchmark --skip _simulation --skip flat_export_wgsl
 ```
 
 Tests of single WESL functions live in `tests/niffer/` and run with
 [niffer](https://github.com/phayes/niffer), which is installed from its own
-checkout with `cargo install --path .`. Each `test_*` function in a
+checkout with `cargo install --path .`. Use a build that supports Cargo
+package lookup in `niffer.toml`. Each `test_*` function in a
 `*.test.wesl` file states its expected return value with `@expects(...)`;
 [`niffer.toml`](niffer.toml) holds the settings. Use these for functions that
 take their buffers as arguments or use none. The tests of the Rust API, which

@@ -1,8 +1,8 @@
 // Checks the whole-mesh topology counts, every lane cooperating, at each
 // workgroup size, on meshes built in a setup step by
 // `flat_support::build_mesh`.
-import nibe_gpu::workgroup::context::WorkgroupContext;
-import nibe_gpu::workgroup::scratch::scratch_max_missing;
+import workgroup::context::WorkgroupContext;
+import workgroup::scratch::scratch_max_missing;
 import mopmesh::flat::layout::mesh_desc;
 import mopmesh::flat::reduce::mesh_topology_counts;
 import package::flat_support::{build_mesh, grid_triangles};

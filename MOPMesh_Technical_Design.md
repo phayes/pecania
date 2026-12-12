@@ -1,6 +1,6 @@
 # MOPMesh technical design and feasibility assessment
 
-Rust / WESL / WebGPU • first written 26 November 2026 • revised 8 December 2026
+Rust / WESL / WebGPU • first written 26 November 2026 • revised 11 December 2026
 
 This document describes the architecture MOPMesh is moving to, the code that
 exists today, and how the two relate. The [refactor plan](docs/refactor_plan.md)
@@ -24,8 +24,10 @@ kernel:
   ribbons, as in RXMesh, with coordination between dispatches. Each patch is
   stored and edited as the workgroup tier stores and edits a mesh.
 
-What exists today is a patch-and-ribbon implementation, now called the legacy
-patch code: static queries, typed attributes, GPU construction, and edge
+The workgroup tier implements flips, traversal and reductions. Its WESL
+modules are importable. The flat Rust builder and GPU runners are test-only.
+
+The public Rust runtime still uses the legacy patch-and-ribbon implementation for static queries, typed attributes, GPU construction, and edge
 flips inside patches and across patch borders. It works and is tested, but it
 is slow and heavy on small meshes, and it is frozen until the device tier is
 rebuilt.
@@ -93,9 +95,9 @@ name.
   feature ships in a wgpu release. Browser support does not follow from the
   native fork.
 - **Nibe** (`nibe_gpu`), a WESL utility library licensed MIT or Apache-2.0,
-  for workgroup configuration, collectives, hashing, bitsets, allocation and
-  geometry helpers. \[18\] MOPMesh does not import it yet; the refactor plan's
-  first phase adds it as a path or git dependency.
+  for collectives, hashing, bitsets and geometry helpers. \[18\] Cargo
+  resolves the published 0.2 release. Nibe and MOPMesh both import
+  `workgroup` 0.1 for lane configuration and shared scratch.
 - **`wesl`** compiles and packages the shaders.
 
 ## Running the RXMesh reference without CUDA
@@ -122,7 +124,7 @@ candidates for investigation, not validated RXMesh execution paths. \[5–6\]
 | Parallelism | Invocations cooperate within a mesh; many meshes run at once | Patches run at once, with coordination between dispatches |
 | An edit batch | One dispatch | Several coordinated dispatches |
 | Suits | Many small and medium meshes | One large mesh |
-| State | Planned; flips measured in a spike | Planned; today's patch code is its predecessor |
+| State | Flips, traversal and reductions implemented | Planned; today's patch code is its predecessor |
 
 One workgroup has at most 256 invocations at WebGPU's default limit. The
 workgroup tier therefore handles a mesh of any size correctly, but a single
@@ -139,7 +141,7 @@ and coordination between patches; it does not have its own edit operations.
 | WESL core | Layout accessors, traversal, selection of compatible edits, edit operations, operators. No bindings and no entry points; functions take the caller's storage buffers by pointer. |
 | WESL entry points (optional) | Ready-made kernels that declare bindings and call the core. |
 | Rust runtime (optional, behind a feature) | CPU mesh construction and validation, upload, pipelines, encoding into the caller's command encoder. |
-| Nibe | Workgroup configuration, collectives, hashing, bitsets, allocation, geometry helpers. |
+| Nibe and workgroup | Shared workgroup configuration and scratch, collectives, hashing, bitsets, allocation and geometry helpers. |
 | Applications | Compose the core with their own data, rules and pipeline stages. |
 
 The application owns the device, queue, command encoder and submission.
@@ -191,13 +193,12 @@ word per entry:
 - Face vertices are read through the first two relations.
 - Storing each face in the edge slot that matches its direction means a flip
   never searches for "the other face".
-- A stored incident edge per vertex is planned, for walks around a vertex.
-  Every edit that moves an edge's endpoints must repair it.
-- A batch of meshes is one set of buffers with one descriptor per mesh.
-- Whether the three relations share one array, to stay inside WebGPU's
-  default of eight storage buffers per stage, is an open decision in the
-  refactor plan. Passing one buffer to two pointer parameters is forbidden
-  when one is written, so packing changes function signatures.
+- Layout v2 stores one incident edge and endpoint bit per vertex in a
+  fourth relation, VE. Boundary vertices use the outgoing boundary edge.
+  Isolated vertices hold `INVALID`. Edits repair affected entries.
+- The four relations share one packed buffer with the header and one
+  descriptor per mesh. Flip claims and edit scratch use two additional
+  buffers. The [layout module](shaders/flat/layout.wesl) defines the format.
 
 The spike measured 36 bytes of topology per face in this layout, before the
 incident-edge words and any spare capacity.
@@ -307,7 +308,7 @@ applies.
   halved, even though large patches then needed more passes (see the
   [staged pass profile](docs/workgroup_staging_plan.md#staged-pass-profile)).
   wgpu also zero-fills workgroup memory before each workgroup runs unless a
-  pipeline turns that off. Nibe's scratch arenas rely on the zero-fill.
+  pipeline turns that off. The shared workgroup scratch arenas rely on zero-fill.
   WebGPU guarantees 16 KiB of workgroup storage; request more only where the
   adapter offers it.
 - **Storage scratch.** The spike's flip kernel declares 20 bytes of workgroup
@@ -526,7 +527,7 @@ operations and experimental local cavities. Replaced on 8 December 2026: a
 first release is the workgroup tier's core, queries and edits, the public
 runtime and examples, and a clean consumer build (refactor phases 0 to 3),
 with the device tier and the switchover guidance following. It cannot be published
-to crates.io while it depends on a wgpu fork and on Nibe by path. The Cargo
+to crates.io while it depends on the wgpu Git fork. The Cargo
 version does not mean any of this scope is complete.
 
 ## Feasibility conclusion

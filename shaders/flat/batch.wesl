@@ -51,7 +51,7 @@ import super::quad::{
     FLIP_BOUNDARY, FLIP_DEGENERATE, quad_of, flip_quad,
 };
 import super::select::{FlipState, FlipScratch, FlipCandidate, flip_candidate, set_flip_candidate};
-import nibe_gpu::workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 
 // Steps per fan the existing-edge check takes before it gives up, for
 // callers with no reason to choose another limit.

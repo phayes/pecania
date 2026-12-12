@@ -17,7 +17,7 @@ impl FreshFlips {
             "/tests/shaders"
         ));
         resolver.add_package(&mopmesh::mopmesh::PACKAGE);
-        let wgsl = wesl::Compiler::new(crate::wesl_options::wesl_options())
+        let wgsl = wesl::Compiler::default()
             .with_resolver(resolver)
             .compile_module(&"package::flip_consumer".parse().unwrap())
             .unwrap()

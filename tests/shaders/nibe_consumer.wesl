@@ -1,14 +1,15 @@
 // A downstream kernel that links MOPMesh's package and Nibe's together: a
-// MOPMesh helper, a Nibe workgroup collective that uses Nibe's workgroup
+// MOPMesh helper, a Nibe workgroup collective that uses shared workgroup
 // scratch, and a storage-pointer function from Nibe's `collections::device`.
 //
 // Each invocation takes one word of `values` (zero past the end), sets bit
 // `value % (32 * arrayLength(&flags))` of the `flags` bitset, and each
-// workgroup `g` writes the sum of its values to `results[2g]` and how many of
-// its invocations newly set their bit to `results[2g + 1]`.
+// workgroup writes three words: the sum, the number of newly set bits, and
+// the scratch shortfall in words. Discard both reductions on a shortfall.
 
-public import nibe_gpu::workgroup::context::WORKGROUP_SIZE;
-import nibe_gpu::workgroup::context::WorkgroupContext;
+public import workgroup::context::WORKGROUP_SIZE;
+import workgroup::context::WorkgroupContext;
+import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import nibe_gpu::collections::device::bitset::bitset_try_set;
 import mopmesh::parallel::grid::flat_group;
@@ -36,8 +37,10 @@ fn main(
     // Two reductions in a row, so the second reuses released scratch.
     let sum = reduce_sum_u32(value, ctx);
     let newly_set = reduce_sum_u32(select(0u, 1u, claimed), ctx);
+    let missing = scratch_max_missing(ctx);
     if ctx.index == 0u {
-        results[2u * group] = sum;
-        results[2u * group + 1u] = newly_set;
+        results[3u * group] = sum;
+        results[3u * group + 1u] = newly_set;
+        results[3u * group + 2u] = missing;
     }
 }

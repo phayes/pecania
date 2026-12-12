@@ -1,12 +1,12 @@
 //! Checks that a kernel compiled by the build script links Nibe and runs
-//! correctly: a workgroup reduction, which uses Nibe's workgroup scratch, and
+//! correctly: a workgroup reduction, which uses shared workgroup scratch, and
 //! a storage-pointer bitset function from `collections::device`.
 //!
 //! Run: `cargo test --release --lib nibe_link -- --ignored --nocapture`.
 use super::spike_support::read_words;
 use super::{pipeline, test_support};
-use wesl::Mangler;
 use wgpu::util::DeviceExt;
+use workgroup::config::WorkgroupConfig;
 
 /// Words in the `flags` bitset, so values claim bits modulo `32 * FLAG_WORDS`.
 const FLAG_WORDS: u32 = 8;
@@ -22,11 +22,8 @@ fn run(lanes: u32, values: &[u32]) -> (Vec<[u32; 2]>, Vec<u32>) {
         include_str!(concat!(env!("OUT_DIR"), "/nibe_link.wgsl")),
     );
 
-    // Nibe's workgroup size is an override under its linked name; the
-    // reductions need zero-filled workgroup memory, the default.
-    let context = "nibe_gpu::workgroup::context".parse().unwrap();
-    let size = wesl::mangler::EscapeMangler.mangle(&context, "WORKGROUP_SIZE");
-    let constants = [(size.as_str(), f64::from(lanes))];
+    // Reductions need zero-filled workgroup memory, the default.
+    let constants = test_support::WorkgroupConstants::new(WorkgroupConfig::linear(lanes));
     let pipeline = pipeline::compute_pipeline_with(
         &device,
         "Nibe link",
@@ -34,7 +31,7 @@ fn run(lanes: u32, values: &[u32]) -> (Vec<[u32; 2]>, Vec<u32>) {
         "main",
         None,
         wgpu::PipelineCompilationOptions {
-            constants: &constants,
+            constants: &constants.as_wgpu(),
             ..Default::default()
         },
     );

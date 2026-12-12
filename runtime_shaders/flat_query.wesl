@@ -27,7 +27,7 @@
 //   diamond's c (`INVALID` unless ok).
 // - `summary`: one block of `SUMMARY_WORDS` (16) words per mesh, at
 //   `16 * m` in `summaries` for mesh `m`, written by lane 0:
-//   - word 0: Nibe scratch words found missing, `scratch_max_missing`. When
+//   - word 0: Workgroup scratch words found missing, `scratch_max_missing`. When
 //     it is not zero, a reduction ran out of scratch and words 1 to 15 must
 //     be discarded.
 //   - words 1 to 6: vertices with an edge, isolated vertices, edges, faces,
@@ -47,17 +47,17 @@
 //   15 are unspecified, and word 0 does not say so.
 //
 // Walks and the existing-edge check take at most `limit` steps. `summary`
-// uses Nibe's workgroup scratch, so the kernel must run with workgroup
+// uses shared workgroup scratch, so the kernel must run with workgroup
 // memory zero-filled (wgpu's default).
-public import nibe_gpu::workgroup::context::WORKGROUP_SIZE;
-import nibe_gpu::workgroup::context::WorkgroupContext;
+public import workgroup::context::WORKGROUP_SIZE;
+import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import nibe_gpu::geom::triangle::{
-    triangle_centroid_vec3f, triangle_area_vec3f, triangle_normal_vec3f, triangle_area_vector_vec3f,
+    triangle_centroid_3d, triangle_area_3d, triangle_normal, triangle_area_vector,
 };
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;
 import nibe_gpu::collectives::reduce::{reduce_sum_f32, reduce_min_max_f32, reduce_min_max_vec3f};
-import nibe_gpu::workgroup::scratch::scratch_max_missing;
+import workgroup::scratch::scratch_max_missing;
 import package::shaders::flat::layout::{
     INVALID, MeshDesc, CheckedMeshDesc, mesh_desc_checked_rows, edge_vertices, vertex_edge,
 };
@@ -130,8 +130,8 @@ fn geometry(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             let a = position(d, corners.x);
             let b = position(d, corners.y);
             let c = position(d, corners.z);
-            first = vec4(triangle_centroid_vec3f(a, b, c), triangle_area_vec3f(a, b, c));
-            second = vec4(triangle_normal_vec3f(a, b, c), 0.0);
+            first = vec4(triangle_centroid_3d(a, b, c), triangle_area_3d(a, b, c));
+            second = vec4(triangle_normal(a, b, c), 0.0);
         }
         face_geometry[2u * (d.face_base + f)] = first;
         face_geometry[2u * (d.face_base + f) + 1u] = second;
@@ -150,7 +150,7 @@ fn geometry(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             around += position(d, fan.far);
             let corners = face_corners(&mesh, d, fan.face);
             if corners.x != INVALID {
-                area += triangle_area_vector_vec3f(
+                area += triangle_area_vector(
                     position(d, corners.x), position(d, corners.y), position(d, corners.z),
                 );
             }
@@ -252,7 +252,7 @@ fn summary(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     for (var f = ctx.index; f < d.face_count; f += WORKGROUP_SIZE) {
         let corners = face_corners(&mesh, d, f);
         if corners.x != INVALID {
-            area += triangle_area_vec3f(position(d, corners.x), position(d, corners.y), position(d, corners.z));
+            area += triangle_area_3d(position(d, corners.x), position(d, corners.y), position(d, corners.z));
         }
     }
     let total_area = reduce_sum_f32(area, ctx);

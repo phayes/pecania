@@ -4,8 +4,9 @@
 use super::layout::{FLIP_CANDIDATE_WORDS, FLIP_RESULT_WORDS, FlatBatch, MeshDesc};
 use super::model::PassCounts;
 use crate::gpu::pipeline;
-use wesl::Mangler;
+use crate::gpu::test_support::WorkgroupConstants;
 use wgpu::util::DeviceExt;
+use workgroup::config::WorkgroupConfig;
 
 /// Which edges the kernel asks to flip; `rule` in the shader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,8 +114,8 @@ impl FlipKernel {
     }
 
     /// A kernel with the same bindings as `flat_flip.wgsl` and an entry
-    /// point `flip`, from linked `wgsl`, with `lanes` per workgroup. Nibe's
-    /// `WORKGROUP_SIZE` must be linked under its own package name.
+    /// point `flip`, from linked `wgsl`, with `lanes` per workgroup.
+    /// Link `workgroup::context::WORKGROUP_SIZE` under its own package name.
     pub fn from_wgsl(device: &wgpu::Device, wgsl: &str, lanes: u32) -> Self {
         Self::from_wgsl_with(device, wgsl, lanes, true)
     }
@@ -139,9 +140,7 @@ impl FlipKernel {
             label: Some("flat flip"),
             source: wgpu::ShaderSource::Wgsl(wgsl.into()),
         });
-        let context = "nibe_gpu::workgroup::context".parse().unwrap();
-        let size = wesl::mangler::EscapeMangler.mangle(&context, "WORKGROUP_SIZE");
-        let constants = [(size.as_str(), f64::from(lanes))];
+        let constants = WorkgroupConstants::new(WorkgroupConfig::linear(lanes));
         let (read_write, read) = (
             wgpu::BufferBindingType::Storage { read_only: false },
             wgpu::BufferBindingType::Storage { read_only: true },
@@ -162,7 +161,7 @@ impl FlipKernel {
             "flip",
             Some(&layout),
             wgpu::PipelineCompilationOptions {
-                constants: &constants,
+                constants: &constants.as_wgpu(),
                 zero_initialize_workgroup_memory: zero_fill,
             },
         );
@@ -352,8 +351,10 @@ pub fn compile_with(name: &str, conditions: &[(&str, bool)]) -> String {
 /// [`compile_with`], returning the WESL error as text instead of panicking.
 pub fn try_compile_with(name: &str, conditions: &[(&str, bool)]) -> Result<String, String> {
     let mut resolver = wesl::resolver::StandardResolver::new(env!("CARGO_MANIFEST_DIR"));
-    resolver.add_package(&nibe_gpu::nibe_gpu::PACKAGE);
-    let mut options = crate::gpu::test_support::wesl_options();
+    for package in crate::mopmesh::PACKAGE.dependencies {
+        resolver.add_package(package);
+    }
+    let mut options = wesl::CompileOptions::default();
     for &(condition, value) in conditions {
         options.features.set(condition, value);
     }

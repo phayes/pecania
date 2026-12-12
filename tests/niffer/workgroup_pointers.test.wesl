@@ -1,7 +1,7 @@
 // Checks that a function can take a pointer to a workgroup struct of atomics:
 // lanes update members through the pointer, and a uniform load of a member
 // through the pointer can bound a loop that contains barriers.
-import nibe_gpu::workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 
 struct Counters {
     hits: atomic<u32>,

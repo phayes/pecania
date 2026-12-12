@@ -707,6 +707,7 @@ dependencies = [
  "wesl",
  "wesl-core",
  "wgpu",
+ "workgroup",
 ]
 
 [[package]]
@@ -756,10 +757,12 @@ dependencies = [
 
 [[package]]
 name = "nibe_gpu"
-version = "0.1.1"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9989df8941928bcb8172cc033758aa5af3f090ac288b870a86c6601daccb6540"
 dependencies = [
  "wesl",
- "wesl-core",
+ "workgroup",
 ]
 
 [[package]]
@@ -1750,6 +1753,16 @@ name = "winnow"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
+
+[[package]]
+name = "workgroup"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f33450088aba0444378657b500473a1f1d67f93aeaeb7f3bedffedd46a0f4cfb"
+dependencies = [
+ "wesl",
+ "wesl-core",
+]
 
 [[package]]
 name = "xml-rs"

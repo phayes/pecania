@@ -1,104 +1,89 @@
-//! Checks, as a downstream crate, that MOPMesh's WESL package carries Nibe as
-//! a dependency and that a consumer kernel linking both packages compiles and
-//! runs correctly.
-use wesl::Mangler;
+//! Link and run shaders as a downstream user of all three WESL packages.
 use wgpu::util::DeviceExt;
-
-#[path = "support/wesl_options.rs"]
-mod wesl_options;
+use workgroup::config::WorkgroupConfig;
 
 /// Words in the consumer's `flags` bitset, so values claim bits modulo
 /// `32 * FLAG_WORDS`.
 const FLAG_WORDS: u32 = 8;
 
 #[test]
-fn mopmesh_package_depends_on_nibe() {
-    let names: Vec<_> = mopmesh::mopmesh::PACKAGE
+fn mopmesh_package_depends_on_nibe_and_workgroup() {
+    let mut names: Vec<_> = mopmesh::mopmesh::PACKAGE
         .dependencies
         .iter()
         .map(|dependency| dependency.root.name)
         .collect();
-    assert_eq!(names, ["nibe_gpu"]);
+    names.sort_unstable();
+    assert_eq!(names, ["nibe_gpu", "workgroup"]);
 }
 
-/// Links `tests/shaders/nibe_consumer.wesl` against MOPMesh's and Nibe's
-/// packages, with the pointer flag on or off.
-fn link_consumer(pointers: bool) -> Result<String, String> {
-    let mut options = wesl_options::wesl_options();
-    options
-        .features
-        .set("unrestricted_pointer_parameters", pointers);
+fn link_consumer(name: &str) -> String {
     let mut resolver = wesl::resolver::StandardResolver::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/shaders"
     ));
-    resolver.add_package(&mopmesh::mopmesh::PACKAGE);
-    resolver.add_package(&nibe_gpu::nibe_gpu::PACKAGE);
-    wesl::Compiler::new(options)
+    for package in mopmesh::shader_packages() {
+        resolver.add_package(package);
+    }
+    wesl::Compiler::default()
         .with_resolver(resolver)
-        .compile_module(&"package::nibe_consumer".parse().unwrap())
-        .map(|wgsl| wgsl.to_string())
-        .map_err(|e| e.to_string())
+        .compile_module(&format!("package::{name}").parse().unwrap())
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+        .to_string()
 }
 
-#[test]
-fn consumer_links_and_validates_with_the_pointer_flag() {
-    let wgsl = link_consumer(true).expect("consumer links");
-    let module = naga::front::wgsl::parse_str(&wgsl)
-        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
+fn validate(wgsl: &str) -> naga::Module {
+    let module =
+        naga::front::wgsl::parse_str(wgsl).unwrap_or_else(|e| panic!("{}", e.emit_to_string(wgsl)));
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::empty(),
     )
     .validate(&module)
     .expect("valid WGSL");
+    module
 }
 
-/// The flat-mesh consumer, which calls MOPMesh's `flat` functions with
-/// Nibe's `WorkgroupContext`, links into valid WGSL with one Nibe instance:
-/// a single workgroup-size override under Nibe's own name.
 #[test]
-fn flat_consumer_links_with_one_nibe_instance() {
-    let mut resolver = wesl::resolver::StandardResolver::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/shaders"
-    ));
-    resolver.add_package(&mopmesh::mopmesh::PACKAGE);
-    resolver.add_package(&nibe_gpu::nibe_gpu::PACKAGE);
-    let wgsl = wesl::Compiler::new(wesl_options::wesl_options())
-        .with_resolver(resolver)
-        .compile_module(&"package::flat_consumer".parse().unwrap())
-        .expect("flat consumer links")
-        .to_string();
-    let module = naga::front::wgsl::parse_str(&wgsl)
-        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
-    naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::empty(),
-    )
-    .validate(&module)
-    .expect("valid WGSL");
-    let sizes: Vec<&str> = wgsl
-        .lines()
-        .filter(|line| line.starts_with("override") && line.contains("WORKGROUP_SIZE:"))
+fn flat_consumer_and_library_share_the_workgroup_size() {
+    let module = validate(&link_consumer("flat_consumer"));
+    let config = WorkgroupConfig::linear(128);
+    let constants = config
+        .pipeline_constants(&wesl::mangler::EscapeMangler)
+        .unwrap();
+    // A second instance would leave an extra size override or use a name
+    // that the host configuration cannot set.
+    let sizes: Vec<_> = module
+        .overrides
+        .iter()
+        .filter_map(|(_, item)| item.name.as_deref())
+        .filter(|name| name.ends_with("WORKGROUP_SIZE"))
         .collect();
-    assert_eq!(sizes.len(), 1, "{sizes:?}");
-    assert!(
-        sizes[0].contains("_1nibe_gpu_workgroup_context__1WORKGROUP_SIZE"),
-        "{sizes:?}"
-    );
+    assert_eq!(sizes, [constants[0].0.as_str()]);
 }
 
 #[test]
-fn consumer_needs_the_pointer_flag() {
-    let error = link_consumer(false).expect_err("bitset_try_set is gated");
-    assert!(error.contains("bitset_try_set"), "{error}");
+fn consumer_links_with_the_host_scratch_override() {
+    let module = validate(&link_consumer("nibe_consumer"));
+    let config = WorkgroupConfig::linear(64).with_scratch_words(32);
+    for (name, _) in config
+        .pipeline_constants(&wesl::mangler::EscapeMangler)
+        .unwrap()
+    {
+        assert!(
+            module
+                .overrides
+                .iter()
+                .any(|(_, item)| item.name.as_ref() == Some(&name)),
+            "{name}"
+        );
+    }
 }
 
 #[test]
 #[ignore = "requires a GPU adapter; run cargo test --test nibe_package -- --ignored --nocapture"]
 fn consumer_reduces_and_sets_bits() {
-    let wgsl = link_consumer(true).expect("consumer links");
+    let wgsl = link_consumer("nibe_consumer");
     let (device, queue) = gpu_device();
 
     // 1,000 pseudo-random values below 2^20, so no workgroup sum overflows,
@@ -121,10 +106,12 @@ fn consumer_reduces_and_sets_bits() {
     let distinct: u32 = expected_flags.iter().map(|w| w.count_ones()).sum();
     assert!(distinct < values.len() as u32 && distinct > bits / 2);
 
-    for lanes in [64u32, 256] {
-        let pipeline = consumer_pipeline(&device, &wgsl, lanes);
+    for (lanes, scratch) in [(64u32, None), (256, None), (64, Some(32))] {
+        let config = WorkgroupConfig::linear(lanes);
+        let config = scratch.map_or(config, |words| config.with_scratch_words(words));
+        let pipeline = consumer_pipeline(&device, &wgsl, config);
 
-        // Bind the values, a clear bitset and two result words per workgroup.
+        // Bind the values, a clear bitset and three result words per workgroup.
         let groups = (values.len() as u32).div_ceil(lanes);
         let buffer = |contents: &[u32]| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -135,7 +122,7 @@ fn consumer_reduces_and_sets_bits() {
         };
         let input = buffer(&values);
         let flags = buffer(&vec![0; FLAG_WORDS as usize]);
-        let results = buffer(&vec![u32::MAX; 2 * groups as usize]);
+        let results = buffer(&vec![u32::MAX; 3 * groups as usize]);
         let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Nibe consumer"),
             layout: &pipeline.get_bind_group_layout(0),
@@ -157,17 +144,26 @@ fn consumer_reduces_and_sets_bits() {
         }
         queue.submit([encoder.finish()]);
 
+        let words = read_words(&device, &queue, &results);
+        let (rows, rest) = words.as_chunks::<3>();
+        assert!(rest.is_empty());
+        // Nibe needs one word per lane. The consumer must observe a failed
+        // allocation through its own import of workgroup::scratch.
+        let missing = lanes.saturating_sub(scratch.unwrap_or(lanes));
+        for row in rows {
+            assert_eq!(row[2], missing);
+        }
+        if missing != 0 {
+            continue;
+        }
         // Each workgroup's sum matches the CPU, and every distinct bit was
         // newly set by exactly one invocation across all workgroups.
-        let words = read_words(&device, &queue, &results);
-        let (pairs, rest) = words.as_chunks::<2>();
-        assert!(rest.is_empty());
         let sums: Vec<u32> = values
             .chunks(lanes as usize)
             .map(|chunk| chunk.iter().sum())
             .collect();
-        assert_eq!(pairs.iter().map(|p| p[0]).collect::<Vec<_>>(), sums);
-        assert_eq!(pairs.iter().map(|p| p[1]).sum::<u32>(), distinct);
+        assert_eq!(rows.iter().map(|p| p[0]).collect::<Vec<_>>(), sums);
+        assert_eq!(rows.iter().map(|p| p[1]).sum::<u32>(), distinct);
         assert_eq!(
             read_words(&device, &queue, &flags),
             expected_flags,
@@ -176,12 +172,16 @@ fn consumer_reduces_and_sets_bits() {
     }
 }
 
-/// Creates the consumer's pipeline with Nibe's `WORKGROUP_SIZE` set to
-/// `lanes`, under its linked name, and workgroup memory zero-filled, which
-/// Nibe's scratch requires.
-fn consumer_pipeline(device: &wgpu::Device, wgsl: &str, lanes: u32) -> wgpu::ComputePipeline {
-    let context = "nibe_gpu::workgroup::context".parse().unwrap();
-    let size = wesl::mangler::EscapeMangler.mangle(&context, "WORKGROUP_SIZE");
+/// Create a pipeline with the shared workgroup size and zero-filled scratch.
+fn consumer_pipeline(
+    device: &wgpu::Device,
+    wgsl: &str,
+    config: WorkgroupConfig,
+) -> wgpu::ComputePipeline {
+    let overrides = config
+        .pipeline_constants(&wesl::mangler::EscapeMangler)
+        .unwrap();
+    let constants: Vec<_> = overrides.iter().map(|(k, v)| (k.as_str(), *v)).collect();
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("Nibe consumer"),
         source: wgpu::ShaderSource::Wgsl(wgsl.into()),
@@ -192,7 +192,7 @@ fn consumer_pipeline(device: &wgpu::Device, wgsl: &str, lanes: u32) -> wgpu::Com
         module: &module,
         entry_point: Some("main"),
         compilation_options: wgpu::PipelineCompilationOptions {
-            constants: &[(size.as_str(), f64::from(lanes))],
+            constants: &constants,
             zero_initialize_workgroup_memory: true,
         },
         cache: None,

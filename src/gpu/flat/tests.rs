@@ -1120,6 +1120,7 @@ fn flat_export_wgsl() {
     );
     write("flat_flip_fault.wgsl", &compile("flat_flip_fault"));
     write("flat_consumer.wgsl", &link_consumer());
+    write("flat_counts.wgsl", &super::query_tests::link_flat_counts());
     write("flat_query.wgsl", &super::query::QueryKernel::wgsl());
     write(
         "nibe_link.wgsl",
@@ -1128,15 +1129,16 @@ fn flat_export_wgsl() {
 }
 
 /// Links `tests/shaders/flat_consumer.wesl` as a downstream crate would:
-/// against MOPMesh's and Nibe's packages.
+/// against MOPMesh and both shader dependencies.
 fn link_consumer() -> String {
     let mut resolver = wesl::resolver::StandardResolver::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/shaders"
     ));
-    resolver.add_package(&crate::mopmesh::PACKAGE);
-    resolver.add_package(&nibe_gpu::nibe_gpu::PACKAGE);
-    wesl::Compiler::new(test_support::wesl_options())
+    for package in crate::shader_packages() {
+        resolver.add_package(package);
+    }
+    wesl::Compiler::default()
         .with_resolver(resolver)
         .compile_module(&"package::flat_consumer".parse().unwrap())
         .unwrap_or_else(|e| panic!("flat_consumer: {e}"))
@@ -1225,20 +1227,15 @@ impl ConsumerBuffers {
     }
 }
 
-/// The consumer's pipeline at 128 lanes, with Nibe's workgroup size
-/// overridden.
+/// The consumer's pipeline at 128 lanes.
 fn consumer_pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
-    use wesl::Mangler;
+    use workgroup::config::WorkgroupConfig;
     let wgsl = link_consumer();
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("flat consumer"),
         source: wgpu::ShaderSource::Wgsl(wgsl.as_str().into()),
     });
-    let size = wesl::mangler::EscapeMangler.mangle(
-        &"nibe_gpu::workgroup::context".parse().unwrap(),
-        "WORKGROUP_SIZE",
-    );
-    let constants = [(size.as_str(), 128.0)];
+    let constants = test_support::WorkgroupConstants::new(WorkgroupConfig::linear(128));
     crate::gpu::pipeline::compute_pipeline_with(
         device,
         "flat consumer",
@@ -1246,7 +1243,7 @@ fn consumer_pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
         "flip",
         None,
         wgpu::PipelineCompilationOptions {
-            constants: &constants,
+            constants: &constants.as_wgpu(),
             ..Default::default()
         },
     )

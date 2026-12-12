@@ -7,14 +7,10 @@ pub fn compile_shader() -> String {
         env!("CARGO_MANIFEST_DIR"),
         "/examples/shaders"
     ));
-    resolver.add_package(&mopmesh::mopmesh::PACKAGE);
-    resolver.add_package(&nibe_gpu::nibe_gpu::PACKAGE);
-    // Every compiler that links MOPMesh's shaders needs this flag.
-    let mut options = wesl::CompileOptions::default();
-    options
-        .features
-        .set("unrestricted_pointer_parameters", true);
-    wesl::Compiler::new(options)
+    for package in mopmesh::shader_packages() {
+        resolver.add_package(package);
+    }
+    wesl::Compiler::default()
         .with_resolver(resolver)
         .compile_module(&"package::weighted_boundary".parse().unwrap())
         .expect("link downstream weighted-boundary operator")

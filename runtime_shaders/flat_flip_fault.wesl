@@ -4,8 +4,8 @@
 // flipped edge's forward EF slot, which should hold the second face, so the
 // tests can show that the checks catch a flip that misses one relation.
 // Same bindings as `flat_flip`; dispatch exactly `mesh_count` workgroups.
-public import nibe_gpu::workgroup::context::WORKGROUP_SIZE;
-import nibe_gpu::workgroup::context::WorkgroupContext;
+public import workgroup::context::WORKGROUP_SIZE;
+import workgroup::context::WorkgroupContext;
 import package::shaders::flat::layout::mesh_desc;
 import package::shaders::flat::select::{FlipState, flip_scratch, flip_select};
 import package::shaders::flat::batch::{

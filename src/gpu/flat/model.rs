@@ -17,7 +17,7 @@ pub const INVALID_TOPOLOGY: u32 = 8;
 pub const PENDING: u32 = 9;
 pub const SELECTED: u32 = 10;
 
-/// Chris Wellons' `lowbias32`; `lowbias32_u32` in Nibe.
+/// Chris Wellons' `lowbias32`, as used by Nibe.
 pub fn lowbias32(value: u32) -> u32 {
     let mut x = value;
     x ^= x >> 16;

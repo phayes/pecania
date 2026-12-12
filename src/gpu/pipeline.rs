@@ -233,7 +233,7 @@ pub(super) const NO_ZERO_FILL: wgpu::PipelineCompilationOptions<'static> =
 ///
 /// Workgroup memory starts with unspecified contents, so the shader must
 /// write each workgroup variable before reading it. A kernel that reaches
-/// Nibe's `workgroup::scratch`, directly or through a collective such as a
+/// `workgroup::scratch`, directly or through a collective such as a
 /// reduction, must use [`compute_pipeline_with`] and keep zero-fill on.
 pub(super) fn compute_pipeline_no_zero_fill(
     device: &wgpu::Device,
@@ -251,7 +251,7 @@ pub(super) fn compute_pipeline_no_zero_fill(
 /// shader.
 ///
 /// `wgpu::PipelineCompilationOptions::default()` zero-fills workgroup memory,
-/// which Nibe's `workgroup::scratch` requires; start new kernels with it.
+/// which `workgroup::scratch` requires; start new kernels with it.
 /// Turn zero-fill off only for a kernel that writes each workgroup variable
 /// before reading it.
 pub(super) fn compute_pipeline_with(
