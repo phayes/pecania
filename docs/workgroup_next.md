@@ -67,7 +67,7 @@ examples use fixed partitions. They expose no public device API.
 | [B. GPU validation](#b-validate-a-snapshot-without-editing-it) | Complete on Metal |
 | [C. Contested publication](#c-publish-a-contested-edit-across-three-patches) | Complete on Metal for fixed request slots |
 | [D. Recovery and growth](#d-exercise-failure-growth-and-reuse) | Complete on Metal through one bounded capacity retry |
-| [E. Cost study](#e-measure-the-cost-before-defining-the-device-api) | In progress. No scheduling decision yet |
+| [E. Cost study](#e-measure-the-cost-before-defining-the-device-api) | One round measured on Metal. Scheduling still open |
 | [F. Device API](#f-turn-the-evidence-into-an-api) | Awaiting E and the [independent workgroup consumers](api_design.md#how-we-will-test-the-design) |
 
 ### A. Establish an independent reference for three patches
@@ -217,16 +217,79 @@ submission. A separate test prevents capacity retry after rollback.
 
 ### E. Measure the cost before defining the device API
 
-Use independent seams, a heavily contested junction, a mostly idle
-batch and a high-valence vertex. Compare a full scan of requests with a
-queue of deferred requests. Record successful edits per round, retries,
-the longest wait, dispatch count, temporary bytes, GPU timestamps and
-host time to prepare and submit. Separate validation and copying from
-the edit itself. Compare against one workgroup on the unpartitioned
-mesh at sizes where both fit. At larger sizes compare the schedulers
-on identical partitions and use the existing patch runtime for
-overlapping operations such as queries and flips. Verify the final
-surface in every variant.
+#### E1. One round on one or four patches
+
+Keep the full trial copy for now. **Validation cost more than copying**
+in all six [workloads](../examples/patch_junction/gpu/edit/bench/cases.rs).
+The clearest benefit of partitioning was admitting two independent
+splits in the same round. When every patch needed the whole fan,
+partitioning increased both time and storage for the same result.
+
+```sh
+MOPMESH_BENCH=1 cargo test --release --locked --example patch_junction \
+  gpu::edit::bench::junction_benchmark -- --exact --ignored --nocapture
+```
+
+Each pair below gives **one patch / four patches per mesh** for 64
+surfaces. The unpartitioned control has one writer group per mesh.
+Both sides use the same 11 dispatches, including global validation,
+patch claims and publication. This isolates the effect of partitioning
+within this protocol. A standalone workgroup split can skip those steps
+and select multiple disjoint edits within a mesh.
+
+| Requests | Splits | Lost bids | GPU µs | Wall µs |
+|---|---:|---:|---:|---:|
+| None | 0 / 0 | 0 / 0 | 1110 / 1361 | 1875 / 2040 |
+| Three on every 16th grid | 4 / 4 | 8 / 8 | 1316 / 1659 | 2259 / 3167 |
+| One per grid | 64 / 64 | 0 / 0 | 1332 / 1656 | 2316 / 2526 |
+| Three competing per grid | 64 / 64 | 128 / 128 | 1330 / 1683 | 2039 / 2408 |
+| Two independent seams | 64 / 128 | 64 / 0 | 1362 / 1592 | 2192 / 2375 |
+| Three competing per 96-face fan | 64 / 64 | 128 / 128 | 1796 / 2806 | 3372 / 3672 |
+
+Measured 12 December 2026 on M1 Max, Metal, 64 lanes. Each number
+is the median of three process medians. The [benchmark](../examples/patch_junction/gpu/edit/bench.rs)
+alternates order for six warmups and 24 samples, printing quartiles.
+Wall time covers encoding, submission and waiting for completion with
+no queries or readback. Host variation was large. The four-patch
+contested case took 1885–2521 µs across run medians, including a median
+387 µs to encode and submit. The host spent 84–107 ms creating pipelines
+including test entry points. Its one-time upload and binding calls took
+0.46–0.66 ms for this case, excluding deferred GPU work. CPU packing
+and reconstruction are outside the measurements.
+Check the timestamped path on fresh buffers and reconstruct the last
+visible result after each series, including idle surfaces.
+
+In that contested case, median GPU spans in µs were 492 for validation
+and initial selection, 36 for clears and copies, 243 for bidding and
+resolution, 46 for prediction, 152 for editing and refreshing tags,
+451 for validation and 171 for publication and reading. As in
+[Metal counter sampling](https://developer.apple.com/documentation/metal/sampling-gpu-data-into-counter-sample-buffers),
+the [timing pass](../examples/patch_junction/gpu/edit/bench.rs) uses pass
+boundaries. Three extra marker dispatches bracket the run and transfers,
+two inside the total. Spans can overlap and include synchronization.
+Use the [uninstrumented path](https://webgpufundamentals.org/webgpu/lessons/webgpu-timing.html)
+for decisions about latency.
+
+The edit and reader find their surface by scanning the ordered patch
+ranges. Their timings include this fixture-specific lookup and should
+not be extrapolated to larger batches.
+
+The grid has 72 faces and stores 126 across four patches. Temporary
+buffers grew from 1,613,088 to 2,295,328 bytes per batch, including
+trial storage, reports and reserved scratch. The trial copied 452,640
+or 892,960 bytes. [RXMesh discusses extreme valence](https://damassets.autodesk.net/content/dam/autodesk/research/publications-assets/pdf/RXMesh_authorversion.pdf#page=12)
+as a limit on partitioning. Here the 96-valence center forced all
+four patches to store every triangle. Temporary bytes grew from
+2,504,480 to 5,686,304 and copy volume from 704,544 to 2,848,800.
+Track replica counts alongside patch size when choosing partitions.
+
+#### E2. Deferred requests
+
+Compare a full scan with a queue of deferred requests. Record successful
+edits per round, retries, the longest wait, dispatch count, temporary
+bytes, GPU timestamps and host time. Verify the final surface in every
+variant. Compare larger partitions and the existing patch runtime on
+overlapping operations such as queries and flips separately.
 
 For a proposed first decision rule, retain the simpler full scan
 unless the queue reduces median end-to-end time by at least 10% on

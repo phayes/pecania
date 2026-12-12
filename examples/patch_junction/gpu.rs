@@ -119,8 +119,16 @@ struct Checks {
 
 impl Checks {
     fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
+        self.encode_timed(encoder, None);
+    }
+
+    fn encode_timed(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        global_timestamps: Option<wgpu::ComputePassTimestampWrites<'_>>,
+    ) {
         self.local.encode(encoder);
-        self.global.encode(encoder, self.n);
+        self.global.encode_timed(encoder, self.n, global_timestamps);
     }
 }
 

@@ -127,6 +127,8 @@ impl Table {
 }
 
 #[cfg(test)]
+mod bench;
+#[cfg(test)]
 mod recovery;
 
 struct Input {
@@ -331,11 +333,7 @@ impl Round {
         }
     }
 
-    // Reset visibility before overwriting a possibly published trial.
-    // The original is immutable for the duration of every attempt.
-    fn start(&self, encoder: &mut wgpu::CommandEncoder) {
-        self.pre.encode(encoder);
-        self.begin.encode(encoder, self.n);
+    fn reset_trial(&self, encoder: &mut wgpu::CommandEncoder) {
         encoder.clear_buffer(&self.claims, 0, None);
         // Clear any old proof before writing the trial. An all-zero
         // report cannot pass because the success key is INVALID.
@@ -348,6 +346,14 @@ impl Round {
             0,
             self.trial_rows.size(),
         );
+    }
+
+    // Reset visibility before overwriting a possibly published trial.
+    // The original is immutable for the duration of every attempt.
+    fn start(&self, encoder: &mut wgpu::CommandEncoder) {
+        self.pre.encode(encoder);
+        self.begin.encode(encoder, self.n);
+        self.reset_trial(encoder);
         self.bid.encode(encoder, 3 * self.n);
         self.resolve.encode(encoder, self.n);
         self.predict.encode(encoder, self.n);
