@@ -167,3 +167,66 @@ GPU rescan. They directly reject edge crossings and T-junctions, compare
 the coarse snapshot against an independent run and split a breakline
 with a different material on each side. This is a two-level example with one shared sample set per
 tile. It does not implement a general multiresolution renderer.
+
+## Timing independent tiles
+
+Run the [benchmark](../examples/support/heightfield_bench.rs) on an
+adapter with timestamp queries. Save stdout to retain individual trials
+in microseconds. The normal example does not need timestamps.
+
+```sh
+MOPMESH_BENCH=1 cargo test --locked --release --no-default-features --features flat-gpu \
+    --example heightfield growing_tiles_benchmark -- --ignored --nocapture
+```
+
+The first measurement used Apple M1 Max through Metal, 64 lanes, six
+warmups and 24 timed repetitions per variant. Each group of four tiles
+uses rows 0, 1, 2 and 0 from the table above. The singleton uses row 0.
+Trials interleave the six variants, balancing positions and neighboring
+pairs over each six repetitions to limit drift. This follows the rationale
+in the [Google Benchmark guide](https://google.github.io/benchmark/user_guide.html#random-interleaving).
+The batches run in increasing size order. Compare variants **within**
+each size. These measurements describe one run on one device.
+
+GPU timestamps span the start of breakline recovery through the last
+scheduling pass. This includes a validation after recovery, queue
+construction, indirect dispatches and any relocation copies. It excludes
+the first and last validation, host allocation and readback. Setup measures
+host time through recording the timestamp resolve. Total wall time runs
+from batch upload through CPU decoding and validation of the result. It
+excludes adapter and shader module creation, input construction and the
+separate CPU replay. Each timed result must match the replay-checked GPU
+reference in live topology, revision, vertices, labels, flip counts and
+final error.
+
+| Tiles | Full scan | Dirty faces | Dirty + growth | Dirty, 34 rounds | No edits, 64 rounds | No edits, 2 rounds |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 14.43 | 12.14 | 12.70 | 8.98 | 8.40 | 0.56 |
+| 8 | 14.40 | 12.63 | 14.56 | 10.70 | 8.50 | 0.56 |
+| 64 | 15.61 | 13.27 | 14.38 | 8.87 | 8.54 | 0.63 |
+| 256 | 17.57 | 13.55 | 14.83 | 9.01 | 9.07 | 0.84 |
+
+Values are median GPU milliseconds. The first three variants record 64
+rounds. Growth starts with room for one new vertex per tile, then expands
+to the same final capacities as the preallocated batches after round four.
+The 34-round diagnostic uses the slowest tile's measured convergence
+from the reference run. It assumes advance knowledge of the result.
+The idle controls raise the tolerance so every tile finishes on its first
+pass after recovery. Empty indirect passes and scheduling still cost time.
+Their costs can overlap other work, so do not subtract the control.
+
+- At 256 tiles, caching reduced face evaluations from 46,144 to 11,264.
+  The paired median GPU saving was 3.21 ms (middle half 0.69–6.60 ms,
+  19 of 24 faster). As in [Garland and Heckbert's terrain refinement](https://www.cs.cmu.edu/~garland/scape/scape.pdf),
+  local edits limit the region that needs new error evaluations. Here
+  each triangle caches a winner and selection still visits all faces.
+- With growth, 192 tiles paused for space. The paired GPU difference
+  from preallocation was +0.07 ms (middle half −1.52 to +3.42 ms,
+  12 of 24 slower). This run cannot resolve a small migration penalty.
+- Removing the 30 known idle rounds saved a paired median of 5.15 ms
+  on active input (22 of 24 faster). On idle input 64 rounds exceeded
+  two rounds in every trial, by a paired median of 8.29 ms. A shorter
+  schedule must still surface unfinished work.
+- With pipeline creation in each run, setup alone took 21.76 ms
+  for 256 preallocated dirty tiles, out of 40.95 ms median wall time.
+  Measure reuse before changing the cache or the mesh layout.

@@ -1069,11 +1069,13 @@ breakline between existing vertices](docs/segment_recovery.md) are in place. Rem
 Measurement runs alongside the phases, not at the end: the spike came before
 the design was fixed, and refactor steps 0.3 and 0.4 come before the core.
 
-- [ ] Benchmark batches of small, independently growing meshes. This is the
-  workgroup tier's main case. The spike covers flips; extend it with each
-  phase to allocation and reuse, sparse requests, capacity growth and
-  end-to-end construction and refinement latency without mandatory CPU
-  readback.
+- [x] [Measure independent growth](docs/heightfield.md#timing-independent-tiles)
+  on 1 to 256 small tiles. Compare cached and recomputed errors, relocation,
+  host setup, empty rounds and a known convergence budget on Metal.
+- [ ] Extend the measurements to recycled IDs, sparse edit requests,
+  larger real inputs and GPU construction through refinement with a
+  downstream consumer. Check the cost of repeated pipeline creation
+  and recording rounds after convergence.
 - [ ] Measure where scratch lives: storage against workgroup memory for the
   claim table on small meshes (refactor step 1.3).
 - [ ] Evaluate optional subgroups using native 32-bit values.

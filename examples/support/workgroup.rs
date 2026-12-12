@@ -90,7 +90,19 @@ impl Pass {
         encoder: &mut wgpu::CommandEncoder,
         dispatch: impl Into<Dispatch<'a>>,
     ) {
-        let mut pass = encoder.begin_compute_pass(&Default::default());
+        self.encode_timed(encoder, dispatch, None);
+    }
+
+    pub fn encode_timed<'a>(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        dispatch: impl Into<Dispatch<'a>>,
+        timestamp_writes: Option<wgpu::ComputePassTimestampWrites<'_>>,
+    ) {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: None,
+            timestamp_writes,
+        });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bindings, &[]);
         match dispatch.into() {

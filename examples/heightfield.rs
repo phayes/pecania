@@ -1,6 +1,9 @@
 //! Adaptive refinement of a sampled heightfield. One encoder, one
 //! submission and one readback for a batch of independent tiles.
 //! Run with `cargo run --release --no-default-features --features flat-gpu --example heightfield`.
+#[cfg(test)]
+#[path = "support/heightfield_bench.rs"]
+mod benchmark;
 #[path = "support/workgroup.rs"]
 mod support;
 #[cfg(test)]
@@ -209,6 +212,8 @@ struct App {
     refine: wgpu::ShaderModule,
     recover: wgpu::ShaderModule,
     validator: Validator,
+    #[cfg(test)]
+    timer: Option<benchmark::Timer>,
 }
 
 struct Buffers {
@@ -358,6 +363,10 @@ impl Level {
 impl App {
     fn new() -> Self {
         let (device, queue) = support::device();
+        Self::with_device(device, queue)
+    }
+
+    fn with_device(device: wgpu::Device, queue: wgpu::Queue) -> Self {
         let shader = |name| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(name),
@@ -373,6 +382,8 @@ impl App {
             refine,
             recover,
             validator,
+            #[cfg(test)]
+            timer: None,
         }
     }
 
@@ -394,6 +405,10 @@ impl App {
     ) -> (Output, Option<Output>) {
         assert!((1..=256).contains(&lanes));
         let d = &self.device;
+        #[cfg(test)]
+        let timing = self.timer.as_ref().map(|t| &t.queries);
+        #[cfg(not(test))]
+        let timing: Option<&wgpu::QuerySet> = None;
         let config = Some(WorkgroupConfig::linear(lanes));
         let n = scene.states.len();
         let count = n as u32;
@@ -427,9 +442,16 @@ impl App {
             &[(4, &states), (5, &jobs)],
         );
         let resume = Pass::new(d, &self.refine, "resume", None, &[(4, &states)]);
-        let update_jobs = |encoder: &mut wgpu::CommandEncoder| {
+        let update_jobs = |encoder: &mut wgpu::CommandEncoder, last: bool| {
             encoder.clear_buffer(&jobs, 0, Some(4));
-            schedule.encode(encoder, count);
+            let end = timing
+                .filter(|_| last)
+                .map(|query_set| wgpu::ComputePassTimestampWrites {
+                    query_set,
+                    beginning_of_pass_write_index: None,
+                    end_of_pass_write_index: Some(1),
+                });
+            schedule.encode_timed(encoder, count, end);
             encoder.copy_buffer_to_buffer(&jobs, 0, &args, 0, 12);
         };
 
@@ -473,7 +495,12 @@ impl App {
             ],
         );
         check.encode(&mut encoder);
-        recover.encode(&mut encoder, count);
+        let start = timing.map(|query_set| wgpu::ComputePassTimestampWrites {
+            query_set,
+            beginning_of_pass_write_index: Some(0),
+            end_of_pass_write_index: None,
+        });
+        recover.encode_timed(&mut encoder, count, start);
         check.encode(&mut encoder);
         begin.encode(&mut encoder, count);
 
@@ -495,7 +522,7 @@ impl App {
                 resume.encode(&mut encoder, count);
             }
             if phase == 2 {
-                update_jobs(&mut encoder);
+                update_jobs(&mut encoder, false);
                 let check = self.validator.for_batch(&buffers.gpu).unwrap();
                 check.encode(&mut encoder);
                 // Reuse relocation with equal capacities to copy every live
@@ -548,12 +575,12 @@ impl App {
             b.extend([(8, &buffers.cache), (9, &samples)]);
             let refine = Pass::new(d, &self.refine, "refine", config, &b);
             for _ in 0..budget {
-                update_jobs(&mut encoder);
+                update_jobs(&mut encoder, false);
                 legalize.encode(&mut encoder, &args);
                 refine.encode(&mut encoder, &args);
             }
         }
-        update_jobs(&mut encoder);
+        update_jobs(&mut encoder, true);
         let check = self.validator.for_batch(&buffers.gpu).unwrap();
         check.encode(&mut encoder);
         let last = Level {
@@ -567,6 +594,12 @@ impl App {
             reads.extend(coarse.outputs());
         }
         reads.extend(last.outputs());
+        #[cfg(test)]
+        if let Some(timer) = &self.timer {
+            encoder.resolve_query_set(&timer.queries, 0..2, &timer.resolved, 0);
+            reads.push(&timer.resolved);
+            timer.recorded();
+        }
         let words = support::finish(d, &self.queue, encoder, &reads);
         let mut tail = words.as_slice();
         let levels = if let Some(coarse) = parent {
@@ -574,6 +607,10 @@ impl App {
         } else {
             (last.read(&mut tail), None)
         };
+        #[cfg(test)]
+        if let Some(timer) = &self.timer {
+            timer.read(&mut tail, self.queue.get_timestamp_period());
+        }
         assert!(tail.is_empty());
         levels
     }

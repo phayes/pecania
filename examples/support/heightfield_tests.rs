@@ -119,7 +119,7 @@ fn canonical(mut face: Triangle) -> Triangle {
     face
 }
 
-fn verify(tiles: &[Tile], out: &Output) {
+pub(super) fn verify(tiles: &[Tile], out: &Output) {
     assert_eq!(out.pending, 0);
     for (m, tile) in tiles.iter().enumerate() {
         let d = out.batch.layout().meshes()[m];
@@ -285,36 +285,39 @@ fn ordering_workgroup_size_and_growth_do_not_change_the_result() {
         }
         let result = app.run(&Scene::new(&tiles, extra, 128, false), lanes, 6, 160);
         verify(&tiles, &result);
-        // Spare relation rows can differ between fresh and grown buffers.
-        // Compare all live rows, including slot order and revision.
-        for (&d, &expected) in result
-            .batch
-            .layout()
-            .meshes()
-            .iter()
-            .zip(full.batch.layout().meshes())
-        {
-            assert_eq!(d, expected);
-            for (at, len) in [
-                (d.ev, 2 * d.edge_count),
-                (d.fe, 3 * d.face_count),
-                (d.ef, 2 * d.edge_count),
-                (d.ve, d.vertex_count),
-            ] {
-                let r = at as usize..(at + len) as usize;
-                assert_eq!(
-                    result.batch.words()[r.clone()],
-                    full.batch.words()[r],
-                    "lanes {lanes}"
-                );
-            }
+        same_live(&result, &full);
+    }
+}
+
+pub(super) fn same_live(result: &Output, full: &Output) {
+    assert_eq!(result.pending, 0);
+    assert_eq!(result.states.len(), full.states.len());
+    assert!(result.states.iter().all(|s| s.status == DONE));
+    // Spare relation rows can differ between fresh and grown buffers.
+    // Compare all live rows, including slot order and revision.
+    for (&d, &expected) in result
+        .batch
+        .layout()
+        .meshes()
+        .iter()
+        .zip(full.batch.layout().meshes())
+    {
+        assert_eq!(d, expected);
+        for (at, len) in [
+            (d.ev, 2 * d.edge_count),
+            (d.fe, 3 * d.face_count),
+            (d.ef, 2 * d.edge_count),
+            (d.ve, d.vertex_count),
+        ] {
+            let r = at as usize..(at + len) as usize;
+            assert_eq!(result.batch.words()[r.clone()], full.batch.words()[r]);
         }
-        assert_eq!(result.vertices, full.vertices);
-        assert_eq!(result.labels, full.labels);
-        for (a, b) in result.states.iter().zip(&full.states) {
-            assert_eq!((a.flips, a.winner, a.peak), (b.flips, b.winner, b.peak));
-            assert!(a.evaluated <= a.full_work);
-        }
+    }
+    assert_eq!(result.vertices, full.vertices);
+    assert_eq!(result.labels, full.labels);
+    for (a, b) in result.states.iter().zip(&full.states) {
+        assert_eq!((a.flips, a.winner, a.peak), (b.flips, b.winner, b.peak));
+        assert!(a.evaluated <= a.full_work);
     }
 }
 

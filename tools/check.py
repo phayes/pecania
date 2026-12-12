@@ -18,6 +18,7 @@ RELEASE = ("--locked", "--release")
 EXPORT = "gpu::flat::tests::flat_export_wgsl"
 MANUAL = (
     EXPORT,
+    "benchmark::growing_tiles_benchmark",
     "delaunay_settle_benchmark",
     "gpu::bench::gpu_build_benchmark",
     "gpu::bench_baseline::gpu_baseline_benchmark",
