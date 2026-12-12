@@ -2,6 +2,8 @@
 //! the adapter knows how a request becomes a bid or how storage is chosen.
 use super::*;
 
+mod lookup;
+pub use lookup::{Midpoint, WithMidpoints};
 #[cfg(test)]
 mod tests;
 
@@ -153,13 +155,15 @@ fn plan(surfaces: usize, requests: &[SplitRequest]) -> Result<(Vec<Jobs>, Vec<u3
 /// any reuse of the same report buffer.
 pub struct Splits {
     round: Round,
+    device: wgpu::Device,
+    program: Program,
     project: support::Pass,
     reports: wgpu::Buffer,
     count: u32,
 }
 
 impl Splits {
-    pub fn prepare(
+    pub(crate) fn prepare(
         device: &wgpu::Device,
         original: &Snapshot,
         references: &[Reference],
@@ -193,6 +197,8 @@ impl Splits {
         ]);
         Ok(Self {
             round,
+            device: device.clone(),
+            program,
             project,
             reports,
             count,
@@ -218,5 +224,62 @@ impl Splits {
     /// request list has a physical dummy row and no logical reports.
     pub fn reports(&self) -> &wgpu::Buffer {
         &self.reports
+    }
+}
+
+/// Explicitly fixture-only construction. One surface has two junctions
+/// with three patches each. Coordinates are even integers in [0,24] × [0,12].
+pub struct Junctions {
+    surface: Surface,
+    snapshot: Snapshot,
+    reference: Reference,
+}
+
+impl Junctions {
+    pub fn paired() -> Self {
+        let surface = Surface::grid(3, 2, 0);
+        let snapshot = Snapshot::pack(std::slice::from_ref(&surface), |_, _, _| {});
+        let reference = Reference::new(&surface);
+        Self {
+            surface,
+            snapshot,
+            reference,
+        }
+    }
+
+    /// Look up a global edge by the two endpoints in the input grid.
+    pub fn request(&self, a: [u16; 2], b: [u16; 2], tag: u32) -> Option<SplitRequest> {
+        let vertex = |[x, y]: [u16; 2]| {
+            let xy = u32::from(x) | (u32::from(y) << 16);
+            self.surface
+                .xy
+                .iter()
+                .position(|&p| p == xy)
+                .map(|i| i as u32)
+        };
+        let edge = self
+            .surface
+            .ids
+            .get(&surface::edge(vertex(a)?, vertex(b)?))?;
+        Some(SplitRequest {
+            surface: 0,
+            edge: *edge,
+            revision: self.reference.revision,
+            tag,
+        })
+    }
+
+    pub fn prepare(
+        &self,
+        device: &wgpu::Device,
+        requests: &[SplitRequest],
+    ) -> Result<Splits, RequestError> {
+        Splits::prepare(
+            device,
+            &self.snapshot,
+            std::slice::from_ref(&self.reference),
+            requests,
+            64,
+        )
     }
 }

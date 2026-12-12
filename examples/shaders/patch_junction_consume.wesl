@@ -1,7 +1,8 @@
 // An application pass downstream of the prepared split. These are
 // application bindings. No patch maps, candidate plans or selectors.
 import package::junction_result::{
-    SplitRequest, SplitReport, NO_REPORT, APPLIED, split_outcome, split_can_retry,
+    SplitRequest, SplitReport, VertexSample, NO_REPORT, APPLIED,
+    split_outcome, split_can_retry, midpoint_matches,
 };
 
 @group(0) @binding(2) var<storage, read> pending: array<SplitRequest>;
@@ -20,4 +21,12 @@ fn observe_splits(@builtin(workgroup_id) group: vec3u) {
     }
     observations[i] = vec4u(state, r.revision,
         select(0xffffffffu, r.midpoint, state == APPLIED), u32(split_can_retry(r, q)));
+}
+
+@group(0) @binding(6) var<storage, read> samples: array<VertexSample>;
+
+@compute @workgroup_size(1)
+fn check_samples(@builtin(workgroup_id) group: vec3u) {
+    let i = group.x;
+    observations[i] = vec4u(u32(midpoint_matches(samples[i], results[i], pending[i])));
 }

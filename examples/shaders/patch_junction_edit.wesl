@@ -6,7 +6,7 @@ import workgroup::context::WorkgroupContext;
 import package::patch_junction::{Surface, Element, Report, bases};
 import package::junction_result::{
     SplitRequest, SplitReport, NO_REPORT, APPLIED, CONTENDED, NEEDS_CAPACITY, STALE_REQUEST,
-    NOT_SUPPORTED, SURFACE_ROLLED_BACK, INVALID_SURFACE, REVISION_EXHAUSTED, split_outcome,
+    NOT_SUPPORTED, SURFACE_ROLLED_BACK, INVALID_SURFACE, REVISION_EXHAUSTED, split_outcome, VertexSample,
 };
 import mopmesh::workgroup::layout::{
     INVALID, MeshDesc, MeshWords, CheckedMeshDesc, mesh_desc_checked_rows, set_mesh_growth, set_mesh_shrink,
@@ -438,6 +438,62 @@ fn report_splits(@builtin(workgroup_id) group: vec3u) {
     } else {
         split_reports[j] = r;
     }
+}
+
+// Optional read immediately after report_splits verified the input.
+// Recheck the publication and its postcondition, using the eighth
+// binding for the participants required by the accepted split. The
+// lookup reads no payloads from the reference table.
+@group(0) @binding(22) var<storage, read_write> midpoints: array<VertexSample>;
+
+fn published_midpoint(r: SplitReport) -> VertexSample {
+    let q = r.request;
+    let i = q.surface;
+    if split_outcome(r, q) != APPLIED || i >= arrayLength(&before) ||
+        any(decisions[i] != vec4u(1u, r.revision, PUBLISHED, 0u)) ||
+        !passed(postcheck[i]) { return VertexSample(); }
+    let s = before[i];
+    if q.revision != s.revision || r.midpoint < s.counts.x { return VertexSample(); }
+    var required = 0u;
+    for (var j = 0u; j < JOBS; j++) {
+        let p = plans[i * JOBS + j];
+        if p.status == WON && p.edge == q.edge && p.ids.x == r.midpoint &&
+            p.ids.y == r.other_half && p.ids.w == r.revision {
+            required = p.participants;
+        }
+    }
+    if required == 0u { return VertexSample(); }
+    var present = 0u;
+    var owner = INVALID;
+    var payload = 0u;
+    var found_owner = false;
+    for (var p = 0u; p < s.patch_count; p++) {
+        let checked = mesh_desc_checked_rows(&trial_mesh, s.first_patch + p);
+        let d = checked.desc;
+        if !checked.ok || d.revision != r.revision { return VertexSample(); }
+        let base = bases(d).x;
+        let bit = 1u << p;
+        for (var v = 0u; v < d.vertex_count; v++) {
+            let row = trial_rows[base + v];
+            if row.x != r.midpoint { continue; }
+            if (present & bit) != 0u || row.z != r.revision ||
+                (present != 0u && (owner != row.y || payload != row.w)) {
+                return VertexSample();
+            }
+            present |= bit;
+            owner = row.y;
+            payload = row.w;
+            found_owner = found_owner || p == owner;
+        }
+    }
+    if !found_owner || present != required { return VertexSample(); }
+    return VertexSample(q, r.midpoint, r.revision, owner, countOneBits(present),
+        payload & 0xffffu, payload >> 16u);
+}
+
+@compute @workgroup_size(1)
+fn read_midpoints(@builtin(workgroup_id) group: vec3u) {
+    midpoints[group.x] = published_midpoint(split_reports[group.x]);
 }
 
 @compute @workgroup_size(1)

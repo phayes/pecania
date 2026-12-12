@@ -4,6 +4,9 @@
 mod edit_tests;
 #[cfg(feature = "workgroup-gpu")]
 mod gpu;
+// Only this module crosses the temporary consumer's crate boundary.
+#[cfg(feature = "workgroup-gpu")]
+pub use gpu::edit::device;
 #[cfg(all(test, feature = "workgroup-gpu"))]
 mod gpu_tests;
 mod reference;

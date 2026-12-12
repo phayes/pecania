@@ -126,8 +126,9 @@ reveal better names, signatures, resource lifetimes or error handling.
    - [x] Distinguish [published splits](docs/workgroup_next.md#f1-report-only-published-splits)
      from bids in the fixed junction experiment. Check the same requests
      and revisions from Rust and application WESL.
-   - [ ] Resolve published global IDs from an independent consumer and
-     use a capacity refusal to recover without decoding scheduler state.
+   - [x] Resolve [published midpoint IDs](docs/workgroup_next.md#f2-resolve-the-published-midpoint)
+     from a standalone Rust and WESL application on the paired junctions.
+   - [ ] Use a capacity refusal to recover without decoding scheduler state.
 
 The fixed junction experiments demonstrated validation, contested
 publication, rollback and one capacity retry. The [cost study](docs/workgroup_next.md#e2-deferred-requests)

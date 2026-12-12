@@ -68,7 +68,7 @@ examples use fixed partitions. They expose no public device API.
 | [C. Contested publication](#c-publish-a-contested-edit-across-three-patches) | Complete on Metal for fixed request slots |
 | [D. Recovery and growth](#d-exercise-failure-growth-and-reuse) | Complete on Metal through one bounded capacity retry |
 | [E. Cost study](#e-measure-the-cost-before-defining-the-device-api) | Keep full scans and trial copies for these fixed fixtures on Metal |
-| [F. Device API](#f-turn-the-evidence-into-an-api) | [Per-request results](#f1-report-only-published-splits) tested on Metal in the junction example |
+| [F. Device API](#f-turn-the-evidence-into-an-api) | [Per-request results](#f1-report-only-published-splits) and [published vertex lookup](#f2-resolve-the-published-midpoint) tested on Metal |
 
 ### A. Establish an independent reference for three patches
 
@@ -395,8 +395,48 @@ reuse on the real GPU buffers. Run the [junction tests](#b-validate-a-snapshot-w
 
 This prototype lives in the example. The driver still needs a trusted
 fixture, uses fixed request slots and reports the need for capacity
-without sizing a replacement. An independent caller still needs a
-checked way to look up a published element and recover from a shortage.
+without sizing a replacement.
+
+#### F2. Resolve the published midpoint
+
+Run the [independent experiment](../tools/check_junction.py) with
+`python3 -B tools/check_junction.py --gpu --require-tint`. Omit `--gpu`
+to check the builds without an adapter. The check builds the junction
+example as a temporary private dependency named `junction-prototype`.
+It exposes only `device`. The main MOPMesh package has no new module
+or feature. The shader-only project sees the result types and helpers
+without the producer shaders. Tint checks its WGSL and the Rust project
+runs that exact output.
+
+The [Rust caller](../tools/consumers/junction.rs) asks for splits on
+three edges of the supplied two-junction grid. Two requests conflict.
+The [optional lookup](../examples/patch_junction/gpu/edit/device/lookup.rs)
+checks the published revision, gathers each new vertex by global ID
+from the actual patches and requires matching coordinates, an agreed
+owner and a copy on the owner patch. It checks membership against the
+accepted split. [Tests](../examples/patch_junction/gpu/edit/device/lookup/tests.rs)
+remove a non-owner copy or corrupt its owner, revision or coordinates.
+The application must keep the snapshot immutable.
+This linear scan is a correctness check for small fixtures.
+
+For larger partitions, compare the scan with a map from each global ID
+to its owner and local copies. [PETSc](https://petsc.org/release/manualpages/PetscSF/PetscSFSetGraphLayout/)
+separates global indices from local indices. [p4est](https://p4est.github.io/api/p4est-latest/ghost.html)
+tracks the processes that need each local element. Include the cost of
+refreshing any map when ownership or local numbering changes.
+
+In the same submission the [application shader](../tools/consumers/junction.wesl)
+uses the agreed coordinates and replica count. A sibling edit produces
+the same numeric vertex ID at the same revision with different coordinates.
+Both languages reject the other edit's sample. One case changes only a
+request tag, another changes only the requested edge. Removing the
+sample tag check in a temporary copy made the GPU comparison fail.
+The [multi-surface case](../examples/patch_junction/gpu/edit/device/tests.rs)
+also repeats an ID and revision across surfaces with different owners.
+
+This demonstrates how to use a split result. General vertex lookup,
+arbitrary input geometry and recovery driven by the caller's capacity
+report remain open.
 
 ### Portability in parallel
 

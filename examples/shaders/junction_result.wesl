@@ -72,3 +72,23 @@ public fn split_outcome(r: SplitReport, q: SplitRequest) -> u32 {
 public fn split_can_retry(r: SplitReport, q: SplitRequest) -> bool {
     return split_outcome(r, q) == NEEDS_CAPACITY && r.revision == q.revision;
 }
+
+// One agreed value across the replicas of a published vertex. Patch
+// numbers are relative to this surface. Zero copies means no sample.
+public struct VertexSample {
+    request: SplitRequest,
+    vertex: u32,
+    revision: u32,
+    owner: u32,
+    copies: u32,
+    x: u32,
+    y: u32,
+}
+
+public fn midpoint_matches(v: VertexSample, r: SplitReport, q: SplitRequest) -> bool {
+    return split_outcome(r, q) == APPLIED &&
+        v.request.surface == q.surface && v.request.edge == q.edge &&
+        v.request.revision == q.revision && v.request.tag == q.tag &&
+        v.vertex == r.midpoint && v.revision == r.revision &&
+        v.copies != 0u && v.owner != NONE;
+}

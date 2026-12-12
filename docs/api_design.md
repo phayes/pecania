@@ -533,3 +533,8 @@ uses three request slots, 30-bit priorities, dense reference tables and
 full trial copies. Keep those choices private. The [cost study](workgroup_next.md#e-measure-the-cost-before-defining-the-device-api)
 and paired workgroup consumers establish a baseline. Test the conventions
 on a device experiment before proposing a public device interface.
+
+The [standalone junction example](workgroup_next.md#f2-resolve-the-published-midpoint)
+now checks published split results in both languages. It uses a
+temporary private dependency and a fixed grid. An application that needs
+arbitrary meshes should continue to use the workgroup API.

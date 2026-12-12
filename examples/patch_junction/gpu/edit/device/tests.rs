@@ -183,14 +183,22 @@ fn only_published_winners_expose_new_ids_and_unchanged_shortages_can_retry() {
         },
     ];
     let (device, queue) = support::device();
-    let op = Splits::prepare(&device, &snapshot, &refs, &requests, 3).unwrap();
+    let op = Splits::prepare(&device, &snapshot, &refs, &requests, 3)
+        .unwrap()
+        .with_midpoints();
     let (pass, seen) = observe(&device, op.reports(), &requests);
     let mut encoder = device.create_command_encoder(&Default::default());
     op.encode(&mut encoder);
     pass.encode(&mut encoder, requests.len() as u32);
-    let words = support::finish(&device, &queue, encoder, &[op.reports(), &seen]);
+    let words = support::finish(
+        &device,
+        &queue,
+        encoder,
+        &[op.reports(), op.vertices(), &seen],
+    );
     let mut tail = words.as_slice();
     let reports = take::<[u32; SplitReport::WORDS]>(&mut tail, requests.len());
+    let vertices = take::<[u32; Midpoint::WORDS]>(&mut tail, requests.len());
     let seen = take::<Row>(&mut tail, reports.len());
     assert!(tail.is_empty());
     let v = surfaces[0].xy.len() as u32;
@@ -217,6 +225,24 @@ fn only_published_winners_expose_new_ids_and_unchanged_shortages_can_retry() {
         assert_eq!(report.outcome, outcome, "request {i}");
         assert_eq!(report.revision, (rev != INVALID).then_some(rev));
         assert_eq!(report.can_retry(), i == 1);
+        if let Applied { midpoint, .. } = outcome {
+            // The first new vertex on two surfaces has the same numeric
+            // ID and revision. The owning patches and coordinates differ.
+            let (xy, owner) = if i == 0 { ([6, 5], 0) } else { ([18, 5], 3) };
+            assert_eq!(
+                report.midpoint(&vertices[i]),
+                Some(Midpoint {
+                    id: midpoint,
+                    surface: requests[i].surface,
+                    revision: rev,
+                    owner,
+                    copies: 3,
+                    xy,
+                })
+            );
+        } else {
+            assert_eq!(vertices[i], [0; Midpoint::WORDS]);
+        }
         assert_eq!(
             seen[i],
             [reports[i][4], rev, reports[i][6], u32::from(i == 1)]
