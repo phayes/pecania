@@ -86,34 +86,41 @@ impl Verifier {
 
     // Both banks share the same checked layout. Reuse claims only
     // between ordered dispatches, and refresh local reports every time.
-    fn encode(
+    fn prepare(
         &self,
-        encoder: &mut wgpu::CommandEncoder,
         gpu: &GpuBatch,
         mesh: &wgpu::Buffer,
         rows: &wgpu::Buffer,
         table: &Table,
-        skip_local: bool,
-    ) {
+    ) -> Checks {
         let local = self
             .strict
             .prepare(gpu.layout(), mesh, gpu.claims())
             .unwrap();
-        if !skip_local {
-            local.encode(encoder);
-        }
         let n = (table.surfaces.size() / 32) as u32;
-        self.global
-            .bind(&[
-                (0, mesh),
-                (1, rows),
-                (2, local.reports()),
-                (3, &table.surfaces),
-                (4, &table.elements),
-                (5, &table.seen),
-                (6, &table.reports),
-            ])
-            .encode(encoder, n);
+        let global = self.global.bind(&[
+            (0, mesh),
+            (1, rows),
+            (2, local.reports()),
+            (3, &table.surfaces),
+            (4, &table.elements),
+            (5, &table.seen),
+            (6, &table.reports),
+        ]);
+        Checks { local, global, n }
+    }
+}
+
+struct Checks {
+    local: mopmesh::workgroup::gpu::ValidationPass,
+    global: support::Pass,
+    n: u32,
+}
+
+impl Checks {
+    fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
+        self.local.encode(encoder);
+        self.global.encode(encoder, self.n);
     }
 }
 
@@ -149,14 +156,12 @@ pub fn inspect(
     let observed = storage(device, "reader", &vec![[0u32; 4]; n]);
     let verifier = Verifier::new(device, lanes, conditions.scratch.unwrap_or(lanes));
     let mut encoder = device.create_command_encoder(&Default::default());
-    verifier.encode(
-        &mut encoder,
-        &gpu,
-        gpu.mesh(),
-        &rows,
-        &table,
-        conditions.skip_local,
-    );
+    let checks = verifier.prepare(&gpu, gpu.mesh(), &rows, &table);
+    if conditions.skip_local {
+        checks.global.encode(&mut encoder, n as u32);
+    } else {
+        checks.encode(&mut encoder);
+    }
     verifier
         .read
         .bind(&[

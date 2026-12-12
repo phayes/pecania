@@ -116,6 +116,268 @@ impl Table {
     }
 }
 
+#[cfg(test)]
+mod recovery;
+
+struct Input {
+    gpu: GpuBatch,
+    rows: wgpu::Buffer,
+    before: Table,
+    jobs: wgpu::Buffer,
+}
+
+impl Input {
+    fn upload(
+        device: &wgpu::Device,
+        original: &Snapshot,
+        references: &[Reference],
+        requests: &[Jobs],
+    ) -> Self {
+        assert_eq!(references.len(), requests.len());
+        Self {
+            gpu: GpuBatch::upload(device, &original.topology).unwrap(),
+            rows: storage(device, "original rows", &original.rows),
+            before: Table::upload(
+                device,
+                references,
+                original.topology.layout().meshes().len(),
+            ),
+            jobs: storage(device, "requests", requests),
+        }
+    }
+}
+
+struct Round {
+    input: Input,
+    after: Table,
+    trial: wgpu::Buffer,
+    trial_rows: wgpu::Buffer,
+    claims: wgpu::Buffer,
+    plans: wgpu::Buffer,
+    decisions: wgpu::Buffer,
+    pre: Checks,
+    post: Checks,
+    begin: support::Pass,
+    bid: support::Pass,
+    resolve: support::Pass,
+    predict: support::Pass,
+    stage: support::Pass,
+    #[cfg(test)]
+    rest: support::Pass,
+    publish: support::Pass,
+    read: support::Pass,
+    n: u32,
+    m: u32,
+}
+
+impl Round {
+    fn prepare(device: &wgpu::Device, input: Input, lanes: u32) -> Self {
+        let Input {
+            gpu,
+            rows,
+            before,
+            jobs,
+        } = &input;
+        let m = gpu.layout().meshes().len();
+        let n = (before.surfaces.size() / 32) as u32;
+        let after = before.trial(device);
+        let claims = storage(device, "claims", &vec![INVALID; m]);
+        let plans = storage(device, "plans", &vec![[[[INVALID; 4]; 3]; 3]; n as usize]);
+        let decisions = storage(
+            device,
+            "bank decisions and read receipts",
+            &vec![[INVALID; 4]; n as usize + m],
+        );
+
+        let trial = buffer(device, "trial topology", gpu.mesh().size());
+        let trial_rows = buffer(device, "trial tags", rows.size());
+
+        let verifier = Verifier::new(device, lanes, lanes);
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("junction edit"),
+            source: wgpu::ShaderSource::Wgsl(support::shader("patch_junction_edit").into()),
+        });
+        let pass = |name, config, bindings: &[(u32, &wgpu::Buffer)]| {
+            Kernel::new(device, &module, name, config).bind(bindings)
+        };
+        let cfg = Some(WorkgroupConfig::linear(lanes));
+        let pre = verifier.prepare(gpu, gpu.mesh(), rows, before);
+        let post = verifier.prepare(gpu, &trial, &trial_rows, &after);
+        let begin = pass(
+            "begin_round",
+            None,
+            &[
+                (2, &before.surfaces),
+                (4, &before.reports),
+                (11, &decisions),
+            ],
+        );
+        let bid = pass(
+            "bid",
+            None,
+            &[
+                (0, gpu.mesh()),
+                (1, rows),
+                (2, &before.surfaces),
+                (3, &before.elements),
+                (4, &before.reports),
+                (5, jobs),
+                (6, &claims),
+                (7, &plans),
+            ],
+        );
+        let resolve = pass(
+            "resolve",
+            None,
+            &[
+                (2, &before.surfaces),
+                (6, &claims),
+                (7, &plans),
+                (8, &after.surfaces),
+            ],
+        );
+        let predict = pass(
+            "predict",
+            cfg,
+            &[
+                (2, &before.surfaces),
+                (3, &before.elements),
+                (7, &plans),
+                (8, &after.surfaces),
+                (9, &after.elements),
+            ],
+        );
+        let staging = [
+            (0, &trial),
+            (1, &trial_rows),
+            (2, &before.surfaces),
+            (7, &plans),
+            (8, &after.surfaces),
+        ];
+        let stage = pass("stage", cfg, &staging);
+        #[cfg(test)]
+        let rest = pass("stage_rest", cfg, &staging);
+        let publish = pass(
+            "publish",
+            None,
+            &[
+                (2, &before.surfaces),
+                (4, &before.reports),
+                (8, &after.surfaces),
+                (10, &after.reports),
+                (11, &decisions),
+            ],
+        );
+        let read = pass(
+            "read_visible",
+            None,
+            &[
+                (0, gpu.mesh()),
+                (1, rows),
+                (2, &before.surfaces),
+                (4, &before.reports),
+                (11, &decisions),
+                (12, &trial),
+                (13, &trial_rows),
+                (10, &after.reports),
+            ],
+        );
+        Self {
+            input,
+            after,
+            trial,
+            trial_rows,
+            claims,
+            plans,
+            decisions,
+            pre,
+            post,
+            begin,
+            bid,
+            resolve,
+            predict,
+            stage,
+            #[cfg(test)]
+            rest,
+            publish,
+            read,
+            n,
+            m: m as u32,
+        }
+    }
+
+    // Reset visibility before overwriting a possibly published trial.
+    // The original is immutable for the duration of every attempt.
+    fn start(&self, encoder: &mut wgpu::CommandEncoder) {
+        self.pre.encode(encoder);
+        self.begin.encode(encoder, self.n);
+        encoder.clear_buffer(&self.claims, 0, None);
+        // Clear any old proof before writing the trial. An all-zero
+        // report cannot pass because the success key is INVALID.
+        encoder.clear_buffer(&self.after.reports, 0, None);
+        encoder.copy_buffer_to_buffer(self.input.gpu.mesh(), 0, &self.trial, 0, self.trial.size());
+        encoder.copy_buffer_to_buffer(
+            &self.input.rows,
+            0,
+            &self.trial_rows,
+            0,
+            self.trial_rows.size(),
+        );
+        self.bid.encode(encoder, 3 * self.n);
+        self.resolve.encode(encoder, self.n);
+        self.predict.encode(encoder, self.n);
+    }
+
+    fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
+        self.start(encoder);
+        self.stage.encode(encoder, self.m);
+        self.post.encode(encoder);
+        self.publish.encode(encoder, self.n);
+        self.read.encode(encoder, self.m);
+    }
+
+    fn outputs(&self) -> [&wgpu::Buffer; 8] {
+        [
+            self.input.gpu.mesh(),
+            &self.input.rows,
+            &self.trial,
+            &self.trial_rows,
+            &self.plans,
+            &self.decisions,
+            &self.after.surfaces,
+            &self.after.elements,
+        ]
+    }
+
+    fn decode(&self, original: &Snapshot, references: &[Reference], data: &mut &[u32]) -> Trial {
+        let n = self.n as usize;
+        let m = self.m as usize;
+        let length = original.topology.words().len();
+        let num_rows = original.rows.len();
+        assert_eq!(take::<u32>(data, length), original.topology.words());
+        assert_eq!(take::<Row>(data, num_rows), original.rows);
+        let snapshot = Snapshot {
+            topology: Batch::from_words(take(data, length)).unwrap(),
+            rows: take(data, num_rows),
+        };
+        let plans = take(data, n);
+        let decisions = take(data, n);
+        let receipts = take(data, m);
+        let result = Trial {
+            snapshot,
+            plans,
+            decisions,
+            surfaces: take(data, n),
+            predicted: take(
+                data,
+                self.after.elements.size() as usize / size_of::<Record>(),
+            ),
+        };
+        result.check(original, &receipts, references);
+        result
+    }
+}
+
 pub fn round(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -124,151 +386,13 @@ pub fn round(
     requests: &[Jobs],
     lanes: u32,
 ) -> Trial {
-    assert_eq!(requests.len(), references.len());
-    let n = requests.len() as u32;
-    let gpu = GpuBatch::upload(device, &original.topology).unwrap();
-    let m = gpu.layout().meshes().len();
-    let before = Table::upload(device, references, m);
-    let after = before.trial(device);
-    let rows = storage(device, "original rows", &original.rows);
-    let jobs = storage(device, "requests", requests);
-    let claims = storage(device, "claims", &vec![INVALID; m]);
-    let plans = storage(device, "plans", &vec![[[[INVALID; 4]; 3]; 3]; n as usize]);
-    let decisions = storage(device, "published banks", &vec![[INVALID; 4]; n as usize]);
-    let observations = storage(device, "visible rows", &vec![[0u32; 4]; m]);
-    let trial = buffer(device, "trial topology", gpu.mesh().size());
-    let trial_rows = buffer(device, "trial tags", rows.size());
-
-    let verifier = Verifier::new(device, lanes, lanes);
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("junction edit"),
-        source: wgpu::ShaderSource::Wgsl(support::shader("patch_junction_edit").into()),
-    });
-    let pass = |name, config, bindings: &[(u32, &wgpu::Buffer)]| {
-        Kernel::new(device, &module, name, config).bind(bindings)
-    };
-    let cfg = Some(WorkgroupConfig::linear(lanes));
-    let bid = pass(
-        "bid",
-        None,
-        &[
-            (0, gpu.mesh()),
-            (1, &rows),
-            (2, &before.surfaces),
-            (3, &before.elements),
-            (4, &before.reports),
-            (5, &jobs),
-            (6, &claims),
-            (7, &plans),
-        ],
-    );
-    let resolve = pass(
-        "resolve",
-        None,
-        &[
-            (2, &before.surfaces),
-            (6, &claims),
-            (7, &plans),
-            (8, &after.surfaces),
-        ],
-    );
-    let predict = pass(
-        "predict",
-        cfg,
-        &[
-            (2, &before.surfaces),
-            (3, &before.elements),
-            (7, &plans),
-            (8, &after.surfaces),
-            (9, &after.elements),
-        ],
-    );
-    let stage = pass(
-        "stage",
-        cfg,
-        &[
-            (0, &trial),
-            (1, &trial_rows),
-            (2, &before.surfaces),
-            (7, &plans),
-            (8, &after.surfaces),
-        ],
-    );
-    let publish = pass(
-        "publish",
-        None,
-        &[
-            (2, &before.surfaces),
-            (4, &before.reports),
-            (8, &after.surfaces),
-            (10, &after.reports),
-            (11, &decisions),
-        ],
-    );
-    let read = pass(
-        "read_visible",
-        None,
-        &[
-            (0, gpu.mesh()),
-            (1, &rows),
-            (2, &before.surfaces),
-            (11, &decisions),
-            (12, &trial),
-            (13, &trial_rows),
-            (14, &observations),
-        ],
-    );
+    let input = Input::upload(device, original, references, requests);
+    let round = Round::prepare(device, input, lanes);
     let mut encoder = device.create_command_encoder(&Default::default());
-    // Initialize on the command stream, even when scratch is dirty.
-    encoder.clear_buffer(&claims, 0, None);
-    encoder.clear_buffer(&decisions, 0, None);
-    encoder.copy_buffer_to_buffer(gpu.mesh(), 0, &trial, 0, trial.size());
-    encoder.copy_buffer_to_buffer(&rows, 0, &trial_rows, 0, rows.size());
-    verifier.encode(&mut encoder, &gpu, gpu.mesh(), &rows, &before, false);
-    bid.encode(&mut encoder, 3 * n);
-    resolve.encode(&mut encoder, n);
-    predict.encode(&mut encoder, n);
-    stage.encode(&mut encoder, m as u32);
-    verifier.encode(&mut encoder, &gpu, &trial, &trial_rows, &after, false);
-    publish.encode(&mut encoder, n);
-    read.encode(&mut encoder, m as u32);
-
-    let out = support::finish(
-        device,
-        queue,
-        encoder,
-        &[
-            gpu.mesh(),
-            &rows,
-            &trial,
-            &trial_rows,
-            &plans,
-            &decisions,
-            &after.surfaces,
-            &after.elements,
-            &observations,
-        ],
-    );
+    round.encode(&mut encoder);
+    let out = support::finish(device, queue, encoder, &round.outputs());
     let mut data = out.as_slice();
-    let length = original.topology.words().len();
-    let num_rows = original.rows.len();
-    assert_eq!(take::<u32>(&mut data, length), original.topology.words());
-    assert_eq!(take::<Row>(&mut data, num_rows), original.rows);
-    let snapshot = Snapshot {
-        topology: Batch::from_words(take(&mut data, length)).unwrap(),
-        rows: take(&mut data, num_rows),
-    };
-    let result = Trial {
-        snapshot,
-        plans: take(&mut data, n as usize),
-        decisions: take(&mut data, n as usize),
-        surfaces: take(&mut data, n as usize),
-        predicted: take(
-            &mut data,
-            after.elements.size() as usize / size_of::<Record>(),
-        ),
-    };
-    result.check(original, &take(&mut data, m), references);
+    let result = round.decode(original, references, &mut data);
     assert!(data.is_empty());
     result
 }

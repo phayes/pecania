@@ -267,28 +267,8 @@ fn revisions_and_missing_validation_resources_fail_closed() {
     let surfaces = [Surface::grid(3, 2, 0), Surface::grid(4, 1, 0)];
     let mut references = surfaces.each_ref().map(Reference::new);
     let mut b = Snapshot::pack(&surfaces, |_, _, _| {});
+    set_revisions(&mut b, &mut references, &[71, INVALID - 1]);
     let mut words = b.topology.words().to_vec();
-    let base = words[4] as usize;
-    let desc = |i: usize| base + i * mopmesh::workgroup::DESC_WORDS + 12;
-    let mut first = 0;
-    for (r, revision) in references.iter_mut().zip([71, u32::MAX - 1]) {
-        r.revision = revision;
-        for i in first..first + r.patches {
-            words[desc(i)] = revision;
-            let d = b.topology.layout().meshes()[i];
-            for (start, count) in
-                bases(d)
-                    .into_iter()
-                    .zip([d.vertex_count, d.edge_count, d.face_count])
-            {
-                for row in &mut b.rows[start..start + count as usize] {
-                    row[2] = revision;
-                }
-            }
-        }
-        first += r.patches;
-    }
-    b.topology = Batch::from_words(words.clone()).unwrap();
     let (device, queue) = support::device();
     let run = |snapshot: &Snapshot, options| {
         gpu::inspect(&device, &queue, snapshot, &references, 64, options)
@@ -320,9 +300,36 @@ fn revisions_and_missing_validation_resources_fail_closed() {
             first: 9 << 28
         }; 2]
     );
-    words[desc(5)] -= 1;
+    let at = words[4] as usize + 5 * mopmesh::workgroup::DESC_WORDS + 12;
+    words[at] -= 1;
     b.topology = Batch::from_words(words).unwrap();
     let stale = references[0].inspect(b.patches(0, 6));
     assert_eq!(stale.bits, 1 << Fault::Stale as u32);
     assert_eq!(run(&b, Conditions::default()), [stale, Report::clean()]);
+}
+
+pub(super) fn set_revisions(b: &mut Snapshot, references: &mut [Reference], values: &[u32]) {
+    assert_eq!(references.len(), values.len());
+    let mut words = b.topology.words().to_vec();
+    let base = words[4] as usize;
+    let desc = |i: usize| base + i * mopmesh::workgroup::DESC_WORDS + 12;
+    let mut first = 0;
+    for (r, revision) in references.iter_mut().zip(values.iter().copied()) {
+        r.revision = revision;
+        for i in first..first + r.patches {
+            words[desc(i)] = revision;
+            let d = b.topology.layout().meshes()[i];
+            for (start, count) in
+                bases(d)
+                    .into_iter()
+                    .zip([d.vertex_count, d.edge_count, d.face_count])
+            {
+                for row in &mut b.rows[start..start + count as usize] {
+                    row[2] = revision;
+                }
+            }
+        }
+        first += r.patches;
+    }
+    b.topology = Batch::from_words(words).unwrap();
 }

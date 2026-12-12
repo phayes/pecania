@@ -156,16 +156,26 @@ copy volume and dispatch cost before choosing a general scheduler.
 
 ### D. Exercise failure, growth and reuse
 
-Exhaust one resource on one replica at a time, corrupt a trial
-attribute after a split and discard a stale decision near the
-revision limit. In a test variant, split staging into two dispatches.
-Record a reader after one patch has written its trial and another
-after validation, before switching the surface record. Both must
-still see the original. Suppress the switch and reuse the trial bank
-to check for a stale publication. A failed trial on valid input must
-leave the original topology and attributes byte-for-byte intact. Distinguish
-invalid input, lost contention, insufficient capacity and a failed
-postcondition in the result.
+The [prepared round](../examples/patch_junction/gpu/edit.rs) selects
+the original only after validation. Before overwriting trial storage,
+it clears the previous validation result. A trial reader requires a
+published decision, the correct revision and a fresh successful check.
+The [interruption tests](../examples/patch_junction/gpu/edit/recovery.rs)
+observe the original both after one patch changes and after the whole
+trial passes validation with publication suppressed. A subsequent idle
+attempt reuses the same allocations and exposes no previous edit.
+
+The two-copy pattern also appears in [Linux latch sequence counters](https://docs.kernel.org/locking/seqlock.html#latch-sequence-counters).
+Here the synchronization contract is ordered dispatches on one queue.
+Every reader must finish before the next attempt reuses the storage.
+These tests make no claim about simultaneous readers and writers.
+
+The tests exhaust each resource on each participant in turn. A wrong
+midpoint on one copy or all copies, or a corrupt endpoint in a newly
+allocated edge, discards both winners of that surface. The original
+stays byte-for-byte intact and its valid neighbor still publishes.
+The reader rejects a replayed decision on a failed trial even when
+the trial revision matches, and reserves the last u32 value for INVALID.
 
 Grow the deficient storage and retry an eligible request once, without
 a host decision between passes. Compare with a run that had sufficient

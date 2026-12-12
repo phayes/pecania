@@ -256,7 +256,17 @@ fn surface_of(m: u32) -> u32 {
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn stage(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
-    let m = group.x;
+    stage_patch(ctx, group.x);
+}
+
+// Test variant. Dispatch stage for one patch, check visibility, then
+// finish the remaining patches without revisiting the first.
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn stage_rest(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    stage_patch(ctx, group.x + 1u);
+}
+
+fn stage_patch(ctx: WorkgroupContext, m: u32) {
     let i = surface_of(m);
     let side = m - before[i].first_patch;
     let revised = after[i].revision != before[i].revision;
@@ -300,6 +310,18 @@ const REJECTED = 3u;
 const INVALID_INPUT = 4u;
 @group(0) @binding(11) var<storage, read_write> decisions: array<vec4u>;
 
+// Install a valid fallback before touching the trial. Refresh this on
+// every attempt even if publication is skipped or its buffers are reused.
+@compute @workgroup_size(1)
+fn begin_round(@builtin(workgroup_id) group: vec3u) {
+    let i = group.x;
+    if passed(precheck[i]) {
+        decisions[i] = vec4u(0u, before[i].revision, ORIGINAL, 0u);
+    } else {
+        decisions[i] = vec4u(INVALID, INVALID, INVALID_INPUT, precheck[i].bits);
+    }
+}
+
 @compute @workgroup_size(1)
 fn publish(@builtin(workgroup_id) group: vec3u) {
     let i = group.x;
@@ -319,18 +341,21 @@ fn publish(@builtin(workgroup_id) group: vec3u) {
 // revision, including untouched patches of a surface with a winner.
 @group(0) @binding(12) var<storage, read_write> trial_mesh: array<u32>;
 @group(0) @binding(13) var<storage, read> trial_rows: array<vec4u>;
-@group(0) @binding(14) var<storage, read_write> receipts: array<vec4u>;
+// One receipt per patch follows the surface records in the same buffer.
+// Reading both validation reports still fits eight bindings.
 
 @compute @workgroup_size(1)
 fn read_visible(@builtin(workgroup_id) group: vec3u) {
     let m = group.x;
     let i = surface_of(m);
     let choice = decisions[i];
-    receipts[m] = vec4u(INVALID);
+    decisions[arrayLength(&before) + m] = vec4u(INVALID);
+    if !passed(precheck[i]) { return; }
     let trial = choice.x == 1u && choice.z == PUBLISHED;
     let original = choice.x == 0u && (choice.z == ORIGINAL || choice.z == REJECTED);
     if !(trial || original) || before[i].revision >= INVALID - choice.x ||
         choice.y != before[i].revision + choice.x { return; }
+    if trial && !passed(postcheck[i]) { return; }
     var d: MeshDesc;
     if trial {
         d = mesh_desc_checked_rows(&trial_mesh, m).desc;
@@ -348,5 +373,5 @@ fn read_visible(@builtin(workgroup_id) group: vec3u) {
             } else if rows[id].z != choice.y { return; }
         }
     }
-    receipts[m] = vec4u(live, choice.y);
+    decisions[arrayLength(&before) + m] = vec4u(live, choice.y);
 }
