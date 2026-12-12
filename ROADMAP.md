@@ -1094,7 +1094,11 @@ dependency on wgpu. Supplying a registry version would change the
 source, so first verify that the required pointer support is available.
 
 - [ ] Stabilize public Rust/WESL contracts, packaging and reproducible dependency setup.
-- [ ] Establish automated CPU/shader checks and a practical GPU validation matrix.
+- [x] [Local verification matrix](tools/check.py) for all four Cargo feature
+  combinations, CPU tests, WGSL export, Tint, native GPU tests and Niffer.
+  Run `python3 tools/check.py rust shaders gpu` on a new adapter. The
+  [second hardware check](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
+  remains open.
 - [ ] Validate the release package in a clean consumer project with a WGSL
   compiler supporting unrestricted pointers.
 - [ ] Publish benchmark methodology/results, examples, topology constraints and release notes.

@@ -11,6 +11,15 @@ use mopmesh::{
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&Default::default()))?;
+    let info = adapter.get_info();
+    println!(
+        "Adapter {} ({:?}, {:?})",
+        info.name, info.backend, info.device_type
+    );
+    let driver = format!("{} {}", info.driver, info.driver_info);
+    if !driver.trim().is_empty() {
+        println!("Driver {}", driver.trim());
+    }
     let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
 
     // Local vertex IDs start at zero in each mesh. Vertex 3 of the

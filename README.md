@@ -838,8 +838,32 @@ checks normal operation and scratch exhaustion.
 
 ## Development and references
 
+Run the [verification suites](tools/check.py) from this checkout with
+Python 3.9 or later. Supply one or more suite names in the desired order.
+
+```sh
+python3 tools/check.py rust shaders
+python3 tools/check.py gpu
+```
+
+| Suite | Checks |
+|---|---|
+| `rust` | Formatting, debug library tests and the four Cargo feature sets in release mode, including Clippy, rustdoc, doctests and tests without a GPU |
+| `shaders` | Niffer compilation and independent Tint validation of fresh exports for the packaged kernels, workgroup examples and shader tests |
+| `gpu` | The native summary example, release tests including the ignored GPU cases, then Niffer execution |
+
+The shader suite requires Niffer and the Tint CLI on `PATH`. The GPU
+suite requires Niffer and a working adapter. Report the adapter and
+backend printed by the example and by Niffer with each run. A
+[fallback adapter](https://www.w3.org/TR/webgpu/#fallback-adapter)
+can be selected by default. Software runs are useful correctness checks
+and do not provide performance measurements on a second physical GPU.
+Benchmarks and simulations have separate commands. The driver uses
+[exact test names](https://doc.rust-lang.org/rustc/tests/index.html#filtering-tests)
+to avoid excluding other cases with similar names.
+
 Check the documented API from two temporary, independent Cargo projects.
-Run the first command anywhere with Python 3, Git and Rust. The second
+Run the first command with Python 3.9 or later, Git and Rust. The second
 requires a GPU and the Tint command line validator.
 
 ```sh
@@ -857,20 +881,15 @@ consumption. [Cargo packaging](https://doc.rust-lang.org/cargo/commands/cargo-pa
 rewrites the manifest and needs a separate release check once the wgpu
 Git dependency can be removed.
 
-Run the hardware-independent tests, including downstream WESL linking and WGSL
-validation:
+For a shorter hardware-independent check with Cargo alone, run
 
 ```sh
 cargo test --locked --all-features --all-targets
 cargo test --locked --all-features --doc
 ```
 
-Include the GPU tests on a machine with a GPU adapter. Use a release build:
-the suite has not finished in a debug build.
-
-```sh
-cargo test --locked --release --all-features --all-targets -- --include-ignored --skip _benchmark --skip _simulation --skip flat_export_wgsl
-```
+The GPU suite runs in release mode. A debug build makes the
+[migration tests](ROADMAP.md#the-slow-cavity-migration-test) impractically slow.
 
 Tests of single WESL functions live in `tests/niffer/` and run with
 [niffer](https://github.com/phayes/niffer), which is installed from its own
