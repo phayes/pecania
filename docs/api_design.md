@@ -14,7 +14,9 @@ binding numbers or application data formats.
 > [roadmap](../ROADMAP.md#what-id-like-to-do-next) for the delivery order.
 
 Start with a [summary](#1-read-a-live-summary), a [built-in edit](#2-legalize-two-projected-meshes)
-or a [custom UV policy](#3-protect-a-seam-and-transfer-corner-uvs). The
+or a [custom UV policy](#3-protect-a-seam-and-transfer-corner-uvs).
+[Constrained smoothing](#4-smooth-a-surface-and-refresh-its-normals)
+is the first proposed Phase 3.5 consumer. The
 [conventions](#conventions-to-prove) and [consumer checks](#how-we-will-test-the-design)
 explain how we will evaluate these designs.
 
@@ -34,7 +36,7 @@ functions available to a shader author.
 
 ## Ideal consumer examples
 
-These are three independent uses of the workgroup tier. Each starts with
+These are four independent uses of the workgroup tier. Each starts with
 what the developer wants to do and ends with a result we can test. Rust
 snippets assume an application-owned `device`, `queue` and command encoder.
 Names under `app::` stand for application code. WESL snippets assume the
@@ -375,6 +377,99 @@ for a [CPU reconstruction](../examples/support/flip_transfer_tests.rs). The
 [Rust decoder](../src/workgroup/flip.rs) distinguishes a completed pass,
 layout refusal and stale input. Use [the lower-level sequence](../shaders/workgroup/batch.wesl)
 for custom ranks or grouped publication.
+
+### 4. Smooth a surface and refresh its normals
+
+**Aspirational Phase 3.5a design.** These proposed operations and names
+may change during implementation. The [query harness](../runtime_shaders/flat_query.wesl)
+demonstrates the underlying traversal. A public smoothing pass is still
+planned.
+
+**Input.** Upload two copies of a square with a raised center. Its corners
+are `(-1,-1,0)`, `(1,-1,0)`, `(1,1,0)` and `(-1,1,0)`. Vertex 4 is at
+`(0,0,0.25)`. Pin the boundary on both meshes and lock vertex 4 only on
+the second. Move each free vertex halfway toward the average of its
+neighbors. Derive area-weighted normals from the final positions.
+
+**Aspirational Rust.** Prepare two steps and a query, then record them
+without intermediate readback. The application supplies three distinct
+position buffers and a lock mask. Each prepared output pairs its data
+with readiness and revision information for the next pass.
+
+```rust,ignore
+use mopmesh::workgroup::{Batch, MeshInput, Smoothing};
+
+let faces = [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]];
+let input = MeshInput::new(5, &faces);
+let batch = Batch::build(&[input, input])?;
+let gpu = batch.upload(&device)?;
+let (source, temp, result) = app::position_buffers(&device, batch.layout());
+let locks = app::lock_vertices(&device, batch.layout(), &[(1, 4)]);
+
+let rule = Smoothing::laplacian(0.5).pin_boundary().lock(&locks);
+let first = gpu.smooth(&source, &temp, &rule)?;
+let second = gpu.smooth(first.output(), &result, &rule)?;
+let normals = gpu.vertex_normals(second.output())?;
+
+first.encode(&mut encoder);
+second.encode(&mut encoder);
+normals.encode(&mut encoder);
+app::draw_ready(&mut encoder, second.output(), normals.output());
+queue.submit([encoder.finish()]);
+```
+
+**Aspirational WESL.** An application can supply its own motion rule.
+This is the per-vertex part of a step. The caller checks the mesh and
+buffer ranges and assigns one writer per vertex. Each step reads immutable
+`source` and `input_ready` arrays and writes distinct `destination` and
+`output_ready` arrays. Start with all live input rows ready. The proposed
+`neighbor_mean` checks every neighbor's input flag before reading its
+position. A failed walk or unavailable neighbor makes `ok` false.
+
+```wesl
+import mopmesh::workgroup::layout::MeshDesc;
+import mopmesh::workgroup::query::vertex_is_boundary;
+import mopmesh::workgroup::smooth::neighbor_mean;
+
+fn relax_vertex(d: MeshDesc, v: u32) {
+    let i = d.vertex_base + v;
+    output_ready[i] = 0u;
+    if input_ready[i] == 0u { return; }
+    let p = source[i];
+    var next = p;
+    if locked[i] == 0u && !vertex_is_boundary(&mesh, d, v) {
+        let mean = neighbor_mean(&mesh, d, &source, &input_ready, v);
+        if !mean.ok { return; }
+        if mean.count != 0u {
+            next = vec4f(mix(p.xyz, mean.position, 0.5), p.w);
+        }
+    }
+    destination[i] = next;
+    output_ready[i] = 1u;
+}
+```
+
+Use the previous destination and its flags as the next dispatch's inputs.
+The normal pass checks every position it needs, including adjacent corners
+of pinned vertices. A failed check invalidates that normal. If a mesh
+fails preflight, its report blocks all consumers even if old row flags
+remain. Test reuse after a failure with the output flags initially set.
+
+**Expected result.** The free center reaches heights 0.125 and 0.0625.
+The locked center and all boundary positions stay unchanged. The
+boundary normals of the first mesh change even though its boundary
+positions stayed fixed. Compare every normal with a CPU reconstruction
+from the final triangles. Topology revisions stay unchanged. Keep the
+position version separate so a cached normal cannot survive a move.
+
+**A second case catches two easy mistakes.** Use a 4 × 3 grid of vertices
+with unit spacing. Connect each cell's lower left corner to its upper
+right corner. Pin all boundary vertices at height zero. Give the two
+interior vertices heights 1/2 and −1/4 from left to right. Both have six
+neighbors. After step one expect 11/48 and −1/12. After step two expect
+31/288 and −13/576. Updating either vertex in place before the other
+reads it changes the result. The unequal areas also distinguish
+area-weighted normals from a sum of unit normals.
 
 ## Conventions to prove
 

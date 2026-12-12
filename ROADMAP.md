@@ -6,12 +6,14 @@ completion within the stated coverage. Production readiness has separate
 
 | Where to start | What it covers |
 |---|---|
-| [What I'd like to do next](#what-id-like-to-do-next) | Approved priorities and tests for the Rust and WESL APIs |
+| [What I'd like to do next](#what-id-like-to-do-next) | Current work, two architecture checkpoints and when to resume Phase 4 |
+| [Workgroup algorithms and tools](#phase-35-workgroup-algorithms-and-tools) | Geometry, analysis, smoothing, simplification and remeshing |
+| [Workgroup API milestones](#workgroup-api-milestones) | Completed steps and independent consumer tests |
 | [API design and consumer examples](docs/api_design.md) | Aspirational code that may change as we implement it |
 | [README](README.md) | Implemented APIs, runnable examples and buffer contracts |
 | [Technical design](MOPMesh_Technical_Design.md) and [refactor plan](docs/refactor_plan.md) | Architecture, rationale and phase numbering |
 | [Current evidence](#current-position-and-evidence), [requirements](#requirements-for-every-phase) and [refactor phases](#refactor-phases) | Results, tests and open work |
-| [Later work](#after-the-refactor-phases) and [discoveries](#discoveries-and-implementation-consequences) | Longer-term goals and their dependencies |
+| [Detailed requirements](#detailed-requirements-and-later-work) and [discoveries](#discoveries-and-implementation-consequences) | Algorithm requirements and longer-term goals |
 
 The [legacy patch record](#legacy-patch-code-record) and [legacy milestones](#legacy-milestones-record)
 use the old phase numbers. The legacy code was last checked against that
@@ -41,110 +43,26 @@ the ownership model.
 
 ## What I'd like to do next
 
-**Direction approved 12 December 2026.** Phase 3 delivered working APIs.
-The next pass improves how people use them. We can make breaking changes
-while the project is greenfield. The [paired examples](docs/api_design.md#ideal-consumer-examples)
-are **aspirational**. Revise them as implementation and consumer tests
-reveal better names, signatures, resource lifetimes or error handling.
+**Finish the flip comparison, then pause general device-tier work.**
+The workgroup core and its [Rust and WESL consumers](#workgroup-api-milestones)
+run on Metal. The next goal is a set of useful algorithms for batches of
+independent meshes. Use those workloads to decide which operations need
+multiple writers on one connected surface.
 
-1. [x] **Write the ideal consumers first.** Sketch a [live summary](docs/api_design.md#1-read-a-live-summary),
-   [projected legalization](docs/api_design.md#2-legalize-two-projected-meshes)
-   and a [custom edit that preserves UV seams](docs/api_design.md#3-protect-a-seam-and-transfer-corner-uvs).
-   The sketches are complete. Step 6 covers the runnable consumers.
-2. [x] **Set naming and execution conventions.** The [calling conventions](README.md#wesl-calling-conventions)
-   cover local queries, writes and collectives for a traversal, a reduction
-   and a flip. They specify scratch, synchronization, ownership and refusal.
-3. [x] **Refactor WESL around those consumers.**
-   - [x] [`summarize_mesh`](shaders/workgroup/summary.wesl) serves the
-     [packaged kernel](shaders/kernels/summary.wesl) and application shaders.
-     A GPU test compares both binding orders on success, bad descriptors
-     and short scratch.
-   - [x] [`legalize_mesh`](shaders/workgroup/legalize.wesl) serves the Rust
-     pass and a [custom shader](examples/shaders/workgroup_legalize.wesl).
-     [GPU tests](tests/flat_legalize.rs) compare reports, live revisions
-     and topology after inspection, edits and refusal.
-   - [x] The [three flip phases](shaders/workgroup/flip.wesl) synchronize
-     custom writes and publish a changed revision. The [UV example](examples/workgroup.rs)
-     checks both seam endpoints, rotations, offsets and stale revisions.
-     [Shader tests](tests/niffer/flat_flip.test.wesl) cover conflicts,
-     refusals, revision wrap and reuse.
-4. [x] **Simplify Rust.** Give the common path defaults and keep reusable
-   pipelines, borrowed buffers and explicit preparation. Prove both paths
-   agree, allocate no GPU resources while encoding and leave submission
-   and readback to the caller.
-   - [x] [Default operations](src/workgroup/gpu/defaults.rs) cover validation,
-     summaries and legalization. A [runtime](README.md#reuse-pipelines-across-uploads)
-     shares the pipelines across independent uploads. [GPU tests](tests/flat_defaults.rs)
-     compare both paths and count resources across reuse and growth.
-   - [x] [Typed report copies](README.md#read-reports-on-the-cpu) let the
-     application submit and drive polling. [Tests](tests/flat_readback.rs)
-     exercise multiple snapshots, cancellation, refusals and reuse.
-   - [x] [Local topology queries and attribute arrays](src/workgroup/access.rs)
-     replace packed-word indexing in the legalization and UV walkthroughs.
-     [CPU tests](tests/flat_access.rs) cover winding order, spare capacity,
-     imported gaps, reordered bases and overflow.
-5. [x] **Define attribute transfer through edits.** Start with a protected
-   seam and a continuous flip, then an interior and a boundary split.
-   Check provenance, dirty rows, capacity refusals and relocation against
-   a CPU reconstruction. Keep interpolation and material rules in the app.
-   - [x] [Flip transfer](README.md#attributes-and-protected-edits) records
-     UV sources, changed diagonals and affected cache rows. [Tests](examples/support/flip_transfer_tests.rs)
-     reconstruct concurrent changes and cover reuse and short arrays.
-   - [x] [Split transfers](README.md#identify-the-limiting-split-resource)
-     distinguish missing live attributes from missing spare capacity.
-     [Tests](examples/support/split_tests.rs) check both sides independently
-     and identify all resources blocking the next edit.
-   - [x] [Relocate shortened attribute arrays](README.md#grow-a-batch-between-dispatches)
-     with explicit opt-in. [Tests](tests/flat_gpu.rs) cover missing spare
-     rows, shifted bases, gaps, aliasing and incomplete final rows.
-   - [x] [Retry only splits that ran out of room](README.md#retry-only-splits-that-ran-out-of-room)
-     after replacing a short face array. Check both windings, partial
-     admission, stale reports and all live rows against a full first attempt.
-6. [x] **Test both APIs from separate consumer projects.** The
-   [consumer check](tools/check_consumer.py) exercises the
-   [paired cases](docs/api_design.md#how-we-will-test-the-design) on Metal
-   with public imports. The [guide](README.md) links the running examples.
-   - [x] Run the Rust [summary](examples/summary.rs) and [legalization](examples/legalize.rs)
-     programs without custom shaders. Reuse an explicit pipeline on two
-     layouts and compare reports and connectivity with the defaults.
-   - [x] [Compile application-owned WESL](README.md#compile-a-custom-grid-edit)
-     with both Rust GPU runtimes disabled and reject writes in read-only
-     mode. [Run that WGSL](tools/consumers/shaders.rs) and compare reports
-     and topology to the packaged operations.
-   - [x] [Compose UV transfers and summaries](README.md#try-a-complete-workgroup-pipeline).
-     Check seams, corner values and GPU rejection of the old revision.
-   - [x] [Compare a growing edit](README.md#retry-only-splits-that-ran-out-of-room)
-     with a full first attempt outside the project. Exhaust the face
-     array on both interior and boundary splits.
-   - [x] [Reuse borrowed storage](tools/consumers/storage.rs) across
-     success, refusal and recovery. Check empty domains, short and aliased
-     bindings, dirty scratch, spare rows, guard words and neighbor results.
-7. [ ] **Apply the conventions to the device tier.** Require step 6 and the
-   [Phase 4.0 cost study](docs/workgroup_next.md#e-measure-the-cost-before-defining-the-device-api)
-   first. Keep the scheduler, replica tables and trial storage experimental
-   until the measurements justify exposing them.
-   - [x] Distinguish [published splits](docs/workgroup_next.md#f1-report-only-published-splits)
-     from bids in the fixed junction experiment. Check the same requests
-     and revisions from Rust and application WESL.
-   - [x] Resolve [published midpoint IDs](docs/workgroup_next.md#f2-resolve-the-published-midpoint)
-     from a standalone Rust and WESL application on the paired junctions.
-   - [x] [Recover after capacity refusals](docs/workgroup_next.md#f3-recover-from-a-capacity-refusal)
-     without decoding scheduler state. Check a single submission and a
-     smaller allocation after readback on the fixed junctions.
-   - [x] Compare [face queries](docs/face_queries.md#compare-the-two-runtimes)
-     against the legacy runtime with the same inputs and a single-pass
-     patch control. Measure the actual public workgroup schedule on Metal.
-   - [ ] Compare flip workloads with the frozen patch suite on larger
-     shared inputs. Measure completed edits as well as time.
-   - [ ] Exercise arbitrary partitions, ribbon updates and repeated edits
-     before choosing a public device interface.
+| Order | Work | Evidence to take forward |
+|---|---|---|
+| 1 | Finish [Phase 4.0 G](docs/workgroup_next.md#g-compare-the-two-runtimes) | G1 measured read-only face geometry. G2 compares flips on fresh, shared inputs, counting completed edits and checking the result. |
+| 2 | **Checkpoint A** | Record practical mesh and batch sizes per operation. Compare the available tools with the applications we want to support. |
+| 3 | [Phase 3.5a](#phase-35-workgroup-algorithms-and-tools) | Analyze a surface, smooth it under constraints and recompute normals from the new positions. |
+| 4 | Phase 3.5b | Simplify general 3D meshes to a target budget with explicit feature and attribute policies. |
+| 5 | Phase 3.5c | Remesh toward a target edge length and measure shape and surface error. |
+| 6 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
+| 7 | [Resume Phase 4](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
 
-The fixed junction experiments demonstrated validation, contested
-publication, rollback and one capacity retry. The [cost study](docs/workgroup_next.md#e2-deferred-requests)
-supports full scans and trial copies on these fixtures. Independent
-workgroup and fixed junction consumers now pass on Metal. Next, compare
-flip workloads and test how the conventions hold up when partitions
-change.
+The numbers preserve the history of the experiments already done in
+Phase 4.0. The table gives the development order. The [first release](#release)
+still covers Phases 0–3. Portability and packaging work can proceed
+alongside the algorithms.
 
 ## Current position and evidence
 
@@ -271,23 +189,105 @@ boundaries, a hole, disconnected components, a tetrahedron, a 129-face vertex
 fan, and grids through 8,192 faces. Scans cover up to 262,145 values. Mesh
 results are compared with Alum; integer scan results use arithmetic checks.
 
+## Workgroup API milestones
+
+These six steps establish the conventions for Phase 3.5. The [paired
+consumer sketches](docs/api_design.md#ideal-consumer-examples) are
+aspirational. The [README](README.md) documents what callers can use today.
+
+1. [x] **Write the ideal consumers first.** Sketch a [live summary](docs/api_design.md#1-read-a-live-summary),
+   [projected legalization](docs/api_design.md#2-legalize-two-projected-meshes)
+   and a [custom edit that preserves UV seams](docs/api_design.md#3-protect-a-seam-and-transfer-corner-uvs).
+   The sketches are complete. Step 6 covers the runnable consumers.
+2. [x] **Set naming and execution conventions.** The [calling conventions](README.md#wesl-calling-conventions)
+   cover local queries, writes and collectives for a traversal, a reduction
+   and a flip. They specify scratch, synchronization, ownership and refusal.
+3. [x] **Refactor WESL around those consumers.**
+   - [x] [`summarize_mesh`](shaders/workgroup/summary.wesl) serves the
+     [packaged kernel](shaders/kernels/summary.wesl) and application shaders.
+     A GPU test compares both binding orders on success, bad descriptors
+     and short scratch.
+   - [x] [`legalize_mesh`](shaders/workgroup/legalize.wesl) serves the Rust
+     pass and a [custom shader](examples/shaders/workgroup_legalize.wesl).
+     [GPU tests](tests/flat_legalize.rs) compare reports, live revisions
+     and topology after inspection, edits and refusal.
+   - [x] The [three flip phases](shaders/workgroup/flip.wesl) synchronize
+     custom writes and publish a changed revision. The [UV example](examples/workgroup.rs)
+     checks both seam endpoints, rotations, offsets and stale revisions.
+     [Shader tests](tests/niffer/flat_flip.test.wesl) cover conflicts,
+     refusals, revision wrap and reuse.
+4. [x] **Simplify Rust.** Give the common path defaults and keep reusable
+   pipelines, borrowed buffers and explicit preparation. Prove both paths
+   agree, allocate no GPU resources while encoding and leave submission
+   and readback to the caller.
+   - [x] [Default operations](src/workgroup/gpu/defaults.rs) cover validation,
+     summaries and legalization. A [runtime](README.md#reuse-pipelines-across-uploads)
+     shares the pipelines across independent uploads. [GPU tests](tests/flat_defaults.rs)
+     compare both paths and count resources across reuse and growth.
+   - [x] [Typed report copies](README.md#read-reports-on-the-cpu) let the
+     application submit and drive polling. [Tests](tests/flat_readback.rs)
+     exercise multiple snapshots, cancellation, refusals and reuse.
+   - [x] [Local topology queries and attribute arrays](src/workgroup/access.rs)
+     replace packed-word indexing in the legalization and UV walkthroughs.
+     [CPU tests](tests/flat_access.rs) cover winding order, spare capacity,
+     imported gaps, reordered bases and overflow.
+5. [x] **Define attribute transfer through edits.** Start with a protected
+   seam and a continuous flip, then an interior and a boundary split.
+   Check provenance, dirty rows, capacity refusals and relocation against
+   a CPU reconstruction. Keep interpolation and material rules in the app.
+   - [x] [Flip transfer](README.md#attributes-and-protected-edits) records
+     UV sources, changed diagonals and affected cache rows. [Tests](examples/support/flip_transfer_tests.rs)
+     reconstruct concurrent changes and cover reuse and short arrays.
+   - [x] [Split transfers](README.md#identify-the-limiting-split-resource)
+     distinguish missing live attributes from missing spare capacity.
+     [Tests](examples/support/split_tests.rs) check both sides independently
+     and identify all resources blocking the next edit.
+   - [x] [Relocate shortened attribute arrays](README.md#grow-a-batch-between-dispatches)
+     with explicit opt-in. [Tests](tests/flat_gpu.rs) cover missing spare
+     rows, shifted bases, gaps, aliasing and incomplete final rows.
+   - [x] [Retry only splits that ran out of room](README.md#retry-only-splits-that-ran-out-of-room)
+     after replacing a short face array. Check both windings, partial
+     admission, stale reports and all live rows against a full first attempt.
+6. [x] **Test both APIs from separate consumer projects.** The
+   [consumer check](tools/check_consumer.py) exercises the
+   [paired cases](docs/api_design.md#how-we-will-test-the-design) on Metal
+   with public imports. The [guide](README.md) links the running examples.
+   - [x] Run the Rust [summary](examples/summary.rs) and [legalization](examples/legalize.rs)
+     programs without custom shaders. Reuse an explicit pipeline on two
+     layouts and compare reports and connectivity with the defaults.
+   - [x] [Compile application-owned WESL](README.md#compile-a-custom-grid-edit)
+     with both Rust GPU runtimes disabled and reject writes in read-only
+     mode. [Run that WGSL](tools/consumers/shaders.rs) and compare reports
+     and topology to the packaged operations.
+   - [x] [Compose UV transfers and summaries](README.md#try-a-complete-workgroup-pipeline).
+     Check seams, corner values and GPU rejection of the old revision.
+   - [x] [Compare a growing edit](README.md#retry-only-splits-that-ran-out-of-room)
+     with a full first attempt outside the project. Exhaust the face
+     array on both interior and boundary splits.
+   - [x] [Reuse borrowed storage](tools/consumers/storage.rs) across
+     success, refusal and recovery. Check empty domains, short and aliased
+     bindings, dirty scratch, spare rows, guard words and neighbor results.
+
 ## Acceptance gates
 
 - **Workgroup tier demonstrated on Metal.** Whole-mesh queries and
   edits now include insertion, splitting, capacity refusals and bounded
-  refinement. The direct comparison to the legacy code at small sizes
-  covers flips only. The [growth measurements](docs/heightfield.md#timing-independent-tiles)
-  compare scheduling and storage policies within the new tier.
+  refinement. The [face comparison](docs/face_queries.md#compare-the-two-runtimes)
+  measures independent reads through 2,097,152 faces. Editing one large
+  surface has different costs. G2 will measure those for flips.
 - **Workgroup API demonstrated on Metal.** [Independent consumers](tools/check_consumer.py)
   exercise the [paired cases](docs/api_design.md#how-we-will-test-the-design)
   with application-owned buffers, including a mixed pipeline with no
   intermediate readback. Registry packaging and other backends remain open.
+- **Workgroup algorithms planned.** Require a standalone Rust application
+  and an application-owned WESL implementation using the same operators.
+  Check geometry quality, constraints, failure reports and cost on the
+  [Phase 3.5 workloads](#phase-35-workgroup-algorithms-and-tools).
 - **Device tier viability under investigation.** Requires conflict-free edits across
   patches on the flat layout, preserved topology on failure, and bounded
-  retries. The legacy code shows cross-patch flips are possible; its measured
-  locality result for static queries (level with a flat layout in input
-  order, ahead on shuffled meshes at 2.1 M faces) is in the
-  [baseline report](docs/baseline_benchmark.md).
+  retries. The [junction tests](docs/workgroup_next.md#phase-40-experiment)
+  cover fixed partitions. The older [patch baseline](docs/baseline_benchmark.md)
+  used different queries and an earlier flat representation.
 - **Switchover understood — not started.** Requires both tiers measured on
   the same meshes across sizes and batch counts.
 - **Production viable — not started.** Requires cross-vendor execution and
@@ -521,8 +521,8 @@ item 2.4 is the separate transaction for edits that add elements.
 
 ### Refactor phase 3 — Public runtime and standalone kernels: complete
 
-This records the initial runtime. Track improvements to its public API in
-[What I'd like to do next](#what-id-like-to-do-next).
+This records the initial runtime. The [API milestones](#workgroup-api-milestones)
+cover the subsequent work on how callers use it.
 
 - [x] 3.1 [Optional WESL entry points](shaders/kernels) for construction, validation,
   topology summaries, [face geometry](docs/face_queries.md) and [bounded projected legalization](shaders/kernels/legalize.wesl),
@@ -538,7 +538,52 @@ This records the initial runtime. Track improvements to its public API in
 - [x] 3.4 The public [builder, layout and validators](src/workgroup.rs) are
   available without either GPU runtime. Reference edit models stay in tests.
 
+### Phase 3.5 workgroup algorithms and tools
+
+The [design and acceptance cases](docs/refactor_plan.md#phase-35-workgroup-algorithms-and-tools)
+describe the workloads behind these steps. Begin with the smallest useful
+application in each stage. Sketch the Rust and WESL consumers together.
+A harness test or a specialized example is a starting point for a public tool.
+
+- [ ] **Checkpoint A, after G2.** Record the useful range of one writer
+  per mesh for single surfaces and batches. Separate storage limits,
+  dispatch time and useful progress. Review the public capabilities of
+  libigl, geometry-central, CGAL, OpenMesh and RXMesh against these use
+  cases. Pick representative inputs and record the gaps worth filling.
+- [ ] **3.5a. Geometry, analysis and smoothing.** Start with [the constrained
+  smoothing example](docs/api_design.md#4-smooth-a-surface-and-refresh-its-normals).
+  - [ ] Expose weighted vertex normals, boundary and sharp-feature
+    classification, triangle quality and a constrained Laplacian step.
+    Verify the output of a second step and refresh derived data.
+  - [ ] Extend the same operators to boundary loops, connected components,
+    manifold diagnostics, cotangent weights and curvature estimates.
+  - [ ] Evaluate Taubin and tangential smoothing with the same fixed
+    vertices, feature constraints and quality checks.
+- [ ] **3.5b. General 3D simplification.** Extend [contractions](docs/collapse.md)
+  beyond the [heightfield example](docs/simplification.md). Use quadric
+  error metrics (QEM), target face counts and attribute-aware costs.
+  Verify protected geometry, per-corner seams and the actual approximation
+  error. Report why a target could not be reached.
+- [ ] **3.5c. Isotropic remeshing.** Combine splits, collapses, flips and
+  tangential relaxation. Compare edge lengths, triangle quality and
+  distance to the original surface. Test adaptive target lengths once
+  the uniform case works.
+- [ ] **Checkpoint B, after 3.5c.** Compare full pipelines on one large
+  connected mesh and batches of smaller ones. Identify the limiting
+  operation, expected benefit of partitioning, quality requirements and
+  costs the device tier must beat. Keep improving the workgroup tools
+  if no measured workload warrants a general scheduler.
+
+Further candidates include general constrained Delaunay triangulation,
+Loop and midpoint subdivision, and spatial queries such as closest points
+and ray intersections. Choose among them using application demand at the
+checkpoints. They have no assigned delivery phase.
+
 ### Refactor phase 4 — Device tier on the kernel: in progress
+
+Finish G2 before Checkpoint A. General partitioning, ribbon updates,
+slicing and a public device interface wait for Checkpoint B. Keep the
+[legacy runtime](docs/patch_runtime.md) frozen and tested meanwhile.
 
 - [ ] 4.0 Design and spike: ribbons and ownership over flat patches, IDs,
   the cross-patch protocol (including the review of bid-then-act against
@@ -559,11 +604,17 @@ This records the initial runtime. Track improvements to its public API in
   - [x] [E](docs/workgroup_next.md#e-measure-the-cost-before-defining-the-device-api)
     Measure editing, validation and copying with one or four patches per
     mesh. Compare full and queued bids over three rounds on fixed partitions.
-  - [ ] Compare the direct workgroup kernel and the existing patch runtime
-    on shared operations and larger meshes before recommending a tier.
-  - [ ] [F](docs/workgroup_next.md#f-turn-the-evidence-into-an-api)
-    Try the API with independent consumers. Resolve general partitioning,
-    slicing and scheduling before committing to a public format.
+  - [x] [F. Independent consumers](docs/workgroup_next.md#f-turn-the-evidence-into-an-api)
+    distinguish published splits from bids, resolve midpoint replicas and
+    recover from capacity refusals on the paired junctions. The private
+    experiment supports both a single submission and sizing after readback.
+  - [x] [G1. Face queries](docs/face_queries.md#compare-the-two-runtimes)
+    measured on Metal with the public APIs and a fused patch control.
+  - [ ] [G2. Flip comparison](docs/workgroup_next.md#g-compare-the-two-runtimes)
+    on larger shared inputs. Report throughput, refusals and residual work.
+  - [ ] After Checkpoint B, exercise arbitrary partitions, changing
+    ownership, ribbon maintenance and repeated edits. Test slicing and
+    scheduling with a real consumer before choosing a public format.
 - [ ] 4.1 Build it: queries and flips at parity with the legacy tests, plus
   cross-patch splits and insertions, patch slicing and capacity growth
   across patches with their own acceptance tests.
@@ -1080,16 +1131,17 @@ Steps:
 - [ ] Step 6: measure and document growth and refinement, then extend the
   measurements to collapses when the deferral gate is met.
 
-## After the refactor phases
+## Detailed requirements and later work
 
-Detailed requirements for work the refactor phases point to, and work that
-follows them. Each says where it is scheduled.
+Use the [phase checklist](#refactor-phases) for delivery order. These
+requirements also cover extensions beyond the initial workloads.
 
 ### Rendering attributes and import
 
 Workgroup examples already transfer corner UVs and propagate feature labels.
-The [API pass](#what-id-like-to-do-next) will make those policies easier
-to compose. General rendering import and welding remain unscheduled.
+The [API milestones](#workgroup-api-milestones) cover transfer during flips
+and splits. Phase 3.5 extends constraints to smoothing, simplification
+and remeshing. General rendering import and welding remain unscheduled.
 
 - [ ] **Face-corner attributes.** Store UVs, shading normals and tangents per
   face corner, independently of geometric vertices, preserving texture seams
@@ -1147,9 +1199,10 @@ and the future device tier.
 
 ### Mesh algorithms
 
-The first two items are refactor step 2.7 on the workgroup tier.
-[Local grid predicates and ties](tests/flat_grid.rs) and [recovery of a
-breakline between existing vertices](docs/segment_recovery.md) are in place. Remeshing and simplification follow collapses (2.8).
+Step 2.7 delivered [bounded grid predicates](tests/flat_grid.rs),
+[recovery between existing vertices](docs/segment_recovery.md) and the
+heightfield example. General triangulation remains open. [Phase 3.5](#phase-35-workgroup-algorithms-and-tools)
+builds on those operations and the contractions from 2.8.
 
 - [ ] **Robust planar constrained Delaunay triangulation.** Extend Delaunay
   flipping with orientation and incircle predicates, geometric flip validation,
@@ -1178,18 +1231,18 @@ breakline between existing vertices](docs/segment_recovery.md) are in place. Rem
   The pipeline is functional when repeated refinement, constraint preservation,
   capacity growth and convergence run without mandatory CPU readback, including
   parent-to-child refinement and explicit capacity/failure reporting.
-- [ ] Build isotropic remeshing on validated edit operators; collapse-dependent
-  work follows the progressive refinement gate.
-- [ ] **GPU mesh simplification.** Implement parallel edge-collapse
+- [ ] **GPU mesh simplification (3.5b).** Implement parallel edge-collapse
   decimation using quadric error metrics (QEM) and attribute-aware error
   costs. The [integer heightfield example](examples/simplify.rs) now uses
   [bounded endpoint costs](docs/simplification.md), one optional scalar
   and a protected material break. Generalize the policies to other surfaces,
   rendering attributes and constraints. Support remeshing, geometry reduction and the
   Bevy meshlet LOD experiment below; preserve seams and locked features.
-- [ ] Define geometric criteria, error bounds and termination; add reference
-  comparisons and downstream compositions. Measure simplification quality,
-  topology preservation and throughput, including constrained meshes.
+- [ ] **Isotropic remeshing (3.5c).** Reuse the validated edits and
+  constrained motion from 3.5a. Bound projection error and report any
+  unresolved edges, exhausted capacity or exhausted iteration budget.
+- [ ] For both pipelines, measure topology preservation, geometry quality
+  and throughput, including constrained meshes and repeated edits.
 
 ### Measurement and portability
 
@@ -1388,7 +1441,7 @@ phase.
 The milestones that followed these in the old plan (growth, the refinement
 pipeline, rendering attributes, collapses and Bevy meshlets) are now
 scheduled under [Refactor phases](#refactor-phases) and
-[After the refactor phases](#after-the-refactor-phases).
+[Detailed requirements and later work](#detailed-requirements-and-later-work).
 
 CUDA benchmark availability need not block the initial same-adapter
 comparison against the unpartitioned WESL baseline.

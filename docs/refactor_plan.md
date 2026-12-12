@@ -8,7 +8,10 @@ The sketches are aspirational and will evolve during implementation.
 
 Phases 1–3 are implemented on Metal. A [second backend](#phase-0-foundations)
 remains open. The [implementation notes](workgroup_next.md) record the
-workgroup results and the Phase 4.0 experiments.
+workgroup results and the Phase 4.0 experiments. Finish the flip comparison,
+then focus on [Phase 3.5](#phase-35-workgroup-algorithms-and-tools)
+before building a general partitioner. Phase numbers preserve the earlier
+experiments. The roadmap gives the execution order.
 
 ## Bottom line
 
@@ -379,15 +382,16 @@ preserves parent triangles in projection, including per-side attributes.
 
 ### Phase 3: public runtime and standalone kernels
 
-Phase 3 delivered the first public runtime. Its [API follow-up](../ROADMAP.md#what-id-like-to-do-next)
+Phase 3 delivered the first public runtime. Its [API follow-up](../ROADMAP.md#workgroup-api-milestones)
 is tracked separately so that an implemented operation and an approved
 design sketch have distinct status.
 
 3.1 **Packaged kernels.** The [validator](../shaders/kernels/validate.wesl)
 and [summary](../shaders/kernels/summary.wesl) link directly as read-only
 roots. The [projected legalizer](../shaders/kernels/legalize.wesl) is a
-bounded read-write kernel with protection flags. The next pass extracts
-whole-mesh behavior shared by these wrappers and custom shaders.
+bounded read-write kernel with protection flags. Packaged kernels and
+application shaders share the [summary](../shaders/workgroup/summary.wesl)
+and [legalization](../shaders/workgroup/legalize.wesl) functions.
 
 3.2 **Rust GPU runtime.** Default feature `workgroup-gpu` provides upload,
 borrowed buffers and reusable passes. Recording into the caller's encoder
@@ -404,12 +408,134 @@ demonstrate them.
 work with both GPU features disabled. Reference edit models remain in the
 test harness.
 
+### Phase 3.5 workgroup algorithms and tools
+
+Start after [G2](workgroup_next.md#g-compare-the-two-runtimes). This phase
+uses the workgroup layout to solve complete application problems. Keep one
+writer group per independently edited mesh. Independent reads can use more
+groups. Fixed junctions remain research fixtures throughout this phase.
+
+#### How the work is divided
+
+A workgroup owns the topology writes for one mesh. Lanes divide the
+vertices, edges or faces among themselves and can process several rows
+each. They share small reductions and synchronize access to the mesh's
+storage buffers. Large arrays can stay in device memory.
+[WGSL barriers](https://www.w3.org/TR/WGSL/#sync-builtin-functions)
+coordinate lanes within a group. Use ordered dispatches when another
+group needs the result.
+
+| Operation | Independent work | Coordination |
+|---|---|---|
+| Geometry and quality | Gather one face or vertex neighborhood per lane | Reduce per-mesh extrema or counts if requested. Independent rows can span groups. |
+| Smoothing | Read a fixed position snapshot and write one destination per vertex | Finish the step before swapping buffers. When groups share the reads, order the iterations as dispatches. |
+| Simplification | Evaluate candidate costs and constraints per edge | Claim affected neighborhoods, accept compatible edits within the remaining budget, then update and compact rows. |
+| Remeshing | Evaluate lengths and propose local splits, collapses or flips | Reserve space, apply independent edits and refresh changed neighborhoods between phases. |
+
+[RXMesh](https://damassets.autodesk.net/content/dam/autodesk/research/publications-assets/pdf/RXMesh_authorversion.pdf#page=7)
+assigns a CUDA block to a patch. Our first unit is an independent mesh,
+which avoids ownership transfer at a cut. Measure the cost of a long
+vertex walk and the time spent waiting for one large mesh as smaller
+meshes finish. These are two different sources of uneven work.
+
+#### Checkpoint A. Establish the workloads
+
+Use the query and flip results to describe the practical ranges observed
+on each adapter. Record input shape, live and reserved sizes, lane count,
+memory, elapsed GPU time and work completed. Report a binding limit, an
+exhausted budget and poor throughput separately. A read-only timing cannot
+establish an editing limit.
+
+Compare public capabilities and documented examples of libigl,
+geometry-central, CGAL, OpenMesh and RXMesh. For each application record
+what an ordinary caller supplies, what it can customize and what the
+result guarantees. Identify reusable MOPMesh functions, missing operations
+and application policies. Pick the first fixtures and paired consumers.
+Review implementation choices against prior art after building each chunk.
+
+#### 3.5a. Geometry, analysis and smoothing
+
+Start with [one concrete consumer](api_design.md#4-smooth-a-surface-and-refresh-its-normals).
+The [query harness](../runtime_shaders/flat_query.wesl) already demonstrates
+a fan walk, an area-weighted normal and one smoothing step. Turn that
+experience into reusable WESL operators and prepared Rust passes.
+
+1. Measure triangle quality, classify boundaries and creases, and accumulate
+   vertex normals with a stated weighting rule. Define behavior for isolated
+   vertices, zero-area faces and exhausted walks.
+2. Smooth from a fixed input snapshot to a distinct output. Keep caller locks,
+   boundaries and marked features fixed in the first policy. Recompute
+   normals from the new positions. Test multiple steps with alternating
+   buffers and compare each step to a CPU calculation. Include adjacent
+   free vertices with unequal incident face areas and stale output flags.
+3. Extend traversal to loops and components. Use the validators for
+   diagnostics on untrusted input. Define cotangent and curvature conventions
+   before exposing those operators. Compare Taubin and tangential smoothing
+   against the first step for shape change, feature drift and cost.
+
+#### 3.5b. Simplify a general 3D surface
+
+Reuse the [contraction checks and identity rules](collapse.md) and the
+[heightfield cost experiment](simplification.md). Begin with endpoint
+placement on open and closed 3D triangle meshes. Test other placements
+against that baseline. Check topology, orientation, locked vertices,
+material boundaries and per-corner discontinuities before ranking allowed
+candidates. Let the application supply attribute weights and hard constraints.
+
+Try a face budget as an upper bound per mesh. An interior collapse
+removes two faces, so a closed mesh may pass just below an odd target.
+Check concurrent candidates against the remaining budget to avoid
+unnecessary removals. Return the achieved count and distinguish a reached
+target, no admissible contraction, exhausted work budget and a resource
+refusal. Test a batch in which one mesh reaches its target while
+another is constrained. Independently measure surface deviation and
+attribute error. A low quadric cost alone does not bound either.
+
+#### 3.5c. Remesh toward a target edge length
+
+Start with one target per mesh. Combine split, collapse and flip rounds with
+tangential relaxation. [CGAL's remeshing sequence](https://doc.cgal.org/6.2/PMP_Remeshing/group__PMP__local__remeshing__grp.html)
+is a reference for the phases. State which edges can change, when to project back
+to the source surface and how to prevent opposite edits from oscillating.
+Bound the iteration count. Preserve seams, sharp features and caller locks
+through every round, including growth and retries.
+
+Track edge-length distribution, poor triangles, distance to the input and
+remaining violations. Verify the result on a plane with a boundary, a
+curved closed surface and a mesh with a protected crease. Compare uniform
+targets with an application-supplied length field after the uniform path
+has a reference result.
+
+#### Checkpoint B. Choose the first device workload
+
+For each pipeline, compare a single connected surface and batches with
+similar total work. Separate time spent in traversal, selection, updates,
+storage growth and host submission. Count useful edits and measure output
+quality under the same constraints. Include a mixed batch with one slow
+mesh. Identify which limit remains after exploiting independent reads and
+batch parallelism.
+
+Select a workload where distributing writers could justify the extra
+storage, synchronization and replica maintenance. Record the existing
+result, quality criteria and cost to beat. Reopen general Phase 4 work
+against that case. Keep the single-writer path where it meets the workload's
+needs. If no measured case justifies partitioning, record that result and
+continue work on the workgroup tools. If the cause is unclear, run a
+targeted experiment before choosing a partition format.
+
+Each stage needs an independent Rust caller using ordinary defaults, an
+application-owned WESL caller using the same operators and an independent
+correctness check. Exercise refusal, recovery and repeated use. Keep GPU
+submission and optional readback under the caller's control.
+
 ### Phase 4: the device tier on the kernel
 
 4.0 **Design and experiments.** [Two patches](device_pair.md) established
 a seam split and bounded recovery. The [junction work](workgroup_next.md#phase-40-experiment)
-extends this to multiple owners and replicas. Measure the coordination
-cost before selecting a general protocol. Several decisions remain.
+extends this to multiple owners and replicas. [The cost study](workgroup_next.md#e-measure-the-cost-before-defining-the-device-api)
+and [private consumers](workgroup_next.md#f-turn-the-evidence-into-an-api)
+cover fixed fixtures. Close the current investigation with G2. The
+following decisions belong to the work resumed after Checkpoint B.
 
 - Which ribbon elements guarantee complete owner fans across arbitrary
   partitions, and how do we distinguish physical boundaries from cuts?
@@ -491,11 +617,13 @@ device tier may need some of them.
 | Capacity growth | 2.7 for one mesh, between dispatches; Phase 4 across patches |
 | Cross-patch splits and insertions; patch slicing | Phase 4 |
 | Sparse-request processing and dispatch fusion | 2.7 (dirty elements only) on the workgroup tier; Phase 4 for the device tier |
-| Collapses, QEM simplification | 2.8, after refinement works |
-| Isotropic remeshing | After 2.8; not scheduled |
-| Face-corner attributes and import | Transfer examples in 2.2 and 2.5, reusable policies in the [API pass](../ROADMAP.md#what-id-like-to-do-next). General import is unscheduled |
+| Geometry, analysis and smoothing | Harness in 2.1, public operators and end-to-end workloads in 3.5a |
+| Collapses, QEM simplification | Contractions and heightfield example in 2.8, general 3D reduction in 3.5b |
+| Isotropic remeshing | 3.5c, followed by an adaptive target experiment |
+| Face-corner attributes and import | Transfer examples in 2.2 and 2.5, transfer contracts in the [API milestones](../ROADMAP.md#workgroup-api-milestones). General import is unscheduled |
 | GPU-side buffer allocation and recycling | 2.4 within a mesh; pools across meshes not scheduled |
-| Robust constrained Delaunay, constraint recovery, parent-to-child refinement, adaptive heightfield example | 2.7 |
+| Grid predicates, segment recovery, parent-to-child refinement, adaptive heightfield example | 2.7 |
+| General constrained triangulation, subdivision, spatial queries | Candidates for later work, reviewed at the Phase 3.5 checkpoints |
 | Legacy phase 5 steps 5 and 6 (cross-patch cost, lock review) | Superseded by 4.0 |
 | GPU build follow-ups; static API review follow-ups | Frozen with the legacy code; revisited in Phase 4 |
 | Persistent scratch buffers | [Sizing, lifetime and ordered reuse](../README.md#share-scratch-between-ordered-batches) in 3.2 |
@@ -523,9 +651,10 @@ partitioner has a measured workload.
 - **Shared configuration.** Keep the package registration and scratch
   tests when upgrading either dependency. A duplicated override or allocator
   can compile and still give wrong results.
-- **One workgroup is at most 256 lanes** at WebGPU's default limit. The
-  workgroup tier handles a large mesh correctly but slowly; that is what the
-  device tier is for.
+- **A single writer can limit throughput** on a large connected mesh.
+  Independent [face reads](face_queries.md#compare-the-two-runtimes)
+  already scale across groups. Measure editing separately at Checkpoint A
+  and again in complete applications at Checkpoint B.
 - **The device tier is experimental.** Fixed junctions exercise shared
   vertices, but the tests assume a known global table. Keep layouts
   flexible until partitioning and scheduling have been measured.

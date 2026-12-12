@@ -9,6 +9,8 @@ See the [README](../README.md) for current Rust and WESL usage and the
   the default `workgroup-gpu` runtime.
 - [Phase 4.0](#phase-40-experiment) covers junctions, recovery and the
   measured costs of fixed partitions.
+- [Phase 3.5](refactor_plan.md#phase-35-workgroup-algorithms-and-tools)
+  starts after the G2 flip comparison and before general partitioning.
 - [Implementation history](#1-let-another-crate-own-a-batch) starts with
   the public batch builder after [Gate A](workgroup_gate_a.md).
 - [Earlier measurements](#reproducing-earlier-measurements) map benchmark
@@ -350,17 +352,12 @@ also needs general partitioning and comparisons on shared inputs.
 
 ### F. Turn the evidence into an API
 
-Try `mopmesh::device` in a separate Rust project and an application-owned
-WESL pipeline. Reuse [planning, preparation and reporting conventions](api_design.md#conventions-to-prove).
-Show explicitly how a consumer names a global element, checks the published
-revision and recovers from a refusal. Keep the request slot count, priority
-encoding, copy strategy and scheduling policy private.
-
-Then test real partitioning, ribbon maintenance and slicing. Compare
-queries and flips with the existing patch suite. Give cross-patch
-splits and insertions their own reference cases. Keep the patch
-runtime available until those checks pass. GPU construction with
-validation and no required readback is a separate milestone.
+A private Rust dependency and an application-owned WESL pipeline now
+exercise the [planning and reporting conventions](api_design.md#conventions-to-prove)
+on fixed junctions. The consumer names a global element, checks the
+published revision and recovers from a refusal. Keep slot counts, priority
+encoding, copying and scheduling private. Revisit arbitrary partitions,
+ribbon maintenance and slicing [after Phase 3.5](refactor_plan.md#checkpoint-b-choose-the-first-device-workload).
 
 #### F1. Report only published splits
 
@@ -481,14 +478,25 @@ lookup and carrying the edited surface into another operation remain open.
 
 ### G. Compare the two runtimes
 
-The [face queries](face_queries.md#compare-the-two-runtimes) compare
-the same positions and triangles across the public APIs. A separate
-single-pass control measures the legacy patch layout with the same
-Nibe math. Keep independent face reads on the packed workgroup
-layout. Test flips separately, with fresh inputs at each size and
-checks on the resulting topology and number of edits completed.
-Only the existing patch runtime is available for the comparison.
-The junction fixture still needs a general partitioner.
+**G1. Face geometry measured on Metal.** The [comparison](face_queries.md#compare-the-two-runtimes)
+uses the same positions and triangles across the public APIs. A separate
+single-pass control measures the legacy patch layout with the same Nibe
+math. Keep independent face reads on the packed workgroup layout.
+
+**G2. Flip comparison next.** Extend the [existing harness](../src/gpu/spike_bench.rs).
+Start each run from fresh copies of the same input. Compare one round of
+requests for every edge separately from settling a mesh. Record elapsed
+GPU time, wall time, completed flips, outstanding requests, capacity
+refusals and remaining violations as applicable. Validate topology after
+each run. Different valid choices may complete different amounts of work.
+Include individual surfaces and batches and report where a device or
+algorithm limit prevents a run.
+
+Use the frozen patch runtime for both comparisons. The public device
+tier does not exist yet. G2 ends this investigation until the
+[workgroup algorithms](../ROADMAP.md#phase-35-workgroup-algorithms-and-tools)
+have exercised the relevant limits. Keep the fixed junction cases as
+regression tests in the meantime.
 
 ### Portability in parallel
 
@@ -680,8 +688,9 @@ the continuous height and scalar errors independently of ranking.
 
 The [pair](device_pair.md) and [junction](#phase-40-experiment) examples
 reuse the local workgroup split kernel. The driver handles ownership,
-global IDs, errors and publication across patches. See [stage E](#e-measure-the-cost-before-defining-the-device-api)
-for the measurements needed before generalizing the driver.
+global IDs, errors and publication across patches. [Stage E](#e-measure-the-cost-before-defining-the-device-api)
+measured fixed layouts. [Checkpoint B](refactor_plan.md#checkpoint-b-choose-the-first-device-workload)
+will select the application that should guide a general driver.
 
 ## Reproducing earlier measurements
 
