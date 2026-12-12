@@ -160,9 +160,13 @@ limit. [An i128 oracle](../tests/flat_grid.rs) checks 4,144 cases on
 Metal. Rotating a square through four vertex numberings and rerunning
 the flip pass keeps the same geometric diagonal.
 
-Keep adaptive heightfield refinement as the
-acceptance test for 2.7. Capacity growth between dispatches,
-constraint recovery and selective updates need separate tests.
+[Growth between dispatches](../src/flat/gpu/growth.rs) copies old
+capacity ranges, live GPU counts and revisions to a larger layout.
+[Integration tests](../tests/flat_gpu.rs) cover a shifted descriptor table,
+padded attribute bases and a producer in the same command buffer.
+
+Keep adaptive heightfield refinement as the acceptance test for 2.7.
+Constraint recovery and selective updates need separate tests.
 Collapses and ID reuse stay deferred. Before sharing a driver with the
 device tier, demonstrate a cross-patch edit with stale ribbon data and a
 neighbor out of capacity.

@@ -98,13 +98,14 @@ pub struct BufferSizes {
 /// fixed across edits. Read current counts and revisions from the GPU.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BatchLayout {
+    table_base: u32,
     meshes: Vec<MeshDesc>,
     sizes: BufferSizes,
 }
 
 impl BatchLayout {
     // The packer or layout validator has proved all endpoints fit in u32.
-    fn checked(meshes: Vec<MeshDesc>, mesh_words: u32) -> Self {
+    fn checked(meshes: Vec<MeshDesc>, mesh_words: u32, table_base: u32) -> Self {
         let mut sizes = BufferSizes {
             mesh_words,
             claim_words: 0,
@@ -127,7 +128,11 @@ impl BatchLayout {
                 .edit_words
                 .max(d.edit_base + flip_edit_words(d.edge_capacity) as u32);
         }
-        Self { meshes, sizes }
+        Self {
+            table_base,
+            meshes,
+            sizes,
+        }
     }
 
     /// Check only the layout of a packed topology, including disjoint
@@ -136,7 +141,66 @@ impl BatchLayout {
     pub fn from_words(words: &[u32]) -> Result<Self, LayoutError> {
         let bound_words = fit(words.len() as u64)?;
         let meshes = check_layout(words, u32::MAX, u32::MAX)?;
-        Ok(Self::checked(meshes, bound_words))
+        Ok(Self::checked(meshes, bound_words, words[4]))
+    }
+
+    /// Plan a new compact layout with one absolute capacity per mesh.
+    /// Every capacity must cover its old allocation, including spare rows.
+    /// Padding and bases can change. Counts and revisions in this snapshot
+    /// still describe the original upload. The GPU owns their live values.
+    /// This method only plans storage and does not move data.
+    pub fn grow_to(&self, capacities: &[Counts]) -> Result<Self, LayoutError> {
+        use crate::ElementKind;
+        if capacities.len() != self.meshes.len() {
+            return Err(LayoutError::MeshCount {
+                expected: self.meshes.len(),
+                actual: capacities.len(),
+            });
+        }
+        let mut inputs = Vec::with_capacity(capacities.len());
+        for (mesh, (old, &cap)) in self.meshes.iter().zip(capacities).enumerate() {
+            for (kind, required, requested) in [
+                (ElementKind::Vertex, old.vertex_capacity, cap.vertices),
+                (ElementKind::Edge, old.edge_capacity, cap.edges),
+                (ElementKind::Face, old.face_capacity, cap.faces),
+            ] {
+                if requested < required {
+                    return Err(LayoutError::Shrink { mesh, kind });
+                }
+            }
+            // Plan with no live rows so we need no topology or readback.
+            inputs.push(MeshInput::new(0, &[]).with_spare(cap));
+        }
+        let mut layout = BatchPlan::new(&inputs)?.layout;
+        for (old, new) in self.meshes.iter().zip(&mut layout.meshes) {
+            new.vertex_count = old.vertex_count;
+            new.edge_count = old.edge_count;
+            new.face_count = old.face_count;
+            new.revision = old.revision;
+        }
+        Ok(layout)
+    }
+
+    fn descriptor_at(&self, mesh: usize) -> usize {
+        self.table_base as usize + mesh * DESC_WORDS
+    }
+
+    // Shared by CPU packing and the compact prefix of a GPU relocation.
+    fn write_prefix(&self, words: &mut [u32]) {
+        words[..HEADER_WORDS].copy_from_slice(&[
+            MESH_MAGIC,
+            MESH_LAYOUT_VERSION,
+            self.sizes.mesh_words,
+            self.meshes.len() as u32,
+            self.table_base,
+            DESC_WORDS as u32,
+            0,
+            0,
+        ]);
+        for (m, d) in self.meshes.iter().enumerate() {
+            let at = self.descriptor_at(m);
+            words[at..at + DESC_WORDS].copy_from_slice(&d.words());
+        }
     }
 
     /// Initial descriptors, in mesh ID order.
@@ -231,7 +295,7 @@ impl<'a> BatchPlan<'a> {
             descs.push(d);
         }
         Ok(Self {
-            layout: BatchLayout::checked(descs, fit(next)?),
+            layout: BatchLayout::checked(descs, fit(next)?, HEADER_WORDS as u32),
             triangles: inputs.iter().map(|m| m.triangles).collect(),
         })
     }
@@ -250,19 +314,8 @@ impl<'a> BatchPlan<'a> {
             .try_reserve_exact(sizes.mesh_words as usize)
             .map_err(|_| LayoutError::Allocation)?;
         words.resize(sizes.mesh_words as usize, INVALID);
-        words[..HEADER_WORDS].copy_from_slice(&[
-            MESH_MAGIC,
-            MESH_LAYOUT_VERSION,
-            sizes.mesh_words,
-            self.layout.meshes.len() as u32,
-            HEADER_WORDS as u32,
-            DESC_WORDS as u32,
-            0,
-            0,
-        ]);
-        for (m, (d, triangles)) in self.layout.meshes.iter().zip(self.triangles).enumerate() {
-            let at = HEADER_WORDS + DESC_WORDS * m;
-            words[at..at + DESC_WORDS].copy_from_slice(&d.words());
+        self.layout.write_prefix(&mut words);
+        for (d, triangles) in self.layout.meshes.iter().zip(self.triangles) {
             write_relations(&mut words, d, triangles)?;
         }
         Ok(Batch {
@@ -289,7 +342,7 @@ impl Batch {
     pub fn from_words(words: Vec<u32>) -> Result<Self, ValidationError> {
         let bound_words = fit(words.len() as u64).map_err(ValidationError::Layout)?;
         let meshes = validate_packed(&words, u32::MAX, u32::MAX, &[])?;
-        let layout = BatchLayout::checked(meshes, bound_words);
+        let layout = BatchLayout::checked(meshes, bound_words, words[4]);
         Ok(Self { words, layout })
     }
     /// Descriptors and sizes for these words.
@@ -315,6 +368,12 @@ impl std::fmt::Display for LayoutError {
             ),
             Self::NotManifold { mesh, reason } => {
                 write!(f, "mesh {mesh} is not an oriented manifold ({reason})")
+            }
+            Self::MeshCount { expected, actual } => {
+                write!(f, "expected {expected} capacity requests, got {actual}")
+            }
+            Self::Shrink { mesh, kind } => {
+                write!(f, "growth would shrink {kind:?} capacity for mesh {mesh}")
             }
             Self::TooLarge => f.write_str("packed mesh or scratch exceeds u32 address space"),
             Self::Allocation => f.write_str("cannot allocate packed topology"),

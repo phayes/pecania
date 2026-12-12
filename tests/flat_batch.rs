@@ -240,3 +240,73 @@ fn import_checks_shifted_descriptor_table_and_aliasing() {
         }))
     ));
 }
+
+#[test]
+fn growth_planning_preserves_the_upload_snapshot_and_checks_every_capacity() {
+    let old = Counts {
+        vertices: 5,
+        edges: 6,
+        faces: 3,
+    };
+    let mesh = MeshInput::new(3, &TRIANGLE).with_spare(Counts {
+        vertices: 2,
+        edges: 3,
+        faces: 2,
+    });
+    let plan = BatchPlan::new(&[mesh, mesh]).unwrap();
+    let layout = plan.layout();
+    assert_eq!(layout.grow_to(&[old, old]).unwrap(), *layout);
+    for (kind, shrink) in [
+        (ElementKind::Vertex, Counts { vertices: 4, ..old }),
+        (ElementKind::Edge, Counts { edges: 5, ..old }),
+        (ElementKind::Face, Counts { faces: 2, ..old }),
+    ] {
+        assert_eq!(
+            layout.grow_to(&[old, shrink]),
+            Err(LayoutError::Shrink { mesh: 1, kind })
+        );
+    }
+    assert_eq!(
+        layout.grow_to(&[old]),
+        Err(LayoutError::MeshCount {
+            expected: 2,
+            actual: 1
+        })
+    );
+    for huge in [
+        Counts {
+            vertices: u32::MAX,
+            ..old
+        },
+        Counts {
+            edges: u32::MAX,
+            ..old
+        },
+        Counts {
+            faces: u32::MAX,
+            ..old
+        },
+    ] {
+        assert_eq!(layout.grow_to(&[huge, old]), Err(LayoutError::TooLarge));
+    }
+    let large = Counts {
+        vertices: 150,
+        edges: 350,
+        faces: 200,
+    };
+    let grown = layout.grow_to(&[large, old]).unwrap();
+    assert_eq!(
+        grown.sizes().rows,
+        Counts {
+            vertices: 155,
+            edges: 356,
+            faces: 203
+        }
+    );
+    let d = grown.meshes()[1];
+    assert_eq!((d.vertex_base, d.edge_base, d.face_base), (150, 350, 200));
+    assert_eq!((d.vertex_count, d.edge_count, d.face_count), (3, 3, 1));
+    assert_eq!(d.vertex_capacity, 5);
+    assert_eq!(d.claim_base, 155);
+    assert_eq!(d.edit_base, 16 + 6 * 350);
+}

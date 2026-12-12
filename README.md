@@ -375,6 +375,33 @@ See the [split tests](examples/support/split_tests.rs) for reverse
 boundary storage, a closed tetrahedron, all nine pairs of triangle
 rotations, conflict retries and deterministic capacity cuts.
 
+### Grow a batch between dispatches
+
+With `flat-gpu`, a caller can reserve more capacity for specific meshes
+without reading counts back. Growth is explicit. It allocates new backing
+buffers on the host and copies the live batch on the GPU.
+
+1. Call `gpu.layout().grow_to(&capacities)` with one absolute
+   `Counts` per mesh. Include all old capacity, even if it was spare at
+   upload. Use the returned sizes to allocate new application arrays.
+2. Pass `gpu.prepare_growth(device, &capacities, &copies)` one
+   `AttributeCopy` per array to keep. Each copy needs a whole storage
+   source with `COPY_SRC` and a distinct whole storage destination with
+   `COPY_DST`. Use a positive four-byte-aligned row size. For corner UVs
+   stored as three `vec2f` per face use 24 bytes per face. Pack each
+   array by one element kind. Mixed-domain arrays need a custom transfer.
+3. After recording the old writers, call `growth.encode(encoder)`.
+   Use the returned `GpuBatch` and new attribute arrays to bind subsequent
+   passes. Submit them in order. Keep both sets of buffers alive through
+   their GPU use and budget for both allocations.
+
+Counts, revisions and local IDs survive the move. Prepared passes, scratch
+and cached absolute row indices belong to the old allocation. Imported
+padding can disappear. Every old capacity row is copied. Initialize new
+rows before publishing them. The CPU descriptors still show counts and
+revisions at initial upload. See the [API](src/flat/gpu/growth.rs) and
+[one-submission test](tests/flat_gpu.rs).
+
 ### Workgroup shaders
 
 - [Validate topology](shaders/flat/validate.wesl) before editing meshes
@@ -663,8 +690,8 @@ must be refreshed after edits. If your own kernel edits an editable mesh, call
   owned elements; ribbon copies may have incomplete neighborhoods.
 - Patch ownership and local slot order are implementation details. Handles are
   mesh-relative and must not be used with another mesh.
-- Edge flips are the only edit. Edge splits, face insertion and collapses
-  are not currently supported.
+- The patch runtime only supports edge flips. The workgroup tier also
+  supports edge splits and interior face insertion. Collapses are pending.
   Performance and portability beyond the tested Metal backend remain under
   evaluation.
 

@@ -54,7 +54,8 @@ shared fan traversal, validation and reductions on Metal. The
 a custom flip rule and corner UVs. [Face insertion](examples/insert.rs)
 now exercises ordered growth, constraints and caller attributes.
 [Edge splits](examples/split.rs) cover interior and boundary rounds.
-Refinement (2.7) now has [exact projected flip decisions](shaders/flat/grid.wesl).
+Refinement (2.7) now has [exact projected flip decisions](shaders/flat/grid.wesl)
+and [capacity growth between dispatches](src/flat/gpu/growth.rs).
 
 Edge flips are built as library code (refactor phase 1, 8 December 2026):
 binding-free WESL under `shaders/flat/` for the packed layout, the edge

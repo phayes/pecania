@@ -137,6 +137,13 @@ pub enum LayoutError {
     NotManifold { mesh: usize, reason: String },
     /// A buffer or index would not fit in `u32`.
     TooLarge,
+    /// Growth needs one capacity request per mesh, in mesh order.
+    MeshCount { expected: usize, actual: usize },
+    /// Growth cannot discard old capacity because the GPU may have filled it.
+    Shrink {
+        mesh: usize,
+        kind: crate::ElementKind,
+    },
     /// The packed topology buffer could not be allocated.
     Allocation,
     /// The header is not a valid one for these sizes; `reason` says why.

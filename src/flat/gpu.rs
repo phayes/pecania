@@ -20,6 +20,9 @@
 //!     Ok(pass.reports().clone())
 //! }
 //! ```
+mod growth;
+pub use growth::{AttributeCopy, Growth, GrowthError};
+
 use super::{Batch, BatchLayout, ValidationReport};
 use std::fmt;
 use wgpu::util::DeviceExt;
@@ -43,6 +46,8 @@ pub enum SetupError {
     },
     /// A buffer is missing the STORAGE usage.
     NotStorage { resource: &'static str },
+    /// A relocation source or destination lacks the required copy usage.
+    MissingCopyUsage { resource: &'static str },
     /// Bindings must consist of whole u32 words.
     PartialWord { resource: &'static str, bytes: u64 },
     /// Two roles that must not alias refer to the same buffer.
@@ -68,10 +73,11 @@ impl fmt::Display for SetupError {
                 "{resource} needs {needed} bytes, binding has {available}"
             ),
             Self::NotStorage { resource } => write!(f, "{resource} needs STORAGE usage"),
+            Self::MissingCopyUsage { resource } => write!(f, "{resource} needs copy usage"),
             Self::PartialWord { resource, bytes } => {
                 write!(f, "{resource} has {bytes} bytes, expected whole u32 words")
             }
-            Self::AliasedBuffers => f.write_str("mesh and scratch must be different buffers"),
+            Self::AliasedBuffers => f.write_str("incompatible roles must use distinct buffers"),
             Self::ZeroLanes => f.write_str("workgroup size must be positive"),
         }
     }
