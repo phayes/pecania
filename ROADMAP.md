@@ -66,7 +66,8 @@ kernels](shaders/kernels/), a [runtime](src/flat/gpu.rs) and a
 [Contraction rounds](docs/collapse.md) and [heightfield simplification](docs/simplification.md)
 exercise coarsening, cluster costs, feature preservation and an independent
 error measurement. The [first device experiment](docs/device_pair.md)
-checks agreement across a pair of overlapping patches.
+checks agreement across a pair of overlapping patches and splits a
+seam edge with one publication decision for both copies.
 
 Edge flips are built as library code (refactor phase 1, 8 December 2026):
 binding-free WESL under `shaders/flat/` for the packed layout, the edge
@@ -434,6 +435,8 @@ item 2.4 is the separate transaction for edits that add elements.
   valid mesh and containment mean across patches and which validator
   checks them. The [two-patch experiment](docs/device_pair.md) covers
   strict local validation, global identity, owner fans and replica checks.
+  A [cross-patch split](docs/device_pair.md#splitting-one-seam-edge)
+  preserves both originals on insufficient space or a failed trial.
 - [ ] 4.1 Build it: queries and flips at parity with the legacy tests, plus
   cross-patch splits and insertions, patch slicing and capacity growth
   across patches with their own acceptance tests.

@@ -61,7 +61,7 @@ topology, [validate it](#upload-and-validate-with-wgpu) before use.
 | [simplify](examples/simplify.rs) | Coarsen integer heightfields with [quadric costs](docs/simplification.md) and protected feature edges |
 | [recover](examples/recover.rs) | Recover a missing constraint between existing vertices |
 | [heightfield](examples/heightfield.rs) | Refine samples to a vertical error tolerance and preserve a coarser level |
-| [patch_pair](examples/patch_pair.rs) | Check agreement between two overlapping patches in a [device tier experiment](docs/device_pair.md) |
+| [patch_pair](examples/patch_pair.rs) | [Split a seam](docs/device_pair.md) across two overlapping patches and publish both together |
 
 Use the same command with the desired example name.
 

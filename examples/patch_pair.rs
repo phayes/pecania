@@ -4,7 +4,7 @@
 mod support;
 use mopmesh::{
     flat::{
-        Batch, Counts, INVALID, MeshInput, ValidationRules,
+        Batch, BatchLayout, Counts, INVALID, MeshInput, ValidationRules,
         gpu::{GpuBatch, Validator},
     },
     wgpu,
@@ -121,8 +121,17 @@ struct PairBatch {
     expected: Vec<Tags>,
 }
 
+const SPARE: Counts = Counts {
+    vertices: 1,
+    edges: 3,
+    faces: 2,
+};
+
 impl PairBatch {
     fn build(cases: &[Case]) -> Self {
+        Self::with_spare(cases, |_| SPARE)
+    }
+    fn with_spare(cases: &[Case], spare: impl Fn(usize) -> Counts) -> Self {
         let grid = Grid::new();
         let patches: Vec<_> = cases
             .iter()
@@ -130,12 +139,9 @@ impl PairBatch {
             .collect();
         let inputs: Vec<_> = patches
             .iter()
-            .map(|p| {
-                MeshInput::new(p.vertices.len() as u32, &p.triangles).with_spare(Counts {
-                    vertices: 1,
-                    edges: 3,
-                    faces: 2,
-                })
+            .enumerate()
+            .map(|(i, p)| {
+                MeshInput::new(p.vertices.len() as u32, &p.triangles).with_spare(spare(i))
             })
             .collect();
         let topology = Batch::build(&inputs).unwrap();
@@ -217,35 +223,199 @@ impl PairBatch {
     }
 }
 
-fn inspect(device: &wgpu::Device, queue: &wgpu::Queue, batch: &PairBatch, lanes: u32) -> Vec<u32> {
-    let gpu = GpuBatch::upload(device, &batch.topology).unwrap();
-    let rows = storage(device, "global IDs and labels", &batch.rows);
+type Requests = [Tags; 2];
+
+fn requests() -> Requests {
+    let g = Grid::new();
+    [
+        [g.edges[&edge(7, 12)], 0, 20, 0],
+        [g.edges[&edge(2, 7)], 0, 10, 0],
+    ]
+}
+
+struct Trial {
+    before: Vec<u32>,
+    decisions: Vec<[u32; 5]>,
+    observed: Vec<[Tags; 2]>,
+    words: Vec<u32>,
+    rows: Vec<Tags>,
+}
+
+impl Trial {
+    // Compare what the consumer actually saw with the authoritative
+    // buffer selected by the decision. A refused input has no readers.
+    fn check_observations(&self, batch: &PairBatch) {
+        let layout = BatchLayout::from_words(&self.words).unwrap();
+        for (m, seen) in self.observed.iter().enumerate() {
+            let (d, rows) = match self.decisions[m / 2][0] {
+                INVALID => {
+                    assert_ne!(self.before[m / 2], 0);
+                    assert_eq!(self.decisions[m / 2][4], INVALID);
+                    assert_eq!(*seen, [[INVALID; 4]; 2]);
+                    continue;
+                }
+                0 => (&batch.topology.layout().meshes()[m], &batch.rows),
+                1 => (&layout.meshes()[m], &self.rows),
+                _ => panic!("unrecognized bank"),
+            };
+            assert_eq!(d.revision, self.decisions[m / 2][4]);
+            let last = d.vertex_base + d.edge_base + d.face_base + d.vertex_count - 1;
+            assert_eq!(
+                seen[0],
+                [d.vertex_count, d.edge_count, d.face_count, d.revision]
+            );
+            assert_eq!(seen[1], rows[last as usize]);
+        }
+    }
+}
+
+fn run(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    batch: &PairBatch,
+    requests: &[Requests],
+    lanes: u32,
+) -> Trial {
+    let n = batch.expected.len();
+    assert_eq!(requests.len(), n);
+    let original = GpuBatch::upload(device, &batch.topology).unwrap();
+    let original_rows = storage(device, "original labels", &batch.rows);
+    let temporary = |label, src: &wgpu::Buffer| {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: src.size(),
+            usage: src.usage(),
+            mapped_at_creation: false,
+        })
+    };
+    let mesh = temporary("trial topology", original.mesh());
+    let rows = temporary("trial labels", &original_rows);
     let specs = storage(device, "expected surface ranges", &batch.expected);
-    let status = storage(device, "pair checks", &vec![INVALID; batch.expected.len()]);
+    let status = storage(device, "pair checks", &vec![INVALID; n]);
+    let jobs = storage(device, "requests", requests);
+    let bids = storage(device, "patch bids", &vec![INVALID; n * 2]);
+    let decisions = storage(device, "bank selection", &vec![[INVALID; 5]; n]);
+    let observed = storage(device, "GPU observations", &vec![[0u32; 4]; n * 4]);
     let strict = Validator::with_rules(device, lanes, ValidationRules::simplicial()).unwrap();
-    let check = strict.for_batch(&gpu).unwrap();
+    let check = strict
+        .prepare(original.layout(), &mesh, original.claims())
+        .unwrap();
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("two local patches"),
         source: wgpu::ShaderSource::Wgsl(support::shader("patch_pair").into()),
     });
-    let pass = Pass::new(
-        device,
-        &module,
+    let config = Some(WorkgroupConfig::linear(lanes).with_scratch_words(lanes));
+    let pass = |name, cfg, buffers: &[(u32, &wgpu::Buffer)]| {
+        Pass::new(device, &module, name, cfg, buffers)
+    };
+    let inspect = pass(
         "inspect",
-        Some(WorkgroupConfig::linear(lanes).with_scratch_words(lanes)),
+        config,
         &[
-            (0, gpu.mesh()),
+            (0, &mesh),
             (1, &rows),
             (2, check.reports()),
             (3, &specs),
             (4, &status),
         ],
     );
+    let bid = pass(
+        "bid",
+        None,
+        &[
+            (0, &mesh),
+            (1, &rows),
+            (3, &specs),
+            (4, &status),
+            (5, &jobs),
+            (6, &bids),
+        ],
+    );
+    let stage = pass(
+        "stage",
+        config,
+        &[(0, &mesh), (1, &rows), (3, &specs), (5, &jobs), (6, &bids)],
+    );
+    let publish = pass(
+        "publish",
+        config,
+        &[
+            (0, &mesh),
+            (1, &rows),
+            (2, check.reports()),
+            (3, &specs),
+            (4, &status),
+            (5, &jobs),
+            (6, &bids),
+            (7, &decisions),
+        ],
+    );
+    let observe = pass(
+        "observe",
+        None,
+        &[
+            (0, &mesh),
+            (1, &rows),
+            (3, &specs),
+            (7, &decisions),
+            (8, original.mesh()),
+            (9, &original_rows),
+            (10, &observed),
+        ],
+    );
+
+    let pairs = n as u32;
     let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.clear_buffer(&decisions, 0, None);
+    encoder.copy_buffer_to_buffer(original.mesh(), 0, &mesh, 0, mesh.size());
+    encoder.copy_buffer_to_buffer(&original_rows, 0, &rows, 0, rows.size());
+    encoder.clear_buffer(&bids, 0, None);
     check.encode(&mut encoder);
-    pass.encode(&mut encoder, batch.expected.len() as u32);
-    let values = support::finish(device, queue, encoder, &[&status]);
-    take(&mut values.as_slice(), batch.expected.len())
+    inspect.encode(&mut encoder, pairs);
+    bid.encode(&mut encoder, 2 * pairs);
+    stage.encode(&mut encoder, 2 * pairs);
+    check.encode(&mut encoder);
+    publish.encode(&mut encoder, pairs);
+    observe.encode(&mut encoder, 2 * pairs);
+
+    // The extra copies are only here to test that the old snapshot
+    // is untouched and a consumer sees the selected pair as a unit.
+    let values = support::finish(
+        device,
+        queue,
+        encoder,
+        &[
+            &status,
+            &decisions,
+            &observed,
+            &mesh,
+            &rows,
+            original.mesh(),
+            &original_rows,
+        ],
+    );
+    let mut words = values.as_slice();
+    let len = batch.topology.words().len();
+    let trial = Trial {
+        before: take(&mut words, n),
+        decisions: take(&mut words, n),
+        observed: take(&mut words, 2 * n),
+        words: take(&mut words, len),
+        rows: take(&mut words, batch.rows.len()),
+    };
+    assert_eq!(&words[..len], batch.topology.words());
+    assert_eq!(&words[len..], bytemuck::cast_slice::<_, u32>(&batch.rows));
+    trial.check_observations(batch);
+    trial
+}
+
+#[cfg(test)]
+fn inspect(device: &wgpu::Device, queue: &wgpu::Queue, batch: &PairBatch, lanes: u32) -> Vec<u32> {
+    let disabled = vec![[[INVALID; 4]; 2]; batch.expected.len()];
+    let trial = run(device, queue, batch, &disabled, lanes);
+    assert_eq!(trial.words, batch.topology.words());
+    assert_eq!(trial.rows, batch.rows);
+    trial.before
 }
 
 const CASES: [Case; 15] = [
@@ -268,57 +438,23 @@ const CASES: [Case; 15] = [
 
 fn main() {
     let (device, queue) = support::device();
-    let checks = inspect(&device, &queue, &PairBatch::build(&CASES), 64);
-    for (case, code) in CASES.into_iter().zip(checks) {
-        println!("{case:?} returned {code:#04x}");
-        assert_eq!(case == Case::Clean, code == 0);
+    let mut jobs = [requests(); CASES.len()];
+    jobs[CASES.len() - 1][0][3] = 1; // simulate one lost update
+    let trial = run(&device, &queue, &PairBatch::build(&CASES), &jobs, 64);
+    for (i, case) in CASES.iter().enumerate() {
+        let [bank, result, _, bits, _] = trial.decisions[i];
+        let selection = match bank {
+            0 => "original",
+            1 => "updated",
+            _ => "invalid input",
+        };
+        println!("{case:?} -> {selection} (result {result}, checks {bits:#04x})");
+        assert_eq!(*case == Case::Clean, bank != INVALID);
     }
+    assert_eq!(trial.decisions[0], [1, 0, jobs[0][0][0], 0, 1]);
+    assert_eq!(trial.decisions.last().unwrap()[0], 0);
 }
 
-#[test]
-#[ignore = "needs a GPU"]
-fn locally_valid_overlaps_require_complete_matching_owners() {
-    let (device, queue) = support::device();
-    let mut batch = PairBatch::build(&CASES);
-    // Valid-looking spare rows must be ignored, even when they duplicate
-    // owners or appear to supply a missing vertex.
-    for d in batch.topology.layout().meshes() {
-        let base = d.vertex_base + d.edge_base + d.face_base;
-        batch.rows[(base + d.vertex_count) as usize] = [20, 0, 0, 0];
-        batch.rows[(base + d.vertex_capacity + d.edge_count) as usize] = [0, 1, 0, 0];
-    }
-    for lanes in [1, 3, 64, 128, 256] {
-        let checks = inspect(&device, &queue, &batch, lanes);
-        assert_eq!(
-            checks,
-            [0, 10, 12, 12, 8, 8, 48, 32, 8, 4, 8, 4, 4, 2, 0],
-            "{lanes} lanes"
-        );
-    }
-}
-
-#[test]
-#[ignore = "needs a GPU"]
-fn validate_consistency_without_assuming_the_original_owner_map() {
-    let (device, queue) = support::device();
-    let mut batch = PairBatch::build(&[Case::Clean; 2]);
-    let seam = Grid::new().edges[&edge(7, 12)];
-    for (m, d) in batch.topology.layout().meshes().iter().enumerate() {
-        let base = (d.vertex_base + d.edge_base + d.face_base + d.vertex_capacity) as usize;
-        let row = batch.rows[base..base + d.edge_count as usize]
-            .iter_mut()
-            .find(|r| r[0] == seam)
-            .unwrap();
-        if m < 2 {
-            // Both sides agree to reassign an edge with two complete fans.
-            row[1] = 1;
-        } else if m == 3 {
-            // Represent that same edge by two different IDs, each with
-            // exactly one owner. Counts alone would pass.
-            row[0] = batch.expected[1][1];
-            row[1] = 1;
-            batch.expected[1][1] += 1;
-        }
-    }
-    assert_eq!(inspect(&device, &queue, &batch, 3), [0, 8 | 16]);
-}
+#[cfg(test)]
+#[path = "support/patch_pair_tests.rs"]
+mod tests;

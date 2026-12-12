@@ -200,6 +200,7 @@ the continuous height and scalar errors independently of ranking.
 ## 7. Device tier
 
 The [first device experiment](device_pair.md) checks local meshes,
-overlap, owner coverage and stale ribbon data. Before sharing a driver
-between tiers, demonstrate a cross-patch edit with a neighbor out of
-capacity and recovery after a partially staged edit.
+overlap, owner coverage and stale ribbon data. A seam split exercises
+capacity failure and a partially staged edit. It uses the workgroup
+split kernel in both copies, with a separate driver for ownership,
+global IDs, failure handling and publication.

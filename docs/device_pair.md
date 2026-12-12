@@ -96,3 +96,58 @@ expensive. Benchmark sparse resubmission of losers and batching multiple
 changes inside one claimed patch before selecting a general scheduler.
 The two-patch case alone cannot decide throughput, slicing, or the
 switchover point for large meshes.
+
+## Splitting one seam edge
+
+Two requests per pair compete for one split. The first pass inspects
+the input copy. Workgroups in the next pass each assess one request
+against both patches. They require the requested revision, a seam edge
+with two incident faces in both copies, an exactly representable midpoint,
+and room for one vertex, three edges and two faces on each side.
+
+The two patch claim words start at zero. Each acceptable request applies
+`atomicMax` to both with the unsigned ticket 2 × (priority + 1) − slot.
+Priority ranges from zero through 2³¹−2. Slot zero wins ties. Both words
+must agree on a nonzero ticket. The low bit then identifies the winner.
+This is one bounded round with no waiting. Each candidate has the same
+two-patch footprint here, so a reduction over the two requests would
+also suffice. The test exercises concurrent bids on both patch words.
+
+Each workgroup edits its **own** trial patch using the existing
+[split functions](../shaders/flat/split.wesl). The two views start from
+one vector of global counts, so they allocate the same IDs without an
+inter-group counter. A local edge keeps the half at its first endpoint.
+The global ID follows the half at the smaller global endpoint instead.
+The same rule applies to the incident triangles. The directed side of
+the original edge from smaller to larger global endpoint gets the first
+new spoke and child. Both edge halves inherit the feature. Children
+inherit their own parent's material, and spokes have no feature.
+
+After the edits, repeat strict validation and the entire overlap check
+at the prospective counts and revision. A single record per pair chooses
+the visible bank for **both patches and their attributes**. The decision
+is consumed only in later dispatches. There are no concurrent readers
+and no CPU decision between passes. The original buffers never serve
+as destinations for trial writes.
+
+| Outcome | Bank observed by the next pass |
+| --- | --- |
+| Validated update | Trial |
+| Invalid original pair | Neither, input needs repair |
+| No eligible bid or insufficient room | Original |
+| Failed local or pair postcondition | Original, discard the trial |
+
+[Tests](../examples/support/patch_pair_tests.rs) reconstruct the expected
+result directly from the original unpartitioned triangles. They check
+all owner and replica rows, rebuild the surface from the 26 owner faces,
+and compare the original buffers byte for byte. A GPU consumer reads
+both sets of counts, revisions and final vertex records through the
+decision. Clear the record before reusing a trial. A reader checks the
+outcome, bank and visible revision against both the expected snapshot
+and the selected descriptor. A cleared record cannot authorize a read.
+Cases include a lost update on one side, corrupt connectivity
+and a mismatched feature after mutation. The 17 pairs give identical
+trial storage, decisions and observations at all five lane counts on
+Metal. Other tests cover stale decisions, odd coordinates, extreme
+midpoints, duplicate requests and priorities either side of the limit.
+Full copies, exhaustive validation and readback for testing are expensive.

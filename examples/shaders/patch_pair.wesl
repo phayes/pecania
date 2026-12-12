@@ -6,7 +6,11 @@ public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32, reduce_or_u32};
 import workgroup::scratch::scratch_max_missing;
-import mopmesh::flat::layout::{INVALID, MeshDesc, mesh_desc_checked_rows, edge_vertices, face_edges};
+import mopmesh::flat::layout::{
+    INVALID, MeshDesc, mesh_desc_checked_rows, edge_vertices, face_edges,
+    set_mesh_growth, set_edge_vertices,
+};
+import mopmesh::flat::split::{SplitOffer, split_offer, split_delta, split_initialize, split_commit};
 import mopmesh::flat::query::{face_corners, edge_is_boundary};
 import mopmesh::flat::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
 
@@ -157,4 +161,195 @@ fn inspect_pair(pair: u32, spec: vec4u, ctx: WorkgroupContext) -> u32 {
 fn inspect(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let result = inspect_pair(group.x, expected[group.x], ctx);
     if ctx.index == 0u { status[group.x] = result; }
+}
+
+// Two requests per pair. Fields are seam edge ID, input revision,
+// priority and optional test fault. Every eligible request bids on
+// BOTH patches. One patch claim word per patch, cleared before bidding.
+@group(0) @binding(5) var<storage, read> requests: array<vec4u>;
+@group(0) @binding(6) var<storage, read_write> bids: array<atomic<u32>>;
+// Bank (0 original, 1 trial, INVALID if input failed), outcome, edge,
+// diagnostic bits and visible revision. One record governs both copies.
+// The host clears every record before staging. All zeroes cannot
+// represent a published trial or a valid fallback.
+struct Decision {
+    bank: u32,
+    outcome: u32,
+    edge: u32,
+    errors: u32,
+    revision: u32,
+}
+@group(0) @binding(7) var<storage, read_write> decisions: array<Decision>;
+
+const PUBLISHED = 0u;
+const BAD_INPUT = 1u;
+const NO_BID = 2u;
+const NO_ROOM = 3u;
+const FAILED_CHECK = 4u;
+const GROWTH = vec3u(1u, 3u, 2u);
+
+fn room(d: MeshDesc) -> bool {
+    let capacity = vec3u(d.vertex_capacity, d.edge_capacity, d.face_capacity);
+    let live = vec3u(d.vertex_count, d.edge_count, d.face_count);
+    return all(capacity - live >= GROWTH);
+}
+
+fn can_split(p: View, id: u32) -> bool {
+    if !room(p.d) { return false; }
+    let e = lookup(p, 1u, id);
+    let q = split_offer(&patches, p.d, e);
+    if !q.ok || q.boundary || rows[p.start.y + e].w != 84u { return false; }
+    let a = rows[p.start.x + q.ends.x].w;
+    let b = rows[p.start.x + q.ends.y].w;
+    // Midpoint must be representable with both coordinates integral.
+    return a != b && ((a ^ b) & 0x00010001u) == 0u;
+}
+
+@compute @workgroup_size(1)
+fn bid(@builtin(workgroup_id) group: vec3u) {
+    let slot = group.x;
+    let pair = slot / 2u;
+    let m = 2u * pair;
+    let r = requests[slot];
+    if status[pair] != 0u || r.y != expected[pair].w
+        || r.y >= INVALID - 1u || r.z >= 0x7fffffffu { return; }
+    for (var side = 0u; side < 2u; side++) {
+        let p = view(mesh_desc_checked_rows(&patches, m + side).desc, side);
+        if !can_split(p, r.x) { return; }
+    }
+    // Higher priority first, then lower request slot. Zero is empty.
+    let ticket = 2u * (r.z + 1u) - slot % 2u;
+    atomicMax(&bids[m], ticket);
+    atomicMax(&bids[m + 1u], ticket);
+}
+
+fn winner(pair: u32) -> u32 {
+    let m = 2u * pair;
+    let ticket = atomicLoad(&bids[m]);
+    if ticket == 0u || ticket != atomicLoad(&bids[m + 1u]) { return INVALID; }
+    return m + (ticket & 1u);
+}
+
+fn transfer(p: View, q: SplitOffer, spec: vec4u) {
+    let delta = split_delta(p.d, q, 0u);
+    let a = rows[p.start.x + q.ends.x];
+    let b = rows[p.start.x + q.ends.y];
+    let old = rows[p.start.y + q.edge];
+    let midpoint = (a.w & b.w) + ((a.w ^ b.w) >> 1u);
+    rows[p.start.x + delta.vertex] = vec4u(spec.x, old.y, spec.w, midpoint);
+
+    // The old edge and each parent triangle retain their global ID
+    // next to the smaller global endpoint, independent of local EV.
+    let reverse = a.x > b.x;
+    let half_edge = vec4u(spec.y, old.yzw);
+    rows[p.start.y + q.edge] = select(old, half_edge, reverse);
+    rows[p.start.y + delta.other] = select(half_edge, old, reverse);
+    for (var k = 0u; k < 2u; k++) {
+        let side = k ^ u32(reverse);
+        let parent = rows[p.start.z + q.faces[k]];
+        let child = vec4u(spec.z + side, parent.yzw);
+        rows[p.start.z + q.faces[k]] = select(parent, child, reverse);
+        rows[p.start.z + delta.children[k]] = select(child, parent, reverse);
+        rows[p.start.y + delta.spokes[k]] = vec4u(spec.y + 1u + side, parent.y, spec.w, 0u);
+    }
+}
+
+// Exactly one workgroup touches each disjoint trial patch. No workgroup
+// observes its neighbor during the edit.
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn stage(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    let m = group.x;
+    let pair = m / 2u;
+    let side = m % 2u;
+    let slot = winner(pair);
+    let request = requests[select(slot, 2u * pair, slot == INVALID)];
+    let spec = expected[pair];
+    let p = view(mesh_desc_checked_rows(&patches, m).desc, side);
+    // Fault 1 simulates losing one half of the update.
+    let active_patch = slot != INVALID && !(side == 1u && request.w == 1u);
+    var q: SplitOffer;
+    if active_patch && ctx.index == 0u {
+        q = split_offer(&patches, p.d, lookup(p, 1u, request.x));
+        split_initialize(&patches, p.d, q, 0u);
+        transfer(p, q, spec);
+        if side == 1u && request.w == 2u { rows[p.start.y + q.edge].w ^= 2u; }
+    }
+    storageBarrier();
+    if active_patch {
+        if ctx.index == 0u {
+            split_commit(&patches, p.d, q, 0u);
+            if side == 1u && request.w == 3u {
+                set_edge_vertices(&patches, p.d, q.edge, vec2u(q.ends.x));
+            }
+        }
+        for (var k = 0u; k < 3u; k++) {
+            for (var i = ctx.index; i < p.size[k] + GROWTH[k]; i += WORKGROUP_SIZE) {
+                rows[p.start[k] + i].z = spec.w + 1u;
+            }
+        }
+    }
+    storageBarrier();
+    if active_patch && ctx.index == 0u {
+        set_mesh_growth(&patches, m, p.size + GROWTH, spec.w + 1u);
+    }
+}
+
+// The strict local validator has run again on the complete trial.
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn publish(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    let pair = group.x;
+    let m = pair * 2u;
+    let slot = winner(pair);
+    let after = expected[pair] + select(vec4u(), vec4u(GROWTH, 1u), slot != INVALID);
+    let post = inspect_pair(pair, after, ctx);
+    if ctx.index != 0u { return; }
+    if status[pair] != 0u {
+        decisions[pair] = Decision(INVALID, BAD_INPUT, INVALID, status[pair], INVALID);
+    } else if slot == INVALID {
+        let fits = room(mesh_desc_checked_rows(&patches, m).desc)
+            && room(mesh_desc_checked_rows(&patches, m + 1u).desc);
+        decisions[pair] = Decision(0u, select(NO_ROOM, NO_BID, fits), INVALID, 0u, expected[pair].w);
+    } else if post != 0u {
+        decisions[pair] = Decision(0u, FAILED_CHECK, requests[slot].x, post, expected[pair].w);
+    } else {
+        decisions[pair] = Decision(1u, PUBLISHED, requests[slot].x, 0u, after.w);
+    }
+}
+
+// A separate GPU consumer resolves both topology and labels through
+// the same decision. Only the trial was bound to the writing passes.
+@group(0) @binding(8) var<storage, read_write> original: array<u32>;
+@group(0) @binding(9) var<storage, read> original_rows: array<vec4u>;
+@group(0) @binding(10) var<storage, read_write> receipts: array<vec4u>;
+
+@compute @workgroup_size(1)
+fn observe(@builtin(workgroup_id) group: vec3u) {
+    let m = group.x;
+    let result = decisions[m / 2u];
+    let bank = result.bank;
+    let valid_choice = (bank == 1u && result.outcome == PUBLISHED)
+        || (bank == 0u && result.outcome >= NO_BID && result.outcome <= FAILED_CHECK);
+    if !valid_choice || result.revision != expected[m / 2u].w + bank {
+        receipts[2u * m] = vec4u(INVALID);
+        receipts[2u * m + 1u] = vec4u(INVALID);
+        return;
+    }
+    var p: View;
+    if bank == 1u {
+        p = view(mesh_desc_checked_rows(&patches, m).desc, m % 2u);
+    } else {
+        p = view(mesh_desc_checked_rows(&original, m).desc, m % 2u);
+    }
+    if p.d.revision != result.revision || p.size.x == 0u {
+        receipts[2u * m] = vec4u(INVALID);
+        receipts[2u * m + 1u] = vec4u(INVALID);
+        return;
+    }
+    let last = p.start.x + p.size.x - 1u;
+    if bank == 1u {
+        receipts[2u * m + 1u] = rows[last];
+    } else {
+        receipts[2u * m + 1u] = original_rows[last];
+    }
+    receipts[2u * m] = vec4u(p.size, p.d.revision);
 }
