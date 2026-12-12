@@ -1172,6 +1172,7 @@ fn flat_export_wgsl() {
         ("patch_pair", false),
         ("patch_junction", false),
         ("patch_junction_edit", false),
+        ("patch_junction_consume", false),
         ("workgroup", false),
         ("insert", false),
         ("split", false),

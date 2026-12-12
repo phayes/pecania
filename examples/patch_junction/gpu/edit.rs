@@ -223,6 +223,7 @@ impl Program {
     }
 }
 
+pub mod device;
 mod growth;
 pub use growth::retry;
 

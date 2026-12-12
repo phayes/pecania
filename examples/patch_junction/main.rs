@@ -121,6 +121,24 @@ fn main() {
                 p.spare.edges = 2;
             }
         });
+        // A caller can observe a final outcome without reading the
+        // scheduler's masks or interpreting a speculative winner.
+        use gpu::edit::device::{Outcome, SplitReport, SplitRequest, Splits};
+        let request = SplitRequest {
+            surface: 0,
+            edge: jobs[0][1][0],
+            revision: 0,
+            tag: 7,
+        };
+        let splits = Splits::prepare(&device, &small, &references[..1], &[request], 64).unwrap();
+        let mut encoder = device.create_command_encoder(&Default::default());
+        splits.encode(&mut encoder);
+        let words = support::finish(&device, &queue, encoder, &[splits.reports()]);
+        let report = SplitReport::for_request(request, &words).unwrap();
+        assert_eq!(report.outcome, Outcome::NeedsCapacity);
+        assert!(report.can_retry());
+        println!("One short patch kept the entire surface at revision 0");
+        // Separately exercise preplanned growth without a host readback.
         let space = capacities(&snapshot);
         let retry = gpu::edit::retry(
             &device,

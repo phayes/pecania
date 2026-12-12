@@ -4,6 +4,10 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import package::patch_junction::{Surface, Element, Report, bases};
+import package::junction_result::{
+    SplitRequest, SplitReport, NO_REPORT, APPLIED, CONTENDED, NEEDS_CAPACITY, STALE_REQUEST,
+    NOT_SUPPORTED, SURFACE_ROLLED_BACK, INVALID_SURFACE, REVISION_EXHAUSTED, split_outcome,
+};
 import mopmesh::workgroup::layout::{
     INVALID, MeshDesc, MeshWords, CheckedMeshDesc, mesh_desc_checked_rows, set_mesh_growth, set_mesh_shrink,
     vertex_edge, edge_vertices, edge_faces, face_edges,
@@ -40,7 +44,7 @@ struct Plan {
 @group(0) @binding(2) var<storage, read> before: array<Surface>;
 @group(0) @binding(3) var<storage, read> source: array<Element>;
 @group(0) @binding(4) var<storage, read> precheck: array<Report>;
-// Global edge, input revision, priority (30 bits), reserved.
+// Global edge, input revision, priority (30 bits), application request tag.
 @group(0) @binding(5) var<storage, read> jobs: array<vec4u>;
 @group(0) @binding(6) var<storage, read_write> claims: array<atomic<u32>>;
 @group(0) @binding(7) var<storage, read_write> plans: array<Plan>;
@@ -323,6 +327,9 @@ const ORIGINAL = 1u;
 const PUBLISHED = 2u;
 const REJECTED = 3u;
 const INVALID_INPUT = 4u;
+// The original is readable before publication, but no request has a
+// final outcome yet. In particular old plan words cannot authorize a retry.
+const PENDING = 5u;
 @group(0) @binding(11) var<storage, read_write> decisions: array<vec4u>;
 
 // Install a valid fallback before touching the trial. Refresh this on
@@ -331,7 +338,7 @@ const INVALID_INPUT = 4u;
 fn begin_round(@builtin(workgroup_id) group: vec3u) {
     let i = group.x;
     if passed(precheck[i]) {
-        decisions[i] = vec4u(0u, before[i].revision, ORIGINAL, 0u);
+        decisions[i] = vec4u(0u, before[i].revision, PENDING, 0u);
     } else {
         decisions[i] = vec4u(INVALID, INVALID, INVALID_INPUT, precheck[i].bits);
     }
@@ -363,11 +370,74 @@ fn visible_bank(i: u32) -> u32 {
     let choice = decisions[i];
     if !passed(precheck[i]) { return INVALID; }
     let trial = choice.x == 1u && choice.z == PUBLISHED;
-    let original = choice.x == 0u && (choice.z == ORIGINAL || choice.z == REJECTED);
+    let original = choice.x == 0u &&
+        (choice.z == ORIGINAL || choice.z == REJECTED || choice.z == PENDING);
     if !(trial || original) || before[i].revision >= INVALID - choice.x ||
         choice.y != before[i].revision + choice.x { return INVALID; }
     if trial && !passed(postcheck[i]) { return INVALID; }
     return choice.x;
+}
+
+// Optional projection for the application. A dense output index maps
+// to exactly one private slot. Only the driver knows those indices.
+@group(0) @binding(20) var<storage, read> request_order: array<u32>;
+@group(0) @binding(21) var<storage, read_write> split_reports: array<SplitReport>;
+
+fn final_split(slot: u32) -> SplitReport {
+    let i = slot / JOBS;
+    if i >= arrayLength(&before) { return SplitReport(); }
+    let job = jobs[slot];
+    if job.x == INVALID { return SplitReport(); }
+    let q = SplitRequest(i, job.x, job.y, job.w);
+    let choice = decisions[i];
+    if choice.z == PENDING { return SplitReport(); }
+    if !passed(precheck[i]) &&
+        all(choice == vec4u(INVALID, INVALID, INVALID_INPUT, precheck[i].bits)) {
+        return SplitReport(q, INVALID_SURFACE, INVALID, INVALID, INVALID);
+    }
+    // Inconsistent or uninitialized proof is not a terminal result.
+    if visible_bank(i) == INVALID { return SplitReport(); }
+    if choice.z == REJECTED {
+        if passed(postcheck[i]) || choice.w != postcheck[i].bits { return SplitReport(); }
+        return SplitReport(q, SURFACE_ROLLED_BACK, choice.y, INVALID, INVALID);
+    }
+    if choice.w != 0u { return SplitReport(); }
+    let p = plans[slot];
+    if p.edge != q.edge { return SplitReport(); }
+    if p.status == WON {
+        if choice.z != PUBLISHED || p.ids.w != choice.y ||
+            q.edge >= before[i].counts.y { return SplitReport(); }
+        // ID assignment is append-only in this experiment. Check the
+        // exact reservation, even for the second disjoint winner.
+        var first = before[i].counts.xyz;
+        for (var k = i * JOBS; k < slot; k++) {
+            if plans[k].status == WON { first += GROW; }
+        }
+        if any(p.ids.xyz != first) { return SplitReport(); }
+        return SplitReport(q, APPLIED, choice.y, p.ids.x, p.ids.y);
+    }
+    var status: u32;
+    switch p.status {
+        case STALE: {
+            status = select(STALE_REQUEST, REVISION_EXHAUSTED, q.revision == before[i].revision);
+        }
+        case UNSUPPORTED: { status = NOT_SUPPORTED; }
+        case SHORTAGE: { status = NEEDS_CAPACITY; }
+        case LOST: { status = CONTENDED; }
+        default: { return SplitReport(); }
+    }
+    return SplitReport(q, status, choice.y, INVALID, INVALID);
+}
+
+@compute @workgroup_size(1)
+fn report_splits(@builtin(workgroup_id) group: vec3u) {
+    let j = group.x;
+    let r = final_split(request_order[j]);
+    if split_outcome(r, r.request) == NO_REPORT {
+        split_reports[j] = SplitReport();
+    } else {
+        split_reports[j] = r;
+    }
 }
 
 @compute @workgroup_size(1)

@@ -123,6 +123,11 @@ reveal better names, signatures, resource lifetimes or error handling.
    [Phase 4.0 cost study](docs/workgroup_next.md#e-measure-the-cost-before-defining-the-device-api)
    first. Keep the scheduler, replica tables and trial storage experimental
    until the measurements justify exposing them.
+   - [x] Distinguish [published splits](docs/workgroup_next.md#f1-report-only-published-splits)
+     from bids in the fixed junction experiment. Check the same requests
+     and revisions from Rust and application WESL.
+   - [ ] Resolve published global IDs from an independent consumer and
+     use a capacity refusal to recover without decoding scheduler state.
 
 The fixed junction experiments demonstrated validation, contested
 publication, rollback and one capacity retry. The [cost study](docs/workgroup_next.md#e2-deferred-requests)

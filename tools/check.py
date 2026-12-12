@@ -90,7 +90,7 @@ def expected_flat():
     names.update(p.stem for p in (ROOT / "tests/shaders").glob("flat_*.wesl"))
     names.update(
         p.stem for p in (ROOT / "examples/shaders").glob("*.wesl")
-        if "mopmesh::workgroup" in p.read_text(encoding="utf-8")
+        if re.search(r"mopmesh::workgroup|package::junction_result", p.read_text(encoding="utf-8"))
     )
     return names
 

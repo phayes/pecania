@@ -57,7 +57,7 @@ fn readers_see_only_the_original_until_publish_even_when_reusing_a_published_tri
     assert_eq!(take::<Row>(&mut words, 1), [[1, 1, PUBLISHED, 0]]);
     let prime = take::<Row>(&mut words, 6);
     assert!(prime.iter().all(|r| r[3] == 1));
-    assert_eq!(take::<Row>(&mut words, 1), [[0, 0, 1, 0]]);
+    assert_eq!(take::<Row>(&mut words, 1), [[0, 0, 5, 0]]); // PENDING
     assert_eq!(take::<Row>(&mut words, 6), original_reads(&b));
     let partial = Batch::from_words(take(&mut words, b.topology.words().len())).unwrap();
     let revisions: Vec<_> = partial
@@ -76,7 +76,7 @@ fn readers_see_only_the_original_until_publish_even_when_reusing_a_published_tri
     assert_eq!(idle.snapshot.topology, b.topology);
     assert_eq!(idle.snapshot.rows, b.rows);
     idle.check_table(0, &refs[0]);
-    assert_eq!(trial.decisions, [[0, 0, 1, 0]]);
+    assert_eq!(trial.decisions, [[0, 0, 5, 0]]);
     assert_eq!(trial.plans[0][0].status, WON);
     assert_eq!(trial.plans[0][1].status, 5);
     assert!(

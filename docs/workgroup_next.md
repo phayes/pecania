@@ -68,7 +68,7 @@ examples use fixed partitions. They expose no public device API.
 | [C. Contested publication](#c-publish-a-contested-edit-across-three-patches) | Complete on Metal for fixed request slots |
 | [D. Recovery and growth](#d-exercise-failure-growth-and-reuse) | Complete on Metal through one bounded capacity retry |
 | [E. Cost study](#e-measure-the-cost-before-defining-the-device-api) | Keep full scans and trial copies for these fixed fixtures on Metal |
-| [F. Device API](#f-turn-the-evidence-into-an-api) | Ready to prototype after the [independent workgroup consumers](api_design.md#how-we-will-test-the-design) passed on Metal |
+| [F. Device API](#f-turn-the-evidence-into-an-api) | [Per-request results](#f1-report-only-published-splits) tested on Metal in the junction example |
 
 ### A. Establish an independent reference for three patches
 
@@ -361,6 +361,42 @@ queries and flips with the existing patch suite. Give cross-patch
 splits and insertions their own reference cases. Keep the patch
 runtime available until those checks pass. GPU construction with
 validation and no required readback is a separate milestone.
+
+#### F1. Report only published splits
+
+The [Rust adapter](../examples/patch_junction/gpu/edit/device.rs) takes
+requests in application order. Each names a surface in this batch, a
+global edge on that surface, the expected revision and a caller tag.
+Use a fresh tag when reusing storage for a different attempt, including
+another branch from the same revision. Neither the tag nor the revision
+establishes identity across uploads. [Slot map keys](https://docs.rs/slotmap/latest/slotmap/)
+also need a matching version and the right container. This trial assumes
+append-only IDs and rejects revision exhaustion. A design with deletion
+or recycling needs a separate lifetime rule.
+
+The original remains readable while a round is pending. An optional
+[dispatch after publication](../examples/shaders/patch_junction_edit.wesl)
+projects the decision and plan into a result for each request. A winning
+bid alone cannot expose a new ID. Starting a new attempt clears earlier
+reports. The projection checks the reservation of each winning split.
+If any participating copy fails its checks, every request on that
+surface reports rollback, including stale or capacity-limited requests.
+The original stays visible on rollback. Invalid input leaves no visible
+revision. A capacity refusal permits replay after growth only while
+the input revision is still current. A disjoint winner can advance it.
+
+The [application shader](../examples/shaders/patch_junction_consume.wesl)
+uses [value helpers](../examples/shaders/junction_result.wesl) and its
+own bindings. The [tests](../examples/patch_junction/gpu/edit/device/tests.rs)
+compare Rust and WESL on 1,406 constructed reports, including stale tags,
+malformed results and exhausted revisions. They also run contested and
+disjoint splits and exercise interruption, failed validation and idle
+reuse on the real GPU buffers. Run the [junction tests](#b-validate-a-snapshot-without-editing-it).
+
+This prototype lives in the example. The driver still needs a trusted
+fixture, uses fixed request slots and reports the need for capacity
+without sizing a replacement. An independent caller still needs a
+checked way to look up a published element and recover from a shortage.
 
 ### Portability in parallel
 
