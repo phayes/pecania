@@ -3,6 +3,8 @@
 //! GPU drivers, and checks on the edited surfaces.
 mod bench;
 mod face_rows;
+#[cfg(feature = "patch-gpu")]
+pub(crate) use {face_rows::check_face, tests::link_test_shader};
 pub mod kernel;
 pub mod layout;
 pub mod model;

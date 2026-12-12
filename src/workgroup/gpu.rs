@@ -796,12 +796,20 @@ pub struct ReportPass<R> {
 }
 
 impl<R> ReportPass<R> {
+    #[cfg(all(test, feature = "patch-gpu"))]
+    pub(crate) fn workgroups(&self) -> u32 {
+        self.workgroups
+    }
+
     /// Record without allocating buffers, submitting or reading results.
     /// An empty batch records no commands.
     pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
         if self.count == 0 {
             return;
         }
+        #[cfg(test)]
+        let mut pass = crate::compute::begin_pass(encoder, self.label);
+        #[cfg(not(test))]
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some(self.label),
             ..Default::default()

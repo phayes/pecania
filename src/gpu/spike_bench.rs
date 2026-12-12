@@ -3,6 +3,8 @@
 //! of the legacy path on the same inputs. Results, and those of the retired
 //! spike kernels and benchmark-only variants, are reported in
 //! `docs/spike_workgroup_mesh.md`. Enable both runtimes with `--all-features`.
+mod faces;
+
 use super::bench::wait;
 use super::bench_meshes::BenchMesh;
 use super::spike_baseline::{Baseline, BaselineBatch, BaselineInput, BaselineStats};

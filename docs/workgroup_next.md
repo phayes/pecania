@@ -38,7 +38,7 @@ that admits new jobs during a phase has different requirements.
 
 The [workgroup harness](../src/workgroup/harness.rs) uses shared
 [device fixtures](../src/test_support.rs) and [compute helpers](../src/compute.rs).
-Only the cross-tier benchmark and its baseline check need both runtimes.
+Only the cross-tier benchmarks and their checks need both runtimes.
 Since Cargo can [skip a target when a feature is absent](https://doc.rust-lang.org/cargo/reference/cargo-targets.html#the-required-features-field),
 the [verification driver](../tools/check.py) compares actual test lists
 across feature combinations. It also exports WGSL using only `workgroup-gpu`.
@@ -68,7 +68,8 @@ examples use fixed partitions. They expose no public device API.
 | [C. Contested publication](#c-publish-a-contested-edit-across-three-patches) | Complete on Metal for fixed request slots |
 | [D. Recovery and growth](#d-exercise-failure-growth-and-reuse) | Complete on Metal through one bounded capacity retry |
 | [E. Cost study](#e-measure-the-cost-before-defining-the-device-api) | Keep full scans and trial copies for these fixed fixtures on Metal |
-| [F. Device API](#f-turn-the-evidence-into-an-api) | [Per-request results](#f1-report-only-published-splits) and [published vertex lookup](#f2-resolve-the-published-midpoint) tested on Metal |
+| [F. Device API](#f-turn-the-evidence-into-an-api) | [Per-request results](#f1-report-only-published-splits), [published vertex lookup](#f2-resolve-the-published-midpoint) and [recovery](#f3-recover-from-a-capacity-refusal) tested on Metal |
+| [G. Compare the two runtimes](#g-compare-the-two-runtimes) | Read-only face queries measured on Metal. Edit comparisons remain open. |
 
 ### A. Establish an independent reference for three patches
 
@@ -344,9 +345,8 @@ active sets of vertices or edges. If sparse workloads matter on larger
 meshes, test scheduling **whole active surfaces** so that inactive ones
 can skip expensive passes while retaining a proven snapshot. This
 experiment only changes which requests bid. Keep the masks, full copies
-and scheduling policy private. General partitioning, a direct workgroup
-kernel comparison and legacy query and flip comparisons remain open
-in [Phase 4](refactor_plan.md#phase-4-the-device-tier-on-the-kernel).
+and scheduling policy private. [Phase 4](refactor_plan.md#phase-4-the-device-tier-on-the-kernel)
+also needs general partitioning and comparisons on shared inputs.
 
 ### F. Turn the evidence into an API
 
@@ -478,6 +478,17 @@ retries from the last accepted state after overflow. Here the unit of
 recovery is one unchanged surface. The fixed upload supplies its replica
 membership and live counts. General input, changing ownership, arbitrary
 lookup and carrying the edited surface into another operation remain open.
+
+### G. Compare the two runtimes
+
+The [face queries](face_queries.md#compare-the-two-runtimes) compare
+the same positions and triangles across the public APIs. A separate
+single-pass control measures the legacy patch layout with the same
+Nibe math. Keep independent face reads on the packed workgroup
+layout. Test flips separately, with fresh inputs at each size and
+checks on the resulting topology and number of edits completed.
+Only the existing patch runtime is available for the comparison.
+The junction fixture still needs a general partitioner.
 
 ### Portability in parallel
 

@@ -3,7 +3,9 @@
 Independent rows can be distributed over more workgroups without
 changing mesh IDs, copying topology or changing who owns an edit. The
 experiment here measures one example. It does not predict performance
-for fan walks, reductions or writes to connectivity.
+for fan walks, reductions or writes to connectivity. The
+[cross-tier comparison](#compare-the-two-runtimes) below tests the
+current public schedule on the same inputs as the legacy patch queries.
 
 ## Experiment
 
@@ -89,3 +91,90 @@ multiple of that target to count its groups. Use at least one group
 even if the capacity is zero. The sum of extra groups fits the budget.
 If every mesh gets one group, dispatch directly. The table above
 compares three fixed strategies. It does not time this adaptive default.
+
+
+## Compare the two runtimes
+
+The [cross-tier benchmark](../src/gpu/spike_bench/faces.rs) computes the
+centroid, area and oriented unit normal of every input face. This is a
+warm read-only query. Both runtimes start with resident topology and
+positions. The legacy runtime receives the same meshes joined as
+disconnected components. Packing, partitioning, uploads, compilation
+and host verification are outside the timed region.
+
+```sh
+cargo test --locked --release --all-features --lib gpu::spike_bench::faces:: -- --include-ignored --skip _benchmark
+MOPMESH_BENCH=1 cargo test --locked --release --all-features --lib gpu::spike_bench::faces::cross_tier_face_benchmark -- --exact --ignored --nocapture
+```
+
+All paths use 64 lanes. The first four use the same Nibe triangle
+functions and write two vec4s per face in one pass.
+
+- **Mesh** uses `FaceQuery::with_extra_groups(0)`.
+- **Default** uses the public budget of 256 extra groups.
+- **Budget** sets the extra group budget to the legacy patch count as
+  a control. The actual group count depends on the capacity rounding
+  described above. Planning a real query needs no patch construction.
+- **Fused** uses a [test shader](../tests/shaders/flat_patch_faces.wesl)
+  with one group per static legacy patch. It reads active and ownership
+  masks and translates local slots to global IDs. Only the owner writes.
+  The workgroup paths also write per-mesh reports.
+- **Legacy** calls the three public patch queries. Each gathers face
+  vertices, allocates output and runs its own geometry function. The six
+  passes produce three arrays. All paths agree with the independent f64
+  calculation on the measured inputs within the tolerance above. This
+  check covers ordinary triangles. Near-degenerate inputs can have
+  different normal thresholds.
+
+### Elapsed GPU time
+
+Apple M1 Max, Metal, 12 December 2026. Values are microseconds from the
+earliest pass start to the latest end, including gaps. The
+[timer](../src/workgroup/harness/timing.rs) also reports the sum of
+individual pass times and instrumented wall time. Overlapping passes
+can contribute twice to the sum. Wall time includes command recording,
+timestamp resolution and copy, submission and a wait. The public legacy
+path allocates and binds during recording. The four other paths reuse
+prepared bindings and output buffers.
+
+Five warmups precede 20 samples per method, one query per submission.
+Each method visits every position four times and follows each other
+method five times. The table uses the median of three process medians.
+Each process checks all final output rows against the original triangles
+in input order and checks every workgroup report.
+
+| Input | Budget groups / patches | Mesh | Default | Budget | Fused | Legacy |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 × 2,048 | 4 / 4 | 69.2 | 11.8 | 25.0 | 33.1 | 160.3 |
+| 64 × 512 | 64 / 64 | 24.9 | 17.4 | 25.3 | 31.1 | 177.1 |
+| 1 × 32,768 | 104 / 104 | 933.5 | 17.2 | 21.8 | 36.5 | 184.5 |
+| Shuffled 32,768 | 147 / 147 | 1,093.4 | 23.9 | 25.6 | 45.1 | 213.8 |
+| Sphere 32,760 | 94 / 94 | 948.1 | 17.0 | 23.4 | 39.0 | 186.8 |
+| 1 × 131,072 | 426 / 426 | 3,695.1 | 32.6 | 32.1 | 52.6 | 247.6 |
+| 64 × 8,192 | 2,368 / 2,368 | 259.1 | 101.6 | 91.5 | 185.7 | 741.4 |
+| 1 × 524,288 | 1,575 / 1,579 | 16,908.6 | 107.6 | 98.8 | 189.0 | 745.8 |
+| 1 × 2,097,152 | 5,699 / 5,710 | 67,691.9 | 407.1 | 379.7 | 593.0 | 2,222.5 |
+
+The inputs are sheared grids except for the twisted sphere. The shuffled
+row permutes the grid. The default launched 32 groups on the smallest
+case and 256 elsewhere. On the largest case, the three median GPU times
+ranged from 406.8 to 407.6 µs for the default, 379.5 to 381.7 for the
+larger budget and 592.4 to 593.7 for fused patches. Median instrumented
+wall times were 771, 754 and 938 µs respectively.
+
+### What to keep
+
+Keep the default and the caller's budget control. A larger budget helped
+on the biggest grids, while the 32,768-face grid benefited from more
+groups than the patch count suggested. The default beats the fused patch
+control on all nine cases here. This evidence supports sharing read-only
+work on the existing packed layout.
+
+The six-pass gap includes repeated corner gathers and intermediate
+storage. [Kernel fusion](https://developer.nvidia.com/blog/kernel-fusion-in-nvidia-cuda-optimizing-memory-traffic-and-launch-overhead/)
+can reduce both transfers and launches. The fused control still has
+different addressing and mask checks. It reads the static arena
+directly. [RXMesh](https://damassets.autodesk.net/content/dam/autodesk/research/publications-assets/pdf/RXMesh_authorversion.pdf#page=1)
+also exploits reuse in shared memory. Test that idea separately with
+neighborhood queries that reuse rows across lanes. These timings say
+little about edits or about choosing a tier on other hardware.

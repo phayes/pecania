@@ -1149,6 +1149,10 @@ fn flat_export_wgsl() {
         include_str!(concat!(env!("OUT_DIR"), "/flat_flip.wgsl")),
     );
     write("flat_flip_fault.wgsl", &compile("flat_flip_fault"));
+    write(
+        "flat_patch_faces.wgsl",
+        &link_test_shader("flat_patch_faces"),
+    );
     write("flat_consumer.wgsl", &link_test_shader("flat_consumer"));
     write("flat_retire.wgsl", &link_test_shader("flat_retire"));
     write("flat_collapse.wgsl", &link_test_shader("flat_collapse"));
@@ -1202,7 +1206,7 @@ fn flat_export_wgsl() {
 
 /// Links a test shader as a downstream crate would:
 /// against MOPMesh and both shader dependencies.
-fn link_test_shader(name: &str) -> String {
+pub(crate) fn link_test_shader(name: &str) -> String {
     let mut resolver = wesl::resolver::StandardResolver::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/shaders"

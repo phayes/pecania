@@ -13,7 +13,7 @@ pub struct Sample {
     pub wall: Duration,
     /// Sum of the GPU time of every compute pass.
     pub gpu: Duration,
-    /// GPU time from the first pass's start to the last one's end, which
+    /// GPU time from the earliest pass start to the latest end, which
     /// also covers buffer clears and copies between passes.
     pub span: Duration,
     /// Number of compute passes recorded.
@@ -88,7 +88,9 @@ impl PassTimer {
                 16 * u64::from(passes),
             );
         }
-        queue.submit([encoder.finish()]);
+        queue
+            .submit([encoder.finish()])
+            .expect("native benchmark submission failed");
         wait(device);
         let mut sample = Sample {
             #[cfg(feature = "patch-gpu")]
@@ -109,9 +111,13 @@ impl PassTimer {
             bytemuck::cast_slice::<u8, [u64; 2]>(&slice.get_mapped_range().unwrap()).to_vec();
         self.readback.unmap();
         let duration = |start: u64, end: u64| {
-            Duration::from_nanos((end.saturating_sub(start) as f64 * self.period_ns) as u64)
+            let ticks = end.checked_sub(start).expect("inverted GPU timestamps");
+            Duration::from_nanos((ticks as f64 * self.period_ns) as u64)
         };
-        sample.span = duration(stamps[0][0], stamps[stamps.len() - 1][1]);
+        // A later, independent pass can overlap an earlier pass.
+        let first = stamps.iter().map(|s| s[0]).min().unwrap();
+        let last = stamps.iter().map(|s| s[1]).max().unwrap();
+        sample.span = duration(first, last);
         sample.gpu = stamps.iter().map(|[s, e]| duration(*s, *e)).sum();
         sample
     }

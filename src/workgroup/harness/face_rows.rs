@@ -74,7 +74,6 @@ impl Run<'_> {
         let reports = read_words(device, queue, &self.reports);
         let rows = read_words(device, queue, &self.rows);
         let floats: &[[f32; 4]] = bytemuck::cast_slice(&rows);
-        let sub = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|k| a[k] - b[k]);
         for (m, (d, input)) in batch.descs.iter().zip(inputs).enumerate() {
             if refused == Some(m) {
                 assert_eq!(&reports[4 * m..4 * m + 4], &[2, 0, 0, 0]);
@@ -88,14 +87,13 @@ impl Run<'_> {
                 &[1, d.revision, d.face_count, 0]
             );
             for (f, triangle) in input.triangles.iter().enumerate() {
-                let [a, b, c] = triangle.map(|v| input.positions[v as usize].map(f64::from));
-                let n = cross(sub(b, a), sub(c, a));
-                let area = n.iter().map(|x| x * x).sum::<f64>().sqrt() * 0.5;
-                let [x, y, z] = [0, 1, 2].map(|k| (a[k] + b[k] + c[k]) / 3.);
                 let row = 2 * (d.face_base as usize + f);
-                assert_close(floats[row], [x, y, z, area], &input.name);
-                let [x, y, z] = normalize_or_zero(n);
-                assert_close(floats[row + 1], [x, y, z, 0.], &input.name);
+                check_face(
+                    &input.name,
+                    triangle.map(|v| input.positions[v as usize]),
+                    floats[row],
+                    floats[row + 1],
+                );
             }
             let end = d.face_base + d.face_capacity;
             let first = d.face_base + d.face_count;
@@ -106,6 +104,22 @@ impl Run<'_> {
             );
         }
     }
+}
+
+pub(crate) fn check_face(
+    name: &str,
+    points: [[f32; 3]; 3],
+    centroid_area: [f32; 4],
+    normal: [f32; 4],
+) {
+    let sub = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|k| a[k] - b[k]);
+    let [a, b, c] = points.map(|p| p.map(f64::from));
+    let n = cross(sub(b, a), sub(c, a));
+    let area = n.iter().map(|x| x * x).sum::<f64>().sqrt() * 0.5;
+    let [x, y, z] = [0, 1, 2].map(|k| (a[k] + b[k] + c[k]) / 3.);
+    assert_close(centroid_area, [x, y, z, area], name);
+    let [x, y, z] = normalize_or_zero(n);
+    assert_close(normal, [x, y, z, 0.], name);
 }
 
 fn prepare<'a>(device: &wgpu::Device, batch: &FlatBatch, kernels: &'a Kernels) -> [Run<'a>; 3] {
