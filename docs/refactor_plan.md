@@ -510,17 +510,11 @@ edits run in a round.
 
 #### Checkpoint A. Establish the workloads
 
-Use the query and flip results to describe the practical ranges observed
-on each adapter. Record input shape, live and reserved sizes, lane count,
-memory, elapsed GPU time and work completed. Report a binding limit, an
-exhausted budget and poor throughput separately. A read-only timing cannot
-establish an editing limit.
-
-Compare public capabilities and documented examples of libigl,
-geometry-central, CGAL, OpenMesh and RXMesh. For each application record
-what an ordinary caller supplies, what it can customize and what the
-result guarantees. Identify reusable MOPMesh functions, missing operations
-and application policies. Pick the first fixtures and consumer variations.
+[Checkpoint A](workgroup_workloads.md) records measured workloads and
+storage on Metal, the five-library API review and the first tests for
+each application. Retain the split between independent reads and one
+topology writer per mesh. Start with constrained smoothing. Repeat the
+comparison on a second physical backend when available.
 Review implementation choices against prior art after building each chunk.
 
 #### 3.5a. Geometry, analysis and smoothing
@@ -729,8 +723,8 @@ partitioner has a measured workload.
   can compile and still give wrong results.
 - **A single writer can limit throughput** on a large connected mesh.
   Independent [face reads](face_queries.md#compare-the-two-runtimes)
-  already scale across groups. Measure editing separately at Checkpoint A
-  and again in complete applications at Checkpoint B.
+  already scale across groups. Compare [flip timings](flip_comparison.md)
+  with complete applications at Checkpoint B.
 - **The device tier is experimental.** Fixed junctions exercise shared
   vertices, but the tests assume a known global table. Keep layouts
   flexible until partitioning and scheduling have been measured.

@@ -10,7 +10,7 @@ See the [README](../README.md) for current Rust and WESL usage and the
 - [Phase 4.0](#phase-40-experiment) covers junctions, recovery and the
   measured costs of fixed partitions.
 - [Phase 3.5](refactor_plan.md#phase-35-workgroup-algorithms-and-tools)
-  follows the [flip comparison](flip_comparison.md) and precedes general partitioning.
+  starts with [the Checkpoint A workloads](workgroup_workloads.md).
 - [Implementation history](#1-let-another-crate-own-a-batch) starts with
   the public batch builder after [Gate A](workgroup_gate_a.md).
 - [Earlier measurements](#reproducing-earlier-measurements) map benchmark

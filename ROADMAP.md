@@ -46,7 +46,7 @@ writing a shader. Both paths use the same public WESL functions. The
 
 ## What I'd like to do next
 
-**Focus on workgroup algorithms. General device work is paused.**
+**Start constrained smoothing and refreshed normals. General device work is paused.**
 The workgroup core and its [Rust and WESL consumers](#workgroup-api-milestones)
 run on Metal. The next goal is a set of useful algorithms for batches of
 independent meshes. Use those workloads to decide which operations need
@@ -55,7 +55,7 @@ multiple writers on one connected surface.
 | Order | Work | Evidence to take forward |
 |---|---|---|
 | 1 | [Phase 4.0 G](docs/workgroup_next.md#g-compare-the-two-runtimes) complete on Metal | G1 measured read-only face geometry. G2 compared flips on fresh, shared inputs and checked every result. |
-| 2 | **Checkpoint A** | Record practical mesh and batch sizes per operation. Compare the available tools with the applications we want to support. |
+| 2 | [Checkpoint A](docs/workgroup_workloads.md) complete | Measured work on Metal and estimated storage. Selected the first applications and test cases. |
 | 3 | [Phase 3.5a](#phase-35-workgroup-algorithms-and-tools) | Analyze a surface, smooth it under constraints and recompute normals from the new positions. |
 | 4 | Phase 3.5b | Simplify general 3D meshes to a target budget with explicit feature and attribute policies. |
 | 5 | Phase 3.5c | Remesh toward a target edge length and measure shape and surface error. |
@@ -567,11 +567,9 @@ Apply these checks throughout 3.5a–c.
 The [design and acceptance cases](docs/refactor_plan.md#phase-35-workgroup-algorithms-and-tools)
 describe the workloads in delivery order.
 
-- [ ] **Checkpoint A, after G2.** Record the useful range of one writer
-  per mesh for single surfaces and batches. Separate storage limits,
-  dispatch time and useful progress. Review the public capabilities of
-  libigl, geometry-central, CGAL, OpenMesh and RXMesh against these use
-  cases. Pick representative inputs and record the gaps worth filling.
+- [x] **[Checkpoint A](docs/workgroup_workloads.md).** Recorded useful
+  sizes, estimated storage and measured progress for independent reads and edits. Reviewed
+  five public mesh libraries and selected tests for each application.
 - [ ] **3.5a. Geometry, analysis and smoothing.** Start with [the constrained
   smoothing example](docs/api_design.md#4-smooth-a-surface-and-refresh-its-normals).
   - [ ] Expose weighted vertex normals, boundary and sharp-feature
