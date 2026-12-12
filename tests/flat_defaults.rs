@@ -19,7 +19,7 @@ const POINTS: [[i32; 2]; 4] = [[0, 0], [2, 0], [3, 2], [0, 1]];
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn default_and_explicit_passes_agree_on_distinct_reports_and_topology() {
-    let (device, queue) = device();
+    let (device, queue) = device().unwrap();
     let summary = Summarizer::new(&device, 64).unwrap();
     let edit = GridLegalizer::new(&device, GridConfig::default().lanes(64).pass_limit(16)).unwrap();
     let validate = Validator::new(&device, 64).unwrap();
@@ -98,7 +98,8 @@ fn default_and_explicit_passes_agree_on_distinct_reports_and_topology() {
                     after.reports(),
                     gpu.mesh(),
                 ],
-            );
+            )
+            .unwrap();
             // Each empty dispatch has one dummy slot that remains untouched.
             let mut rest = words.as_slice();
             let old = take::<[u32; SummaryReport::WORDS]>(&mut rest, n.max(1));
@@ -142,7 +143,7 @@ fn resources(device: &wgpu::Device) -> [isize; 4] {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn pipeline_reuse_and_encoding_are_visible_in_device_counters() {
-    let (device, queue) = device();
+    let (device, queue) = device().unwrap();
     let cpu = Batch::build(&[MeshInput::new(4, &QUAD)]).unwrap();
     let initial = resources(&device);
     let runtime = Runtime::new(&device);
@@ -230,7 +231,8 @@ fn pipeline_reuse_and_encoding_are_visible_in_device_counters() {
             other.reports(),
             grown_edit.reports(),
         ],
-    );
+    )
+    .unwrap();
     let mut rest = words.as_slice();
     let snapshots = take::<[u32; SummaryReport::WORDS]>(&mut rest, 3);
     assert_eq!(snapshots[1], snapshots[2]);
@@ -253,7 +255,7 @@ fn pipeline_reuse_and_encoding_are_visible_in_device_counters() {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn repeated_uploads_share_pipelines_without_sharing_storage() {
-    let (device, queue) = device();
+    let (device, queue) = device().unwrap();
     let cpu = Batch::build(&[MeshInput::new(4, &QUAD)]).unwrap();
     let runtime = Runtime::new(&device);
     let mut encoder = device.create_command_encoder(&Default::default());
@@ -289,7 +291,8 @@ fn repeated_uploads_share_pipelines_without_sharing_storage() {
             empty.reports(),
             one_off.reports(),
         ],
-    );
+    )
+    .unwrap();
     let (slots, tail) = words.as_chunks::<{ SummaryReport::WORDS }>();
     assert!(tail.is_empty());
     for (slot, faces) in slots.iter().zip([2, 2, 0, 2]) {

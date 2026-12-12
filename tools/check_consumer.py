@@ -120,8 +120,9 @@ def resolve(app, library, expected):
     if features != expected:
         raise RuntimeError(f"Expected MOPMesh features {expected}, got {features}")
     runtime = bool(expected & {"workgroup-gpu", "patch-gpu"})
-    if any(p["name"] == "wgpu" for p in packages) != runtime:
-        raise RuntimeError(f"Unexpected wgpu dependency graph in {app.name}")
+    versions = [p["id"] for p in packages if p["name"] == "wgpu"]
+    if len(versions) != (1 if runtime else 0):
+        raise RuntimeError(f"Unexpected wgpu dependency graph in {app.name}: {versions}")
 
 
 def link_shaders(library, readme, app, require_tint):
@@ -161,7 +162,14 @@ std::fs::write("{entry}.wgsl", wgsl)?;
 
 def check_host(library, readme, app, gpu):
     project(app, block(readme, "## Rust host setup", "toml"))
-    shutil.copyfile(library / "examples/summary.rs", app / "src/main.rs")
+    # These native programs use only the public Rust API. Keep their
+    # dependencies separate from the library's own dev-dependencies.
+    programs = ("summary", "legalize")
+    binaries = app / "src/bin"
+    (binaries / "support").mkdir(parents=True)
+    for name in programs:
+        shutil.copyfile(library / f"examples/{name}.rs", binaries / f"{name}.rs")
+    shutil.copyfile(library / "examples/support/buffers.rs", binaries / "support/buffers.rs")
     # Each snippet gets a separate scope to keep its imports independent.
     examples = [
         "## Run a query from Rust",
@@ -173,6 +181,7 @@ def check_host(library, readme, app, gpu):
         "### Record a live summary",
         "### Compute face geometry",
         "### Legalize projected diagonals",
+        "### Prepare a reusable grid pipeline",
     ]
     source = """use mopmesh::wgpu::Buffer;
 #[allow(unused_variables)]
@@ -188,9 +197,12 @@ pub fn encode(
         source += "{\n" + block(readme, heading) + "\n}\n"
     (app / "src/lib.rs").write_text(source + "Ok(())\n}\n", encoding="utf-8")
     resolve(app, library, {"default", "workgroup-gpu"})
-    cargo(app, "run" if gpu else "build", "--locked", "--release")
-    if not gpu:
-        print("GPU binary linked. Skipped hardware execution.", flush=True)
+    cargo(app, "build", "--locked", "--release", "--lib", "--bins")
+    if gpu:
+        for name in programs:
+            cargo(app, "run", "--locked", "--release", "--bin", name)
+    else:
+        print("Rust GPU binaries linked. Skipped hardware execution.", flush=True)
 
 
 def check_patch(library, app):
@@ -217,7 +229,7 @@ def check(root, gpu, require_tint):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--gpu", action="store_true", help="also execute the GPU example")
+    parser.add_argument("--gpu", action="store_true", help="also execute the GPU examples")
     parser.add_argument("--require-tint", action="store_true", help="fail if Tint is missing")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="mopmesh-consumer-") as tmp:

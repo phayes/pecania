@@ -104,6 +104,14 @@ reveal better names, signatures, resource lifetimes or error handling.
    [existing consumer check](tools/check_consumer.py) to exercise the
    [paired cases](docs/api_design.md#how-we-will-test-the-design) with only public
    imports. Move verified examples into the README as each one works.
+   - [x] Run the Rust [summary](examples/summary.rs) and [legalization](examples/legalize.rs)
+     programs without custom shaders. Reuse an explicit pipeline on two
+     layouts and compare reports and connectivity with the defaults.
+   - [ ] Compile application-owned WESL with the Rust runtimes disabled
+     and run its output against the packaged operations.
+   - [ ] Compose custom UV transfers and a subsequent summary in a mixed
+     pipeline. Exercise borrowed storage, reuse, failure and stale results.
+   - [ ] Compare a growing edit with a full first attempt outside the project.
 7. [ ] **Apply the conventions to the device tier.** Require step 6 and the
    [Phase 4.0 cost study](docs/workgroup_next.md#e-measure-the-cost-before-defining-the-device-api)
    first. Keep the scheduler, replica tables and trial storage experimental
@@ -1193,7 +1201,8 @@ The [standalone consumer check](tools/check_consumer.py) builds the
 documented WESL-only, workgroup GPU and legacy patch configurations in
 separate Cargo projects. This catches accidental [feature unification](https://doc.rust-lang.org/cargo/reference/features.html#feature-unification)
 with test dependencies. On Metal both shaders passed Tint and the
-summary example returned the expected counts. The registry package
+summary example returned the expected counts. The two Rust legalization
+paths agreed on both packed and padded layouts. The registry package
 check remains open. Cargo refuses to package the versionless Git
 dependency on wgpu. Supplying a registry version would change the
 source. With all validation flags and capabilities enabled, registry

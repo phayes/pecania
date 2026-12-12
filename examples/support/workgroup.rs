@@ -1,9 +1,22 @@
 //! Application-side wgpu plumbing for custom workgroup shaders.
 #[path = "buffers.rs"]
 mod buffers;
-pub use buffers::{device, finish, storage, take};
+pub use buffers::{storage, take};
 use mopmesh::wgpu;
 use workgroup::config::WorkgroupConfig;
+
+pub fn device() -> (wgpu::Device, wgpu::Queue) {
+    buffers::device().expect("GPU device required")
+}
+
+pub fn finish(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    encoder: wgpu::CommandEncoder,
+    buffers: &[&wgpu::Buffer],
+) -> Vec<u32> {
+    buffers::finish(device, queue, encoder, buffers).expect("GPU submission and readback")
+}
 
 pub fn shader(name: &str) -> String {
     shader_from(

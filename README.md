@@ -82,14 +82,16 @@ Use the same command with the desired example name.
 
 ## Rust host setup
 
-For a sibling checkout use the dependencies below. The example uses
-`pollster` to wait for the adapter and device. Use current
-stable Rust. The mapped-byte example uses `as_chunks` (Rust 1.88+).
+For a sibling checkout use the dependencies below. The native examples
+use `pollster` to wait for the adapter and device. The legalization
+example also uses `bytemuck` for application-owned buffers. Use current
+stable Rust.
 
 ```toml
 [dependencies]
 mopmesh = { path = "../mopmesh" }
 pollster = "0.4"
+bytemuck = "1"
 ```
 
 The WESL package, CPU builders and report decoder are always available.
@@ -621,9 +623,9 @@ cargo run --release --example legalize
 ```
 
 The [example](examples/legalize.rs) measures two quads before and after
-a built-in edit. The first switches diagonals. The second keeps its
-protected diagonal. Both end with zero outstanding requests. All three
-passes share a submission.
+a built-in edit. The free quad switches diagonals. The other keeps its
+protected diagonal. Both end with zero outstanding requests. Each run
+records both summaries and the edit in one submission.
 
 ```rust
 use mopmesh::workgroup::gpu::GridAttributes;
@@ -639,9 +641,7 @@ per buffer even when its capacity is zero. A nonzero edge flag preserves
 the edge. For an unconstrained mesh use `gpu.legalize(&points)?`. That
 form allocates a zero-filled flag table during setup. The default limit
 is 16 passes that change the mesh. To select another limit or share a
-pipeline across independent uploads, create a `GridLegalizer` with
-`GridConfig::default().lanes(128).pass_limit(8)`, then call
-`legalizer.for_batch(&gpu, grid)?`.
+pipeline across independent uploads, [prepare a reusable grid pipeline](#prepare-a-reusable-grid-pipeline).
 For application-owned topology and scratch, call `prepare` or
 `prepare_into` with a checked layout and
 `GridBuffers { mesh, claims, edits, attributes: grid }`.
@@ -695,6 +695,27 @@ The Rust pass calls the same function with a single budget for the batch.
   mesh unchanged. Reuse state and scratch immediately on either path.
   Use `legalization_committed(status)` to recognize those three outcomes.
   Broadcast the status before branching around another collective.
+
+### Prepare a reusable grid pipeline
+
+Create a `GridLegalizer` once for the device. For each batch, supply
+the points and constraints for its layout. Keep the resulting pass
+while its buffers stay bound.
+
+```rust
+use mopmesh::workgroup::gpu::{GridAttributes, GridConfig, GridLegalizer};
+
+let config = GridConfig::default().lanes(128).pass_limit(16);
+let legalizer = GridLegalizer::new(&device, config)?;
+let grid = GridAttributes::new(&points).protected_edges(&protected_edges);
+let edit = legalizer.for_batch(&gpu, grid)?;
+edit.encode(&mut encoder);
+```
+
+The [complete program](examples/legalize.rs) uses this pipeline again
+with spare rows between the two quads and the other mesh's diagonal protected.
+It compares typed reports and final connectivity with `gpu.legalize(grid)`
+on each layout. The same example [runs outside the checkout](#development-and-references).
 
 ### Try a complete workgroup pipeline
 
@@ -1312,7 +1333,8 @@ python3 tools/check_consumer.py --gpu --require-tint
 The [consumer check](tools/check_consumer.py) stages tracked sources in
 Cargo's package file list. It reports the Git revision and any local
 edits included in the build. It runs the README's CPU and shader examples,
-links the default GPU example and compiles the Rust recording snippets.
+links the summary and legalization programs and compiles the Rust recording
+snippets. With `--gpu` it runs both programs and checks their results.
 The third project builds the [patch-only query](docs/patch_runtime.md#patch-only-rust-setup)
 with the workgroup runtime disabled. Each project resolves its own
 lockfile. Cargo metadata checks the source path
