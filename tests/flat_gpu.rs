@@ -824,7 +824,9 @@ fn optional_simplicial_rule_is_per_mesh_and_never_reuses_old_results() {
     let mut faces = vec![[0, 1, 2]];
     for i in 1..=137 {
         let a = 3 * i;
-        faces.push([a, a + 1, a + 2]);
+        let mut forward = [a, a + 1, a + 2];
+        forward.rotate_left(i as usize / 3 % 3);
+        faces.push(forward);
     }
     for i in (1..=137).rev() {
         let a = 3 * i;

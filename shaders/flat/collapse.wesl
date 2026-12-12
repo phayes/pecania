@@ -1,0 +1,85 @@
+// Topological eligibility for contracting one edge of a validated
+// simplicial triangle surface. Per lane, no writes, no barriers.
+// The application must separately check geometry, constraints and
+// attribute transfer. Recompute after any change to either endpoint star.
+import super::layout::{
+    INVALID, MeshWords, MeshDesc, packed_edge, edge_faces,
+};
+import super::split::{split_offer, SplitOffer};
+import super::query::{
+    vertex_is_boundary, edge_is_boundary, vertex_fan_begin, vertex_fan_next,
+    VERTEX_FAN_WALKING, VERTEX_FAN_DONE, face_corners,
+};
+
+public const COLLAPSE_INVALID: u32 = 0u;
+public const COLLAPSE_ALLOWED: u32 = 1u;
+public const COLLAPSE_BOUNDARY_CHORD: u32 = 2u;
+public const COLLAPSE_LAST_FACE: u32 = 3u;
+public const COLLAPSE_SHARED_NEIGHBOUR: u32 = 4u;
+public const COLLAPSE_DUPLICATE_FACE: u32 = 5u;
+
+// The site describes the original edge and triangles in stored order.
+// kept and removed give the directed edit. Only use a site with status
+// COLLAPSE_ALLOWED. No row is reserved or retired by this query.
+public struct CollapseOffer {
+    status: u32,
+    kept: u32,
+    removed: u32,
+    site: SplitOffer,
+}
+
+// Does the triangle on the other side of this oriented edge contain v?
+fn across_contains(mesh: MeshWords, d: MeshDesc, word: u32, v: u32) -> bool {
+    let f = edge_faces(mesh, d, packed_edge(word))[1u - (word & 1u)];
+    return f < d.face_count && any(face_corners(mesh, d, f) == vec3u(v));
+}
+
+fn check_links(mesh: MeshWords, d: MeshDesc, q: SplitOffer) -> u32 {
+    if !q.ok { return COLLAPSE_INVALID; }
+    if q.boundary {
+        // A lone triangle would leave a bare edge.
+        let side = u32(q.faces.x == INVALID);
+        if edge_is_boundary(mesh, d, packed_edge(q.next[side]))
+            && edge_is_boundary(mesh, d, packed_edge(q.prev[side])) {
+            return COLLAPSE_LAST_FACE;
+        }
+    } else if vertex_is_boundary(mesh, d, q.ends.x) && vertex_is_boundary(mesh, d, q.ends.y) {
+        // The boundary would pinch at the surviving endpoint.
+        return COLLAPSE_BOUNDARY_CHORD;
+    }
+
+    // The common link vertices must be precisely the third corners
+    // of the edge's incident faces. Both walks include the final
+    // neighbour of an open fan. They are bounded by the edge count.
+    var a = vertex_fan_begin(mesh, d, q.ends.x, d.edge_count);
+    loop {
+        a = vertex_fan_next(mesh, d, a);
+        if a.state != VERTEX_FAN_WALKING { break; }
+        if a.far == q.ends.y || any(q.opposite == vec2u(a.far)) { continue; }
+        var b = vertex_fan_begin(mesh, d, q.ends.y, d.edge_count);
+        loop {
+            b = vertex_fan_next(mesh, d, b);
+            if b.state != VERTEX_FAN_WALKING { break; }
+            if b.far == a.far { return COLLAPSE_SHARED_NEIGHBOUR; }
+        }
+        if b.state != VERTEX_FAN_DONE { return COLLAPSE_INVALID; }
+    }
+    if a.state != VERTEX_FAN_DONE { return COLLAPSE_INVALID; }
+
+    // Only the edge between the two opposite corners could still be
+    // in both links. This is the tetrahedron case. Contracting the edge
+    // would put two oppositely wound triangles on the same vertices.
+    if !q.boundary && across_contains(mesh, d, q.next.x, q.opposite.y)
+        && across_contains(mesh, d, q.prev.x, q.opposite.y) {
+        return COLLAPSE_DUPLICATE_FACE;
+    }
+    return COLLAPSE_ALLOWED;
+}
+
+// keep_second selects the second stored endpoint. Topological eligibility
+// itself is symmetric. Worst-case cost is the product of the two degrees.
+public fn collapse_offer(mesh: MeshWords, d: MeshDesc, edge: u32, keep_second: bool) -> CollapseOffer {
+    let site = split_offer(mesh, d, edge);
+    let k = u32(keep_second);
+    return CollapseOffer(check_links(mesh, d, site), site.ends[k], site.ends[1u - k], site);
+}

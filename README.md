@@ -808,6 +808,8 @@ revisions at initial upload. See the [API](src/flat/gpu/growth.rs) and
   atomic claim word per live vertex at `claim_base` and writes one
   22-word report per workgroup. Only `VALIDATION_OK` allows editing.
   This checks connectivity. Geometric checks belong to the caller.
+- [Test a possible edge collapse](docs/collapse.md) on a validated
+  simplicial surface. Check placement, seams and locks separately.
 - [Count elements](examples/shaders/flat_counts.wesl) uses two storage
   buffers. Set `compiler.options.features.set("mesh_read_only", true)`
   before linking this example. Dispatch one group per mesh along x.
