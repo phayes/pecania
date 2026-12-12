@@ -349,7 +349,8 @@ mixed batches, and its benchmark is within noise of the spike's variant A.
 
 2.7 **Refinement on top of the edits.** These are separate pieces of work,
     not consequences of 2.5, and the heightfield example needs all of them:
-    exact orientation and in-circle predicates in the projected plane,
+    [exact orientation and in-circle predicates](../shaders/flat/grid.wesl)
+    in the projected plane (implemented for a bounded integer grid),
     constraint recovery, parent-to-child refinement, growing a mesh's
     capacity between dispatches, processing only the elements marked dirty,
     and dirty marks for position-only changes.

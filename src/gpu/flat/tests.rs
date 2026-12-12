@@ -1149,7 +1149,8 @@ fn flat_export_wgsl() {
         include_str!(concat!(env!("OUT_DIR"), "/flat_flip.wgsl")),
     );
     write("flat_flip_fault.wgsl", &compile("flat_flip_fault"));
-    write("flat_consumer.wgsl", &link_consumer());
+    write("flat_consumer.wgsl", &link_test_shader("flat_consumer"));
+    write("flat_grid.wgsl", &link_test_shader("flat_grid"));
     for (name, read_only) in [
         ("flat_counts", true),
         ("workgroup", false),
@@ -1170,9 +1171,9 @@ fn flat_export_wgsl() {
     );
 }
 
-/// Links `tests/shaders/flat_consumer.wesl` as a downstream crate would:
+/// Links a test shader as a downstream crate would:
 /// against MOPMesh and both shader dependencies.
-fn link_consumer() -> String {
+fn link_test_shader(name: &str) -> String {
     let mut resolver = wesl::resolver::StandardResolver::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/shaders"
@@ -1182,8 +1183,8 @@ fn link_consumer() -> String {
     }
     wesl::Compiler::default()
         .with_resolver(resolver)
-        .compile_module(&"package::flat_consumer".parse().unwrap())
-        .unwrap_or_else(|e| panic!("flat_consumer: {e}"))
+        .compile_module(&format!("package::{name}").parse().unwrap())
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
         .to_string()
 }
 
@@ -1272,7 +1273,7 @@ impl ConsumerBuffers {
 /// The consumer's pipeline at 128 lanes.
 fn consumer_pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
     use workgroup::config::WorkgroupConfig;
-    let wgsl = link_consumer();
+    let wgsl = link_test_shader("flat_consumer");
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("flat consumer"),
         source: wgpu::ShaderSource::Wgsl(wgsl.as_str().into()),

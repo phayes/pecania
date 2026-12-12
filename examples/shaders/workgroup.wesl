@@ -1,4 +1,4 @@
-// An application pipeline over planar, positively oriented triangles.
+// An application pipeline over consistently wound projected grid triangles.
 // Dispatch one workgroup per mesh. Validate before each measurement.
 // Results use dispatch IDs, so even a refused descriptor gets a fresh slot.
 public import workgroup::context::WORKGROUP_SIZE;
@@ -9,6 +9,7 @@ import mopmesh::flat::validate::{ValidationReport, VALIDATION_OK};
 import mopmesh::flat::layout::{MeshDesc, mesh_desc_checked, mesh_desc_checked_rows, set_mesh_revision};
 import mopmesh::flat::reduce::{TopologyCounts, mesh_topology_counts};
 import mopmesh::flat::quad::Quad;
+import mopmesh::flat::grid::delaunay_grid;
 import mopmesh::flat::policy::{flip_rows, flip_corners, FlipProtection, flip_allowed};
 import mopmesh::flat::select::{FlipState, flip_scratch, flip_select};
 import mopmesh::flat::batch::{
@@ -42,7 +43,7 @@ struct Locks {
 @group(0) @binding(0) var<storage, read_write> mesh: array<u32>;
 @group(0) @binding(1) var<storage, read_write> claims: array<atomic<u32>>;
 @group(0) @binding(2) var<storage, read_write> edits: array<u32>;
-@group(0) @binding(3) var<storage, read> positions: array<vec2f>;
+@group(0) @binding(3) var<storage, read> positions: array<vec2i>;
 @group(0) @binding(4) var<storage, read_write> uv: array<vec2f>;
 @group(0) @binding(5) var<storage, read> reports: array<ValidationReport>;
 @group(0) @binding(6) var<storage, read_write> results: array<Result>;
@@ -77,20 +78,14 @@ fn measure_after(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     }
 }
 
-// Swap in a shorter diagonal when both new triangles retain positive
-// area and the old diagonal is continuous at both texture coordinates.
-fn positive(a: vec2f, b: vec2f, c: vec2f) -> bool {
-    let u = b - a;
-    let v = c - a;
-    return u.x * v.y > u.y * v.x;
-}
-
+// Ask for exact projected Delaunay flips. A convex tie is resolved
+// by coordinates. Label locks and attribute seams take priority.
 fn wants_flip(desc: MeshDesc, q: Quad) -> bool {
     let a = positions[desc.vertex_base + q.a];
     let b = positions[desc.vertex_base + q.b];
     let c = positions[desc.vertex_base + q.c];
     let d = positions[desc.vertex_base + q.d];
-    if !(dot(c - d, c - d) < dot(a - b, a - b) && positive(a, d, c) && positive(d, b, c)) {
+    if !delaunay_grid(a, b, c, d).wanted {
         return false;
     }
     let src = flip_corners(desc, q);

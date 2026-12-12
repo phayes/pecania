@@ -15,7 +15,7 @@ use workgroup::config::WorkgroupConfig;
 
 const LANES: u32 = 64;
 const FACES: [[u32; 3]; 2] = [[0, 1, 2], [0, 2, 3]];
-const XY: [[f32; 2]; 4] = [[0., 0.], [2., 0.], [3., 2.], [0., 1.]];
+const XY: [[i32; 2]; 4] = [[0, 0], [2, 0], [3, 2], [0, 1]];
 const MESHES: usize = 2;
 // Match the u32-only Summary and Result in workgroup.wesl.
 #[repr(C)]
@@ -65,6 +65,8 @@ struct Demo {
     uv: wgpu::Buffer,
     #[cfg(test)]
     locks: wgpu::Buffer,
+    #[cfg(test)]
+    positions: wgpu::Buffer,
     results: wgpu::Buffer,
     check: ValidationPass,
     before: Pass,
@@ -84,11 +86,11 @@ impl Demo {
     fn new(device: &wgpu::Device, measure_config: WorkgroupConfig) -> Self {
         let topology = Batch::build(&[MeshInput::new(4, &FACES); MESHES]).unwrap();
         let sizes = topology.layout().sizes();
-        let mut points = vec![[0.; 2]; sizes.rows.vertices as usize];
+        let mut points = vec![[0; 2]; sizes.rows.vertices as usize];
         let mut corners = vec![[0.; 2]; 3 * sizes.rows.faces as usize];
         for (m, d) in topology.layout().meshes().iter().enumerate() {
             for (v, [x, y]) in XY.into_iter().enumerate() {
-                points[d.vertex_base as usize + v] = [x + 10. * m as f32, y];
+                points[d.vertex_base as usize + v] = [x + 10 * m as i32, y];
             }
             for (i, &v) in FACES.as_flattened().iter().enumerate() {
                 corners[3 * d.face_base as usize + i] = [v as f32, m as f32];
@@ -179,6 +181,8 @@ impl Demo {
             uv,
             #[cfg(test)]
             locks,
+            #[cfg(test)]
+            positions,
             results,
             check,
             before,
@@ -282,6 +286,48 @@ mod tests {
     use super::*;
     use mopmesh::flat::{HEADER_WORDS, INVALID, ValidationStatus};
     const CLAIM_BASE_WORD: usize = 13;
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn a_cocircular_tie_chooses_the_same_diagonal_after_renumbering() {
+        let (device, queue) = support::device();
+        let demo = Demo::new(&device, WorkgroupConfig::linear(LANES));
+        for rotation in 0..4 {
+            let mut points = [[0i32, 0], [2, 0], [2, 2], [0, 2]];
+            points.rotate_left(rotation);
+            queue.write_buffer(&demo.positions, 0, bytemuck::cast_slice(&points));
+            queue.write_buffer(
+                demo.gpu.mesh(),
+                0,
+                bytemuck::cast_slice(demo.topology.words()),
+            );
+            queue.write_buffer(&demo.uv, 0, bytemuck::cast_slice(&demo.corners));
+            let out = demo.run(&device, &queue);
+            assert_eq!(out.results[0].flips, (rotation % 2) as u32);
+            let desc = demo.topology.layout().meshes()[0];
+            let diagonal = &out.topology[desc.ev as usize + 4..][..2];
+            let mut ends = [points[diagonal[0] as usize], points[diagonal[1] as usize]];
+            ends.sort_unstable();
+            assert_eq!(ends, [[0, 0], [2, 2]]);
+            let again = demo.run(&device, &queue);
+            assert_eq!(again.results[0].flips, 0);
+            assert_eq!(again.topology, out.topology);
+            assert_eq!(again.corners, out.corners);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn excessive_coordinate_span_preserves_the_mesh() {
+        let (device, queue) = support::device();
+        let demo = Demo::new(&device, WorkgroupConfig::linear(LANES));
+        let points = [[i32::MIN, 0], [0, 0], [0, 4], [i32::MIN, 2]];
+        queue.write_buffer(&demo.positions, 0, bytemuck::cast_slice(&points));
+        let out = demo.run(&device, &queue);
+        assert_eq!(out.results[0].flips, 0);
+        assert_eq!(out.topology, demo.topology.words());
+        assert_eq!(out.corners, demo.corners);
+    }
 
     #[test]
     #[ignore = "requires a GPU adapter"]

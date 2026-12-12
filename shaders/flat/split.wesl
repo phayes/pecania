@@ -16,7 +16,7 @@ import super::layout::{
 };
 import super::face::checked_face;
 import super::growth::GrowthRows;
-import nibe_gpu::geom::predicates::orient2d_grid;
+public import super::grid::strictly_between_grid;
 
 public const SPLIT_INTERIOR = GrowthRows(1u, 3u, 2u);
 public const SPLIT_BOUNDARY = GrowthRows(1u, 2u, 1u);
@@ -69,15 +69,6 @@ public fn split_offer(mesh: MeshWords, d: MeshDesc, e: u32) -> SplitOffer {
     // A pillow would create two edges between n and the same vertex.
     q.ok = q.opposite.x != q.opposite.y;
     return q;
-}
-
-// Optional exact grid policy, using Nibe's signed-difference domain.
-public fn strictly_between_grid(a: vec2i, b: vec2i, p: vec2i) -> bool {
-    let lo = min(a, b);
-    let hi = max(a, b);
-    if any(p < lo) || any(p > hi) || all(p == a) || all(p == b) ||
-        any(vec2u(hi) - vec2u(lo) > vec2u(0x7fffffffu)) { return false; }
-    return orient2d_grid(a, b, p) == 0;
 }
 
 // One conservative selection round. Clear live vertex claims to INVALID

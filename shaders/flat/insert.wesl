@@ -17,21 +17,9 @@ import super::layout::{
 };
 import super::growth::GrowthRows;
 import super::face::{FaceSnapshot, checked_face};
-import nibe_gpu::geom::predicates::orient2d_grid;
+public import super::grid::strictly_inside_grid;
 
 public const INSERT_COST = GrowthRows(1u, 3u, 2u);
-
-// Optional exact projected-domain policy. Accept either winding, reject
-// a degenerate parent, a point on the boundary, and a coordinate span
-// outside Nibe's signed-difference domain. Unsigned subtraction computes
-// the nonnegative span without overflowing a signed integer.
-public fn strictly_inside_grid(a: vec2i, b: vec2i, c: vec2i, p: vec2i) -> bool {
-    let lo = min(min(a, b), min(c, p));
-    let hi = max(max(a, b), max(c, p));
-    if any(vec2u(hi) - vec2u(lo) > vec2u(0x7fffffffu)) { return false; }
-    let sign_ab = orient2d_grid(a, b, p);
-    return sign_ab != 0 && orient2d_grid(b, c, p) == sign_ab && orient2d_grid(c, a, p) == sign_ab;
-}
 
 // A spoke changes incidence at each old vertex. The original boundary
 // edges are retained, including their endpoint locks and discontinuities.

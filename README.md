@@ -209,7 +209,7 @@ cargo test --release --no-default-features --features flat-gpu --example workgro
 
 The [host](examples/workgroup.rs) uploads two quads with separate positions
 and corner UVs. The [application shader](examples/shaders/workgroup.wesl)
-asks for shorter diagonals on positively wound planar triangles. The second
+asks for Delaunay flips on a projected integer grid. The second
 quad has a texture seam across its diagonal, so it keeps that edge.
 The application records the following operations in one command encoder.
 
@@ -230,6 +230,23 @@ The caller owns revision publication. After all storage updates synchronize,
 one lane can call `set_mesh_revision` on a checked descriptor. Invalidate
 cached versions before a revision wraps. A cache of geometry also needs
 to track changes to positions independently of connectivity.
+
+### Projected geometry
+
+`mopmesh::flat::grid::delaunay_grid(a, b, c, d)` tests the current
+diagonal `a-b` of triangles `a-b-c` and `b-a-d`. Pass projected `vec2i`
+coordinates in either consistent winding. Elevation is independent. Use
+one grid for the mesh and keep each axis span at most 2³¹ − 1. The
+[Nibe predicates](shaders/flat/grid.wesl) are exact on that grid.
+Choosing a quantization and handling coincident samples are up to the caller.
+
+`GridFlip.status` distinguishes excessive span, degeneracy, inconsistent
+winding, a nonconvex pair, and legal, illegal or cocircular diagonals.
+`wanted` requests a flip on an illegal diagonal. On a circle it prefers the
+diagonal containing the lexicographically smallest point, independent of
+local IDs. Apply the ordinary topological checks, seam and lock policies
+as well. A local test alone cannot recover missing constrained segments
+or certify an entire triangulation.
 
 ### Attributes and protected edits
 

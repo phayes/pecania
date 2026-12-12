@@ -154,9 +154,14 @@ of labels and chart-specific samples, including reverse boundary edges.
 
 ## 5. Refinement
 
+[Projected predicates](../shaders/flat/grid.wesl) cover local placement
+and Delaunay tests for integer coordinates within the signed difference
+limit. [An i128 oracle](../tests/flat_grid.rs) checks 4,144 cases on
+Metal. Rotating a square through four vertex numberings and rerunning
+the flip pass keeps the same geometric diagonal.
+
 Keep adaptive heightfield refinement as the
-acceptance test for 2.7. Establish the projected coordinate domain, ties
-and Nibe predicate span limits first. Capacity growth between dispatches,
+acceptance test for 2.7. Capacity growth between dispatches,
 constraint recovery and selective updates need separate tests.
 Collapses and ID reuse stay deferred. Before sharing a driver with the
 device tier, demonstrate a cross-patch edit with stale ribbon data and a
