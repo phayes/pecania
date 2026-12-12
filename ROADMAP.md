@@ -1084,7 +1084,14 @@ the design was fixed, and refactor steps 0.3 and 0.4 come before the core.
 
 ### Release
 
-Not started. Follows refactor phase 3.
+The [standalone consumer check](tools/check_consumer.py) builds the
+documented WESL-only and flat GPU configurations in separate Cargo
+projects. This catches accidental [feature unification](https://doc.rust-lang.org/cargo/reference/features.html#feature-unification)
+with test dependencies. On Metal both shaders passed Tint and the
+summary example returned the expected counts. The registry package
+check remains open. Cargo refuses to package the versionless Git
+dependency on wgpu. Supplying a registry version would change the
+source, so first verify that the required pointer support is available.
 
 - [ ] Stabilize public Rust/WESL contracts, packaging and reproducible dependency setup.
 - [ ] Establish automated CPU/shader checks and a practical GPU validation matrix.

@@ -1,0 +1,179 @@
+"""Build a standalone consumer with the documented dependencies and examples."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def capture(directory, *args):
+    return subprocess.check_output(args, cwd=directory, text=True)
+
+
+def stage_sources(destination):
+    """Only tracked files that Cargo would include. Keep the Git dependency."""
+    candidates = capture(
+        ROOT, "cargo", "package", "--locked", "--allow-dirty", "--list"
+    ).splitlines()
+    tracked = set(capture(ROOT, "git", "ls-files", "-z").split("\0"))
+    skipped = set(candidates) - tracked - {".cargo_vcs_info.json", "Cargo.toml.orig"}
+    if skipped:
+        print(f"Excluding {len(skipped)} untracked package input(s).", flush=True)
+    for path in candidates:
+        if path not in tracked:
+            continue
+        source = ROOT / path
+        if source.is_symlink():
+            raise ValueError(f"Unexpected package symlink {path}")
+        target = destination / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+
+
+def digest(library):
+    return {
+        path.relative_to(library): hashlib.sha256(path.read_bytes()).digest()
+        for path in library.rglob("*") if path.is_file()
+    }
+
+
+def block(readme, heading, language="rust"):
+    """Extract the first code block in one section, never a later section."""
+    _, found, rest = readme.partition("\n" + heading + "\n")
+    section = rest.split("\n#", 1)[0]
+    lead = f"```{language}\n"
+    if not found or section.count(lead) != 1:
+        raise ValueError(f"Missing {language} example under {heading}")
+    return section.split(lead, 1)[1].split("\n```", 1)[0]
+
+
+def project(app, dependencies):
+    (app / "src").mkdir(parents=True)
+    manifest = f"""[package]
+name = "{app.name}"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+{dependencies}
+"""
+    (app / "Cargo.toml").write_text(manifest, encoding="utf-8")
+
+
+def cargo(app, *args):
+    subprocess.run(["cargo", *args], cwd=app, check=True)
+
+
+def resolve(app, library, runtime):
+    cargo(app, "generate-lockfile")
+    # Resolve the host graph, including build dependencies. A cached
+    # registry copy or a second Git checkout would invalidate the check.
+    target = capture(app, "rustc", "-vV").split("host: ", 1)[1].splitlines()[0]
+    metadata = json.loads(capture(
+        app, "cargo", "metadata", "--format-version", "1", "--locked",
+        "--filter-platform", target,
+    ))
+    nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
+    packages = [p for p in metadata["packages"] if p["id"] in nodes]
+    sources = [p for p in packages if p["name"] == "mopmesh"]
+    if len(sources) != 1 or not Path(sources[0]["manifest_path"]).samefile(library / "Cargo.toml"):
+        raise RuntimeError("MOPMesh must resolve to the staged source alone")
+    features = set(nodes[sources[0]["id"]]["features"])
+    expected = {"flat-gpu"} if runtime else set()
+    if features != expected:
+        raise RuntimeError(f"Expected MOPMesh features {expected}, got {features}")
+    if any(p["name"] == "wgpu" for p in packages) != runtime:
+        raise RuntimeError(f"Unexpected wgpu dependency graph in {app.name}")
+
+
+def link_shaders(library, readme, app, require_tint):
+    heading = "## Import and compile WESL"
+    project(app, block(readme, heading, "toml"))
+    (app / "my_shaders").mkdir()
+    shutil.copyfile(
+        library / "examples/shaders/flat_counts.wesl", app / "my_shaders/flat_counts.wesl"
+    )
+    source = "fn main() -> Result<(), Box<dyn std::error::Error>> {\n"
+    source += block(readme, "## One workgroup per mesh") + "\n"
+    kernels = [(heading, "count"), ("### Compile a packaged kernel", "summarize")]
+    for section, entry in kernels:
+        source += "{\n" + block(readme, section) + "\n"
+        source += f'''assert!(wgsl.contains("@compute") && wgsl.contains("fn {entry}("));
+std::fs::write("{entry}.wgsl", wgsl)?;
+}}
+'''
+    (app / "src/main.rs").write_text(source + "Ok(())\n}\n", encoding="utf-8")
+    resolve(app, library, runtime=False)
+    cargo(app, "run", "--locked", "--release")
+    if shutil.which("tint"):
+        for _, name in kernels:
+            subprocess.run(
+                ["tint", "--format", "wgsl", "-o", os.devnull, f"{name}.wgsl"],
+                cwd=app,
+                check=True,
+            )
+        print("Tint accepted both shaders.", flush=True)
+    elif require_tint:
+        raise RuntimeError("Tint is required but missing")
+    else:
+        print("Tint unavailable. Skipped independent WGSL validation.", flush=True)
+
+
+def check_host(library, readme, app, gpu):
+    project(app, block(readme, "## Rust host setup", "toml"))
+    shutil.copyfile(library / "examples/summary.rs", app / "src/main.rs")
+    # Each snippet gets a separate scope to keep its imports independent.
+    examples = [
+        "## Run a query from Rust",
+        "### Upload and validate with wgpu",
+        "### Require a simplicial surface",
+        "### Build small meshes from GPU triangle buffers",
+        "### Record a live summary",
+        "### Compute face geometry",
+        "### Legalize projected diagonals",
+    ]
+    source = """use mopmesh::wgpu::Buffer;
+#[allow(unused_variables)]
+pub fn encode(
+    device: mopmesh::wgpu::Device, mut encoder: mopmesh::wgpu::CommandEncoder,
+    batch: mopmesh::flat::Batch, buffers: mopmesh::flat::gpu::GpuBatch,
+    gpu: mopmesh::flat::gpu::GpuBatch, counts: Buffer, triangles: Buffer,
+    positions: Buffer, points: Buffer, protected_edges: Buffer,
+) -> Result<(), Box<dyn std::error::Error>> {
+"""
+    for heading in examples:
+        source += "{\n" + block(readme, heading) + "\n}\n"
+    (app / "src/lib.rs").write_text(source + "Ok(())\n}\n", encoding="utf-8")
+    resolve(app, library, runtime=True)
+    cargo(app, "run" if gpu else "build", "--locked", "--release")
+    if not gpu:
+        print("GPU binary linked. Skipped hardware execution.", flush=True)
+
+
+def check(root, gpu, require_tint):
+    library = root / "mopmesh"
+    stage_sources(library)
+    readme = (library / "README.md").read_text(encoding="utf-8")
+    baseline = digest(library)
+    link_shaders(library, readme, root / "shader-consumer", require_tint)
+    check_host(library, readme, root / "host-consumer", gpu)
+    if digest(library) != baseline:
+        raise RuntimeError("The consumer builds modified the staged library")
+    print("Both standalone consumers passed.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--gpu", action="store_true", help="also execute the GPU example")
+    parser.add_argument("--require-tint", action="store_true", help="fail if Tint is missing")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="mopmesh-consumer-") as tmp:
+        check(Path(tmp), args.gpu, args.require_tint)

@@ -67,13 +67,14 @@ Use the same command with the desired example name.
 
 ## Rust host setup
 
-For a sibling checkout add the following dependency. The example also
-uses `pollster = "0.4"` to wait for the adapter and device. Use current
+For a sibling checkout use the dependencies below. The example uses
+`pollster` to wait for the adapter and device. Use current
 stable Rust. The mapped-byte example uses `as_chunks` (Rust 1.88+).
 
 ```toml
 [dependencies]
 mopmesh = { path = "../mopmesh", default-features = false, features = ["flat-gpu"] }
+pollster = "0.4"
 ```
 
 The WESL package, CPU builders and report decoder are always available.
@@ -836,6 +837,25 @@ zero-initialization enabled for reductions. The [consumer test](tests/nibe_packa
 checks normal operation and scratch exhaustion.
 
 ## Development and references
+
+Check the documented API from two temporary, independent Cargo projects.
+Run the first command anywhere with Python 3, Git and Rust. The second
+requires a GPU and the Tint command line validator.
+
+```sh
+python3 tools/check_consumer.py
+python3 tools/check_consumer.py --gpu --require-tint
+```
+
+The [consumer check](tools/check_consumer.py) stages tracked sources in
+Cargo's package file list. It runs the README's CPU and shader examples,
+links the GPU example and compiles the Rust recording snippets. Each
+project resolves its own lockfile. Cargo metadata checks the source path
+and exact features on this host, including build dependencies. Use
+`CARGO_NET_OFFLINE=true` with a populated Cargo cache. This checks source
+consumption. [Cargo packaging](https://doc.rust-lang.org/cargo/commands/cargo-package.html)
+rewrites the manifest and needs a separate release check once the wgpu
+Git dependency can be removed.
 
 Run the hardware-independent tests, including downstream WESL linking and WGSL
 validation:
