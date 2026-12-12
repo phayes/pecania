@@ -111,9 +111,12 @@ reveal better names, signatures, resource lifetimes or error handling.
      with both Rust GPU runtimes disabled and reject writes in read-only
      mode. [Run that WGSL](tools/consumers/shaders.rs) and compare reports
      and topology to the packaged operations.
-   - [ ] Compose custom UV transfers and a subsequent summary in a mixed
-     pipeline. Exercise borrowed storage, reuse, failure and stale results.
-   - [ ] Compare a growing edit with a full first attempt outside the project.
+   - [x] [Compose UV transfers and summaries](README.md#try-a-complete-workgroup-pipeline).
+     Check seams, corner values and GPU rejection of the old revision.
+   - [x] [Compare a growing edit](README.md#retry-only-splits-that-ran-out-of-room)
+     with a full first attempt outside the project. Exhaust the face
+     array on both interior and boundary splits.
+   - [ ] Exercise borrowed storage, reuse, failure and stale results.
 7. [ ] **Apply the conventions to the device tier.** Require step 6 and the
    [Phase 4.0 cost study](docs/workgroup_next.md#e-measure-the-cost-before-defining-the-device-api)
    first. Keep the scheduler, replica tables and trial storage experimental
@@ -1202,7 +1205,7 @@ Step 0.4 still needs a second hardware backend.
 The [standalone consumer check](tools/check_consumer.py) builds the
 documented WESL-only, Rust, mixed and legacy patch configurations in
 separate Cargo projects. This catches accidental [feature unification](https://doc.rust-lang.org/cargo/reference/features.html#feature-unification)
-with test dependencies. Tint accepted all three standalone shaders.
+with test dependencies. Tint accepted all five standalone shader modules.
 On Metal the summary example returned the expected counts, and custom
 WGSL matched the packaged operations at 3 and 64 lanes. The two Rust legalization
 paths agreed on both packed and padded layouts. The registry package

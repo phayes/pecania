@@ -11,6 +11,10 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+EDIT_PROGRAMS = {
+    "workgroup": ("measure_before", "edit", "measure_after", "consume"),
+    "split": ("split", "retry"),
+}
 
 
 def capture(directory, *args):
@@ -149,6 +153,23 @@ def link_shaders(library, readme, app, require_tint):
 std::fs::write("{entry}.wgsl", wgsl)?;
 }}
 '''
+    # Link every entry even on hosts where no GPU is available. The two
+    # Rust examples also link these application sources at run time.
+    for module, entries in EDIT_PROGRAMS.items():
+        shutil.copyfile(library / f"examples/shaders/{module}.wesl",
+                        app / f"my_shaders/{module}.wesl")
+        source += f"""
+let mut resolver = wesl::resolver::StandardResolver::new("my_shaders");
+for package in mopmesh::shader_packages() {{
+    resolver.add_package(package);
+}}
+let wgsl = wesl::Compiler::default().with_resolver(resolver)
+    .compile_module(&"package::{module}".parse()?)?.to_string();
+for entry in {json.dumps(entries)} {{
+    assert!(wgsl.contains(&format!("fn {{entry}}(")));
+}}
+std::fs::write("{module}.wgsl", wgsl)?;
+"""
     # The same application edit must fail to link when the package's
     # topology writers are disabled. The positive build above runs first.
     source += """
@@ -171,13 +192,14 @@ Ok(())
     dependencies = resolve(app, library, set())
     cargo(app, "run", "--locked", "--release")
     if shutil.which("tint"):
-        for _, name in kernels:
+        modules = [entry for _, entry in kernels] + list(EDIT_PROGRAMS)
+        for name in modules:
             subprocess.run(
                 ["tint", "--format", "wgsl", "-o", os.devnull, f"{name}.wgsl"],
                 cwd=app,
                 check=True,
             )
-        print(f"Tint accepted all {len(kernels)} standalone shaders.", flush=True)
+        print(f"Tint accepted all {len(modules)} standalone shaders.", flush=True)
     elif require_tint:
         raise RuntimeError("Tint is required but missing")
     else:
@@ -248,7 +270,18 @@ def check_mixed(library, readme, app, linked, gpu):
     shutil.copyfile(library / "examples/support/workgroup.rs", app / "src/lib.rs")
     shutil.copyfile(library / "examples/support/buffers.rs", app / "src/buffers.rs")
     shutil.copyfile(library / "tools/consumers/shaders.rs", app / "src/bin/shaders.rs")
-    check_binaries(library, app, ["shaders"], gpu, dependencies)
+    # The examples use the same application helpers as the WGSL runner.
+    # Re-export them under their usual module path, with no test helpers.
+    (app / "src/bin/support").mkdir()
+    (app / "src/bin/support/workgroup.rs").write_text(
+        "pub use mixed_consumer::*;\n", encoding="utf-8"
+    )
+    (app / "examples/shaders").mkdir(parents=True)
+    for name in EDIT_PROGRAMS:
+        shutil.copyfile(library / f"examples/{name}.rs", app / f"src/bin/{name}.rs")
+        shader = f"examples/shaders/{name}.wesl"
+        shutil.copyfile(library / shader, app / shader)
+    check_binaries(library, app, ["shaders", *EDIT_PROGRAMS], gpu, dependencies)
 
 
 def check_patch(library, app):

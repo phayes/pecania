@@ -8,10 +8,8 @@ const BAD_SITE: u32 = 2;
 const LOCKED: u32 = 3;
 const BAD_POINT: u32 = 4;
 const CONFLICT: u32 = 5;
-const NO_ROOM: u32 = 6;
 const SHORT_VERTICES: u32 = 8;
 const SHORT_EDGES: u32 = 16;
-const SHORT_FACES: u32 = 32;
 
 fn endpoints(batch: &Batch, d: MeshDesc, e: u32) -> [u32; 2] {
     let i = (d.ev + 2 * e) as usize;
@@ -414,20 +412,12 @@ fn neighbors_distinguish_room_from_missing_live_rows_in_one_binding() {
     assert_eq!(&out.data.faces[start..], &scene.data.faces[start..]);
 }
 
-// Compare live rows in local ID order. Growth moves every array and
-// two successful publications advance the revision twice.
+// Also require identical oriented slots, incident faces and outgoing seeds.
 fn same_live_meshes(expected: &Output, moved: &Output) {
-    fn rows<T>(data: &[T], base: u32, n: u32) -> &[T] {
-        &data[base as usize..][..n as usize]
-    }
+    compare_live(expected, moved);
     let old = expected.batch.layout().meshes();
     let new = moved.batch.layout().meshes();
-    assert_eq!(old.len(), new.len());
     for (a, b) in old.iter().zip(new) {
-        assert_eq!(
-            (a.vertex_count, a.edge_count, a.face_count),
-            (b.vertex_count, b.edge_count, b.face_count)
-        );
         for (from, to, len) in [
             (a.ev, b.ev, 2 * a.edge_count),
             (a.ef, b.ef, 2 * a.edge_count),
@@ -435,22 +425,10 @@ fn same_live_meshes(expected: &Output, moved: &Output) {
             (a.ve, b.ve, a.vertex_count),
         ] {
             assert_eq!(
-                rows(expected.batch.words(), from, len),
-                rows(moved.batch.words(), to, len)
+                &expected.batch.words()[from as usize..][..len as usize],
+                &moved.batch.words()[to as usize..][..len as usize]
             );
         }
-        assert_eq!(
-            rows(&expected.data.vertices, a.vertex_base, a.vertex_count),
-            rows(&moved.data.vertices, b.vertex_base, b.vertex_count)
-        );
-        assert_eq!(
-            rows(&expected.data.edges, a.edge_base, a.edge_count),
-            rows(&moved.data.edges, b.edge_base, b.edge_count)
-        );
-        assert_eq!(
-            rows(&expected.data.faces, a.face_base, a.face_count),
-            rows(&moved.data.faces, b.face_base, b.face_count)
-        );
     }
 }
 

@@ -203,7 +203,9 @@ struct App {
     runtime: Runtime,
 }
 
+const NO_ROOM: u32 = 6;
 const DONE: u32 = 7;
+const SHORT_FACES: u32 = 32;
 
 #[derive(Debug, PartialEq, Eq)]
 struct Output {
@@ -428,37 +430,173 @@ impl App {
     }
 }
 
-fn main() {
-    let mut scene = Scene::new(&[square(false), square(true)]);
-    let diagonal = scene.batch.mesh(0).unwrap().edge_between(0, 2).unwrap();
-    let boundary = scene.batch.mesh(1).unwrap().edge_between(0, 1).unwrap();
-    scene.request(0, diagonal, [3, 3], 17);
-    scene.request(1, boundary, [3, 0], 42);
-    let app = App::new();
-    let config = WorkgroupConfig::linear(64);
-    let output = app.run(&scene, config);
-    for (m, edge) in [diagonal, boundary].into_iter().enumerate() {
-        assert_eq!(output.status(m, edge), DONE);
-        let d = output.batch.layout().meshes()[m];
-        let row = output.data.edges[(d.edge_base + edge) as usize];
+// Compare live rows in local ID order. Check revisions separately
+// because they count publications, which can differ across schedules.
+fn compare_topology(expected: &Batch, actual: &Batch, m: usize) {
+    let a = expected.layout().meshes()[m];
+    let b = actual.layout().meshes()[m];
+    assert_eq!(
+        (a.vertex_count, a.edge_count, a.face_count),
+        (b.vertex_count, b.edge_count, b.face_count)
+    );
+    let before = expected.mesh(m).unwrap();
+    let after = actual.mesh(m).unwrap();
+    assert_eq!(before.edges(), after.edges());
+    for f in 0..a.face_count {
         assert_eq!(
-            row.feature,
-            output.data.edges[(d.edge_base + row.other) as usize].feature
-        );
-        println!(
-            "mesh {m}   edge {edge} split at vertex {}   both halves keep feature {}   {} faces",
-            row.vertex, row.feature, d.face_count
+            before.face_vertices(f).unwrap(),
+            after.face_vertices(f).unwrap()
         );
     }
+}
 
-    // Repeat with one face missing from the boundary mesh's spare rows.
-    scene.data.faces.pop();
-    let (first, retry) = app.run_with_retry(&scene, config, &scene.expanded());
-    assert_eq!(first.status(0, diagonal), DONE);
-    assert_eq!(first.data.rounds[1].limited_by, 32); // GROWTH_FACE_VALUES
-    assert_eq!(retry.data.rounds[0].admitted, 0);
-    assert_eq!(retry.status(1, boundary), DONE);
-    let row = |out: &Output| out.data.edges[out.batch.layout().edge_row(1, boundary).unwrap()];
-    assert_eq!(row(&retry), row(&output));
-    println!("Grew face storage and retried only the boundary split in one submission.");
+fn compare_live(expected: &Output, moved: &Output) {
+    fn rows<T>(data: &[T], base: u32, n: u32) -> &[T] {
+        &data[base as usize..][..n as usize]
+    }
+    let old = expected.batch.layout().meshes();
+    let new = moved.batch.layout().meshes();
+    assert_eq!(old.len(), new.len());
+    for (m, (a, b)) in old.iter().zip(new).enumerate() {
+        compare_topology(&expected.batch, &moved.batch, m);
+        assert_eq!(
+            rows(&expected.data.vertices, a.vertex_base, a.vertex_count),
+            rows(&moved.data.vertices, b.vertex_base, b.vertex_count)
+        );
+        assert_eq!(
+            rows(&expected.data.edges, a.edge_base, a.edge_count),
+            rows(&moved.data.edges, b.edge_base, b.edge_count)
+        );
+        assert_eq!(
+            rows(&expected.data.faces, a.face_base, a.face_count),
+            rows(&moved.data.faces, b.face_base, b.face_count)
+        );
+    }
+}
+
+// This demo splits one edge per mesh. Each original triangle and its
+// child inherit the sample on their side, given by the old winding.
+fn verify_transfer(scene: &Scene, out: &Output, m: usize, edge: u32) {
+    assert_eq!(out.status(m, edge), DONE);
+    let old = scene.batch.layout();
+    let new = out.batch.layout();
+    let request = scene.data.edges[old.edge_row(m, edge).unwrap()];
+    let row = out.data.edges[new.edge_row(m, edge).unwrap()];
+    assert_eq!(row.feature, request.feature);
+    assert_eq!(
+        out.data.edges[new.edge_row(m, row.other).unwrap()].feature,
+        request.feature
+    );
+    let original = scene.batch.mesh(m).unwrap();
+    let updated = out.batch.mesh(m).unwrap();
+    let [a, b] = original.edges()[edge as usize];
+    assert_eq!(row.vertex, old.meshes()[m].vertex_count);
+    assert!(row.other >= old.meshes()[m].edge_count);
+    assert_eq!(updated.edges()[edge as usize], [a, row.vertex]);
+    assert_eq!(updated.edges()[row.other as usize], [row.vertex, b]);
+    let midpoint = out.data.vertices[new.vertex_row(m, row.vertex).unwrap()];
+    assert_eq!(midpoint.point, request.point);
+    let mut sides = 0;
+    for f in 0..old.meshes()[m].face_count {
+        let tri = original.face_vertices(f).unwrap();
+        if !tri.contains(&a) || !tri.contains(&b) {
+            continue;
+        }
+        sides += 1;
+        let start = tri.iter().position(|&v| v == a).unwrap();
+        let side = usize::from(tri[(start + 1) % 3] != b);
+        let old_face = scene.data.faces[old.face_row(m, f).unwrap()];
+        let opposite = tri[(start + 2 - side) % 3];
+        assert_eq!(
+            updated.edges()[row.spokes[side] as usize],
+            [row.vertex, opposite]
+        );
+        assert!(row.children[side] >= old.meshes()[m].face_count);
+        for (id, replaced) in [(f, b), (row.children[side], a)] {
+            let points = updated.face_vertices(id).unwrap();
+            let mut expected = tri.map(|v| if v == replaced { row.vertex } else { v });
+            let rotation = expected.iter().position(|&v| v == points[0]).unwrap();
+            expected.rotate_left(rotation);
+            assert_eq!(points, expected);
+            let values = points.map(|v| {
+                if v == row.vertex {
+                    request.samples[side]
+                } else {
+                    old_face.corners[tri.iter().position(|&u| u == v).unwrap()]
+                }
+            });
+            let face = out.data.faces[new.face_row(m, id).unwrap()];
+            assert_eq!(face.material, old_face.material);
+            assert_eq!(face.corners, values);
+        }
+    }
+    assert_eq!(sides, 2 - scene.data.rounds[m].boundary);
+    assert_eq!(
+        new.meshes()[m].face_count,
+        old.meshes()[m].face_count + sides
+    );
+}
+
+fn main() {
+    let app = App::new();
+    let config = WorkgroupConfig::linear(64);
+    // Put each split last in turn so a single short array can block it.
+    for last_is_boundary in [true, false] {
+        let inputs = [square(!last_is_boundary), square(last_is_boundary)];
+        let mut scene = Scene::new(&inputs);
+        let mut requests = [0; 2];
+        for (m, input) in inputs.iter().enumerate() {
+            let (end, point, feature) = if input.boundary {
+                (1, [3, 0], 42)
+            } else {
+                (2, [3, 3], 17)
+            };
+            let e = scene.batch.mesh(m).unwrap().edge_between(0, end).unwrap();
+            scene.request(m, e, point, feature);
+            requests[m] = e;
+        }
+
+        let full = app.run(&scene, config);
+        for (m, &edge) in requests.iter().enumerate() {
+            verify_transfer(&scene, &full, m, edge);
+        }
+
+        // Remove one spare face. The last mesh has room for topology
+        // but cannot write a complete split. Retry without reading back.
+        scene.data.faces.pop();
+        let (first, retry) = app.run_with_retry(&scene, config, &scene.expanded());
+        assert_eq!(first.status(0, requests[0]), DONE);
+        assert_eq!(first.status(1, requests[1]), NO_ROOM);
+        assert_eq!(first.data.rounds[1].limited_by, SHORT_FACES);
+        // Inspect the shortened allocation too. A partial write there
+        // could be hidden by a later, successful retry.
+        let old = scene.batch.layout().meshes()[1];
+        assert_eq!(first.batch.layout().meshes()[1], old);
+        compare_topology(&scene.batch, &first.batch, 1);
+        let v = old.vertex_base as usize;
+        let e = old.edge_base as usize;
+        let f = old.face_base as usize;
+        assert_eq!(first.data.vertices[v..], scene.data.vertices[v..]);
+        assert_eq!(first.data.edges[e..], scene.data.edges[e..]);
+        assert_eq!(first.data.faces[f..], scene.data.faces[f..]);
+        assert_eq!(retry.status(0, requests[0]), 0);
+        assert_eq!(retry.data.rounds[0].admitted, 0);
+        assert_eq!(retry.status(1, requests[1]), DONE);
+        verify_transfer(&scene, &retry, 1, requests[1]);
+        assert!(
+            retry
+                .batch
+                .layout()
+                .meshes()
+                .iter()
+                .all(|d| d.revision == 1)
+        );
+        compare_live(&full, &retry);
+        let kind = if last_is_boundary {
+            "boundary"
+        } else {
+            "interior"
+        };
+        println!("Retried only the {kind} split. All live rows match the fully sized run.");
+    }
 }

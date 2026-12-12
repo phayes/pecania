@@ -731,14 +731,18 @@ for [pipeline constants](#workgroup-shaders).
 [dependencies]
 mopmesh = { path = "../mopmesh" }
 pollster = "0.4"
-bytemuck = "1"
+bytemuck = { version = "1", features = ["derive"] }
 wesl = "0.6.0"
 workgroup = "0.1"
 ```
 
 Run [the consumer check](#development-and-references) with `--gpu`.
 It compares the application edit to the packaged Rust passes and
-compares both summary binding orders on the edited mesh.
+compares both summary binding orders on the edited mesh. The same
+project compiles the [UV transfer](#try-a-complete-workgroup-pipeline)
+and [split retry](#retry-only-splits-that-ran-out-of-room) examples from
+their application WESL sources. Those programs derive `Pod` for their
+own attribute records.
 
 ### Prepare a reusable grid pipeline
 
@@ -782,13 +786,18 @@ The application records the following operations in one command encoder.
 3. Recheck connectivity, write a second summary, and check both summaries
    against the current revision on the GPU.
 
-There is one submission and one final readback. Both quads still have
+This sequence has one submission and one final readback. Both quads still have
 five edges. The old summary of the first mesh is stale. The second mesh
 and its corner values are unchanged. The example also checks the output
 with the CPU validator. It uses small, exactly representable coordinates
 and checks both chart IDs and exact UV equality. Even numerically identical
 UVs can belong to separate charts. Choose predicates and a seam policy
 for your data.
+
+The program then tries a second edit with the original measurements.
+The first mesh refuses it with `FlipReport::Stale`, even though validation
+succeeded. The protected mesh's measurement is still current. The program
+checks that both meshes, the UVs and the change records stay intact.
 
 The [flip API](shaders/workgroup/flip.wesl) checks the expected revision
 with `flip_begin_at` and publishes a new one in `flip_end` when a flip
@@ -1117,8 +1126,11 @@ recover those values. For refusal 4,
 ### Retry only splits that ran out of room
 
 The [split example](examples/split.rs) deliberately removes the last
-spare face from a two-mesh batch. The interior split succeeds. The
-boundary split wins its claims but cannot initialize its child face.
+spare face from a two-mesh batch. In the first run the interior split
+succeeds. The boundary split wins its claims but cannot initialize its
+child face. Reversing the mesh order then limits the interior split.
+The application checks the material and every corner against the original
+winding, including the different samples on the two sides of the seam.
 `run_with_retry` records both rounds and the move in one command encoder.
 It chooses the larger capacities up front, so it pays for relocation even
 if there are no pending edits. The GPU decides which requests may retry.
@@ -1380,7 +1392,9 @@ edits included in the build. It runs the README's CPU and shader examples,
 links the summary and legalization programs and compiles the Rust recording
 snippets. With `--gpu` it runs both programs and checks their results.
 The mixed project runs the shader-only project's WGSL against the Rust
-operations. The fourth project builds the [patch-only query](docs/patch_runtime.md#patch-only-rust-setup)
+operations. It also runs the [custom UV edit](examples/workgroup.rs) and
+[split retry](examples/split.rs) with their own WESL sources.
+The fourth project builds the [patch-only query](docs/patch_runtime.md#patch-only-rust-setup)
 with the workgroup runtime disabled. Each project resolves its own
 lockfile. Cargo metadata checks the source path
 and exact features on this host, including build dependencies. Use

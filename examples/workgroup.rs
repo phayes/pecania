@@ -67,6 +67,7 @@ fn main() {
     let demo = Demo::new(&device, WorkgroupConfig::linear(LANES));
     let output = demo.run(&device, &queue);
     demo.verify(&output);
+    demo.check_stale_edit(&device, &queue, &output);
     for (m, result) in output.results.iter().enumerate() {
         println!(
             "mesh {m}   flips {}   revision {} -> {}   previous summary {}",
@@ -225,7 +226,34 @@ impl Demo {
         self.check.encode(&mut encoder);
         self.after.encode(&mut encoder, n);
         self.consume.encode(&mut encoder, n);
+        self.read(device, queue, encoder)
+    }
 
+    // Negative control. Validation is fresh and the first measurement
+    // is still bound. Only the changed mesh must reject a second edit.
+    fn check_stale_edit(&self, device: &wgpu::Device, queue: &wgpu::Queue, first: &Output) {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        self.edit.encode(&mut encoder, MESHES as u32);
+        self.check.encode(&mut encoder);
+        let second = self.read(device, queue, encoder);
+        assert!(second.reports.iter().all(ValidationReport::valid));
+        assert_eq!(
+            FlipReport::from_words(&second.results[0].edit),
+            Some(FlipReport::Stale)
+        );
+        assert_eq!(second.results[1].committed().flips, 0);
+        assert_eq!(second.topology, first.topology);
+        assert_eq!(second.corners, first.corners);
+        assert_eq!(second.attributes, first.attributes);
+    }
+
+    fn read(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: wgpu::CommandEncoder,
+    ) -> Output {
+        let n = self.gpu.layout().meshes().len();
         let words = support::finish(
             device,
             queue,
@@ -240,7 +268,7 @@ impl Demo {
         );
         let mut reports = words.as_slice();
         Output {
-            results: support::take(&mut reports, n as usize),
+            results: support::take(&mut reports, n),
             topology: support::take(&mut reports, self.topology.words().len()),
             corners: support::take(&mut reports, self.corners.len()),
             attributes: support::take(

@@ -505,9 +505,9 @@ shader modules or copied implementations of library algorithms.
 |---|---|
 | Rust only | Verified in the [summary](../examples/summary.rs) and [legalization](../examples/legalize.rs) programs. The default path and an explicit pipeline agree on typed reports and topology for two layouts with different protected meshes |
 | WESL only | [Link](../tools/check_consumer.py) with both Rust GPU runtimes disabled. The [separate runner](../tools/consumers/shaders.rs) executes that WGSL and matches the packaged summaries, legalization reports and edited topology |
-| Mixed pipeline | Record the custom flip and summary together. Verify corner values, rejection, revision changes and subsequent GPU consumption without an intervening CPU read |
+| Mixed pipeline | The [UV program](../examples/workgroup.rs) verifies per-corner transfer, seam protection, revision changes and a GPU consumer of both summaries in one submission |
 | Storage and failure | Repeat with padded borrowed buffers, an empty mesh, a short binding, reused dirty scratch, a bad descriptor and a moved allocation. Check untouched neighbors and stale-result rejection |
-| Growing edit | Split an interior seam and a boundary edge. Exhaust one attribute array, grow between dispatches and compare a successful retry with a sufficiently sized first attempt |
+| Growing edit | The [split program](../examples/split.rs) exhausts face storage for an interior seam and a boundary edge in turn. Both retries match a sufficiently sized first attempt |
 
 Move each working example into the [current guide](../README.md) with its
 tests. If a consumer has to decode packed words for a routine operation
