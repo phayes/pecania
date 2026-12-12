@@ -235,6 +235,8 @@ impl Growth<'_> {
     /// has fresh scratch. Initialize new and previously unbacked rows
     /// before publishing them. Rebind
     /// all passes and invalidate cached absolute addresses after growth.
+    /// Attach relocated position buffers to this new batch and publish
+    /// their initialized rows. Old field reports belong to the old batch.
     /// The caller owns ordering, submission and all application buffers.
     pub fn encode(self, encoder: &mut wgpu::CommandEncoder) -> GpuBatch {
         let src = self.source;

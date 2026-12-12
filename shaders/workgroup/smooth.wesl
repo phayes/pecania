@@ -1,0 +1,254 @@
+// Synchronous Jacobi relaxation and area-weighted vertex normals.
+// One workgroup per validated mesh. Use disjoint vertex allocations,
+// immutable inputs and distinct outputs. Only read each mesh's live prefix
+// after its matching report succeeds. All position arithmetic, sums, area
+// vectors and their squared lengths must stay finite.
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
+import workgroup::scratch::scratch_max_missing;
+import nibe_gpu::collectives::reduce::reduce_sum_u32;
+import nibe_gpu::geom::triangle::triangle_area_vector;
+import nibe_gpu::math::vector::normalize_or_zero_vec3f;
+import super::layout::{MeshWords, MeshDesc, INVALID, attribute_rows_fit, mesh_desc_checked_rows};
+import super::query::{
+    vertex_fan_begin, vertex_fan_next, vertex_is_boundary, face_corners,
+    VERTEX_FAN_WALKING, VERTEX_FAN_DONE,
+};
+
+public const POSITIONS_READY = 1u;
+public const NORMALS_READY = 2u;
+public const VERTEX_REFUSED = 3u;
+public const VERTEX_STALE = 4u;
+public const VERTEX_INCOMPLETE = 5u;
+public const VERTEX_NO_SCRATCH = 6u;
+public const VERTEX_EXHAUSTED = 7u;
+
+// One slot per mesh per field. A position field owns a unique nonzero
+// id. Never reset its generation, even on failure. Normal slots borrow
+// the source stamp and are never valid inputs to a position step.
+public struct VertexReport {
+    status: u32,
+    revision: u32,
+    vertices: u32,
+    id: u32,
+    generation: u32,
+    failed: u32,
+}
+
+public alias Positions = ptr<storage, array<vec4f>, read>;
+public alias ValuesOut = ptr<storage, array<vec4f>, read_write>;
+public alias Reports = ptr<storage, array<VertexReport>, read>;
+public alias ReportsOut = ptr<storage, array<VertexReport>, read_write>;
+public alias Locks = ptr<storage, array<u32>, read>;
+
+// Initialize a new position slot once, before any writers run.
+// Application IDs use 1..0x7fffffff. Rust reserves the high bit.
+public fn position_slot(id: u32) -> VertexReport {
+    return VertexReport(0u, 0u, 0u, id, 0u, 0u);
+}
+
+public fn positions_ready(d: MeshDesc, p: VertexReport) -> bool {
+    return p.status == POSITIONS_READY && p.failed == 0u
+        && p.id != 0u && p.generation != 0u
+        && p.revision == d.revision && p.vertices == d.vertex_count;
+}
+
+// Compare live slots for the same mesh, never cached reports.
+public fn normals_match(d: MeshDesc, p: VertexReport, n: VertexReport) -> bool {
+    return positions_ready(d, p) && n.status == NORMALS_READY && n.failed == 0u
+        && n.id == p.id && n.generation == p.generation
+        && n.revision == p.revision && n.vertices == p.vertices;
+}
+
+fn position_result(old: VertexReport, d: MeshDesc, status: u32, failed: u32) -> VertexReport {
+    if old.id == 0u {
+        return VertexReport(VERTEX_REFUSED, 0u, 0u, 0u, 0u, 0u);
+    }
+    if status != POSITIONS_READY {
+        return VertexReport(status, 0u, 0u, old.id, old.generation, failed);
+    }
+    if old.generation == 0xffffffffu {
+        return VertexReport(VERTEX_EXHAUSTED, 0u, 0u, old.id, old.generation, 0u);
+    }
+    return VertexReport(POSITIONS_READY, d.revision, d.vertex_count, old.id, old.generation + 1u, 0u);
+}
+
+// Lane zero records the caller's assertion that all live rows have been
+// written for this topology. Order the upload before this dispatch.
+public fn mark_written(mesh: MeshWords, m: u32, rows: u32, out: ReportsOut) {
+    if m >= arrayLength(out) { return; }
+    let checked = mesh_desc_checked_rows(mesh, m);
+    let d = checked.desc;
+    let ok = checked.ok && attribute_rows_fit(d.vertex_base, d.vertex_count, rows);
+    (*out)[m] = position_result((*out)[m], d, select(VERTEX_REFUSED, POSITIONS_READY, ok), 0u);
+}
+
+public struct VertexStep {
+    mesh_id: u32,
+    desc: MeshDesc,
+    source: VertexReport,
+    status: u32,
+    factor: f32,
+}
+
+// Every lane calls with identical inputs. Supply one output report per
+// mesh and finish even refused steps with that same output binding.
+// A missing output slot leaves both data and reports untouched.
+// Never change a returned step.
+public fn begin_step(mesh: MeshWords, m: u32, source: Positions, reports: Reports,
+                     output: ValuesOut, out: ReportsOut, locks: Locks, factor: f32) -> VertexStep {
+    var step = begin_normals(mesh, m, source, reports, output, out);
+    let d = step.desc;
+    step.factor = factor;
+    if !attribute_rows_fit(d.vertex_base, d.vertex_count, arrayLength(locks))
+        || !(factor >= 0.0 && factor <= 1.0) {
+        step.status = VERTEX_REFUSED;
+    }
+    return step;
+}
+
+// Preflight a normal query. Only process rows if status is POSITIONS_READY.
+// All lanes must finish with the same output report array.
+public fn begin_normals(mesh: MeshWords, m: u32, source: Positions, reports: Reports,
+                  output: ValuesOut, out: ReportsOut) -> VertexStep {
+    let checked = mesh_desc_checked_rows(mesh, m);
+    let d = checked.desc;
+    if !checked.ok || m >= arrayLength(reports) || m >= arrayLength(out)
+        || !attribute_rows_fit(d.vertex_base, d.vertex_count, arrayLength(source))
+        || !attribute_rows_fit(d.vertex_base, d.vertex_count, arrayLength(output)) {
+        return VertexStep(m, d, VertexReport(), VERTEX_REFUSED, 0.0);
+    }
+    let p = (*reports)[m];
+    return VertexStep(m, d, p, select(VERTEX_STALE, POSITIONS_READY, positions_ready(d, p)), 0.0);
+}
+
+public struct VertexValue {
+    value: vec4f,
+    ok: bool,
+}
+
+// One lane per live vertex. Keep boundary, locked and isolated positions.
+// A short or broken walk never contributes a partial average. Preserve w.
+public fn laplacian_vertex(mesh: MeshWords, step: VertexStep, source: Positions, locks: Locks,
+                          v: u32, limit: u32) -> VertexValue {
+    let d = step.desc;
+    let factor = step.factor;
+    let i = d.vertex_base + v;
+    let p = (*source)[i];
+    if (*locks)[i] != 0u || vertex_is_boundary(mesh, d, v) || factor == 0.0 {
+        return VertexValue(p, true);
+    }
+    var fan = vertex_fan_begin(mesh, d, v, limit);
+    var sum = vec3f();
+    loop {
+        fan = vertex_fan_next(mesh, d, fan);
+        if fan.state != VERTEX_FAN_WALKING { break; }
+        sum += (*source)[d.vertex_base + fan.far].xyz;
+    }
+    if fan.state != VERTEX_FAN_DONE { return VertexValue(); }
+    if fan.steps == 0u { return VertexValue(p, true); }
+    return VertexValue(vec4f(mix(p.xyz, sum / f32(fan.steps), factor), p.w), true);
+}
+
+// Include incident triangles of pinned and boundary vertices. The last
+// edge of an open fan has no next triangle. Isolated vertices and small
+// or cancelling area sums get zero normals.
+public fn normal_vertex(mesh: MeshWords, d: MeshDesc, source: Positions,
+                        v: u32, limit: u32) -> VertexValue {
+    var fan = vertex_fan_begin(mesh, d, v, limit);
+    var area = vec3f();
+    loop {
+        fan = vertex_fan_next(mesh, d, fan);
+        if fan.state != VERTEX_FAN_WALKING { break; }
+        if fan.face == INVALID { continue; }
+        let ids = face_corners(mesh, d, fan.face);
+        if ids.x == INVALID { return VertexValue(); }
+        let rows = d.vertex_base + ids;
+        area += triangle_area_vector((*source)[rows.x].xyz, (*source)[rows.y].xyz,
+            (*source)[rows.z].xyz);
+    }
+    if fan.state != VERTEX_FAN_DONE { return VertexValue(); }
+    return VertexValue(vec4f(normalize_or_zero_vec3f(area), 0.0), true);
+}
+
+// Every lane contributes the number of its failed rows. Needs
+// WORKGROUP_SIZE free ordinary scratch words and zero-initialized
+// workgroup memory. No storage scratch. A previous shortfall also counts.
+fn finish_vertices(step: VertexStep, failed: u32, out: ReportsOut, normals: bool,
+                   ctx: WorkgroupContext) {
+    let count = reduce_sum_u32(failed, ctx);
+    let missing = scratch_max_missing(ctx);
+    storageBarrier();
+    let m = step.mesh_id;
+    if ctx.index == 0u && m < arrayLength(out) {
+        var status = step.status;
+        var bad = 0u;
+        if status == POSITIONS_READY {
+            if missing != 0u {
+                status = VERTEX_NO_SCRATCH;
+            } else if count != 0u {
+                status = VERTEX_INCOMPLETE;
+                bad = count;
+            }
+        }
+        if !normals {
+            (*out)[m] = position_result((*out)[m], step.desc, status, bad);
+        } else if status == POSITIONS_READY {
+            var report = step.source;
+            report.status = NORMALS_READY;
+            (*out)[m] = report;
+        } else {
+            (*out)[m] = VertexReport(status, 0u, 0u, 0u, 0u, bad);
+        }
+    }
+    storageBarrier();
+}
+
+// All lanes must finish, including on refusal. Write a separate report
+// array paired permanently with the destination positions.
+public fn finish_step(step: VertexStep, failed: u32, out: ReportsOut, ctx: WorkgroupContext) {
+    finish_vertices(step, failed, out, false, ctx);
+}
+
+// After begin_normals, publish a normal field with the source stamp.
+public fn finish_normals(step: VertexStep, failed: u32, out: ReportsOut, ctx: WorkgroupContext) {
+    finish_vertices(step, failed, out, true, ctx);
+}
+
+// Call both collectives in uniform control flow with the unchanged
+// entry-point context. Consume their results in later dispatches.
+public fn smooth_mesh(mesh: MeshWords, m: u32, source: Positions, reports: Reports,
+                      output: ValuesOut, locks: Locks, factor: f32, limit: u32,
+                      out: ReportsOut, ctx: WorkgroupContext) {
+    let step = begin_step(mesh, m, source, reports, output, out, locks, factor);
+    let d = step.desc;
+    var failed = 0u;
+    if step.status == POSITIONS_READY {
+        for (var v = ctx.index; v < d.vertex_count; v += WORKGROUP_SIZE) {
+            let row = laplacian_vertex(mesh, step, source, locks, v, limit);
+            if row.ok {
+                (*output)[d.vertex_base + v] = row.value;
+            } else {
+                failed += 1u;
+            }
+        }
+    }
+    finish_step(step, failed, out, ctx);
+}
+
+public fn vertex_normals(mesh: MeshWords, m: u32, source: Positions, reports: Reports,
+                         output: ValuesOut, limit: u32, out: ReportsOut, ctx: WorkgroupContext) {
+    let step = begin_normals(mesh, m, source, reports, output, out);
+    let d = step.desc;
+    var failed = 0u;
+    if step.status == POSITIONS_READY {
+        for (var v = ctx.index; v < d.vertex_count; v += WORKGROUP_SIZE) {
+            let row = normal_vertex(mesh, d, source, v, limit);
+            if row.ok {
+                (*output)[d.vertex_base + v] = row.value;
+            } else {
+                failed += 1u;
+            }
+        }
+    }
+    finish_normals(step, failed, out, ctx);
+}

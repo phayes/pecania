@@ -572,9 +572,12 @@ describe the workloads in delivery order.
   five public mesh libraries and selected tests for each application.
 - [ ] **3.5a. Geometry, analysis and smoothing.** Start with [the constrained
   smoothing example](docs/api_design.md#4-smooth-a-surface-and-refresh-its-normals).
-  - [ ] Expose weighted vertex normals, boundary and sharp-feature
-    classification, triangle quality and a constrained Laplacian step.
-    Verify the output of a second step and refresh derived data.
+  - [x] [Constrained Laplacian steps and area-weighted normals](README.md#smooth-a-surface-and-refresh-vertex-normals)
+    pass the [three consumer tests](tests/flat_smooth.rs), including
+    buffer reuse, short walks and stale normals.
+  - [ ] Classify boundaries and sharp features, measure triangle quality
+    and use the resulting locks in smoothing. Measure long walks and
+    uneven batches, then test bounded GPU iteration.
   - [ ] Extend the same operators to boundary loops, connected components,
     manifold diagnostics, cotangent weights and curvature estimates.
   - [ ] Evaluate Taubin and tangential smoothing with the same fixed

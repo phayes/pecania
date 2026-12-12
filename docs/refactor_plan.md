@@ -440,9 +440,9 @@ ownership, inputs and failure behavior.
 | Operation | Evidence today | Next use to prove |
 |---|---|---|
 | Neighborhood traversal | [Vertex fan walks](../shaders/workgroup/query.wesl) | Gather neighbors for smoothing and curvature |
-| Weighted accumulation | [Area-weighted normals in the harness](../runtime_shaders/flat_query.wesl) | Expose weighted normals and cotangent operators |
+| Weighted accumulation | [Area-weighted vertex normals](../shaders/workgroup/smooth.wesl) | Cotangent operators |
 | Feature classification | [Protected edges and application labels](../README.md#attributes-and-protected-edits) | Detect creases and preserve them during motion and edits |
-| Iterative relaxation | [A single smoothing step in the harness](../runtime_shaders/flat_query.wesl) | Repeat from stable snapshots, then reuse tangential motion in remeshing |
+| Iterative relaxation | [Two Jacobi steps from stable snapshots](../tests/flat_smooth.rs) | Reuse tangential motion in remeshing |
 | Candidate evaluation and ranking | [Heightfield quadrics](simplification.md) and [edit priority](edit_priority.md) | Rank legal 3D contractions under application policies |
 | Conflict-free selection | [Fixed-endpoint contraction claims](collapse.md#selecting-concurrent-contractions) | Cover the full affected neighborhood when a retained vertex moves |
 | Incremental updates | [Dirty triangles in refinement](heightfield.md#one-submission) | Refresh geometry and candidate costs after local changes, checking against a full rebuild |
@@ -519,20 +519,17 @@ Review implementation choices against prior art after building each chunk.
 
 #### 3.5a. Geometry, analysis and smoothing
 
-Start with [constrained smoothing](api_design.md#4-smooth-a-surface-and-refresh-its-normals)
-and the [three consumer checks](api_design.md#phase-35-consumer-checks).
-The [query harness](../runtime_shaders/flat_query.wesl) already demonstrates
-a fan walk, an area-weighted normal and one smoothing step. Turn that
-experience into reusable WESL operators and prepared Rust passes.
+[Constrained smoothing and refreshed normals](../README.md#smooth-a-surface-and-refresh-vertex-normals)
+pass the [three consumer checks](api_design.md#phase-35-consumer-checks)
+on Metal. The [tests](../tests/flat_smooth.rs) cover unequal incident
+areas, adjacent free vertices, locked and isolated rows, cancelling and
+zero areas, short walks, alternating buffers and stale results.
 
-1. Measure triangle quality, classify boundaries and creases, and accumulate
-   vertex normals with a stated weighting rule. Define behavior for isolated
-   vertices, zero-area faces and exhausted walks.
-2. Smooth from a fixed input snapshot to a distinct output. Keep caller locks,
-   boundaries and marked features fixed in the first policy. Recompute
-   normals from the new positions. Test multiple steps with alternating
-   buffers and compare each step to a CPU calculation. Include adjacent
-   free vertices with unequal incident face areas and stale output flags.
+1. Measure triangle quality and classify boundaries and creases. Test
+   the feature locks on a subsequent step, including degenerate faces.
+2. Measure one long walk and one large mesh among small meshes. Report
+   motion, normal error and elapsed time. Test GPU stopping decisions
+   separately from the fixed two-step case.
 3. Extend traversal to loops and components. Use the validators for
    diagnostics on untrusted input. Define cotangent and curvature conventions
    before exposing those operators. Compare Taubin and tangential smoothing

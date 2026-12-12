@@ -140,6 +140,10 @@ name = "generated"
 required-features = ["workgroup-gpu"]
 
 [[test]]
+name = "flat_smooth"
+required-features = ["workgroup-gpu"]
+
+[[test]]
 name = "flat_faces"
 required-features = ["workgroup-gpu"]
 

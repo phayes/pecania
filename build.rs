@@ -68,16 +68,28 @@ fn main() {
                 false,
             )
         });
-    let kernels = ["validate", "summary", "legalize", "build", "faces"]
-        .into_iter()
-        .filter(|_| enabled("CARGO_FEATURE_WORKGROUP_GPU"))
-        .map(|name| {
-            (
-                format!("flat_{name}"),
-                format!("package::shaders::kernels::{name}"),
-                matches!(name, "validate" | "summary" | "faces"),
-            )
-        });
+    let kernels = [
+        "validate",
+        "summary",
+        "legalize",
+        "build",
+        "faces",
+        "positions",
+        "smooth",
+        "normals",
+    ]
+    .into_iter()
+    .filter(|_| enabled("CARGO_FEATURE_WORKGROUP_GPU"))
+    .map(|name| {
+        (
+            format!("flat_{name}"),
+            format!("package::shaders::kernels::{name}"),
+            matches!(
+                name,
+                "validate" | "summary" | "faces" | "positions" | "smooth" | "normals"
+            ),
+        )
+    });
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let mut shaders = String::from("&[\n");
     for (name, path, read_only) in runtime.chain(kernels) {

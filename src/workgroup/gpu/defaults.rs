@@ -1,11 +1,11 @@
-//! Device-scoped pipelines. Every preparation gets independent bindings and output.
+//! Device-scoped pipelines. Bindings belong to each pass. Position reports follow their field.
 use super::{
     Batch, BatchLayout, BatchScratch, Counts, GpuBatch, GridAttributes, GridConfig, GridLegalizer,
     LegalizationPass, SetupError, Summarizer, SummaryPass, ValidationPass, Validator,
 };
 use std::sync::{Arc, OnceLock};
 
-/// Default linear workgroup size for validation, summaries and legalization.
+/// Default linear workgroup size for mesh operations. Publication uses one lane.
 pub const DEFAULT_LANES: u32 = 64;
 
 // Only immutable device-limit checks can fail here. Attribute and output
@@ -18,6 +18,10 @@ pub(super) struct Defaults {
     validation: Pipeline<Validator>,
     summary: Pipeline<Summarizer>,
     legalization: Pipeline<GridLegalizer>,
+    pub(super) fields: std::sync::Mutex<Vec<std::sync::Weak<wgpu::Buffer>>>,
+    pub(super) publish: Pipeline<super::ReportKernel>,
+    pub(super) smooth: Pipeline<super::ReportKernel>,
+    pub(super) normals: Pipeline<super::ReportKernel>,
 }
 
 /// Shared default pipelines for batches on one device.
@@ -56,6 +60,10 @@ impl Runtime {
             validation: OnceLock::new(),
             summary: OnceLock::new(),
             legalization: OnceLock::new(),
+            fields: Default::default(),
+            publish: OnceLock::new(),
+            smooth: OnceLock::new(),
+            normals: OnceLock::new(),
         }))
     }
 

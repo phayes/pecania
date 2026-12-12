@@ -580,6 +580,76 @@ with a default budget of 256 extra groups across the batch. Use
 most capacity is spare. Both schedules read current counts on the GPU
 and write exactly one report per mesh.
 
+### Smooth a surface and refresh vertex normals
+
+After uploading a validated batch, attach each position buffer **once**.
+Use distinct STORAGE buffers with one vec4f per vertex of capacity
+(at least one row). Supply a u32 per vertex slot for optional motion
+locks. Any nonzero lock fixes that vertex. Boundaries and isolated
+vertices always stay fixed. Motion locks do not protect topology edits.
+
+```rust
+use mopmesh::workgroup::gpu::Smoothing;
+
+let a = gpu.positions(&positions)?;
+let b = gpu.positions(&temporary)?;
+let rule = Smoothing::laplacian(0.5).lock(&locks);
+let forward = gpu.smooth(&a, &b, rule)?;
+let back = gpu.smooth(&b, &a, rule)?;
+let normals = gpu.vertex_normals(&a)?;
+
+a.mark_written(&mut encoder);
+forward.encode(&mut encoder);
+back.encode(&mut encoder);
+normals.encode(&mut encoder);
+// Bind a.values(), a.reports(), normals.values() and normals.reports()
+// in a later pass. The application submits when ready.
+```
+
+Each free vertex moves the requested fraction of the way toward its
+neighbors' mean, preserving w. Each step reads one immutable snapshot.
+The factor must be in [0, 1]. Use finite coordinates with enough room
+for sums, differences, cross products and squared lengths. Smoothing
+can shrink a surface or invert a triangle. Normals use the oriented sum
+of incident triangle area vectors, including at fixed vertices. Isolated
+vertices and area sums with squared length below 2⁻¹⁰² get zero.
+Normal w is zero.
+
+**Only consume matching results.** Each field owns one 24-byte
+[`VertexReport`](src/workgroup/smooth.rs) per mesh. A position stamp
+identifies its buffer, generation, topology revision and live count.
+Check the current reports for the same mesh using
+[`normals_match`](examples/shaders/workgroup_smooth.wesl) before drawing.
+Rust can use `positions_report.normals_match(normal_report)` with a
+separate live topology check. Use only the live rows from `vertex_base`.
+If a walk fails, discard that mesh's result. The next step rejects it
+even when the destination still contains old data. Other meshes continue.
+
+Call `mark_written` after an external write or topology change **only**
+when every live position is valid for the current topology. For a
+partial upload prepare `gpu.publish_positions(&a, first..end)?` and
+encode it after replacing all live rows of just those meshes. Prepared
+smoothing steps publish their own results.
+
+The Rust runtime rejects a second attachment to the same buffer while
+the first handle or any prepared writer or normal query is live. Keep
+buffers distinct across independent runtimes too. Order all recorded
+writes before reattaching a buffer. Unmarked writes and reusing topology
+revisions can defeat stale-data checks. Growth returns a new batch.
+Attach the relocated position buffers afresh and publish them once
+all rows are valid. Recompute normals even if revisions were preserved.
+If a generation is exhausted, start a new field.
+
+For application-owned WESL, see the [default and capped steps](examples/shaders/workgroup_smooth.wesl)
+and [three consumer tests](tests/flat_smooth.rs). Link with `mesh_read_only`,
+one linear group per mesh and one free ordinary scratch word per lane.
+Initialize each position report once with `position_slot(id)`, assigning
+a unique ID from 1 through 0x7fffffff per buffer. Rust reserves the high bit.
+Call `mark_written` from lane zero after external uploads. When mixing with Rust, use the Rust handles' reports
+directly. Keep the same bindings paired for every write. Call the
+[collectives](shaders/workgroup/smooth.wesl) in uniform control flow and
+consume results in later dispatches.
+
 ### Compile a packaged kernel
 
 No Rust GPU runtime or application shader file is required to link the
@@ -602,12 +672,17 @@ let wgsl = compiler.with_resolver(resolver)
 | `mopmesh::kernels::validate` | `validate` | mesh (read), claims, reports | 22 |
 | `mopmesh::kernels::summary` | `summarize` | mesh (read), reports | 8 |
 | `mopmesh::kernels::faces` | `by_mesh` or `by_job` | mesh (read), positions (read), geometry, reports, jobs (read, by_job only) | 4 |
+| `mopmesh::kernels::positions` | `publish` | mesh (read), positions (read), half-open mesh range (read, vec2u), reports | 6 |
+| `mopmesh::kernels::smooth` | `relax` | mesh (read), source (read), source reports (read), destination, factor and walk limit (read), locks (read), destination reports | 6 |
+| `mopmesh::kernels::normals` | `normals` | mesh (read), source (read), source reports (read), normals, walk limit (read), normal reports | 6 |
 | `mopmesh::kernels::build` | `build` | mesh (write), claims, edits, counts (read), triangle indices (read), reports | 6 |
 | `mopmesh::kernels::legalize` | `legalize` | mesh (write), claims, edits, points (read), protected edges (read), reports | 6 |
 
-Use `mesh_read_only` for validate, summary and faces. Omit that option when
-compiling build or legalize. Build needs one ordinary workgroup scratch
-word per lane and zero-initialized workgroup memory. Legalize takes an optional u32 override at ID
+Use `mesh_read_only` for every kernel except build and legalize.
+Build, smooth and normals need one ordinary workgroup scratch
+word per lane and zero-initialized workgroup memory. Publish needs no
+scratch. Supply a u32 walk limit in edges, preceded by an f32 factor
+for relaxation. Legalize takes an optional u32 override at ID
 1000 for the pass limit, defaulting to 16.
 
 Use one workgroup per mesh along X, except for `by_job`, which needs

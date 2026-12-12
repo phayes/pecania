@@ -58,9 +58,11 @@ can finish while a mountainous tile keeps refining. Running out of space
 leaves a tile waiting for capacity. The GPU tracks each outcome separately,
 so a retry can leave completed tiles alone.
 
-## How the planned algorithms use the same ideas
+## How the algorithms use the same ideas
 
-These are [Phase 3.5 goals](../ROADMAP.md#phase-35-workgroup-algorithms-and-tools).
+[Constrained smoothing and vertex normals](../README.md#smooth-a-surface-and-refresh-vertex-normals)
+now run on Metal. The remaining [Phase 3.5 goals](../ROADMAP.md#phase-35-workgroup-algorithms-and-tools)
+build on those operations.
 The [API sketches](api_design.md) may change during implementation.
 
 | Algorithm | Work per lane | Where coordination helps |

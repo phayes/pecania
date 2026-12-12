@@ -1168,6 +1168,7 @@ fn flat_export_wgsl() {
     write("flat_height.wgsl", &link_test_shader("flat_height"));
     for (name, read_only) in [
         ("workgroup_counts", true),
+        ("workgroup_smooth", true),
         ("workgroup_legalize", false),
         ("generated", false),
         ("contract", false),
@@ -1190,6 +1191,12 @@ fn flat_export_wgsl() {
     }
     write("flat_query.wgsl", &super::query::QueryKernel::wgsl());
     write("flat_faces.wgsl", &super::face_rows::wgsl());
+    for kernel in ["positions", "smooth", "normals"] {
+        write(
+            &format!("flat_{kernel}.wgsl"),
+            &super::validation::packaged(kernel),
+        );
+    }
     write("flat_measure.wgsl", &super::bench::wgsl());
     write("flat_validate.wgsl", &super::validation::wgsl());
     write(

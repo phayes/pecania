@@ -32,6 +32,7 @@ fn downstream_shader_can_link_packaged_library() {
         "bending",
         "delaunay",
         "workgroup_counts",
+        "workgroup_smooth",
         "workgroup_legalize",
         "workgroup",
         "insert",
@@ -45,7 +46,7 @@ fn downstream_shader_can_link_packaged_library() {
             resolver.add_package(package);
         }
         let mut compiler = wesl::Compiler::default();
-        if name == "workgroup_counts" {
+        if matches!(name, "workgroup_counts" | "workgroup_smooth") {
             compiler.options.features.set("mesh_read_only", true);
         }
         let compiled = compiler
@@ -92,7 +93,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
     // Guard against a dropped output hidden by an old include in OUT_DIR.
     let patch = if cfg!(feature = "patch-gpu") { 29 } else { 0 };
     let workgroup = if cfg!(feature = "workgroup-gpu") {
-        7
+        10
     } else {
         0
     };
@@ -103,7 +104,14 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
         validate(wgsl);
     }
     assert_eq!(names.len(), patch + workgroup);
-    for name in ["nibe_link.wgsl", "flat_flip.wgsl", "flat_validate.wgsl"] {
+    for name in [
+        "nibe_link.wgsl",
+        "flat_flip.wgsl",
+        "flat_validate.wgsl",
+        "flat_smooth.wgsl",
+        "flat_positions.wgsl",
+        "flat_normals.wgsl",
+    ] {
         assert_eq!(
             names.contains(name),
             cfg!(feature = "workgroup-gpu"),
@@ -144,9 +152,15 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
         ("legalize", "legalize"),
         ("build", "build"),
         ("faces", "by_mesh"),
+        ("positions", "publish"),
+        ("smooth", "relax"),
+        ("normals", "normals"),
     ] {
         let mut compiler = wesl::Compiler::default();
-        if matches!(module, "validate" | "summary" | "faces") {
+        if matches!(
+            module,
+            "validate" | "summary" | "faces" | "positions" | "smooth" | "normals"
+        ) {
             compiler.options.features.set("mesh_read_only", true);
         }
         let compiler = compiler.with_resolver(&resolver);

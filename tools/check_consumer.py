@@ -15,6 +15,10 @@ EDIT_PROGRAMS = {
     "workgroup": ("measure_before", "edit", "measure_after", "consume"),
     "split": ("split", "retry"),
 }
+READ_PROGRAMS = {
+    "workgroup_smooth": ("initialize", "publish", "half_step", "capped_step",
+                         "refresh", "check_draw"),
+}
 
 
 def capture(directory, *args):
@@ -155,7 +159,8 @@ std::fs::write("{entry}.wgsl", wgsl)?;
 '''
     # Link every entry even on hosts where no GPU is available. The two
     # Rust examples also link these application sources at run time.
-    for module, entries in EDIT_PROGRAMS.items():
+    programs = EDIT_PROGRAMS | READ_PROGRAMS
+    for module, entries in programs.items():
         shutil.copyfile(library / f"examples/shaders/{module}.wesl",
                         app / f"my_shaders/{module}.wesl")
         source += f"""
@@ -163,7 +168,9 @@ let mut resolver = wesl::resolver::StandardResolver::new("my_shaders");
 for package in mopmesh::shader_packages() {{
     resolver.add_package(package);
 }}
-let wgsl = wesl::Compiler::default().with_resolver(resolver)
+let mut compiler = wesl::Compiler::default();
+compiler.options.features.set("mesh_read_only", {json.dumps(module in READ_PROGRAMS)});
+let wgsl = compiler.with_resolver(resolver)
     .compile_module(&"package::{module}".parse()?)?.to_string();
 for entry in {json.dumps(entries)} {{
     assert!(wgsl.contains(&format!("fn {{entry}}(")));
@@ -192,7 +199,7 @@ Ok(())
     dependencies = resolve(app, library, set())
     cargo(app, "run", "--locked", "--release")
     if shutil.which("tint"):
-        modules = [entry for _, entry in kernels] + list(EDIT_PROGRAMS)
+        modules = [entry for _, entry in kernels] + list(programs)
         for name in modules:
             subprocess.run(
                 ["tint", "--format", "wgsl", "-o", os.devnull, f"{name}.wgsl"],
@@ -239,6 +246,7 @@ def check_host(library, readme, app, gpu):
         "### Build small meshes from GPU triangle buffers",
         "### Record a live summary",
         "### Compute face geometry",
+        "### Smooth a surface and refresh vertex normals",
         "### Legalize projected diagonals",
         "### Prepare a reusable grid pipeline",
     ]
@@ -249,7 +257,7 @@ pub fn encode(
     batch: mopmesh::workgroup::Batch, other: mopmesh::workgroup::Batch,
     buffers: mopmesh::workgroup::gpu::GpuBatch,
     gpu: mopmesh::workgroup::gpu::GpuBatch, counts: Buffer, triangles: Buffer,
-    positions: Buffer, points: Buffer, protected_edges: Buffer,
+    positions: Buffer, points: Buffer, protected_edges: Buffer, temporary: Buffer, locks: Buffer,
 ) -> Result<(), Box<dyn std::error::Error>> {
 """
     for heading in examples:

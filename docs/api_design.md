@@ -16,7 +16,7 @@ binding numbers or application data formats.
 Start with a [summary](#1-read-a-live-summary), a [built-in edit](#2-legalize-two-projected-meshes)
 or a [custom UV policy](#3-protect-a-seam-and-transfer-corner-uvs).
 [Constrained smoothing](#4-smooth-a-surface-and-refresh-its-normals)
-is the first proposed Phase 3.5 consumer. The
+is the first working Phase 3.5 consumer. The
 [conventions](#conventions-to-prove) and [consumer checks](#how-we-will-test-the-design)
 explain how we will evaluate these designs.
 
@@ -380,10 +380,10 @@ for custom ranks or grouped publication.
 
 ### 4. Smooth a surface and refresh its normals
 
-**Aspirational Phase 3.5a design.** These proposed operations and names
-may change during implementation. The [query harness](../runtime_shaders/flat_query.wesl)
-demonstrates the underlying traversal. A public smoothing pass is still
-planned.
+**Implemented for Phase 3.5a.** The [Rust guide](../README.md#smooth-a-surface-and-refresh-vertex-normals)
+and [application shader](../examples/shaders/workgroup_smooth.wesl)
+show the working APIs. The [consumer tests](../tests/flat_smooth.rs)
+exercise both defaults and a WESL variation that caps displacement.
 
 **Input.** Upload two copies of a square with a raised center. Its corners
 are `(-1,-1,0)`, `(1,-1,0)`, `(1,1,0)` and `(-1,1,0)`. Vertex 4 is at
@@ -391,83 +391,26 @@ are `(-1,-1,0)`, `(1,-1,0)`, `(1,1,0)` and `(-1,1,0)`. Vertex 4 is at
 the second. Move each free vertex halfway toward the average of its
 neighbors. Derive area-weighted normals from the final positions.
 
-**Aspirational Rust.** Prepare two steps and a query, then record them
-without intermediate readback. The application supplies three distinct
-position buffers and a lock mask. Each prepared output pairs its data
-with readiness and revision information for the next pass.
+**What changed during implementation.** Each position buffer owns one
+report per mesh. A stale report from another prepared pass could otherwise
+survive an overwrite. A failed row invalidates the entire mesh's output,
+so individual readiness flags add no protection. After a successful write,
+the GPU advances that field's generation for the mesh. A failure preserves
+the counter and clears readiness. This prevents a successful retry from
+reusing the last good stamp.
 
-```rust,ignore
-use mopmesh::workgroup::{Batch, MeshInput, Smoothing};
+Rust attaches each buffer once and prepares both directions of the step.
+Use two buffers to alternate or three to keep the original. WESL authors
+can call `smooth_mesh` directly. To change the motion rule, call
+`begin_step`, adjust each successful `laplacian_vertex` result, and call
+`finish_step` from every lane with its own failed row count. A subsequent
+`vertex_normals` copies the source stamp on success. The draw pass checks
+both reports against the live topology.
 
-let faces = [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]];
-let input = MeshInput::new(5, &faces);
-let batch = Batch::build(&[input, input])?;
-let gpu = batch.upload(&device)?;
-let (source, temp, result) = app::position_buffers(&device, batch.layout());
-let locks = app::lock_vertices(&device, batch.layout(), &[(1, 4)]);
-
-let rule = Smoothing::laplacian(0.5).pin_boundary().lock(&locks);
-let first = gpu.smooth(&source, &temp, &rule)?;
-let second = gpu.smooth(first.output(), &result, &rule)?;
-let normals = gpu.vertex_normals(second.output())?;
-
-first.encode(&mut encoder);
-second.encode(&mut encoder);
-normals.encode(&mut encoder);
-app::draw_ready(&mut encoder, second.output(), normals.output());
-queue.submit([encoder.finish()]);
-```
-
-**Aspirational WESL.** An application can supply its own motion rule.
-This is the per-vertex part of a step. The caller checks the mesh and
-buffer ranges and assigns one writer per vertex. Each step reads immutable
-`source` and `input_ready` arrays and writes distinct `destination` and
-`output_ready` arrays. Start with all live input rows ready. The proposed
-`neighbor_mean` checks every neighbor's input flag before reading its
-position. A failed walk or unavailable neighbor makes `ok` false.
-
-```wesl
-import mopmesh::workgroup::layout::MeshDesc;
-import mopmesh::workgroup::query::vertex_is_boundary;
-import mopmesh::workgroup::smooth::neighbor_mean;
-
-fn relax_vertex(d: MeshDesc, v: u32) {
-    let i = d.vertex_base + v;
-    output_ready[i] = 0u;
-    if input_ready[i] == 0u { return; }
-    let p = source[i];
-    var next = p;
-    if locked[i] == 0u && !vertex_is_boundary(&mesh, d, v) {
-        let mean = neighbor_mean(&mesh, d, &source, &input_ready, v);
-        if !mean.ok { return; }
-        if mean.count != 0u {
-            next = vec4f(mix(p.xyz, mean.position, 0.5), p.w);
-        }
-    }
-    destination[i] = next;
-    output_ready[i] = 1u;
-}
-```
-
-The enclosing step counts failed live rows across all lanes. Publish a
-ready report for the mesh only after preflight succeeds and the count is
-zero. On failure, write a fresh failure report. Each following pass checks
-the input report first and propagates failure for that mesh even if old
-row flags remain set. Other meshes can continue.
-
-The application assigns a fresh position generation to each upload or
-independent overwrite. Each successful step publishes its destination
-with the current topology revision and a new position generation. Reserve
-distinct generations for branches and replays while older results can
-still be used. The normal pass checks both values against the expected
-input, checks every needed position including neighbors of pinned
-vertices, and records the same pair on success. Draw only when both
-reports are ready and match the expected snapshot.
-
-Test a failed interior row on step one with old ready flags in every
-destination. Step two, normals and drawing must all reject that mesh.
-Repair the input and rerun with the same bindings. Also try using the
-previous normals after a position change with unchanged topology.
+Test a failed interior walk after a successful run. The next step,
+normals and drawing must reject that mesh. Repair the input and rerun
+with the same bindings. Also try using previous normals after a position
+change with unchanged topology.
 
 **Expected result.** The free center reaches heights 0.125 and 0.0625.
 The locked center and all boundary positions stay unchanged. The
@@ -626,8 +569,8 @@ or duplicate synchronization logic, review the public interface first.
 ### Phase 3.5 consumer checks
 
 **Planned for each new algorithm.** Start with one input and three
-downstream uses. The [smoothing sketch](#4-smooth-a-surface-and-refresh-its-normals)
-gives the first test. The names and interfaces remain aspirational.
+downstream uses. The [smoothing case](#4-smooth-a-surface-and-refresh-its-normals)
+now passes these tests. Future interfaces remain aspirational.
 
 | Consumer | What the application supplies | Smoothing case |
 |---|---|---|

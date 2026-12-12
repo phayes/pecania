@@ -112,21 +112,24 @@ API can change as we implement them.
   rows before publishing the result. If a large mesh needs several
   groups, write a count per group and combine those counts in a second
   dispatch. Test a failure outside the first group.
-- **Estimate.** The [three-buffer sketch](api_design.md#4-smooth-a-surface-and-refresh-its-normals)
-  uses 64 bytes per vertex slot for three positions and one normal,
-  plus 16 for three readiness words and one lock. That is 80 bytes per
-  slot before topology, parameters and per-mesh reports. Recheck the
-  estimate when the API lands.
-- **Reuse and gaps.** Reuse [fan traversal and boundary classification](../shaders/workgroup/query.wesl).
-  Extract the calculations from the [test kernel](../runtime_shaders/flat_query.wesl)
-  into public WESL operations. Add prepared Rust passes and explicit
-  snapshot checks. A normal with zero accumulated area and an incomplete
-  walk need distinct outcomes.
-- **Prove it.** Start with the [raised square and asymmetric grid](api_design.md#4-smooth-a-surface-and-refresh-its-normals).
-  Test the capped WESL rule, a pinned crease, isolated vertices, flat
-  triangles, short walks, stale reports and reuse after repair. Use a
-  high-valence pole and a batch with one long-running mesh for timing.
-  Count the walks and measure displacement and normal error.
+- **Storage.** [Two alternating position buffers](../README.md#smooth-a-surface-and-refresh-vertex-normals),
+  one normal and a lock use 52 bytes per vertex slot. A separate
+  original position raises that to 68 bytes. Each position or normal
+  field also owns a 24-byte report per mesh. Excludes topology, scratch,
+  parameter buffers and alignment.
+- **Reuse and gaps.** The [public WESL functions](../shaders/workgroup/smooth.wesl)
+  use [fan traversal and boundary classification](../shaders/workgroup/query.wesl).
+  [Rust passes](../src/workgroup/gpu/smooth.rs) share those functions.
+  One report per mesh distinguishes a degenerate normal from a failed
+  walk and checks the source version before drawing.
+- **Evidence and remaining work.** The [consumer tests](../tests/flat_smooth.rs)
+  cover the raised square, asymmetric grid, capped WESL rule, motion locks,
+  isolated vertices, degenerate triangles, short walks and recovery.
+  Test a classified crease. Use a high-valence pole and a batch with one long-running mesh for timing.
+  Count walks and measure normal error. Following [VTK’s smoothing
+  diagnostics](https://vtk.org/doc/nightly/html/classvtkSmoothPolyDataFilter.html),
+  measure total drift from the original in addition to motion in the
+  last step. A sequence of small steps can still change the shape.
 
 ### 3.5b. Simplify a general 3D surface
 

@@ -1,7 +1,7 @@
 //! Explicit report copies. The application submits and drives device progress.
 use super::{
     BuildReport, FaceReport, LegalizationReport, ReportPass, SetupError, SummaryReport,
-    ValidationReport,
+    ValidationReport, VertexReport,
 };
 use futures_channel::oneshot;
 use std::{fmt, marker::PhantomData};
@@ -12,7 +12,7 @@ mod sealed {
 
 /// A fixed-size result produced by a packaged compute pass. This sealed
 /// trait lets generic code work with [BuildReport], [FaceReport],
-/// [LegalizationReport], [SummaryReport] and [ValidationReport].
+/// [LegalizationReport], [SummaryReport], [ValidationReport] and [VertexReport].
 pub trait GpuReport: sealed::Sealed + Sized {
     /// Size of one slot in the output buffer.
     const BYTES: usize;
@@ -40,7 +40,8 @@ reports!(
     FaceReport,
     LegalizationReport,
     SummaryReport,
-    ValidationReport
+    ValidationReport,
+    VertexReport
 );
 
 /// Failure to schedule or consume a report copy. A mesh-level refusal
