@@ -478,7 +478,11 @@ can still leave other requests pending. Report the accepted set and the
 limiting resource. Growth can move every base even when one mesh is short.
 The [split example](../examples/shaders/split.wesl) uses `split_corners`
 for both windings and [reports which arrays are short](../README.md#identify-the-limiting-split-resource).
-The application supplies the sample on each side of a seam.
+The application supplies the sample on each side of a seam. The default
+[relocation](../README.md#grow-a-batch-between-dispatches) requires full
+capacity. When an array ends in spare rows, name it explicitly with
+`prepare_growth_with_prefixes`. The caller must ensure every GPU edit
+respected the bound array length. Growth cannot replace a lost live value.
 
 Separate host setup errors from GPU outcomes. Each attempted mesh needs
 a fresh slot at a trusted index. A refused descriptor, invalid topology,

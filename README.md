@@ -1089,7 +1089,8 @@ buffers on the host and copies the live batch on the GPU.
 2. Pass `gpu.prepare_growth(&capacities, &copies)` one
    `AttributeCopy` per array to keep. Each copy needs a whole storage
    source with `COPY_SRC` and a distinct whole storage destination with
-   `COPY_DST`. Use a positive four-byte-aligned row size. For corner UVs
+   `COPY_DST`. Use a positive four-byte-aligned row size and at least one
+   complete row in each buffer, even for empty meshes. For corner UVs
    stored as three `vec2f` per face use 24 bytes per face. Pack each
    array by one element kind. Mixed-domain arrays need a custom transfer.
 3. After recording the old writers, call `growth.encode(encoder)`.
@@ -1099,10 +1100,26 @@ buffers on the host and copies the live batch on the GPU.
 
 Counts, revisions and local IDs survive the move. Prepared passes, scratch
 and cached absolute row indices belong to the old allocation. Imported
-padding can disappear. Every old capacity row is copied. Initialize new
+padding can disappear. By default every old capacity row is copied. Initialize new
 rows before publishing them. The CPU descriptors still show counts and
 revisions at initial upload. See the [API](src/workgroup/gpu/growth.rs) and
 [one-submission test](tests/flat_gpu.rs).
+
+If an array ends in spare capacity, use
+`gpu.prepare_growth_with_prefixes(&capacities, &full, &prefixes)`.
+Keep ordinary copies in `full`. For arrays in `prefixes`, growth copies
+each complete row backed by the old buffer, skipping gaps and ignoring
+trailing words that do not complete a row. Both buffer sizes must be
+multiples of four bytes. Every destination still needs full capacity.
+Bind whole buffers starting at byte zero.
+
+**Check live coverage first.** Preflight requires one complete source row
+and coverage of the live rows at upload. GPU-built meshes start with zero
+host counts. Growth keeps the same snapshot. Only the GPU knows which rows
+became live later. Use this path when all writers have honored the bound
+lengths, for example through [`growth_bindings`](#identify-the-limiting-split-resource).
+Repair missing live values before growing. A longer array cannot recover
+them. Initialize previously unbacked spare rows before making them live.
 
 ### WESL calling conventions
 

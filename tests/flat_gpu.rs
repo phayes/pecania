@@ -384,6 +384,216 @@ fn growth_reads_live_rows_and_revisions_in_one_submission() {
 
 #[test]
 #[ignore = "requires a GPU adapter"]
+fn growth_copies_backed_rows_across_gaps_only_when_requested() {
+    use mopmesh::ElementKind::{Edge, Face, Vertex};
+    use mopmesh::workgroup::gpu::{AttributeCopy, GrowthError};
+    let (device, queue) = gpu_device();
+    let original = shifted(false);
+    let gpu = original.upload(&device).unwrap();
+    let caps: Vec<_> = gpu
+        .layout()
+        .meshes()
+        .iter()
+        .map(|d| Counts {
+            vertices: d.vertex_capacity + 2,
+            edges: d.edge_capacity + 3,
+            faces: d.face_capacity + 1,
+        })
+        .collect();
+    let new = gpu.layout().grow_to(&caps).unwrap();
+    let old_lengths = gpu.layout().sizes().rows;
+    let new_lengths = new.sizes().rows;
+    let storage = |words: &[u32]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            usage: Usage::STORAGE | Usage::COPY_SRC | Usage::COPY_DST,
+            contents: bytemuck::cast_slice(words),
+        })
+    };
+    let full = storage(&vec![12; old_lengths.edges as usize]);
+    let target = storage(&vec![91; new_lengths.edges as usize]);
+    let strict = AttributeCopy {
+        kind: Edge,
+        row_bytes: 4,
+        source: &full,
+        destination: &target,
+    };
+    for (kind, old, needed) in [
+        (Vertex, old_lengths.vertices, new_lengths.vertices),
+        (Edge, old_lengths.edges, new_lengths.edges),
+        (Face, old_lengths.faces, new_lengths.faces),
+    ] {
+        // The last allocation has one spare row. Only two words of this
+        // three-word row are present. They must not touch the destination.
+        let data: Vec<_> = (1..3 * old).collect();
+        let source = storage(&data);
+        let too_short = storage(&data[..data.len() - 3]);
+        let mut expected = vec![INVALID; 3 * needed as usize];
+        let destination = storage(&expected);
+        let short_dst = storage(&expected[..expected.len() - 1]);
+        let prefix = AttributeCopy {
+            kind,
+            row_bytes: 12,
+            source: &source,
+            destination: &destination,
+        };
+        let fail = |copy: AttributeCopy<'_>| {
+            let before = device.get_internal_counters().hal.buffers.read();
+            assert!(before > 0);
+            let error = gpu
+                .prepare_growth_with_prefixes(&caps, &[strict], &[copy])
+                .unwrap_err();
+            assert_eq!(device.get_internal_counters().hal.buffers.read(), before);
+            error
+        };
+        assert!(matches!(
+            gpu.prepare_growth(&caps, &[prefix]),
+            Err(GrowthError::Attribute {
+                error: SetupError::TooShort {
+                    resource: "source",
+                    ..
+                },
+                ..
+            })
+        ));
+        assert!(matches!(
+            fail(AttributeCopy {
+                source: &too_short,
+                ..prefix
+            }),
+            GrowthError::Attribute {
+                binding: 1,
+                error: SetupError::TooShort {
+                    resource: "source",
+                    ..
+                }
+            }
+        ));
+        assert!(matches!(
+            fail(AttributeCopy {
+                destination: &short_dst,
+                ..prefix
+            }),
+            GrowthError::Attribute {
+                binding: 1,
+                error: SetupError::TooShort {
+                    resource: "destination",
+                    ..
+                }
+            }
+        ));
+        assert!(matches!(
+            fail(AttributeCopy {
+                destination: &target,
+                ..prefix
+            }),
+            GrowthError::Attribute {
+                binding: 1,
+                error: SetupError::AliasedBuffers
+            }
+        ));
+        assert!(matches!(
+            fail(AttributeCopy {
+                source: &target,
+                ..prefix
+            }),
+            GrowthError::Attribute {
+                binding: 0,
+                error: SetupError::AliasedBuffers
+            }
+        ));
+        assert!(matches!(
+            fail(AttributeCopy {
+                row_bytes: 0,
+                ..prefix
+            }),
+            GrowthError::InvalidStride { binding: 1, .. }
+        ));
+
+        let growth = gpu
+            .prepare_growth_with_prefixes(&caps, &[strict], &[prefix])
+            .unwrap();
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let grown = growth.encode(&mut encoder);
+        assert_eq!(grown.layout(), &new);
+        for (a, b) in gpu.layout().meshes().iter().zip(new.meshes()) {
+            let (from, to, n) = match kind {
+                Vertex => (a.vertex_base, b.vertex_base, a.vertex_capacity),
+                Edge => (a.edge_base, b.edge_base, a.edge_capacity),
+                Face => (a.face_base, b.face_base, a.face_capacity),
+            };
+            for i in 0..n {
+                let first = 3 * (from + i) as usize;
+                if let Some(row) = data.get(first..first + 3) {
+                    expected[3 * (to + i) as usize..][..3].copy_from_slice(row);
+                }
+            }
+        }
+        assert_eq!(read_words(&device, &queue, encoder, &destination), expected);
+        let edges = read_words(
+            &device,
+            &queue,
+            device.create_command_encoder(&Default::default()),
+            &target,
+        );
+        for (a, b) in gpu.layout().meshes().iter().zip(new.meshes()) {
+            for i in 0..b.edge_capacity {
+                assert_eq!(
+                    edges[(b.edge_base + i) as usize],
+                    if i < a.edge_capacity { 12 } else { 91 }
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn prefix_growth_skips_allocations_beyond_the_last_complete_row() {
+    use mopmesh::workgroup::gpu::AttributeCopy;
+    let (device, queue) = gpu_device();
+    let cap = Counts {
+        vertices: 4,
+        edges: 3,
+        faces: 1,
+    };
+    let gpu = Batch::build(&[
+        MeshInput::new(3, &TRIANGLE).with_spare(Counts {
+            vertices: 1,
+            ..Counts::default()
+        }),
+        MeshInput::new(0, &[]).with_spare(cap),
+    ])
+    .unwrap()
+    .upload(&device)
+    .unwrap();
+    let storage = |words: &[u32]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            usage: Usage::STORAGE | Usage::COPY_SRC | Usage::COPY_DST,
+            contents: bytemuck::cast_slice(words),
+        })
+    };
+    let source = storage(&[41, 42, 43]);
+    let destination = storage(&[INVALID; 8]);
+    let copy = AttributeCopy {
+        kind: mopmesh::ElementKind::Vertex,
+        row_bytes: 4,
+        source: &source,
+        destination: &destination,
+    };
+    let growth = gpu
+        .prepare_growth_with_prefixes(&[cap, cap], &[], &[copy])
+        .unwrap();
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let _grown = growth.encode(&mut encoder);
+    let mut expected = [INVALID; 8];
+    expected[..3].copy_from_slice(&[41, 42, 43]);
+    assert_eq!(read_words(&device, &queue, encoder, &destination), expected);
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
 fn growth_preflight_rejects_aliases_strides_sizes_and_usage() {
     use mopmesh::ElementKind::Vertex;
     use mopmesh::workgroup::gpu::{AttributeCopy, GrowthError};
@@ -574,6 +784,34 @@ fn growth_preflight_rejects_aliases_strides_sizes_and_usage() {
         })
     ));
     let empty = GpuBatch::upload(&device, &Batch::build(&[]).unwrap()).unwrap();
+    // Both sides still need one complete shader element, even when no
+    // capacity rows will be copied.
+    let word = buf(4, full);
+    let row = buf(16, full);
+    for (source, destination, resource) in [(&row, &word, "destination"), (&word, &row, "source")] {
+        let short = AttributeCopy {
+            kind: Vertex,
+            row_bytes: 16,
+            source,
+            destination,
+        };
+        for result in [
+            empty.prepare_growth(&[], &[short]),
+            empty.prepare_growth_with_prefixes(&[], &[], &[short]),
+        ] {
+            assert_eq!(
+                result.unwrap_err(),
+                GrowthError::Attribute {
+                    binding: 0,
+                    error: SetupError::TooShort {
+                        resource,
+                        needed: 16,
+                        available: 4,
+                    },
+                }
+            );
+        }
+    }
     let mut encoder = device.create_command_encoder(&Default::default());
     let new = empty.prepare_growth(&[], &[]).unwrap().encode(&mut encoder);
     assert_eq!(

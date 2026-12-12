@@ -94,6 +94,9 @@ reveal better names, signatures, resource lifetimes or error handling.
      distinguish missing live attributes from missing spare capacity.
      [Tests](examples/support/split_tests.rs) check both sides independently
      and identify all resources blocking the next edit.
+   - [x] [Relocate shortened attribute arrays](README.md#grow-a-batch-between-dispatches)
+     with explicit opt-in. [Tests](tests/flat_gpu.rs) cover missing spare
+     rows, shifted bases, gaps, aliasing and incomplete final rows.
    - [ ] Retry splits on larger GPU allocations when a single attribute runs
      out of room. Compare against a sufficiently sized first attempt.
 6. [ ] **Test both APIs from a separate consumer project.** Extend the
