@@ -24,6 +24,7 @@ fn downstream_shader_can_link_packaged_library() {
         "coarsen",
         "simplify",
         "patch_pair",
+        "patch_junction",
         "weighted_boundary",
         "neighborhood",
         "bending",

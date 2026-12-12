@@ -1165,6 +1165,7 @@ fn flat_export_wgsl() {
         ("coarsen", false),
         ("simplify", false),
         ("patch_pair", false),
+        ("patch_junction", false),
         ("workgroup", false),
         ("insert", false),
         ("split", false),

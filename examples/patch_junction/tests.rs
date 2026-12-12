@@ -2,7 +2,7 @@ use super::*;
 use reference::{Fault, Report};
 use surface::{bases, sides};
 
-fn index(b: &Snapshot, patch: usize, kind: usize, id: u32) -> usize {
+pub(super) fn index(b: &Snapshot, patch: usize, kind: usize, id: u32) -> usize {
     let d = b.topology.layout().meshes()[patch];
     let base = bases(d)[kind];
     let n = [d.vertex_count, d.edge_count, d.face_count][kind] as usize;

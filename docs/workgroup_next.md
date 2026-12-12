@@ -87,19 +87,31 @@ can detect even a wrong label shared by all copies.
 
 ### B. Validate a snapshot without editing it
 
-Use the existing workgroup validator on each patch, then check the
-global table in a separate dispatch. Require a unique owner, complete
-owner neighborhoods, consistent orientation and matching revisions and
-labels. Check ranges before following a replica reference. Reject a bad
-input without authorizing a read or an edit of that surface.
+Run `cargo test --release --example patch_junction -- --include-ignored`
+on a GPU. The [driver](../examples/patch_junction/gpu.rs) records three
+ordered passes. Strict local validation runs one group per patch.
+The [surface check](../examples/shaders/patch_junction.wesl) rejects
+a local failure before following any connectivity. Otherwise, one group
+per surface checks every live row against the expected global table.
+An independent reader samples a vertex only on success.
 
-Inject each fault into the third patch first, then rotate through
-every patch and both owner and replica roles. Include a stale feature,
-a missing incident face, a repeated ID and a wrong boundary flag.
-A valid neighboring surface in the batch must still pass. Accumulate
-fault bits and select the first failure by check order, element kind,
-global ID and patch index. Compare with the CPU reference at 1, 3, 64,
-128 and 256 lanes.
+One bit per patch records where each global ID appeared. An atomic OR
+detects duplicates. Two [storage barriers](https://www.w3.org/TR/WGSL/#storagebarrier-builtin)
+separate clearing, recording and comparing the masks inside a single
+group. Exact face membership and orientation, edge IDs and endpoints
+prove complete neighborhoods against this trusted input. The experiment
+requires an immutable dense layout and 48 bytes of reference data plus
+four bytes of scratch per global element.
+
+Nibe reduces fault bits by OR and the first location by minimum. Like
+[MPI MINLOC](https://www.mpi-forum.org/docs/mpi-2.2/mpi22-report.pdf#page=192),
+the key orders ties explicitly. It packs check, kind, global ID and patch
+into 4, 2, 21 and 5 bits. The [Metal tests](../examples/patch_junction/gpu_tests.rs)
+compare 155 valid and damaged surfaces at 1, 3, 64, 128 and 256 lanes.
+Additional tests change local numbering, place simultaneous failures on
+four copies and change only one descriptor revision in a six-patch
+surface. Valid neighbors remain readable. Missing local validation or
+insufficient reduction scratch disables the reader.
 
 ### C. Publish a contested edit across three patches
 
