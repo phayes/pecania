@@ -8,7 +8,7 @@ use super::layout::{
 };
 use super::model::{self, Mesh, PassCounts};
 use super::validate::check_edited;
-use crate::gpu::test_support::{self, fixtures};
+use crate::test_support::{self, fixtures};
 
 /// Garbage that kernels must not read from scratch.
 const DIRTY: u32 = 0xdead_beef;
@@ -36,7 +36,7 @@ pub(super) fn mixed() -> Vec<Input> {
         })
         .collect();
     inputs.extend(
-        crate::gpu::bench_meshes::generated(512)
+        crate::test_support::bench_meshes::generated(512)
             .into_iter()
             .map(|m| Input {
                 name: m.name,
@@ -1083,7 +1083,7 @@ fn flat_recorded_one_round_dispatches_settle_like_the_model() {
 fn flat_delaunay_settles_in_one_dispatch() {
     // The generated meshes sheared along x, so most of them need many flips.
     let (device, queue) = test_support::device(wgpu::Limits::default());
-    let inputs: Vec<Input> = crate::gpu::bench_meshes::generated(2048)
+    let inputs: Vec<Input> = crate::test_support::bench_meshes::generated(2048)
         .into_iter()
         .map(|m| Input {
             name: format!("sheared {}", m.name),
@@ -1130,7 +1130,7 @@ fn flat_delaunay_settles_in_one_dispatch() {
 /// `MOPMESH_WGSL_EXPORT`, or to `flat-wgsl` in the build
 /// script's output directory if it is unset, and prints the directory.
 ///
-/// Run: `MOPMESH_WGSL_EXPORT=target/flat-wgsl cargo test --release --features patch-gpu --lib
+/// Run: `MOPMESH_WGSL_EXPORT=target/flat-wgsl cargo test --release --lib
 /// flat_export_wgsl -- --ignored --nocapture`, then
 /// `python3 /opt/nibe/tools/tint-check/check.py target/flat-wgsl` and
 /// `tint --format wgsl -o /dev/null` on each file. Use a new or empty
@@ -1299,8 +1299,8 @@ fn consumer_pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
         label: Some("flat consumer"),
         source: wgpu::ShaderSource::Wgsl(wgsl.as_str().into()),
     });
-    let constants = test_support::WorkgroupConstants::new(WorkgroupConfig::linear(128));
-    crate::gpu::pipeline::compute_pipeline_with(
+    let constants = super::WorkgroupConstants::new(WorkgroupConfig::linear(128));
+    crate::compute::compute_pipeline_with(
         device,
         "flat consumer",
         &module,
@@ -1352,14 +1352,14 @@ fn run_consumer(
     // One dispatch.
     let mut bound: Vec<&wgpu::Buffer> = buffers.iter().collect();
     bound.push(&settings);
-    let bindings = crate::gpu::pipeline::bind_buffers(
+    let bindings = crate::compute::bind_buffers(
         device,
         "flat consumer",
         &pipeline.get_bind_group_layout(0),
         &bound,
     );
     let mut encoder = device.create_command_encoder(&Default::default());
-    crate::gpu::pipeline::dispatch(
+    crate::compute::dispatch(
         &mut encoder,
         "flat consumer",
         pipeline,

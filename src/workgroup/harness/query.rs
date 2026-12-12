@@ -2,9 +2,9 @@
 //! (`runtime_shaders/flat_query.wesl`), linked with `mesh_read_only` so the
 //! mesh is bound read-only, and a runner that uploads one batch, dispatches
 //! every entry point and reads every output back.
+use super::WorkgroupConstants;
 use super::kernel::{compile_with, read_words};
-use crate::gpu::pipeline;
-use crate::gpu::test_support::WorkgroupConstants;
+use crate::compute as pipeline;
 use wgpu::util::DeviceExt;
 use workgroup::config::WorkgroupConfig;
 

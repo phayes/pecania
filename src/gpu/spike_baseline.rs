@@ -3,8 +3,8 @@
 //! so the cross-patch passes are recorded once per batch.
 use super::bench_meshes::BenchMesh;
 use super::editable::inspect;
-use super::spike_support::read_words;
 use super::{EdgeFlipQuery, EditCapacity, FlipStatus, GpuEditableMesh, pipeline};
+use crate::test_support::read_buffer as read_words;
 use crate::{Mesh, MeshBuilder};
 use wgpu::util::DeviceExt;
 

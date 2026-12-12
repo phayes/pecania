@@ -1,10 +1,11 @@
 //! The crate's flip kernel on the packed flat layout
 //! (`runtime_shaders/flat_flip.wesl`), its buffers on the GPU, and decoding
 //! of the per-edge statuses and per-mesh result blocks it writes.
+use super::WorkgroupConstants;
 use super::layout::{FLIP_CANDIDATE_WORDS, FLIP_RESULT_WORDS, FlatBatch, MeshDesc};
 use super::model::PassCounts;
-use crate::gpu::pipeline;
-use crate::gpu::test_support::WorkgroupConstants;
+use crate::compute as pipeline;
+pub(super) use crate::test_support::read_buffer as read_words;
 use wgpu::util::DeviceExt;
 use workgroup::config::WorkgroupConfig;
 
@@ -317,34 +318,16 @@ impl GpuBatch {
     }
 
     /// Bytes of resident topology: the mesh buffer.
+    #[cfg(feature = "patch-gpu")]
     pub fn resident_bytes(&self) -> u64 {
         self.mesh.size()
     }
 
     /// Bytes of storage scratch the kernel uses: the claim and edit buffers.
+    #[cfg(feature = "patch-gpu")]
     pub fn scratch_bytes(&self) -> u64 {
         self.claims.size() + self.edits.size()
     }
-}
-
-/// Copies the whole of `buffer`, which needs `COPY_SRC` usage, back as words.
-/// Blocks until the GPU has finished all submitted work.
-pub fn read_words(device: &wgpu::Device, queue: &wgpu::Queue, buffer: &wgpu::Buffer) -> Vec<u32> {
-    let readback = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("flat readback"),
-        size: buffer.size(),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&Default::default());
-    encoder.copy_buffer_to_buffer(buffer, 0, &readback, 0, buffer.size());
-    queue.submit([encoder.finish()]);
-    let slice = readback.slice(..);
-    slice.map_async(wgpu::MapMode::Read, |result| result.unwrap());
-    crate::gpu::bench::wait(device);
-    let words = bytemuck::cast_slice(&slice.get_mapped_range().unwrap()).to_vec();
-    readback.unmap();
-    words
 }
 
 /// Compiles `runtime_shaders/<name>.wesl` to WGSL with MOPMesh's and Nibe's

@@ -4,7 +4,8 @@ use super::layout::{DESC_WORDS, FlatBatch, HEADER_WORDS};
 use super::query::UNWRITTEN;
 use super::query_tests::{assert_close, cross, normalize_or_zero};
 use super::tests::{Input, build, mixed};
-use crate::gpu::{pipeline, spike_mesh, spike_support::PassTimer, test_support};
+use super::{spike_mesh, timing::PassTimer};
+use crate::{compute as pipeline, test_support};
 use wgpu::{BufferUsages as Usage, util::DeviceExt};
 use workgroup::config::WorkgroupConfig;
 
@@ -23,7 +24,7 @@ impl Kernels {
             label: Some("face query"),
             source: wgpu::ShaderSource::Wgsl(wgsl().into()),
         });
-        let constants = test_support::WorkgroupConstants::new(WorkgroupConfig::linear(lanes));
+        let constants = super::WorkgroupConstants::new(WorkgroupConfig::linear(lanes));
         let entry = |name| {
             pipeline::compute_pipeline_with(
                 device,

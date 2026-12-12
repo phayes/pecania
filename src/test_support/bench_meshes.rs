@@ -1,9 +1,9 @@
 //! Meshes for the baseline benchmark: generated surfaces of a chosen size,
 //! shuffled copies of them, and OBJ files loaded through Alum.
-use super::test_support::fixtures;
+use super::fixtures;
 
 /// A benchmark input: positions and consistently wound triangles.
-pub(super) struct BenchMesh {
+pub(crate) struct BenchMesh {
     pub name: String,
     pub positions: Vec<[f32; 3]>,
     pub triangles: Vec<[u32; 3]>,
@@ -33,7 +33,7 @@ impl Rng {
 /// The generated meshes with about `faces` triangles each: a flat grid, a
 /// closed UV sphere (high-valence poles), a closed torus (all valence 6) and
 /// an irregular grid (random diagonals and jittered positions, valence 2–8).
-pub(super) fn generated(faces: u32) -> Vec<BenchMesh> {
+pub(crate) fn generated(faces: u32) -> Vec<BenchMesh> {
     // A grid side with about `faces` triangles: 2 (n - 1)^2.
     let side = ((faces as f64 / 2.).sqrt().round() as u32 + 1).max(2);
     let (positions, triangles) = fixtures::grid(side);
@@ -156,7 +156,7 @@ fn irregular(n: u32) -> BenchMesh {
 /// Returns `mesh` with its vertex IDs and face order randomly permuted, and
 /// each triangle's corners rotated by a random amount (keeping its winding).
 /// The surface is unchanged, but neighboring elements no longer have nearby IDs.
-pub(super) fn shuffled(mesh: &BenchMesh) -> BenchMesh {
+pub(crate) fn shuffled(mesh: &BenchMesh) -> BenchMesh {
     let mut rng = Rng(0x5eed_f1e5_u64.wrapping_add(mesh.triangles.len() as u64));
     let mut permute = |len: usize| {
         let mut order: Vec<u32> = (0..len as u32).collect();
@@ -189,7 +189,8 @@ pub(super) fn shuffled(mesh: &BenchMesh) -> BenchMesh {
 /// Loads a triangle or polygon mesh from an OBJ file through Alum, splitting
 /// polygons into triangle fans. Panics if the file cannot be read or Alum
 /// rejects its topology.
-pub(super) fn load_obj(path: &str) -> BenchMesh {
+#[cfg(feature = "patch-gpu")]
+pub(crate) fn load_obj(path: &str) -> BenchMesh {
     use alum::{Handle, HasIterators, HasTopology};
     let mesh = alum::PolyMeshF32::load_obj(path).unwrap_or_else(|e| panic!("{path}: {e:?}"));
     let points = mesh.points();

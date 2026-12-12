@@ -6,7 +6,7 @@ use super::layout::{DESC_WORDS, HEADER_WORDS, INVALID};
 use super::packed::{FaultKind, ValidationError, validate_packed};
 use super::packed_tests::{faults, samples};
 use super::tests::{build, mixed};
-use crate::gpu::{pipeline, test_support};
+use crate::{compute as pipeline, test_support};
 use wgpu::util::DeviceExt;
 use workgroup::config::WorkgroupConfig;
 
@@ -85,7 +85,7 @@ impl Validator {
             label: Some("flat validation"),
             source: wgpu::ShaderSource::Wgsl(SOURCE.as_str().into()),
         });
-        let constants = test_support::WorkgroupConstants::new(WorkgroupConfig::linear(lanes));
+        let constants = super::WorkgroupConstants::new(WorkgroupConfig::linear(lanes));
         let kernel = pipeline::compute_pipeline_with(
             device,
             "flat validation",

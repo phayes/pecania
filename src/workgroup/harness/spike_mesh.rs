@@ -1,5 +1,5 @@
 //! The meshes the workgroup-mesh benchmark and its correctness tests run on.
-use super::bench_meshes::{self, BenchMesh};
+use crate::test_support::bench_meshes::{self, BenchMesh};
 
 /// The benchmark inputs with about `faces` triangles each: a sheared grid
 /// and a twisted UV sphere with high-valence poles, both needing many flips
@@ -66,8 +66,8 @@ pub fn varied(mesh: &BenchMesh, copy: u32) -> BenchMesh {
 
 #[cfg(test)]
 mod tests {
-    use super::super::flat::layout::MeshRelations;
-    use super::super::flat::validate::{check_surface, violations};
+    use super::super::layout::MeshRelations;
+    use super::super::validate::{check_surface, violations};
     use super::*;
 
     #[test]

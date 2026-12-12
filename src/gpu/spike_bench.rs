@@ -2,16 +2,19 @@
 //! library's flip kernel and the legacy patch path, and a correctness test
 //! of the legacy path on the same inputs. Results, and those of the retired
 //! spike kernels and benchmark-only variants, are reported in
-//! `docs/spike_workgroup_mesh.md`.
+//! `docs/spike_workgroup_mesh.md`. Enable both runtimes with `--all-features`.
 use super::bench::wait;
 use super::bench_meshes::BenchMesh;
-use super::flat::kernel::{FlipKernel, GpuBatch, Params as FlatParams, Rule as FlatRule};
-use super::flat::layout::{FlatBatch as PackedBatch, MeshInput};
-use super::flat::validate::{Violations, check_edited, violations};
 use super::spike_baseline::{Baseline, BaselineBatch, BaselineInput, BaselineStats};
-use super::spike_mesh;
-use super::spike_support::{PassTimer, read_words};
 use super::test_support;
+use crate::test_support::read_buffer as read_words;
+use crate::workgroup::harness::kernel::{
+    FlipKernel, GpuBatch, Params as FlatParams, Rule as FlatRule,
+};
+use crate::workgroup::harness::layout::{FlatBatch as PackedBatch, MeshInput};
+use crate::workgroup::harness::spike_mesh;
+use crate::workgroup::harness::timing::PassTimer;
+use crate::workgroup::harness::validate::{Violations, check_edited, violations};
 use std::time::Duration;
 
 /// Selection rounds allowed per pass of the library kernel.

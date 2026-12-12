@@ -27,28 +27,25 @@ that admits new jobs during a phase has different requirements.
 
 ## Proposed next stages
 
-### First, separate test infrastructure from the patch runtime
+### Independent workgroup tests
 
-The default build exercises the public workgroup API. Some deeper
-[kernel tests](../src/gpu/flat/tests.rs), CPU comparisons and WGSL
-exports still use the original patch harness for fixtures, dispatch
-and timing. The [full suites](../README.md#development-and-references)
-enable both runtimes. Keep this coverage while moving the shared helpers
-out of the patch implementation.
+The [workgroup harness](../src/workgroup/harness.rs) uses shared
+[device fixtures](../src/test_support.rs) and [compute helpers](../src/compute.rs).
+Only the cross-tier benchmark and its baseline check need both runtimes.
+Since Cargo can [skip a target when a feature is absent](https://doc.rust-lang.org/cargo/reference/cargo-targets.html#the-required-features-field),
+the [verification driver](../tools/check.py) compares actual test lists
+across feature combinations. It also exports WGSL using only `workgroup-gpu`.
 
-On 12 December the all-feature library listed 53 cases under
-`gpu::flat`. The GPU suite ran all 48 correctness tests. Four benchmarks
-and the shader exporter are separate. The default library test target
-omitted all 53. Compare the lists with
-`cargo test --release --lib -- --list` and
-`cargo test --release --lib --all-features -- --list`.
+Run `cargo test --release --lib workgroup::harness::` for the host checks.
+On a machine with a GPU, include the device checks with
 
-Move the shared fixtures and compute helpers into private modules, then run the
-workgroup tests and the exporter with only `workgroup-gpu`. Keep
-comparisons involving both tiers in the combined suite. Compare the
-resulting test and shader inventories with the originals. The default
-consumer must still build without patch kernels. Complete this move
-before deleting any patch infrastructure.
+```sh
+cargo test --release --lib workgroup::harness:: -- --include-ignored --skip _benchmark --skip flat_export_wgsl
+```
+
+The [complete GPU suite](../README.md#development-and-references)
+executes the standalone workgroup harness and the combined build and checks
+the exact set of manual exclusions.
 
 ### Phase 4.0 experiment
 

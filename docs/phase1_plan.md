@@ -422,7 +422,7 @@ Recorded while building Phase 1 (from 8 December 2026).
   garbage. `revision` is written by the builder as 0 and never changed by
   Phase 1's functions.
 - **P1.1. The Rust side is test-only for now.** The builder, layout check
-  and validator are `src/gpu/flat/` behind `#[cfg(test)]`, like the spike,
+  and validator are `src/workgroup/harness/` behind `#[cfg(test)]`, like the spike,
   because nothing outside the tests calls them yet; un-gating them is a
   Phase 3 question. The spike's checks moved there and `spike_mesh`
   re-exports them, so the spike tests (its GPU fault-injection test
@@ -464,8 +464,8 @@ Recorded while building Phase 1 (from 8 December 2026).
   candidates, which never needs resetting within a pass. Candidates still
   pending when the rounds run out are marked retry inside `flip_select`.
 - **P1.3. The GPU-against-model comparison** at 128 and 256 lanes runs
-  through the P1.4 kernel (`src/gpu/flat/tests.rs`), since selection needs
-  the batch functions around it. The CPU model (`src/gpu/flat/model.rs`)
+  through the P1.4 kernel (`src/workgroup/harness/tests.rs`), since selection needs
+  the batch functions around it. The CPU model (`src/workgroup/harness/model.rs`)
   mirrors the WESL step by step, round budget included, and a test shows
   that its rounds pick the same set as greedy selection in bid order.
 - **P1.4. Batch functions** are `shaders/workgroup/batch.wesl`. Differences
@@ -515,7 +515,7 @@ Recorded while building Phase 1 (from 8 December 2026).
   moved to the new slots, a flip count per edge, and valence per vertex.
   Its GPU test links it as a downstream crate would, against MOPMesh's and
   Nibe's packages, but lives in the library's own tests
-  (`src/gpu/flat/tests.rs`), because it needs the crate-private builder to
+  (`src/workgroup/harness/tests.rs`), because it needs the crate-private builder to
   make its input. A test in a separate crate waits for the builder to be
   public (Phase 3).
 - **P1.4. The result block has no "a limit was hit" word.** It follows

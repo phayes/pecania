@@ -51,13 +51,16 @@ fn main() {
         "baseline_face_vertices",
         "baseline_edges",
         "baseline_face_neighbors",
-        "nibe_link",
-        "flat_flip",
     ];
     let enabled = |feature| std::env::var_os(feature).is_some();
-    let patch = patch
+    let runtime = patch
         .into_iter()
         .filter(|_| enabled("CARGO_FEATURE_PATCH_GPU"))
+        .chain(
+            ["nibe_link", "flat_flip"]
+                .into_iter()
+                .filter(|_| enabled("CARGO_FEATURE_WORKGROUP_GPU")),
+        )
         .map(|name| {
             (
                 name.to_owned(),
@@ -65,7 +68,7 @@ fn main() {
                 false,
             )
         });
-    let flat = ["validate", "summary", "legalize", "build", "faces"]
+    let kernels = ["validate", "summary", "legalize", "build", "faces"]
         .into_iter()
         .filter(|_| enabled("CARGO_FEATURE_WORKGROUP_GPU"))
         .map(|name| {
@@ -77,7 +80,7 @@ fn main() {
         });
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let mut shaders = String::from("&[\n");
-    for (name, path, read_only) in patch.chain(flat) {
+    for (name, path, read_only) in runtime.chain(kernels) {
         let mut resolver = wesl::resolver::StandardResolver::new(".");
         for package in [&nibe_gpu::nibe_gpu::PACKAGE, &workgroup::workgroup::PACKAGE] {
             resolver.add_package(package);

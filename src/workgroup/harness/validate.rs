@@ -181,7 +181,7 @@ mod tests {
         flip_edit_words,
     };
     use super::*;
-    use crate::gpu::test_support::fixtures;
+    use crate::test_support::fixtures;
 
     #[test]
     fn checks_reject_broken_meshes() {

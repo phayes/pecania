@@ -6,7 +6,7 @@ use super::layout::{FlatBatch, INVALID};
 use super::model::{self, Mesh};
 use super::query::{OutputRows, QueryKernel, QueryOutputs, QueryParams, UNWRITTEN, run};
 use super::tests::{Input, build, canary_batch, corruptions_refusing_all, mixed, models};
-use crate::gpu::test_support;
+use crate::test_support;
 use std::collections::{HashMap, HashSet};
 
 /// States of a vertex walk; `VERTEX_FAN_*` in the shaders.
@@ -573,11 +573,11 @@ fn flat_query_walks_on_broken_relations_stay_in_the_mesh() {
 /// three edges inserted into its first triangle, and a disk of three
 /// triangles around one vertex.
 fn joined_meshes() -> Vec<Input> {
-    let tetrahedron = crate::gpu::test_support::fixtures::valid()
+    let tetrahedron = crate::test_support::fixtures::valid()
         .into_iter()
         .find(|f| f.name == "tetrahedron")
         .unwrap();
-    let (mut positions, mut triangles) = crate::gpu::test_support::fixtures::grid(4);
+    let (mut positions, mut triangles) = crate::test_support::fixtures::grid(4);
     let [a, b, c] = triangles[0];
     positions.push([0.3, 0.3, 0.]);
     triangles[0] = [a, b, 16];
@@ -677,7 +677,7 @@ fn flat_query_walk_that_crosses_into_invalid_is_broken() {
     // word 0xfffffffe, so the first crossing leads to the edge word INVALID.
     // The walk must end broken, not done, and valence must be INVALID.
     let (device, queue) = test_support::device(wgpu::Limits::default());
-    let (grid_positions, grid_triangles) = crate::gpu::test_support::fixtures::grid(4);
+    let (grid_positions, grid_triangles) = crate::test_support::fixtures::grid(4);
     let inputs = [
         Input {
             name: "one triangle".into(),
@@ -991,7 +991,7 @@ fn runtime_kernels_link_with_the_host_overrides() {
 #[ignore = "requires a GPU adapter"]
 fn workgroup_counts_example_reports_refusal_in_its_own_slot() {
     use super::layout::{DESC_WORDS, HEADER_WORDS, MeshInput};
-    use crate::gpu::pipeline;
+    use crate::compute as pipeline;
     use wgpu::util::DeviceExt;
     use workgroup::config::WorkgroupConfig;
 
@@ -1001,7 +1001,7 @@ fn workgroup_counts_example_reports_refusal_in_its_own_slot() {
         label: Some("flat counts"),
         source: wgpu::ShaderSource::Wgsl(wgsl.into()),
     });
-    let constants = test_support::WorkgroupConstants::new(WorkgroupConfig::linear(64));
+    let constants = super::WorkgroupConstants::new(WorkgroupConfig::linear(64));
     let kernel = pipeline::compute_pipeline_with(
         &device,
         "flat counts",

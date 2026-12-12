@@ -4,10 +4,11 @@
 use super::kernel::{GpuBatch, compile_with, read_words};
 use super::layout::{FlatBatch, MeshInput};
 use super::query::{SUMMARY_WORDS, UNWRITTEN};
+use super::spike_mesh;
+use super::timing::PassTimer;
 use super::validation::Validator;
-use crate::gpu::bench_meshes::BenchMesh;
-use crate::gpu::spike_support::PassTimer;
-use crate::gpu::{pipeline, spike_mesh, test_support};
+use crate::test_support::bench_meshes::BenchMesh;
+use crate::{compute as pipeline, test_support};
 use wgpu::util::DeviceExt;
 use workgroup::config::WorkgroupConfig;
 
@@ -29,7 +30,7 @@ impl Reductions {
             label: Some("measure flat reductions"),
             source: wgpu::ShaderSource::Wgsl(wgsl().into()),
         });
-        let constants = test_support::WorkgroupConstants::new(WorkgroupConfig::linear(lanes));
+        let constants = super::WorkgroupConstants::new(WorkgroupConfig::linear(lanes));
         let entry = |name| {
             pipeline::compute_pipeline_with(
                 device,
@@ -269,7 +270,7 @@ fn flat_paired_flip_benchmark() {
                 let mut first = None;
                 for k in order {
                     let gpu = GpuBatch::upload(&device, &batch, 0);
-                    crate::gpu::bench::wait(&device);
+                    crate::test_support::wait(&device);
                     let sample = timer.sample(&device, &queue, |encoder| {
                         gpu.encode(&device, encoder, &kernels[k], params)
                     });

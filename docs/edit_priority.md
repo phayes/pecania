@@ -28,7 +28,7 @@ bounded round. The last digit is unique. It guarantees disjoint winners
 even for duplicate application keys. The globally greatest surviving
 request must be decided, so each nonempty round makes progress.
 
-The [GPU tests](../src/gpu/flat/tests/priority.rs) compare against direct
+The [GPU tests](../src/workgroup/harness/tests/priority.rs) compare against direct
 CPU tuple maxima and check the edited meshes with both validators.
 A second copy of a grid reverses vertex IDs and face order and rotates
 the corners. With stable pairs derived from the original endpoints,

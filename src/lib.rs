@@ -9,8 +9,12 @@
 //! runtime. Enable `patch-gpu` for the original patch API in `gpu`.
 //! The two representations use different buffers.
 mod attribute;
+#[cfg(any(feature = "patch-gpu", all(test, feature = "workgroup-gpu")))]
+mod compute;
 #[cfg(feature = "patch-gpu")]
 pub mod gpu;
+#[cfg(all(test, any(feature = "patch-gpu", feature = "workgroup-gpu")))]
+mod test_support;
 pub mod workgroup;
 
 /// The wgpu version used by the enabled runtimes.

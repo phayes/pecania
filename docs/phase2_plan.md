@@ -355,7 +355,7 @@ reported, not ignored.
 
 **P2.5 CPU validator.** One function that checks a packed buffer it did
 not build: the layout (with wraparound rejected, as the Phase 1 review
-found at `src/gpu/flat/layout.rs`), then each mesh against the definition
+found at `src/workgroup/harness/layout.rs`), then each mesh against the definition
 in `layout.wesl`, VE included. It reports the first fault by kind. Still
 crate-private; Phase 3 makes it public. `violations_in` loses its unused
 vertex-group argument.
@@ -407,7 +407,7 @@ success. Word 1 gives the number of fault kinds examined. The next ten
 words count bad rows per kind and the final ten give their lowest local
 IDs or `INVALID`. The group finishes the current set of independent
 checks before stopping. This keeps bad indices out of dependent reads.
-The [parity tests](../src/gpu/flat/validation.rs) reuse the CPU corpus
+The [parity tests](../src/workgroup/harness/validation.rs) reuse the CPU corpus
 and change inputs between dispatches over the same report slots.
 
 **Gate A.** The [Metal report and review](workgroup_gate_a.md)

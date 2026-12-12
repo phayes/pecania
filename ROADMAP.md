@@ -334,7 +334,7 @@ and P1.8 (retiring the spike) and step 1.12 are done.
   plus Nibe's `lowbias32` and bitset helpers. The legacy code keeps `PATCH_LANES`.
 - [x] 1.8 A minimal CPU builder for the flat layout, a host test harness, a
   CPU model of selection, and the spike's validator as test support
-  (`src/gpu/flat/`, test-only for now).
+  (`src/workgroup/harness/`, test-only for now).
 - [x] 1.9 A downstream linking test for the new core, as far as the owner's
   decision allows: an in-repository consumer kernel,
   `tests/shaders/flat_consumer.wesl`, linked through MOPMesh's and Nibe's
@@ -450,9 +450,9 @@ item 2.4 is the separate transaction for edits that add elements.
 - [ ] 4.2 Construction of large meshes on the GPU, with no mandatory CPU
   readback (see the legacy [GPU construction follow-ups](#gpu-construction-follow-ups)
   for what the existing build taught).
-- [ ] 4.3 Remove the legacy patch code once 4.1's tests pass and the
-  [workgroup test harness](docs/workgroup_next.md#first-separate-test-infrastructure-from-the-patch-runtime)
-  can run and export its shaders independently of `patch-gpu`.
+- [x] The [workgroup test harness](docs/workgroup_next.md#independent-workgroup-tests)
+  runs and exports its shaders independently of `patch-gpu`.
+- [ ] 4.3 Remove the legacy patch code once 4.1's tests pass.
 
 ### Refactor phase 5 — Switchover guidance: not started
 

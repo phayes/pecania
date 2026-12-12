@@ -66,7 +66,7 @@ Optional settings:
 This report used `MOPMESH_BENCH_PATCHES=32,128,512` and the default sizes.
 
 The code is crate-private and only compiled for tests:
-`src/gpu/bench_baseline.rs` (the benchmark), `src/gpu/bench_meshes.rs` (the
+`src/gpu/bench_baseline.rs` (the benchmark), `src/test_support/bench_meshes.rs` (the
 meshes) and `src/gpu/baseline.rs` (the flat twins, with a test that their
 results match the patched queries).
 

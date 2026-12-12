@@ -2,9 +2,9 @@
 //! correctly: a workgroup reduction, which uses shared workgroup scratch, and
 //! a storage-pointer bitset function from `collections::device`.
 //!
-//! Run: `cargo test --release --features patch-gpu --lib nibe_link -- --ignored --nocapture`.
-use super::spike_support::read_words;
-use super::{pipeline, test_support};
+//! Run: `cargo test --release --lib nibe_link -- --ignored --nocapture`.
+use crate::test_support::read_buffer as read_words;
+use crate::{compute as pipeline, test_support};
 use wgpu::util::DeviceExt;
 use workgroup::config::WorkgroupConfig;
 
@@ -23,7 +23,7 @@ fn run(lanes: u32, values: &[u32]) -> (Vec<[u32; 2]>, Vec<u32>) {
     );
 
     // Reductions need zero-filled workgroup memory, the default.
-    let constants = test_support::WorkgroupConstants::new(WorkgroupConfig::linear(lanes));
+    let constants = super::WorkgroupConstants::new(WorkgroupConfig::linear(lanes));
     let pipeline = pipeline::compute_pipeline_with(
         &device,
         "Nibe link",

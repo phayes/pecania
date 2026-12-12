@@ -4,47 +4,12 @@ use super::{arena_contents, patch_layout as layout};
 use crate::{BuildError, Mesh, MeshBuilder};
 use wgpu::util::DeviceExt;
 
-#[path = "../../tests/support/fixtures.rs"]
-pub mod fixtures;
-
-/// Own the linked override names while wgpu borrows them for pipeline creation.
-pub struct WorkgroupConstants(Vec<(String, f64)>);
-
-impl WorkgroupConstants {
-    pub fn new(config: workgroup::config::WorkgroupConfig) -> Self {
-        Self(
-            config
-                .pipeline_constants(&wesl::mangler::EscapeMangler)
-                .unwrap(),
-        )
-    }
-
-    pub fn as_wgpu(&self) -> Vec<(&str, f64)> {
-        self.0
-            .iter()
-            .map(|(name, value)| (name.as_str(), *value))
-            .collect()
-    }
-}
+pub(crate) use crate::test_support::{device, fixtures, read_words};
 
 /// Edge slots staged per chunk; the value of `STAGED_EDGES` in
 /// `topology::patch_staging`. A patch with more edge slots than this is
 /// staged in several chunks.
 pub const STAGED_EDGES: usize = 512;
-
-/// Creates a device and queue on the default adapter with `limits`; pass
-/// `wgpu::Limits::default()` to test against portable WebGPU limits. Panics if no
-/// adapter is available, so an opt-in GPU test never passes without running.
-pub fn device(limits: wgpu::Limits) -> (wgpu::Device, wgpu::Queue) {
-    let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
-        .expect("GPU adapter required for this test");
-    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_limits: limits,
-        ..Default::default()
-    }))
-    .unwrap()
-}
 
 /// Builds a CPU reference mesh from `fixture` using the requested patch size.
 /// Returns the mesh and its connectivity and mask words for comparison with
@@ -103,41 +68,6 @@ pub fn input_buffers(
         upload("test positions", bytemuck::cast_slice(&positions)),
         upload("test triangles", bytemuck::cast_slice(&triangles)),
     )
-}
-
-/// Copies `buffer` (which needs `COPY_SRC` usage) to the host after submitting
-/// `encoder`, and waits for the result.
-pub fn read_words(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    mut encoder: wgpu::CommandEncoder,
-    buffer: &wgpu::Buffer,
-) -> Vec<u32> {
-    // Copy into a mappable buffer and submit.
-    let readback = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("test readback"),
-        size: buffer.size(),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    encoder.copy_buffer_to_buffer(buffer, 0, &readback, 0, buffer.size());
-    queue.submit([encoder.finish()]);
-
-    // Map and wait.
-    let (tx, rx) = std::sync::mpsc::channel();
-    readback
-        .slice(..)
-        .map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
-    device
-        .poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: Some(std::time::Duration::from_secs(60)),
-        })
-        .unwrap();
-    rx.recv().unwrap().unwrap();
-    let words = bytemuck::cast_slice(&readback.slice(..).get_mapped_range().unwrap()).to_vec();
-    readback.unmap();
-    words
 }
 
 /// Checks GPU connectivity and masks against CPU reference words for `mesh`.

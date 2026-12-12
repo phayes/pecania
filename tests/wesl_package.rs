@@ -86,9 +86,9 @@ fn validate(wgsl: &str) {
 fn all_linked_runtime_shaders_are_portable_wgsl() {
     let shaders: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/runtime_shaders.rs"));
     // Guard against a dropped output hidden by an old include in OUT_DIR.
-    let patch = if cfg!(feature = "patch-gpu") { 31 } else { 0 };
+    let patch = if cfg!(feature = "patch-gpu") { 29 } else { 0 };
     let workgroup = if cfg!(feature = "workgroup-gpu") {
-        5
+        7
     } else {
         0
     };
@@ -99,6 +99,14 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
         validate(wgsl);
     }
     assert_eq!(names.len(), patch + workgroup);
+    for name in ["nibe_link.wgsl", "flat_flip.wgsl", "flat_validate.wgsl"] {
+        assert_eq!(
+            names.contains(name),
+            cfg!(feature = "workgroup-gpu"),
+            "{name}"
+        );
+    }
+    assert_eq!(names.contains("fill.wgsl"), cfg!(feature = "patch-gpu"));
 }
 
 #[test]

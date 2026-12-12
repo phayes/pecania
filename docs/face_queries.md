@@ -8,11 +8,11 @@ for fan walks, reductions or writes to connectivity.
 ## Experiment
 
 ```sh
-MOPMESH_BENCH=1 cargo test --locked --release --features patch-gpu --lib flat_face_rows_benchmark -- --ignored --nocapture
-cargo test --locked --release --features patch-gpu --lib face_schedules_match_cpu -- --ignored
+MOPMESH_BENCH=1 cargo test --locked --release --lib flat_face_rows_benchmark -- --ignored --nocapture
+cargo test --locked --release --lib face_schedules_match_cpu -- --ignored
 ```
 
-The [harness](../src/gpu/flat/face_rows.rs) times a [face query](../shaders/kernels/faces.wesl)
+The [harness](../src/workgroup/harness/face_rows.rs) times a [face query](../shaders/kernels/faces.wesl)
 on the Apple M1 Max using Metal. Each lane gathers corners and three
 positions and computes the centroid, area and unit normal using Nibe.
 It writes two vec4s per live face. Each mesh gets a fresh status, revision

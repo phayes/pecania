@@ -16,7 +16,7 @@ names those files, tests or kernel rows, check out that commit to run them.
 What remains: the benchmark (`spike_workgroup_mesh_benchmark` in
 `src/gpu/spike_bench.rs`), which now times the legacy baseline and the
 library kernel; the baseline (`src/gpu/spike_baseline.rs`); the inputs
-(`src/gpu/spike_mesh.rs`); and the checks, in `src/gpu/flat/validate.rs`.
+(`src/workgroup/harness/spike_mesh.rs`); and the checks, in `src/workgroup/harness/validate.rs`.
 `flat_export_wgsl` writes the WGSL for Tint, including the Nibe link kernel.
 
 **The library kernel's benchmark-only variants were removed on 9 December
@@ -27,6 +27,10 @@ and `split` rows of the benchmark). They are last present at commit
 `47b749f`. To rerun the P1.7 gate there, for example on a second backend,
 check out Nibe at `795a0b4` beside it, since Nibe is a path dependency;
 `Cargo.toml` at that commit already pins `phayes/wgpu` at `644baca`.
+
+On current `master`, use `--all-features` for the benchmark that
+compares both runtimes. The workgroup harness runs with the default
+features. The original commands below apply to the measured revisions.
 
 The agreed outer shape is one workgroup per small mesh, many meshes per
 dispatch, and one dispatch per edit batch. This spike measures how the lanes

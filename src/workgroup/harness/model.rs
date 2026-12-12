@@ -484,7 +484,7 @@ pub fn settle(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gpu::test_support::fixtures;
+    use crate::test_support::fixtures;
 
     fn grid(n: u32) -> Mesh {
         let (positions, triangles) = fixtures::grid(n);

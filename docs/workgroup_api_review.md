@@ -26,9 +26,9 @@ mesh or changing its IDs. The [face query experiment](face_queries.md) now measu
 
 Today a downstream shader can import the [flip functions](../shaders/workgroup/batch.wesl)
 and the [read-only queries](../shaders/workgroup/query.wesl). A Rust caller
-cannot build their input through the public API. The [flat builder](../src/gpu/flat/layout.rs)
-is test-only, the [flip harness](../src/gpu/flat/kernel.rs) allocates a
-uniform and bind group each time it encodes, and the [query harness](../src/gpu/flat/query.rs)
+cannot build their input through the public API. The [flat builder](../src/workgroup/harness/layout.rs)
+is test-only, the [flip harness](../src/workgroup/harness/kernel.rs) allocates a
+uniform and bind group each time it encodes, and the [query harness](../src/workgroup/harness/query.rs)
 uploads and reads everything. Those helpers work for tests. Turning them
 directly into a public runtime would make the test workflow the default.
 

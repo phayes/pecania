@@ -1,29 +1,7 @@
-//! Helpers shared by GPU tests and the workgroup-mesh benchmark: reading
-//! buffers back and timing compute passes.
-use super::bench::wait;
-use super::pipeline::instrument::{PASS_TIMESTAMPS, PassTimestamps};
-use std::time::{Duration, Instant};
-
-/// Copies the whole of `buffer`, which needs `COPY_SRC` usage and a size
-/// that is a multiple of four bytes, back to the CPU as words. Blocks until
-/// the GPU has finished all submitted work.
-pub fn read_words(device: &wgpu::Device, queue: &wgpu::Queue, buffer: &wgpu::Buffer) -> Vec<u32> {
-    let readback = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("spike readback"),
-        size: buffer.size(),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&Default::default());
-    encoder.copy_buffer_to_buffer(buffer, 0, &readback, 0, buffer.size());
-    queue.submit([encoder.finish()]);
-    let slice = readback.slice(..);
-    slice.map_async(wgpu::MapMode::Read, |result| result.unwrap());
-    wait(device);
-    let words = bytemuck::cast_slice(&slice.get_mapped_range().unwrap()).to_vec();
-    readback.unmap();
-    words
-}
+//! Timing for the workgroup kernels and the cross-tier comparison.
+use crate::compute::instrument::{PASS_TIMESTAMPS, PassTimestamps};
+use crate::test_support::wait;
+use std::time::Duration;
 
 /// The most compute passes one timed submission records.
 const MAX_PASSES: u32 = 256;
@@ -31,6 +9,7 @@ const MAX_PASSES: u32 = 256;
 /// What one timed submission cost.
 pub struct Sample {
     /// Wall time from recording to GPU completion.
+    #[cfg(feature = "patch-gpu")]
     pub wall: Duration,
     /// Sum of the GPU time of every compute pass.
     pub gpu: Duration,
@@ -78,8 +57,8 @@ impl PassTimer {
     }
 
     /// Records `record` into a new encoder, submits it and waits. Every
-    /// compute pass that `record` begins through `pipeline`'s dispatch
-    /// helpers is timed; passes begun any other way are not seen.
+    /// compute pass that `record` begins through `crate::compute`,
+    /// including the patch runtime's wrappers, is timed.
     pub fn sample(
         &self,
         device: &wgpu::Device,
@@ -87,7 +66,8 @@ impl PassTimer {
         record: impl FnOnce(&mut wgpu::CommandEncoder),
     ) -> Sample {
         // Time every pass the closure records.
-        let start = Instant::now();
+        #[cfg(feature = "patch-gpu")]
+        let start = std::time::Instant::now();
         let mut encoder = device.create_command_encoder(&Default::default());
         PASS_TIMESTAMPS.set(Some(PassTimestamps {
             set: self.set.clone(),
@@ -110,9 +90,9 @@ impl PassTimer {
         }
         queue.submit([encoder.finish()]);
         wait(device);
-        let wall = start.elapsed();
         let mut sample = Sample {
-            wall,
+            #[cfg(feature = "patch-gpu")]
+            wall: start.elapsed(),
             gpu: Duration::ZERO,
             span: Duration::ZERO,
             passes,

@@ -198,7 +198,8 @@ fn flat_ranked_same_geometric_winners_after_vertex_and_face_renumbering() {
 #[test]
 #[ignore = "requires a GPU adapter and timestamps"]
 fn flat_ranked_benchmark() {
-    use crate::gpu::{bench::wait, spike_mesh, spike_support::PassTimer};
+    use crate::test_support::wait;
+    use crate::workgroup::harness::{spike_mesh, timing::PassTimer};
     if std::env::var_os("MOPMESH_BENCH").is_none() {
         return;
     }

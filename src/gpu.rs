@@ -4,6 +4,8 @@
 //! before reading the results, or use the result buffers in later commands.
 //! Create each query, encoder, and input resource on the same `wgpu::Device` passed
 //! to the call. Device mismatches are reported by wgpu validation, not [`GpuError`].
+#[cfg(test)]
+use crate::test_support::bench_meshes;
 use crate::{Mesh, MeshId};
 use wgpu::util::DeviceExt;
 mod adjacency;
@@ -17,8 +19,6 @@ mod bench_baseline;
 #[cfg(test)]
 mod bench_flips;
 #[cfg(test)]
-mod bench_meshes;
-#[cfg(test)]
 mod bench_migration;
 mod boundary;
 mod build;
@@ -28,12 +28,8 @@ mod cavity_rounds;
 mod cross_patch_tests;
 mod edge;
 mod editable;
-#[cfg(test)]
-mod flat;
 mod flip;
 mod geometry;
-#[cfg(test)]
-mod nibe_link;
 mod patch_layout;
 #[cfg(test)]
 mod patch_map_tests;
@@ -43,14 +39,10 @@ mod scan;
 mod smooth;
 #[cfg(test)]
 mod sparse_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "workgroup-gpu"))]
 mod spike_baseline;
-#[cfg(test)]
+#[cfg(all(test, feature = "workgroup-gpu"))]
 mod spike_bench;
-#[cfg(test)]
-mod spike_mesh;
-#[cfg(test)]
-mod spike_support;
 #[cfg(test)]
 mod staged;
 #[cfg(test)]

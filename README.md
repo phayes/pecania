@@ -933,9 +933,11 @@ Benchmarks and simulations have separate commands. The driver uses
 to avoid excluding other cases with similar names. It compares the full
 and filtered lists, so a missing or ambiguous benchmark name fails the check.
 
-Some internal workgroup tests and the shader exporter share the original
-patch test harness. Plain `cargo test` omits them. The suites above use
-`--all-features` for full coverage.
+The [workgroup test harness](docs/workgroup_next.md#independent-workgroup-tests)
+is available with the default features. The Rust suite checks that enabling
+the patch runtime preserves the same workgroup cases. The shader suite
+exports them without `patch-gpu`. Use `--all-features` to run comparisons
+between both runtimes.
 
 Check the documented API from three temporary, independent Cargo projects.
 Run the first command with Python 3.9 or later, Git and Rust. The second

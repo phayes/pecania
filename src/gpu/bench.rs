@@ -10,6 +10,7 @@
 use super::build::{FirstPhase, GpuBuilder, GpuMeshInput, GpuSplit, Summary};
 use super::test_support::{self, fixtures};
 use super::{AdjacencyQuery, FaceCentroidQuery, GpuMesh, VertexFaceQuery};
+pub(super) use crate::test_support::wait;
 use crate::{Mesh, MeshBuilder};
 use std::hint::black_box;
 use std::time::{Duration, Instant};
@@ -31,16 +32,6 @@ fn median(mut run: impl FnMut()) -> Duration {
         .collect();
     times.sort();
     times[RUNS / 2]
-}
-
-/// Blocks until the GPU finishes all submitted work.
-pub(super) fn wait(device: &wgpu::Device) {
-    device
-        .poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: Some(Duration::from_secs(120)),
-        })
-        .unwrap();
 }
 
 /// Formats `time` in milliseconds with two decimals.
