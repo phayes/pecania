@@ -696,6 +696,50 @@ The Rust pass calls the same function with a single budget for the batch.
   Use `legalization_committed(status)` to recognize those three outcomes.
   Broadcast the status before branching around another collective.
 
+### Compile a custom grid edit
+
+Save the [application shader](examples/shaders/workgroup_legalize.wesl)
+as `my_shaders/workgroup_legalize.wesl`. With the same [WESL dependencies](#import-and-compile-wesl),
+compile the edit with the default writable topology. Linking this edit
+with `mesh_read_only` enabled should fail.
+
+```rust
+let mut resolver = wesl::resolver::StandardResolver::new("my_shaders");
+for package in mopmesh::shader_packages() {
+    resolver.add_package(package);
+}
+let wgsl = wesl::Compiler::default()
+    .with_resolver(resolver)
+    .compile_module(&"package::workgroup_legalize".parse()?)?
+    .to_string();
+```
+
+The `update` entry takes its own budget per mesh. One dispatch writes
+two legalization reports and one summary per mesh, in that order.
+The first report inspects demand with a zero budget. The second reflects
+the edit. If the edit refuses, the summary is zero. Read the edit report
+before consuming the summary.
+
+### Run application shaders with Rust
+
+The [independent runner](tools/consumers/shaders.rs) uses these dependencies
+to execute the WGSL produced by the shader-only project. Use
+`mopmesh::wgpu` for GPU resources and `workgroup` with WESL's mangler
+for [pipeline constants](#workgroup-shaders).
+
+```toml
+[dependencies]
+mopmesh = { path = "../mopmesh" }
+pollster = "0.4"
+bytemuck = "1"
+wesl = "0.6.0"
+workgroup = "0.1"
+```
+
+Run [the consumer check](#development-and-references) with `--gpu`.
+It compares the application edit to the packaged Rust passes and
+compares both summary binding orders on the edited mesh.
+
 ### Prepare a reusable grid pipeline
 
 Create a `GridLegalizer` once for the device. For each batch, supply
@@ -1321,7 +1365,7 @@ the patch runtime preserves the same workgroup cases. The shader suite
 exports them without `patch-gpu`. Use `--all-features` to run comparisons
 between both runtimes.
 
-Check the documented API from three temporary, independent Cargo projects.
+Check the documented API from four temporary, independent Cargo projects.
 Run the first command with Python 3.9 or later, Git and Rust. The second
 requires a GPU and the Tint command line validator.
 
@@ -1335,7 +1379,8 @@ Cargo's package file list. It reports the Git revision and any local
 edits included in the build. It runs the README's CPU and shader examples,
 links the summary and legalization programs and compiles the Rust recording
 snippets. With `--gpu` it runs both programs and checks their results.
-The third project builds the [patch-only query](docs/patch_runtime.md#patch-only-rust-setup)
+The mixed project runs the shader-only project's WGSL against the Rust
+operations. The fourth project builds the [patch-only query](docs/patch_runtime.md#patch-only-rust-setup)
 with the workgroup runtime disabled. Each project resolves its own
 lockfile. Cargo metadata checks the source path
 and exact features on this host, including build dependencies. Use

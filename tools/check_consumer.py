@@ -1,4 +1,4 @@
-"""Check independent shader, workgroup and patch consumers against the guides."""
+"""Check independent WESL, Rust, mixed and patch consumers against the guides."""
 
 import argparse
 import hashlib
@@ -123,6 +123,9 @@ def resolve(app, library, expected):
     versions = [p["id"] for p in packages if p["name"] == "wgpu"]
     if len(versions) != (1 if runtime else 0):
         raise RuntimeError(f"Unexpected wgpu dependency graph in {app.name}: {versions}")
+    # The runner and linker must agree on the mangler and the package
+    # providing the workgroup overrides, even with separate lockfiles.
+    return {p["id"] for p in packages if p["name"] in {"wesl", "workgroup", "nibe_gpu"}}
 
 
 def link_shaders(library, readme, app, require_tint):
@@ -134,17 +137,38 @@ def link_shaders(library, readme, app, require_tint):
     if not example.read_text(encoding="utf-8").rstrip().endswith(shader):
         raise RuntimeError("README summary differs from the GPU-tested example")
     (app / "my_shaders/workgroup_counts.wesl").write_text(shader, encoding="utf-8")
+    shutil.copyfile(library / "examples/shaders/workgroup_legalize.wesl",
+                    app / "my_shaders/workgroup_legalize.wesl")
     source = "fn main() -> Result<(), Box<dyn std::error::Error>> {\n"
     source += block(readme, "## One workgroup per mesh") + "\n"
-    kernels = [(heading, "count"), ("### Compile a packaged kernel", "summarize")]
+    kernels = [(heading, "count"), ("### Compile a packaged kernel", "summarize"),
+               ("### Compile a custom grid edit", "update")]
     for section, entry in kernels:
         source += "{\n" + block(readme, section) + "\n"
         source += f'''assert!(wgsl.contains("@compute") && wgsl.contains("fn {entry}("));
 std::fs::write("{entry}.wgsl", wgsl)?;
 }}
 '''
-    (app / "src/main.rs").write_text(source + "Ok(())\n}\n", encoding="utf-8")
-    resolve(app, library, set())
+    # The same application edit must fail to link when the package's
+    # topology writers are disabled. The positive build above runs first.
+    source += """
+let mut resolver = wesl::resolver::StandardResolver::new("my_shaders");
+for package in mopmesh::shader_packages() {
+    resolver.add_package(package);
+}
+let mut compiler = wesl::Compiler::default();
+compiler.options.features.set("mesh_read_only", true);
+let edit = compiler.with_resolver(resolver)
+    .compile_module(&"package::workgroup_legalize".parse()?);
+let Err(error) = edit else { panic!("read-only package accepted an edit") };
+// The read-only count shader above must link. This shader uses a
+// revision writer which is deliberately absent from that same package.
+assert!(error.to_string().contains("set_mesh_revision"), "{error}");
+Ok(())
+}
+"""
+    (app / "src/main.rs").write_text(source, encoding="utf-8")
+    dependencies = resolve(app, library, set())
     cargo(app, "run", "--locked", "--release")
     if shutil.which("tint"):
         for _, name in kernels:
@@ -153,11 +177,24 @@ std::fs::write("{entry}.wgsl", wgsl)?;
                 cwd=app,
                 check=True,
             )
-        print("Tint accepted both shaders.", flush=True)
+        print(f"Tint accepted all {len(kernels)} standalone shaders.", flush=True)
     elif require_tint:
         raise RuntimeError("Tint is required but missing")
     else:
-        print("Tint unavailable. Skipped independent WGSL validation.", flush=True)
+        print("Tint unavailable. Checked linking only in the shader project.", flush=True)
+    return dependencies, [app / f"{entry}.wgsl" for _, entry in kernels]
+
+
+def check_binaries(library, app, programs, gpu, shader_dependencies=None):
+    dependencies = resolve(app, library, {"default", "workgroup-gpu"})
+    if shader_dependencies is not None and dependencies != shader_dependencies:
+        raise RuntimeError(f"Shader and runner dependencies differ: {dependencies ^ shader_dependencies}")
+    cargo(app, "build", "--locked", "--release", "--lib", "--bins")
+    if gpu:
+        for name in programs:
+            cargo(app, "run", "--locked", "--release", "--bin", name)
+    else:
+        print(f"{app.name} linked. Skipped hardware execution.", flush=True)
 
 
 def check_host(library, readme, app, gpu):
@@ -196,13 +233,22 @@ pub fn encode(
     for heading in examples:
         source += "{\n" + block(readme, heading) + "\n}\n"
     (app / "src/lib.rs").write_text(source + "Ok(())\n}\n", encoding="utf-8")
-    resolve(app, library, {"default", "workgroup-gpu"})
-    cargo(app, "build", "--locked", "--release", "--lib", "--bins")
-    if gpu:
-        for name in programs:
-            cargo(app, "run", "--locked", "--release", "--bin", name)
-    else:
-        print("Rust GPU binaries linked. Skipped hardware execution.", flush=True)
+    check_binaries(library, app, programs, gpu)
+
+
+def check_mixed(library, readme, app, linked, gpu):
+    # Keep wgpu out of the shader compiler's dependency graph. The runner
+    # uses the exact files that the independent project emitted for Tint.
+    project(app, block(readme, "### Run application shaders with Rust", "toml"))
+    dependencies, shaders = linked
+    (app / "shaders").mkdir()
+    for path in shaders:
+        shutil.copyfile(path, app / "shaders" / path.name)
+    (app / "src/bin").mkdir()
+    shutil.copyfile(library / "examples/support/workgroup.rs", app / "src/lib.rs")
+    shutil.copyfile(library / "examples/support/buffers.rs", app / "src/buffers.rs")
+    shutil.copyfile(library / "tools/consumers/shaders.rs", app / "src/bin/shaders.rs")
+    check_binaries(library, app, ["shaders"], gpu, dependencies)
 
 
 def check_patch(library, app):
@@ -219,12 +265,13 @@ def check(root, gpu, require_tint):
     stage_sources(library)
     readme = (library / "README.md").read_text(encoding="utf-8")
     baseline = digest(library)
-    link_shaders(library, readme, root / "shader-consumer", require_tint)
+    shaders = link_shaders(library, readme, root / "shader-consumer", require_tint)
     check_host(library, readme, root / "host-consumer", gpu)
+    check_mixed(library, readme, root / "mixed-consumer", shaders, gpu)
     check_patch(library, root / "patch-consumer")
     if digest(library) != baseline:
         raise RuntimeError("The consumer builds modified the staged library")
-    print("All three standalone consumers passed.")
+    print("All four standalone consumers passed.")
 
 
 if __name__ == "__main__":

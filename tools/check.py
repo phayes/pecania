@@ -44,6 +44,9 @@ def run(*args, **environment):
 
 def rust():
     run("cargo", "fmt", "--all", "--check")
+    # These programs belong to temporary consumers outside this workspace.
+    for path in sorted((ROOT / "tools/consumers").glob("*.rs")):
+        run("rustfmt", "--edition", "2024", "--check", path)
     run("cargo", "test", "--locked", "--lib", "--no-default-features")
     for features in FEATURES:
         flags = (*RELEASE, *features)

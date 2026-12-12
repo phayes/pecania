@@ -107,8 +107,10 @@ reveal better names, signatures, resource lifetimes or error handling.
    - [x] Run the Rust [summary](examples/summary.rs) and [legalization](examples/legalize.rs)
      programs without custom shaders. Reuse an explicit pipeline on two
      layouts and compare reports and connectivity with the defaults.
-   - [ ] Compile application-owned WESL with the Rust runtimes disabled
-     and run its output against the packaged operations.
+   - [x] [Compile application-owned WESL](README.md#compile-a-custom-grid-edit)
+     with both Rust GPU runtimes disabled and reject writes in read-only
+     mode. [Run that WGSL](tools/consumers/shaders.rs) and compare reports
+     and topology to the packaged operations.
    - [ ] Compose custom UV transfers and a subsequent summary in a mixed
      pipeline. Exercise borrowed storage, reuse, failure and stale results.
    - [ ] Compare a growing edit with a full first attempt outside the project.
@@ -1198,10 +1200,11 @@ Step 0.4 still needs a second hardware backend.
 ### Release
 
 The [standalone consumer check](tools/check_consumer.py) builds the
-documented WESL-only, workgroup GPU and legacy patch configurations in
+documented WESL-only, Rust, mixed and legacy patch configurations in
 separate Cargo projects. This catches accidental [feature unification](https://doc.rust-lang.org/cargo/reference/features.html#feature-unification)
-with test dependencies. On Metal both shaders passed Tint and the
-summary example returned the expected counts. The two Rust legalization
+with test dependencies. Tint accepted all three standalone shaders.
+On Metal the summary example returned the expected counts, and custom
+WGSL matched the packaged operations at 3 and 64 lanes. The two Rust legalization
 paths agreed on both packed and padded layouts. The registry package
 check remains open. Cargo refuses to package the versionless Git
 dependency on wgpu. Supplying a registry version would change the

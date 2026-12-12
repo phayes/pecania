@@ -504,7 +504,7 @@ shader modules or copied implementations of library algorithms.
 | Exercise | Evidence required |
 |---|---|
 | Rust only | Verified in the [summary](../examples/summary.rs) and [legalization](../examples/legalize.rs) programs. The default path and an explicit pipeline agree on typed reports and topology for two layouts with different protected meshes |
-| WESL only | Disable both Rust GPU runtimes. Link a consumer with its own bindings and entry points. Check generated WGSL and run it against the packaged results |
+| WESL only | [Link](../tools/check_consumer.py) with both Rust GPU runtimes disabled. The [separate runner](../tools/consumers/shaders.rs) executes that WGSL and matches the packaged summaries, legalization reports and edited topology |
 | Mixed pipeline | Record the custom flip and summary together. Verify corner values, rejection, revision changes and subsequent GPU consumption without an intervening CPU read |
 | Storage and failure | Repeat with padded borrowed buffers, an empty mesh, a short binding, reused dirty scratch, a bad descriptor and a moved allocation. Check untouched neighbors and stale-result rejection |
 | Growing edit | Split an interior seam and a boundary edge. Exhaust one attribute array, grow between dispatches and compare a successful retry with a sufficiently sized first attempt |

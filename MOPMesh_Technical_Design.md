@@ -57,7 +57,7 @@ Performance parity with CUDA RXMesh is unproven.
 | Gate | Evidence required | State |
 |---|---|---|
 | Workgroup tier viable | Whole-mesh queries and edits, with an advantage on small meshes | Demonstrated on Metal. The direct comparison with the legacy runtime covers flips |
-| API usable from both languages | Independent Rust and WESL consumers of the same operations | [Basic checks](tools/check_consumer.py) exist. [Paired acceptance cases](docs/api_design.md#how-we-will-test-the-design) are planned |
+| API usable from both languages | Independent Rust and WESL consumers of the same operations | [Standalone projects](tools/check_consumer.py) agree on summaries and projected legalization. See the [paired acceptance cases](docs/api_design.md#how-we-will-test-the-design) for the remaining checks |
 | Device tier viable | Conflict-free publication across patches, bounded retries and preservation on failure | Demonstrated on fixed fixtures. General partitioning, slicing and [cost measurements](docs/workgroup_next.md#e-measure-the-cost-before-defining-the-device-api) remain open |
 | Switchover understood | Both tiers measured on the same meshes across sizes and batch counts | Not started |
 | Production viable | More than one vendor and backend, reliable capacity handling, stable contracts and packaging | Not started |
