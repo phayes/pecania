@@ -134,6 +134,7 @@ def check_host(library, readme, app, gpu):
     examples = [
         "## Run a query from Rust",
         "### Upload and validate with wgpu",
+        "### Share scratch between ordered batches",
         "### Require a simplicial surface",
         "### Build small meshes from GPU triangle buffers",
         "### Record a live summary",
@@ -144,7 +145,8 @@ def check_host(library, readme, app, gpu):
 #[allow(unused_variables)]
 pub fn encode(
     device: mopmesh::wgpu::Device, mut encoder: mopmesh::wgpu::CommandEncoder,
-    batch: mopmesh::flat::Batch, buffers: mopmesh::flat::gpu::GpuBatch,
+    batch: mopmesh::flat::Batch, other: mopmesh::flat::Batch,
+    buffers: mopmesh::flat::gpu::GpuBatch,
     gpu: mopmesh::flat::gpu::GpuBatch, counts: Buffer, triangles: Buffer,
     positions: Buffer, points: Buffer, protected_edges: Buffer,
 ) -> Result<(), Box<dyn std::error::Error>> {

@@ -58,6 +58,42 @@ fn diagonal(batch: &Batch, d: MeshDesc) -> u32 {
 
 #[test]
 #[ignore = "requires a GPU adapter"]
+fn flips_reuse_dirty_scratch_across_different_layouts() {
+    use mopmesh::flat::gpu::BatchScratch;
+
+    let (device, queue) = gpu_device();
+    let quad = MeshInput::new(4, &QUAD);
+    let small = Batch::build(&[quad]).unwrap();
+    let large = Batch::build(&[quad; 3]).unwrap();
+    let scratch = BatchScratch::new(&device, &[large.layout()]).unwrap();
+    let legalizer = GridLegalizer::new(&device, 3, 1).unwrap();
+    for batch in [&small, &large, &small] {
+        let n = batch.layout().meshes().len();
+        let xy = storage(&device, &POINTS.repeat(n));
+        let private = GpuBatch::upload(&device, batch).unwrap();
+        let shared = scratch.upload(batch).unwrap();
+        for buffer in [shared.claims(), shared.edits()] {
+            queue.write_buffer(buffer, 0, &vec![0xad; buffer.size() as usize]);
+        }
+        let execute = |gpu: &GpuBatch| {
+            let pass = legalizer.for_batch(gpu, &xy, None).unwrap();
+            let reports = run(&device, &queue, &pass);
+            // download validates the packed topology before comparison.
+            (reports, download(&device, &queue, gpu))
+        };
+        let expected = execute(&private);
+        let actual = execute(&shared);
+        assert_eq!(actual, expected);
+        assert_eq!(actual.0.len(), n);
+        for (d, report) in batch.layout().meshes().iter().copied().zip(actual.0) {
+            assert!(matches!(report, Report::Converged(r) if (r.flips, r.revision) == (1, 1)));
+            assert_eq!(ends(&actual.1, d, diagonal(batch, d)), [1, 3]);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
 fn zero_budget_protection_refusal_and_freshness_are_per_mesh() {
     let (device, queue) = gpu_device();
     let q = MeshInput::new(4, &QUAD);

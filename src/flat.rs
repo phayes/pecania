@@ -232,6 +232,19 @@ impl BatchLayout {
         self.sizes
     }
 
+    /// Claim words for GPU validation alone, assuming any live count up
+    /// to capacity. Includes gaps and the base of a zero-capacity mesh.
+    /// Bind at least one word even if this returns zero. For editing or
+    /// construction use [BufferSizes::claim_words] from [Self::sizes].
+    pub fn validation_claim_words(&self) -> u32 {
+        // Layout checks already proved that the larger flip ranges fit.
+        self.meshes
+            .iter()
+            .map(|m| m.claim_base + m.vertex_capacity)
+            .max()
+            .unwrap_or(0)
+    }
+
     /// Check application arrays against every mesh's full capacity,
     /// accounting for the stride of corner arrays.
     pub fn check_attributes(&self, bindings: &[AttributeBinding]) -> Result<(), LayoutError> {

@@ -1086,8 +1086,11 @@ the design was fixed, and refactor steps 0.3 and 0.4 come before the core.
 - [ ] Measure where scratch lives: storage against workgroup memory for the
   claim table on small meshes (refactor step 1.3).
 - [ ] Evaluate optional subgroups using native 32-bit values.
-- [ ] Caller-owned scratch replaces the legacy per-call allocation. Write its
-  capacity, lifetime and concurrent-use contracts (refactor steps 1.6, 3.2).
+- [x] [Share scratch across ordered batches](README.md#share-scratch-between-ordered-batches)
+  with separate claim and edit capacities, a preflight check and explicit
+  lifetime and concurrent-use rules. Steps 1.6 and 3.2 cover the workgroup
+  runtime. By default each batch reuses its own buffers across passes.
+  The legacy patch runtime keeps its per-call allocations until removal in 4.3.
 - [ ] Validate additional GPU vendors and backends and record capabilities
   and regressions (refactor step 0.4, then phase 5).
 

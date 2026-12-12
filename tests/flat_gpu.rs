@@ -141,7 +141,7 @@ fn caller_can_bind_minimal_validation_scratch_without_flip_storage() {
         Err(SetupError::Limit { .. })
     ));
     let validator = Validator::new(&device, 64).unwrap();
-    let batch = Batch::build(&[MeshInput::new(3, &TRIANGLE)]).unwrap();
+    let batch = Batch::build(&[MeshInput::new(3, &TRIANGLE); 2]).unwrap();
     let layout = batch.layout();
     let data = |words: &[u32], usage| {
         device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -150,10 +150,14 @@ fn caller_can_bind_minimal_validation_scratch_without_flip_storage() {
             usage,
         })
     };
+    // The bases include a gap for the first flip mask. The final
+    // mask and the entire edit buffer may be omitted from the bindings.
+    assert_eq!(layout.validation_claim_words(), 7);
+    assert_eq!(layout.sizes().claim_words, 8);
     let mesh = data(batch.words(), Usage::STORAGE);
-    let claims = data(&[INVALID; 3], Usage::STORAGE);
-    let short = data(&[0; 2], Usage::STORAGE);
-    let wrong = data(&[0; 3], Usage::COPY_DST);
+    let claims = data(&[INVALID; 7], Usage::STORAGE);
+    let short = data(&[0; 6], Usage::STORAGE);
+    let wrong = data(&[0; 7], Usage::COPY_DST);
     assert!(matches!(
         validator.prepare(layout, &mesh, &mesh),
         Err(SetupError::AliasedBuffers)
@@ -178,7 +182,7 @@ fn caller_can_bind_minimal_validation_scratch_without_flip_storage() {
     ));
     let unaligned = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
-        size: 13,
+        size: 29,
         usage: Usage::STORAGE,
         mapped_at_creation: false,
     });
@@ -190,11 +194,21 @@ fn caller_can_bind_minimal_validation_scratch_without_flip_storage() {
     damaged[layout.meshes()[0].ev as usize] = INVALID;
     let imported = mopmesh::flat::BatchLayout::from_words(&damaged).unwrap();
     assert_eq!(layout, &imported);
-    let pass = validator.prepare(&imported, &mesh, &claims).unwrap();
-    let mut encoder = device.create_command_encoder(&Default::default());
-    pass.encode(&mut encoder);
-    let slot = read_words(&device, &queue, encoder, pass.reports());
-    assert!(ValidationReport::from_words(&slot).unwrap().valid());
+    let damaged_mesh = data(&damaged, Usage::STORAGE);
+    for (buffer, fault) in [
+        (&mesh, None),
+        (&damaged_mesh, Some((FaultKind::EdgeVertex, 0))),
+    ] {
+        let pass = validator.prepare(&imported, buffer, &claims).unwrap();
+        let mut encoder = device.create_command_encoder(&Default::default());
+        pass.encode(&mut encoder);
+        let slots = read_words(&device, &queue, encoder, pass.reports());
+        let (first, second) = slots.split_at(ValidationReport::WORDS);
+        let report = ValidationReport::from_words(first).unwrap();
+        assert_eq!(report.first_fault(), fault);
+        assert_eq!(report.valid(), fault.is_none());
+        assert!(ValidationReport::from_words(second).unwrap().valid());
+    }
 }
 
 // A valid import with a shifted descriptor table, independent attribute
@@ -918,5 +932,75 @@ fn optional_simplicial_rule_is_per_mesh_and_never_reuses_old_results() {
         assert_eq!(invalid[1].fault_count(FaultKind::Pillow), None);
         queue.write_buffer(buffers.mesh(), 0, bytemuck::cast_slice(batch.words()));
         assert!(run(&ordinary)[1].valid());
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn copy_scratch_results_before_reuse_in_submission_order() {
+    use mopmesh::flat::gpu::BatchScratch;
+    let (device, queue) = gpu_device();
+    let batch = Batch::build(&[MeshInput::new(3, &TRIANGLE)]).unwrap();
+    let scratch = BatchScratch::new(&device, &[batch.layout()]).unwrap();
+    let good = scratch.upload(&batch).unwrap();
+    let bad = scratch.upload(&batch).unwrap();
+    let other = GpuBatch::upload(&device, &batch).unwrap();
+    assert_ne!(other.claims(), good.claims());
+    assert_ne!(other.edits(), good.edits());
+    let edge = bad.layout().meshes()[0].ev;
+    queue.write_buffer(
+        bad.mesh(),
+        4 * u64::from(edge),
+        bytemuck::bytes_of(&INVALID),
+    );
+    let validator = Validator::new(&device, 64).unwrap();
+    let check = |gpu: &GpuBatch| {
+        // A validator needs no flip output. Use these words for the
+        // report to exercise a short-lived result in shared scratch.
+        validator
+            .prepare_into(gpu.layout(), gpu.mesh(), gpu.claims(), gpu.edits())
+            .unwrap()
+    };
+    let a = check(&good);
+    let b = check(&bad);
+    let saved = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("preserved report"),
+        size: a.output_bytes(),
+        usage: Usage::COPY_SRC | Usage::COPY_DST,
+        mapped_at_creation: false,
+    });
+    // Record the last writer first, submit in the opposite order and
+    // wait only after both submissions have been queued.
+    let mut last = device.create_command_encoder(&Default::default());
+    b.encode(&mut last);
+    let mut first = device.create_command_encoder(&Default::default());
+    a.encode(&mut first);
+    first.copy_buffer_to_buffer(a.reports(), 0, &saved, 0, a.output_bytes());
+    queue.submit([first.finish()]);
+    let latest = read_words(&device, &queue, last, good.edits());
+    assert_eq!(
+        ValidationReport::from_words(&latest[..ValidationReport::WORDS])
+            .unwrap()
+            .status(),
+        ValidationStatus::InvalidTopology
+    );
+    let earlier = read_words(
+        &device,
+        &queue,
+        device.create_command_encoder(&Default::default()),
+        &saved,
+    );
+    assert!(ValidationReport::from_words(&earlier).unwrap().valid());
+
+    let shifted = |offset| {
+        let mut words = batch.words().to_vec();
+        let start = words[4] as usize;
+        words[start + offset] += 1;
+        Batch::from_words(words).unwrap()
+    };
+    for (offset, role, available) in [(13usize, "claims", 16), (14, "edits", 136)] {
+        assert!(matches!(scratch.check_capacity(shifted(offset).layout()),
+            Err(SetupError::TooShort {resource, needed, available: actual})
+            if resource == role && actual == available && needed == available + 4));
     }
 }

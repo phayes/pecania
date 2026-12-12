@@ -131,6 +131,7 @@ fn builder_and_import_share_the_surface_contract() {
     }
     let empty = Batch::build(&[]).unwrap();
     assert!(empty.layout().meshes().is_empty());
+    assert_eq!(empty.layout().validation_claim_words(), 0);
     assert_eq!(empty.layout().sizes().rows, Counts::default());
     assert_eq!(
         Batch::build(&[MeshInput::new(2, &TRIANGLE)]),
@@ -165,6 +166,7 @@ fn imported_sizes_include_padding_and_sparse_bases() {
     assert_eq!(sizes.rows.vertices, 43);
     assert_eq!(sizes.mesh_words as usize, n);
     assert_eq!(sizes.claim_words, 54);
+    assert_eq!(imported.layout().validation_claim_words(), 53);
     assert_eq!(sizes.edit_words, 134);
     validate_packed(imported.words(), sizes.claim_words, sizes.edit_words, &[]).unwrap();
     for (claims, edits) in [(53, 134), (54, 133)] {
@@ -308,6 +310,7 @@ fn growth_planning_preserves_the_upload_snapshot_and_checks_every_capacity() {
     assert_eq!((d.vertex_count, d.edge_count, d.face_count), (3, 3, 1));
     assert_eq!(d.vertex_capacity, 5);
     assert_eq!(d.claim_base, 155);
+    assert_eq!(grown.validation_claim_words(), 160);
     assert_eq!(d.edit_base, 16 + 6 * 350);
 }
 
@@ -491,4 +494,16 @@ fn optional_simplicial_rule_reports_the_lower_face_and_respects_precedence() {
         assert!(Batch::build(&[MeshInput::new(3, &[forward, forward])]).is_err());
         assert!(Batch::build(&[MeshInput::new(3, &[forward, [0, 2, 1], forward])]).is_err());
     }
+}
+
+#[test]
+fn validation_claims_include_the_base_of_an_empty_import() {
+    let mut words = Batch::build(&[MeshInput::new(0, &[])])
+        .unwrap()
+        .into_words();
+    let start = words[4] as usize;
+    // Even with no live rows the shader checks the start of the range.
+    words[start + 13] = u32::MAX;
+    let imported = Batch::from_words(words).unwrap();
+    assert_eq!(imported.layout().validation_claim_words(), u32::MAX);
 }

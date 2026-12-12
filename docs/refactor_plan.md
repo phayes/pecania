@@ -379,7 +379,11 @@ preserves parent triangles in projection, including per-side attributes.
 
 3.2 **Rust runtime, behind a feature.** Upload of mesh batches, encoding into
     the caller's command encoder, borrowed input and output buffers. No
-    submits or readbacks inside operators.
+    submits or readbacks inside operators. [BatchScratch](../README.md#share-scratch-between-ordered-batches)
+    can serve multiple independent batches in submission order, including
+    CPU uploads and GPU builds. The default is private scratch allocated
+    once per batch and reused across the passes in 1.6. The frozen patch
+    runtime retains its original allocation policy until removal in 4.3.
 
 3.3 **Examples and README.** Rewrite the examples on the new API, then the
     README, which documents only what is implemented.
@@ -486,8 +490,8 @@ device tier may need some of them.
 | Robust constrained Delaunay, constraint recovery, parent-to-child refinement, adaptive heightfield example | 2.7 |
 | Legacy phase 5 steps 5 and 6 (cross-patch cost, lock review) | Superseded by 4.0 |
 | GPU build follow-ups; static API review follow-ups | Frozen with the legacy code; revisited in Phase 4 |
-| Persistent scratch buffers | Scratch is caller-owned from Phase 1. The roadmap also asks for capacity, lifetime and concurrent-use contracts; write those in 1.6 and 3.2 |
-| Batches of small, independently growing meshes | The workgroup tier's main case; benchmark in Phases 1 and 5 |
+| Persistent scratch buffers | [Sizing, lifetime and ordered reuse](../README.md#share-scratch-between-ordered-batches) in 3.2 |
+| Batches of small, independently growing meshes | [Measured on Metal](heightfield.md#timing-independent-tiles). Extend to both tiers in Phase 5 |
 | Additional GPU vendors and backends | 0.4, then Phase 5 |
 | Release: stable contracts, packaging, a clean-consumer check, publishing | After Phase 3. The wgpu Git dependency still blocks publishing to crates.io |
 | Bevy meshlet experiment | Unchanged; after Phase 2 |

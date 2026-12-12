@@ -4,6 +4,36 @@ Updated 12 December 2026. Order following [Gate A](workgroup_gate_a.md).
 The numbered items in the [refactor plan](refactor_plan.md) still track
 the larger goals. Keep the existing patch runtime working throughout.
 
+## Recommended direction after the first device experiment
+
+Keep **one writer workgroup per independently edited mesh**. One group
+can select conflicting edits, reserve complete rows and publish the new
+counts. For read-only face queries, distribute independent rows across
+more groups on the same layout. The [measurements](face_queries.md)
+show why this matters for a batch dominated by one large mesh. Keep the
+direct path available for small, sparsely filled buffers.
+
+Keep the public API focused on planning, preparing an operation, binding
+resources and recording onto the caller's encoder. On the measured tiles,
+[retaining pipelines](heightfield.md#pipeline-reuse) saved more wall
+time than reducing the number of face evaluations. The [active list
+policy](heightfield.md#refreshing-the-active-list) belongs in the
+example for now. Sixteen rounds per list worked well on this device
+because no tile can reactivate between two list refreshes. A scheduler
+that admits new jobs during a phase has different requirements.
+
+For Phase 4.0, first try **a shared vertex present in three patches**.
+Give the copies different local row numbers. Issue competing edits on
+two seams, exhaust space on just one replica and inject a stale label
+on the third. Rebuild the global mesh independently after every round.
+Require a single owner for each identity, complete owner neighborhoods
+and agreement from every replica before publishing a new revision.
+Keep the previous snapshot usable when the trial fails. Include two
+unrelated regions so the test can detect needless serialization.
+Measure temporary bytes and progress as well as elapsed time. The
+[two-patch result](device_pair.md) alone cannot establish that general
+protocol or justify retiring the existing runtime.
+
 ## 1. Let another crate own a batch
 
 Implemented in [`mopmesh::flat`](../src/flat.rs), with
@@ -53,6 +83,16 @@ operation takes a caller encoder and does no submission, readback or
 per-dispatch allocation. Check binding sizes, device limits, workgroup
 configuration and dispatch limits during setup. Allow storage buffers
 to be reused by consecutive operations.
+
+[Shared scratch](../README.md#share-scratch-between-ordered-batches)
+is now opt-in. Reserve the largest claim binding and largest edit binding
+independently. Ordinary uploads still get private buffers. The
+[oneDNN scratchpad discussion](https://cdrdv2-public.intel.com/848105/onednn_developer-guide-reference_2025.1-768875-848105.pdf#page=63)
+highlights the tradeoff between memory reuse and concurrent execution.
+For GPU work, apply this distinction to the [queue timeline](https://www.w3.org/TR/webgpu/#timelines).
+The [submission test](../tests/flat_gpu.rs) records the last writer first
+and verifies an earlier result copied out before the overwrite. The CPU
+can read that copy after both submissions finish.
 
 The acceptance test uses one command encoder and one submission. Build
 two meshes with distinct vertex bases. Bind positions and corner UVs

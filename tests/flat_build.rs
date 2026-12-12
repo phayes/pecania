@@ -451,3 +451,107 @@ fn mixed_build_writes_only_live_rows_and_leaves_dirty_spare_capacity_alone() {
     set(d.ve, &[0, INVALID, INVALID, 4, INVALID, INVALID, 2]);
     assert_eq!(actual, before);
 }
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn host_upload_and_gpu_build_share_only_ordered_scratch() {
+    use mopmesh::flat::gpu::BatchScratch;
+    let (device, queue) = gpu_device();
+    // The maximum number of claim words belongs to the first batch.
+    // The maximum number of edit words belongs to the second.
+    let isolated = Batch::build(&[MeshInput::new(64, &[])]).unwrap();
+    let faces = [[0u32, 1, 2], [0, 2, 3]];
+    let quad = Batch::build(&[MeshInput::new(4, &faces)]).unwrap();
+    let capacity = quad.layout().sizes().rows;
+    let layout = BatchLayout::empty(&[capacity]).unwrap();
+    let scratch = BatchScratch::new(&device, &[isolated.layout(), &layout]).unwrap();
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let a = scratch.upload(&isolated).unwrap();
+    let b = scratch.allocate_empty(&mut encoder, &[capacity]).unwrap();
+    assert_ne!(a.mesh(), b.mesh());
+    assert_eq!(a.claims(), b.claims());
+    assert_eq!(a.edits(), b.edits());
+    assert_eq!(a.claims().size(), 4 * 66);
+    assert_eq!(b.edits().size(), 4 * 46);
+    // A different layout fits too. Growth returns independent scratch.
+    let c = scratch.upload(&quad).unwrap();
+    let mut oversized = capacity;
+    oversized.edges += 1;
+    assert!(matches!(
+        scratch.allocate_empty(&mut encoder, &[oversized]),
+        Err(SetupError::TooShort {
+            resource: "edits",
+            needed: 208,
+            available: 184
+        })
+    ));
+    let more_vertices = Batch::build(&[MeshInput::new(65, &[])]).unwrap();
+    assert!(matches!(
+        scratch.upload(&more_vertices),
+        Err(SetupError::TooShort {
+            resource: "claims",
+            needed: 272,
+            available: 264
+        })
+    ));
+    drop(scratch);
+    let validator = Validator::new(&device, 3).unwrap();
+    let inspect = |batch| validator.for_batch(batch).unwrap();
+    let before = inspect(&a);
+    let after = inspect(&a);
+    let check_b = inspect(&b);
+    let check_c = inspect(&c);
+    let counts = storage(&device, &[[4u32, 2]]);
+    let triangles = storage(&device, &faces);
+    let build = TriangleBuilder::new(&device, 64)
+        .unwrap()
+        .for_batch(&b, &counts, &triangles)
+        .unwrap();
+    for buf in [a.claims(), a.edits()] {
+        queue.write_buffer(buf, 0, &vec![0xad; buf.size() as usize]);
+    }
+    before.encode(&mut encoder);
+    build.encode(&mut encoder);
+    check_b.encode(&mut encoder);
+    check_c.encode(&mut encoder);
+    after.encode(&mut encoder);
+    let grown = b
+        .prepare_growth(&device, &[oversized], &[])
+        .unwrap()
+        .encode(&mut encoder);
+    assert_ne!(grown.claims(), b.claims());
+    assert_ne!(grown.edits(), b.edits());
+    let mut expected = quad.words().to_vec();
+    expected[quad.words()[4] as usize + 12] = 1;
+    let result = read_words(&device, &queue, encoder, b.mesh());
+    assert_eq!(result, expected);
+    let read = |buffer: &wgpu::Buffer| {
+        read_words(
+            &device,
+            &queue,
+            device.create_command_encoder(&Default::default()),
+            buffer,
+        )
+    };
+    assert_eq!(read(a.mesh()), isolated.words());
+    assert_eq!(read(c.mesh()), quad.words());
+    assert_eq!(
+        reports(&device, &queue, build.reports()),
+        [Report::Built {
+            counts: capacity,
+            revision: 1
+        }]
+    );
+    for pass in [before, check_b, check_c, after] {
+        assert!(
+            ValidationReport::from_words(&read(pass.reports()))
+                .unwrap()
+                .valid()
+        );
+    }
+    let empty = BatchScratch::new(&device, &[])
+        .unwrap()
+        .upload(&Batch::build(&[]).unwrap())
+        .unwrap();
+    assert_eq!((empty.claims().size(), empty.edits().size()), (4, 4));
+}

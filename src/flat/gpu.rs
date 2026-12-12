@@ -1,6 +1,7 @@
 //! Workgroup storage and prepared compute passes (feature `flat-gpu`).
 //!
 //! [`GpuBatch::upload`] is a convenience for applications using flips.
+//! To share temporary buffers across ordered batches, use [`BatchScratch`].
 //! For your own storage, pass buffers directly to [`Validator::prepare`].
 //! Keep the layout fixed while the GPU owns the topology. Only live counts,
 //! revisions, and relation rows may change. Supply all resources from the
@@ -168,9 +169,150 @@ fn storage(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
     })
 }
 
+/// Reusable claim and edit buffers for batches on one device.
+///
+/// Every batch created here has independent topology but **shares both
+/// scratch buffers**. Use one queue. Order the dispatches, any consumers
+/// of their results and any copies before the next writer. Between command
+/// buffers, submission order is what matters. Recording a copy alone cannot
+/// protect it from an earlier submission. After the copy executes, readback
+/// from the separate destination can wait until later.
+///
+/// Reuse does not clear scratch. Custom kernels must initialize the words
+/// they read. Rust borrows do not enforce GPU ordering or detect overwritten
+/// results. Give concurrent users separate workspaces. A batch retains both
+/// buffer handles after this object is dropped. Do not destroy those buffers
+/// through a different handle while the batches still need them. Growth
+/// allocates fresh scratch for the new batch.
+///
+/// ```no_run
+/// use mopmesh::{flat::{Batch, gpu::{BatchScratch, SetupError, Validator}}, wgpu};
+/// fn record(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder,
+///           a: &Batch, b: &Batch) -> Result<[wgpu::Buffer; 2], SetupError> {
+///     let scratch = BatchScratch::new(device, &[a.layout(), b.layout()])?;
+///     let a = scratch.upload(a)?;
+///     let b = scratch.upload(b)?;
+///     let validator = Validator::new(device, 64)?;
+///     let left = validator.for_batch(&a)?;
+///     let right = validator.for_batch(&b)?;
+///     left.encode(encoder);
+///     right.encode(encoder);
+///     Ok([left.reports().clone(), right.reports().clone()])
+/// }
+/// ```
+#[derive(Debug)]
+pub struct BatchScratch {
+    device: wgpu::Device,
+    claims: wgpu::Buffer,
+    edits: wgpu::Buffer,
+}
+
+impl BatchScratch {
+    /// Allocate the maximum claim and edit lengths independently. Any
+    /// later layout fitting both buffers is allowed. No automatic growth.
+    /// Empty inputs reserve one dummy word per binding.
+    pub fn new(device: &wgpu::Device, layouts: &[&BatchLayout]) -> Result<Self, SetupError> {
+        let (claims, edits) = Self::requirements(layouts, &device.limits())?;
+        Ok(Self::allocate(device, claims, edits))
+    }
+
+    fn requirements(
+        layouts: &[&BatchLayout],
+        limits: &wgpu::Limits,
+    ) -> Result<(u32, u32), SetupError> {
+        let (mut claims, mut edits) = (0, 0);
+        for layout in layouts {
+            GpuBatch::check_limits(layout, limits)?;
+            claims = claims.max(layout.sizes().claim_words);
+            edits = edits.max(layout.sizes().edit_words);
+        }
+        Ok((claims, edits))
+    }
+
+    fn allocate(device: &wgpu::Device, claims: u32, edits: u32) -> Self {
+        Self {
+            device: device.clone(),
+            claims: storage(device, "flat claims", bytes(claims)),
+            edits: storage(device, "flat edits", bytes(edits)),
+        }
+    }
+
+    /// Check device limits and both scratch bindings before packing or
+    /// allocating the batch. [SetupError::TooShort] reports byte lengths.
+    pub fn check_capacity(&self, layout: &BatchLayout) -> Result<(), SetupError> {
+        let limits = self.device.limits();
+        GpuBatch::check_limits(layout, &limits)?;
+        let sizes = layout.sizes();
+        binding("claims", &self.claims, bytes(sizes.claim_words), &limits)?;
+        binding("edits", &self.edits, bytes(sizes.edit_words), &limits)
+    }
+
+    fn attach(&self, layout: BatchLayout, mesh: wgpu::Buffer) -> GpuBatch {
+        GpuBatch {
+            layout,
+            mesh,
+            claims: self.claims.clone(),
+            edits: self.edits.clone(),
+        }
+    }
+
+    /// Upload a separate topology, sharing this workspace with earlier batches.
+    /// Insufficient scratch returns [SetupError::TooShort] before upload.
+    pub fn upload(&self, batch: &Batch) -> Result<GpuBatch, SetupError> {
+        self.check_capacity(batch.layout())?;
+        Ok(self.upload_checked(batch))
+    }
+
+    fn upload_checked(&self, batch: &Batch) -> GpuBatch {
+        let mesh = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("flat mesh"),
+                contents: bytemuck::cast_slice(batch.words()),
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_SRC
+                    | wgpu::BufferUsages::COPY_DST,
+            });
+        self.attach(batch.layout().clone(), mesh)
+    }
+
+    /// Like [GpuBatch::allocate_empty] with shared scratch. Supply an
+    /// encoder from the same device. A setup error records no commands.
+    pub fn allocate_empty(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        capacities: &[Counts],
+    ) -> Result<GpuBatch, SetupError> {
+        let layout = BatchLayout::empty(capacities).map_err(SetupError::Layout)?;
+        self.check_capacity(&layout)?;
+        Ok(self.initialize(encoder, layout))
+    }
+
+    fn initialize(&self, encoder: &mut wgpu::CommandEncoder, layout: BatchLayout) -> GpuBatch {
+        let (batch, prefix) = self.with_prefix(layout);
+        encoder.copy_buffer_to_buffer(&prefix, 0, batch.mesh(), 0, prefix.size());
+        batch
+    }
+
+    fn with_prefix(&self, layout: BatchLayout) -> (GpuBatch, wgpu::Buffer) {
+        let mut words = vec![0; layout.descriptor_at(layout.meshes().len())];
+        layout.write_prefix(&mut words);
+        let prefix = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("flat header and descriptors"),
+                usage: wgpu::BufferUsages::COPY_SRC,
+                contents: bytemuck::cast_slice(&words),
+            });
+        let mesh = storage(&self.device, "flat mesh", bytes(layout.sizes().mesh_words));
+        (self.attach(layout, mesh), prefix)
+    }
+}
+
 /// Uploaded topology and reusable scratch for the library flip functions.
 /// Buffers have STORAGE, COPY_SRC and COPY_DST usage. Positions and other
-/// application attributes belong to the caller.
+/// application attributes belong to the caller. The default constructors
+/// give each batch private scratch. Use [BatchScratch] for sequential reuse.
 #[derive(Debug)]
 pub struct GpuBatch {
     layout: BatchLayout,
@@ -190,28 +332,13 @@ impl GpuBatch {
         capacities: &[Counts],
     ) -> Result<Self, SetupError> {
         let layout = BatchLayout::empty(capacities).map_err(SetupError::Layout)?;
-        Self::check_limits(&layout, &device.limits())?;
-        let (batch, prefix) = Self::with_prefix(device, layout);
-        encoder.copy_buffer_to_buffer(&prefix, 0, batch.mesh(), 0, prefix.size());
-        Ok(batch)
+        Ok(BatchScratch::new(device, &[&layout])?.initialize(encoder, layout))
     }
 
+    // Growth already preflighted the layout. Never alias the old scratch.
     fn with_prefix(device: &wgpu::Device, layout: BatchLayout) -> (Self, wgpu::Buffer) {
         let sizes = layout.sizes();
-        let mut words = vec![0; layout.descriptor_at(layout.meshes().len())];
-        layout.write_prefix(&mut words);
-        let prefix = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("flat header and descriptors"),
-            usage: wgpu::BufferUsages::COPY_SRC,
-            contents: bytemuck::cast_slice(&words),
-        });
-        let batch = Self {
-            layout,
-            mesh: storage(device, "flat mesh", bytes(sizes.mesh_words)),
-            claims: storage(device, "flat claims", bytes(sizes.claim_words)),
-            edits: storage(device, "flat edits", bytes(sizes.edit_words)),
-        };
-        (batch, prefix)
+        BatchScratch::allocate(device, sizes.claim_words, sizes.edit_words).with_prefix(layout)
     }
 
     /// Check topology and flip storage plus the one-dimensional dispatch
@@ -225,23 +352,9 @@ impl GpuBatch {
         require("edit bytes", bytes(sizes.edit_words), limit)
     }
 
-    /// Upload validated words and reserve scratch. No queue is required.
+    /// Upload validated words and reserve private scratch. No queue is required.
     pub fn upload(device: &wgpu::Device, batch: &Batch) -> Result<Self, SetupError> {
-        let layout = batch.layout();
-        Self::check_limits(layout, &device.limits())?;
-        let sizes = layout.sizes();
-        Ok(Self {
-            layout: layout.clone(),
-            mesh: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("flat mesh"),
-                contents: bytemuck::cast_slice(batch.words()),
-                usage: wgpu::BufferUsages::STORAGE
-                    | wgpu::BufferUsages::COPY_SRC
-                    | wgpu::BufferUsages::COPY_DST,
-            }),
-            claims: storage(device, "flat claims", bytes(sizes.claim_words)),
-            edits: storage(device, "flat edits", bytes(sizes.edit_words)),
-        })
+        Ok(BatchScratch::new(device, &[batch.layout()])?.upload_checked(batch))
     }
     /// Initial descriptors. GPU edits can change the live counts.
     pub fn layout(&self) -> &BatchLayout {
@@ -414,12 +527,7 @@ impl ReportKernel {
     ) -> Result<ReportPass<R>, SetupError> {
         let mesh_input = ("mesh", mesh, bytes(layout.sizes().mesh_words));
         if let Some(claims) = claims {
-            let words = layout
-                .meshes()
-                .iter()
-                .map(|m| m.claim_base + m.vertex_capacity)
-                .max()
-                .unwrap_or(0);
+            let words = layout.validation_claim_words();
             self.bind_reports(
                 layout,
                 &[mesh_input, ("claims", claims, bytes(words))],
@@ -547,7 +655,9 @@ impl Validator {
     /// be unverified. Check the descriptor table, disjointness and ranges
     /// with [BatchLayout::from_words] before dispatch and again if a writer
     /// can change the layout. Claims need one word per vertex of capacity
-    /// at each claim base. They need no initialization.
+    /// at each claim base. They need no initialization. Descriptors must
+    /// still reserve disjoint flip claim and edit ranges. Bind only
+    /// [BatchLayout::validation_claim_words] claims and no edit buffer.
     pub fn prepare(
         &self,
         layout: &BatchLayout,
@@ -740,5 +850,34 @@ fn workgroup_limits_match_specialized_linked_shaders() {
                 .sum();
             assert_eq!(bytes, op.workgroup_bytes(lanes), "{op:?} at {lanes} lanes");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scratch_checks_every_layout_and_takes_independent_maxima() {
+        let mut limits = wgpu::Limits::default();
+        let vertices = BatchLayout::empty(&[Counts {
+            vertices: 64,
+            ..Default::default()
+        }])
+        .unwrap();
+        let edges = BatchLayout::empty(&[Counts {
+            vertices: 4,
+            edges: 5,
+            faces: 2,
+        }])
+        .unwrap();
+        assert_eq!(BatchScratch::requirements(&[], &limits), Ok((0, 0)));
+        assert_eq!(bytes(0), 4);
+        for layouts in [[&vertices, &edges], [&edges, &vertices]] {
+            assert_eq!(BatchScratch::requirements(&layouts, &limits), Ok((66, 46)));
+        }
+        limits.max_buffer_size = bytes(vertices.sizes().mesh_words) - 1;
+        assert!(GpuBatch::check_limits(&edges, &limits).is_ok());
+        assert!(BatchScratch::requirements(&[&edges, &vertices], &limits).is_err());
     }
 }

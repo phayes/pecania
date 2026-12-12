@@ -215,6 +215,63 @@ offsets, bases and capacities fixed. Validate the layout again if a
 producer can change them. The shader cannot check overlap between meshes.
 See the [GPU integration tests](tests/flat_gpu.rs).
 
+### Share scratch between ordered batches
+
+`GpuBatch::upload` and `GpuBatch::allocate_empty` give each batch
+private storage. If batches run in order on one queue, create one
+[`BatchScratch`](src/flat/gpu.rs) for their layouts. It owns the device
+handle and two work buffers. Each batch keeps its own topology.
+
+```rust
+use mopmesh::flat::gpu::{BatchScratch, Validator};
+
+let scratch = BatchScratch::new(&device, &[batch.layout(), other.layout()])?;
+let a = scratch.upload(&batch)?;
+let b = scratch.upload(&other)?;
+let validator = Validator::new(&device, 64)?;
+let check_a = validator.for_batch(&a)?;
+let check_b = validator.for_batch(&b)?;
+check_a.encode(&mut encoder);
+check_b.encode(&mut encoder);
+// The two reports are separate. The temporary claims are shared.
+```
+
+Use `scratch.allocate_empty(&mut encoder, &capacities)` for GPU construction.
+For a new layout, `scratch.check_capacity(layout)` checks both buffers
+before packing. Upload and construction repeat that check. An undersized
+workspace returns `SetupError::TooShort` in bytes before upload or recording.
+There is no automatic resize. [Growth](src/flat/gpu/growth.rs) gives the
+relocated batch private scratch. Existing batches retain their old buffers.
+
+| Whole storage binding | Required length in `u32` words |
+|---|---|
+| Atomic claims for edits and construction | Maximum `layout.sizes().claim_words` across the layouts |
+| Candidates, statuses and results | Maximum `layout.sizes().edit_words` across the layouts |
+| Only validation with caller bindings | `layout.validation_claim_words()` for that layout |
+
+These lengths include padding and spare capacity. Reserve at least one
+word for a bound empty range. Use `u64::from(words.max(1)) * 4` bytes.
+Whole bindings start at byte zero and must fit both the device buffer
+and storage binding limits. For validation alone, each mesh needs one
+claim per vertex of capacity at its existing claim base. The layout must
+still reserve disjoint ranges for flips. For example, two packed triangles
+have claim bases 0 and 4. Validation binds seven words including the gap,
+while flips need eight. Validation leaves the edit buffer unbound.
+
+**Order all users of the shared words.** Submit a result's consumers
+or a copy to separate storage before the next writer. Inside a command
+buffer, record them in that order. Across command buffers, queue submission
+order matters. The copy can be read back later. Rust lifetimes cannot
+detect a stale result. Custom shaders must initialize scratch before
+reading it. Dropping the workspace leaves the batches' handles alive.
+Destroying a shared buffer through any handle invalidates it for all
+users. Keep buffers on one device and use separate workspaces for
+concurrent access involving a writer.
+
+The [construction test](tests/flat_build.rs) shares scratch between a
+CPU upload and GPU construction. The [submission test](tests/flat_gpu.rs)
+preserves the first report before another job replaces it.
+
 ### Require a simplicial surface
 
 The default accepts two opposite-winding triangles on the same three
