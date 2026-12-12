@@ -1158,6 +1158,7 @@ fn flat_export_wgsl() {
     for (name, read_only) in [
         ("flat_counts", true),
         ("generated", false),
+        ("contract", false),
         ("workgroup", false),
         ("insert", false),
         ("split", false),

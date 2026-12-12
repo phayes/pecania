@@ -17,6 +17,7 @@ fn downstream_shader_can_link_packaged_library() {
     }
     for name in [
         "generated",
+        "contract",
         "weighted_boundary",
         "neighborhood",
         "bending",

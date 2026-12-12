@@ -115,3 +115,59 @@ requests up to capacity 12. This includes all permutations of up to six
 live rows crossed with all deletion sets of size one to three. [Shader tests](../tests/niffer/flat_retire.test.wesl)
 include a second deletion after relocation, reuse, growth, late refusal
 on wrap or an invalid inverse and arithmetic near the u32 limit.
+
+## Committing one contraction per mesh
+
+```sh
+cargo run --release --no-default-features --features flat-gpu --example contract
+cargo test --release --no-default-features --features flat-gpu --example contract -- --ignored
+```
+
+The [consumer](../examples/shaders/contract.wesl) uses the same storage
+as the other edits. The application owns the handles, attributes and
+decision to contract. [The example](../examples/contract.rs) demonstrates
+topology only. It keeps existing per-row labels and face-corner payloads,
+including at a substituted vertex. Real meshes may need a restriction
+or interpolation at those corners.
+
+1. Validate with the simplicial rule. Resolve the input edge handle
+   and verify the expected topology revision. Both checks matter since
+   an edge can keep its ID while changing its endpoints.
+2. Read a fresh offer and call [`plan_collapse`](../shaders/flat/contract.wesl).
+   Reserve one claim word per surviving vertex. Before accepting,
+   check the application policy and all three handle tables. Retain
+   the plan until every move is complete. Do not start another edit.
+3. Call `apply_collapse` uniformly with exclusive access. In each deleted
+   triangle, preserve the leg at the kept vertex and drop the other
+   leg. A surviving face using the dropped leg traverses it in reverse.
+   After substituting the kept vertex, this is exactly the direction
+   vacated on the preserved leg. Apply those substitutions **before**
+   mapping old row indices to new rows. Stored edge order is retained.
+4. Each destination gathers from itself or a tail row. After a storage
+   barrier, scatter backlinks from the surviving faces. Each oriented
+   edge slot has at most one writer. Choose the minimum incident edge
+   for an interior seed and override each boundary vertex with its
+   unique outgoing boundary word. Clear the newly unused rows.
+5. Move attributes and retire IDs under the same exclusive access.
+   `publish_collapse` synchronizes writes, shrinks live counts and
+   publishes the chosen revision. Discard old row indices. Invalidate
+   cached revisions before wrap. Inspect results after the dispatch.
+
+This implementation deliberately scans the surviving rows. It gives a
+reference for concurrent edits within one mesh, which remain separate work.
+Only one edge contracts in a mesh per dispatch. Workgroups for different
+meshes are independent.
+
+[The tests](../examples/support/contract_tests.rs) exercise 3,020 directed
+requests at each of 1, 3, 64, 128 and 256 lanes. The same 2,768 requests
+succeeded at each size with byte-identical topology. They check signed
+edge order, face winding, identity tables, attributes, freed rows and
+unchanged neighbours against the independent rebuild. A second contraction
+uses an edge that moved in the first. Old revisions and stale handles
+are refused.
+
+All 64 choices of stored directions on a three-face fan also passed.
+Contracting its central vertex makes two signed substitutions in the
+same surviving triangle. The oracle checks that each output FE incidence
+targets a distinct EF slot. Validation scratch is disposable and is
+overwritten even on a refused request.

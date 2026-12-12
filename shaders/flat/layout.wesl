@@ -394,6 +394,23 @@ public fn set_mesh_growth(mesh: MeshWords, m: u32, counts: vec3u, revision: u32)
         || any(counts > vec3(d.vertex_capacity, d.edge_capacity, d.face_capacity)) {
         return;
     }
+    publish_counts(mesh, m, counts, revision);
+}
+
+// Publish nonincreasing live counts. The caller must have completed
+// all row moves, retirements, attribute updates and repairs first.
+@if(!mesh_read_only)
+public fn set_mesh_shrink(mesh: MeshWords, m: u32, counts: vec3u, revision: u32) {
+    let checked = mesh_desc_checked_rows(mesh, m);
+    let d = checked.desc;
+    if !checked.ok || any(counts > vec3(d.vertex_count, d.edge_count, d.face_count)) {
+        return;
+    }
+    publish_counts(mesh, m, counts, revision);
+}
+
+@if(!mesh_read_only)
+fn publish_counts(mesh: MeshWords, m: u32, counts: vec3u, revision: u32) {
     let header = mesh_header(mesh);
     let at = header.desc_base + m * header.desc_stride;
     (*mesh)[at + 3u] = counts.x;
