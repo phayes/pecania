@@ -650,6 +650,62 @@ directly. Keep the same bindings paired for every write. Call the
 [collectives](shaders/workgroup/smooth.wesl) in uniform control flow and
 consume results in later dispatches.
 
+### Stop each mesh independently
+
+Use `relax` when the input must survive and each mesh may need a different
+number of steps. The next pass can use a single destination, even when
+some meshes finished on odd steps and others on even steps.
+
+```rust
+use mopmesh::workgroup::gpu::Smoothing;
+
+let a = gpu.positions(&positions)?;
+let b = gpu.positions(&temporary)?;
+let rule = Smoothing::laplacian(0.5).lock(&locks);
+let solve = gpu.relax(&a, &b, rule.until(0.001, 12))?;
+let normals = gpu.vertex_normals(&b)?;
+
+a.mark_written(&mut encoder);
+solve.encode(&mut encoder);
+normals.encode(&mut encoder);
+// Read solve.reports() in a later dispatch to require convergence.
+```
+
+The residual is the largest absolute coordinate difference between a
+free vertex and its neighbor mean, in position units **before damping**.
+The GPU checks the input and every accepted snapshot, including the last.
+Fixed rows contribute zero. A mesh that starts within tolerance takes no
+steps. Use a finite, nonnegative tolerance on the scale of the geometry.
+Expect f32 rounding near the threshold. Check surface quality and
+distance from the original shape separately.
+
+Each 36-byte [progress report](src/workgroup/relax.rs) records the accepted
+step count, stop reason and destination report. A converged mesh met the
+tolerance. A budget stop still exceeds it on the last allowed snapshot.
+A stall means the next step would change no coordinates despite exceeding
+tolerance. Oscillation can consume the whole budget. All three publish
+usable positions and a final residual. Use `rule.steps(12)` for fixed
+work without a residual test. A failure invalidates that mesh's output.
+Use `report.matches(current_positions)` and check the live topology before
+trusting a previous result.
+
+Preparation adds one temporary vec4f per vertex slot. Each encode starts
+over from `a`, records one copy, one dispatch per allowed step, one
+additional evaluation in tolerance mode and one gather. Keep the budget
+modest. Stopped groups skip subsequent walks. Dispatches still run and
+no progress readback is needed. Use `with_walk_limit` to bound individual
+fan walks. For a few fixed steps with caller-owned buffers, the
+[single-step API](#smooth-a-surface-and-refresh-vertex-normals) avoids
+the extra copy and gather.
+
+The [application shader](examples/shaders/workgroup_relax.wesl) shows
+the same schedule with optional per-mesh damping and a draw check.
+Call [the three collectives](shaders/workgroup/relax.wesl) in uniform
+control flow. Alternate the destination and temporary buffers starting
+with parity zero. Keep topology, locks and parameters fixed until
+publication. Never consume the intermediate reports. See the
+[mixed-batch tests](tests/flat_relax.rs) for the binding sequence.
+
 ### Classify features and measure triangle quality
 
 ```rust
@@ -741,15 +797,26 @@ let wgsl = compiler.with_resolver(resolver)
 | `mopmesh::kernels::normals` | `normals` | mesh (read), source (read), source reports (read), normals, walk limit (read), normal reports | 6 |
 | `mopmesh::kernels::analysis` | `analyze` | mesh (read), source (read), position reports (read), locks (read), cosine and walk limit (read), faces, marks, reports | 8 |
 | `mopmesh::kernels::frozen` | `relax_frozen` | mesh (read), source (read), position reports (read), destination, factor and walk limit (read), marks (read), analysis reports (read), destination reports | 6 |
+| `mopmesh::kernels::relax_start` | `start` | mesh (read), source (read), source reports (read), even, initial goal (read), analysis reports (read), destination reports, progress | 9 |
+| `mopmesh::kernels::relax_step` | `advance` | mesh (read), current (read), trial, locks (read), round parameters (read), progress | 9 |
+| `mopmesh::kernels::relax_finish` | `finish` | mesh (read), odd (read), even, progress, destination reports | 6 |
 | `mopmesh::kernels::build` | `build` | mesh (write), claims, edits, counts (read), triangle indices (read), reports | 6 |
 | `mopmesh::kernels::legalize` | `legalize` | mesh (write), claims, edits, points (read), protected edges (read), reports | 6 |
 
 Use `mesh_read_only` for every kernel except build and legalize.
-Build, smooth, normals, analysis and frozen each need one ordinary workgroup scratch
+Build, smooth, normals, analysis, frozen and `relax_step` each need one ordinary workgroup scratch
 word per lane and zero-initialized workgroup memory. Publish needs no
 scratch. Supply a u32 walk limit in edges, preceded by an f32 factor
 for relaxation or an f32 cosine for analysis. Legalize takes an optional u32 override at ID
 1000 for the pass limit, defaulting to 16.
+
+Both relaxation parameter blocks start with three words, the u32 step
+budget, u32 residual check (0 or 1) and f32 tolerance. Append a u32
+frozen flag for [start](shaders/kernels/relax_start.wesl). With raw
+locks bind one unused 32-byte analysis slot. With frozen locks bind
+the original analysis reports and supply the matching marks as locks.
+For [advance](shaders/kernels/relax_step.wesl) append an f32 factor,
+u32 walk limit and u32 parity. The even buffer is the destination.
 
 Use one workgroup per mesh along X, except for `by_job`, which needs
 one workgroup per entry of a [trusted schedule](shaders/kernels/faces.wesl).

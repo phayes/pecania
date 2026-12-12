@@ -79,6 +79,9 @@ fn main() {
         "normals",
         "analysis",
         "frozen",
+        "relax_start",
+        "relax_step",
+        "relax_finish",
     ]
     .into_iter()
     .filter(|_| enabled("CARGO_FEATURE_WORKGROUP_GPU"))
@@ -96,6 +99,9 @@ fn main() {
                     | "normals"
                     | "analysis"
                     | "frozen"
+                    | "relax_start"
+                    | "relax_step"
+                    | "relax_finish"
             ),
         )
     });

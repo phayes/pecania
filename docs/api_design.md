@@ -419,6 +419,26 @@ positions stayed fixed. Compare every normal with a CPU reconstruction
 from the final triangles. Topology revisions stay unchanged. Keep the
 position version separate so a cached normal cannot survive a move.
 
+**Independent stopping.** The [bounded Rust API](../README.md#stop-each-mesh-independently)
+keeps the original field and gathers every result into one destination.
+The [WESL example](../examples/shaders/workgroup_relax.wesl) also lets
+the application choose each mesh's damping. For heights 0, 0.125, 0.25,
+0.5 and 1, halve the height until the residual is at most 0.0625, with
+at most three steps. Expect convergence at steps 0, 1, 2 and 3, followed
+by a budget stop at height 0.125 for the last mesh. The [test](../tests/flat_relax.rs)
+checks all five outcomes, locked and isolated vertices, a failed walk
+and the normals computed directly from the gathered result.
+
+**Choosing the stopping test.** [VTK](https://vtk.org/doc/nightly/html/classvtkSmoothPolyDataFilter.html)
+scales its motion threshold by the bounding box diagonal. That scale is
+useful for batches with different units. An application can pass a
+per-mesh tolerance to WESL's `until` using the same scale. We measure
+the undamped residual so that small damping alone cannot satisfy the
+goal. [PETSc](https://petsc.org/release/manualpages/KSP/KSPConvergedReason/)
+distinguishes requested iteration counts from residual tests. Keeping
+those outcomes separate lets a caller draw a partial result or require
+convergence explicitly.
+
 **A second case catches two easy mistakes.** Use a 4 × 3 grid of vertices
 with unit spacing. Connect each cell's lower left corner to its upper
 right corner. Pin all boundary vertices at height zero. Give the two

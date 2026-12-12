@@ -144,6 +144,10 @@ name = "flat_analysis"
 required-features = ["workgroup-gpu"]
 
 [[test]]
+name = "flat_relax"
+required-features = ["workgroup-gpu"]
+
+[[test]]
 name = "flat_smooth"
 required-features = ["workgroup-gpu"]
 

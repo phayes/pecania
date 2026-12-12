@@ -24,6 +24,9 @@ pub(super) struct Defaults {
     pub(super) frozen: Pipeline<super::ReportKernel>,
     pub(super) smooth: Pipeline<super::ReportKernel>,
     pub(super) normals: Pipeline<super::ReportKernel>,
+    pub(super) relax_start: Pipeline<super::ReportKernel>,
+    pub(super) relax_step: Pipeline<super::ReportKernel>,
+    pub(super) relax_finish: Pipeline<super::ReportKernel>,
 }
 
 /// Shared default pipelines for batches on one device.
@@ -68,6 +71,9 @@ impl Runtime {
             frozen: OnceLock::new(),
             smooth: OnceLock::new(),
             normals: OnceLock::new(),
+            relax_start: OnceLock::new(),
+            relax_step: OnceLock::new(),
+            relax_finish: OnceLock::new(),
         }))
     }
 

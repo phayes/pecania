@@ -56,9 +56,9 @@ impl Positions {
 /// locks stay fixed. This rule does not prevent triangle inversions.
 #[derive(Clone, Copy, Debug)]
 pub struct Smoothing<'a> {
-    factor: f32,
+    pub(super) factor: f32,
     locks: Option<MotionLocks<'a>>,
-    limit: u32,
+    pub(super) limit: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -68,6 +68,51 @@ enum MotionLocks<'a> {
 }
 
 impl<'a> Smoothing<'a> {
+    pub(super) fn check(
+        self,
+        batch: &GpuBatch,
+        source: &Positions,
+        destination: &Positions,
+    ) -> Result<(Option<&'a wgpu::Buffer>, Option<&'a wgpu::Buffer>), SetupError> {
+        source.check(batch)?;
+        destination.check(batch)?;
+        if source.values() == destination.values() {
+            return Err(SetupError::AliasedBuffers);
+        }
+        if !(0.0..=1.0).contains(&self.factor) {
+            return Err(SetupError::InvalidFactor);
+        }
+        match self.locks {
+            Some(MotionLocks::Frozen(features)) => {
+                if features.mesh != *batch.mesh() {
+                    return Err(SetupError::WrongBatch);
+                }
+                Ok((Some(features.marks()), Some(features.reports())))
+            }
+            Some(MotionLocks::Raw(flags)) => {
+                if [
+                    batch.mesh(),
+                    source.values(),
+                    source.reports(),
+                    destination.values(),
+                    destination.reports(),
+                ]
+                .contains(&flags)
+                {
+                    return Err(SetupError::AliasedBuffers);
+                }
+                binding(
+                    "motion locks",
+                    flags,
+                    bytes(batch.layout.sizes().rows.vertices),
+                    &batch.scratch.defaults.device.limits(),
+                )?;
+                Ok((Some(flags), None))
+            }
+            None => Ok((None, None)),
+        }
+    }
+
     /// Move a fraction in [0, 1] of the way to the unweighted neighbor mean.
     pub fn laplacian(factor: f32) -> Self {
         Self {
@@ -317,22 +362,8 @@ impl GpuBatch {
         destination: &Positions,
         rule: Smoothing<'_>,
     ) -> Result<PositionPass, SetupError> {
-        source.check(self)?;
-        destination.check(self)?;
-        if !(0.0..=1.0).contains(&rule.factor) {
-            return Err(SetupError::InvalidFactor);
-        }
+        let (locks, frozen) = rule.check(self, source, destination)?;
         let defaults = &self.scratch.defaults;
-        let (locks, frozen) = match rule.locks {
-            Some(MotionLocks::Frozen(features)) => {
-                if features.mesh != *self.mesh() {
-                    return Err(SetupError::WrongBatch);
-                }
-                (Some(features.marks()), Some(features.reports()))
-            }
-            Some(MotionLocks::Raw(flags)) => (Some(flags), None),
-            None => (None, None),
-        };
         let (cache, op) = if frozen.is_some() {
             (&defaults.frozen, Operation::Frozen)
         } else {

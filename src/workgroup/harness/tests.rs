@@ -1170,6 +1170,7 @@ fn flat_export_wgsl() {
         ("workgroup_counts", true),
         ("workgroup_smooth", true),
         ("workgroup_analysis", true),
+        ("workgroup_relax", true),
         ("workgroup_legalize", false),
         ("generated", false),
         ("contract", false),
@@ -1192,7 +1193,16 @@ fn flat_export_wgsl() {
     }
     write("flat_query.wgsl", &super::query::QueryKernel::wgsl());
     write("flat_faces.wgsl", &super::face_rows::wgsl());
-    for kernel in ["positions", "smooth", "normals", "analysis", "frozen"] {
+    for kernel in [
+        "positions",
+        "smooth",
+        "normals",
+        "analysis",
+        "frozen",
+        "relax_start",
+        "relax_step",
+        "relax_finish",
+    ] {
         write(
             &format!("flat_{kernel}.wgsl"),
             &super::validation::packaged(kernel),

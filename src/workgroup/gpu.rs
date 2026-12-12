@@ -36,15 +36,17 @@ pub use faces::{FacePass, FaceQuery};
 mod growth;
 mod legalize;
 mod readback;
+mod relax;
 mod smooth;
 pub use growth::{AttributeCopy, Growth, GrowthError};
 pub use legalize::{GridAttributes, GridBuffers, GridConfig, GridLegalizer, LegalizationPass};
 pub use readback::{GpuReport, ReadbackError, ReportReadback};
+pub use relax::{Relaxation, RelaxationPass};
 pub use smooth::{NormalsPass, PositionPass, Positions, Smoothing};
 
 use super::{
     AnalysisReport, Batch, BatchLayout, BuildReport, Counts, FaceReport, LayoutError,
-    LegalizationReport, SummaryReport, ValidationReport, VertexReport,
+    LegalizationReport, RelaxationReport, SummaryReport, ValidationReport, VertexReport,
 };
 use std::fmt;
 use std::sync::Arc;
@@ -83,6 +85,8 @@ pub enum SetupError {
     WrongBatch,
     /// The smoothing factor must be finite and in [0, 1].
     InvalidFactor,
+    /// A relaxation tolerance must be finite and nonnegative.
+    InvalidTolerance,
     /// A crease threshold must be finite and between 0 and 180 degrees.
     InvalidAngle,
     /// A publication range is reversed or extends beyond the batch.
@@ -117,6 +121,9 @@ impl fmt::Display for SetupError {
             Self::InvalidMeshRange => f.write_str("invalid mesh range"),
             Self::WrongBatch => f.write_str("position field belongs to another batch"),
             Self::InvalidAngle => f.write_str("crease angle must be in [0, 180] degrees"),
+            Self::InvalidTolerance => {
+                f.write_str("relaxation tolerance must be finite and nonnegative")
+            }
             Self::InvalidFactor => f.write_str("smoothing factor must be in [0, 1]"),
             Self::FieldIdsExhausted => f.write_str("position field IDs exhausted"),
             Self::ZeroLanes => f.write_str("workgroup size must be positive"),
@@ -422,6 +429,9 @@ enum Operation {
     Analyze,
     Frozen,
     Smooth,
+    RelaxStart,
+    RelaxStep,
+    RelaxFinish,
     Normals,
     Build,
     Validate(super::ValidationRules),
@@ -436,6 +446,9 @@ impl Operation {
             Self::Analyze => "analyze",
             Self::Frozen => "relax_frozen",
             Self::Smooth => "relax",
+            Self::RelaxStart => "start",
+            Self::RelaxStep => "advance",
+            Self::RelaxFinish => "finish",
             Self::Normals => "normals",
             Self::Faces => "by_mesh",
             Self::FaceJobs => "by_job",
@@ -450,6 +463,9 @@ impl Operation {
             Self::Publish => include_str!(concat!(env!("OUT_DIR"), "/flat_positions.wgsl")),
             Self::Analyze => include_str!(concat!(env!("OUT_DIR"), "/flat_analysis.wgsl")),
             Self::Frozen => include_str!(concat!(env!("OUT_DIR"), "/flat_frozen.wgsl")),
+            Self::RelaxStart => include_str!(concat!(env!("OUT_DIR"), "/flat_relax_start.wgsl")),
+            Self::RelaxStep => include_str!(concat!(env!("OUT_DIR"), "/flat_relax_step.wgsl")),
+            Self::RelaxFinish => include_str!(concat!(env!("OUT_DIR"), "/flat_relax_finish.wgsl")),
             Self::Smooth => include_str!(concat!(env!("OUT_DIR"), "/flat_smooth.wgsl")),
             Self::Normals => include_str!(concat!(env!("OUT_DIR"), "/flat_normals.wgsl")),
             Self::Faces | Self::FaceJobs => FaceQuery::WGSL,
@@ -462,18 +478,21 @@ impl Operation {
     fn slots(self) -> u64 {
         match self {
             Self::Faces | Self::Publish => 4,
-            Self::FaceJobs => 5,
+            Self::FaceJobs | Self::RelaxFinish => 5,
             Self::Validate(_) => 3,
             Self::Smooth => 7,
-            Self::Analyze | Self::Frozen => 8,
+            Self::Analyze | Self::Frozen | Self::RelaxStart => 8,
             Self::Summarize => 2,
-            Self::Build | Self::Legalize(_) | Self::Normals => 6,
+            Self::Build | Self::Legalize(_) | Self::Normals | Self::RelaxStep => 6,
         }
     }
     fn report_words(self) -> usize {
         match self {
             Self::Analyze => AnalysisReport::WORDS,
-            Self::Publish | Self::Smooth | Self::Normals | Self::Frozen => VertexReport::WORDS,
+            Self::RelaxStart | Self::RelaxStep => RelaxationReport::WORDS,
+            Self::Publish | Self::Smooth | Self::Normals | Self::Frozen | Self::RelaxFinish => {
+                VertexReport::WORDS
+            }
             Self::Faces | Self::FaceJobs => FaceReport::WORDS,
             Self::Validate(_) => ValidationReport::WORDS,
             Self::Build => BuildReport::WORDS,
@@ -484,7 +503,10 @@ impl Operation {
     fn workgroup_bytes(self, lanes: u32) -> u64 {
         // Round every variable to 16 bytes, including any broadcast slot.
         match self {
-            Self::Faces | Self::FaceJobs | Self::Publish => 0,
+            Self::Faces | Self::FaceJobs | Self::Publish | Self::RelaxStart | Self::RelaxFinish => {
+                0
+            }
+            Self::RelaxStep => 16 + 32 + (4 * u64::from(lanes)).next_multiple_of(16),
             Self::Smooth | Self::Normals | Self::Analyze | Self::Frozen => {
                 32 + (4 * u64::from(lanes)).next_multiple_of(16)
             }
@@ -500,11 +522,16 @@ impl Operation {
             Self::Faces
             | Self::FaceJobs
             | Self::Publish
+            | Self::RelaxStart
+            | Self::RelaxFinish
             | Self::Validate(_)
             | Self::Legalize(_) => config,
-            Self::Build | Self::Smooth | Self::Normals | Self::Analyze | Self::Frozen => {
-                config.with_scratch_words(lanes)
-            }
+            Self::Build
+            | Self::RelaxStep
+            | Self::Smooth
+            | Self::Normals
+            | Self::Analyze
+            | Self::Frozen => config.with_scratch_words(lanes),
             Self::Summarize => config.with_scratch_words(2 * lanes),
         }
     }
@@ -900,6 +927,9 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Normals,
         Operation::Analyze,
         Operation::Frozen,
+        Operation::RelaxStart,
+        Operation::RelaxStep,
+        Operation::RelaxFinish,
     ] {
         let module = naga::front::wgsl::parse_str(op.source()).unwrap();
         let info = naga::valid::Validator::new(

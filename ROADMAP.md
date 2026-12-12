@@ -580,8 +580,10 @@ describe the workloads in delivery order.
     distinguish current measurements from locks tied to the original shape.
   - [x] [Measure long walks and uneven batches](docs/smoothing.md) with
     equal total work and verified position and normal errors.
-  - [ ] Test bounded GPU iteration with independent stopping per mesh.
-    Compare multiple groups for large read-only passes and a cooperative
+  - [x] [Bounded GPU iteration](README.md#stop-each-mesh-independently)
+    stops meshes independently. [Mixed-batch tests](tests/flat_relax.rs)
+    check the final residual, position versions and normals.
+  - [ ] Compare multiple groups for large read-only passes and a cooperative
     reduction for long fans before changing default scheduling.
   - [ ] Extend the same operators to boundary loops, connected components,
     manifold diagnostics, cotangent weights and curvature estimates.

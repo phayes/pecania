@@ -30,6 +30,9 @@ pub(super) fn packaged(name: &str) -> String {
             | "normals"
             | "analysis"
             | "frozen"
+            | "relax_start"
+            | "relax_step"
+            | "relax_finish"
     ) {
         compiler.options.features.set("mesh_read_only", true);
     }

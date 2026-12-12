@@ -34,6 +34,7 @@ fn downstream_shader_can_link_packaged_library() {
         "workgroup_counts",
         "workgroup_smooth",
         "workgroup_analysis",
+        "workgroup_relax",
         "workgroup_legalize",
         "workgroup",
         "insert",
@@ -49,7 +50,7 @@ fn downstream_shader_can_link_packaged_library() {
         let mut compiler = wesl::Compiler::default();
         if matches!(
             name,
-            "workgroup_counts" | "workgroup_smooth" | "workgroup_analysis"
+            "workgroup_counts" | "workgroup_smooth" | "workgroup_analysis" | "workgroup_relax"
         ) {
             compiler.options.features.set("mesh_read_only", true);
         }
@@ -97,7 +98,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
     // Guard against a dropped output hidden by an old include in OUT_DIR.
     let patch = if cfg!(feature = "patch-gpu") { 29 } else { 0 };
     let workgroup = if cfg!(feature = "workgroup-gpu") {
-        12
+        15
     } else {
         0
     };
@@ -117,6 +118,9 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
         "flat_normals.wgsl",
         "flat_analysis.wgsl",
         "flat_frozen.wgsl",
+        "flat_relax_start.wgsl",
+        "flat_relax_step.wgsl",
+        "flat_relax_finish.wgsl",
     ] {
         assert_eq!(
             names.contains(name),
@@ -163,6 +167,9 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
         ("normals", "normals"),
         ("analysis", "analyze"),
         ("frozen", "relax_frozen"),
+        ("relax_start", "start"),
+        ("relax_step", "advance"),
+        ("relax_finish", "finish"),
     ] {
         let mut compiler = wesl::Compiler::default();
         if matches!(
@@ -175,6 +182,9 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
                 | "normals"
                 | "analysis"
                 | "frozen"
+                | "relax_start"
+                | "relax_step"
+                | "relax_finish"
         ) {
             compiler.options.features.set("mesh_read_only", true);
         }

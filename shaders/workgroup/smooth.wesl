@@ -60,7 +60,10 @@ public fn normals_match(d: MeshDesc, p: VertexReport, n: VertexReport) -> bool {
         && n.revision == p.revision && n.vertices == p.vertices;
 }
 
-fn position_result(old: VertexReport, d: MeshDesc, status: u32, failed: u32) -> VertexReport {
+// For collective authors. Publish once after all rows and failures
+// are visible to the publishing lane. Only a complete output may use
+// POSITIONS_READY. Use mark_written for trusted external uploads.
+public fn position_result(old: VertexReport, d: MeshDesc, status: u32, failed: u32) -> VertexReport {
     if old.id == 0u {
         return VertexReport(VERTEX_REFUSED, 0u, 0u, 0u, 0u, 0u);
     }
@@ -138,11 +141,20 @@ public struct VertexValue {
 // A short or broken walk never contributes a partial average. Preserve w.
 public fn laplacian_vertex(mesh: MeshWords, step: VertexStep, source: Positions, locks: Locks,
                           v: u32, limit: u32) -> VertexValue {
-    let d = step.desc;
-    let factor = step.factor;
+    let p = (*source)[step.desc.vertex_base + v];
+    if step.factor == 0.0 { return VertexValue(p, true); }
+    let goal = laplacian_target(mesh, step.desc, source, locks, v, limit);
+    if !goal.ok { return VertexValue(); }
+    return VertexValue(toward_target(p, goal.value, step.factor), true);
+}
+
+// The full neighbor mean, independent of damping. Fixed rows target
+// themselves, so their residual is always zero.
+public fn laplacian_target(mesh: MeshWords, d: MeshDesc, source: Positions, locks: Locks,
+                          v: u32, limit: u32) -> VertexValue {
     let i = d.vertex_base + v;
     let p = (*source)[i];
-    if (*locks)[i] != 0u || vertex_is_boundary(mesh, d, v) || factor == 0.0 {
+    if (*locks)[i] != 0u || vertex_is_boundary(mesh, d, v) {
         return VertexValue(p, true);
     }
     var fan = vertex_fan_begin(mesh, d, v, limit);
@@ -154,7 +166,14 @@ public fn laplacian_vertex(mesh: MeshWords, step: VertexStep, source: Positions,
     }
     if fan.state != VERTEX_FAN_DONE { return VertexValue(); }
     if fan.steps == 0u { return VertexValue(p, true); }
-    return VertexValue(vec4f(mix(p.xyz, sum / f32(fan.steps), factor), p.w), true);
+    return VertexValue(vec4f(sum / f32(fan.steps), p.w), true);
+}
+
+// Avoid a rounding change on fixed rows, including locked vertices.
+public fn toward_target(p: vec4f, goal: vec4f, factor: f32) -> vec4f {
+    if factor == 0.0 { return p; }
+    let q = mix(p.xyz, goal.xyz, factor);
+    return vec4f(select(q, p.xyz, p.xyz == goal.xyz), p.w);
 }
 
 // Include incident triangles of pinned and boundary vertices. The last

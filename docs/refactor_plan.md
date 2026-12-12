@@ -442,12 +442,12 @@ ownership, inputs and failure behavior.
 | Neighborhood traversal | [Vertex fan walks](../shaders/workgroup/query.wesl) | Gather neighbors for smoothing and curvature |
 | Weighted accumulation | [Area-weighted vertex normals](../shaders/workgroup/smooth.wesl) | Cotangent operators |
 | Feature classification | [Creases and frozen motion locks](../tests/flat_analysis.rs) | Preserve classified features through topology edits |
-| Iterative relaxation | [Two Jacobi steps from stable snapshots](../tests/flat_smooth.rs) | Reuse tangential motion in remeshing |
+| Iterative relaxation | [Single steps](../tests/flat_smooth.rs) and [bounded Jacobi iteration](../tests/flat_relax.rs) | Reuse tangential motion in remeshing |
 | Candidate evaluation and ranking | [Heightfield quadrics](simplification.md) and [edit priority](edit_priority.md) | Rank legal 3D contractions under application policies |
 | Conflict-free selection | [Fixed-endpoint contraction claims](collapse.md#selecting-concurrent-contractions) | Cover the full affected neighborhood when a retained vertex moves |
 | Incremental updates | [Dirty triangles in refinement](heightfield.md#one-submission) | Refresh geometry and candidate costs after local changes, checking against a full rebuild |
 | Surface projection | Planned for 3.5c | Project relaxed points onto the reference surface while respecting protected features |
-| GPU convergence | [Active tiles and per-tile reports](heightfield.md#one-submission) | Stop meshes independently during smoothing, simplification and remeshing |
+| GPU convergence | [Active tiles](heightfield.md#one-submission) and [per-mesh residuals](../shaders/workgroup/relax.wesl) | Stop meshes independently during simplification and remeshing |
 
 #### GPU-resident iteration
 
