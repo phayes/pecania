@@ -299,6 +299,14 @@ fn a_failed_surface_never_authorizes_growth_or_replays_an_idle_result() {
         assert!(!report.can_retry());
     }
     assert_eq!(data, [0; SplitReport::WORDS]);
+    assert!(idle.retry_plan(data).unwrap().is_none());
+    assert!(idle.retry_plan(&[]).unwrap().is_none());
+    assert!(idle.reserve_retry().unwrap().is_none());
+    assert!(
+        op.retry_plan(&words[size_of::<Plans>() / 4..][..2 * SplitReport::WORDS])
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

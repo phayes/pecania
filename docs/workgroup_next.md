@@ -394,8 +394,8 @@ disjoint splits and exercise interruption, failed validation and idle
 reuse on the real GPU buffers. Run the [junction tests](#b-validate-a-snapshot-without-editing-it).
 
 This prototype lives in the example. The driver still needs a trusted
-fixture, uses fixed request slots and reports the need for capacity
-without sizing a replacement.
+fixture and uses fixed request slots. The report names the shortage.
+[Retry planning](#f3-recover-from-a-capacity-refusal) sizes the replacement.
 
 #### F2. Resolve the published midpoint
 
@@ -434,9 +434,50 @@ sample tag check in a temporary copy made the GPU comparison fail.
 The [multi-surface case](../examples/patch_junction/gpu/edit/device/tests.rs)
 also repeats an ID and revision across surfaces with different owners.
 
-This demonstrates how to use a split result. General vertex lookup,
-arbitrary input geometry and recovery driven by the caller's capacity
-report remain open.
+#### F3. Recover from a capacity refusal
+
+The [retry planner](../examples/patch_junction/gpu/edit/device/retry.rs)
+offers two choices on the same immutable upload.
+
+- Before submission, `reserve_retry()` sizes an upper bound for all current
+  requests. The [standalone caller](../tools/consumers/junction.rs) uses
+  this to run the first attempt, relocation, retry, lookup and shading
+  in one submission. Starting with no spare rows produces the same two
+  published midpoints, contested result and colors as starting with room.
+- After readback, `retry_plan(words)` checks one complete report per
+  request and narrows the reservation to surfaces with a replayable
+  shortage. Pass the original reports in order. If a report is missing
+  or suspect, use the conservative reservation. A plausible wrong row
+  can suppress a whole surface. Readback can never authorize a split.
+
+Each plan exposes extra vertex, edge and face rows per affected patch
+and the full destination layout sizes. The plan checks layout and
+device limits before recording. It still allocates a new batch, trial
+and verification storage. One winner per patch means overlapping
+requests share one allowance. Reserve for every current request on a
+selected surface, even if an unsupported edge gets spare rows. A
+[regression test](../examples/patch_junction/gpu/edit/device/retry/tests.rs)
+hides one of two shortages in the readback. Funding just the other
+request caused a partial edit that expired the hidden request on Metal.
+Both now succeed. A separate disjoint winner on the first attempt
+still prevents all replay on that surface.
+
+Record `plan.encode(encoder)` for just the second reports or
+`plan.encode_with_midpoints(encoder)` for reports and samples. Order
+the original attempt before the retry and finish both before reuse.
+Use `can_retry()` or `split_can_retry` on the first result to decide
+whether to read a second result. A missing expected result is a
+failure. Skipped slots contain zeros. Their first reports describe
+the earlier attempt, including its revision. A sibling retry can
+advance the surface. This driver stops after one retry.
+
+[Kokkos](https://kokkos.org/kokkos-core-wiki/API/containers/Unordered-Map.html)
+uses explicit capacity recovery for failed concurrent insertions.
+[JAX MD](https://jax-md.readthedocs.io/en/main/examples/custom_nl.html)
+retries from the last accepted state after overflow. Here the unit of
+recovery is one unchanged surface. The fixed upload supplies its replica
+membership and live counts. General input, changing ownership, arbitrary
+lookup and carrying the edited surface into another operation remain open.
 
 ### Portability in parallel
 

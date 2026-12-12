@@ -1,6 +1,10 @@
 //! Materialize the visible mixed batch and retry capacity refusals once.
 use super::*;
 
+pub(super) fn row_bytes(n: Counts) -> u64 {
+    16 * (u64::from(n.vertices) + u64::from(n.edges) + u64::from(n.faces))
+}
+
 pub(super) struct Growth {
     select: support::Pass,
     table: support::Pass,
@@ -9,7 +13,7 @@ pub(super) struct Growth {
 }
 
 impl Growth {
-    fn prepare(
+    pub(super) fn prepare(
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         program: &Program,
@@ -37,11 +41,7 @@ impl Growth {
             );
         }
         let n = gpu.layout().sizes().rows;
-        let rows = buffer(
-            device,
-            "expanded patch rows",
-            16 * u64::from(n.vertices + n.edges + n.faces),
-        );
+        let rows = buffer(device, "expanded patch rows", row_bytes(n));
         let jobs = buffer(device, "eligible retries", old.jobs.size());
         let before = old.before.trial(device);
         let next = Round::bind(

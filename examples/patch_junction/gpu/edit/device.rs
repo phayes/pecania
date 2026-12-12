@@ -3,7 +3,9 @@
 use super::*;
 
 mod lookup;
+mod retry;
 pub use lookup::{Midpoint, WithMidpoints};
+pub use retry::{PatchGrowth, RetriedSplits, RetryError, RetryPlan};
 #[cfg(test)]
 mod tests;
 
@@ -160,6 +162,8 @@ pub struct Splits {
     project: support::Pass,
     reports: wgpu::Buffer,
     count: u32,
+    order: wgpu::Buffer,
+    footprints: Vec<retry::Footprint>,
 }
 
 impl Splits {
@@ -180,6 +184,26 @@ impl Splits {
             "request order",
             if order.is_empty() { &[0] } else { &order },
         );
+        let (project, reports) = Self::projection(device, &program, &round, &order, count);
+        Ok(Self {
+            round,
+            device: device.clone(),
+            program,
+            project,
+            reports,
+            count,
+            order,
+            footprints: retry::footprints(original, references, requests),
+        })
+    }
+
+    fn projection(
+        device: &wgpu::Device,
+        program: &Program,
+        round: &Round,
+        order: &wgpu::Buffer,
+        count: u32,
+    ) -> (support::Pass, wgpu::Buffer) {
         let reports = buffer(
             device,
             "split results",
@@ -192,17 +216,10 @@ impl Splits {
             (7, &round.plans),
             (10, &round.after.reports),
             (11, &round.decisions),
-            (20, &order),
+            (20, order),
             (21, &reports),
         ]);
-        Ok(Self {
-            round,
-            device: device.clone(),
-            program,
-            project,
-            reports,
-            count,
-        })
+        (project, reports)
     }
 
     fn start(&self, encoder: &mut wgpu::CommandEncoder) {
@@ -237,8 +254,21 @@ pub struct Junctions {
 
 impl Junctions {
     pub fn paired() -> Self {
+        Self::build(false)
+    }
+
+    /// The same two junctions, packed with no spare rows.
+    pub fn paired_compact() -> Self {
+        Self::build(true)
+    }
+
+    fn build(compact: bool) -> Self {
         let surface = Surface::grid(3, 2, 0);
-        let snapshot = Snapshot::pack(std::slice::from_ref(&surface), |_, _, _| {});
+        let snapshot = Snapshot::pack(std::slice::from_ref(&surface), |_, _, p| {
+            if compact {
+                p.spare = Counts::default();
+            }
+        });
         let reference = Reference::new(&surface);
         Self {
             surface,

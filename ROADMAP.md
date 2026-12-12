@@ -128,13 +128,21 @@ reveal better names, signatures, resource lifetimes or error handling.
      and revisions from Rust and application WESL.
    - [x] Resolve [published midpoint IDs](docs/workgroup_next.md#f2-resolve-the-published-midpoint)
      from a standalone Rust and WESL application on the paired junctions.
-   - [ ] Use a capacity refusal to recover without decoding scheduler state.
+   - [x] [Recover after capacity refusals](docs/workgroup_next.md#f3-recover-from-a-capacity-refusal)
+     without decoding scheduler state. Check a single submission and a
+     smaller allocation after readback on the fixed junctions.
+   - [ ] Compare equivalent face queries and flip workloads on shared
+     inputs with the frozen patch suite. Separate scheduling, coordination,
+     and end-to-end costs before drawing conclusions about ownership.
+   - [ ] Exercise arbitrary partitions, ribbon updates and repeated edits
+     before choosing a public device interface.
 
 The fixed junction experiments demonstrated validation, contested
 publication, rollback and one capacity retry. The [cost study](docs/workgroup_next.md#e2-deferred-requests)
-supports full scans and trial copies on these fixtures. The workgroup
-consumers now pass on Metal. Next, evaluate how the device tier can use
-the same conventions while keeping patch ownership explicit.
+supports full scans and trial copies on these fixtures. Independent
+workgroup and fixed junction consumers now pass on Metal. Next, measure
+the query and flip workloads and test how the conventions hold up when
+partitions change.
 
 ## Current position and evidence
 

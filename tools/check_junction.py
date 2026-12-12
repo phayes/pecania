@@ -55,7 +55,8 @@ def prototype(library, dependencies, app):
     ]
     files.extend(f"patch_junction/{name}.rs" for name in [
         "main", "reference", "surface", "split", "gpu", "gpu/edit",
-        "gpu/edit/device", "gpu/edit/device/lookup", "gpu/edit/growth",
+        "gpu/edit/device", "gpu/edit/device/lookup", "gpu/edit/device/retry",
+        "gpu/edit/growth",
     ])
     for path in files:
         target = app / "examples" / path

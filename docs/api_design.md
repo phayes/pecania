@@ -535,6 +535,9 @@ and paired workgroup consumers establish a baseline. Test the conventions
 on a device experiment before proposing a public device interface.
 
 The [standalone junction example](workgroup_next.md#f2-resolve-the-published-midpoint)
-now checks published split results in both languages. It uses a
-temporary private dependency and a fixed grid. An application that needs
-arbitrary meshes should continue to use the workgroup API.
+now checks published split results in both languages. It also exercises
+[capacity recovery](workgroup_next.md#f3-recover-from-a-capacity-refusal)
+without exposing private patch masks. A caller can reserve before the
+first attempt or use the reports to narrow the reservation by surface.
+The example uses a temporary private dependency and a fixed grid.
+For arbitrary meshes use the workgroup API.

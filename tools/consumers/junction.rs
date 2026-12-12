@@ -32,17 +32,36 @@ fn main() {
     let mut encoder = device.create_command_encoder(&Default::default());
     op.encode(&mut encoder);
     other.encode(&mut encoder);
-    let mut run = |expected: &[_], vertices: &wgpu::Buffer| {
+    // Repeat on an equally shaped upload with no spare rows. Reserve
+    // before submission. Two competing edits share one allowance.
+    let compact = Junctions::paired_compact();
+    let tight = compact
+        .prepare(&device, &requests)
+        .unwrap()
+        .with_midpoints();
+    let reserve = tight.splits().reserve_retry().unwrap().unwrap();
+    assert_eq!(reserve.additional().len(), 6);
+    for (i, change) in reserve.additional().iter().enumerate() {
+        assert_eq!((change.surface, change.patch), (0, i as u32));
+        let n = change.additional;
+        assert_eq!((n.vertices, n.edges, n.faces), (1, 3, 2));
+    }
+    tight.encode(&mut encoder);
+    let retry = reserve.encode_with_midpoints(&mut encoder);
+
+    let mut run = |expected: &[_], reports: &wgpu::Buffer, vertices: &wgpu::Buffer| {
         let input = storage(&device, "input", expected);
         let colors = storage(&device, "color", &[[u32::MAX; 4]; 3]);
         shade
-            .bind(&[(0, &colors), (2, vertices), (3, &input), (7, op.reports())])
+            .bind(&[(0, &colors), (2, vertices), (3, &input), (7, reports)])
             .encode(&mut encoder, requests.len() as u32);
         colors
     };
-    let colors = run(&requests, op.vertices());
-    let stale_request = run(&branch, op.vertices());
-    let stale_vertex = run(&requests, other.vertices());
+    let colors = run(&requests, op.reports(), op.vertices());
+    let stale_request = run(&branch, op.reports(), op.vertices());
+    let stale_vertex = run(&requests, op.reports(), other.vertices());
+    let waiting = run(&requests, tight.reports(), tight.vertices());
+    let recovered = run(&requests, retry.reports(), retry.vertices());
     let words = finish(
         &device,
         &queue,
@@ -53,6 +72,12 @@ fn main() {
             other.reports(),
             other.vertices(),
             &colors,
+            tight.reports(),
+            tight.vertices(),
+            &waiting,
+            retry.reports(),
+            retry.vertices(),
+            &recovered,
             &stale_request,
             &stale_vertex,
         ],
@@ -63,6 +88,20 @@ fn main() {
     let alternate = take::<[u32; SplitReport::WORDS]>(&mut data, 3);
     let old = take::<[u32; Midpoint::WORDS]>(&mut data, 3);
     let colors = take::<[u32; 4]>(&mut data, 3);
+    let refused = take::<[u32; SplitReport::WORDS]>(&mut data, 3);
+    for (q, row) in requests.iter().zip(&refused) {
+        assert!(SplitReport::for_request(*q, row).unwrap().can_retry());
+    }
+    assert_eq!(
+        take::<[u32; Midpoint::WORDS]>(&mut data, 3),
+        [[0; Midpoint::WORDS]; 3]
+    );
+    assert_eq!(take::<[u32; 4]>(&mut data, 3), [[0, 0, 1, 0]; 3]);
+    // Reports, actual replicas and application output must agree with
+    // the independently pre-sized operation, including the contender.
+    assert_eq!(take::<[u32; SplitReport::WORDS]>(&mut data, 3), results);
+    assert_eq!(take::<[u32; Midpoint::WORDS]>(&mut data, 3), vertices);
+    assert_eq!(take::<[u32; 4]>(&mut data, 3), colors);
     assert_eq!(data, &[0; 24]);
 
     let expected = [[6, 5], [6, 7], [18, 5]];
@@ -93,5 +132,5 @@ fn main() {
     }
     assert_ne!(published[0], published[1]);
     assert!(published[2]);
-    println!("Read two published midpoints and rejected cross-attempt requests and samples.");
+    println!("Recovered two published midpoints after growth and rejected cross-attempt data.");
 }

@@ -59,12 +59,24 @@ pub struct WithMidpoints {
 impl Splits {
     /// Record the application-facing vertex samples only when requested.
     pub fn with_midpoints(self) -> WithMidpoints {
+        let (read, vertices) = self.lookup(&self.round, &self.reports);
+        WithMidpoints {
+            splits: self,
+            read,
+            vertices,
+        }
+    }
+
+    pub(super) fn lookup(
+        &self,
+        r: &Round,
+        reports: &wgpu::Buffer,
+    ) -> (support::Pass, wgpu::Buffer) {
         let vertices = buffer(
             &self.device,
             "published vertices",
             u64::from(self.count.max(1)) * Midpoint::WORDS as u64 * 4,
         );
-        let r = &self.round;
         let read = Kernel::new(&self.device, &self.program.module, "read_midpoints", None).bind(&[
             (2, &r.input.before.surfaces),
             (7, &r.plans),
@@ -72,18 +84,18 @@ impl Splits {
             (11, &r.decisions),
             (12, &r.trial),
             (13, &r.trial_rows),
-            (21, &self.reports),
+            (21, reports),
             (22, &vertices),
         ]);
-        WithMidpoints {
-            splits: self,
-            read,
-            vertices,
-        }
+        (read, vertices)
     }
 }
 
 impl WithMidpoints {
+    pub fn splits(&self) -> &Splits {
+        &self.splits
+    }
+
     pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
         encoder.clear_buffer(&self.vertices, 0, None);
         self.splits.encode(encoder);
