@@ -1,7 +1,9 @@
 # Workgroup tier design review
 
 11 December 2026 · Recommendations after P2.4 and the Nibe 0.2 migration.
-The [agreed plan](phase2_plan.md) remains the baseline.
+The [agreed plan](phase2_plan.md) remains the baseline. This assessment
+describes the P2.4 snapshot. See [next stages](workgroup_next.md) for
+progress since then.
 
 ## Keep the ownership model. Change what we prove next.
 

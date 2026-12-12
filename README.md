@@ -15,8 +15,9 @@ connectivity buffers, and provides ready-made queries. The WESL package lives in
 [`runtime_shaders/`](runtime_shaders/).
 
 **The workgroup tier is in development.** [One workgroup per mesh](#one-workgroup-per-mesh)
-already supports flips, traversal and reductions in WESL. The public Rust
-mesh API still uses patches. The [refactor plan](docs/refactor_plan.md)
+supports packing and validation in Rust and flips, traversal, reductions
+and validation in WESL. The existing patch API remains available.
+The [refactor plan](docs/refactor_plan.md)
 describes how the future device tier will use the same flat layout across
 many workgroups.
 
@@ -129,8 +130,45 @@ The [flat modules](shaders/flat/) operate on a packed batch of independent
 meshes. Each workgroup owns one mesh. Lanes process successive stripes of
 its elements, so a mesh can have more elements than lanes. The caller owns
 the bindings and supplies positions and other attributes separately.
-The [layout](shaders/flat/layout.wesl) is at version 2. Its Rust builder
-and GPU harness are still internal to the test suite.
+The [layout](shaders/flat/layout.wesl) is at version 2.
+
+The experimental [Rust API](src/flat.rs) builds a packed topology from
+vertex counts and local triangle indices. Two meshes can use the same
+indices and have different attributes. Plan first to inspect storage
+requirements, or call `Batch::build(&meshes)` to pack immediately.
+
+```rust
+use mopmesh::ElementKind;
+use mopmesh::flat::{AttributeBinding, BatchPlan, Counts, MeshInput};
+
+let triangles = [[0, 1, 2]];
+let meshes = [
+    MeshInput::new(3, &triangles).with_spare(Counts { vertices: 1, edges: 3, faces: 2 }),
+    MeshInput::new(4, &triangles), // one isolated vertex
+];
+let plan = BatchPlan::new(&meshes)?;
+let sizes = plan.layout().sizes();
+let second = plan.layout().meshes()[1];
+assert_eq!(second.vertex_base, 4);
+let corners = sizes.rows.faces.checked_mul(3).expect("corner count fits");
+plan.layout().check_attributes(&[
+    AttributeBinding { kind: ElementKind::Face, len: corners, stride: 3 },
+])?;
+let batch = plan.pack()?;
+assert_eq!(batch.words().len(), sizes.mesh_words as usize);
+```
+
+Upload `batch.words()` as a storage array of `u32`. Scratch lengths are
+also in words. For application arrays, supply the actual bound length in
+shader elements and the number of entries per vertex, edge or face.
+Capacities include spare rows. Descriptors describe the initial upload.
+After GPU edits use the device's current topology, counts and revisions.
+
+Use `Batch::from_words` to validate and adopt an existing buffer.
+`check_layout` and `validate_packed` also work on borrowed data with
+explicit claim and edit buffer lengths. See [consumer tests](tests/flat_batch.rs).
+
+### Workgroup shaders
 
 - [Validate topology](shaders/flat/validate.wesl) before editing meshes
   from another producer. Check the layout on the host first, including

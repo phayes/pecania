@@ -6,6 +6,11 @@ the larger goals. Keep the existing patch runtime working throughout.
 
 ## 1. Let another crate own a batch
 
+Implemented in [`mopmesh::flat`](../src/flat.rs), with
+[public API tests](../tests/flat_batch.rs). `BatchPlan` sizes the
+topology and scratch without allocating storage for unused vertices or
+spare rows. The packer and validators are available outside tests.
+
 Bring part of 3.4 forward. Give the workgroup tier an experimental
 `mopmesh::flat` module alongside the existing patch API. Use indexed
 triangles and a vertex count, so callers can keep their own positions,

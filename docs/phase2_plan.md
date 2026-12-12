@@ -359,7 +359,7 @@ in `layout.wesl`, VE included. It reports the first fault by kind. Still
 crate-private; Phase 3 makes it public. `violations_in` loses its unused
 vertex-group argument.
 
-Implemented in [packed.rs](../src/gpu/flat/packed.rs). A binding may
+Implemented in [packed.rs](../src/flat/packed.rs). A binding may
 have extra words after the declared layout. No relation can use those
 words. The caller supplies actual lengths and strides for each attribute
 it intends to use, including corner arrays. Layout and binding checks

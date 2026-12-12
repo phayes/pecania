@@ -1,10 +1,12 @@
-//! Triangle meshes stored as patches with ribbons, for processing on the GPU.
+//! Triangle meshes for GPU processing, as independent [flat] meshes or
+//! as patches with ribbons.
 //!
 //! The crate exports a WESL shader package and a Rust/wgpu runtime that
 //! builds meshes, runs connectivity and geometry queries, and flips edges.
 //! See the README for the API and the refactor plan in `docs/` for where the
 //! design is heading.
 mod attribute;
+pub mod flat;
 pub mod gpu;
 mod handle;
 mod mesh;

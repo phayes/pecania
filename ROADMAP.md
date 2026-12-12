@@ -357,8 +357,8 @@ item 2.4 below is a later milestone for edits that add elements.
   - Validate interior placement in the operation's declared geometric or
     projected domain. A point on an edge is a split of that edge.
   - Preserve winding and initialise attributes through caller policies.
-- [x] 2.6 The CPU builder checks manifold inputs and supports spare rows.
-  [Packed validation](src/gpu/flat/packed.rs) also checks independently
+- [x] 2.6 The [CPU builder](src/flat.rs) checks manifold inputs and supports
+  spare rows. [Packed validation](src/flat/packed.rs) also checks independently
   supplied buffers, including ranges that wrap in `u32` and supplied
   attribute strides. Building small meshes on the GPU is a follow-up.
 - [x] 2.9 [GPU validation](shaders/flat/validate.wesl) checks the same

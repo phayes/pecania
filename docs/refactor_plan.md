@@ -366,7 +366,8 @@ also needs 2.7.
     and CPU code used only to check the GPU belongs behind a non-default
     feature. The CPU validator and layout check are not such code: callers
     with unverified input need them, so they become public here, with the
-    builder.
+    builder. Brought forward after Gate A in the experimental
+    [flat API](../src/flat.rs).
 
 ### Phase 4: the device tier on the kernel
 

@@ -8,31 +8,43 @@ use std::collections::HashSet;
 /// stride count array entries, e.g. three vec2 values per face for corner UVs.
 #[derive(Clone, Copy, Debug)]
 pub struct AttributeBinding {
+    /// Which base and capacity address this array.
     pub kind: ElementKind,
+    /// Number of entries in the bound array, measured in shader elements.
     pub len: u32,
+    /// Nonzero entries per mesh element. Use three for face corners.
     pub stride: u32,
 }
 
 /// Precedence within a mesh, also the GPU diagnostic order. The element ID
 /// identifies a row in the relation that failed the check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 #[repr(u32)]
 pub enum FaultKind {
+    /// An edge endpoint is outside the live vertex range.
     EdgeVertex = 0,
+    /// An oriented edge of a face is outside the live edge range.
     FaceEdge,
+    /// An edge references a missing face ID other than INVALID.
     EdgeFace,
+    /// A face fails to form a directed cycle through three distinct vertices.
     FaceCycle,
     /// An oriented FE entry lacks the matching EF slot.
     FaceBacklink,
     /// An edge has no incident face or an EF slot has no matching FE entry.
     EdgeBacklink,
+    /// An incident edge seed violates the endpoint, boundary or isolation rule.
     VertexEdge,
+    /// A vertex has more than one fan.
     VertexFan,
     /// The higher numbered edge of a repeated unordered pair.
     DuplicateEdge,
 }
 
+/// Invalid packed layout, binding, or topology.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ValidationError {
     Layout(LayoutError),
     Topology {
@@ -56,25 +68,7 @@ pub fn validate_packed(
     attributes: &[AttributeBinding],
 ) -> Result<Vec<MeshDesc>, ValidationError> {
     let descs = check_layout(words, claim_words, edit_words).map_err(ValidationError::Layout)?;
-    if let Some(binding) = attributes.iter().position(|a| a.stride == 0) {
-        return Err(ValidationError::Layout(LayoutError::ZeroStride { binding }));
-    }
-    for (mesh, d) in descs.iter().enumerate() {
-        for (binding, a) in attributes.iter().enumerate() {
-            let (base, capacity) = match a.kind {
-                ElementKind::Vertex => (d.vertex_base, d.vertex_capacity),
-                ElementKind::Edge => (d.edge_base, d.edge_capacity),
-                ElementKind::Face => (d.face_base, d.face_capacity),
-            };
-            // check_layout already proved base + capacity fits in u32.
-            if capacity != 0 && base + capacity > a.len / a.stride {
-                return Err(ValidationError::Layout(LayoutError::AttributeRange {
-                    mesh,
-                    binding,
-                }));
-            }
-        }
-    }
+    check_attributes(&descs, attributes).map_err(ValidationError::Layout)?;
     for (mesh, d) in descs.iter().enumerate() {
         if let Err((kind, element)) = check_topology(words, d) {
             return Err(ValidationError::Topology {
@@ -85,6 +79,29 @@ pub fn validate_packed(
         }
     }
     Ok(descs)
+}
+
+pub(super) fn check_attributes(
+    descs: &[MeshDesc],
+    attributes: &[AttributeBinding],
+) -> Result<(), LayoutError> {
+    if let Some(binding) = attributes.iter().position(|a| a.stride == 0) {
+        return Err(LayoutError::ZeroStride { binding });
+    }
+    for (mesh, d) in descs.iter().enumerate() {
+        for (binding, a) in attributes.iter().enumerate() {
+            let (base, capacity) = match a.kind {
+                ElementKind::Vertex => (d.vertex_base, d.vertex_capacity),
+                ElementKind::Edge => (d.edge_base, d.edge_capacity),
+                ElementKind::Face => (d.face_base, d.face_capacity),
+            };
+            // check_layout already proved base + capacity fits in u32.
+            if capacity != 0 && base + capacity > a.len / a.stride {
+                return Err(LayoutError::AttributeRange { mesh, binding });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Only called after validating all ranges. In particular the live rows

@@ -1,0 +1,242 @@
+//! Public API only. The application chooses both position and corner formats.
+use mopmesh::ElementKind;
+use mopmesh::flat::{
+    AttributeBinding, Batch, BatchPlan, Counts, FaultKind, INVALID, LayoutError, MeshInput,
+    ValidationError, check_layout, validate_packed,
+};
+
+const TRIANGLE: [[u32; 3]; 1] = [[0, 1, 2]];
+
+#[test]
+fn plan_a_mixed_batch_and_bind_caller_arrays() {
+    let spare = Counts {
+        vertices: 1,
+        edges: 3,
+        faces: 2,
+    };
+    let plan = BatchPlan::new(&[
+        MeshInput::new(0, &[]),
+        MeshInput::new(3, &TRIANGLE).with_spare(spare),
+        MeshInput::new(4, &TRIANGLE),
+    ])
+    .unwrap();
+    let layout = plan.layout().clone();
+    let sizes = layout.sizes();
+    assert_eq!(
+        sizes.rows,
+        Counts {
+            vertices: 8,
+            edges: 9,
+            faces: 4
+        }
+    );
+    let d = layout.meshes()[2];
+    assert_eq!((d.vertex_base, d.edge_base, d.face_base), (4, 6, 3));
+    assert_eq!((d.vertex_count, d.edge_count, d.face_count), (4, 3, 1));
+    let mut points = vec![[0i32; 2]; sizes.rows.vertices as usize];
+    let mut uv = vec![[0f32; 2]; 3 * sizes.rows.faces as usize];
+    points[d.vertex_base as usize] = [10, 11];
+    uv[3 * d.face_base as usize + 2] = [1., 0.];
+    let mut arrays = [
+        AttributeBinding {
+            kind: ElementKind::Vertex,
+            len: points.len() as u32,
+            stride: 1,
+        },
+        AttributeBinding {
+            kind: ElementKind::Face,
+            len: uv.len() as u32,
+            stride: 3,
+        },
+    ];
+    layout.check_attributes(&arrays).unwrap();
+    arrays[1].len -= 1;
+    assert_eq!(
+        layout.check_attributes(&arrays),
+        Err(LayoutError::AttributeRange {
+            mesh: 2,
+            binding: 1
+        })
+    );
+    arrays[1].len += 1;
+    let batch = plan.pack().unwrap();
+    assert_eq!(&layout, batch.layout());
+    assert_eq!(batch.words().len(), sizes.mesh_words as usize);
+    assert_eq!(batch.words()[d.ve as usize + 3], INVALID);
+    assert_eq!(
+        validate_packed(batch.words(), sizes.claim_words, sizes.edit_words, &arrays).unwrap(),
+        layout.meshes()
+    );
+    assert!(check_layout(batch.words(), sizes.claim_words - 1, sizes.edit_words).is_err());
+    assert!(check_layout(batch.words(), sizes.claim_words, sizes.edit_words - 1).is_err());
+    assert_eq!(batch, Batch::from_words(batch.words().to_vec()).unwrap());
+}
+
+#[test]
+fn packed_import_validates_before_exposing_descriptors() {
+    let batch = Batch::build(&[MeshInput::new(3, &TRIANGLE)]).unwrap();
+    let mut words = batch.words().to_vec();
+    let d = batch.layout().meshes()[0];
+    words[d.ev as usize] = INVALID;
+    assert_eq!(
+        Batch::from_words(words),
+        Err(ValidationError::Topology {
+            mesh: 0,
+            kind: FaultKind::EdgeVertex,
+            element: 0
+        })
+    );
+    let mut words = batch.into_words();
+    words.extend([1, 2, 3]);
+    let imported = Batch::from_words(words.clone()).unwrap();
+    assert_eq!(imported.words(), words);
+    assert!(matches!(
+        Batch::from_words(vec![]),
+        Err(ValidationError::Layout(LayoutError::BadHeader { .. }))
+    ));
+}
+
+#[test]
+fn plan_rejects_impossible_topology_and_scratch_before_packing() {
+    let huge = MeshInput::new(u32::MAX, &[]);
+    assert_eq!(BatchPlan::new(&[huge]).unwrap_err(), LayoutError::TooLarge);
+    for spare in [
+        Counts {
+            vertices: u32::MAX,
+            ..Counts::default()
+        },
+        Counts {
+            edges: 800_000_000,
+            ..Counts::default()
+        }, // topology fits, edit scratch does not
+        Counts {
+            faces: u32::MAX,
+            ..Counts::default()
+        },
+    ] {
+        let mesh = MeshInput::new(3, &TRIANGLE).with_spare(spare);
+        assert_eq!(BatchPlan::new(&[mesh]).unwrap_err(), LayoutError::TooLarge);
+    }
+    // No positions or vertex-indexed temporaries needed to size this batch.
+    let plan = BatchPlan::new(&[MeshInput::new(1_000_000_000, &TRIANGLE)]).unwrap();
+    assert_eq!(plan.layout().sizes().rows.vertices, 1_000_000_000);
+}
+
+#[test]
+fn builder_and_import_share_the_surface_contract() {
+    let pillow = [[0, 1, 2], [1, 0, 2]];
+    for input in [MeshInput::new(3, &pillow), MeshInput::new(5, &[])] {
+        let batch = Batch::build(&[input]).unwrap();
+        assert_eq!(batch, Batch::from_words(batch.words().to_vec()).unwrap());
+    }
+    let empty = Batch::build(&[]).unwrap();
+    assert!(empty.layout().meshes().is_empty());
+    assert_eq!(empty.layout().sizes().rows, Counts::default());
+    assert_eq!(
+        Batch::build(&[MeshInput::new(2, &TRIANGLE)]),
+        Err(LayoutError::VertexOutOfRange { mesh: 0, face: 0 })
+    );
+    for faces in [
+        &[[0, 1, 2], [0, 3, 4]],
+        &[[0, 1, 2], [0, 1, 3]],
+        &[[0, 1, 2], [0, 0, 1]],
+    ] {
+        assert!(matches!(
+            Batch::build(&[MeshInput::new(5, faces)]),
+            Err(LayoutError::NotManifold { mesh: 0, .. })
+        ));
+    }
+}
+
+/// External producers can place disjoint ranges in a different order
+/// and leave gaps. Requirements are maximum endpoints, not sums.
+#[test]
+fn imported_sizes_include_padding_and_sparse_bases() {
+    let mesh = MeshInput::new(3, &TRIANGLE);
+    let mut words = Batch::build(&[mesh, mesh]).unwrap().into_words();
+    let first = words[4] as usize;
+    words[first + 9] = 40;
+    words[first + 13] = 50;
+    words[first + 14] = 100;
+    words.extend([0; 8]);
+    let n = words.len();
+    let imported = Batch::from_words(words).unwrap();
+    let sizes = imported.layout().sizes();
+    assert_eq!(sizes.rows.vertices, 43);
+    assert_eq!(sizes.mesh_words as usize, n);
+    assert_eq!(sizes.claim_words, 54);
+    assert_eq!(sizes.edit_words, 134);
+    validate_packed(imported.words(), sizes.claim_words, sizes.edit_words, &[]).unwrap();
+    for (claims, edits) in [(53, 134), (54, 133)] {
+        assert!(check_layout(imported.words(), claims, edits).is_err());
+    }
+}
+
+#[test]
+fn each_mesh_fits_but_aggregate_storage_overflows() {
+    for spare in [
+        Counts {
+            vertices: 2_200_000_000,
+            ..Counts::default()
+        }, // topology
+        Counts {
+            vertices: 2_100_000_000,
+            ..Counts::default()
+        }, // claims
+        Counts {
+            edges: 400_000_000,
+            ..Counts::default()
+        }, // edits
+    ] {
+        let input = MeshInput::new(0, &[]).with_spare(spare);
+        BatchPlan::new(&[input]).unwrap();
+        assert_eq!(
+            BatchPlan::new(&[input, input]).unwrap_err(),
+            LayoutError::TooLarge
+        );
+    }
+}
+
+#[test]
+fn import_checks_shifted_descriptor_table_and_aliasing() {
+    use mopmesh::flat::{DESC_WORDS, HEADER_WORDS, MAX_EDGE_CAPACITY};
+    let mut words = Batch::build(&[MeshInput::new(3, &TRIANGLE); 2])
+        .unwrap()
+        .into_words();
+    words.insert(HEADER_WORDS, 123);
+    words[2] += 1;
+    words[4] += 1;
+    let first = HEADER_WORDS + 1;
+    for at in [first, first + DESC_WORDS] {
+        for relation in [0, 1, 2, 15] {
+            words[at + relation] += 1;
+        }
+    }
+    let batch = Batch::from_words(words.clone()).unwrap();
+    assert_eq!(
+        batch.layout().check_attributes(&[AttributeBinding {
+            kind: ElementKind::Vertex,
+            len: u32::MAX,
+            stride: 0
+        }]),
+        Err(LayoutError::ZeroStride { binding: 0 })
+    );
+    let mut aliased = words.clone();
+    aliased[first + DESC_WORDS] = aliased[first];
+    assert!(matches!(
+        Batch::from_words(aliased),
+        Err(ValidationError::Layout(LayoutError::Overlap {
+            first: 0,
+            second: 1,
+            ..
+        }))
+    ));
+    words[first + 7] = MAX_EDGE_CAPACITY + 1;
+    assert!(matches!(
+        Batch::from_words(words),
+        Err(ValidationError::Layout(LayoutError::BadDescriptor {
+            mesh: 0,
+            ..
+        }))
+    ));
+}
