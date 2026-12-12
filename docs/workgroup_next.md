@@ -146,8 +146,15 @@ tie-breaker for duplicates.
    refusals leave existing data, counts and neighboring meshes intact.
    Both validators must accept every committed result.
 
-Extend the transaction to interior and boundary edge splits, including
-constraint inheritance. Keep adaptive heightfield refinement as the
+[Edge subdivision](../examples/split.rs) uses the same transaction for
+interior and boundary splits. One conservative selection round claims the
+vertices and reports conflicts separately from capacity exhaustion.
+[Tests](../examples/support/split_tests.rs) check retries and inheritance
+of labels and chart-specific samples, including reverse boundary edges.
+
+## 5. Refinement
+
+Keep adaptive heightfield refinement as the
 acceptance test for 2.7. Establish the projected coordinate domain, ties
 and Nibe predicate span limits first. Capacity growth between dispatches,
 constraint recovery and selective updates need separate tests.

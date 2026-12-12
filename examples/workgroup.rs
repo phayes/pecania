@@ -211,13 +211,11 @@ impl Demo {
                 self.check.reports(),
             ],
         );
-        let (results, rest) = words.split_at(MESHES * RESULT_WORDS);
-        let (mesh, rest) = rest.split_at(self.topology.words().len());
-        let (uv, reports) = rest.split_at(self.corners.len() * 2);
+        let mut reports = words.as_slice();
         Output {
-            results: bytemuck::cast_slice(results).to_vec(),
-            topology: mesh.to_vec(),
-            corners: bytemuck::cast_slice(uv).to_vec(),
+            results: support::take(&mut reports, MESHES),
+            topology: support::take(&mut reports, self.topology.words().len()),
+            corners: support::take(&mut reports, self.corners.len()),
             reports: reports
                 .as_chunks::<{ ValidationReport::WORDS }>()
                 .0

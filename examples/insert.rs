@@ -16,7 +16,7 @@ use mopmesh::{
     },
     wgpu,
 };
-use support::{Pass, storage};
+use support::{Pass, storage, take};
 use workgroup::config::WorkgroupConfig;
 
 #[derive(Clone, Debug)]
@@ -207,13 +207,6 @@ struct Output {
     data: Data,
     edits: Vec<u32>,
     reports: Vec<ValidationReport>,
-}
-
-// All these types have four-byte alignment on the host.
-fn take<T: Pod>(words: &mut &[u32], len: usize) -> Vec<T> {
-    let (head, tail) = words.split_at(len * size_of::<T>() / 4);
-    *words = tail;
-    bytemuck::cast_slice(head).to_vec()
 }
 
 struct Application {

@@ -126,3 +126,10 @@ pub fn finish(
     readback.unmap();
     words
 }
+
+// All these types have four-byte alignment on the host.
+pub fn take<T: bytemuck::Pod>(words: &mut &[u32], len: usize) -> Vec<T> {
+    let (head, tail) = words.split_at(len * size_of::<T>() / 4);
+    *words = tail;
+    bytemuck::cast_slice(head).to_vec()
+}

@@ -16,14 +16,15 @@ connectivity buffers, and provides ready-made queries. The WESL package lives in
 
 **The workgroup tier is in development.** [One workgroup per mesh](#one-workgroup-per-mesh)
 supports packing and validation in Rust and flips, traversal, reductions
-and interior face insertion in WESL. The existing patch API remains available.
+and growth in WESL. The existing patch API remains available.
 The [refactor plan](docs/refactor_plan.md)
 describes how the future device tier will use the same flat layout across
 many workgroups.
 
 MOPMesh is experimental: public APIs and buffer layouts may change. It supports
 oriented manifold triangle meshes, including boundaries and disconnected
-components. The workgroup tier supports flips and interior face insertion.
+components. The workgroup tier supports flips, interior face insertion and
+interior or boundary edge splits.
 
 ## Start with a shader
 
@@ -311,6 +312,51 @@ dirty. After all new rows are initialized, synchronize storage, commit
 the original faces and their incident edge slots, then call
 `publish_growth` from every lane. The next round reads the new counts.
 See [CPU and GPU comparisons](examples/support/insert_tests.rs).
+
+### Split edges without losing a feature or seam
+
+```sh
+cargo run --release --no-default-features --features flat-gpu --example split
+cargo test --release --no-default-features --features flat-gpu --example split -- --ignored
+```
+
+The [host](examples/split.rs) supplies one point per requested edge.
+The [shader](examples/shaders/split.wesl) runs one round per mesh.
+A mesh chooses either interior or boundary edges, so the cost of each
+winner in a mesh is fixed. Different meshes can choose different rounds
+in the same dispatch.
+
+| Original edge | Additional vertices | Additional edges | Additional faces |
+| --- | ---: | ---: | ---: |
+| Interior | 1 | 3 | 2 |
+| Boundary | 1 | 2 | 1 |
+
+- Use `split_offer` on a checked, valid mesh. A pair of oppositely
+  wound triangles with the same opposite corner cannot be split this
+  way. They would need duplicate spokes. The example requires a point
+  strictly between the endpoints on their segment and the same signed
+  grid span as insertion.
+- A vertex or face lock vetoes the split. Request 1 permits a free
+  edge. Request 2 explicitly permits subdivision of a labeled feature.
+  Both halves inherit its label. Each side supplies its own corner value
+  for the new point, keeping seams and materials separate.
+- Clear the live vertex claims to `INVALID`. Eligible requests bid
+  with their original edge IDs on all three or four vertices. The
+  lowest ID wins each vertex. Only edges winning every vertex proceed
+  to ordered reservation. This conservative round can leave room unused.
+  A conflict may be retried against the next snapshot.
+- Initialize all new rows before committing rewrites. The [library](shaders/flat/split.wesl)
+  repairs the incident seeds, including when the only face runs the
+  edge in reverse. Publish once per mesh. After success, read decisions
+  at `edit_base + result.original_edges` by original edge ID. Read
+  provenance on the parent only for `DONE` edges. The original edge
+  keeps the first endpoint and the new edge keeps the second.
+  `OTHER_ROUND`, `CONFLICT` and `NO_ROOM` require different follow-up.
+  Resolve `BAD_POINT`, `LOCKED` and `BAD_SITE` before requesting again.
+
+See the [split tests](examples/support/split_tests.rs) for reverse
+boundary storage, a closed tetrahedron, all nine pairs of triangle
+rotations, conflict retries and deterministic capacity cuts.
 
 ### Workgroup shaders
 

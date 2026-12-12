@@ -1154,6 +1154,7 @@ fn flat_export_wgsl() {
         ("flat_counts", true),
         ("workgroup", false),
         ("insert", false),
+        ("split", false),
     ] {
         write(
             &format!("{name}.wgsl"),

@@ -1,0 +1,203 @@
+// One subdivision round. Reuse claims and edits after validation.
+// Each mesh requests either interior or boundary splits in this round.
+// Edge rows carry optional feature labels, two independent chart samples,
+// the request and the provenance of a successful edit.
+public import workgroup::context::WORKGROUP_SIZE;
+import workgroup::context::WorkgroupContext;
+import nibe_gpu::collectives::broadcast::broadcast_u32;
+import mopmesh::flat::layout::{INVALID, MeshDesc, mesh_desc_checked, packed_edge};
+import mopmesh::flat::validate::{ValidationReport, VALIDATION_OK};
+import mopmesh::flat::growth::{GrowthRoom, GrowthRows, reserve_growth, publish_growth};
+import mopmesh::flat::split::{
+    SplitOffer, split_cost, strictly_between_grid, split_offer,
+    split_claim, split_won, split_delta, split_initialize, split_commit,
+};
+
+struct Vertex {
+    point: vec2i,
+    locked: u32,
+    dirty: u32,
+}
+
+struct Edge {
+    feature: u32,
+    dirty: u32,
+    request: u32, // 1 free edge, 2 also permit subdividing a feature
+    x: i32,
+    y: i32,
+    samples: array<u32, 2>,
+    vertex: u32,
+    other: u32,
+    spokes: array<u32, 2>,
+    children: array<u32, 2>,
+}
+
+struct Face {
+    corners: array<u32, 3>,
+    material: u32,
+    locked: u32,
+    dirty: u32,
+}
+
+struct Result {
+    ok: u32,
+    eligible: u32, // winners before the capacity cut
+    admitted: u32,
+    missing: u32,
+    original_edges: u32,
+}
+
+struct Round {
+    boundary: u32,
+    result: Result,
+}
+
+@group(0) @binding(0) var<storage, read_write> mesh: array<u32>;
+@group(0) @binding(1) var<storage, read_write> claims: array<atomic<u32>>;
+@group(0) @binding(2) var<storage, read_write> edits: array<u32>;
+@group(0) @binding(3) var<storage, read> checks: array<ValidationReport>;
+@group(0) @binding(4) var<storage, read_write> vertices: array<Vertex>;
+@group(0) @binding(5) var<storage, read_write> edges: array<Edge>;
+@group(0) @binding(6) var<storage, read_write> faces: array<Face>;
+@group(0) @binding(7) var<storage, read_write> rounds: array<Round>;
+
+const NONE = 0u;
+const OTHER_ROUND = 1u;
+const BAD_SITE = 2u;
+const LOCKED = 3u;
+const BAD_POINT = 4u;
+const CONFLICT = 5u;
+const NO_ROOM = 6u;
+const DONE = 7u;
+
+fn classify(d: MeshDesc, q: SplitOffer, request: Edge, boundary: bool) -> u32 {
+    if !q.ok || request.request > 2u { return BAD_SITE; }
+    if q.boundary != boundary { return OTHER_ROUND; }
+    if request.feature != 0u && request.request != 2u { return LOCKED; }
+    for (var k = 0u; k < 2u; k++) {
+        if vertices[d.vertex_base + q.ends[k]].locked != 0u { return LOCKED; }
+        if q.faces[k] != INVALID && (faces[d.face_base + q.faces[k]].locked != 0u ||
+            vertices[d.vertex_base + q.opposite[k]].locked != 0u) { return LOCKED; }
+    }
+    let a = vertices[d.vertex_base + q.ends.x].point;
+    let b = vertices[d.vertex_base + q.ends.y].point;
+    if !strictly_between_grid(a, b, vec2(request.x, request.y)) { return BAD_POINT; }
+    return NO_ROOM; // provisionally eligible
+}
+
+fn initialize(d: MeshDesc, q: SplitOffer, rank: u32) {
+    let delta = split_delta(d, q, rank);
+    let parent = edges[d.edge_base + q.edge];
+    split_initialize(&mesh, d, q, rank);
+    vertices[d.vertex_base + delta.vertex] = Vertex(vec2(parent.x, parent.y), 0u, 1u);
+    var half_edge: Edge;
+    half_edge.dirty = 1u;
+    half_edge.feature = parent.feature;
+    edges[d.edge_base + delta.other] = half_edge;
+    for (var k = 0u; k < 2u; k++) {
+        if q.faces[k] == INVALID { continue; }
+        var spoke: Edge;
+        spoke.dirty = 1u;
+        edges[d.edge_base + delta.spokes[k]] = spoke;
+        let old = faces[d.face_base + q.faces[k]];
+        let b = old.corners[(q.slots[k] + 1u - k) % 3u];
+        let c = old.corners[(q.slots[k] + 2u) % 3u];
+        let n = parent.samples[k];
+        var child: Face;
+        child.material = old.material;
+        child.dirty = 1u;
+        child.corners = array(select(n, b, k == 1u), select(b, n, k == 1u), c);
+        faces[d.face_base + delta.children[k]] = child;
+    }
+}
+
+// Only preselected, vertex-disjoint winners may read or write their
+// original rows here. Preserve the feature identity on both halves.
+fn commit(d: MeshDesc, q: SplitOffer, rank: u32) {
+    let delta = split_delta(d, q, rank);
+    let e = d.edge_base + q.edge;
+    split_commit(&mesh, d, q, rank);
+    edges[e].dirty = 1u;
+    edges[e].request = 0u;
+    edges[e].vertex = delta.vertex;
+    edges[e].other = delta.other;
+    for (var k = 0u; k < 2u; k++) {
+        vertices[d.vertex_base + q.ends[k]].dirty = 1u;
+        edges[e].children[k] = delta.children[k];
+        edges[e].spokes[k] = delta.spokes[k];
+        if q.faces[k] == INVALID { continue; }
+        vertices[d.vertex_base + q.opposite[k]].dirty = 1u;
+        edges[d.edge_base + packed_edge(q.next[k])].dirty = 1u;
+        edges[d.edge_base + packed_edge(q.prev[k])].dirty = 1u;
+        let at = d.face_base + q.faces[k];
+        let old = faces[at];
+        let a = old.corners[(q.slots[k] + k) % 3u];
+        let c = old.corners[(q.slots[k] + 2u) % 3u];
+        let n = edges[e].samples[k];
+        faces[at].corners = array(select(a, n, k == 1u), select(n, a, k == 1u), c);
+        faces[at].dirty = 1u;
+    }
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn split(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    let m = group.x;
+    if m >= arrayLength(&rounds) { return; }
+    let checked = mesh_desc_checked(&mesh, m, arrayLength(&claims), arrayLength(&edits));
+    let d = checked.desc;
+    let ready = checked.ok && m < arrayLength(&checks) && checks[m].status == VALIDATION_OK
+        && d.vertex_base + d.vertex_capacity <= arrayLength(&vertices)
+        && d.edge_base + d.edge_capacity <= arrayLength(&edges)
+        && d.face_base + d.face_capacity <= arrayLength(&faces);
+    if broadcast_u32(select(0u, 1u, ready), 0u, ctx) == 0u {
+        if ctx.index == 0u { rounds[m].result = Result(); }
+        return;
+    }
+
+    let boundary = rounds[m].boundary != 0u;
+    let total = d.edge_count;
+    let status = d.edit_base + total;
+    for (var v = ctx.index; v < d.vertex_count; v += WORKGROUP_SIZE) {
+        atomicStore(&claims[d.claim_base + v], INVALID);
+    }
+    storageBarrier();
+    for (var e = ctx.index; e < total; e += WORKGROUP_SIZE) {
+        let request = edges[d.edge_base + e];
+        var decision = NONE;
+        if request.request != 0u {
+            let q = split_offer(&mesh, d, e);
+            decision = classify(d, q, request, boundary);
+            if decision == NO_ROOM { split_claim(&claims, d, q); }
+        }
+        edits[status + e] = decision;
+    }
+    storageBarrier();
+    for (var e = ctx.index; e < total; e += WORKGROUP_SIZE) {
+        var winner = edits[status + e] == NO_ROOM;
+        if winner && !split_won(&claims, d, split_offer(&mesh, d, e)) {
+            winner = false;
+            edits[status + e] = CONFLICT;
+        }
+        edits[d.edit_base + e] = select(0u, 1u, winner);
+    }
+    // Caller arrays include all spare rows. Each original edge has a
+    // provenance slot, so only topology capacity limits this plan.
+    let room = GrowthRoom(GrowthRows(INVALID, INVALID, INVALID), INVALID);
+    let plan = reserve_growth(&edits, d.edit_base, total, d, split_cost(boundary), room, ctx);
+    for (var e = ctx.index; e < total; e += WORKGROUP_SIZE) {
+        let rank = edits[d.edit_base + e];
+        if rank < plan.admitted { initialize(d, split_offer(&mesh, d, e), rank); }
+    }
+    storageBarrier();
+    for (var e = ctx.index; e < total; e += WORKGROUP_SIZE) {
+        let rank = edits[d.edit_base + e];
+        if rank < plan.admitted {
+            commit(d, split_offer(&mesh, d, e), rank);
+            edits[status + e] = DONE;
+        }
+    }
+    publish_growth(&mesh, m, plan, d.revision + 1u, ctx);
+    if ctx.index == 0u {
+        rounds[m].result = Result(select(0u, 1u, plan.ok), plan.eligible, plan.admitted, plan.missing, total);
+    }
+}

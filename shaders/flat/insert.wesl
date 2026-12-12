@@ -8,7 +8,7 @@
 // attributes and publish the counts. A rank must come from this mesh's
 // successful plan. No lane may abandon a winner midway through the edit.
 import super::layout::{
-    MeshWords, MeshDesc, face_edges, packed_edge, packed_start, packed_end,
+    MeshWords, MeshDesc, face_edges, packed_edge,
     pack_face_edge, packed_reversed,
 };
 @if(!mesh_read_only)
@@ -16,6 +16,7 @@ import super::layout::{
     set_edge_vertices, set_edge_faces, set_face_edges, set_vertex_edge, set_edge_face,
 };
 import super::growth::GrowthRows;
+import super::face::{FaceSnapshot, checked_face};
 import nibe_gpu::geom::predicates::orient2d_grid;
 
 public const INSERT_COST = GrowthRows(1u, 3u, 2u);
@@ -38,38 +39,12 @@ public fn insert_allowed(locked_face: bool, locked_vertices: vec3<bool>) -> bool
     return !locked_face && !any(locked_vertices);
 }
 
-// Face-local snapshot. outer holds the original three oriented FE words.
-// Read the other fields only when ok is true.
-public struct InsertOffer {
-    ok: bool,
-    face: u32,
-    vertices: vec3u,
-    outer: vec3u,
-}
+// A valid insertion offer owns exactly the three directed EF slots
+// in its snapshot. Adjacent insertions therefore need no claims.
+public alias InsertOffer = FaceSnapshot;
 
-// Requires a checked descriptor. Test both range and ownership before
-// allocating IDs. Two adjacent offers own opposite scalar EF words, so
-// no claim between neighbors is needed. All lanes complete these reads
-// before any old row is rewritten.
 public fn insert_offer(mesh: MeshWords, d: MeshDesc, face: u32) -> InsertOffer {
-    var out: InsertOffer;
-    if face >= d.face_count { return out; }
-    let outer = face_edges(mesh, d, face);
-    var vertices: vec3u;
-    for (var i = 0u; i < 3u; i++) {
-        let w = outer[i];
-        if packed_edge(w) >= d.edge_count { return out; }
-        if (*mesh)[d.ef + w] != face { return out; }
-        vertices[i] = packed_start(mesh, d, w);
-        if vertices[i] >= d.vertex_count { return out; }
-    }
-    for (var i = 0u; i < 3u; i++) {
-        let next = (i + 1u) % 3u;
-        if vertices[i] == vertices[next] || packed_end(mesh, d, outer[i]) != vertices[next] {
-            return out;
-        }
-    }
-    return InsertOffer(true, face, vertices, outer);
+    return checked_face(mesh, d, face);
 }
 
 // All IDs local. faces[0] reuses the parent. Spoke i runs from the

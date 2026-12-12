@@ -53,7 +53,8 @@ shared fan traversal, validation and reductions on Metal. The
 [public consumer](examples/workgroup.rs) uses the optional Rust runtime,
 a custom flip rule and corner UVs. [Face insertion](examples/insert.rs)
 now exercises ordered growth, constraints and caller attributes.
-Interior edge splits remain open in 2.5.
+[Edge splits](examples/split.rs) cover interior and boundary rounds.
+The next step is the refinement work in 2.7.
 
 Edge flips are built as library code (refactor phase 1, 8 December 2026):
 binding-free WESL under `shaders/flat/` for the packed layout, the edge
@@ -347,11 +348,11 @@ item 2.4 is the separate transaction for edits that add elements.
   and [insertion deltas](shaders/flat/insert.wesl) support transfer,
   initialization and invalidation in application shaders.
 - [x] 2.3 Protected edges, vertices, faces and seams for flips and
-  insertion. Edge splits must add inheritance in 2.5.
+  insertion. Children inherit feature labels on authorized edge splits.
 - [x] 2.4 [Fixed-cost edit transaction](shaders/flat/growth.wesl) with
   stable admission, initialization, commit and publication. Tested
   with face insertion, including each resource limiting the prefix.
-- [ ] 2.5 Interior edge splits and arbitrary face insertion, with provenance
+- [x] 2.5 Interior edge splits and arbitrary face insertion, with provenance
   and dirty marks.
   - [x] Insert a vertex anywhere inside a triangle and replace it with three
     triangles. Accept caller-supplied positions and attributes, including a
@@ -360,7 +361,8 @@ item 2.4 is the separate transaction for edits that add elements.
     projected domain. A point on an edge is a split of that edge.
   - [x] Preserve winding and initialise attributes through caller policies
     for [interior face insertion](examples/shaders/insert.wesl).
-  - [ ] Split an interior edge, preserving the constraints on both pieces.
+  - [x] [Split edges](shaders/flat/split.wesl), including boundary
+    edges. Preserve feature labels on both pieces and chart seams.
 - [x] 2.6 The [CPU builder](src/flat.rs) checks manifold inputs and supports
   spare rows. [Packed validation](src/flat/packed.rs) also checks independently
   supplied buffers, including ranges that wrap in `u32` and supplied

@@ -321,7 +321,9 @@ mixed batches, and its benchmark is within noise of the spike's variant A.
     faces it keeps and the edge-to-face entries of the surrounding edges,
     set the incident-edge entries, pass on constraints, and emit provenance
     (parent and new IDs) and dirty marks. [Face insertion](../shaders/flat/insert.wesl)
-    is implemented with an integer-grid example. Edge splits remain open.
+    and [edge splitting](../shaders/flat/split.wesl) have integer-grid
+    examples. Boundary edges consume two new edges and one additional
+    face, with a separate fixed-cost round.
 
 2.6 **Building a mesh.** The Phase 1 builder gains the current validation
     (oriented manifold, no repeated corners, opposite-winding pairs
