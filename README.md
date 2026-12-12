@@ -248,6 +248,23 @@ local IDs. Apply the ordinary topological checks, seam and lock policies
 as well. A local test alone cannot recover missing constrained segments
 or certify an entire triangulation.
 
+### Measure vertical error
+
+[Heightfield helpers](shaders/flat/height.wesl) take three `vec3i`
+triangle corners and a `vec3i` sample. XY uses the bounded projection
+above. Z can span the full signed 32-bit range. `height_error_grid`
+classifies a sample as outside, at a vertex, along an edge, or strictly
+inside a face. It reports degenerate triangles and excessive spans
+separately. For an edge, `slot` names its starting corner in face order.
+
+When `height_located(error)` is true, the absolute vertical error is an
+exact fraction. Use `height_error_over(error, tolerance)` for a strict
+test in integer elevation units. Use `height_error_cmp(a, b)` on located
+samples to compare errors across triangles. The signed result is −1,
+0 or 1. Nibe's wide products retain the full comparison even when the
+cross products exceed 128 bits. [Tests](tests/flat_height.rs) check a
+separate plane equation and a quotient-and-remainder comparison.
+
 ### Recover a breakline
 
 ```sh

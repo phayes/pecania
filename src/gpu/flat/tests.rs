@@ -1151,6 +1151,7 @@ fn flat_export_wgsl() {
     write("flat_flip_fault.wgsl", &compile("flat_flip_fault"));
     write("flat_consumer.wgsl", &link_test_shader("flat_consumer"));
     write("flat_grid.wgsl", &link_test_shader("flat_grid"));
+    write("flat_height.wgsl", &link_test_shader("flat_height"));
     for (name, read_only) in [
         ("flat_counts", true),
         ("workgroup", false),

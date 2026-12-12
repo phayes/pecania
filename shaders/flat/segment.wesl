@@ -2,10 +2,10 @@
 // triangulation. See docs/segment_recovery.md for the descent argument.
 import nibe_gpu::geom::predicates::orient2d_grid;
 import nibe_gpu::math::integer::wide::{
-    I64, mul_wide_i32, sub_i64, i64_from_i32, sign_i64,
+    I64, i64_from_i32, sign_i64,
     mul_wide_i64, sub_i128, add_i128, sign_i128,
 };
-import super::grid::{grid_span_ok, strictly_between_grid};
+import super::grid::{grid_span_ok, strictly_between_grid, area2_grid};
 import super::layout::{MeshWords, MeshDesc, INVALID, vertex_edge, edge_vertices, edge_faces};
 import super::quad::{quad_of, JOIN_NO, edge_joined};
 @if(!mesh_read_only)
@@ -21,14 +21,8 @@ public fn crosses_grid(s: vec2i, t: vec2i, a: vec2i, b: vec2i) -> bool {
         && orient2d_grid(a, b, s) * orient2d_grid(a, b, t) == -1;
 }
 
-fn area(a: vec2i, b: vec2i, c: vec2i) -> I64 {
-    let u = b - a;
-    let v = c - a;
-    return sub_i64(mul_wide_i32(u.x, v.y), mul_wide_i32(u.y, v.x));
-}
-
 fn lift(s: vec2i, t: vec2i, p: vec2i) -> I64 {
-    let h = area(s, t, p);
+    let h = area2_grid(s, t, p);
     if sign_i64(h) < 0 { return i64_from_i32(0); }
     return h;
 }
@@ -42,10 +36,10 @@ public fn recovery_flip_grid(
 ) -> bool {
     if !grid_span_ok(s,t,min(min(a,b),min(c,d)),max(max(a,b),max(c,d)))
         || !crosses_grid(s,t,a,b) { return false; }
-    let abc = area(a,b,c);
-    let abd = area(a,b,d);
-    let acd = area(a,c,d);
-    let bcd = area(b,c,d);
+    let abc = area2_grid(a,b,c);
+    let abd = area2_grid(a,b,d);
+    let acd = area2_grid(a,c,d);
+    let bcd = area2_grid(b,c,d);
     let winding = sign_i64(abc);
     if winding == 0 || sign_i64(abd) != -winding
         || sign_i64(acd) != -winding || sign_i64(bcd) != winding { return false; }

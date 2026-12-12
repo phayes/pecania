@@ -1,8 +1,9 @@
 //! Compare Nibe-backed local flip decisions to an i128 determinant.
 //! Inputs are in projected grid coordinates. No elevation is consulted.
+#[path = "support/classify.rs"]
+mod classify;
 #[path = "support/device.rs"]
 mod device;
-use wgpu::util::DeviceExt;
 
 type Point = [i32; 2];
 type Case = [Point; 4];
@@ -106,65 +107,9 @@ fn ties_prefer_a_geometric_diagonal_and_never_reverse() {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn grid_flip_matches_wide_integer_reference() {
-    let (device, queue) = device::gpu_device();
     let cases = corpus();
-    let input = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("grid cases"),
-        contents: bytemuck::cast_slice(&cases),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
-    let output = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("grid decisions"),
-        contents: bytemuck::cast_slice(&vec![u32::MAX; 2 * cases.len()]),
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-    });
-    let mut resolver = wesl::resolver::StandardResolver::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/shaders"
-    ));
-    for package in mopmesh::shader_packages() {
-        resolver.add_package(package);
-    }
-    let wgsl = wesl::Compiler::default()
-        .with_resolver(resolver)
-        .compile_module(&"package::flat_grid".parse().unwrap())
-        .unwrap()
-        .to_string();
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("grid"),
-        source: wgpu::ShaderSource::Wgsl(wgsl.into()),
-    });
-    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: None,
-        module: &module,
-        entry_point: Some("classify"),
-        layout: None,
-        cache: None,
-        compilation_options: Default::default(),
-    });
-    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: None,
-        layout: &pipeline.get_bind_group_layout(0),
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: input.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: output.as_entire_binding(),
-            },
-        ],
-    });
-    let mut encoder = device.create_command_encoder(&Default::default());
-    {
-        let mut pass = encoder.begin_compute_pass(&Default::default());
-        pass.set_pipeline(&pipeline);
-        pass.set_bind_group(0, &bind, &[]);
-        pass.dispatch_workgroups((cases.len() as u32).div_ceil(64), 1, 1);
-    }
-    let decisions = device::read_words(&device, &queue, encoder, &output);
-    for (&case, &actual) in cases.iter().zip(decisions.as_chunks::<2>().0) {
+    let decisions = classify::run::<2>("flat_grid", &cases);
+    for (&case, &actual) in cases.iter().zip(&decisions) {
         assert_eq!(actual, reference(case), "{case:?}");
     }
 }

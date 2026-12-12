@@ -173,6 +173,11 @@ recovery pass before refinement and preserve the recovered label.
 to a vertex's position using the shared fan walk. Their [tests](../tests/niffer/flat_dirty.test.wesl)
 compare affected faces to a full rebuild and cover retries and reset.
 
+[Height errors](../shaders/flat/height.wesl) use exact barycentric
+weights, a signed 128-bit numerator and a positive 64-bit denominator.
+Use the sample location to choose between inserting in a face and
+splitting an edge. Reject conflicting elevations at a vertex.
+
 Keep adaptive heightfield refinement as the acceptance test for 2.7.
 Compare incremental per-face errors and stopping decisions to full
 recomputation.

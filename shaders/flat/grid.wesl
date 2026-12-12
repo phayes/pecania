@@ -2,12 +2,21 @@
 // consistent grid for the mesh. Nibe's grid predicates require every
 // coordinate difference to fit a signed 32-bit integer in both directions.
 import nibe_gpu::geom::predicates::{orient2d_grid, incircle_grid};
+import nibe_gpu::math::integer::wide::{I64, sub_i64, mul_wide_i32};
 
 // Unsigned subtraction computes the nonnegative span even across zero.
 public fn grid_span_ok(a: vec2i, b: vec2i, c: vec2i, d: vec2i) -> bool {
     let lo = min(min(a, b), min(c, d));
     let hi = max(max(a, b), max(c, d));
     return all(vec2u(hi) - vec2u(lo) <= vec2u(0x7fffffffu));
+}
+
+// Signed double area. Requires a successful grid_span_ok check.
+// For a box of side L the magnitude is at most L squared.
+public fn area2_grid(a: vec2i, b: vec2i, c: vec2i) -> I64 {
+    let u = b - a;
+    let v = c - a;
+    return sub_i64(mul_wide_i32(u.x, v.y), mul_wide_i32(u.y, v.x));
 }
 
 // Either winding. A point on a side belongs to an edge split.

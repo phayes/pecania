@@ -995,7 +995,8 @@ breakline between existing vertices](docs/segment_recovery.md) are in place. Rem
   robustness contract within the current numeric policy; any required precision
   extension needs an explicit design decision rather than an implicit f32
   tolerance presented as robust.
-- [ ] **Adaptive heightfield refinement example.** Progressively refine a
+- [ ] **Adaptive heightfield refinement example.** [Exact sample errors](shaders/flat/height.wesl)
+  and [independent comparisons](tests/flat_height.rs) are in place. Progressively refine a
   coarse mesh by inserting vertices at points of greatest approximation error.
   Demonstrate constrained triangulation, incremental error evaluation using
   dirty neighborhoods, and GPU-resident convergence with GPU counts and
