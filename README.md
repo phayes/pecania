@@ -132,6 +132,13 @@ the bindings and supplies positions and other attributes separately.
 The [layout](shaders/flat/layout.wesl) is at version 2. Its Rust builder
 and GPU harness are still internal to the test suite.
 
+- [Validate topology](shaders/flat/validate.wesl) before editing meshes
+  from another producer. Check the layout on the host first, including
+  disjoint scratch ranges and the lengths and strides of caller arrays.
+  The [read-only kernel](runtime_shaders/flat_validate.wesl) takes one
+  atomic claim word per live vertex at `claim_base` and writes one
+  20-word report per workgroup. Only `VALIDATION_OK` allows editing.
+  This checks connectivity. Geometric checks belong to the caller.
 - [Count elements](examples/shaders/flat_counts.wesl) uses two storage
   buffers. Set `compiler.options.features.set("mesh_read_only", true)`
   before linking this example. Dispatch one group per mesh along x.
@@ -144,7 +151,7 @@ and GPU harness are still internal to the test suite.
   needs three storage buffers for topology and edit scratch, plus the
   caller's data.
 
-Both examples need a WGSL compiler supporting `unrestricted_pointer_parameters`,
+These kernels need a WGSL compiler supporting `unrestricted_pointer_parameters`,
 such as the fork under [Rust host setup](#rust-host-setup). Nibe 0.2
 links with default WESL options. The old WESL flag is unnecessary.
 Import `workgroup::context` for lane configuration and `nibe_gpu::collectives`

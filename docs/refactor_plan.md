@@ -1,8 +1,8 @@
 # Refactor plan: two tiers on one flat kernel
 
 Updated 11 December 2026. The branch passed the Phase 1 Metal gate and
-implemented [Phase 2 tasks](phase2_plan.md#tasks) through P2.5, including
-CPU validation of packed meshes. The GPU validator is next. The second hardware
+implemented [Phase 2 tasks](phase2_plan.md#tasks) through P2.6, including
+CPU and GPU validation of packed meshes. Gate A is next. The second hardware
 backend (0.4) remains open. The [roadmap](../ROADMAP.md) tracks delivery.
 The [API assessment](workgroup_api_review.md) proposes changes for discussion.
 
@@ -311,7 +311,8 @@ mixed batches, and its benchmark is within noise of the spike's variant A.
     (parent and new IDs) and dirty marks.
 
 2.6 **Building a mesh.** The Phase 1 builder gains the current validation
-    (manifold, oriented, no degenerate or duplicate triangles) and spare
+    (oriented manifold, no repeated corners, opposite-winding pairs
+    [allowed](phase2_plan.md#6-what-a-valid-mesh-is)) and spare
     capacity. Building small meshes on the GPU inside one workgroup is a
     follow-up. The same validation, as a function on its own, is the CPU
     validator of decision 9: it checks a packed buffer a caller did not

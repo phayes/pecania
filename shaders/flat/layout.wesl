@@ -23,11 +23,11 @@
 // Each relation has room for its mesh's capacity; rows from the count up
 // to the capacity are unused and must not be read.
 //
-// What the caller must pass. Every function in this module group expects a
-// valid layout holding valid meshes. Only `mesh_desc_checked` checks
-// anything, and only one mesh's descriptor. Check input you have not
-// verified once, before the first edit; edits keep a valid mesh valid, so
-// check again only after your own code writes the mesh words.
+// Query and edit operations expect a valid layout holding valid meshes.
+// On unverified input check the layout on the host, then check each mesh
+// on the host or with `validate::validate_mesh`. The checked descriptor
+// loads alone cannot establish topology. Edits keep a valid mesh valid,
+// so check again only after your own code writes the mesh words.
 //
 // A valid layout:
 // - The header holds `MESH_MAGIC` and `MESH_LAYOUT_VERSION`, and every

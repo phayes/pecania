@@ -1,7 +1,7 @@
 # Phase 2 plan: queries and validators first
 
 Agreed on 9 December 2026. Updated 11 December 2026. **P2.0 through
-P2.5 are implemented. P2.6, the GPU validator, is next.** The Nibe 0.2
+P2.6 are implemented. Gate A is next.** The Nibe 0.2
 migration preserves these milestones. The [API assessment](workgroup_api_review.md)
 proposes how to approach validation and the next consumer example.
 
@@ -386,6 +386,26 @@ Tests: a corpus of valid meshes, each also mutated one fault at a time
 (every kind in the definition), and the two validators must agree on
 valid or not and on the kind. Every Phase 1 flip test runs the GPU
 validator on its result.
+
+Implemented in [validate.wesl](../shaders/flat/validate.wesl) with a
+[read-only driver](../runtime_shaders/flat_validate.wesl). The host
+remains responsible for global layout checks and operation-specific
+bindings. The driver checks each descriptor and its live claim range.
+It needs one atomic word per live vertex and no edit or reduction
+scratch. After incidence checks, every edge contributes once to each
+of two distinct vertices, so the high bit of a degree is free for a
+boundary flag. The degree bounds the fan walk exactly, including the last
+open edge. For duplicate detection walk the smaller fan, reporting the
+higher ID of a repeated pair.
+
+Each attempted mesh receives a fresh 20-word report at its dispatch ID.
+Word 0 distinguishes refusal, short claim storage, invalid topology and
+success. Word 1 gives the number of fault kinds examined. The next nine
+words count bad rows per kind and the final nine give their lowest local
+IDs or `INVALID`. The group finishes the current set of independent
+checks before stopping. This keeps bad indices out of dependent reads.
+The [parity tests](../src/gpu/flat/validation.rs) reuse the CPU corpus
+and change inputs between dispatches over the same report slots.
 
 **Gate A.** Stop here for the owner.
 

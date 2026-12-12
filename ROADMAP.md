@@ -47,8 +47,8 @@ Decided on 8 December 2026. The
 
 ### The workgroup tier
 
-The [Phase 2 tasks](docs/phase2_plan.md#tasks) are complete through **P2.5**
-(CPU validation of packed input). Next is **P2.6** (GPU validator).
+The [Phase 2 tasks](docs/phase2_plan.md#tasks) are complete through **P2.6**
+(GPU topology validation). Next is the Gate A performance review.
 The [API assessment](docs/workgroup_api_review.md)
 proposes changes to the sequence after validation.
 
@@ -360,10 +360,10 @@ item 2.4 below is a later milestone for edits that add elements.
   [Packed validation](src/gpu/flat/packed.rs) also checks independently
   supplied buffers, including ranges that wrap in `u32` and supplied
   attribute strides. Building small meshes on the GPU is a follow-up.
-- [ ] 2.9 A GPU validator, built right after 2.1 and before the edits of
-  2.5: a workgroup-tier function with a result block per mesh, checking the
-  same definition as the CPU validator. A one-off for unverified meshes,
-  not a per-dispatch step.
+- [x] 2.9 [GPU validation](shaders/flat/validate.wesl) checks the same
+  topology as the CPU validator after host layout checks. Each workgroup
+  produces a report even when its descriptor is refused. Run once on
+  unverified input and again after external writes.
 - [ ] 2.7 Refinement on top of the edits: robust planar predicates,
   constraint recovery, parent-to-child refinement, capacity growth between
   dispatches, and processing only dirty elements. Requirements are under

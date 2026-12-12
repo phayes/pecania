@@ -176,6 +176,7 @@ fn check_one_pass_on(
     // valid.
     assert_eq!(words, expected_words(batch, &meshes));
     check_valid(batch, inputs, &words);
+    gpu.assert_valid(device, queue);
     (counts, words)
 }
 
@@ -295,6 +296,11 @@ fn check_pass_contained(
     gpu.run(device, queue, kernel, params);
     let before = Written::uploaded(batch);
     let after = Written::read(device, queue, &gpu);
+    for (m, report) in gpu.validate(device, queue).iter().enumerate() {
+        if !refused.contains(&m) {
+            assert!(report.valid(), "{label}: mesh {m} {report:?}");
+        }
+    }
 
     // The model on the meshes that run; the refused ones stay as they were.
     let mut meshes = models(batch);
@@ -527,6 +533,17 @@ fn descriptor_corruptions(batch: &FlatBatch, m: usize) -> Vec<(&'static str, usi
             wrapping(flip_edit_words(d.edge_capacity)),
         ),
     ];
+    // Both flip drivers run the topology validator on their outputs.
+    // A corrupt claim base must fail even the validator's shorter live
+    // range check so it can never alias another workgroup's claims.
+    for &(name, index, value) in &list {
+        if index == 13 {
+            assert!(
+                u64::from(value) + u64::from(d.vertex_count) > u64::from(batch.claim_words),
+                "{name} could write another mesh's validation scratch"
+            );
+        }
+    }
     list.into_iter()
         .map(|(name, f, value)| (name, field(f), value))
         .collect()
@@ -587,6 +604,11 @@ fn flat_kernel_refusing_every_mesh_writes_no_word() {
             Written::uploaded(&corrupt),
             Written::read(&device, &queue, &gpu),
         );
+        // Validation ignores edit scratch. A refused flip can still have
+        // valid topology, but must not have damaged it.
+        for report in gpu.validate(&device, &queue) {
+            assert!(!report.invalid_topology(), "{name} {report:?}");
+        }
         assert_eq!(
             first_change(&before.buffers(), &after.buffers()),
             None,
@@ -628,6 +650,7 @@ fn flat_valence_rule_skips_endpoints_out_of_range() {
                 Written::uploaded(&corrupt),
                 Written::read(&device, &queue, &gpu),
             );
+            assert!(gpu.validate(&device, &queue)[1].invalid_topology());
 
             // Mesh 1 may write its own relations, scratch and live valence
             // rows; nothing else may change.
@@ -885,14 +908,17 @@ fn flat_attribute_path_matches_and_checks_catch_a_missed_relation() {
     );
     let words = read_words(&device, &queue, &gpu.mesh);
     let edits = read_words(&device, &queue, &gpu.edits);
+    let reports = gpu.validate(&device, &queue);
     let mut caught = 0;
     for (m, d) in batch.descs.iter().enumerate() {
         let fault = batch.relations(&words, m).check();
         if results(&edits, d).last.flipped > 0 {
+            assert!(reports[m].invalid_topology(), "mesh {m} {:?}", reports[m]);
             let fault = fault.unwrap_err();
             assert!(fault.contains("EF slot"), "{fault}");
             caught += 1;
         } else {
+            assert!(reports[m].valid());
             fault.unwrap();
         }
     }
@@ -973,6 +999,7 @@ fn flat_settle_in_one_dispatch_matches_the_model() {
                 assert_eq!(r.converged, s.last.requested == 0, "{name}");
             }
             check_valid(&batch, &inputs, &words);
+            gpu.assert_valid(&device, &queue);
 
             // Meshes in one batch finish after different numbers of passes.
             let passes: Vec<u32> = settles.iter().map(|s| s.passes).collect();
@@ -1048,6 +1075,7 @@ fn flat_recorded_one_round_dispatches_settle_like_the_model() {
         read_words(&device, &queue, &gpu.mesh),
         expected_words(&batch, &after)
     );
+    gpu.assert_valid(&device, &queue);
 }
 
 #[test]
@@ -1081,6 +1109,7 @@ fn flat_delaunay_settles_in_one_dispatch() {
         let words = read_words(&device, &queue, &gpu.mesh);
         let edits = read_words(&device, &queue, &gpu.edits);
         check_valid(&batch, &inputs, &words);
+        gpu.assert_valid(&device, &queue);
 
         // Every mesh settled, and only edges that cannot flip still fail
         // the rule, judged by the CPU's arithmetic.
@@ -1096,7 +1125,7 @@ fn flat_delaunay_settles_in_one_dispatch() {
     }
 }
 
-/// Writes the WGSL of the flat flip and query kernels and the Nibe link
+/// Writes the WGSL of the flat flip, query and validation kernels and the Nibe link
 /// kernel for checking with Tint, to the directory named by
 /// `MOPMESH_WGSL_EXPORT`, or to `flat-wgsl` in the build
 /// script's output directory if it is unset, and prints the directory.
@@ -1123,6 +1152,7 @@ fn flat_export_wgsl() {
     write("flat_consumer.wgsl", &link_consumer());
     write("flat_counts.wgsl", &super::query_tests::link_flat_counts());
     write("flat_query.wgsl", &super::query::QueryKernel::wgsl());
+    write("flat_validate.wgsl", &super::validation::wgsl());
     write(
         "nibe_link.wgsl",
         include_str!(concat!(env!("OUT_DIR"), "/nibe_link.wgsl")),
@@ -1258,6 +1288,7 @@ fn run_consumer(
     pipeline: &wgpu::ComputePipeline,
     input: &ConsumerBuffers,
     workgroups: u32,
+    edited: impl Fn(usize) -> bool,
 ) -> ConsumerBuffers {
     use wgpu::util::DeviceExt;
 
@@ -1306,7 +1337,7 @@ fn run_consumer(
 
     // Read back.
     let read = |i: usize| read_words(device, queue, &buffers[i]);
-    ConsumerBuffers {
+    let after = ConsumerBuffers {
         mesh: read(0),
         claims: read(1),
         edits: read(2),
@@ -1315,7 +1346,22 @@ fn run_consumer(
         corner_uv: bytemuck::cast_slice(&read(5)).to_vec(),
         flips: read(6),
         valence: read(7),
+    };
+    // Keep the claim readback above intact for the containment check.
+    let validator = super::validation::Validator::new(
+        device,
+        64,
+        &buffers[0],
+        &buffers[1],
+        workgroups as usize,
+    );
+    for (m, report) in validator.run(device, queue).iter().enumerate() {
+        assert!(!report.invalid_topology(), "consumer mesh {m}: {report:?}");
+        if edited(m) {
+            assert!(report.valid(), "consumer mesh {m}: {report:?}");
+        }
     }
+    after
 }
 
 impl ConsumerBuffers {
@@ -1349,7 +1395,7 @@ fn flat_consumer_refusing_every_mesh_writes_no_word() {
             .for_each(|&(at, value)| corrupt.words[at] = value);
         let before = ConsumerBuffers::new(&corrupt);
         let workgroups = batch.descs.len() as u32 + 1;
-        let after = run_consumer(&device, &queue, &pipeline, &before, workgroups);
+        let after = run_consumer(&device, &queue, &pipeline, &before, workgroups, |_| false);
         let (before, after) = (before.writable(), after.writable());
         assert_eq!(
             first_change(&as_slices(&before), &as_slices(&after)),
@@ -1372,7 +1418,9 @@ fn flat_consumer_refuses_a_corrupt_descriptor_and_writes_nothing() {
         corrupt.words[at] = value;
         let before = ConsumerBuffers::new(&corrupt);
         let workgroups = batch.descs.len() as u32 + 1;
-        let after = run_consumer(&device, &queue, &pipeline, &before, workgroups);
+        let after = run_consumer(&device, &queue, &pipeline, &before, workgroups, |m| {
+            m < batch.descs.len() && !refused.contains(&m)
+        });
 
         // The meshes that run match the model; mark what they may write.
         let mut meshes = models(&corrupt);
@@ -1448,6 +1496,7 @@ fn flat_consumer_flips_with_its_own_rule_and_attributes() {
         &pipeline,
         &before,
         batch.descs.len() as u32,
+        |_| true,
     );
     let (words, edits, uv, flips, got_valence) = (
         &after.mesh,

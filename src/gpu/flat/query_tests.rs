@@ -967,6 +967,7 @@ fn runtime_kernels_link_with_the_host_overrides() {
             config,
         ),
         (QueryKernel::wgsl().as_str(), config.with_scratch_words(128)),
+        (super::validation::wgsl().as_str(), config),
     ] {
         let module = naga::front::wgsl::parse_str(wgsl).unwrap();
         for (name, _) in config
