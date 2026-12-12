@@ -3,11 +3,35 @@ import mopmesh::workgroup::layout::{
     INVALID, mesh_desc, set_edge_vertices, set_edge_face, set_mesh_growth,
     face_vertices, edge_faces, vertex_edge,
 };
-import mopmesh::workgroup::split::{split_offer, split_initialize, split_commit, strictly_between_grid};
+import mopmesh::workgroup::split::{
+    split_offer, split_initialize, split_commit, strictly_between_grid, split_corners, SplitOffer, SPLIT_SAMPLE,
+};
 import package::flat_support::build_mesh;
 
 @group(1) @binding(0) var<storage, read_write> mesh: array<u32>;
 @group(1) @binding(1) var<storage, read_write> tris: array<u32>;
+
+@expects(1u)
+fn test_split_corner_mapping_stays_on_its_side() -> u32 {
+    var q: SplitOffer;
+    if split_corners(q, 0u).ok { return 0u; }
+    q.ok = true;
+    q.faces = vec2(5u, 11u);
+    if split_corners(q, 2u).ok || split_corners(q, INVALID).ok { return 0u; }
+    for (var i = 0u; i < 3u; i++) {
+        q.slots = vec2(i, (i + 1u) % 3u);
+        for (var side = 0u; side < 2u; side++) {
+            let slots = split_corners(q, side);
+            let s = q.slots[side];
+            if !slots.ok || slots.parent.z != (s + 2u) % 3u || slots.child.z != slots.parent.z ||
+                slots.parent[1u - side] != SPLIT_SAMPLE || slots.child[side] != SPLIT_SAMPLE ||
+                slots.parent[side] != (s + side) % 3u ||
+                slots.child[1u - side] != (s + 1u - side) % 3u { return 0u; }
+        }
+    }
+    q.faces.x = INVALID;
+    return u32(!split_corners(q, 0u).ok && split_corners(q, 1u).ok);
+}
 
 fn square() {
     let t = array(0u, 1u, 2u, 0u, 2u, 3u);

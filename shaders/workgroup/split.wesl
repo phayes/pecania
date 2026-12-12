@@ -42,6 +42,30 @@ public struct SplitOffer {
     prev: vec2u,
 }
 
+// Source indices for one side of the split. Slots 0..2 select a
+// corner of the original face. Slot 3 is the application's sample for
+// this side, which can differ across a seam. Both triples follow the
+// winding of the corresponding destination face.
+public const SPLIT_SAMPLE = 3u;
+
+public struct SplitCorners {
+    ok: bool,
+    parent: vec3u, // original face ID, after commit
+    child: vec3u,  // new face ID, during initialization
+}
+
+// Local. Side 0 runs along the stored edge, side 1 against it.
+// A boundary has exactly one present side, which can be either one.
+public fn split_corners(q: SplitOffer, side: u32) -> SplitCorners {
+    if !q.ok || side >= 2u || q.faces[side] == INVALID { return SplitCorners(); }
+    let start = q.slots[side];
+    let third = (start + 2u) % 3u;
+    let first = vec3(start, SPLIT_SAMPLE, third);
+    let second = vec3(SPLIT_SAMPLE, (start + 1u) % 3u, third);
+    if side == 0u { return SplitCorners(true, first, second); }
+    return SplitCorners(true, second, first);
+}
+
 public fn split_offer(mesh: MeshWords, d: MeshDesc, e: u32) -> SplitOffer {
     var q: SplitOffer;
     if e >= d.edge_count { return q; }

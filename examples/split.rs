@@ -79,6 +79,9 @@ struct Round {
     admitted: u32,
     missing: u32,
     original_edges: u32,
+    limited_by: u32,
+    short_live: u32,
+    refusal: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -167,7 +170,7 @@ impl Scene {
     fn request(&mut self, mesh: usize, edge: u32, point: [i32; 2], feature: u32) {
         let d = self.batch.layout().meshes()[mesh];
         assert!(edge < d.edge_count);
-        let target = &mut self.data.edges[(d.edge_base + edge) as usize];
+        let target = &mut self.data.edges[self.batch.layout().edge_row(mesh, edge).unwrap()];
         assert_eq!(target.request, 0);
         target.request = if feature == 0 { 1 } else { 2 };
         target.feature = feature;
@@ -284,11 +287,13 @@ impl App {
 
 fn main() {
     let mut scene = Scene::new(&[square(false), square(true)]);
-    scene.request(0, 2, [3, 3], 17); // diagonal
-    scene.request(1, 0, [3, 0], 42); // boundary
+    let diagonal = scene.batch.mesh(0).unwrap().edge_between(0, 2).unwrap();
+    let boundary = scene.batch.mesh(1).unwrap().edge_between(0, 1).unwrap();
+    scene.request(0, diagonal, [3, 3], 17);
+    scene.request(1, boundary, [3, 0], 42);
     let app = App::new();
     let output = app.run(&scene, WorkgroupConfig::linear(64));
-    for (m, edge) in [2, 0].into_iter().enumerate() {
+    for (m, edge) in [diagonal, boundary].into_iter().enumerate() {
         assert_eq!(output.status(m, edge), DONE);
         let d = output.batch.layout().meshes()[m];
         let row = output.data.edges[(d.edge_base + edge) as usize];

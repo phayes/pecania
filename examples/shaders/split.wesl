@@ -8,9 +8,9 @@ import nibe_gpu::collectives::broadcast::broadcast_u32;
 import mopmesh::workgroup::layout::{INVALID, MeshDesc, mesh_desc_checked, packed_edge};
 import mopmesh::workgroup::order::{edit_keys, set_edit_key, sort_edits, edit_slot};
 import mopmesh::workgroup::validate::{ValidationReport, VALIDATION_OK};
-import mopmesh::workgroup::growth::{GrowthRoom, GrowthRows, reserve_growth, publish_growth};
+import mopmesh::workgroup::growth::{GrowthRows, growth_bindings, reserve_growth, publish_growth};
 import mopmesh::workgroup::split::{
-    SplitOffer, split_cost, strictly_between_grid, split_offer,
+    SplitOffer, split_cost, strictly_between_grid, split_offer, split_corners,
     split_claim_ordered, split_won_ordered, split_delta, split_initialize, split_commit,
 };
 
@@ -48,6 +48,9 @@ struct Result {
     admitted: u32,
     missing: u32,
     original_edges: u32,
+    limited_by: u32, // GrowthPlan.limited_by for a successful plan
+    short_live: u32, // missing live values on REFUSED_LIVE_ROWS
+    refusal: u32,
 }
 
 struct Round {
@@ -74,6 +77,11 @@ const CONFLICT = 5u;
 const NO_ROOM = 6u;
 const DONE = 7u;
 
+const REFUSED_LAYOUT = 1u;
+const REFUSED_TOPOLOGY = 2u;
+const REFUSED_LIVE_ROWS = 3u;
+const REFUSED_SCAN = 4u;
+
 fn classify(d: MeshDesc, q: SplitOffer, request: Edge, boundary: bool) -> u32 {
     if !q.ok || request.request > 2u { return BAD_SITE; }
     if q.boundary != boundary { return OTHER_ROUND; }
@@ -89,6 +97,11 @@ fn classify(d: MeshDesc, q: SplitOffer, request: Edge, boundary: bool) -> u32 {
     return NO_ROOM; // provisionally eligible
 }
 
+fn transfer(old: Face, value: u32, slots: vec3u) -> array<u32, 3> {
+    let src = array(old.corners[0], old.corners[1], old.corners[2], value);
+    return array(src[slots.x], src[slots.y], src[slots.z]);
+}
+
 fn initialize(d: MeshDesc, q: SplitOffer, rank: u32) {
     let delta = split_delta(d, q, rank);
     let parent = edges[d.edge_base + q.edge];
@@ -99,18 +112,16 @@ fn initialize(d: MeshDesc, q: SplitOffer, rank: u32) {
     half_edge.feature = parent.feature;
     edges[d.edge_base + delta.other] = half_edge;
     for (var k = 0u; k < 2u; k++) {
-        if q.faces[k] == INVALID { continue; }
+        let map = split_corners(q, k);
+        if !map.ok { continue; }
         var spoke: Edge;
         spoke.dirty = 1u;
         edges[d.edge_base + delta.spokes[k]] = spoke;
         let old = faces[d.face_base + q.faces[k]];
-        let b = old.corners[(q.slots[k] + 1u - k) % 3u];
-        let c = old.corners[(q.slots[k] + 2u) % 3u];
-        let n = parent.samples[k];
         var child: Face;
         child.material = old.material;
         child.dirty = 1u;
-        child.corners = array(select(n, b, k == 1u), select(b, n, k == 1u), c);
+        child.corners = transfer(old, parent.samples[k], map.child);
         faces[d.face_base + delta.children[k]] = child;
     }
 }
@@ -129,16 +140,14 @@ fn commit(d: MeshDesc, q: SplitOffer, rank: u32) {
         vertices[d.vertex_base + q.ends[k]].dirty = 1u;
         edges[e].children[k] = delta.children[k];
         edges[e].spokes[k] = delta.spokes[k];
-        if q.faces[k] == INVALID { continue; }
+        let map = split_corners(q, k);
+        if !map.ok { continue; }
         vertices[d.vertex_base + q.opposite[k]].dirty = 1u;
         edges[d.edge_base + packed_edge(q.next[k])].dirty = 1u;
         edges[d.edge_base + packed_edge(q.prev[k])].dirty = 1u;
         let at = d.face_base + q.faces[k];
         let old = faces[at];
-        let a = old.corners[(q.slots[k] + k) % 3u];
-        let c = old.corners[(q.slots[k] + 2u) % 3u];
-        let n = edges[e].samples[k];
-        faces[at].corners = array(select(a, n, k == 1u), select(n, a, k == 1u), c);
+        faces[at].corners = transfer(old, edges[e].samples[k], map.parent);
         faces[at].dirty = 1u;
     }
 }
@@ -153,12 +162,24 @@ fn split(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let total = d.edge_count;
     let status = d.edit_base + total;
     let raw = edit_keys(&edits, status + total, total, rounds[m].ranked != 0u);
-    let ready = checked.ok && raw.ok && m < arrayLength(&checks) && checks[m].status == VALIDATION_OK
-        && d.vertex_base + d.vertex_capacity <= arrayLength(&vertices)
-        && d.edge_base + d.edge_capacity <= arrayLength(&edges)
-        && d.face_base + d.face_capacity <= arrayLength(&faces);
-    if broadcast_u32(select(0u, 1u, ready), 0u, ctx) == 0u {
-        if ctx.index == 0u { rounds[m].result = Result(); }
+    // One provenance record per original edge. Check all live rows
+    // before reading requests, then admit only complete new rows.
+    let lengths = GrowthRows(arrayLength(&vertices), arrayLength(&edges), arrayLength(&faces));
+    let bindings = growth_bindings(d, lengths, INVALID);
+    var refusal = 0u;
+    if !checked.ok || !raw.ok {
+        refusal = REFUSED_LAYOUT;
+    } else if m >= arrayLength(&checks) || checks[m].status != VALIDATION_OK {
+        refusal = REFUSED_TOPOLOGY;
+    } else if bindings.short_live != 0u {
+        refusal = REFUSED_LIVE_ROWS;
+    }
+    let reason = broadcast_u32(refusal, 0u, ctx);
+    if reason != 0u {
+        if ctx.index == 0u {
+            let short = select(0u, bindings.short_live, reason == REFUSED_LIVE_ROWS);
+            rounds[m].result = Result(0u, 0u, 0u, 0u, 0u, 0u, short, reason);
+        }
         return;
     }
 
@@ -193,10 +214,7 @@ fn split(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         }
         edits[d.edit_base + edit_slot(&edits, order, e)] = select(0u, 1u, winner);
     }
-    // Caller arrays include all spare rows. Each original edge has a
-    // provenance slot, so only topology capacity limits this plan.
-    let room = GrowthRoom(GrowthRows(INVALID, INVALID, INVALID), INVALID);
-    let plan = reserve_growth(&edits, d.edit_base, total, d, split_cost(boundary), room, ctx);
+    let plan = reserve_growth(&edits, d.edit_base, total, d, split_cost(boundary), bindings.room, ctx);
     for (var e = ctx.index; e < total; e += WORKGROUP_SIZE) {
         let rank = edits[d.edit_base + edit_slot(&edits, order, e)];
         if rank < plan.admitted { initialize(d, split_offer(&mesh, d, e), rank); }
@@ -211,6 +229,9 @@ fn split(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     }
     publish_growth(&mesh, m, plan, d.revision + 1u, ctx);
     if ctx.index == 0u {
-        rounds[m].result = Result(select(0u, 1u, plan.ok), plan.eligible, plan.admitted, plan.missing, total);
+        rounds[m].result = Result(
+            u32(plan.ok), plan.eligible, plan.admitted, plan.missing, total,
+            plan.limited_by, 0u, select(REFUSED_SCAN, 0u, plan.ok),
+        );
     }
 }

@@ -90,8 +90,12 @@ reveal better names, signatures, resource lifetimes or error handling.
    - [x] [Flip transfer](README.md#attributes-and-protected-edits) records
      UV sources, changed diagonals and affected cache rows. [Tests](examples/support/flip_transfer_tests.rs)
      reconstruct concurrent changes and cover reuse and short arrays.
-   - [ ] Check both sides of a split and retry on larger GPU allocations
-     when a single attribute runs out of room.
+   - [x] [Split transfers](README.md#identify-the-limiting-split-resource)
+     distinguish missing live attributes from missing spare capacity.
+     [Tests](examples/support/split_tests.rs) check both sides independently
+     and identify all resources blocking the next edit.
+   - [ ] Retry splits on larger GPU allocations when a single attribute runs
+     out of room. Compare against a sufficiently sized first attempt.
 6. [ ] **Test both APIs from a separate consumer project.** Extend the
    [existing consumer check](tools/check_consumer.py) to exercise the
    [paired cases](docs/api_design.md#how-we-will-test-the-design) with only public

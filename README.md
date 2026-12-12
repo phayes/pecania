@@ -990,7 +990,11 @@ in the same dispatch.
 - A vertex or face lock vetoes the split. Request 1 permits a free
   edge. Request 2 explicitly permits subdivision of a labeled feature.
   Both halves inherit its label. Each side supplies its own corner value
-  for the new point, keeping seams and materials separate.
+  for the new point, keeping seams and materials separate. Call
+  `split_corners(offer, side)` for each side, skipping maps with
+  `ok == false`. The returned `parent` and `child` triples select from
+  that side's three original corners plus the new sample at index
+  `SPLIT_SAMPLE`. Read the old face before overwriting it.
 - Clear the live vertex claims to `INVALID`. Eligible requests bid
   with their slots on all three or four vertices. The lowest slot wins
   each vertex. Only edges winning every vertex proceed
@@ -1000,14 +1004,49 @@ in the same dispatch.
   repairs the incident seeds, including when the only face runs the
   edge in reverse. Publish once per mesh. After success, read decisions
   at `edit_base + result.original_edges` by original edge ID. Read
-  provenance on the parent only for `DONE` edges. The original edge
-  keeps the first endpoint and the new edge keeps the second.
+  provenance on the parent only for `DONE` edges. With stored endpoints
+  `a → b`, the original ID now means `a → n` and the new ID means
+  `n → b`, including for a reverse-facing boundary. Recompute derived
+  values such as length on both halves even though the label survives.
   `OTHER_ROUND`, `CONFLICT` and `NO_ROOM` require different follow-up.
   Resolve `BAD_POINT`, `LOCKED` and `BAD_SITE` before requesting again.
 
 See the [split tests](examples/support/split_tests.rs) for reverse
 boundary storage, a closed tetrahedron, all nine pairs of triangle
 rotations, conflict retries and deterministic capacity cuts.
+
+### Identify the limiting split resource
+
+For a custom growing edit, call `growth_bindings` from
+[`mopmesh::workgroup::growth`](shaders/workgroup/growth.wesl) with a
+checked descriptor, the total bound row counts as `GrowthRows` and the
+mesh's own record budget. Use the minimum length per kind. Count whole
+face rows for corner arrays. Pass `INVALID` for an unconstrained resource.
+
+If `short_live` is nonzero, refuse before reading any attributes. Otherwise
+pass the returned `room` to `reserve_growth`. This permits short **spare**
+ranges only for algorithms that check each admission and never touch the
+remaining spare rows. A full-capacity binding adds no further limit.
+
+`GrowthPlan.limited_by` is zero on failure or full admission. On partial
+or zero admission with eligible work, it identifies every resource that
+blocks the next complete edit. Several bits can be set.
+
+| Resource | Vertex | Edge | Face |
+|---|---|---|---|
+| Topology capacity | `GROWTH_VERTEX_CAPACITY` (1) | `GROWTH_EDGE_CAPACITY` (2) | `GROWTH_FACE_CAPACITY` (4) |
+| Application array | `GROWTH_VERTEX_VALUES` (8) | `GROWTH_EDGE_VALUES` (16) | `GROWTH_FACE_VALUES` (32) |
+
+`GROWTH_RECORDS` (64) covers a separate per-edit record budget.
+Check limits again after each growth. Further winners can require more room.
+
+In the split example, consume decisions only when `result.ok == 1`. A
+successful plan can have `NO_ROOM` edges. When `ok == 0`, `refusal`
+distinguishes layout or order storage (1), failed validation (2), missing
+live attributes (3) and scan scratch exhaustion (4). For refusal 3,
+`result.short_live` names missing inputs. Growing storage cannot
+recover those values. For refusal 4,
+`missing` reports the scratch shortfall in words.
 
 ### Recompute only changed faces
 

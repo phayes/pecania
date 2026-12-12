@@ -39,9 +39,11 @@
 // - Each mesh's claim and edit scratch ranges, sized by `flip_claim_words`
 //   and `flip_edit_words`, lie inside their buffers and overlap no other
 //   mesh's.
-// - Each attribute base plus capacity fits in a u32. The caller's
-//   per-vertex, per-edge and per-face arrays have room for
-//   each mesh's base plus its capacity, and no two meshes share elements.
+// - Each attribute base plus capacity fits in a u32. Capacity ranges
+//   for the same kind are disjoint. Supply arrays covering all nonempty
+//   allocations unless the operation explicitly checks shorter bindings.
+//   For example, growth_bindings checks live rows and limits admission
+//   to the spare rows actually present.
 //
 // A valid mesh:
 // - Every stored vertex, edge and face index is below its count.

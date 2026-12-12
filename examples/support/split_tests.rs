@@ -9,6 +9,9 @@ const LOCKED: u32 = 3;
 const BAD_POINT: u32 = 4;
 const CONFLICT: u32 = 5;
 const NO_ROOM: u32 = 6;
+const SHORT_VERTICES: u32 = 8;
+const SHORT_EDGES: u32 = 16;
+const SHORT_FACES: u32 = 32;
 
 fn endpoints(batch: &Batch, d: MeshDesc, e: u32) -> [u32; 2] {
     let i = (d.ev + 2 * e) as usize;
@@ -257,11 +260,158 @@ fn bad_points_locks_wrong_round_and_lack_of_room_leave_every_row_untouched() {
             _ => NO_ROOM,
         };
         assert_eq!(out.status(m, e), status, "mesh {m}");
+        let mask = if status == NO_ROOM { 1 | 2 | 4 } else { 0 };
+        assert_eq!(out.data.rounds[m].limited_by, mask);
     }
     assert_eq!(out.batch, scene.batch);
     assert_eq!(out.data.vertices, scene.data.vertices);
     assert_eq!(out.data.edges, scene.data.edges);
     assert_eq!(out.data.faces, scene.data.faces);
+}
+
+fn two_squares(boundary: bool) -> Input {
+    let mut both = square(boundary);
+    let other = square(boundary);
+    both.points
+        .extend(other.points.iter().map(|[x, y]| [x + 10, *y]));
+    both.triangles
+        .extend(other.triangles.iter().map(|t| t.map(|v| v + 4)));
+    both.room = 2;
+    both
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn short_binding_admits_complete_edits_and_refuses_missing_live_rows() {
+    let app = App::new();
+    for boundary in [false, true] {
+        let mut scene = Scene::new(&[square(!boundary), two_squares(boundary)]);
+        let last = scene.batch.layout().meshes()[1];
+        let end = if boundary { 1 } else { 2 };
+        let y = if boundary { 0 } else { 3 };
+        let first = scene.batch.mesh(1).unwrap().edge_between(0, end).unwrap();
+        let second = scene
+            .batch
+            .mesh(1)
+            .unwrap()
+            .edge_between(4, 4 + end)
+            .unwrap();
+        scene.request(1, first, [3, y], 7);
+        scene.request(1, second, [13, y], 8);
+        let config = WorkgroupConfig::linear(64);
+        let full = app.run(&scene, config);
+        assert_eq!(full.data.rounds[1].limited_by, 0);
+        check_children(&scene, &full, 1, first);
+        check_children(&scene, &full, 1, second);
+
+        for mask in [
+            SHORT_VERTICES,
+            SHORT_EDGES,
+            SHORT_FACES,
+            SHORT_VERTICES | SHORT_FACES,
+        ] {
+            let mut limited = scene.clone();
+            if mask & SHORT_VERTICES != 0 {
+                limited.data.vertices.pop();
+            }
+            if mask & SHORT_EDGES != 0 {
+                limited.data.edges.pop();
+            }
+            if mask & SHORT_FACES != 0 {
+                limited.data.faces.pop();
+            }
+            let out = app.run(&limited, config);
+            let r = out.data.rounds[1];
+            assert_eq!(
+                (r.ok, r.eligible, r.admitted, r.limited_by, r.refusal),
+                (1, 2, 1, mask, 0)
+            );
+            assert_eq!(out.data.rounds[0].limited_by, 0);
+            assert_eq!(r.short_live, 0);
+            assert_eq!(out.status(1, second), NO_ROOM);
+            assert_eq!(out.batch.layout().meshes()[1].revision, 1);
+            check_children(&limited, &out, 1, first);
+
+            // A rejected request is still pending. Nothing else at the
+            // second site changes, even if some resources have room.
+            let pending = limited.batch.layout().edge_row(1, second).unwrap();
+            assert_eq!(out.data.edges[pending], limited.data.edges[pending]);
+            for f in 2..4 {
+                let row = limited.batch.layout().face_row(1, f).unwrap();
+                assert_eq!(out.data.faces[row], limited.data.faces[row]);
+            }
+
+            // Now the binding omits a live row. Even the first operation
+            // must refuse before reading attributes or writing decisions.
+            if mask & SHORT_VERTICES != 0 {
+                limited
+                    .data
+                    .vertices
+                    .truncate((last.vertex_base + last.vertex_count - 1) as usize);
+            }
+            if mask & SHORT_EDGES != 0 {
+                limited
+                    .data
+                    .edges
+                    .truncate((last.edge_base + last.edge_count - 1) as usize);
+            }
+            if mask & SHORT_FACES != 0 {
+                limited
+                    .data
+                    .faces
+                    .truncate((last.face_base + last.face_count - 1) as usize);
+            }
+            limited.data.rounds[1] = r;
+            let bad = app.run(&limited, config);
+            let refusal = bad.data.rounds[1];
+            assert_eq!(
+                (
+                    refusal.ok,
+                    refusal.eligible,
+                    refusal.admitted,
+                    refusal.limited_by,
+                    refusal.short_live,
+                    refusal.refusal
+                ),
+                (0, 0, 0, 0, mask, 3)
+            );
+            assert_eq!(bad.data.rounds[0].ok, 1);
+            assert_eq!(bad.batch, limited.batch);
+            assert_eq!(bad.data.vertices, limited.data.vertices);
+            assert_eq!(bad.data.edges, limited.data.edges);
+            assert_eq!(bad.data.faces, limited.data.faces);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn neighbors_distinguish_room_from_missing_live_rows_in_one_binding() {
+    let app = App::new();
+    let mut scene = Scene::new(&[square(false), square(false), square(false)]);
+    for m in 0..3 {
+        scene.request(m, 2, [3, 3], 7);
+    }
+    let middle = scene.batch.layout().meshes()[1];
+    scene
+        .data
+        .faces
+        .truncate((middle.face_base + middle.face_count + 1) as usize);
+    let out = app.run(&scene, WorkgroupConfig::linear(3));
+    check_children(&scene, &out, 0, 2);
+    assert_eq!(out.status(1, 2), NO_ROOM);
+    let r = out.data.rounds[1];
+    assert_eq!((r.ok, r.limited_by, r.short_live), (1, SHORT_FACES, 0));
+    let r = out.data.rounds[2];
+    assert_eq!((r.ok, r.limited_by, r.short_live), (0, 0, SHORT_FACES));
+    for m in [1, 2] {
+        assert_eq!(
+            out.batch.layout().meshes()[m],
+            scene.batch.layout().meshes()[m]
+        );
+    }
+    let start = middle.face_base as usize;
+    assert_eq!(&out.data.faces[start..], &scene.data.faces[start..]);
 }
 
 fn grid(boundary: bool, room: u32) -> Input {
@@ -372,13 +522,11 @@ fn conflicting_and_capacity_limited_splits_are_stable_across_tiles() {
         reference = Some(out);
     }
     let failed = app.run(&scene, WorkgroupConfig::linear(64).with_scratch_words(1));
-    assert!(
-        failed
-            .data
-            .rounds
-            .iter()
-            .all(|r| r.ok == 0 && r.missing > 0 && r.admitted == 0)
-    );
+    assert!(failed.data.rounds.iter().all(|r| r.ok == 0
+        && r.missing > 0
+        && r.admitted == 0
+        && r.limited_by == 0
+        && r.refusal == 4));
     assert_eq!(failed.batch, scene.batch);
     assert_eq!(failed.data.vertices, scene.data.vertices);
     assert_eq!(failed.data.edges, scene.data.edges);
