@@ -21,6 +21,17 @@ pub fn run_sized<const N: usize>(
     groups: u32,
     read_only: bool,
 ) -> Vec<[u32; N]> {
+    run_configured(name, cases, rows, groups, read_only, None)
+}
+
+pub fn run_configured<const N: usize>(
+    name: &str,
+    cases: &[impl bytemuck::Pod],
+    rows: usize,
+    groups: u32,
+    read_only: bool,
+    config: Option<workgroup::config::WorkgroupConfig>,
+) -> Vec<[u32; N]> {
     let (device, queue) = device::gpu_device();
     let input = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("cases"),
@@ -52,13 +63,23 @@ pub fn run_sized<const N: usize>(
         label: Some(name),
         source: wgpu::ShaderSource::Wgsl(wgsl.into()),
     });
+    let names = config
+        .map(|c| c.pipeline_constants(&wesl::mangler::EscapeMangler).unwrap())
+        .unwrap_or_default();
+    let constants: Vec<_> = names
+        .iter()
+        .map(|(name, value)| (name.as_str(), *value))
+        .collect();
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: None,
         module: &module,
         entry_point: Some("classify"),
         layout: None,
         cache: None,
-        compilation_options: Default::default(),
+        compilation_options: wgpu::PipelineCompilationOptions {
+            constants: &constants,
+            ..Default::default()
+        },
     });
     let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None,

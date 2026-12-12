@@ -241,3 +241,39 @@ checks all bids and flags, then replays the winners in both orders using
 the global CPU rebuild. For up to five winners it checks every permutation
 and every intermediate surface. The extended test selected 43 edits on
 Metal, up to six on one connected mesh.
+
+## Retiring many rows at once
+
+[`begin_deletions`](../shaders/flat/compact.wesl) takes a disjoint
+range of two temporary words per original live row and prepares two
+identity maps. Give each deleted row one writer calling `mark_deleted`.
+Call `finish_deletions` uniformly and check `ok`. Discard failed plans.
+The reduction and the ordered scans each need one ordinary workgroup
+scratch word per lane. They release it for reuse between calls.
+
+For n original rows with k deletions, set m = n−k. The tail [m,n)
+has k rows. Each deletion there removes one tail survivor and one hole
+that would otherwise need a mover. So there are as many survivors in
+the tail as holes in [0,m). Match them in increasing order.
+
+- Reduce the number of deletions. Scan the tail for survivors, using
+  Nibe's ordered range allocation in tiles. Store the survivor list
+  in the unused tail of the inverse map.
+- Synchronize storage. Scan [0,m) for holes. For a hole of rank r, read
+  the rth survivor, map that survivor forward and the hole backward.
+  Each column has disjoint read and write ranges.
+- Use `move_destination` for surviving references and `move_source` to
+  gather rows. Deleted sources and unused destinations return `INVALID`.
+  Keep the temporary maps intact for the whole transfer.
+- For stable IDs, check all tables with `can_move_handles` before any
+  changes. After every preflight passes, call `move_handles` on each.
+  One worker per deleted row increments its ID's generation and, for a
+  hole, swaps its ID with the survivor's ID. All pairs are disjoint.
+  Different pairs can touch separate words of the same triple, so the
+  implementation writes individual scalar columns.
+
+The [Metal tests](../tests/flat_compact.rs) check every subset through
+11 live rows, randomized full-capacity ID permutations, multi-tile cases
+up to 1,025 rows, saturation, corrupt live IDs, a short storage binding,
+missing ordinary scratch, both maps and unchanged guard words. Each case reuses the maps from a previous
+plan with the complementary deletion set. The same 4,290 cases passed at 1, 3, 64, 128 and 256 lanes.

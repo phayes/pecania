@@ -1,8 +1,11 @@
-// Remove up to three rows without renumbering the whole mesh. Fill
+// Remove rows without renumbering the whole mesh. Fill
 // holes with surviving tail rows. Applications retaining identities
 // across edits can bind a separate handle table for each element kind.
 // All indices are local to one mesh and one kind.
 import super::layout::{EditWords, INVALID};
+import super::compact::{RowMoves, move_source, move_destination};
+import nibe_gpu::collectives::reduce::reduce_sum_u32;
+import workgroup::scratch::scratch_max_missing;
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 
 // retired[i] names a deleted row. moved[i] is the old row to copy to
@@ -158,19 +161,53 @@ public fn retire_handles(words: EditWords, t: HandleTable, plan: RowRetirement) 
     if !can_retire_handles(words, t, plan) { return false; }
     for (var i = 0u; i < plan.before - plan.after; i++) {
         let row = plan.retired[i];
-        let dst = t.base + 3u * row;
-        let dead = (*words)[dst];
-        let inverse = t.base + 3u * dead + 1u;
-        (*words)[inverse + 1u]++;
-        let source = plan.moved[i];
-        if source != INVALID {
-            let src = t.base + 3u * source;
-            let id = (*words)[src];
-            (*words)[dst] = id;
-            (*words)[src] = dead;
-            (*words)[inverse] = source;
-            (*words)[t.base + 3u * id + 1u] = row;
-        }
+        retire_pair(words, t, row, plan.moved[i]);
     }
     return true;
+}
+
+// Distinct deletion/mover pairs update disjoint row IDs. Since the
+// table is a permutation, their inverse and generation words are also
+// distinct. Write individual words, never entire triples.
+fn retire_pair(words: EditWords, t: HandleTable, row: u32, source: u32) {
+    let dst = t.base + 3u * row;
+    let dead = (*words)[dst];
+    let inverse = t.base + 3u * dead + 1u;
+    (*words)[inverse + 1u]++;
+    if source != INVALID {
+        let src = t.base + 3u * source;
+        let id = (*words)[src];
+        (*words)[dst] = id;
+        (*words)[src] = dead;
+        (*words)[inverse] = source;
+        (*words)[t.base + 3u * id + 1u] = row;
+    }
+}
+
+// Collective. Preflight each table before applying ANY moves. The
+// existing table must be a permutation through its full capacity.
+// Verify all live rows, including surviving movers, against the inverse.
+public fn can_move_handles(words: EditWords, t: HandleTable, p: RowMoves, ctx: WorkgroupContext) -> bool {
+    var ok = t.ok && p.ok && p.before <= t.capacity;
+    if ok {
+        for (var i = ctx.index; i < p.before; i += WORKGROUP_SIZE) {
+            if row_handle(words, t, p.before, i).id == INVALID { ok = false; }
+        }
+    }
+    let bad = reduce_sum_u32(u32(!ok), ctx);
+    let missing = scratch_max_missing(ctx);
+    return bad == 0u && missing == 0u;
+}
+
+// Collective. Call only for approved tables after all original handle
+// reads have finished. Each deletion owns its transposition, or just a
+// generation increment when the deleted row is already in the tail.
+public fn move_handles(words: EditWords, t: HandleTable, scratch: EditWords, p: RowMoves, ctx: WorkgroupContext) {
+    storageBarrier();
+    for (var i = ctx.index; i < p.before; i += WORKGROUP_SIZE) {
+        if move_destination(scratch, p, i) == INVALID {
+            retire_pair(words, t, i, move_source(scratch, p, i));
+        }
+    }
+    storageBarrier();
 }
