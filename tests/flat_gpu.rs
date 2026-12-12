@@ -321,7 +321,7 @@ fn growth_reads_live_rows_and_revisions_in_one_submission() {
             source,
             destination,
         });
-    let growth = gpu.prepare_growth(&device, &caps, &copies).unwrap();
+    let growth = gpu.prepare_growth(&caps, &copies).unwrap();
     let mut encoder = device.create_command_encoder(&Default::default());
     // Simulate a producer *after* planning. All three live counts changed.
     let newer = data(current.words());
@@ -415,8 +415,7 @@ fn growth_preflight_rejects_aliases_strides_sizes_and_usage() {
         source: &a,
         destination: &b,
     };
-    let fail =
-        |copies: &[AttributeCopy<'_>]| gpu.prepare_growth(&device, &counts, copies).unwrap_err();
+    let fail = |copies: &[AttributeCopy<'_>]| gpu.prepare_growth(&counts, copies).unwrap_err();
     for row_bytes in [0, 3, 6] {
         assert!(matches!(
             fail(&[AttributeCopy { row_bytes, ..copy }]),
@@ -560,7 +559,6 @@ fn growth_preflight_rejects_aliases_strides_sizes_and_usage() {
     }];
     assert!(matches!(
         wide.prepare_growth(
-            &device,
             &caps,
             &[AttributeCopy {
                 row_bytes: 65536,
@@ -577,10 +575,7 @@ fn growth_preflight_rejects_aliases_strides_sizes_and_usage() {
     ));
     let empty = GpuBatch::upload(&device, &Batch::build(&[]).unwrap()).unwrap();
     let mut encoder = device.create_command_encoder(&Default::default());
-    let new = empty
-        .prepare_growth(&device, &[], &[])
-        .unwrap()
-        .encode(&mut encoder);
+    let new = empty.prepare_growth(&[], &[]).unwrap().encode(&mut encoder);
     assert_eq!(
         read_words(&device, &queue, encoder, new.mesh()),
         Batch::build(&[]).unwrap().words()

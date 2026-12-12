@@ -270,10 +270,7 @@ impl Buffers {
                 destination: &cache,
             },
         ];
-        let growth = self
-            .gpu
-            .prepare_growth(device, capacities, &attributes)
-            .unwrap();
+        let growth = self.gpu.prepare_growth(capacities, &attributes).unwrap();
         let gpu = growth.encode(encoder);
         Self {
             gpu,

@@ -540,7 +540,7 @@ fn host_upload_and_gpu_build_share_only_ordered_scratch() {
     check_c.encode(&mut encoder);
     after.encode(&mut encoder);
     let grown = b
-        .prepare_growth(&device, &[oversized], &[])
+        .prepare_growth(&[oversized], &[])
         .unwrap()
         .encode(&mut encoder);
     assert_ne!(grown.claims(), b.claims());

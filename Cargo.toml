@@ -90,6 +90,10 @@ required-features = ["patch-gpu"]
 name = "flat_gpu"
 required-features = ["workgroup-gpu"]
 
+[[test]]
+name = "flat_defaults"
+required-features = ["workgroup-gpu"]
+
 [[example]]
 name = "legalize"
 required-features = ["workgroup-gpu"]

@@ -1,6 +1,6 @@
 use super::{
-    BatchLayout, FaceReport, GpuBatch, Operation, ReportKernel, ReportPass, SetupError, bytes,
-    groups, storage_limit,
+    BatchLayout, FaceReport, GpuBatch, Input, Operation, ReportKernel, ReportPass, SetupError,
+    bytes, groups, storage_limit,
 };
 use crate::workgroup::FaceGeometry;
 
@@ -111,13 +111,13 @@ impl FaceQuery {
         let limits = self.direct.device.limits();
         let count = groups(layout, &limits)?;
         let inputs = [
-            ("mesh", mesh, bytes(layout.sizes().mesh_words)),
-            (
+            Input::bound("mesh", mesh, bytes(layout.sizes().mesh_words)),
+            Input::bound(
                 "positions",
                 positions,
                 16 * u64::from(layout.sizes().rows.vertices.max(1)),
             ),
-            ("geometry", geometry, FaceGeometry::buffer_bytes(layout)),
+            Input::bound("geometry", geometry, FaceGeometry::buffer_bytes(layout)),
         ];
         if let Some(kernel) = &self.striped {
             let budget = job_budget(
@@ -127,10 +127,10 @@ impl FaceQuery {
                 storage_limit(&limits),
             );
             if let Some(jobs) = schedule(layout, self.lanes, budget) {
-                return kernel.bind_scheduled(layout, &inputs, reports, Some(&jobs));
+                return kernel.bind_scheduled(layout, inputs, reports, Some(&jobs));
             }
         }
-        self.direct.bind_reports(layout, &inputs, reports)
+        self.direct.bind_reports(layout, inputs, reports)
     }
 }
 

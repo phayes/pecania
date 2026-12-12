@@ -2,10 +2,7 @@
 //! cargo run --release --example summary
 use mopmesh::{
     wgpu,
-    workgroup::{
-        Batch, MeshInput, SummaryReport,
-        gpu::{GpuBatch, Summarizer},
-    },
+    workgroup::{Batch, MeshInput, SummaryReport},
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -28,9 +25,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         MeshInput::new(4, &[[0, 1, 2], [0, 2, 3]]),
         MeshInput::new(4, &[[0, 1, 2]]),
     ])?;
-    let gpu = GpuBatch::upload(&device, &batch)?;
-    let summarize = Summarizer::new(&device, 64)?;
-    let pass = summarize.for_batch(&gpu)?;
+    let gpu = batch.upload(&device)?;
+    let pass = gpu.summarize()?;
 
     let mut encoder = device.create_command_encoder(&Default::default());
     if pass.is_empty() {

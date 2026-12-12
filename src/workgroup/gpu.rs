@@ -1,6 +1,7 @@
 //! Workgroup storage and prepared compute passes (feature `workgroup-gpu`).
 //!
-//! [`GpuBatch::upload`] is a convenience for applications using flips.
+//! Upload with [`Batch::upload`]. [`GpuBatch::summarize`], [`GpuBatch::validate`]
+//! and [`GpuBatch::legalize`] prepare operations with reusable default pipelines.
 //! To share temporary buffers across ordered batches, use [`BatchScratch`].
 //! For your own storage, pass buffers directly to [`Validator::prepare`].
 //! Keep the layout fixed while the GPU owns the topology. Only live counts,
@@ -13,31 +14,34 @@
 //! through its usual error handling. [SetupError] covers preflight checks.
 //!
 //! ```no_run
-//! use mopmesh::workgroup::{Batch, gpu::{GpuBatch, Validator}};
+//! use mopmesh::workgroup::Batch;
 //! use mopmesh::wgpu;
 //! fn record(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder,
 //!           batch: &Batch) -> Result<wgpu::Buffer, mopmesh::workgroup::gpu::SetupError> {
-//!     let buffers = GpuBatch::upload(device, batch)?;
-//!     let validator = Validator::new(device, 256)?;
-//!     let pass = validator.for_batch(&buffers)?;
+//!     let buffers = batch.upload(device)?;
+//!     let pass = buffers.validate()?;
 //!     pass.encode(encoder);
 //!     Ok(pass.reports().clone())
 //! }
 //! ```
 mod build;
+mod defaults;
 pub use build::{BuildPass, TriangleBuffers, TriangleBuilder};
+use defaults::Defaults;
+pub use defaults::{DEFAULT_LANES, Runtime};
 mod faces;
 pub use faces::{FacePass, FaceQuery};
 mod growth;
 mod legalize;
 pub use growth::{AttributeCopy, Growth, GrowthError};
-pub use legalize::{GridBuffers, GridLegalizer, LegalizationPass};
+pub use legalize::{GridAttributes, GridBuffers, GridConfig, GridLegalizer, LegalizationPass};
 
 use super::{
     Batch, BatchLayout, BuildReport, Counts, FaceReport, LayoutError, LegalizationReport,
     SummaryReport, ValidationReport,
 };
 use std::fmt;
+use std::sync::Arc;
 use wgpu::util::DeviceExt;
 use workgroup::config::WorkgroupConfig;
 
@@ -171,7 +175,8 @@ fn storage(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
 
 /// Reusable claim and edit buffers for batches on one device.
 ///
-/// Every batch created here has independent topology but **shares both
+/// Clones share pipeline and buffer handles. Every batch uploaded here
+/// has independent topology but **shares both
 /// scratch buffers**. Use one queue. Order the dispatches, any consumers
 /// of their results and any copies before the next writer. Between command
 /// buffers, submission order is what matters. Recording a copy alone cannot
@@ -200,9 +205,9 @@ fn storage(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
 ///     Ok([left.reports().clone(), right.reports().clone()])
 /// }
 /// ```
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct BatchScratch {
-    device: wgpu::Device,
+    defaults: Arc<Defaults>,
     claims: wgpu::Buffer,
     edits: wgpu::Buffer,
 }
@@ -212,8 +217,7 @@ impl BatchScratch {
     /// later layout fitting both buffers is allowed. No automatic growth.
     /// Empty inputs reserve one dummy word per binding.
     pub fn new(device: &wgpu::Device, layouts: &[&BatchLayout]) -> Result<Self, SetupError> {
-        let (claims, edits) = Self::requirements(layouts, &device.limits())?;
-        Ok(Self::allocate(device, claims, edits))
+        Runtime::new(device).scratch(layouts)
     }
 
     fn requirements(
@@ -229,18 +233,18 @@ impl BatchScratch {
         Ok((claims, edits))
     }
 
-    fn allocate(device: &wgpu::Device, claims: u32, edits: u32) -> Self {
+    fn allocate(defaults: Arc<Defaults>, claims: u32, edits: u32) -> Self {
         Self {
-            device: device.clone(),
-            claims: storage(device, "flat claims", bytes(claims)),
-            edits: storage(device, "flat edits", bytes(edits)),
+            claims: storage(&defaults.device, "flat claims", bytes(claims)),
+            edits: storage(&defaults.device, "flat edits", bytes(edits)),
+            defaults,
         }
     }
 
     /// Check device limits and both scratch bindings before packing or
     /// allocating the batch. [SetupError::TooShort] reports byte lengths.
     pub fn check_capacity(&self, layout: &BatchLayout) -> Result<(), SetupError> {
-        let limits = self.device.limits();
+        let limits = self.defaults.device.limits();
         GpuBatch::check_limits(layout, &limits)?;
         let sizes = layout.sizes();
         binding("claims", &self.claims, bytes(sizes.claim_words), &limits)?;
@@ -251,8 +255,7 @@ impl BatchScratch {
         GpuBatch {
             layout,
             mesh,
-            claims: self.claims.clone(),
-            edits: self.edits.clone(),
+            scratch: self.clone(),
         }
     }
 
@@ -265,6 +268,7 @@ impl BatchScratch {
 
     fn upload_checked(&self, batch: &Batch) -> GpuBatch {
         let mesh = self
+            .defaults
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("flat mesh"),
@@ -298,13 +302,18 @@ impl BatchScratch {
         let mut words = vec![0; layout.descriptor_at(layout.meshes().len())];
         layout.write_prefix(&mut words);
         let prefix = self
+            .defaults
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("flat header and descriptors"),
                 usage: wgpu::BufferUsages::COPY_SRC,
                 contents: bytemuck::cast_slice(&words),
             });
-        let mesh = storage(&self.device, "flat mesh", bytes(layout.sizes().mesh_words));
+        let mesh = storage(
+            &self.defaults.device,
+            "flat mesh",
+            bytes(layout.sizes().mesh_words),
+        );
         (self.attach(layout, mesh), prefix)
     }
 }
@@ -313,12 +322,18 @@ impl BatchScratch {
 /// Buffers have STORAGE, COPY_SRC and COPY_DST usage. Positions and other
 /// application attributes belong to the caller. The default constructors
 /// give each batch private scratch. Use [BatchScratch] for sequential reuse.
+///
+/// Default operations keep the device and lazily create one pipeline per
+/// operation. Batches sharing scratch and batches grown from them reuse
+/// those pipelines. Use [Runtime] to share the defaults across independent
+/// uploads with private scratch. Alternatively, use explicit
+/// [Summarizer], [Validator] and [GridLegalizer] pipelines to share them
+/// across unrelated uploads or select different settings.
 #[derive(Debug)]
 pub struct GpuBatch {
     layout: BatchLayout,
     mesh: wgpu::Buffer,
-    claims: wgpu::Buffer,
-    edits: wgpu::Buffer,
+    scratch: BatchScratch,
 }
 
 impl GpuBatch {
@@ -331,14 +346,18 @@ impl GpuBatch {
         encoder: &mut wgpu::CommandEncoder,
         capacities: &[Counts],
     ) -> Result<Self, SetupError> {
-        let layout = BatchLayout::empty(capacities).map_err(SetupError::Layout)?;
-        Ok(BatchScratch::new(device, &[&layout])?.initialize(encoder, layout))
+        Runtime::new(device).allocate_empty(encoder, capacities)
     }
 
     // Growth already preflighted the layout. Never alias the old scratch.
-    fn with_prefix(device: &wgpu::Device, layout: BatchLayout) -> (Self, wgpu::Buffer) {
+    fn with_prefix(&self, layout: BatchLayout) -> (Self, wgpu::Buffer) {
         let sizes = layout.sizes();
-        BatchScratch::allocate(device, sizes.claim_words, sizes.edit_words).with_prefix(layout)
+        BatchScratch::allocate(
+            self.scratch.defaults.clone(),
+            sizes.claim_words,
+            sizes.edit_words,
+        )
+        .with_prefix(layout)
     }
 
     /// Check topology and flip storage plus the one-dimensional dispatch
@@ -354,7 +373,7 @@ impl GpuBatch {
 
     /// Upload validated words and reserve private scratch. No queue is required.
     pub fn upload(device: &wgpu::Device, batch: &Batch) -> Result<Self, SetupError> {
-        Ok(BatchScratch::new(device, &[batch.layout()])?.upload_checked(batch))
+        batch.upload(device)
     }
     /// Initial descriptors. GPU edits can change the live counts.
     pub fn layout(&self) -> &BatchLayout {
@@ -366,11 +385,11 @@ impl GpuBatch {
     }
     /// Atomic scratch shared by sequential validation and edit passes.
     pub fn claims(&self) -> &wgpu::Buffer {
-        &self.claims
+        &self.scratch.claims
     }
     /// Flip candidates, results and statuses.
     pub fn edits(&self) -> &wgpu::Buffer {
-        &self.edits
+        &self.scratch.edits
     }
 }
 
@@ -438,6 +457,33 @@ impl Operation {
             Self::Faces | Self::FaceJobs | Self::Validate(_) | Self::Legalize(_) => config,
             Self::Build => config.with_scratch_words(lanes),
             Self::Summarize => config.with_scratch_words(2 * lanes),
+        }
+    }
+}
+
+// None reserves an implicit zero buffer. Validate all supplied buffers,
+// including caller-owned reports, before allocating any missing inputs.
+#[derive(Clone, Copy)]
+struct Input<'a> {
+    name: &'static str,
+    buffer: Option<&'a wgpu::Buffer>,
+    bytes: u64,
+}
+
+impl<'a> Input<'a> {
+    fn bound(name: &'static str, buffer: &'a wgpu::Buffer, bytes: u64) -> Self {
+        Self {
+            name,
+            buffer: Some(buffer),
+            bytes,
+        }
+    }
+
+    fn materialize(self, device: &wgpu::Device) -> std::borrow::Cow<'a, wgpu::Buffer> {
+        use std::borrow::Cow;
+        match self.buffer {
+            Some(buffer) => Cow::Borrowed(buffer),
+            None => Cow::Owned(storage(device, self.name, self.bytes)),
         }
     }
 }
@@ -525,77 +571,80 @@ impl ReportKernel {
         claims: Option<&wgpu::Buffer>,
         output: Option<&wgpu::Buffer>,
     ) -> Result<ReportPass<R>, SetupError> {
-        let mesh_input = ("mesh", mesh, bytes(layout.sizes().mesh_words));
+        let mesh_input = Input::bound("mesh", mesh, bytes(layout.sizes().mesh_words));
         if let Some(claims) = claims {
             let words = layout.validation_claim_words();
             self.bind_reports(
                 layout,
-                &[mesh_input, ("claims", claims, bytes(words))],
+                [mesh_input, Input::bound("claims", claims, bytes(words))],
                 output,
             )
         } else {
-            self.bind_reports(layout, &[mesh_input], output)
+            self.bind_reports(layout, [mesh_input], output)
         }
     }
 
-    fn bind_reports<R>(
+    fn bind_reports<R, const N: usize>(
         &self,
         layout: &BatchLayout,
-        inputs: &[(&'static str, &wgpu::Buffer, u64)],
+        inputs: [Input<'_>; N],
         output: Option<&wgpu::Buffer>,
     ) -> Result<ReportPass<R>, SetupError> {
         self.bind_scheduled(layout, inputs, output, None)
     }
 
-    fn bind_scheduled<R>(
+    fn bind_scheduled<R, const N: usize>(
         &self,
         layout: &BatchLayout,
-        inputs: &[(&'static str, &wgpu::Buffer, u64)],
+        inputs: [Input<'_>; N],
         output: Option<&wgpu::Buffer>,
         jobs: Option<&[[u32; 3]]>,
     ) -> Result<ReportPass<R>, SetupError> {
         let limits = self.device.limits();
         let count = groups(layout, &limits)?;
-        for (i, &(name, buffer, needed)) in inputs.iter().enumerate() {
-            if output == Some(buffer) || inputs[..i].iter().any(|&(_, other, _)| other == buffer) {
-                return Err(SetupError::AliasedBuffers);
+        for (i, input) in inputs.iter().enumerate() {
+            if let Some(buffer) = input.buffer {
+                if output == Some(buffer) || inputs[..i].iter().any(|b| b.buffer == Some(buffer)) {
+                    return Err(SetupError::AliasedBuffers);
+                }
+                binding(input.name, buffer, input.bytes, &limits)?;
+            } else {
+                require(input.name, input.bytes, storage_limit(&limits))?;
             }
-            binding(name, buffer, needed, &limits)?;
         }
         let size = u64::from(count.max(1)) * self.op.report_words() as u64 * 4;
         require("report bytes", size, storage_limit(&limits))?;
-        let reports = if let Some(buffer) = output {
+        if let Some(buffer) = output {
             binding("reports", buffer, size, &limits)?;
-            buffer.clone()
-        } else {
-            storage(&self.device, "flat reports", size)
-        };
+        }
         let workgroups = jobs.map_or(count as u64, |j| j.len() as u64);
         require(
             "dispatch groups",
             workgroups,
             u64::from(limits.max_compute_workgroups_per_dimension),
         )?;
-        let schedule = if let Some(jobs) = jobs {
+        if let Some(jobs) = jobs {
             require(
                 "schedule bytes",
                 size_of_val(jobs) as u64,
                 storage_limit(&limits),
             )?;
-            Some(
-                self.device
-                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("face jobs"),
-                        contents: bytemuck::cast_slice(jobs),
-                        usage: wgpu::BufferUsages::STORAGE,
-                    }),
-            )
-        } else {
-            None
-        };
-        let entries: Vec<_> = inputs
+        }
+        let buffers = inputs.map(|input| input.materialize(&self.device));
+        let reports = output
+            .cloned()
+            .unwrap_or_else(|| storage(&self.device, "flat reports", size));
+        let schedule = jobs.map(|jobs| {
+            self.device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("face jobs"),
+                    contents: bytemuck::cast_slice(jobs),
+                    usage: wgpu::BufferUsages::STORAGE,
+                })
+        });
+        let entries: Vec<_> = buffers
             .iter()
-            .map(|&(_, b, _)| b)
+            .map(|buffer| buffer.as_ref())
             .chain([&reports])
             .chain(schedule.as_ref())
             .enumerate()
@@ -728,6 +777,7 @@ pub type ValidationPass = ReportPass<ValidationReport>;
 pub type SummaryPass = ReportPass<SummaryReport>;
 
 /// Bound resources for a reusable dispatch producing reports of type R.
+#[must_use = "call encode on the prepared pass to record the GPU operation"]
 #[derive(Debug)]
 pub struct ReportPass<R> {
     pipeline: wgpu::ComputePipeline,

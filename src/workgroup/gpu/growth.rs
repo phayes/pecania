@@ -114,7 +114,7 @@ impl GpuBatch {
     ///
     /// ```no_run
     /// use mopmesh::{ElementKind, workgroup::{Counts, gpu::{AttributeCopy, GpuBatch, GrowthError}}, wgpu};
-    /// fn grow(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder,
+    /// fn grow(encoder: &mut wgpu::CommandEncoder,
     ///         gpu: &GpuBatch, capacities: &[Counts], positions: &wgpu::Buffer,
     ///         larger: &wgpu::Buffer) -> Result<GpuBatch, GrowthError> {
     ///     let copies = [AttributeCopy {
@@ -123,13 +123,12 @@ impl GpuBatch {
     ///         source: positions,
     ///         destination: larger,
     ///     }];
-    ///     let growth = gpu.prepare_growth(device, capacities, &copies)?;
+    ///     let growth = gpu.prepare_growth(capacities, &copies)?;
     ///     Ok(growth.encode(encoder))
     /// }
     /// ```
     pub fn prepare_growth<'a>(
         &'a self,
-        device: &wgpu::Device,
         capacities: &[Counts],
         attributes: &[AttributeCopy<'a>],
     ) -> Result<Growth<'a>, GrowthError> {
@@ -137,7 +136,7 @@ impl GpuBatch {
             .layout
             .grow_to(capacities)
             .map_err(GrowthError::Layout)?;
-        let limits = device.limits();
+        let limits = self.scratch.defaults.device.limits();
         Self::check_limits(&layout, &limits).map_err(GrowthError::Storage)?;
         let owned = [self.mesh(), self.claims(), self.edits()];
         for (i, a) in attributes.iter().enumerate() {
@@ -160,7 +159,7 @@ impl GpuBatch {
             a.check(self.layout.sizes().rows, layout.sizes().rows, &limits)
                 .map_err(issue)?;
         }
-        let (destination, prefix) = Self::with_prefix(device, layout);
+        let (destination, prefix) = self.with_prefix(layout);
         Ok(Growth {
             source: self,
             destination,

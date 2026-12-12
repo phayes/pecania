@@ -35,15 +35,14 @@ characteristic one. Here is the recording step with an existing device
 and command encoder.
 
 ```rust
-use mopmesh::workgroup::{Batch, MeshInput, gpu::{GpuBatch, Summarizer}};
+use mopmesh::workgroup::{Batch, MeshInput};
 
 let batch = Batch::build(&[
     MeshInput::new(4, &[[0, 1, 2], [0, 2, 3]]),
     MeshInput::new(4, &[[0, 1, 2]]),
 ])?;
-let gpu = GpuBatch::upload(&device, &batch)?;
-let summarize = Summarizer::new(&device, 64)?;
-let pass = summarize.for_batch(&gpu)?;
+let gpu = batch.upload(&device)?;
+let pass = gpu.summarize()?;
 pass.encode(&mut encoder);
 // Bind pass.reports() in a later pass, or copy pass.output_bytes() for readback.
 ```
@@ -51,6 +50,18 @@ pass.encode(&mut encoder);
 The builder validates connectivity. The runtime prepares storage,
 pipelines and bindings. You submit the encoder. If another producer writes
 topology, [validate it](#upload-and-validate-with-wgpu) before use.
+
+The [default passes](src/workgroup/gpu/defaults.rs) use 64 lanes.
+`gpu.validate()`, `gpu.summarize()` and `gpu.legalize(...)` prepare
+reusable commands. Each operation builds its pipeline on first use.
+Batches sharing scratch and batches grown from them reuse those
+pipelines. Each call prepares fresh bindings and report storage, so
+you can retain separate before and after results. Keep the pass and
+call `encode` again to reuse all its resources. Consume or copy its
+previous results first. Each `batch.upload(&device)` starts a fresh cache.
+For repeated uploads, [reuse a runtime](#reuse-pipelines-across-uploads).
+Use an explicit [Summarizer](#record-a-live-summary) to choose another
+workgroup size.
 
 | Example | What it adds |
 |---|---|
@@ -213,14 +224,14 @@ requirements, or call `Batch::build(&meshes)` to pack immediately.
 
 ```rust
 use mopmesh::ElementKind;
-use mopmesh::workgroup::{AttributeBinding, BatchPlan, Counts, MeshInput};
+use mopmesh::workgroup::{AttributeBinding, Batch, Counts, MeshInput};
 
 let triangles = [[0, 1, 2]];
 let meshes = [
     MeshInput::new(3, &triangles).with_spare(Counts { vertices: 1, edges: 3, faces: 2 }),
     MeshInput::new(4, &triangles), // one isolated vertex
 ];
-let plan = BatchPlan::new(&meshes)?;
+let plan = Batch::plan(&meshes)?;
 let sizes = plan.layout().sizes();
 let second = plan.layout().meshes()[1];
 assert_eq!(second.vertex_base, 4);
@@ -228,7 +239,7 @@ let corners = sizes.rows.faces.checked_mul(3).expect("corner count fits");
 plan.layout().check_attributes(&[
     AttributeBinding { kind: ElementKind::Face, len: corners, stride: 3 },
 ])?;
-let batch = plan.pack()?;
+let batch = plan.build()?;
 assert_eq!(batch.words().len(), sizes.mesh_words as usize);
 ```
 
@@ -252,11 +263,8 @@ packing when the input size is uncertain. After packing, a typical
 sequence is
 
 ```rust
-use mopmesh::workgroup::gpu::{GpuBatch, Validator};
-
-let buffers = GpuBatch::upload(&device, &batch)?;
-let validator = Validator::new(&device, 128)?; // reuse per device
-let check = validator.for_batch(&buffers)?;   // reuse per batch
+let buffers = batch.upload(&device)?;
+let check = buffers.validate()?;
 check.encode(&mut encoder);
 // Bind check.reports() in your next pass and require VALIDATION_OK.
 ```
@@ -268,6 +276,8 @@ concurrent writers. Every validation replaces all report slots. Consume
 or copy each result before reusing the pass. For readback, decode each
 slot with `mopmesh::workgroup::ValidationReport::from_bytes` or `from_words`.
 
+For a reusable pipeline with a chosen lane count, call
+`Validator::new(&device, 128)?` and `validator.for_batch(&buffers)?`.
 To use your own storage, call `BatchLayout::from_words` to check disjoint
 ranges and `validator.prepare(&layout, &mesh, &claims)` to bind whole
 buffers. The topology rows can be untrusted. Keep the validated header,
@@ -275,22 +285,45 @@ offsets, bases and capacities fixed. Validate the layout again if a
 producer can change them. The shader cannot check overlap between meshes.
 See the [GPU integration tests](tests/flat_gpu.rs).
 
-### Share scratch between ordered batches
+### Reuse pipelines across uploads
 
-`GpuBatch::upload` and `GpuBatch::allocate_empty` give each batch
-private storage. If batches run in order on one queue, create one
-[`BatchScratch`](src/workgroup/gpu.rs) for their layouts. It owns the device
-handle and two work buffers. Each batch keeps its own topology.
+Keep one [`Runtime`](src/workgroup/gpu/defaults.rs) for the device.
+Its clones and batches share the default pipelines. Each upload has
+private topology, claims and edits. The application owns the queue.
 
 ```rust
-use mopmesh::workgroup::gpu::{BatchScratch, Validator};
+use mopmesh::workgroup::gpu::Runtime;
+
+let runtime = Runtime::new(&device);
+let a = runtime.upload(&batch)?;
+let b = runtime.upload(&other)?;
+let first = a.summarize()?;
+let second = b.summarize()?;
+first.encode(&mut encoder);
+second.encode(&mut encoder);
+```
+
+Use `runtime.allocate_empty(&mut encoder, &capacities)` to build on
+the GPU or `runtime.scratch(&layouts)` for ordered scratch reuse.
+If wgpu reports a pipeline creation failure through an error scope,
+use a fresh runtime or an explicit pipeline after recovery.
+
+### Share scratch between ordered batches
+
+`batch.upload(&device)` and `GpuBatch::allocate_empty` give each batch
+private storage. If batches run in order on one queue, create one
+[`BatchScratch`](src/workgroup/gpu.rs) for their layouts. It owns the device
+handle and two work buffers. Cloning the handle shares both buffers.
+Each batch keeps its own topology.
+
+```rust
+use mopmesh::workgroup::gpu::BatchScratch;
 
 let scratch = BatchScratch::new(&device, &[batch.layout(), other.layout()])?;
 let a = scratch.upload(&batch)?;
 let b = scratch.upload(&other)?;
-let validator = Validator::new(&device, 64)?;
-let check_a = validator.for_batch(&a)?;
-let check_b = validator.for_batch(&b)?;
+let check_a = a.validate()?;
+let check_b = b.validate()?;
 check_a.encode(&mut encoder);
 check_b.encode(&mut encoder);
 // The two reports are separate. The temporary claims are shared.
@@ -539,18 +572,25 @@ protected diagonal. Both end with zero outstanding requests. All three
 passes share a submission.
 
 ```rust
-use mopmesh::workgroup::gpu::GridLegalizer;
+use mopmesh::workgroup::gpu::GridAttributes;
 
-let legalize = GridLegalizer::new(&device, 64, 16)?;
-let edit = legalize.for_batch(&buffers, &points, Some(&protected_edges))?;
+let grid = GridAttributes::new(&points).protected_edges(&protected_edges);
+let edit = gpu.legalize(grid)?;
 edit.encode(&mut encoder);
 ```
 
 Use one `[i32; 2]` per vertex and one `u32` per edge, sized for capacity
-and placed at the layout's attribute bases. A nonzero edge flag preserves
-the edge. Pass `None` to allocate a zero-filled table during setup.
+and placed at the layout's attribute bases. Bind at least one element
+per buffer even when its capacity is zero. A nonzero edge flag preserves
+the edge. For an unconstrained mesh use `gpu.legalize(&points)?`. That
+form allocates a zero-filled flag table during setup. The default limit
+is 16 passes that change the mesh. To select another limit or share a
+pipeline across independent uploads, create a `GridLegalizer` with
+`GridConfig::default().lanes(128).pass_limit(8)`, then call
+`legalizer.for_batch(&gpu, grid)?`.
 For application-owned topology and scratch, call `prepare` or
-`prepare_into` with a checked layout and `GridBuffers`.
+`prepare_into` with a checked layout and
+`GridBuffers { mesh, claims, edits, attributes: grid }`.
 
 Supply a planar triangulation with no crossing edges, coincident surface
 vertices or overlapping triangles. The [kernel](shaders/kernels/legalize.wesl)
@@ -924,7 +964,7 @@ buffers on the host and copies the live batch on the GPU.
 1. Call `gpu.layout().grow_to(&capacities)` with one absolute
    `Counts` per mesh. Include all old capacity, even if it was spare at
    upload. Use the returned sizes to allocate new application arrays.
-2. Pass `gpu.prepare_growth(device, &capacities, &copies)` one
+2. Pass `gpu.prepare_growth(&capacities, &copies)` one
    `AttributeCopy` per array to keep. Each copy needs a whole storage
    source with `COPY_SRC` and a distinct whole storage destination with
    `COPY_DST`. Use a positive four-byte-aligned row size. For corner UVs

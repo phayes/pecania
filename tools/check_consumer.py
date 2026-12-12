@@ -166,6 +166,7 @@ def check_host(library, readme, app, gpu):
     examples = [
         "## Run a query from Rust",
         "### Upload and validate with wgpu",
+        "### Reuse pipelines across uploads",
         "### Share scratch between ordered batches",
         "### Require a simplicial surface",
         "### Build small meshes from GPU triangle buffers",

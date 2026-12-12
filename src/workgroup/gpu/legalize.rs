@@ -1,7 +1,79 @@
 use super::{
-    BatchLayout, GpuBatch, LegalizationReport, Operation, ReportKernel, ReportPass, SetupError,
-    bytes, require, storage, storage_limit,
+    BatchLayout, DEFAULT_LANES, GpuBatch, Input, LegalizationReport, Operation, ReportKernel,
+    ReportPass, SetupError, bytes,
 };
+
+/// Pipeline settings for [GridLegalizer]. Defaults to [DEFAULT_LANES]
+/// lanes and up to 16 passes that change the mesh.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct GridConfig {
+    /// Invocations per mesh.
+    pub lanes: u32,
+    /// Maximum number of passes that change a mesh in one call.
+    pub pass_limit: u32,
+}
+
+impl Default for GridConfig {
+    fn default() -> Self {
+        Self {
+            lanes: DEFAULT_LANES,
+            pass_limit: 16,
+        }
+    }
+}
+
+impl GridConfig {
+    /// Choose a linear workgroup size. Checked during pipeline creation.
+    #[must_use]
+    pub fn lanes(self, lanes: u32) -> Self {
+        Self { lanes, ..self }
+    }
+
+    /// Zero inspects only. A final scan counts requests even at the limit.
+    #[must_use]
+    pub fn pass_limit(self, pass_limit: u32) -> Self {
+        Self { pass_limit, ..self }
+    }
+}
+
+/// Application-owned projection and constraints for [GpuBatch::legalize].
+/// Use whole, distinct storage buffers from the batch's device.
+/// Bind at least one point and, if supplied, one flag even for an empty batch.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct GridAttributes<'a> {
+    /// One projected `[i32; 2]` per vertex of capacity, at each vertex base.
+    pub points: &'a wgpu::Buffer,
+    /// One u32 per edge of capacity, at each edge base. Any nonzero value
+    /// protects that edge. None creates a zero-filled table during setup.
+    pub protected_edges: Option<&'a wgpu::Buffer>,
+}
+
+impl<'a> GridAttributes<'a> {
+    /// Start with no protected edges.
+    pub fn new(points: &'a wgpu::Buffer) -> Self {
+        Self {
+            points,
+            protected_edges: None,
+        }
+    }
+
+    /// Preserve edges marked by the caller.
+    #[must_use]
+    pub fn protected_edges(self, flags: &'a wgpu::Buffer) -> Self {
+        Self {
+            protected_edges: Some(flags),
+            ..self
+        }
+    }
+}
+
+impl<'a> From<&'a wgpu::Buffer> for GridAttributes<'a> {
+    fn from(points: &'a wgpu::Buffer) -> Self {
+        Self::new(points)
+    }
+}
 
 /// Whole storage buffers for one projected edit pass. Buffers must be
 /// distinct. Use the same checked layout and device throughout the pass.
@@ -13,11 +85,8 @@ pub struct GridBuffers<'a> {
     pub claims: &'a wgpu::Buffer,
     /// Ordinary scratch of at least the layout's edit size.
     pub edits: &'a wgpu::Buffer,
-    /// One projected [i32; 2] per vertex of capacity, at each vertex base.
-    pub points: &'a wgpu::Buffer,
-    /// One u32 per edge of capacity at each edge base. Any nonzero value
-    /// protects that edge. None creates a zero-filled table during setup.
-    pub protected_edges: Option<&'a wgpu::Buffer>,
+    /// Projection and optional protected edges.
+    pub attributes: GridAttributes<'a>,
 }
 
 /// Legalize unprotected diagonals in a consistently wound planar triangulation.
@@ -46,19 +115,16 @@ impl GridLegalizer {
     /// Override 1000 sets the pass limit and defaults to 16.
     pub const WGSL: &'static str = include_str!(concat!(env!("OUT_DIR"), "/flat_legalize.wgsl"));
 
-    /// Limit the number of passes that change a mesh in one dispatch.
-    /// Zero inspects the topology and counts requests without editing.
-    /// A final scan reports any remaining work even at the limit.
-    pub fn new(device: &wgpu::Device, lanes: u32, pass_limit: u32) -> Result<Self, SetupError> {
-        ReportKernel::new(device, Operation::Legalize(pass_limit), lanes).map(Self)
+    /// Prepare one reusable pipeline for the given workgroup size and budget.
+    pub fn new(device: &wgpu::Device, config: GridConfig) -> Result<Self, SetupError> {
+        ReportKernel::new(device, Operation::Legalize(config.pass_limit), config.lanes).map(Self)
     }
 
     /// Use uploaded topology and caller-owned grid coordinates and flags.
-    pub fn for_batch(
+    pub fn for_batch<'a>(
         &self,
         batch: &GpuBatch,
-        points: &wgpu::Buffer,
-        protected_edges: Option<&wgpu::Buffer>,
+        attributes: impl Into<GridAttributes<'a>>,
     ) -> Result<LegalizationPass, SetupError> {
         self.prepare(
             batch.layout(),
@@ -66,8 +132,7 @@ impl GridLegalizer {
                 mesh: batch.mesh(),
                 claims: batch.claims(),
                 edits: batch.edits(),
-                points,
-                protected_edges,
+                attributes: attributes.into(),
             },
         )
     }
@@ -100,32 +165,22 @@ impl GridLegalizer {
         reports: Option<&wgpu::Buffer>,
     ) -> Result<LegalizationPass, SetupError> {
         let sizes = layout.sizes();
-        let edge_bytes = bytes(sizes.rows.edges);
-        let device = &self.0.device;
-        require(
-            "protected edges",
-            edge_bytes,
-            storage_limit(&device.limits()),
-        )?;
-        let unlocked;
-        let flags = if let Some(buffer) = inputs.protected_edges {
-            buffer
-        } else {
-            unlocked = storage(device, "unprotected edges", edge_bytes);
-            &unlocked
-        };
         self.0.bind_reports(
             layout,
-            &[
-                ("mesh", inputs.mesh, bytes(sizes.mesh_words)),
-                ("claims", inputs.claims, bytes(sizes.claim_words)),
-                ("edits", inputs.edits, bytes(sizes.edit_words)),
-                (
+            [
+                Input::bound("mesh", inputs.mesh, bytes(sizes.mesh_words)),
+                Input::bound("claims", inputs.claims, bytes(sizes.claim_words)),
+                Input::bound("edits", inputs.edits, bytes(sizes.edit_words)),
+                Input::bound(
                     "points",
-                    inputs.points,
+                    inputs.attributes.points,
                     8 * u64::from(sizes.rows.vertices.max(1)),
                 ),
-                ("protected edges", flags, edge_bytes),
+                Input {
+                    name: "protected edges",
+                    buffer: inputs.attributes.protected_edges,
+                    bytes: bytes(sizes.rows.edges),
+                },
             ],
             reports,
         )

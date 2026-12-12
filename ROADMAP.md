@@ -72,6 +72,13 @@ reveal better names, signatures, resource lifetimes or error handling.
    pipelines, borrowed buffers and explicit preparation. Prove both paths
    agree, allocate no GPU resources while encoding and leave submission
    and readback to the caller.
+   - [x] [Default operations](src/workgroup/gpu/defaults.rs) cover validation,
+     summaries and legalization. A [runtime](README.md#reuse-pipelines-across-uploads)
+     shares the pipelines across independent uploads. [GPU tests](tests/flat_defaults.rs)
+     compare both paths and count resources across reuse and growth.
+   - [ ] Prepare typed report copies and decode them after explicit submission.
+   - [ ] Remove packed-word indexing from the consumer examples with local
+     edge lookup and checked attribute addressing.
 5. [ ] **Define attribute transfer through edits.** Start with a protected
    seam and a continuous flip, then an interior and a boundary split.
    Check provenance, dirty rows, capacity refusals and relocation against

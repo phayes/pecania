@@ -1,0 +1,141 @@
+//! Device-scoped pipelines. Every preparation gets independent bindings and output.
+use super::{
+    Batch, BatchLayout, BatchScratch, Counts, GpuBatch, GridAttributes, GridConfig, GridLegalizer,
+    LegalizationPass, SetupError, Summarizer, SummaryPass, ValidationPass, Validator,
+};
+use std::sync::{Arc, OnceLock};
+
+/// Default linear workgroup size for validation, summaries and legalization.
+pub const DEFAULT_LANES: u32 = 64;
+
+// Only immutable device-limit checks can fail here. Attribute and output
+// binding errors belong to the individual pass and must never be cached.
+type Pipeline<T> = OnceLock<Result<T, SetupError>>;
+
+#[derive(Debug)]
+pub(super) struct Defaults {
+    pub(super) device: wgpu::Device,
+    validation: Pipeline<Validator>,
+    summary: Pipeline<Summarizer>,
+    legalization: Pipeline<GridLegalizer>,
+}
+
+/// Shared default pipelines for batches on one device.
+///
+/// Use this when uploading multiple batches. Clones and batches created
+/// from this runtime share the same lazy pipelines. Each upload has
+/// private topology and scratch unless you opt into [Self::scratch].
+/// There is no global cache and this handle does not own a queue.
+///
+/// Backend errors follow wgpu's error handling. If pipeline creation
+/// fails inside a device error scope, discard the affected runtime
+/// and its batches, or use a new explicit pipeline after recovery.
+///
+/// ```no_run
+/// use mopmesh::{wgpu, workgroup::{Batch, gpu::{Runtime, SetupError}}};
+/// fn record(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder,
+///           batches: &[Batch]) -> Result<Vec<wgpu::Buffer>, SetupError> {
+///     let runtime = Runtime::new(device);
+///     let mut reports = Vec::new();
+///     for batch in batches {
+///         let pass = runtime.upload(batch)?.summarize()?;
+///         pass.encode(encoder);
+///         reports.push(pass.reports().clone());
+///     }
+///     Ok(reports)
+/// }
+/// ```
+#[derive(Clone, Debug)]
+pub struct Runtime(Arc<Defaults>);
+
+impl Runtime {
+    /// Retain the device. No GPU allocations or compilation until first use.
+    pub fn new(device: &wgpu::Device) -> Self {
+        Self(Arc::new(Defaults {
+            device: device.clone(),
+            validation: OnceLock::new(),
+            summary: OnceLock::new(),
+            legalization: OnceLock::new(),
+        }))
+    }
+
+    /// Upload validated topology with private scratch and shared pipelines.
+    pub fn upload(&self, batch: &Batch) -> Result<GpuBatch, SetupError> {
+        Ok(self.scratch(&[batch.layout()])?.upload_checked(batch))
+    }
+
+    /// Like [GpuBatch::allocate_empty] with shared pipelines and private scratch.
+    pub fn allocate_empty(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        capacities: &[Counts],
+    ) -> Result<GpuBatch, SetupError> {
+        let layout = BatchLayout::empty(capacities).map_err(SetupError::Layout)?;
+        Ok(self.scratch(&[&layout])?.initialize(encoder, layout))
+    }
+
+    /// Reserve shared scratch for batches that will run in order.
+    pub fn scratch(&self, layouts: &[&BatchLayout]) -> Result<BatchScratch, SetupError> {
+        let (claims, edits) = BatchScratch::requirements(layouts, &self.0.device.limits())?;
+        Ok(BatchScratch::allocate(self.0.clone(), claims, edits))
+    }
+}
+
+impl Batch {
+    /// Upload this validated batch with private scratch. Requires
+    /// `workgroup-gpu`. No pipeline is built until an operation needs it.
+    /// For multiple uploads, [Runtime::upload] also reuses the pipelines.
+    /// Use [BatchScratch::upload] for ordered batches sharing scratch.
+    pub fn upload(&self, device: &wgpu::Device) -> Result<GpuBatch, SetupError> {
+        Runtime::new(device).upload(self)
+    }
+}
+
+impl GpuBatch {
+    /// Prepare a topology check using the default [crate::workgroup::ValidationRules].
+    /// Each call allocates fresh reports. Encode the pass to run it.
+    /// Order uses of shared [BatchScratch] on a single queue.
+    pub fn validate(&self) -> Result<ValidationPass, SetupError> {
+        let defaults = &self.scratch.defaults;
+        defaults
+            .validation
+            .get_or_init(|| Validator::new(&defaults.device, DEFAULT_LANES))
+            .as_ref()
+            .map_err(Clone::clone)?
+            .for_batch(self)
+    }
+
+    /// Prepare a live topology summary of each validated mesh.
+    /// Each call allocates fresh reports. Encode the pass to run it.
+    pub fn summarize(&self) -> Result<SummaryPass, SetupError> {
+        let defaults = &self.scratch.defaults;
+        defaults
+            .summary
+            .get_or_init(|| Summarizer::new(&defaults.device, DEFAULT_LANES))
+            .as_ref()
+            .map_err(Clone::clone)?
+            .for_batch(self)
+    }
+
+    /// Prepare [GridLegalizer] with [GridConfig::default]. Pass a buffer
+    /// of integer grid points or [GridAttributes] with protected edges.
+    /// Supply a planar embedding. This topology-only operation cannot
+    /// transfer edge, face or corner attributes.
+    ///
+    /// Each call allocates fresh reports and, when omitted, a zero-filled
+    /// flag table. Encode the pass to run it. Reuse the prepared pass to
+    /// avoid allocations and consume its results before overwriting them.
+    /// Order uses of shared [BatchScratch] on a single queue.
+    pub fn legalize<'a>(
+        &self,
+        attributes: impl Into<GridAttributes<'a>>,
+    ) -> Result<LegalizationPass, SetupError> {
+        let defaults = &self.scratch.defaults;
+        defaults
+            .legalization
+            .get_or_init(|| GridLegalizer::new(&defaults.device, GridConfig::default()))
+            .as_ref()
+            .map_err(Clone::clone)?
+            .for_batch(self, attributes)
+    }
+}

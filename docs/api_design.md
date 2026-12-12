@@ -126,8 +126,9 @@ isolated vertices separately. Rust includes both in the live vertex count.
 After a successful run, try a bad descriptor and then short scratch.
 Neither failure may expose the previous success.
 
-**Today** the [Rust example](../examples/summary.rs) uses `GpuBatch::upload`,
-`Summarizer::new` and `for_batch`. The [custom shader](../examples/shaders/workgroup_counts.wesl)
+**Today** the [Rust example](../examples/summary.rs) uses `batch.upload(&device)`
+and `gpu.summarize()`. It still handles the readback buffer explicitly.
+The [custom shader](../examples/shaders/workgroup_counts.wesl)
 and [packaged kernel](../shaders/kernels/summary.wesl) now call
 [`summarize_mesh`](../shaders/workgroup/summary.wesl). See the
 [working WESL example](../README.md#summarize-a-mesh-in-wesl) for
@@ -154,7 +155,7 @@ let protected = app::storage(&device, flags.as_slice());
 let gpu = meshes.upload(&device)?;
 let attributes = GridAttributes::new(&positions).protected_edges(&protected);
 let before = gpu.summarize()?;
-let edit = gpu.legalize(&attributes)?;
+let edit = gpu.legalize(attributes)?;
 let after = gpu.summarize()?;
 
 before.encode(&mut encoder);
@@ -180,7 +181,7 @@ use mopmesh::workgroup::gpu::{GridConfig, GridLegalizer};
 
 let config = GridConfig::default().lanes(128).pass_limit(16);
 let legalizer = GridLegalizer::new(&device, config)?;
-let edit = legalizer.prepare(&gpu, &attributes)?;
+let edit = legalizer.for_batch(&gpu, attributes)?;
 ```
 
 **Aspirational WESL.** Use the complete algorithm in a larger compute
@@ -232,8 +233,9 @@ span and triangle area cannot rule out overlapping triangles. This
 operation preserves protected edges and vertex data. If an edge, face or
 corner carries additional meaning, use a custom edit policy.
 
-**Today** the [Rust example](../examples/legalize.rs) uses a prepared
-`GridLegalizer` and explicit edge flags. The [packaged kernel](../shaders/kernels/legalize.wesl)
+**Today** the [Rust example](../examples/legalize.rs) passes `GridAttributes`
+by value to `gpu.legalize`. It still locates the diagonal in the packed
+words. The [packaged kernel](../shaders/kernels/legalize.wesl)
 and a [custom shader](../examples/shaders/workgroup_legalize.wesl) both
 call `workgroup::legalize::legalize_mesh`. The custom shader uses a
 per-mesh budget and returns a summary after the edit. The local predicates
@@ -385,9 +387,11 @@ for custom ranks or grouped publication.
   submit, wait or map. A convenience like `gpu.legalize(&positions)?` should
   prepare the same operation as the explicit path, with safe defaults.
 - Keep the reusable pipeline distinct from bindings for a particular batch.
-  Decide during implementation whether convenience calls retain a device
-  handle or need an explicit runtime object. Verify that repeated use does
-  not silently rebuild pipelines or introduce a global cache.
+  The [default operations](../src/workgroup/gpu/defaults.rs) retain a
+  device handle. A [runtime](../README.md#reuse-pipelines-across-uploads)
+  shares those pipelines across independent uploads, shared scratch and
+  growth. The [resource tests](../tests/flat_defaults.rs) check repeated
+  preparation and recording. One-off uploads have separate caches.
 - Offer borrowed topology, scratch, attributes and report buffers. Check
   usages, aliasing, strides, exact bound lengths and device limits before
   encoding. Share scratch only across [ordered uses](../README.md#share-scratch-between-ordered-batches).

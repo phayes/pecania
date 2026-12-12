@@ -14,7 +14,7 @@ fn plan_a_mixed_batch_and_bind_caller_arrays() {
         edges: 3,
         faces: 2,
     };
-    let plan = BatchPlan::new(&[
+    let plan = Batch::plan(&[
         MeshInput::new(0, &[]),
         MeshInput::new(3, &TRIANGLE).with_spare(spare),
         MeshInput::new(4, &TRIANGLE),
@@ -59,7 +59,7 @@ fn plan_a_mixed_batch_and_bind_caller_arrays() {
         })
     );
     arrays[1].len += 1;
-    let batch = plan.pack().unwrap();
+    let batch = plan.build().unwrap();
     assert_eq!(&layout, batch.layout());
     assert_eq!(batch.words().len(), sizes.mesh_words as usize);
     assert_eq!(batch.words()[d.ve as usize + 3], INVALID);
@@ -118,7 +118,7 @@ fn plan_rejects_impossible_topology_and_scratch_before_packing() {
         assert_eq!(BatchPlan::new(&[mesh]).unwrap_err(), LayoutError::TooLarge);
     }
     // No positions or vertex-indexed temporaries needed to size this batch.
-    let plan = BatchPlan::new(&[MeshInput::new(1_000_000_000, &TRIANGLE)]).unwrap();
+    let plan = Batch::plan(&[MeshInput::new(1_000_000_000, &TRIANGLE)]).unwrap();
     assert_eq!(plan.layout().sizes().rows.vertices, 1_000_000_000);
 }
 
@@ -255,7 +255,7 @@ fn growth_planning_preserves_the_upload_snapshot_and_checks_every_capacity() {
         edges: 3,
         faces: 2,
     });
-    let plan = BatchPlan::new(&[mesh, mesh]).unwrap();
+    let plan = Batch::plan(&[mesh, mesh]).unwrap();
     let layout = plan.layout();
     assert_eq!(layout.grow_to(&[old, old]).unwrap(), *layout);
     for (kind, shrink) in [

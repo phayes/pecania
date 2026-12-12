@@ -2,11 +2,13 @@
 //!
 //! Plan storage before allocating it, or use [`Batch::build`] directly.
 //! Vertex IDs are local to each mesh. The caller owns all attributes.
+//! With the default `workgroup-gpu` feature, call `batch.upload(&device)`
+//! for one batch or use `gpu::Runtime` to share pipelines across uploads.
 //!
 //! ```
-//! use mopmesh::workgroup::{BatchPlan, Counts, MeshInput};
+//! use mopmesh::workgroup::{Batch, Counts, MeshInput};
 //! let triangle = [[0, 1, 2]];
-//! let plan = BatchPlan::new(&[
+//! let plan = Batch::plan(&[
 //!     MeshInput::new(3, &triangle).with_spare(Counts { vertices: 1, edges: 3, faces: 2 }),
 //!     MeshInput::new(4, &triangle), // includes an isolated vertex
 //! ])?;
@@ -15,7 +17,7 @@
 //! let second = plan.layout().meshes()[1];
 //! positions[second.vertex_base as usize] = [1., 2., 3.];
 //! assert_eq!(second.vertex_base, 4);
-//! let batch = plan.pack()?;
+//! let batch = plan.build()?;
 //! assert_eq!(batch.words().len(), sizes.mesh_words as usize);
 //! # Ok::<(), mopmesh::workgroup::LayoutError>(())
 //! ```
@@ -343,7 +345,7 @@ impl<'a> BatchPlan<'a> {
 
     /// Materialize the plan, leaving every spare relation word INVALID.
     /// Edges receive IDs in first appearance order along face boundaries.
-    pub fn pack(self) -> Result<Batch, LayoutError> {
+    pub fn build(self) -> Result<Batch, LayoutError> {
         let sizes = self.layout.sizes();
         let mut words = Vec::new();
         words
@@ -369,9 +371,15 @@ pub struct Batch {
 }
 
 impl Batch {
+    /// Validate input and inspect capacities before allocating packed topology.
+    /// The plan borrows triangle data until [BatchPlan::build].
+    pub fn plan<'a>(inputs: &[MeshInput<'a>]) -> Result<BatchPlan<'a>, LayoutError> {
+        BatchPlan::new(inputs)
+    }
+
     /// Plan and pack indexed input in one call.
     pub fn build(inputs: &[MeshInput<'_>]) -> Result<Self, LayoutError> {
-        BatchPlan::new(inputs)?.pack()
+        Self::plan(inputs)?.build()
     }
     /// Validate and adopt a packed topology. Allows gaps and trailing
     /// padding. Inspect the returned layout before binding caller arrays.

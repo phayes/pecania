@@ -7,7 +7,10 @@ use device::{gpu_device, read_words};
 use mopmesh::wgpu::{self, util::DeviceExt};
 use mopmesh::workgroup::{
     Batch, Counts, GridError, INVALID, LegalizationReport as Report, MeshDesc, MeshInput,
-    gpu::{GpuBatch, GridBuffers, GridLegalizer, LegalizationPass, SetupError, Validator},
+    gpu::{
+        GpuBatch, GridAttributes, GridBuffers, GridConfig, GridLegalizer, LegalizationPass,
+        SetupError, Validator,
+    },
 };
 type Point = [i32; 2];
 const QUAD: [[u32; 3]; 2] = [[0, 1, 2], [0, 2, 3]];
@@ -91,10 +94,16 @@ fn custom_shader_inspects_then_edits_then_reads_the_live_revision() {
         let config = WorkgroupConfig::linear(lanes).with_scratch_words(2 * lanes);
         let kernel = support::Kernel::new(&device, &module, "update", Some(config));
         let packaged = |limit| {
-            GridLegalizer::new(&device, lanes, limit)
-                .unwrap()
-                .for_batch(&reference, &xy, Some(&locked))
-                .unwrap()
+            GridLegalizer::new(
+                &device,
+                GridConfig::default().lanes(lanes).pass_limit(limit),
+            )
+            .unwrap()
+            .for_batch(
+                &reference,
+                GridAttributes::new(&xy).protected_edges(&locked),
+            )
+            .unwrap()
         };
         let inspect = packaged(0);
         let apply = packaged(1);
@@ -277,7 +286,8 @@ fn flips_reuse_dirty_scratch_across_different_layouts() {
     let small = Batch::build(&[quad]).unwrap();
     let large = Batch::build(&[quad; 3]).unwrap();
     let scratch = BatchScratch::new(&device, &[large.layout()]).unwrap();
-    let legalizer = GridLegalizer::new(&device, 3, 1).unwrap();
+    let legalizer =
+        GridLegalizer::new(&device, GridConfig::default().lanes(3).pass_limit(1)).unwrap();
     for batch in [&small, &large, &small] {
         let n = batch.layout().meshes().len();
         let xy = storage(&device, &POINTS.repeat(n));
@@ -287,7 +297,7 @@ fn flips_reuse_dirty_scratch_across_different_layouts() {
             queue.write_buffer(buffer, 0, &vec![0xad; buffer.size() as usize]);
         }
         let execute = |gpu: &GpuBatch| {
-            let pass = legalizer.for_batch(gpu, &xy, None).unwrap();
+            let pass = legalizer.for_batch(gpu, &xy).unwrap();
             let reports = run(&device, &queue, &pass);
             // download validates the packed topology before comparison.
             (reports, download(&device, &queue, gpu))
@@ -337,9 +347,9 @@ fn zero_budget_protection_refusal_and_freshness_are_per_mesh() {
     let xy = storage(&device, &points);
     let flags = storage(&device, &locks);
     let make = |limit| {
-        GridLegalizer::new(&device, 3, limit)
+        GridLegalizer::new(&device, GridConfig::default().lanes(3).pass_limit(limit))
             .unwrap()
-            .for_batch(&gpu, &xy, Some(&flags))
+            .for_batch(&gpu, GridAttributes::new(&xy).protected_edges(&flags))
             .unwrap()
     };
     let inspect = make(0);
@@ -406,17 +416,16 @@ fn preflight_checks_the_whole_binding_before_dispatch() {
     let gpu = GpuBatch::upload(&device, &batch).unwrap();
     let xy = storage(&device, &POINTS);
     let short = storage(&device, &[0u32; 4]);
-    let legal = GridLegalizer::new(&device, 64, 1).unwrap();
+    let legal = GridLegalizer::new(&device, GridConfig::default().lanes(64).pass_limit(1)).unwrap();
     let inputs = GridBuffers {
         mesh: gpu.mesh(),
         claims: gpu.claims(),
         edits: gpu.edits(),
-        points: &xy,
-        protected_edges: None,
+        attributes: GridAttributes::new(&xy),
     };
     for result in [
-        legal.for_batch(&gpu, &short, None),
-        legal.for_batch(&gpu, &xy, Some(&short)),
+        legal.for_batch(&gpu, &short),
+        legal.for_batch(&gpu, GridAttributes::new(&xy).protected_edges(&short)),
         legal.prepare(
             gpu.layout(),
             GridBuffers {
@@ -454,7 +463,7 @@ fn preflight_checks_the_whole_binding_before_dispatch() {
     );
     assert_eq!(&words[Report::WORDS..], &[INVALID; Report::WORDS]);
     let empty = GpuBatch::upload(&device, &Batch::build(&[]).unwrap()).unwrap();
-    let skip = legal.for_batch(&empty, &xy, None).unwrap();
+    let skip = legal.for_batch(&empty, &xy).unwrap();
     assert!(skip.is_empty());
     assert_eq!(skip.output_bytes(), 0);
     assert!(run(&device, &queue, &skip).is_empty());
@@ -462,7 +471,7 @@ fn preflight_checks_the_whole_binding_before_dispatch() {
     // A nonempty dispatch still binds a dummy word for the zero-edge table.
     let no_edges = Batch::build(&[MeshInput::new(0, &[]), MeshInput::new(1, &[])]).unwrap();
     let isolated = GpuBatch::upload(&device, &no_edges).unwrap();
-    let pass = legal.for_batch(&isolated, &xy, None).unwrap();
+    let pass = legal.for_batch(&isolated, &xy).unwrap();
     let reports = run(&device, &queue, &pass);
     assert_eq!(reports.len(), 2);
     for report in reports {
@@ -552,13 +561,13 @@ fn bounded_passes_match_an_independent_scan_and_resume_to_the_same_mesh() {
     let mut reference = None;
     for lanes in [1, 3, 64, 128, 256] {
         let gpu = GpuBatch::upload(&device, &batch).unwrap();
-        let one = GridLegalizer::new(&device, lanes, 1)
+        let one = GridLegalizer::new(&device, GridConfig::default().lanes(lanes).pass_limit(1))
             .unwrap()
-            .for_batch(&gpu, &xy, Some(&protected))
+            .for_batch(&gpu, GridAttributes::new(&xy).protected_edges(&protected))
             .unwrap();
-        let more = GridLegalizer::new(&device, lanes, 128)
+        let more = GridLegalizer::new(&device, GridConfig::default().lanes(lanes).pass_limit(128))
             .unwrap()
-            .for_batch(&gpu, &xy, Some(&protected))
+            .for_batch(&gpu, GridAttributes::new(&xy).protected_edges(&protected))
             .unwrap();
         let Report::BudgetExhausted(first) = run(&device, &queue, &one)[0] else {
             panic!("one round cannot settle")
@@ -619,9 +628,9 @@ fn cocircular_fan_resume_matches_one_shot_in_both_windings_and_across_wrap() {
     let xy = storage(&device, &points);
     let protected = storage(&device, &flags);
     let make = |batch: &GpuBatch, limit| {
-        GridLegalizer::new(&device, 64, limit)
+        GridLegalizer::new(&device, GridConfig::default().lanes(64).pass_limit(limit))
             .unwrap()
-            .for_batch(batch, &xy, Some(&protected))
+            .for_batch(batch, GridAttributes::new(&xy).protected_edges(&protected))
             .unwrap()
     };
     let single = GpuBatch::upload(&device, &batch).unwrap();

@@ -5,15 +5,14 @@ mod buffers;
 
 use buffers::{device, finish, storage, take};
 use mopmesh::workgroup::{
-    Batch, LegalizationReport, MeshInput, SummaryReport,
-    gpu::{GpuBatch, GridLegalizer, Summarizer},
+    Batch, LegalizationReport, MeshInput, SummaryReport, gpu::GridAttributes,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (device, queue) = device();
     let quad = MeshInput::new(4, &[[0, 1, 2], [0, 2, 3]]);
     let batch = Batch::build(&[quad, quad])?;
-    let gpu = GpuBatch::upload(&device, &batch)?;
+    let gpu = batch.upload(&device)?;
     let points = [[0i32, 0], [2, 0], [3, 2], [0, 1]].repeat(2);
     let xy = storage(&device, "grid points", &points);
 
@@ -27,10 +26,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let locked = storage(&device, "protected edges", &flags);
-    let summarize = Summarizer::new(&device, 64)?;
-    let before = summarize.for_batch(&gpu)?;
-    let edit = GridLegalizer::new(&device, 64, 16)?.for_batch(&gpu, &xy, Some(&locked))?;
-    let after = summarize.for_batch(&gpu)?;
+    let before = gpu.summarize()?;
+    let edit = gpu.legalize(GridAttributes::new(&xy).protected_edges(&locked))?;
+    let after = gpu.summarize()?;
 
     let mut encoder = device.create_command_encoder(&Default::default());
     before.encode(&mut encoder);

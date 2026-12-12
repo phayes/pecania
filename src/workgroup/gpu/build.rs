@@ -1,6 +1,6 @@
 use super::{
-    BatchLayout, BuildReport, GpuBatch, Operation, ReportKernel, ReportPass, SetupError, bytes,
-    require,
+    BatchLayout, BuildReport, GpuBatch, Input, Operation, ReportKernel, ReportPass, SetupError,
+    bytes, require,
 };
 
 /// Inputs and destination for triangle construction. Bind distinct whole
@@ -90,16 +90,16 @@ impl TriangleBuilder {
         require("corner words", corners, u64::from(u32::MAX))?;
         self.0.bind_reports(
             layout,
-            &[
-                ("mesh", inputs.mesh, bytes(sizes.mesh_words)),
-                ("claims", inputs.claims, bytes(sizes.claim_words)),
-                ("edits", inputs.edits, bytes(sizes.edit_words)),
-                (
+            [
+                Input::bound("mesh", inputs.mesh, bytes(sizes.mesh_words)),
+                Input::bound("claims", inputs.claims, bytes(sizes.claim_words)),
+                Input::bound("edits", inputs.edits, bytes(sizes.edit_words)),
+                Input::bound(
                     "input counts",
                     inputs.counts,
                     8 * layout.meshes().len().max(1) as u64,
                 ),
-                ("triangle indices", inputs.triangles, 4 * corners.max(1)),
+                Input::bound("triangle indices", inputs.triangles, 4 * corners.max(1)),
             ],
             output,
         )
