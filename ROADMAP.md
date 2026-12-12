@@ -68,7 +68,7 @@ reveal better names, signatures, resource lifetimes or error handling.
      checks both seam endpoints, rotations, offsets and stale revisions.
      [Shader tests](tests/niffer/flat_flip.test.wesl) cover conflicts,
      refusals, revision wrap and reuse.
-4. [ ] **Simplify Rust.** Give the common path defaults and keep reusable
+4. [x] **Simplify Rust.** Give the common path defaults and keep reusable
    pipelines, borrowed buffers and explicit preparation. Prove both paths
    agree, allocate no GPU resources while encoding and leave submission
    and readback to the caller.
@@ -79,8 +79,10 @@ reveal better names, signatures, resource lifetimes or error handling.
    - [x] [Typed report copies](README.md#read-reports-on-the-cpu) let the
      application submit and drive polling. [Tests](tests/flat_readback.rs)
      exercise multiple snapshots, cancellation, refusals and reuse.
-   - [ ] Remove packed-word indexing from the consumer examples with local
-     edge lookup and checked attribute addressing.
+   - [x] [Local topology queries and attribute arrays](src/workgroup/access.rs)
+     replace packed-word indexing in the legalization and UV walkthroughs.
+     [CPU tests](tests/flat_access.rs) cover winding order, spare capacity,
+     imported gaps, reordered bases and overflow.
 5. [ ] **Define attribute transfer through edits.** Start with a protected
    seam and a continuous flip, then an interior and a boundary split.
    Check provenance, dirty rows, capacity refusals and relocation against

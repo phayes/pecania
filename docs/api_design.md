@@ -168,8 +168,10 @@ queue.submit([encoder.finish()]);
 ```
 
 The two input meshes have no spare rows, so their position arrays happen
-to be adjacent. With padding, use the planned vertex bases and capacities.
-The edge lookup uses local endpoints on **mesh 1**. A caller should never
+to be adjacent. With padding, use `vertex_values` or `vertex_row` on the layout.
+The edge lookup uses local endpoints on **mesh 1**. When reusing flags,
+`flags.as_slice_for(layout)?` also checks where each mesh stores its edges.
+A caller should never
 need to search the packed edge words just to mark a feature. For an
 unconstrained mesh, the shorthand would be `gpu.legalize(&positions)?`.
 
@@ -235,9 +237,9 @@ span and triangle area cannot rule out overlapping triangles. This
 operation preserves protected edges and vertex data. If an edge, face or
 corner carries additional meaning, use a custom edit policy.
 
-**Today** the [Rust example](../examples/legalize.rs) passes `GridAttributes`
-by value to `gpu.legalize`. It still locates the diagonal in the packed
-words. The [packaged kernel](../shaders/kernels/legalize.wesl)
+**Today** the [Rust example](../examples/legalize.rs) uses `edge_between`
+and `edge_values` as shown, and passes `GridAttributes` by value to
+`gpu.legalize`. The [packaged kernel](../shaders/kernels/legalize.wesl)
 and a [custom shader](../examples/shaders/workgroup_legalize.wesl) both
 call `workgroup::legalize::legalize_mesh`. The custom shader uses a
 per-mesh budget and returns a summary after the edit. The local predicates
@@ -363,8 +365,10 @@ vertex 0, its original diagonal and its revision. Then make only vertex 2
 discontinuous, rotate both faces and repeat with nonzero bases. A test
 that gives every corner of a vertex the same value cannot prove this.
 
-**Today** [the runnable consumer](../examples/workgroup.rs) and its
-[shader](../examples/shaders/workgroup.wesl) use the [three flip phases](../shaders/workgroup/flip.wesl)
+**Today** [the runnable consumer](../examples/workgroup.rs) prepares
+vertex and corner values before consuming the plan. It checks the
+returned face winding and UVs with [checked CPU access](../src/workgroup/access.rs).
+The [shader](../examples/shaders/workgroup.wesl) uses the [three flip phases](../shaders/workgroup/flip.wesl)
 with locks, validation and the revision guard `flip_begin_at`. The
 [Rust decoder](../src/workgroup/flip.rs) distinguishes a completed pass,
 layout refusal and stale input. Use [the lower-level sequence](../shaders/workgroup/batch.wesl)

@@ -63,6 +63,16 @@ pub struct MeshDesc {
 }
 
 impl MeshDesc {
+    // Validated layouts guarantee base + capacity fits in u32.
+    pub(super) fn attribute_range(&self, kind: crate::ElementKind) -> (u32, u32) {
+        use crate::ElementKind;
+        match kind {
+            ElementKind::Vertex => (self.vertex_base, self.vertex_capacity),
+            ElementKind::Edge => (self.edge_base, self.edge_capacity),
+            ElementKind::Face => (self.face_base, self.face_capacity),
+        }
+    }
+
     /// The descriptor's words, in the shaders' order.
     pub(crate) fn words(&self) -> [u32; DESC_WORDS] {
         [

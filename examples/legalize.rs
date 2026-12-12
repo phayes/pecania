@@ -17,15 +17,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let xy = storage(&device, "grid points", &points);
 
     // Preserve the diagonal between vertices 0 and 2 in mesh 1.
-    let mut flags = vec![0u32; batch.layout().sizes().rows.edges as usize];
-    let d = batch.layout().meshes()[1];
-    for e in 0..d.edge_count {
-        let at = (d.ev + 2 * e) as usize;
-        if matches!(batch.words()[at..at + 2], [0, 2] | [2, 0]) {
-            flags[(d.edge_base + e) as usize] = 1;
-        }
-    }
-    let locked = storage(&device, "protected edges", &flags);
+    let mut flags = batch.layout().edge_values(0u32)?;
+    let diagonal = batch.mesh(1)?.edge_between(0, 2)?;
+    flags.set(1, diagonal, 1)?;
+    let locked = storage(
+        &device,
+        "protected edges",
+        flags.as_slice_for(gpu.layout())?,
+    );
     let before = gpu.summarize()?;
     let edit = gpu.legalize(GridAttributes::new(&xy).protected_edges(&locked))?;
     let after = gpu.summarize()?;

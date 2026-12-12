@@ -132,12 +132,7 @@ pub(super) fn check_attributes(
     }
     for (mesh, d) in descs.iter().enumerate() {
         for (binding, a) in attributes.iter().enumerate() {
-            let (base, capacity) = match a.kind {
-                ElementKind::Vertex => (d.vertex_base, d.vertex_capacity),
-                ElementKind::Edge => (d.edge_base, d.edge_capacity),
-                ElementKind::Face => (d.face_base, d.face_capacity),
-            };
-            // check_layout already proved base + capacity fits in u32.
+            let (base, capacity) = d.attribute_range(a.kind);
             if capacity != 0 && base + capacity > a.len / a.stride {
                 return Err(LayoutError::AttributeRange { mesh, binding });
             }

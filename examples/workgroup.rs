@@ -93,21 +93,19 @@ struct Output {
 
 impl Demo {
     fn new(device: &wgpu::Device, measure_config: WorkgroupConfig) -> Self {
-        let topology = Batch::build(&[MeshInput::new(4, &FACES); MESHES]).unwrap();
-        let sizes = topology.layout().sizes();
-        let mut points = vec![[0; 2]; sizes.rows.vertices as usize];
-        let mut corners = vec![[0.; 2]; 3 * sizes.rows.faces as usize];
-        for (m, d) in topology.layout().meshes().iter().enumerate() {
-            for (v, [x, y]) in XY.into_iter().enumerate() {
-                points[d.vertex_base as usize + v] = [x + 10 * m as i32, y];
-            }
-            for (i, &v) in FACES.as_flattened().iter().enumerate() {
-                corners[3 * d.face_base as usize + i] = [v as f32, m as f32];
-            }
+        let plan = Batch::plan(&[MeshInput::new(4, &FACES); MESHES]).unwrap();
+        let sizes = plan.layout().sizes();
+        let mut points = plan.layout().vertex_values([0; 2]).unwrap();
+        let mut corners = plan.layout().corner_values([0.; 2]).unwrap();
+        for m in 0..MESHES {
+            let xy = XY.map(|[x, y]| [x + 10 * m as i32, y]);
+            let uv = FACES.map(|face| face.map(|v| [v as f32, m as f32]));
+            points.mesh_mut(m).unwrap().copy_from_slice(&xy);
+            corners.mesh_mut(m).unwrap().copy_from_slice(&uv);
         }
         // A seam in mesh 1. Vertex 0 has a different UV in the second face.
-        let seam = topology.layout().meshes()[1];
-        corners[3 * (seam.face_base as usize + 1)] = [7., 1.];
+        corners.set(1, 1, 0, [7., 1.]).unwrap();
+        let topology = plan.build().unwrap();
         let rows = sizes.rows;
         let length = rows.vertices.max(rows.edges).max(rows.faces);
         let lock_column = |kind| AttributeBinding {
@@ -121,16 +119,8 @@ impl Demo {
                 lock_column(ElementKind::Vertex),
                 lock_column(ElementKind::Edge),
                 lock_column(ElementKind::Face),
-                AttributeBinding {
-                    kind: ElementKind::Vertex,
-                    len: points.len() as u32,
-                    stride: 1,
-                },
-                AttributeBinding {
-                    kind: ElementKind::Face,
-                    len: corners.len() as u32,
-                    stride: 3,
-                },
+                points.binding(),
+                corners.binding(),
             ])
             .unwrap();
         let locks = storage(
@@ -138,9 +128,9 @@ impl Demo {
             "vertex, edge and face locks",
             &vec![[0u32; 3]; length as usize],
         );
-        let gpu = GpuBatch::upload(device, &topology).unwrap();
-        let positions = storage(device, "positions", &points);
-        let uv = storage(device, "UVs", &corners);
+        let gpu = topology.upload(device).unwrap();
+        let positions = storage(device, "positions", points.as_slice());
+        let uv = storage(device, "UVs", corners.as_slice());
         let results = storage(device, "results", &[u32::MAX; MESHES * RESULT_WORDS]);
         let check = Validator::new(device, LANES)
             .unwrap()
@@ -175,7 +165,7 @@ impl Demo {
         ]);
         Self {
             topology,
-            corners,
+            corners: corners.into_vec(),
             gpu,
             uv,
             #[cfg(test)]
@@ -265,21 +255,30 @@ impl Demo {
             } else {
                 FACES
             };
-            for (i, &v) in expected.as_flattened().iter().enumerate() {
-                let packed = out.topology[desc.fe as usize + i];
-                assert_eq!(out.topology[desc.ev as usize + packed as usize], v);
-                let slot = 3 * desc.face_base as usize + i;
-                let value = if m == 0 {
-                    [v as f32, 0.]
-                } else {
-                    self.corners[slot]
-                };
-                assert_eq!(out.corners[slot], value);
+            let mesh = updated.mesh(m).unwrap();
+            for (f, face) in expected.into_iter().enumerate() {
+                assert_eq!(mesh.face_vertices(f as u32).unwrap(), face);
+                for (c, v) in face.into_iter().enumerate() {
+                    let slot = updated.layout().corner_row(m, f as u32, c as u32).unwrap();
+                    let value = if m == 0 {
+                        [v as f32, 0.]
+                    } else {
+                        self.corners[slot]
+                    };
+                    assert_eq!(out.corners[slot], value);
+                }
             }
         }
-        // The protected mesh is last in this contiguous packed layout.
-        let start = updated.layout().meshes()[1].ev as usize;
-        assert_eq!(&out.topology[start..], &self.topology.words()[start..]);
+        assert_eq!(
+            updated.mesh(1).unwrap().edges(),
+            self.topology.mesh(1).unwrap().edges()
+        );
+        #[cfg(test)]
+        {
+            // Independent byte-for-byte check of the last mesh's relations.
+            let start = updated.layout().meshes()[1].ev as usize;
+            assert_eq!(&out.topology[start..], &self.topology.words()[start..]);
+        }
     }
 }
 

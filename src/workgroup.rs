@@ -13,13 +13,13 @@
 //!     MeshInput::new(4, &triangle), // includes an isolated vertex
 //! ])?;
 //! let sizes = plan.layout().sizes();
-//! let mut positions = vec![[0.0f32; 3]; sizes.rows.vertices as usize];
-//! let second = plan.layout().meshes()[1];
-//! positions[second.vertex_base as usize] = [1., 2., 3.];
-//! assert_eq!(second.vertex_base, 4);
+//! let mut positions = plan.layout().vertex_values([0.0f32; 3])?;
+//! positions.set(1, 0, [1., 2., 3.])?;
 //! let batch = plan.build()?;
+//! assert_eq!(positions.as_slice()[4], [1., 2., 3.]);
+//! assert_eq!(batch.mesh(1)?.edge_between(1, 0)?, 0);
 //! assert_eq!(batch.words().len(), sizes.mesh_words as usize);
-//! # Ok::<(), mopmesh::workgroup::LayoutError>(())
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
 //! [`check_layout`] proves disjointness and scratch sizes for raw buffers.
@@ -28,11 +28,13 @@
 //! Validation covers connectivity. Geometry and application constraints
 //! remain with the caller. Opposite-winding pairs of faces are permitted
 //! by default. Use [`ValidationRules::simplicial`] to reject them.
+mod access;
 mod build;
 mod faces;
 mod flip;
 #[cfg(all(test, feature = "workgroup-gpu"))]
 pub(crate) mod harness;
+pub use access::{AccessError, CornerValues, ElementValues, MeshView};
 pub use faces::{FaceGeometry, FaceReport};
 pub use flip::{FlipProgress, FlipReport};
 #[cfg(feature = "workgroup-gpu")]
@@ -114,7 +116,8 @@ pub struct BufferSizes {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BatchLayout {
     table_base: u32,
-    meshes: Vec<MeshDesc>,
+    // Attribute arrays can keep the layout after the plan is consumed.
+    meshes: std::sync::Arc<[MeshDesc]>,
     sizes: BufferSizes,
 }
 
@@ -155,7 +158,7 @@ impl BatchLayout {
         }
         Self {
             table_base,
-            meshes,
+            meshes: meshes.into(),
             sizes,
         }
     }
@@ -197,7 +200,8 @@ impl BatchLayout {
             inputs.push(MeshInput::new(0, &[]).with_spare(cap));
         }
         let mut layout = BatchPlan::new(&inputs)?.layout;
-        for (old, new) in self.meshes.iter().zip(&mut layout.meshes) {
+        let descriptors = std::sync::Arc::make_mut(&mut layout.meshes);
+        for (old, new) in self.meshes.iter().zip(descriptors) {
             new.vertex_count = old.vertex_count;
             new.edge_count = old.edge_count;
             new.face_count = old.face_count;

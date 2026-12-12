@@ -224,8 +224,7 @@ indices and have different attributes. Plan first to inspect storage
 requirements, or call `Batch::build(&meshes)` to pack immediately.
 
 ```rust
-use mopmesh::ElementKind;
-use mopmesh::workgroup::{AttributeBinding, Batch, Counts, MeshInput};
+use mopmesh::workgroup::{Batch, Counts, MeshInput};
 
 let triangles = [[0, 1, 2]];
 let meshes = [
@@ -234,13 +233,14 @@ let meshes = [
 ];
 let plan = Batch::plan(&meshes)?;
 let sizes = plan.layout().sizes();
-let second = plan.layout().meshes()[1];
-assert_eq!(second.vertex_base, 4);
-let corners = sizes.rows.faces.checked_mul(3).expect("corner count fits");
-plan.layout().check_attributes(&[
-    AttributeBinding { kind: ElementKind::Face, len: corners, stride: 3 },
-])?;
+let mut uv = plan.layout().corner_values([0.0f32; 2])?;
+uv.set_face(1, 0, [[0., 0.], [1., 0.], [1., 1.]])?;
 let batch = plan.build()?;
+let mut flags = batch.layout().edge_values(0u32)?;
+let edge = batch.mesh(1)?.edge_between(0, 2)?;
+flags.set(1, edge, 1)?;
+assert_eq!(batch.mesh(1)?.face_vertices(0)?, [0, 1, 2]);
+assert_eq!(uv.get(1, 0, 2)?, &[1., 1.]);
 assert_eq!(batch.words().len(), sizes.mesh_words as usize);
 ```
 
@@ -251,6 +251,33 @@ Capacities include spare rows. CPU descriptors describe the initial upload.
 Bases and capacities stay fixed for that allocation. After GPU edits use
 the device's current topology, counts and revisions. A [live summary](#record-a-live-summary)
 reads the current counts without rebuilding the batch.
+
+**Topology queries** on `batch.mesh(i)?` use local IDs and live counts.
+`edge_between(a, b)` scans the live edges in either orientation. For bulk
+work, iterate `edges()` once. `face_vertices(f)` returns the triangle in
+corner order. These operations read the validated CPU snapshot.
+
+**Attribute storage** uses capacity so you can initialize spare rows.
+Call `vertex_values`, `edge_values`, `face_values` or `corner_values`
+on the layout with an initial value. Use `mesh_mut(i)?` for bulk
+initialization, including spare rows. Corner arrays group three values
+per face in this view. Mesh positions use `usize`, local IDs use `u32`.
+Each array keeps the original layout after `plan.build()`. For an imported layout, check
+`layout.sizes().rows` against your memory budget first. Gaps can dwarf
+the topology. The arrays include every row up to the last allocation.
+
+Upload `as_slice()` in your own shader format. When reusing an array,
+`as_slice_for(gpu.layout())?` checks each mesh's allocation for that
+attribute. Length checks alone can miss a swap of two equal-sized ranges.
+Check identity and freshness separately, especially after in-place edits.
+Allow a dummy element for an empty GPU binding. After growth, relocate
+values to the new layout before using its row addresses.
+
+For existing arrays, use `vertex_row`, `edge_row`, `face_row` or
+`corner_row` on the layout. They check local capacity and return absolute
+indices including any padding. Check actual lengths separately with
+`layout.check_attributes` and an `AttributeBinding` per array. Use
+`ElementKind::Face` with stride three for a flat corner array.
 
 Use `Batch::from_words` to validate and adopt an existing buffer.
 `check_layout` and `validate_packed` also work on borrowed data with
