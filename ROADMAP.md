@@ -965,7 +965,8 @@ broader downstream uses remain later work.
   example, generations or explicit retirement epochs).
 - [ ] **Dirty geometry tracking.** Track modified, created and retired
   geometry and affected neighborhoods on the GPU, including position-only
-  changes. Let consumers incrementally recompute derived attributes, spatial
+  changes. [Dirty face lists](shaders/flat/dirty.wesl) implement the first
+  step on the workgroup tier. Let consumers incrementally recompute derived attributes, spatial
   structures and Bevy meshlets. Define dirty-record lifetime and consumption
   across batches; compare incremental results with complete rebuilds.
 - [ ] **GPU-side buffer allocation and recycling.** Row and ID allocation

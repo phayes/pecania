@@ -390,6 +390,35 @@ See the [split tests](examples/support/split_tests.rs) for reverse
 boundary storage, a closed tetrahedron, all nine pairs of triangle
 rotations, conflict retries and deterministic capacity cuts.
 
+### Recompute only changed faces
+
+The [dirty list](shaders/flat/dirty.wesl) holds each local face ID at
+most once, regardless of how many of its corners changed. It uses a
+Nibe atomic bitset and one list slot per face. Appending is unordered.
+Use the face ID for addressing and decisions that affect future edits.
+
+1. Allocate `dirty_face_words(face_capacity)` atomic words per mesh.
+   Call `dirty_faces(&words, base, face_capacity)` to check the range.
+   Use distinct ranges, with one workgroup owning each list.
+   Call `dirty_reset` collectively before first use.
+2. Call `mark_face` independently on edited and new faces. For changes to
+   vertex positions use `mark_vertex_faces` with stable topology. This
+   walks just that vertex's fan. Multiple producers may overlap.
+3. After all producers finish, call `dirty_count` collectively. Consume
+   the prefix using `dirty_face_at` and the current live face count. Do
+   not mark while reading it. An idempotent consumer can retry the same
+   prefix. After the last reader call `dirty_clear` collectively. This
+   clears only touched membership bits.
+4. Combine errors across lanes before branching. On a failed mark or an
+   invalid count or item, reset and rebuild the cache. Decide when to
+   discard stale geometry independently of the topology revision. If
+   capacity changes, drain or rebuild the list, or reserve its eventual
+   maximum size up front.
+
+The [workgroup tests](tests/niffer/flat_dirty.test.wesl) compare changed
+triangle heights to a full recomputation over overlapping vertex fans,
+including a boundary and an isolated vertex.
+
 ### Grow a batch between dispatches
 
 With `flat-gpu`, a caller can reserve more capacity for specific meshes

@@ -169,9 +169,13 @@ padded attribute bases and a producer in the same command buffer.
 between existing vertices of a planar triangulation. Include a bounded
 recovery pass before refinement and preserve the recovered label.
 
+[Dirty face lists](../shaders/flat/dirty.wesl) track edits and changes
+to a vertex's position using the shared fan walk. Their [tests](../tests/niffer/flat_dirty.test.wesl)
+compare affected faces to a full rebuild and cover retries and reset.
+
 Keep adaptive heightfield refinement as the acceptance test for 2.7.
-Add selective updates, including position-only changes, and compare
-to full recomputation.
+Compare incremental per-face errors and stopping decisions to full
+recomputation.
 Collapses and ID reuse stay deferred. Before sharing a driver with the
 device tier, demonstrate a cross-patch edit with stale ribbon data and a
 neighbor out of capacity.

@@ -353,8 +353,8 @@ mixed batches, and its benchmark is within noise of the spike's variant A.
     in the projected plane (implemented for a bounded integer grid),
     [constraint recovery](segment_recovery.md) between existing vertices,
     parent-to-child refinement, [capacity growth](../src/flat/gpu/growth.rs)
-    between dispatches (implemented), processing only the elements marked dirty,
-    and dirty marks for position-only changes.
+    between dispatches (implemented), [selective face processing](../shaders/flat/dirty.wesl)
+    and dirty marks for position-only changes (implemented for faces).
 
 2.8 **Collapses.** Deferred until refinement works end to end, as the roadmap
     already says. Collapses bring ID retirement and reuse, and a way to tell
