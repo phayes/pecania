@@ -441,9 +441,10 @@ item 2.4 is the separate transaction for edits that add elements.
   A [cross-patch split](docs/device_pair.md#splitting-one-seam-edge)
   preserves both originals on insufficient space or a failed trial and
   [retries after growth](docs/device_pair.md#growth-and-one-retry).
-  The [next experiment](docs/workgroup_next.md#proposed-next-stages)
-  targets a vertex shared by three patches. General partitioning, more
-  than two replicas, slicing and a measured scheduling policy remain open.
+  The [junction experiment](docs/workgroup_next.md#phase-40-experiment)
+  has an independent CPU reference for three and four copies. Device
+  validation and publication at junctions, general partitioning, slicing
+  and a measured scheduling policy remain open.
 - [ ] 4.1 Build it: queries and flips at parity with the legacy tests, plus
   cross-patch splits and insertions, patch slicing and capacity growth
   across patches with their own acceptance tests.

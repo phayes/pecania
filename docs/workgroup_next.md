@@ -56,26 +56,34 @@ Keep this work in examples until the ownership rules survive these tests.
 
 ### A. Establish an independent reference for three patches
 
-Start from a small indexed surface and derive three patches meeting at
-one vertex. Give every copy a different local row order. Rotate face
-corners and use different spare capacities. Include a physical boundary,
-a feature edge and per-face materials. For the parallelism test extend
-the same surface with a second junction whose edits share no patches
-with the first. Add a four-patch junction where the opposite patch
-shares only the central vertex across the two owned regions. This
-tests whether looking only at seam neighbors misses a required update.
-Keep the unpartitioned surface as a CPU reference.
+Run the [CPU reference](../examples/patch_junction/main.rs) with
+`cargo run --release --no-default-features --example patch_junction`.
+The [fixture](../examples/patch_junction/surface.rs) partitions 72
+triangles into three or four regions. Two adjacent tiles share a column
+of vertices but have disjoint junctions. Each patch gets its own row
+order, corner rotations and spare capacities.
 
-Construct a table keyed by surface, element kind and global ID. For
-each ID, derive the owner, expected replica locations and incident
-faces from the global input and the partition rules. Compare the actual
-set of copies to the expected set. Check each copy against its owner
-for identity, connectivity, attributes and revision. Distinguish a
-ribbon cut from a physical boundary. Separately reconstruct the whole
-surface from owner faces and compare oriented triangles, incidence
-and attributes to the reference. Check that the fixture catches a
-missing replica, a duplicate owner and a reflected triangle before
-writing the GPU protocol.
+Each patch includes all triangles touching a vertex of an owned face.
+The [reference](../examples/patch_junction/reference.rs) works in the
+opposite direction. Each vertex collects its incident face owners.
+A triangle must appear on the union of its three corner sets. Its edges
+and vertices must appear wherever the triangle does. The lowest incident
+face owner owns each edge and vertex. A global edge with just one face
+is a physical boundary. A local edge with one face can also be a ribbon cut.
+
+This distinction between adjacency through a side and through a corner
+also appears in [p4est's ghost layers](https://p4est.github.io/api/p4est-latest/ghost.html)
+and [PETSc's mesh adjacency rules](https://petsc.org/main/manualpages/DM/DMSetAdjacency/).
+The [tests](../examples/patch_junction/tests.rs) pin both ends of the
+rule. An edge near the center needs four copies even though just two
+patches own its faces. A distant corner triangle needs only one copy.
+
+After strict local validation, compare each live row to the reference
+for its surface, kind and global ID. Independently rebuild the surface
+from owner faces and check orientation, attributes and complete owner
+fans. The small dense fixtures use one bit per patch and fewer than
+2²¹ IDs per kind. The reference knows the intended attributes, so it
+can detect even a wrong label shared by all copies.
 
 ### B. Validate a snapshot without editing it
 

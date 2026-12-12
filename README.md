@@ -62,6 +62,7 @@ topology, [validate it](#upload-and-validate-with-wgpu) before use.
 | [recover](examples/recover.rs) | Recover a missing constraint between existing vertices |
 | [heightfield](examples/heightfield.rs) | Refine samples to a vertical error tolerance and preserve a coarser level |
 | [patch_pair](examples/patch_pair.rs) | [Split a seam](docs/device_pair.md) across two overlapping patches and publish both together |
+| [patch_junction](examples/patch_junction/main.rs) | [Check all copies](docs/workgroup_next.md#a-establish-an-independent-reference-for-three-patches) at three- and four-patch junctions |
 
 Use the same command with the desired example name.
 
