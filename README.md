@@ -919,7 +919,8 @@ can be selected by default. Software runs are useful correctness checks
 and do not provide performance measurements on a second physical GPU.
 Benchmarks and simulations have separate commands. The driver uses
 [exact test names](https://doc.rust-lang.org/rustc/tests/index.html#filtering-tests)
-to avoid excluding other cases with similar names.
+to avoid excluding other cases with similar names. It compares the full
+and filtered lists, so a missing or ambiguous benchmark name fails the check.
 
 Check the documented API from two temporary, independent Cargo projects.
 Run the first command with Python 3.9 or later, Git and Rust. The second
@@ -931,7 +932,8 @@ python3 tools/check_consumer.py --gpu --require-tint
 ```
 
 The [consumer check](tools/check_consumer.py) stages tracked sources in
-Cargo's package file list. It runs the README's CPU and shader examples,
+Cargo's package file list. It reports the Git revision and any local
+edits included in the build. It runs the README's CPU and shader examples,
 links the GPU example and compiles the Rust recording snippets. Each
 project resolves its own lockfile. Cargo metadata checks the source path
 and exact features on this host, including build dependencies. Use

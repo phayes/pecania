@@ -69,6 +69,8 @@ fn main() {
                 matches!(name, "validate" | "summary" | "faces"),
             )
         });
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let mut shaders = String::from("&[\n");
     for (name, path, read_only) in patch.chain(flat) {
         let mut resolver = wesl::resolver::StandardResolver::new(".");
         for package in dependencies {
@@ -82,11 +84,14 @@ fn main() {
             .with_resolver(resolver)
             .compile_module(&path.parse().unwrap())
             .unwrap_or_else(|e| panic!("compile runtime shader {name}: {e}"));
-        std::fs::write(
-            std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap())
-                .join(format!("{name}.wgsl")),
-            compiled.to_string(),
-        )
-        .expect("write compiled runtime shader");
+        let file = format!("{name}.wgsl");
+        std::fs::write(out.join(&file), compiled.to_string())
+            .expect("write compiled runtime shader");
+        shaders.push_str(&format!("    ({file:?}, include_str!({file:?})),\n"));
     }
+    // Embed exactly this build's sources in the portability test. It must
+    // still test the same bytes if the binary moves or OUT_DIR is reused.
+    shaders.push_str("]\n");
+    std::fs::write(out.join("runtime_shaders.rs"), shaders)
+        .expect("write runtime shader inventory");
 }

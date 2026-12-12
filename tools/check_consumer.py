@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -25,6 +26,17 @@ def stage_sources(destination):
     skipped = set(candidates) - tracked - {".cargo_vcs_info.json", "Cargo.toml.orig"}
     if skipped:
         print(f"Excluding {len(skipped)} untracked package input(s).", flush=True)
+    revision = capture(ROOT, "git", "rev-parse", "--short", "HEAD").strip()
+    delta = capture(ROOT, "git", "diff", "--relative", "--no-renames", "--name-only",
+                    "-z", "HEAD", "--", ".")
+    changed = set(delta.split("\0")) - {""}
+    edits = sorted(changed.intersection(candidates, tracked))
+    omitted = len(changed) - len(edits)
+    print(f"Staging tracked working files at {revision}. "
+          f"Modified package inputs {len(edits)}, deleted or excluded changes {omitted}.",
+          flush=True)
+    for path in edits:
+        print(f"  modified {path}", flush=True)
     for path in candidates:
         if path not in tracked:
             continue
@@ -44,13 +56,31 @@ def digest(library):
 
 
 def block(readme, heading, language="rust"):
-    """Extract the first code block in one section, never a later section."""
-    _, found, rest = readme.partition("\n" + heading + "\n")
-    section = rest.split("\n#", 1)[0]
-    lead = f"```{language}\n"
-    if not found or section.count(lead) != 1:
-        raise ValueError(f"Missing {language} example under {heading}")
-    return section.split(lead, 1)[1].split("\n```", 1)[0]
+    """Require a single complete fenced example in the named section."""
+    active = False
+    fence = None
+    capture_block = False
+    matches = []
+    for line in readme.splitlines():
+        marker = re.fullmatch(r" {0,3}(`{3,}|~{3,})(.*)", line)
+        if fence is not None:
+            # A shorter or different marker inside a block is literal text.
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = None
+            elif capture_block:
+                matches[-1].append(line)
+        elif marker:
+            fence = marker[1]
+            capture_block = active and marker[2].strip() == language
+            if capture_block:
+                matches.append([])
+        elif line.startswith("#"):
+            if active:
+                break
+            active = line == heading
+    if fence is not None or len(matches) != 1 or not any(s.strip() for s in matches[0]):
+        raise ValueError(f"Expected one complete {language} example under {heading}")
+    return "\n".join(matches[0])
 
 
 def project(app, dependencies):

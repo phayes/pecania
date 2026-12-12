@@ -1,6 +1,7 @@
 """Run one or more MOPMesh verification suites from a checkout."""
 
 import argparse
+from collections import Counter
 import os
 from pathlib import Path
 import re
@@ -85,6 +86,24 @@ def shaders():
             print(f"Tint accepted {len(exports)} {directory.name} exports.", flush=True)
 
 
+def listed_tests(*command):
+    listing = subprocess.check_output(
+        [*command, "--list"], cwd=ROOT, text=True, timeout=3600
+    )
+    # Names are local to a test binary. Preserve duplicates across targets.
+    return Counter(line.removesuffix(": test") for line in listing.splitlines()
+                   if line.endswith(": test"))
+
+
+def check_selection(all_tests, selected):
+    for name in MANUAL:
+        if all_tests[name] != 1:
+            raise RuntimeError(f"Expected one manual test named {name}, found {all_tests[name]}")
+    expected = all_tests - Counter(MANUAL)
+    if not selected or selected != expected:
+        raise RuntimeError(f"Missing tests {expected - selected}, unexpected tests {selected - expected}")
+
+
 def gpu():
     # Exercise the default adapter and print its name, type and backend.
     run("cargo", "run", *RELEASE, "--no-default-features", "--features",
@@ -92,13 +111,7 @@ def gpu():
     tests = ("cargo", "test", *RELEASE, "--all-features", "--all-targets",
              "--no-fail-fast", "--", "--include-ignored", "--exact")
     skips = [arg for name in MANUAL for arg in ("--skip", name)]
-    listing = subprocess.check_output(
-        [*tests, *skips, "--list"], cwd=ROOT, text=True, timeout=3600
-    )
-    names = {line.removesuffix(": test") for line in listing.splitlines()
-             if line.endswith(": test")}
-    if not names or names.intersection(MANUAL):
-        raise RuntimeError("Unexpected test selection")
+    check_selection(listed_tests(*tests), listed_tests(*tests, *skips))
     run(*tests, *skips)
     result = subprocess.run(
         ["niffer", "test"], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

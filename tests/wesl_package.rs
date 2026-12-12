@@ -81,73 +81,20 @@ fn validate(wgsl: &str) {
     .expect("portable WGSL validation");
 }
 
-#[cfg(feature = "flat-gpu")]
+#[cfg(any(feature = "flat-gpu", feature = "patch-gpu"))]
 #[test]
-fn flat_validator_is_valid_wgsl() {
-    validate(include_str!(concat!(
-        env!("OUT_DIR"),
-        "/flat_validate.wgsl"
-    )));
-}
-
-#[cfg(feature = "patch-gpu")]
-#[test]
-fn built_in_gpu_query_is_valid_portable_wgsl() {
-    validate(include_str!(concat!(
-        env!("OUT_DIR"),
-        "/vertex_neighbors.wgsl"
-    )));
-    validate(include_str!(concat!(
-        env!("OUT_DIR"),
-        "/baseline_face_neighbors.wgsl"
-    )));
-    validate(include_str!(concat!(env!("OUT_DIR"), "/edges.wgsl")));
-    validate(include_str!(concat!(env!("OUT_DIR"), "/scan.wgsl")));
-    validate(include_str!(concat!(
-        env!("OUT_DIR"),
-        "/face_centroids.wgsl"
-    )));
-    validate(include_str!(concat!(
-        env!("OUT_DIR"),
-        "/face_vertices.wgsl"
-    )));
-    for wgsl in [
-        include_str!(concat!(env!("OUT_DIR"), "/face_normals.wgsl")),
-        include_str!(concat!(env!("OUT_DIR"), "/face_areas.wgsl")),
-        include_str!(concat!(env!("OUT_DIR"), "/vertex_normals.wgsl")),
-        include_str!(concat!(env!("OUT_DIR"), "/boundary.wgsl")),
-        include_str!(concat!(env!("OUT_DIR"), "/reduce.wgsl")),
-        include_str!(concat!(env!("OUT_DIR"), "/smooth.wgsl")),
-        include_str!(concat!(env!("OUT_DIR"), "/edge_flip.wgsl")),
-        include_str!(concat!(env!("OUT_DIR"), "/cavity_rounds.wgsl")),
-        include_str!(concat!(env!("OUT_DIR"), "/cavity_migrate.wgsl")),
-        include_str!(concat!(env!("OUT_DIR"), "/cross_patch_flip.wgsl")),
-        include_str!(concat!(env!("OUT_DIR"), "/flip_selected.wgsl")),
-        include_str!(concat!(env!("OUT_DIR"), "/fill.wgsl")),
-    ] {
+fn all_linked_runtime_shaders_are_portable_wgsl() {
+    let shaders: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/runtime_shaders.rs"));
+    // Guard against a dropped output hidden by an old include in OUT_DIR.
+    let patch = if cfg!(feature = "patch-gpu") { 31 } else { 0 };
+    let flat = if cfg!(feature = "flat-gpu") { 5 } else { 0 };
+    let mut names = std::collections::BTreeSet::new();
+    for &(name, wgsl) in shaders {
+        assert!(names.insert(name), "duplicate runtime shader {name}");
+        eprintln!("Checking {name}");
         validate(wgsl);
     }
-    validate(include_str!(concat!(env!("OUT_DIR"), "/vertex_faces.wgsl")));
-    validate(include_str!(concat!(
-        env!("OUT_DIR"),
-        "/build_elements.wgsl"
-    )));
-    validate(include_str!(concat!(
-        env!("OUT_DIR"),
-        "/build_connectivity.wgsl"
-    )));
-    for wgsl in [
-        include_str!(concat!(env!("OUT_DIR"), "/build_patch_members.wgsl")),
-        include_str!(concat!(env!("OUT_DIR"), "/build_patch_rows.wgsl")),
-        include_str!(concat!(env!("OUT_DIR"), "/build_patch_local.wgsl")),
-        include_str!(concat!(env!("OUT_DIR"), "/build_arena.wgsl")),
-        include_str!(concat!(env!("OUT_DIR"), "/build_split.wgsl")),
-        include_str!(concat!(env!("OUT_DIR"), "/radix_sort.wgsl")),
-        include_str!(concat!(env!("OUT_DIR"), "/baseline_face_vertices.wgsl")),
-        include_str!(concat!(env!("OUT_DIR"), "/baseline_edges.wgsl")),
-    ] {
-        validate(wgsl);
-    }
+    assert_eq!(names.len(), patch + flat);
 }
 
 #[test]
