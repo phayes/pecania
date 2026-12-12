@@ -3,7 +3,7 @@ name = "mopmesh"
 version = "0.1.0"
 edition = "2024"
 license = "BSD-2-Clause"
-description = "Portable patch-based triangle mesh processing"
+description = "Triangle mesh processing with WESL workgroup kernels and optional wgpu runtimes"
 
 [features]
 default = ["patch-gpu"]
@@ -88,6 +88,10 @@ required-features = ["patch-gpu"]
 
 [[test]]
 name = "flat_gpu"
+required-features = ["flat-gpu"]
+
+[[example]]
+name = "summary"
 required-features = ["flat-gpu"]
 
 [[example]]

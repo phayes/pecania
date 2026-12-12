@@ -1,6 +1,12 @@
 //! Decode reports written by `mopmesh::flat::validate` in WESL.
 use super::{FaultKind, INVALID};
 
+pub(super) fn decode_words<const N: usize>(bytes: &[u8]) -> Option<[u32; N]> {
+    let (words, trailing) = bytes.as_chunks::<4>();
+    let words: &[[u8; 4]; N] = words.try_into().ok()?;
+    trailing.is_empty().then(|| words.map(u32::from_le_bytes))
+}
+
 impl FaultKind {
     /// Diagnostic precedence, also the order used in a shader report.
     pub const ALL: &'static [Self] = &[
@@ -49,6 +55,15 @@ impl ValidationReport {
     /// Use the decoder and shader from the same release. The slot layout
     /// includes one count and one first-row field per fault kind.
     pub const WORDS: usize = 2 + 2 * KINDS;
+
+    /// Byte size of one GPU output slot.
+    pub const BYTES: usize = Self::WORDS * 4;
+
+    /// Decode one complete slot directly from mapped little-endian bytes.
+    /// The same freshness and validity requirements as [Self::from_words] apply.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        Self::from_words(&super::report::decode_words::<{ Self::WORDS }>(bytes)?)
+    }
 
     /// Decode exactly one slot. Reject inconsistent status, stage, count
     /// or sentinel fields, including an unwritten all-zero slot. Read only

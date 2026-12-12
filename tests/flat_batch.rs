@@ -352,3 +352,38 @@ fn summary_decoding_checks_slots_and_accounts_for_isolated_vertices() {
         assert_eq!(SummaryReport::from_words(&bad), None);
     }
 }
+
+#[test]
+fn mapped_report_bytes_are_little_endian_and_need_one_complete_slot() {
+    use mopmesh::flat::{SummaryReport, ValidationReport};
+    fn check<T: std::fmt::Debug + Eq>(words: &[u32], result: T, decode: fn(&[u8]) -> Option<T>) {
+        let mut bytes = vec![0xff]; // No alignment assumption on mapped bytes.
+        bytes.extend(words.iter().flat_map(|w| w.to_le_bytes()));
+        assert_eq!(decode(&bytes[1..]), Some(result));
+        assert_eq!(decode(&bytes[2..]), None);
+        assert_eq!(decode(&bytes[..]), None);
+        assert_eq!(decode(&[]), None);
+        assert_eq!(decode(&bytes[5..]), None);
+        bytes.extend([0; 4]);
+        assert_eq!(decode(&bytes[1..]), None);
+        bytes.truncate(bytes.len() - 4);
+        bytes.fill(0);
+        // The status and sentinel fields reject unwritten records.
+        assert_eq!(decode(&bytes[1..]), None);
+    }
+    let summary = [1, 0, 0x1234_5678, 3, 1, 3, 1, 3];
+    check(
+        &summary,
+        SummaryReport::from_words(&summary).unwrap(),
+        SummaryReport::from_bytes,
+    );
+    let mut validation = [0; ValidationReport::WORDS];
+    validation[0] = 3;
+    validation[1] = 9;
+    validation[11..].fill(u32::MAX);
+    check(
+        &validation,
+        ValidationReport::from_words(&validation).unwrap(),
+        ValidationReport::from_bytes,
+    );
+}

@@ -1,10 +1,12 @@
-//! Triangle meshes for GPU processing, as independent [flat] meshes or
-//! as patches with ribbons.
+//! GPU triangle meshes with one workgroup per mesh.
 //!
-//! The crate exports a WESL shader package and a Rust/wgpu runtime that
-//! builds meshes, runs connectivity and geometry queries, and flips edges.
-//! See the README for the API and the refactor plan in `docs/` for where the
-//! design is heading.
+//! Start with [flat] to pack indexed triangles and check connectivity.
+//! Link the WESL library through [shader_packages] or enable `flat-gpu`
+//! for reusable validation and summary passes in `flat::gpu`. Callers
+//! own positions, attributes, submission and readback.
+//!
+//! The original patch runtime is available as `gpu` with the default
+//! `patch-gpu` feature. The two representations use different buffers.
 mod attribute;
 pub mod flat;
 #[cfg(feature = "patch-gpu")]

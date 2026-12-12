@@ -58,7 +58,10 @@ Refinement (2.7) now has [exact projected flip decisions](shaders/flat/grid.wesl
 [capacity growth between dispatches](src/flat/gpu/growth.rs) and
 [segment recovery](docs/segment_recovery.md). The
 [heightfield example](docs/heightfield.md) combines them with incremental
-error updates, indirect dispatch and GPU convergence.
+error updates, indirect dispatch and GPU convergence. Its second level
+preserves parent edges and per-side materials. Phase 3 now has [packaged
+kernels](shaders/kernels/), a [runtime](src/flat/gpu.rs) and a
+[complete first example](examples/summary.rs).
 
 Edge flips are built as library code (refactor phase 1, 8 December 2026):
 binding-free WESL under `shaders/flat/` for the packed layout, the edge
@@ -109,8 +112,8 @@ inside patches and across patch borders:
   `GpuMesh::upload`) or entirely on the GPU (`GpuMeshBuilder`); both run the
   same query suite against Alum. Static uploads (`GpuMesh`) are immutable.
 
-The static API review is complete. Its contract decisions are in the README's
-shared contracts; its deferred findings are listed under
+The static API review is complete. See the [patch guide](docs/patch_runtime.md)
+for input limits and lifetimes. Its deferred findings are listed under
 [static API review follow-ups](#static-api-review-follow-ups).
 
 The last full verification run before the fork (27 November 2026, after
@@ -389,14 +392,16 @@ item 2.4 is the separate transaction for edits that add elements.
   footprint {b} ∪ link(b) exact (see the
   [growth simulation](docs/growth_simulation.md)).
 
-### Refactor phase 3 — Public runtime and standalone kernels: in progress
+### Refactor phase 3 — Public runtime and standalone kernels: complete
 
 - [x] 3.1 [Optional WESL entry points](shaders/kernels) for validation and
   topology summaries, linkable directly from the WESL package.
 - [x] 3.2 [Optional Rust runtime](src/flat/gpu.rs) for upload, borrowed
   buffers, validation, summaries and growth with the caller's encoder. See the [storage and
   lifetime contract](README.md#upload-and-validate-with-wgpu).
-- [ ] 3.3 Examples and the README rewritten on the new API.
+- [x] 3.3 [README](README.md) and [examples](examples/summary.rs) start with
+  the workgroup API. The [original patch guide](docs/patch_runtime.md)
+  and its examples remain available.
 - [x] 3.4 The public [builder, layout and validators](src/flat.rs) are
   available without either GPU runtime. Reference edit models stay in tests.
 
