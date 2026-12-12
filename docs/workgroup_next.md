@@ -185,7 +185,16 @@ indirect dispatch. [CPU replay](../examples/support/heightfield_tests.rs)
 checks the creation stencil and winner at each step. The [nested child
 level](heightfield.md#nested-refinement) preserves parent faces in XY and
 inherits constraints and materials.
-The [first collapse query](collapse.md) checks the local link condition.
+
+## 6. Coarsening
+
+[Parallel contractions](collapse.md#committing-many-contractions) check
+the link condition, select disjoint edits, retire IDs and repair topology
+within a workgroup. The next consumer needs a geometric error metric,
+protected features and a stopping rule.
+
+## 7. Device tier
+
 Before sharing a driver with the
 device tier, demonstrate a cross-patch edit with stale ribbon data and a
 neighbor out of capacity.

@@ -1,6 +1,8 @@
-//! One requested edge contraction per mesh. This example is purely
+//! Single and concurrent edge contractions per mesh. This example is purely
 //! combinatorial. A placement policy must also check geometry and seams.
 //! cargo run --release --no-default-features --features flat-gpu --example contract
+#[path = "support/coarsen.rs"]
+mod coarsen;
 #[path = "support/workgroup.rs"]
 mod support;
 #[cfg(test)]
@@ -69,32 +71,47 @@ fn run(
         .zip(&input.bases)
         .map(|(&[e, g, r, k], &base)| [e, g, r, k, base])
         .collect();
+    execute(device, queue, input, &requests, lanes, "contract", None)
+}
+
+fn execute<T: bytemuck::Pod>(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    input: &Scene,
+    requests: &[T],
+    lanes: u32,
+    name: &str,
+    scratch: Option<usize>,
+) -> (Scene, Vec<[u32; 4]>) {
+    let count = input.bases.len();
     let gpu = GpuBatch::upload(device, &input.topology).unwrap();
     let handles = storage(device, "stable IDs", &input.handles);
     let labels = storage(device, "labels and corner data", &input.labels);
-    let jobs = storage(device, "requests", &requests);
+    let jobs = storage(device, "requests", requests);
     let reports = storage(device, "collapse results", &vec![[1u32; 4]; count]);
     let validator = Validator::with_rules(device, lanes, ValidationRules::simplicial()).unwrap();
     let check = validator.for_batch(&gpu).unwrap();
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("one contraction"),
-        source: wgpu::ShaderSource::Wgsl(support::shader("contract").into()),
+        label: Some(name),
+        source: wgpu::ShaderSource::Wgsl(support::shader(name).into()),
     });
-    let edit = Pass::new(
-        device,
-        &module,
-        "contract",
-        Some(WorkgroupConfig::linear(lanes)),
-        &[
-            (0, gpu.mesh()),
-            (1, gpu.claims()),
-            (2, &handles),
-            (3, &labels),
-            (4, &jobs),
-            (5, check.reports()),
-            (6, &reports),
-        ],
-    );
+    let workspace =
+        scratch.map(|n| storage(device, "temporary maps and ranks", &vec![0u32; n.max(1)]));
+    let mut bindings = vec![
+        (0, gpu.mesh()),
+        (1, gpu.claims()),
+        (2, &handles),
+        (3, &labels),
+        (4, &jobs),
+        (5, check.reports()),
+        (6, &reports),
+    ];
+    let mut config = WorkgroupConfig::linear(lanes);
+    if let Some(ref buffer) = workspace {
+        bindings.push((7, buffer));
+        config = config.with_scratch_words(lanes);
+    }
+    let edit = Pass::new(device, &module, name, Some(config), &bindings);
     let mut encoder = device.create_command_encoder(&Default::default());
     check.encode(&mut encoder);
     edit.encode(&mut encoder, count as u32);
@@ -128,6 +145,7 @@ fn run(
 
 fn main() {
     let (device, queue) = support::device();
+    coarsen::demo(&device, &queue);
     let quad = MeshInput::new(4, &[[0, 1, 2], [0, 2, 3]]);
     let scene = Scene::new(Batch::build(&[quad, quad]).unwrap());
     // Boundary edge 0 can contract. Interior diagonal 2 is a boundary chord.
@@ -145,3 +163,7 @@ fn main() {
 #[cfg(test)]
 #[path = "support/recycle_tests.rs"]
 mod recycle_tests;
+
+#[cfg(test)]
+#[path = "support/coarsen_tests.rs"]
+mod coarsen_tests;

@@ -1,0 +1,116 @@
+// Several simultaneous contractions on one mesh. The host reserves
+// disjoint ranges for each job and one proposal per original edge.
+public import workgroup::context::WORKGROUP_SIZE;
+import workgroup::context::WorkgroupContext;
+import nibe_gpu::collectives::broadcast::broadcast_u32;
+import mopmesh::flat::layout::{INVALID, mesh_desc_checked_rows};
+import mopmesh::flat::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
+import mopmesh::flat::collapse::{collapse_offer, collapse_claim, collapse_won};
+import mopmesh::flat::contract::{
+    begin_collapses, mark_collapse, finish_collapses, apply_collapses, publish_collapses,
+};
+import mopmesh::flat::order::{edit_keys, set_edit_key, sort_edits, edit_slot};
+import mopmesh::flat::compact::{RowMoves, move_source};
+import mopmesh::flat::retire::{handle_table, can_move_handles, move_handles};
+
+@group(0) @binding(0) var<storage, read_write> mesh: array<u32>;
+@group(0) @binding(1) var<storage, read_write> claims: array<atomic<u32>>;
+@group(0) @binding(2) var<storage, read_write> handles: array<u32>;
+@group(0) @binding(3) var<storage, read_write> attributes: array<vec4u>;
+// Job header (label base, revision, proposal base, sort base) per mesh,
+// followed by proposals (priority, tie key, keep second, enabled).
+@group(0) @binding(4) var<storage, read> jobs: array<vec4u>;
+@group(0) @binding(5) var<storage, read> checks: array<ValidationReport>;
+@group(0) @binding(6) var<storage, read_write> results: array<vec4u>;
+@group(0) @binding(7) var<storage, read_write> scratch: array<u32>;
+
+const OK = 1u;
+const BAD_INPUT = 2u;
+const STALE = 3u;
+const NO_STORAGE = 4u;
+const BAD_HANDLES = 5u;
+
+fn fail(m: u32, condition: bool, status: u32, ctx: WorkgroupContext) -> bool {
+    let refused = broadcast_u32(u32(condition), 0u, ctx) == 1u;
+    if refused && ctx.index == 0u { results[m] = vec4u(status, 0u, 0u, 0u); }
+    return refused;
+}
+
+// Move labels for surviving vertex, edge and face rows. The remaining
+// triangles keep their corner order. Read all movers before clearing.
+fn move_labels(base: u32, p: RowMoves, ctx: WorkgroupContext) {
+    for (var i = ctx.index; i < p.after; i += WORKGROUP_SIZE) {
+        let source = move_source(&scratch, p, i);
+        if i != source { attributes[base + i] = attributes[base + source]; }
+    }
+    storageBarrier();
+    for (var i = p.after + ctx.index; i < p.before; i += WORKGROUP_SIZE) {
+        attributes[base + i] = vec4u(INVALID);
+    }
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn coarsen(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    let m = group.x;
+    let job = jobs[m];
+    let checked = mesh_desc_checked_rows(&mesh, m);
+    let d = checked.desc;
+    let valid = checked.ok && checks[m].status == VALIDATION_OK && checks[m].checked == FAULT_KINDS;
+    if fail(m, !valid, BAD_INPUT, ctx) { return; }
+    if fail(m, job.y != d.revision, STALE, ctx) { return; }
+    let vb = job.x;
+    let eb = vb + d.vertex_capacity;
+    let fb = eb + d.edge_capacity;
+    let vt = handle_table(&handles, 3u * vb, d.vertex_capacity);
+    let et = handle_table(&handles, 3u * eb, d.edge_capacity);
+    let ft = handle_table(&handles, 3u * fb, d.face_capacity);
+    let keys = edit_keys(&scratch, job.w, d.edge_count, true);
+    let marks = begin_collapses(&scratch, 3u * vb, d, arrayLength(&claims), ctx);
+    let fits = marks.ok && keys.ok && fb + d.face_capacity <= arrayLength(&attributes)
+        && job.z <= arrayLength(&jobs) && d.edge_count <= arrayLength(&jobs) - job.z;
+    if fail(m, !fits, NO_STORAGE, ctx) { return; }
+
+    for (var v = ctx.index; v < d.vertex_count; v += WORKGROUP_SIZE) {
+        atomicStore(&claims[d.claim_base + v], INVALID);
+    }
+    for (var e = ctx.index; e < d.edge_count; e += WORKGROUP_SIZE) {
+        set_edit_key(&scratch, keys, e, jobs[job.z + e].xy);
+    }
+    let order = sort_edits(&scratch, keys, ctx);
+    storageBarrier();
+    for (var e = ctx.index; e < d.edge_count; e += WORKGROUP_SIZE) {
+        let request = jobs[job.z + e];
+        if request.w != 1u || request.z > 1u { continue; }
+        let q = collapse_offer(&mesh, d, e, request.z == 1u);
+        collapse_claim(&mesh, &claims, d, q, edit_slot(&scratch, order, e));
+    }
+    storageBarrier();
+    for (var e = ctx.index; e < d.edge_count; e += WORKGROUP_SIZE) {
+        let request = jobs[job.z + e];
+        if request.w != 1u || request.z > 1u { continue; }
+        let q = collapse_offer(&mesh, d, e, request.z == 1u);
+        if collapse_won(&mesh, &claims, d, q, edit_slot(&scratch, order, e)) {
+            mark_collapse(&scratch, marks, q);
+        }
+    }
+    let p = finish_collapses(&scratch, marks, ctx);
+    if fail(m, !p.ok, NO_STORAGE, ctx) { return; }
+    let vertices = can_move_handles(&handles, vt, p.vertices, ctx);
+    let edges = can_move_handles(&handles, et, p.edges, ctx);
+    let faces = can_move_handles(&handles, ft, p.faces, ctx);
+    if fail(m, !vertices || !edges || !faces, BAD_HANDLES, ctx) { return; }
+
+    let edits = p.vertices.before - p.vertices.after;
+    let revision = d.revision + u32(edits != 0u);
+    apply_collapses(&mesh, &claims, d, &scratch, p, ctx);
+    move_labels(vb, p.vertices, ctx);
+    move_labels(eb, p.edges, ctx);
+    move_labels(fb, p.faces, ctx);
+    move_handles(&handles, vt, &scratch, p.vertices, ctx);
+    move_handles(&handles, et, &scratch, p.edges, ctx);
+    move_handles(&handles, ft, &scratch, p.faces, ctx);
+    publish_collapses(&mesh, m, p, revision, ctx);
+    if ctx.index == 0u {
+        results[m] = vec4u(OK, revision, edits, p.faces.before - p.faces.after);
+    }
+}

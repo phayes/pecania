@@ -347,7 +347,7 @@ and P1.8 (retiring the spike) and step 1.12 are done.
   refused by the kernel (built in P2.1). Overlap between meshes stays
   with the layout validator.
 
-### Refactor phase 2 — The rest of the workgroup tier: started
+### Refactor phase 2 — The rest of the workgroup tier: complete
 
 The [Phase 2 plan](docs/phase2_plan.md#tasks) numbers its smaller tasks
 with a `P` prefix. P2.0–P2.4 cover the benchmark cleanup and roadmap item
@@ -395,14 +395,15 @@ item 2.4 is the separate transaction for edits that add elements.
   this phase's acceptance case. [Progressive refinement](examples/heightfield.rs)
   covers vertex ancestry and a [nested child level](docs/heightfield.md#nested-refinement)
   with protected coarse edges and inherited materials.
-- [ ] 2.8 Collapses, with ID retirement and reuse. The [local topology
+- [x] 2.8 Collapses, with ID retirement and reuse. The [local topology
   check](docs/collapse.md) now agrees with a full CPU rebuild for both
   directions of the tested edges. [Row retirement and handles](docs/collapse.md#dense-rows-and-long-lived-identity)
   support generation-checked reuse and growth. The [first implementation](examples/contract.rs)
   keeps one endpoint and rewrites in place, with no new IDs at commit.
-  Parallel contractions within a single mesh remain open. The CPU simulation found the
-  footprint {b} ∪ link(b) exact (see the
-  [growth simulation](docs/growth_simulation.md)).
+  [Concurrent contractions](docs/collapse.md#committing-many-contractions)
+  claim the removed vertex and its neighbours. Multiple winners share
+  one workgroup and one publication. Geometry and cost policies for
+  decimation remain separate work.
 
 ### Refactor phase 3 — Public runtime and standalone kernels: complete
 

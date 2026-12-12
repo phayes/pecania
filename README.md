@@ -57,7 +57,7 @@ topology, [validate it](#upload-and-validate-with-wgpu) before use.
 | [workgroup](examples/workgroup.rs) | Record validation, a custom flip, corner UV transfer and a freshness check in one submission |
 | [insert](examples/insert.rs) | Add interior vertices with bounded capacity |
 | [split](examples/split.rs) | Split interior and boundary edges and preserve seams |
-| [contract](examples/contract.rs) | Contract one edge per mesh and preserve surviving handles and labels |
+| [contract](examples/contract.rs) | Contract one or more disjoint edges per mesh and preserve surviving handles and labels |
 | [recover](examples/recover.rs) | Recover a missing constraint between existing vertices |
 | [heightfield](examples/heightfield.rs) | Refine samples to a vertical error tolerance and preserve a coarser level |
 
@@ -809,8 +809,9 @@ revisions at initial upload. See the [API](src/flat/gpu/growth.rs) and
   atomic claim word per live vertex at `claim_base` and writes one
   22-word report per workgroup. Only `VALIDATION_OK` allows editing.
   This checks connectivity. Geometric checks belong to the caller.
-- [Test and commit a single edge collapse](docs/collapse.md) on a
-  validated simplicial surface. Check placement, seams and locks
+- [Test and commit edge contractions](docs/collapse.md) on a validated
+  simplicial surface. For [multiple winners](examples/shaders/coarsen.wesl)
+  choose a direction and a priority per edge. Check placement, seams and locks
   separately. [Handle tables](shaders/flat/retire.wesl) distinguish
   a retired ID from its later reuse.
 - [Count elements](examples/shaders/flat_counts.wesl) uses two storage

@@ -428,7 +428,9 @@ consumer before this sequence and suggests trying face insertion first.
 Order as in the refactor plan: attributes (2.2), constraints (2.3), the
 edit transaction (2.4), edge split and face insertion (2.5), then the
 refinement pieces (2.7) with the adaptive heightfield as the acceptance
-case. Collapses (2.8) stay deferred.
+case. The [progressive heightfield](heightfield.md) has since passed that
+gate. [Collapses](collapse.md) now include concurrent contractions within
+one workgroup, handle retirement and reuse.
 
 Known before detail is written:
 

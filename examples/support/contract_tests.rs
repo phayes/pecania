@@ -1,17 +1,17 @@
 //! Compare contractions with independent triangle rebuilds.
 
 #[path = "../../tests/support/collapse_cases.rs"]
-mod cases;
+pub(super) mod cases;
 use super::*;
 use mopmesh::flat::{Counts, INVALID, MeshDesc};
 use std::collections::BTreeSet;
 
-fn ends(scene: &Scene, d: MeshDesc, e: u32) -> [u32; 2] {
+pub(super) fn ends(scene: &Scene, d: MeshDesc, e: u32) -> [u32; 2] {
     let i = (d.ev + 2 * e) as usize;
     scene.topology.words()[i..i + 2].try_into().unwrap()
 }
 
-fn check_unchanged(a: &Scene, b: &Scene, m: usize) {
+pub(super) fn check_unchanged(a: &Scene, b: &Scene, m: usize) {
     let d = a.topology.layout().meshes()[m];
     assert_eq!(d, b.topology.layout().meshes()[m]);
     for (base, n) in [
@@ -42,23 +42,53 @@ fn check_commit(
     let [edge, _, _, side] = request;
     let [x, y] = ends(a, old, edge);
     let (keep, drop) = if side == 0 { (x, y) } else { (y, x) };
+    let vb = a.bases[m] as usize;
+    let kept_id = a.handles[vb + keep as usize][0];
+    assert_eq!(
+        report,
+        [1, d.revision, b.handles[vb + kept_id as usize][1], kept_id]
+    );
+    check_round(a, b, m, faces, &[(keep, drop)]);
+}
+
+// Determine all deleted original rows from the triangles. Resolve the
+// rest via stable IDs, independently of the shader's dense move order.
+pub(super) fn check_round(
+    a: &Scene,
+    b: &Scene,
+    m: usize,
+    faces: &[cases::Triangle],
+    winners: &[(u32, u32)],
+) {
+    let old = a.topology.layout().meshes()[m];
+    let d = b.topology.layout().meshes()[m];
     let mut gone_faces = BTreeSet::new();
-    let mut wings = BTreeSet::new();
-    for (f, t) in faces.iter().enumerate() {
-        if t.contains(&x) && t.contains(&y) {
-            gone_faces.insert(f as u32);
-            wings.extend(t.iter().copied().filter(|&v| v != x && v != y));
+    let mut erased = BTreeSet::new();
+    let mut gone_vertices = BTreeSet::new();
+    let mut replacements: Vec<_> = (0..old.vertex_count).collect();
+    for &(keep, drop) in winners {
+        assert!(gone_vertices.insert(drop));
+        replacements[drop as usize] = keep;
+        for (f, t) in faces.iter().enumerate() {
+            if t.contains(&keep) && t.contains(&drop) {
+                assert!(gone_faces.insert(f as u32));
+                for &v in t {
+                    if v != drop {
+                        erased.insert([v.min(drop), v.max(drop)]);
+                    }
+                }
+            }
         }
     }
     let gone_edges: BTreeSet<_> = (0..old.edge_count)
         .filter(|&e| {
             let [u, v] = ends(a, old, e);
-            e == edge || (u == drop && wings.contains(&v)) || (v == drop && wings.contains(&u))
+            erased.contains(&[u.min(v), u.max(v)])
         })
         .collect();
-    assert_eq!(gone_edges.len(), gone_faces.len() + 1);
+    assert_eq!(gone_edges.len(), gone_faces.len() + winners.len());
     let expected = MeshDesc {
-        vertex_count: old.vertex_count - 1,
+        vertex_count: old.vertex_count - winners.len() as u32,
         edge_count: old.edge_count - gone_edges.len() as u32,
         face_count: old.face_count - gone_faces.len() as u32,
         revision: old.revision.wrapping_add(1),
@@ -68,10 +98,6 @@ fn check_commit(
     let vb = a.bases[m] as usize;
     let eb = vb + d.vertex_capacity as usize;
     let fb = eb + d.edge_capacity as usize;
-    assert_eq!(
-        report,
-        [1, d.revision, b.handles[vb + keep as usize][1], keep]
-    );
     // Every inverse entry, generation, label and spare row. The host
     // model knows which IDs died but does not assume any move order.
     for (base, capacity, n, before, deleted) in [
@@ -80,7 +106,7 @@ fn check_commit(
             d.vertex_capacity,
             d.vertex_count,
             old.vertex_count,
-            BTreeSet::from([drop]),
+            gone_vertices,
         ),
         (
             eb,
@@ -102,20 +128,32 @@ fn check_commit(
             assert!(row < capacity && id < capacity);
             assert_eq!(b.handles[base + id as usize][1], i as u32);
             assert_eq!(b.handles[base + row as usize][0], i as u32);
-            let dead = deleted.contains(&(i as u32));
-            assert_eq!(generation, u32::from(dead));
-            assert_eq!(row < n, (i as u32) < before && !dead);
+            let [_, original, old_gen] = a.handles[base + i];
+            let dead = deleted.contains(&original);
+            assert_eq!(generation, old_gen + u32::from(dead));
+            assert_eq!(row < n, original < before && !dead);
+            if original >= before {
+                assert_eq!(row, original);
+            }
+            if original < n && !dead {
+                assert_eq!(row, original);
+            }
             if i >= n as usize && i < before as usize {
                 assert_eq!(b.labels[base + i], [INVALID; 4]);
             } else {
-                assert_eq!(b.labels[base + i], a.labels[base + id as usize]);
+                let src = a.handles[base + id as usize][1];
+                assert_eq!(b.labels[base + i], a.labels[base + src as usize]);
             }
         }
     }
-    let vertex = |v| b.handles[vb + v as usize][0];
-    let substitute = |v| if v == drop { keep } else { v };
+    let original_row = |base: usize, row: u32| {
+        let id = b.handles[base + row as usize][0];
+        a.handles[base + id as usize][1]
+    };
+    let vertex = |v| original_row(vb, v);
+    let substitute = |v: u32| replacements[v as usize];
     for e in 0..d.edge_count {
-        let original = b.handles[eb + e as usize][0];
+        let original = original_row(eb, e);
         assert_eq!(
             ends(b, d, e).map(vertex),
             ends(a, old, original).map(substitute)
@@ -124,7 +162,7 @@ fn check_commit(
     let words = b.topology.words();
     let mut occupied = BTreeSet::new();
     for f in 0..d.face_count {
-        let original = b.handles[fb + f as usize][0];
+        let original = original_row(fb, f);
         let tri = [0, 1, 2].map(|k: u32| {
             let w = words[(d.fe + 3 * f + k) as usize];
             assert!(occupied.insert(w), "two faces targeted the same EF word");
@@ -331,4 +369,12 @@ fn both_replacements_in_one_face_work_for_all_stored_directions() {
     for (m, &request) in jobs.iter().enumerate() {
         check_commit(&input, &out, m, &faces, request, reports[m]);
     }
+    let proposals: Vec<_> = (0..jobs.len())
+        .map(|m| super::coarsen_tests::request(&input, m, &[(0, 3)]))
+        .collect();
+    let (batch, results) = coarsen::run(&device, &queue, &input, &proposals, 3);
+    assert!(results.iter().all(|r| *r == [1, 1, 1, 2]));
+    assert_eq!(batch.topology.words(), out.topology.words());
+    assert_eq!(batch.handles, out.handles);
+    assert_eq!(batch.labels, out.labels);
 }

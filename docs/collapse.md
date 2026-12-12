@@ -1,7 +1,7 @@
 # Edge contraction on a flat surface
 
-Refinement now works end to end. The first step towards roadmap 2.8 is
-a read-only [collapse offer](../shaders/flat/collapse.wesl). It checks
+Roadmap 2.8 includes single-edge and [parallel contractions](#committing-many-contractions).
+Both start with a read-only [collapse offer](../shaders/flat/collapse.wesl). It checks
 one edge of an oriented, **simplicial** triangle surface with optional
 boundary and isolated vertices. Run [strict validation](../README.md#require-a-simplicial-surface)
 on untrusted input first. The ordinary validator permits an
@@ -153,10 +153,9 @@ or interpolation at those corners.
    publishes the chosen revision. Discard old row indices. Invalidate
    cached revisions before wrap. Inspect results after the dispatch.
 
-This implementation deliberately scans the surviving rows. It gives a
-reference for concurrent edits within one mesh, which remain separate work.
-Only one edge contracts in a mesh per dispatch. Workgroups for different
-meshes are independent.
+This implementation deliberately scans the surviving rows. The single-edge path
+needs only a small plan, with no extra storage for row maps. Both paths
+use the same topology repair. Workgroups for different meshes are independent.
 
 [The tests](../examples/support/contract_tests.rs) exercise 3,020 directed
 requests at each of 1, 3, 64, 128 and 256 lanes. The same 2,768 requests
@@ -277,3 +276,57 @@ The [Metal tests](../tests/flat_compact.rs) check every subset through
 up to 1,025 rows, saturation, corrupt live IDs, a short storage binding,
 missing ordinary scratch, both maps and unchanged guard words. Each case reuses the maps from a previous
 plan with the complementary deletion set. The same 4,290 cases passed at 1, 3, 64, 128 and 256 lanes.
+
+## Committing many contractions
+
+The [batch consumer](../examples/shaders/coarsen.wesl) shares the
+[contract example](../examples/contract.rs) and its test commands. It
+uses a single workgroup per mesh, eight storage bindings and one
+ordinary scratch word per lane. The application supplies a proposal
+per original edge at an expected revision, with priority, tie key,
+direction and an enable bit. It owns all storage ranges and validates
+their lengths and disjointness. The validator must have just checked
+the same snapshot under the simplicial rule.
+
+1. Reserve 3V + 3E + 2F temporary words for `begin_collapses`, where
+   V, E and F are the input live counts. The example rounds this up to
+   three per capacity row and allocates another four per input edge
+   for priority order. Keep these ranges separate.
+2. Choose winners as above. Use `mark_collapse` once per winner to record
+   deletions and substitutions. Each deleted edge leg stores the signed
+   replacement originally traversed in the deleted triangle. A face can
+   need two such replacements. Marking only writes temporary storage.
+3. Use `finish_collapses` to compute all three row maps. Preflight the
+   handle tables and any application state. A failure leaves even
+   partially prepared jobs unpublished. A successful empty set leaves
+   the revision and incident seeds intact.
+4. Call `apply_collapses`. Resolve the substitutions **before** row
+   moves, because an unrelated deletion can move the kept vertex or a
+   preserved edge. The gathered rows have a unique destination. Repair
+   the backlinks and vertex seeds using the single-edge procedure.
+5. Transfer attributes and handle tables, then call `publish_collapses`.
+   One changed round advances the revision once. Recompute proposals
+   against the new topology before another round.
+
+The [batch tests](../examples/support/coarsen_tests.rs) use permuted IDs,
+an independent CPU rebuild, arbitrary priorities and tie keys, and both
+strict validators. They compare surviving endpoints, winding, the exact
+signed edge slots, individual labels, generations, free rows and entire
+GPU snapshots at five lane counts. One round combines a boundary and
+an interior contraction. In another, both kept vertices move. The GPU
+also refuses a stale revision and an invalid final face ID while the
+next mesh commits.
+
+On the same 17×17 connected grid with identical directed proposals,
+equal priority and tie keys selected **one** edge. Mixed priorities
+selected **15**. A single round of bids can propagate conflicts along
+an ordered strip. For equal costs consider a well-distributed stable tie
+key. These results measure selection on one input, not throughput. The
+consumer demonstrates topology and payload movement. Geometry, feature
+locks and the simplification objective are separate policies.
+
+Additional checks remove two ears of a six-vertex boundary, bring the
+central vertex of an open disk onto its boundary, and exercise all 64
+stored edge directions of the three-face fan. For the same contraction
+on that fan, the single and batch paths produce byte-identical topology,
+handle tables and corner data.

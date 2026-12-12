@@ -356,9 +356,10 @@ mixed batches, and its benchmark is within noise of the spike's variant A.
     between dispatches (implemented), [selective face processing](../shaders/flat/dirty.wesl)
     and dirty marks for position-only changes (implemented for faces).
 
-2.8 **Collapses.** Deferred until refinement works end to end, as the roadmap
-    already says. Collapses bring ID retirement and reuse, and a way to tell
-    a retired ID from its reuse.
+2.8 **Collapses.** After refinement, the [edge contraction example](collapse.md)
+    now covers link checks, disjoint concurrent winners, stable IDs and
+    generation-checked reuse. Placement and simplification remain caller
+    policies.
 
 Done when a mesh can be built, queried, refined by repeated split or
 insertion and flip batches, and read back valid, without a CPU readback
