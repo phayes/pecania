@@ -133,7 +133,7 @@ fn main() {
     // Boundary edge 0 can contract. Interior diagonal 2 is a boundary chord.
     let (out, results) = run(&device, &queue, &scene, &[[0, 0, 0, 0], [2, 0, 0, 0]], 64);
     assert_eq!(results[0], [1, 1, 0, 0]);
-    assert_eq!(results[1], [0; 4]);
+    assert_eq!(results[1], [7, 0, 0, 0]);
     for (m, d) in out.topology.layout().meshes().iter().enumerate() {
         println!(
             "Mesh {m} has {} vertices, {} edges, {} faces at revision {}",
@@ -141,3 +141,7 @@ fn main() {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "support/recycle_tests.rs"]
+mod recycle_tests;

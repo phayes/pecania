@@ -187,7 +187,7 @@ fn all_directed_edges_match_the_rebuild_and_keep_surviving_ids() {
                 assert_eq!(report[0], 1, "mesh {m} at {lanes} lanes");
                 check_commit(&input, &out, m, inputs[m].triangles, requests[m], report);
             } else {
-                assert_eq!(report, [0; 4]);
+                assert_eq!(report, [7, 0, 0, 0]);
                 check_unchanged(&input, &out, m);
             }
         }
@@ -224,12 +224,12 @@ fn no_writes_on_stale_keys_revisions_or_late_generation_failure() {
     ];
     let (out, reports) = run(&device, &queue, &input, &jobs, 3);
     for (m, r) in reports.iter().take(5).enumerate() {
-        assert_eq!(*r, [0; 4]);
+        assert_eq!(*r, [[5, 6, 3, 4, 8][m], 0, 0, 0]);
         check_unchanged(&input, &out, m);
     }
     assert_eq!(reports[5][0], 1);
     let (again, replayed) = run(&device, &queue, &out, &jobs, 64);
-    assert_eq!(replayed[5], [0; 4]);
+    assert_eq!(replayed[5], [3, 0, 0, 0]);
     check_unchanged(&out, &again, 5);
 }
 
@@ -253,7 +253,7 @@ fn next_request_resolves_an_edge_after_all_three_domains_moved() {
     // Stale row 1 as an ID, an old revision, and the wrong generation.
     for request in [[1, 0, 1, 0], [15, 0, 0, 1], [15, 1, 1, 1]] {
         let (same, r) = run(&device, &queue, &once, &[request], 64);
-        assert_eq!(r[0], [0; 4]);
+        assert_eq!(r[0], [if request[2] == 0 { 3 } else { 6 }, 0, 0, 0]);
         check_unchanged(&once, &same, 0);
     }
     let (twice, second) = run(&device, &queue, &once, &[[15, 0, 1, 1]], 128);

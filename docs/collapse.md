@@ -171,3 +171,31 @@ Contracting its central vertex makes two signed substitutions in the
 same surviving triangle. The oracle checks that each output FE incidence
 targets a distinct EF slot. Validation scratch is disposable and is
 overwritten even on a refused request.
+
+## Recycling between edits
+
+The [cycle test](../examples/support/recycle_tests.rs) records six GPU
+attempts, each followed by strict validation and a snapshot copy. It
+submits once and inspects all snapshots at the end.
+
+1. Split a→b and emit a contraction request for the appended half n→b,
+   including its generation and the new revision.
+2. Contract n→b keeping b. This removes the appended rows, restores the
+   original edge and face IDs, and advances every retired generation.
+3. Split a→b again into the same slots. Check that each recycled ID
+   has its bumped generation.
+4. Use the first inverse handle with the **current** revision. A stale
+   generation is refused even though the ID is live again.
+5. Use the current handle and succeed. This is the positive control
+   for the preceding rejection.
+6. Replay the committed request. The revision is now stale.
+
+The test compares complete snapshots on each replay and checks the two
+restored surfaces for original oriented endpoints, edge-to-face links,
+face winding and distinct corner samples up to cyclic rotation. It uses
+both stored directions on boundary and interior edges, a permutation
+of IDs through both live and free rows, and a prior nonzero generation.
+Capacity, saturation and stale input independently invalidate the output
+request. These examples demonstrate identity and label handling. Their
+split policy copies the second endpoint's sample on each chart and
+assigns no new positions.
