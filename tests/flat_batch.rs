@@ -358,7 +358,7 @@ fn summary_decoding_checks_slots_and_accounts_for_isolated_vertices() {
 
 #[test]
 fn mapped_report_bytes_are_little_endian_and_need_one_complete_slot() {
-    use mopmesh::workgroup::{SummaryReport, ValidationReport};
+    use mopmesh::workgroup::{FlipReport, SummaryReport, ValidationReport};
     fn check<T: std::fmt::Debug + Eq>(words: &[u32], result: T, decode: fn(&[u8]) -> Option<T>) {
         let mut bytes = vec![0xff]; // No alignment assumption on mapped bytes.
         bytes.extend(words.iter().flat_map(|w| w.to_le_bytes()));
@@ -374,6 +374,12 @@ fn mapped_report_bytes_are_little_endian_and_need_one_complete_slot() {
         // The status and sentinel fields reject unwritten records.
         assert_eq!(decode(&bytes[1..]), None);
     }
+    let flip = [1, 0x1234_5678, 10, 1, 2, 3, 4];
+    check(
+        &flip,
+        FlipReport::from_words(&flip).unwrap(),
+        FlipReport::from_bytes,
+    );
     let summary = [1, 0, 0x1234_5678, 3, 1, 3, 1, 3];
     check(
         &summary,
@@ -389,6 +395,29 @@ fn mapped_report_bytes_are_little_endian_and_need_one_complete_slot() {
         ValidationReport::from_words(&validation).unwrap(),
         ValidationReport::from_bytes,
     );
+}
+
+#[test]
+fn flip_reports_distinguish_a_noop_from_refusal_and_reject_wrapping_totals() {
+    use mopmesh::workgroup::FlipReport;
+    for slot in [
+        [0; 7],
+        [1, 0, 0, u32::MAX, 1, 0, 0],
+        [1, 0, 1, 0, 1, 0, 0],
+        [1, 0, 0x8000_0000, 0, 0, 0x8000_0000, 0],
+        [1, 0, 5, 1, 1, 1, 1],
+        [2, 0, 1, 0, 0, 1, 0],
+        [3, 1, 0, 0, 0, 0, 0],
+        [4, 0, 0, 0, 0, 0, 0],
+    ] {
+        assert_eq!(FlipReport::from_words(&slot), None);
+    }
+    let decode = |status| FlipReport::from_words(&[status, 0, 0, 0, 0, 0, 0]);
+    assert!(matches!(decode(1), Some(FlipReport::Committed(r)) if r.flips == 0));
+    assert_eq!(decode(2), Some(FlipReport::RefusedLayout));
+    assert_eq!(decode(3), Some(FlipReport::Stale));
+    let no_rounds = FlipReport::from_words(&[1, 0, 6, 0, 0, 6, 0]);
+    assert!(matches!(no_rounds, Some(FlipReport::Committed(r)) if r.undecided == 6));
 }
 
 #[test]

@@ -5,8 +5,8 @@ mod support;
 use mopmesh::{
     ElementKind, wgpu,
     workgroup::{
-        AttributeBinding, Batch, Counts, MeshInput, SummaryReport, TopologySummary,
-        ValidationReport,
+        AttributeBinding, Batch, Counts, FlipProgress, FlipReport, MeshInput, SummaryReport,
+        TopologySummary, ValidationReport,
         gpu::{GpuBatch, ValidationPass, Validator},
     },
 };
@@ -32,11 +32,19 @@ fn ready(words: &Summary) -> TopologySummary {
 struct MeshResult {
     before: Summary,
     after: Summary,
-    attempted: u32,
-    flips: u32,
+    edit: [u32; FlipReport::WORDS],
     old_current: u32,
     new_current: u32,
 }
+impl MeshResult {
+    fn committed(&self) -> FlipProgress {
+        match FlipReport::from_words(&self.edit) {
+            Some(FlipReport::Committed(progress)) => progress,
+            other => panic!("expected a completed edit, got {other:?}"),
+        }
+    }
+}
+
 const RESULT_WORDS: usize = size_of::<MeshResult>() / 4;
 
 fn main() {
@@ -47,7 +55,7 @@ fn main() {
     for (m, result) in output.results.iter().enumerate() {
         println!(
             "mesh {m}   flips {}   revision {} -> {}   previous summary {}",
-            result.flips,
+            result.committed().flips,
             ready(&result.before).revision,
             ready(&result.after).revision,
             if result.old_current == 1 {
@@ -241,8 +249,13 @@ impl Demo {
             expected_summary.revision = changed;
             assert_eq!(ready(&r.after), expected_summary);
             assert_eq!(
-                [r.attempted, r.flips, r.old_current, r.new_current],
-                [1, changed, 1 - changed, 1]
+                [
+                    r.committed().revision,
+                    r.committed().flips,
+                    r.old_current,
+                    r.new_current
+                ],
+                [changed, changed, 1 - changed, 1]
             );
             assert_eq!(desc.revision, changed);
             // The new faces are [2,3,1] and [3,0,1]. Check every corner
@@ -292,14 +305,14 @@ mod tests {
             );
             queue.write_buffer(&demo.uv, 0, bytemuck::cast_slice(&demo.corners));
             let out = demo.run(&device, &queue);
-            assert_eq!(out.results[0].flips, (rotation % 2) as u32);
+            assert_eq!(out.results[0].committed().flips, (rotation % 2) as u32);
             let desc = demo.topology.layout().meshes()[0];
             let diagonal = &out.topology[desc.ev as usize + 4..][..2];
             let mut ends = [points[diagonal[0] as usize], points[diagonal[1] as usize]];
             ends.sort_unstable();
             assert_eq!(ends, [[0, 0], [2, 2]]);
             let again = demo.run(&device, &queue);
-            assert_eq!(again.results[0].flips, 0);
+            assert_eq!(again.results[0].committed().flips, 0);
             assert_eq!(again.topology, out.topology);
             assert_eq!(again.corners, out.corners);
         }
@@ -313,7 +326,7 @@ mod tests {
         let points = [[i32::MIN, 0], [0, 0], [0, 4], [i32::MIN, 2]];
         queue.write_buffer(&demo.positions, 0, bytemuck::cast_slice(&points));
         let out = demo.run(&device, &queue);
-        assert_eq!(out.results[0].flips, 0);
+        assert_eq!(out.results[0].committed().flips, 0);
         assert_eq!(out.topology, demo.topology.words());
         assert_eq!(out.corners, demo.corners);
     }
@@ -328,16 +341,47 @@ mod tests {
                 let mut rotated = FACES;
                 rotated[0].rotate_left(i);
                 rotated[1].rotate_left(j);
-                let batch = Batch::build(&[MeshInput::new(4, &rotated), MeshInput::new(4, &FACES)])
-                    .unwrap();
+                let batch = Batch::build(&[MeshInput::new(4, &rotated); MESHES]).unwrap();
                 assert_eq!(batch.layout(), demo.topology.layout());
-                let mut uv = demo.corners.clone();
-                for (slot, &v) in rotated.as_flattened().iter().enumerate() {
-                    uv[slot] = [v as f32, 0.];
+                let second = batch.layout().meshes()[1];
+                let base = 3 * second.face_base as usize;
+                for seam in [None, Some(0), Some(2)] {
+                    let mut uv = demo.corners.clone();
+                    for (slot, &v) in rotated.as_flattened().iter().enumerate() {
+                        uv[slot] = [v as f32, 0.];
+                        let split = slot >= 3 && Some(v) == seam;
+                        uv[base + slot] = [v as f32, if split { 1.5 } else { 1. }];
+                    }
+                    queue.write_buffer(demo.gpu.mesh(), 0, bytemuck::cast_slice(batch.words()));
+                    queue.write_buffer(&demo.uv, 0, bytemuck::cast_slice(&uv));
+                    let out = demo.run(&device, &queue);
+                    assert!(out.reports.iter().all(ValidationReport::valid));
+                    let updated = Batch::from_words(out.topology.clone()).unwrap();
+                    for (m, d) in updated.layout().meshes().iter().enumerate() {
+                        let changed = m == 0 || seam.is_none();
+                        let r = out.results[m].committed();
+                        assert_eq!(r.flips, u32::from(changed));
+                        assert_eq!(r.revision, d.revision);
+                        assert_eq!(d.revision, u32::from(changed));
+                        // Reconstruct the destination vertices from FE and EV.
+                        let expected = if changed {
+                            [[2, 3, 1], [3, 0, 1]]
+                        } else {
+                            rotated
+                        };
+                        for (i, &v) in expected.as_flattened().iter().enumerate() {
+                            let packed = out.topology[d.fe as usize + i];
+                            assert_eq!(out.topology[(d.ev + packed) as usize], v);
+                            let slot = 3 * d.face_base as usize + i;
+                            let value = if changed {
+                                [v as f32, m as f32]
+                            } else {
+                                uv[slot]
+                            };
+                            assert_eq!(out.corners[slot], value);
+                        }
+                    }
                 }
-                queue.write_buffer(demo.gpu.mesh(), 0, bytemuck::cast_slice(batch.words()));
-                queue.write_buffer(&demo.uv, 0, bytemuck::cast_slice(&uv));
-                demo.verify(&demo.run(&device, &queue));
             }
         }
     }
@@ -363,13 +407,16 @@ mod tests {
             let out = demo.run(&device, &queue);
             assert!(out.reports.iter().all(ValidationReport::valid));
             Batch::from_words(out.topology.clone()).unwrap();
-            assert_eq!(out.results[0].flips, 1);
-            assert_eq!(out.results[1].attempted, 1);
+            assert_eq!(out.results[0].committed().flips, 1);
+            assert_eq!(
+                out.results[1].committed().revision,
+                ready(&out.results[1].after).revision
+            );
             out
         };
         let protected = |locks: &[[u32; 3]], corners: &[[f32; 2]]| {
             let out = run(locks, corners);
-            assert_eq!(out.results[1].flips, 0);
+            assert_eq!(out.results[1].committed().flips, 0);
             assert_eq!(ready(&out.results[1].after).revision, 0);
             assert_eq!(&out.corners[start..], &corners[start..]);
             assert_eq!(
@@ -402,7 +449,7 @@ mod tests {
             locks[(d.edge_base + e) as usize][1] = 1;
         }
         let out = run(&locks, &continuous);
-        assert_eq!(out.results[1].flips, 1);
+        assert_eq!(out.results[1].committed().flips, 1);
         assert_eq!(
             &out.corners[start..],
             &[[2., 1.], [3., 1.], [1., 1.], [3., 1.], [0., 1.], [1., 1.]]
@@ -429,9 +476,32 @@ mod tests {
         assert_eq!(ready(&results[0].after).revision, 1);
         assert_eq!(results[0].old_current, 0);
         assert_eq!(results[0].new_current, 1);
-        assert_eq!(results[0].attempted, 0);
-        assert_eq!(results[0].flips, 0);
-        assert_eq!(results[1].attempted, 1);
+        assert_eq!(
+            FlipReport::from_words(&results[0].edit),
+            Some(FlipReport::Stale)
+        );
+        assert_eq!(results[1].committed().flips, 0);
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn edit_scratch_refusal_is_distinct_from_failed_validation() {
+        let (device, queue) = support::device();
+        let demo = Demo::new(&device, WorkgroupConfig::linear(LANES));
+        demo.verify(&demo.run(&device, &queue));
+        let mut words = demo.topology.words().to_vec();
+        words[HEADER_WORDS + 14] = INVALID; // only the edit base is bad
+        queue.write_buffer(demo.gpu.mesh(), 0, bytemuck::cast_slice(&words));
+        queue.write_buffer(&demo.uv, 0, bytemuck::cast_slice(&demo.corners));
+        let out = demo.run(&device, &queue);
+        assert!(out.reports.iter().all(ValidationReport::valid));
+        assert_eq!(
+            FlipReport::from_words(&out.results[0].edit),
+            Some(FlipReport::RefusedLayout)
+        );
+        assert_eq!(out.results[1].committed().flips, 0);
+        assert_eq!(out.corners, demo.corners);
+        assert_eq!(out.topology, words);
     }
 
     #[test]
@@ -490,10 +560,8 @@ mod tests {
                     })
                 );
             }
-            assert_eq!(
-                result.attempted | result.flips | result.old_current | result.new_current,
-                0
-            );
+            assert_eq!(result.edit, [0; FlipReport::WORDS]);
+            assert_eq!(result.old_current | result.new_current, 0);
         }
     }
 }

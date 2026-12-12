@@ -628,10 +628,11 @@ and its corner values are unchanged. The example also checks the output
 with the CPU validator. It uses small, exactly representable coordinates
 and exact UV equality. Choose predicates and a seam policy for your data.
 
-The caller owns revision publication. After all storage updates synchronize,
-one lane can call `set_mesh_revision` on a checked descriptor. Invalidate
-cached versions before a revision wraps. A cache of geometry also needs
-to track changes to positions independently of connectivity.
+The [flip API](shaders/workgroup/flip.wesl) checks the expected revision
+with `flip_begin_at` and publishes a new one in `flip_end` when a flip
+commits. Invalidate cached versions before a revision wraps. A cache of
+geometry also needs to track changes to positions independently of
+connectivity. See the [three phases](#wesl-calling-conventions).
 
 ### Projected geometry
 
@@ -973,30 +974,58 @@ collectives, use a uniform decision such as Nibe's `broadcast_u32` from
 lane zero. The [shader tests](tests/niffer/flat_summary.test.wesl) exercise
 that branch and reuse the entire scratch allocation.
 
-**Flip.** Give one group exclusive write access to each edited mesh.
-Validate the layout and topology, then check the descriptor against the
-actual claim and edit buffers with `mesh_desc_checked`. On refusal, skip
-the batch and write a fresh outcome to an independently addressed slot.
-Old scratch contents are unusable. For capacities V and E reserve
+**Flip.** Import [`mopmesh::workgroup::flip`](shaders/workgroup/flip.wesl)
+for one pass with your own rule and attribute transfer. Give one group
+exclusive write access to each edited mesh. Validate the layout and
+topology first. For vertex and edge capacities V and E reserve
 `V + ceil(V / 32)` atomic claim words, `16 + 6 * E` edit words and one
-workgroup [FlipState](shaders/workgroup/select.wesl). The basic batch
-uses no Nibe reduction scratch. Keep the application's attributes disjoint
-and check their lengths and strides.
+workgroup `FlipState`. The pass uses no Nibe reduction scratch. Check
+attribute lengths, strides and disjointness separately. Order earlier
+storage writes with `storageBarrier()`.
 
-1. Call `flip_begin` together. One lane per edge records a `flip_offer`
-   and a `flip_request`, even for a negative decision.
-2. Call `flip_select` together. For custom transfer, all lanes also call
-   `flip_candidate_count`. Distribute its indices across lanes. Only a
-   successful `flip_selected` authorizes a local write.
-3. Snapshot the old attribute sources, call `flip_apply_one` exactly once
-   per winner and transfer the values. All lanes finish with
-   `flip_applied` and `flip_end`. The [batch functions](shaders/workgroup/batch.wesl)
-   synchronize these phases. Without custom transfer, `flip_apply`
-   handles the loop and `flip_applied`.
-4. One lane publishes the new revision if connectivity changed. Synchronize
-   storage before reading it again in the group. Use a later ordered
-   dispatch for another workgroup. Consume or copy results before reuse.
-   The [UV example](examples/shaders/workgroup.wesl) shows the full sequence.
+1. Call `flip_begin` to check the descriptor and scratch ranges, or
+   `flip_begin_at` to also require an expected topology revision. Keep the
+   returned batch unchanged. Visit each edge below `batch.desc.edge_count`
+   once. Get a `flip_offer` and record a `flip_request`, even for a negative
+   decision.
+2. Call `flip_select`. It returns a candidate count after four rounds at
+   most, with a fixed hash seed and full fan walks. Distribute the indices
+   across lanes. Only a successful `flip_selected` authorizes a write.
+   Snapshot the old attribute sources, call `flip_apply_one` exactly once
+   per winner and transfer the values. Read only that quad's rows during
+   transfer. Defer fan walks until after publication because another lane
+   can change a neighboring face. The [UV example](examples/shaders/workgroup.wesl)
+   checks both endpoints and gathers all six corners before writing.
+3. Call `flip_end` to synchronize the transfers and publish a changed
+   revision once. Every lane gets the same seven-word `FlipReport`.
+   The mesh and scratch are ready for reuse by this workgroup. Use a
+   later ordered dispatch for another workgroup.
+
+All lanes call all three phases, including on refusal when both loops
+are empty. Store a fresh report per dispatched mesh independently of
+the descriptor. Decode with Rust's `workgroup::FlipReport::from_bytes`.
+
+| WESL status | Rust outcome | Meaning |
+|---|---|---|
+| `FLIP_COMMITTED` | `Committed` | Each request flipped, conflicted with a winner, remained `undecided` or would have duplicated an existing edge (`joined`) |
+| `FLIP_REFUSED_LAYOUT` | `RefusedLayout` | Bad descriptor or scratch range. No changes |
+| `FLIP_STALE` | `Stale` | The expected revision no longer matches. No changes |
+
+Rebuild offers after changes. **Stop if no edges flipped.** With the
+same topology and offers, the same requests will remain undecided. On a
+[tetrahedron](tests/niffer/flat_flip.test.wesl), four rounds reject four
+duplicate edges and leave two requests undecided. Use `flip_select_with`
+in place of `flip_select` to supply a round limit and hash seed before
+the state and context arguments. Six rounds resolve all six requests in
+this case. A limit of zero leaves every request undecided. Changing the seed
+alone cannot guarantee progress.
+
+For custom ranks, budgets or publication across multiple passes, use
+[`workgroup::batch`](shaders/workgroup/batch.wesl) and
+[`workgroup::select`](shaders/workgroup/select.wesl). These lower-level
+functions require explicit descriptor checks, `flip_applied` after
+individual writes, `flip_end` and caller-managed revision publication.
+Keep the two calling sequences separate.
 
 ### Workgroup shaders
 

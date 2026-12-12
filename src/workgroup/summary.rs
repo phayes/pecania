@@ -1,7 +1,8 @@
 use super::Counts;
 
-/// A topology snapshot. The revision is published by the caller after
-/// edits. Geometry-only changes need a separate application revision.
+/// A topology snapshot. Legalization and the three-phase flip API publish
+/// the revision after changes. Lower-level edits need explicit publication.
+/// Geometry-only changes need a separate application revision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TopologySummary {

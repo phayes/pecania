@@ -54,7 +54,7 @@ reveal better names, signatures, resource lifetimes or error handling.
 2. [x] **Set naming and execution conventions.** The [calling conventions](README.md#wesl-calling-conventions)
    cover local queries, writes and collectives for a traversal, a reduction
    and a flip. They specify scratch, synchronization, ownership and refusal.
-3. [ ] **Refactor WESL around those consumers.**
+3. [x] **Refactor WESL around those consumers.**
    - [x] [`summarize_mesh`](shaders/workgroup/summary.wesl) serves the
      [packaged kernel](shaders/kernels/summary.wesl) and application shaders.
      A GPU test compares both binding orders on success, bad descriptors
@@ -63,7 +63,11 @@ reveal better names, signatures, resource lifetimes or error handling.
      pass and a [custom shader](examples/shaders/workgroup_legalize.wesl).
      [GPU tests](tests/flat_legalize.rs) compare reports, live revisions
      and topology after inspection, edits and refusal.
-   - [ ] Apply the same pattern to the phases of a custom edit.
+   - [x] The [three flip phases](shaders/workgroup/flip.wesl) synchronize
+     custom writes and publish a changed revision. The [UV example](examples/workgroup.rs)
+     checks both seam endpoints, rotations, offsets and stale revisions.
+     [Shader tests](tests/niffer/flat_flip.test.wesl) cover conflicts,
+     refusals, revision wrap and reuse.
 4. [ ] **Simplify Rust.** Give the common path defaults and keep reusable
    pipelines, borrowed buffers and explicit preparation. Prove both paths
    agree, allocate no GPU resources while encoding and leave submission

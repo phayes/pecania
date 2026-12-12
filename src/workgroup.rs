@@ -28,9 +28,11 @@
 //! by default. Use [`ValidationRules::simplicial`] to reject them.
 mod build;
 mod faces;
+mod flip;
 #[cfg(all(test, feature = "workgroup-gpu"))]
 pub(crate) mod harness;
 pub use faces::{FaceGeometry, FaceReport};
+pub use flip::{FlipProgress, FlipReport};
 #[cfg(feature = "workgroup-gpu")]
 pub mod gpu;
 pub(crate) mod layout;

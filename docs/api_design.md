@@ -312,8 +312,8 @@ fn edit(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let batch = flip_begin(&mesh, &claims, &edits, m, &state, ctx);
     let d = batch.desc;
 
-    for (var e = ctx.index; e < batch.edge_count; e += WORKGROUP_SIZE) {
-        let q = flip_offer(&mesh, d, e);
+    for (var e = ctx.index; e < d.edge_count; e += WORKGROUP_SIZE) {
+        let q = flip_offer(&mesh, batch, e);
         var want = false;
         if q.ok {
             let src = flip_corners(d, q);
@@ -345,14 +345,13 @@ fn edit(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
 }
 ```
 
-The proposed `batch` holds values and offsets. Storage pointers stay in
+The `batch` holds values and offsets. Storage pointers stay in
 function arguments. Every lane visits the same three collective phases.
 On refusal, `flip_begin` supplies an empty range, selection returns zero
 and `flip_end` produces a fresh refusal without touching descriptor-relative
 storage. Lanes record one decision per edge, including false. Only a
-selected owner writes the delta's rows. The proposed `flip_end` includes
-the synchronization after those writes and publishes a changed revision
-once. These are design targets for the wrapper.
+selected owner writes the delta's rows. The call to `flip_end` synchronizes
+those writes and publishes a changed revision once.
 
 **Expected result.** Only mesh 0 flips. Check its two triangles and UVs
 against an independent reconstruction. Mesh 1 keeps both distinct UVs at
@@ -361,11 +360,11 @@ discontinuous, rotate both faces and repeat with nonzero bases. A test
 that gives every corner of a vertex the same value cannot prove this.
 
 **Today** [the runnable consumer](../examples/workgroup.rs) and its
-[shader](../examples/shaders/workgroup.wesl) also handle locks, validation
-and stale reports. The [current batch functions](../shaders/workgroup/batch.wesl)
-require explicit descriptor checks, `flip_applied` after individual
-writes and caller-managed revision publication. Follow that order in
-working code.
+[shader](../examples/shaders/workgroup.wesl) use the [three flip phases](../shaders/workgroup/flip.wesl)
+with locks, validation and the revision guard `flip_begin_at`. The
+[Rust decoder](../src/workgroup/flip.rs) distinguishes a completed pass,
+layout refusal and stale input. Use [the lower-level sequence](../shaders/workgroup/batch.wesl)
+for custom ranks or grouped publication.
 
 ## Conventions to prove
 
