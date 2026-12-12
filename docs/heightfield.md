@@ -41,15 +41,15 @@ The host records an initial validation, segment recovery and another
 validation. Each tile starts with every face marked dirty. A refusal
 prevents that tile from entering the active set.
 
-Each iteration records three dispatches.
+The host groups up to 16 rounds under one active list.
 
 1. A small scheduling dispatch appends active mesh IDs to a list and
    counts them. The host records a 12-byte GPU copy into a separate
    indirect argument buffer. List order is immaterial because mesh
-   ranges are disjoint.
+   ranges are disjoint. The list stays fixed for this group of rounds.
 2. One workgroup per active mesh runs a [parallel flip batch](../shaders/flat/batch.wesl).
    Free edges use the [projected Delaunay test](../shaders/flat/grid.wesl).
-   A changing mesh returns to step 1 with the affected faces marked dirty.
+   A changing mesh waits for the next round with the affected faces marked dirty.
    A failed offer or a batch unable to make progress cannot certify convergence.
 3. For each settled mesh, recompute the worst sample on every dirty
    triangle. Compare the cached winners of **all** live faces. Use
@@ -58,7 +58,19 @@ Each iteration records three dispatches.
    A workgroup reduction selects a single winner. At or below tolerance,
    finish. Otherwise, insert into a face or split an edge, update labels
    and provenance, and publish the counts and revision. The next batch
-   legalizes the changed mesh.
+   legalizes the changed mesh. Repeat steps 2 and 3 within this compute
+   pass until the next list refresh or the phase ends.
+
+Within a phase, tiles can leave the active set and none can join. The
+list can therefore contain extra IDs. Only lane zero reads the tile
+status, then broadcasts it before either dispatch changes any data.
+Legalization runs only on `RUN`. Measurement runs only on `MEASURE`,
+an intermediate state that must be cleared by the end of that round.
+Every other group exits without changing counters or buffers. Growth
+and child promotion can activate more tiles, so each starts a fresh
+phase. A final scheduling pass recounts unfinished work after any
+partial group of rounds. The readback checks every active ID exactly
+once and rejects a leftover intermediate state.
 
 A previously selected sample becomes an exact vertex. It cannot be chosen
 again. The maximum error need not decrease on every step, since a flip
@@ -179,7 +191,7 @@ MOPMESH_BENCH=1 cargo test --locked --release --no-default-features --features f
     --example heightfield growing_tiles_benchmark -- --ignored --nocapture
 ```
 
-The first measurement used Apple M1 Max through Metal, 64 lanes, six
+The baseline at `aefdb14` used Apple M1 Max through Metal, 64 lanes, six
 warmups and 24 timed repetitions per variant. Each group of four tiles
 uses rows 0, 1, 2 and 0 from the table above. The singleton uses row 0.
 Trials interleave the six variants, balancing positions and neighboring
@@ -233,8 +245,7 @@ Their costs can overlap other work, so do not subtract the control.
 
 ## Pipeline reuse
 
-The preceding baseline is reproducible at `aefdb14`. The current
-example prepares all seven pipelines once for a chosen workgroup size.
+The example prepares all seven pipelines once for a chosen workgroup size.
 Retain the value from `app.prepare(lanes)` across workloads. Each run
 binds its own buffers, including fresh bindings after growth and at the
 parent-to-child transition. No work list, counter, cache or mesh from a
@@ -251,8 +262,8 @@ queues, untouched sentinel words and input states. This follows
 also rules out borrowing another pipeline's automatically inferred bind
 group, even if the binding numbers match.
 
-The benchmark finishes with a paired comparison on 256 dirty tiles at 64
-rounds on the same M1 Max. Each trial uses the same shader modules,
+At `f8fd1b5` the benchmark finished with a paired comparison on 256 dirty
+tiles at 64 rounds on the same M1 Max. Each trial uses the same shader modules,
 allocates new buffers and runs the same GPU commands. The control recreates
 the seven pipelines once per batch. Both variants warm up six times, then
 run 24 times in alternating order. Values are milliseconds.
@@ -270,3 +281,45 @@ These are warm costs. The initial synchronous preparation took 21 ms in
 this process and 672 ms in an earlier launch. The first reference call
 also took 58 ms in this process. Driver caches and work deferred to first
 use can affect both numbers. Neither is a cold-start guarantee.
+
+## Refreshing the active list
+
+[Wald's study of active thread compaction](https://www.sci.utah.edu/~wald/Publications/2011/PathCompaction/compact.pdf)
+shows why fewer active GPU threads alone do not predict the benefit of
+compaction. Here a job owns a whole workgroup. The relevant tradeoff
+is the cost of dispatching a group that immediately exits against the
+cost of rebuilding and copying the list. The sweep includes early exits,
+one long-running job and capacity pauses. [WebGPU usage scopes](https://www.w3.org/TR/webgpu/#synchronization)
+allow each indirect compute dispatch to use its own bindings within
+a pass. List generation and the copy to indirect arguments still take
+place outside the pass containing the edit rounds.
+
+The benchmark varies only the maximum rounds per list. Each phase starts
+with a fresh list. With budgets of 4 and 60 rounds, a limit of 16 builds
+five lists before the common final recount. A limit of 64 builds two.
+All variants record both indirect dispatches for each of the 64 rounds.
+The table gives median GPU milliseconds on the M1 Max with Metal.
+Each row uses six interleaved warmups and 24 measured trials per column.
+
+| Input | 1 | 2 | 4 | 8 | 16 | 64 |
+|---|---:|---:|---:|---:|---:|---:|
+| One tile | 7.79 | 5.77 | 4.48 | 4.02 | 3.86 | 3.89 |
+| 256 mixed | 8.65 | 6.69 | 5.54 | 5.00 | 4.85 | 4.89 |
+| 256 with growth | 9.08 | 7.11 | 5.78 | 5.43 | 5.30 | 5.25 |
+| 256 done in one round | 7.03 | 3.80 | 2.32 | 1.68 | 1.55 | 1.44 |
+| One busy, 255 done in one round | 7.97 | 5.88 | 4.75 | 4.39 | 4.14 | 4.12 |
+
+The example uses **16 rounds**. It came close to one list per phase
+while limiting stale IDs to 15 more rounds. On 256 mixed tiles it saved
+a paired median of 3.81 ms over refreshing every round (middle half
+3.70–3.98 ms, 24 of 24 faster). Wall medians were 13.34 and 7.02 ms.
+With the 16-round policy in place, tightening the budget to the known
+convergence point saved just 0.36 ms in the separate paired comparison.
+The example still reports unfinished tiles when a budget is too small.
+
+Every trial checks the entire output against a fresh list per round.
+The [tests](../examples/support/heightfield_tests.rs) also exercise
+all-paused lists with no remaining dispatches, stale IDs after failure,
+zero budget after growth, a list longer than the remaining budget, and
+child promotion. A schedule that can wake jobs inside a phase needs a
+different refresh rule.

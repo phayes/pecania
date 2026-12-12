@@ -126,6 +126,14 @@ impl Pass {
             label: None,
             timestamp_writes,
         });
+        self.dispatch(&mut pass, dispatch);
+    }
+
+    pub fn dispatch<'a>(
+        &self,
+        pass: &mut wgpu::ComputePass<'_>,
+        dispatch: impl Into<Dispatch<'a>>,
+    ) {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bindings, &[]);
         match dispatch.into() {

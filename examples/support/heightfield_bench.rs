@@ -88,6 +88,10 @@ fn compare(label: &str, a: &[f64], b: &[f64]) {
     );
 }
 
+const WARMUPS: usize = 6;
+const RUNS: usize = 24;
+const ORDER: [usize; 6] = [0, 1, 5, 2, 4, 3];
+
 #[test]
 #[ignore = "benchmark, requires timestamp queries and MOPMESH_BENCH=1"]
 fn growing_tiles_benchmark() {
@@ -100,13 +104,12 @@ fn growing_tiles_benchmark() {
     let base = [terrain(5, 2), terrain(4, 4), terrain(3, 32), terrain(5, 2)];
     let lanes = 64;
     let start = Instant::now();
-    let prepared = app.prepare(lanes);
+    let mut prepared = app.prepare(lanes);
+    println!("rounds per list {}", prepared.rounds_per_list);
     println!(
         "one-time pipeline preparation {:.2} ms",
         start.elapsed().as_secs_f64() * 1000.
     );
-    const WARMUPS: usize = 6;
-    const RUNS: usize = 24;
     println!("{lanes} lanes, {WARMUPS} warmups then {RUNS} samples, microseconds");
     for n in [1, 8, 64, 256] {
         let tiles: Vec<_> = base.iter().cycle().take(n).cloned().collect();
@@ -149,7 +152,7 @@ fn growing_tiles_benchmark() {
         for round in 0..RUNS + WARMUPS {
             // Each block of six trials balances positions and all 30
             // directed within-trial neighbor pairs exactly once.
-            for k in [0, 1, 5, 2, 4, 3] {
+            for k in ORDER {
                 let idx = (round + k) % 6;
                 let (name, scene, budget, expected) = scenes[idx];
                 let first = 4.min(budget - 1);
@@ -210,7 +213,20 @@ fn growing_tiles_benchmark() {
                 &samples[b].gpu,
             );
         }
+        if n == 1 || n == 256 {
+            refresh_sweep(&mut prepared, n, "dirty", &dirty);
+        }
         if n == 256 {
+            refresh_sweep(&mut prepared, n, "grow", &grow);
+            refresh_sweep(&mut prepared, n, "idle", &empty);
+            let mut skew = idle.clone();
+            skew[0] = tiles[0].clone();
+            let uneven = Scene::new(&skew, 64, 64, false);
+            let out = prepared.run(&uneven, 4, 60);
+            tests::verify(&skew, &out);
+            assert!(out.states[0].passes > 16);
+            assert!(out.states[1..].iter().all(|s| s.passes == 1));
+            refresh_sweep(&mut prepared, n, "skew", &uneven);
             // Both paths use the same warm modules and the same seven kernels.
             // Driver caches may survive pipeline recreation.
             let mut reuse = Measurements::default();
@@ -256,4 +272,55 @@ fn growing_tiles_benchmark() {
             compare("recreate-reuse gpu", &recreate.gpu, &reuse.gpu);
         }
     }
+}
+
+// Change just the number of editing rounds per list. The total budget,
+// phase boundary, inputs, kernels and two dispatches per round stay fixed.
+fn refresh_sweep(prepared: &mut Refinement<'_>, n: usize, name: &str, scene: &Scene) {
+    let baseline = prepared.rounds_per_list;
+    let timer = prepared.app.timer.as_ref().unwrap();
+    let spans = [1, 2, 4, 8, 16, 64];
+    let mut samples: [Measurements; 6] = Default::default();
+    prepared.rounds_per_list = NonZeroU32::MIN;
+    let expected = prepared.run(scene, 4, 60);
+    for round in 0..RUNS + WARMUPS {
+        for k in ORDER {
+            let index = (round + k) % spans.len();
+            let span = spans[index];
+            prepared.rounds_per_list = NonZeroU32::new(span).unwrap();
+            let start = Instant::now();
+            timer.start.set(Some(start));
+            let result = prepared.run(scene, 4, 60);
+            let wall = start.elapsed().as_secs_f64() * 1e6;
+            assert_eq!(result, expected);
+            if round >= WARMUPS {
+                let gpu = timer.micros.get();
+                let encode = timer.encode.get();
+                samples[index].gpu.push(gpu);
+                samples[index].encode.push(encode);
+                samples[index].total.push(wall);
+                println!(
+                    "raw,{n},{},{name}-{span},{gpu:.2},{encode:.2},{wall:.2}",
+                    round - WARMUPS
+                );
+            }
+        }
+    }
+    for (i, sample) in samples.iter().enumerate() {
+        let span = spans[i];
+        let [l, m, h] = quartiles(&sample.gpu);
+        println!(
+            "list n={n} {name} span={span} gpu={m:.1} [{l:.1},{h:.1}] encode={:.1} wall={:.1}",
+            quartiles(&sample.encode)[1],
+            quartiles(&sample.total)[1]
+        );
+        if i > 0 {
+            compare(
+                &format!("n={n} {name} span=1-{span} gpu"),
+                &samples[0].gpu,
+                &sample.gpu,
+            );
+        }
+    }
+    prepared.rounds_per_list = baseline;
 }

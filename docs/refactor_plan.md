@@ -101,21 +101,24 @@ behind the first three decisions.
 2. **Scratch.** Mesh-sized scratch lives in storage. A faster path using
    workgroup memory for small claim tables would need measurements.
 3. **Bids.** One `lowbias32(edge ^ seed)` word per vertex, with a separate
-   taken bit. This gives a unique bid for fixed IDs. Caller priorities
-   and stability across renumbering remain open.
+   taken bit. This gives a unique bid for fixed IDs. [Ranked flips](edit_priority.md)
+   use caller priorities and stable tie keys. Distinct pairs give the
+   same priorities across renumbering. The extra work is opt-in.
 4. **Order of admission when room runs out (Phase 2).** Stable selection is
    not enough for stable results: when a mesh has room for only some of a
    batch's edits, which ones are admitted must not depend on scheduling. The
    spike appends candidates in whatever order lanes reach an atomic counter,
    so admitting "in lane order" over that list would not be stable. Admission
    follows the stable request key in [fixed-cost reservation](../shaders/flat/growth.wesl).
-   Its cost is unmeasured.
+   The [refinement measurements](heightfield.md#timing-independent-tiles)
+   include growth. They do not isolate the cost of sorting competing requests.
 5. **Shader dependencies.** Register `mopmesh::shader_packages()` with
    the resolver. Tests cover direct and transitive imports and check that
    the host can set the linked overrides. Registering the root alone
    can give transitive imports different names.
-6. **Device tier design (Phase 4).** Ribbons, ownership and IDs over flat
-   patches are undesigned. Phase 4 opens with a design and a spike.
+6. **Device tier design (Phase 4).** The [first experiment](device_pair.md)
+   verifies flat ribbons, owners, IDs and bounded retries for two patches.
+   More replicas, partitioning and slicing remain open.
 
 ## Phases
 
@@ -436,8 +439,10 @@ win and why.
 ## What the workgroup tier takes from Nibe
 
 The first row uses the standalone `workgroup` package. Other paths are
-relative to `nibe_gpu`. Allocation, dispatch helpers and geometric predicates
-are candidates for later work.
+relative to `nibe_gpu`. The table includes possible extensions as well as
+the modules already used. [Projected predicates](../shaders/flat/grid.wesl)
+and [height errors](../shaders/flat/height.wesl) implement their own
+domain checks and use wider integer arithmetic for exact comparisons.
 
 | Need | Module | Notes |
 |---|---|---|
@@ -489,14 +494,16 @@ device tier may need some of them.
 
 ## Future upstream needs
 
-The current workgroup tier needs no changes to Nibe. Prototype stable
-admission using ordered allocation before asking for new primitives. Revisit
-device-wide algorithms in Phase 4 and reusable IDs when tackling collapses.
+The current workgroup tier needs no changes to Nibe. Ordered allocation
+and [recycling](collapse.md#dense-rows-and-long-lived-identity) have
+working implementations. Revisit device-wide primitives when the
+partitioner has a measured workload.
 
 ## Risks
 
-- **Only flips are measured.** Splits and insertions add allocation, mutable
-  counts and more barriers. The spike's lead may shrink.
+- **The direct comparison with legacy edits covers flips.** Growth and
+  scheduling have [separate measurements](heightfield.md#refreshing-the-active-list).
+  A list can span several rounds only while jobs cannot wake mid-phase.
 - **One GPU, one backend.** Steps 0.3 and 0.4 exist to find problems early.
 - **The fork.** MOPMesh and its consumers depend on an unreleased Naga
   feature until it ships upstream. Browser support does not follow from the
@@ -507,7 +514,8 @@ device-wide algorithms in Phase 4 and reusable IDs when tackling collapses.
 - **One workgroup is at most 256 lanes** at WebGPU's default limit. The
   workgroup tier handles a large mesh correctly but slowly; that is what the
   device tier is for.
-- **The device tier is undesigned.** Phase 4 could change the flat layout.
-  Keep layout changes cheap until its design gate has passed.
+- **The device tier is experimental.** The two-patch publication rule
+  needs new evidence at shared vertices with three or more owners.
+  Keep layout changes cheap until the design gate has passed.
 - **Two code paths exist until Phase 4 lands.** The legacy code gets no
   fixes beyond keeping its tests passing.

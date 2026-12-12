@@ -83,7 +83,7 @@ struct State {
 @group(0) @binding(3) var<storage, read_write> dirty: array<atomic<u32>>;
 @group(0) @binding(4) var<storage, read_write> states: array<State>;
 // First three words double as indirect arguments. Copy them into the
-// INDIRECT buffer before the next two passes. IDs start at offset three.
+// INDIRECT buffer for a bounded set of rounds. IDs start at offset three.
 @group(0) @binding(5) var<storage, read_write> jobs: array<atomic<u32>>;
 @group(0) @binding(6) var<storage, read_write> claims: array<atomic<u32>>;
 @group(0) @binding(7) var<storage, read_write> edits: array<u32>;
@@ -179,11 +179,20 @@ fn schedule(@builtin(workgroup_id) group: vec3u) {
 var<workgroup> flips: FlipState;
 var<workgroup> failed: atomic<u32>;
 
+// Only lane zero reads or writes this mutable status in either edit
+// dispatch. An ID can outlive its active state in the current list.
+fn tile_status(m: u32, ctx: WorkgroupContext) -> u32 {
+    var status = 0u;
+    if ctx.index == 0u { status = states[m].status; }
+    return broadcast_u32(status,0u,ctx);
+}
+
 // One parallel batch of disjoint flips. Measure only when no unconstrained
 // edge wants a flip. A failed request must not look like convergence.
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn legalize(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let m = atomicLoad(&jobs[3u+group.x]);
+    if tile_status(m,ctx) != RUN { return; }
     let checked = mesh_desc_checked(&mesh,m,arrayLength(&claims),arrayLength(&edits));
     let d = checked.desc;
     let q = list(m);
@@ -384,7 +393,7 @@ fn commit(m: u32, d: MeshDesc, q: DirtyFaces, f: u32) -> GrowthRows {
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn refine(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let m = atomicLoad(&jobs[3u+group.x]);
-    if broadcast_u32(states[m].status,0u,ctx) != MEASURE { return; }
+    if tile_status(m,ctx) != MEASURE { return; }
     // The preceding legalization checked vertex and label bindings.
     let checked = mesh_desc_checked_rows(&mesh,m);
     let d = checked.desc;

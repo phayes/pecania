@@ -59,7 +59,9 @@ Refinement (2.7) now has [exact projected flip decisions](shaders/flat/grid.wesl
 [segment recovery](docs/segment_recovery.md). The
 [heightfield example](docs/heightfield.md) combines them with incremental
 error updates, indirect dispatch and GPU convergence. Its second level
-preserves parent edges and per-side materials. Phase 3 now has [packaged
+preserves parent edges and per-side materials. The [timing study](docs/heightfield.md#refreshing-the-active-list)
+compares per-round scheduling with several rounds per list on growing
+batches, including inputs with only one busy mesh. Phase 3 now has [packaged
 kernels](shaders/kernels/), a [runtime](src/flat/gpu.rs) and a
 [complete first example](examples/summary.rs).
 
@@ -169,11 +171,11 @@ results are compared with Alum; integer scan results use arithmetic checks.
 
 ## Acceptance gates
 
-- **Workgroup tier viable — shown for flips only.** Requires correct queries
-  and edits on whole meshes in one workgroup, including edits that add
-  elements, with topology unchanged on failure and bounded rounds; and a
-  measured advantage over the legacy code at small sizes. The spike shows
-  the advantage for flips.
+- **Workgroup tier demonstrated on Metal.** Whole-mesh queries and
+  edits now include insertion, splitting, capacity refusals and bounded
+  refinement. The direct comparison to the legacy code at small sizes
+  covers flips only. The [growth measurements](docs/heightfield.md#timing-independent-tiles)
+  compare scheduling and storage policies within the new tier.
 - **Device tier viability under investigation.** Requires conflict-free edits across
   patches on the flat layout, preserved topology on failure, and bounded
   retries. The legacy code shows cross-patch flips are possible; its measured
@@ -1074,9 +1076,13 @@ the design was fixed, and refactor steps 0.3 and 0.4 come before the core.
   host setup, empty rounds and a known convergence budget on Metal.
 - [x] [Reuse prepared pipelines](docs/heightfield.md#pipeline-reuse) across
   batches, bind fresh resources after growth and measure setup separately.
+- [x] [Measure active list reuse](docs/heightfield.md#refreshing-the-active-list)
+  including a single busy mesh among 255 settled tiles. Refresh on every
+  transition that can reactivate a tile.
 - [ ] Extend the measurements to recycled IDs, sparse edit requests,
   larger real inputs and GPU construction through refinement with a
-  downstream consumer. Reduce scheduling overhead after convergence.
+  downstream consumer. Repeat on a second backend before recommending
+  one scheduling policy for the library.
 - [ ] Measure where scratch lives: storage against workgroup memory for the
   claim table on small meshes (refactor step 1.3).
 - [ ] Evaluate optional subgroups using native 32-bit values.
@@ -1094,7 +1100,11 @@ with test dependencies. On Metal both shaders passed Tint and the
 summary example returned the expected counts. The registry package
 check remains open. Cargo refuses to package the versionless Git
 dependency on wgpu. Supplying a registry version would change the
-source, so first verify that the required pointer support is available.
+source. With all validation flags and capabilities enabled, registry
+Naga 31.0.1 rejected 27 of 30 flat exports on storage pointer parameters
+(21 writable, six read-only). The three accepted exports were
+`flat_grid`, `flat_height` and `flat_qem`. Keep the fork until the
+replacement accepts the complete set and passes the runtime tests.
 
 - [ ] Stabilize public Rust/WESL contracts, packaging and reproducible dependency setup.
 - [x] [Local verification matrix](tools/check.py) for all four Cargo feature

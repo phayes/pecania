@@ -19,10 +19,12 @@ use mopmesh::{
     },
     wgpu::{self, Buffer, BufferUsages as Usage},
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, num::NonZeroU32};
 use support::{Kernel, storage};
 use workgroup::config::WorkgroupConfig;
 
+const RUN: u32 = 0;
+const MEASURE: u32 = 1;
 const DONE: u32 = 2;
 const BREAKLINE: u32 = 42;
 
@@ -304,6 +306,7 @@ struct Child<'a> {
     passes: u32,
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 struct Output {
     cache: Vec<Cached>,
     batch: Batch,
@@ -342,8 +345,23 @@ impl Level {
         let vertices = support::take(tail, sizes.rows.vertices as usize);
         let labels = support::take(tail, sizes.rows.edges as usize);
         let cache = support::take(tail, sizes.rows.faces as usize);
-        let states = support::take(tail, n);
+        let states: Vec<State> = support::take(tail, n);
         let jobs: Vec<u32> = support::take(tail, n + 3);
+        // A final compaction is mandatory even after a partial group of
+        // rounds. Its prefix must contain each unfinished tile once.
+        let pending = jobs[0] as usize;
+        assert!(pending <= n);
+        assert_eq!(jobs[1..3], [1, 1]);
+        let mut listed = vec![false; n];
+        for &m in &jobs[3..3 + pending] {
+            let slot = &mut listed[m as usize];
+            assert!(!*slot, "duplicate active tile {m}");
+            *slot = true;
+        }
+        for (state, active) in states.iter().zip(listed) {
+            assert_ne!(state.status, MEASURE, "incomplete edit round");
+            assert_eq!(state.status == RUN, active);
+        }
         let reports: Vec<[u32; ValidationReport::WORDS]> = support::take(tail, n);
         for r in reports {
             let report = ValidationReport::from_words(&r).unwrap();
@@ -394,6 +412,7 @@ impl App {
         let kernel = |name| Kernel::new(d, &self.refine, name, config);
         Refinement {
             app: self,
+            rounds_per_list: NonZeroU32::new(16).unwrap(),
             schedule: Kernel::new(d, &self.refine, "schedule", None),
             resume: Kernel::new(d, &self.refine, "resume", None),
             recover: Kernel::new(d, &self.recover, "recover", config),
@@ -408,6 +427,7 @@ impl App {
 // One lane configuration. No scene buffers or bind groups survive a run.
 struct Refinement<'a> {
     app: &'a App,
+    rounds_per_list: NonZeroU32,
     schedule: Kernel,
     resume: Kernel,
     recover: Kernel,
@@ -474,7 +494,6 @@ impl Refinement<'_> {
                     end_of_pass_write_index: Some(1),
                 });
             schedule.encode_timed(encoder, count, end);
-            encoder.copy_buffer_to_buffer(&jobs, 0, &args, 0, 12);
         };
 
         let mut encoder = d.create_command_encoder(&Default::default());
@@ -578,10 +597,20 @@ impl Refinement<'_> {
             let mut b = common.to_vec();
             b.extend([(8, &buffers.cache), (9, &samples)]);
             let refine = self.refine.bind(&b);
-            for _ in 0..budget {
+            // Within a phase the active set can only shrink. A stale
+            // entry exits both kernels before touching the mesh. Growth
+            // and child promotion start new phases with new lists.
+            let mut remaining = budget;
+            while remaining != 0 {
+                let rounds = remaining.min(self.rounds_per_list.get());
+                remaining -= rounds;
                 update_jobs(&mut encoder, false);
-                legalize.encode(&mut encoder, &args);
-                refine.encode(&mut encoder, &args);
+                encoder.copy_buffer_to_buffer(&jobs, 0, &args, 0, 12);
+                let mut pass = encoder.begin_compute_pass(&Default::default());
+                for _ in 0..rounds {
+                    legalize.dispatch(&mut pass, &args);
+                    refine.dispatch(&mut pass, &args);
+                }
             }
         }
         update_jobs(&mut encoder, true);

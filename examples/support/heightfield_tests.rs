@@ -745,3 +745,87 @@ fn rebinding_the_scheduler_preserves_earlier_bindings() {
     assert_eq!(support::take::<State>(&mut tail, b.len()), b);
     assert!(tail.is_empty());
 }
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn stale_work_lists_match_fresh_lists_at_every_phase_boundary() {
+    let app = App::new();
+    let tiles = [terrain(5, 2), terrain(4, 100), terrain(3, 0), terrain(4, 0)];
+    let mut scene = Scene::new(&tiles, 1, 64, false);
+    // A capacity pause, immediate success, a conflicting elevation at
+    // a corner and an invalid dirty list exercise all early exits.
+    scene.samples[scene.states[2].first as usize].point[2] += 1;
+    scene.states[3].capacity = 1;
+    let requests = [ChildRequest {
+        tolerance: 0,
+        cutoff: 12,
+    }; 4];
+    for lanes in [3, 64] {
+        let mut prepared = app.prepare(lanes);
+        let run = |prepared: &Refinement<'_>| {
+            let partial = prepared.run(&scene, 5, 2);
+            let levels = prepared.run_levels(
+                &scene,
+                5,
+                61,
+                Some(Child {
+                    requests: &requests,
+                    passes: 59,
+                }),
+            );
+            (partial, levels)
+        };
+        prepared.rounds_per_list = NonZeroU32::MIN;
+        let expected = run(&prepared);
+        let (partial, (parent, child)) = &expected;
+        assert_eq!(partial.pending, 1);
+        assert_eq!(partial.states[0].pauses, 1);
+        assert_eq!(partial.states[1].passes, 1);
+        assert_eq!(partial.states[2].status, 6);
+        assert_eq!(partial.states[3].status, 4);
+        assert_eq!(parent.pending, 0);
+        assert_eq!(parent.states[0].status, DONE);
+        let child = child.as_ref().unwrap();
+        assert_eq!(child.states[1].status, DONE);
+        assert_eq!(child.states[2].status, 7);
+        assert_eq!(child.states[3].status, 7);
+        // Compare counters, pending count, snapshots, and every cache,
+        // attribute and topology row, including after a partial chunk.
+        for span in [2, 3, 8, 16, 64, u32::MAX] {
+            prepared.rounds_per_list = NonZeroU32::new(span).unwrap();
+            assert_eq!(run(&prepared), expected, "lanes {lanes} span {span}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn all_paused_jobs_stay_put_until_an_explicit_resize() {
+    let app = App::new();
+    let mut prepared = app.prepare(64);
+    let tiles = [terrain(5, 2), terrain(4, 0), terrain(5, 1)];
+    let empty = Scene::new(&tiles, 0, 0, false);
+    let once = prepared.run(&empty, 1, 0);
+    assert_eq!(once.pending, 0);
+    assert!(
+        once.states
+            .iter()
+            .all(|s| s.status == 3 && s.pauses == 1 && s.passes == 1)
+    );
+    let grow = Scene::new(&tiles, 0, 64, false);
+    let reference = prepared.run(&grow, 1, 64);
+    verify(&tiles, &reference);
+    for span in [1, 16, 64] {
+        prepared.rounds_per_list = NonZeroU32::new(span).unwrap();
+        assert_eq!(prepared.run(&empty, 16, 17), once);
+        assert_eq!(prepared.run(&grow, 17, 64), reference);
+        let pending = prepared.run(&grow, 17, 0);
+        assert_eq!(pending.pending, 3);
+        assert!(
+            pending
+                .states
+                .iter()
+                .all(|s| s.status == RUN && s.passes == 1)
+        );
+    }
+}

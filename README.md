@@ -524,8 +524,9 @@ cargo test --release --no-default-features --features flat-gpu --example heightf
 The [heightfield example](examples/heightfield.rs) recovers a breakline,
 legalizes free diagonals and repeatedly inserts the sample with the
 largest vertical error. It splits an edge when the sample lies on it.
-Three tiles refine independently in one submission. An indirect dispatch
-list skips completed tiles. Two tiles run out of room and resume after
+Three tiles refine independently in one submission. Up to 16 rounds
+share an indirect dispatch list. Completed tiles skip further edits.
+Two tiles run out of room and resume after
 a GPU copy into larger allocations. The example retains those meshes
 and builds a finer level inside the coarse triangles. It preserves the
 old edges as projected chains and inherits per-face materials. A combined
@@ -535,7 +536,8 @@ The [shader](examples/shaders/heightfield.wesl) only reevaluates changed
 triangles. [Tests](examples/support/heightfield_tests.rs) check each step
 against a CPU rebuild and compare full and incremental GPU scans. The
 error guarantee applies at the supplied samples. See the
-[algorithm, limitations and measurements](docs/heightfield.md).
+[algorithm, limitations and measurements](docs/heightfield.md), including
+[when to refresh the list](docs/heightfield.md#refreshing-the-active-list).
 
 ### Measure vertical error
 
