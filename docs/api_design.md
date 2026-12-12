@@ -63,16 +63,17 @@ queue.submit([encoder.finish()]);
 ```
 
 `reports()` exposes GPU storage. The drawing pass checks the outcome and
-revision before using a slot. For a CPU assertion, replace the drawing
-and submission lines with an explicit copy, submission and readback.
-Prepare staging outside the recording loop.
+revision before using a slot. For a CPU assertion, replace the recording,
+drawing and submission lines with the following. Prepare staging outside
+the recording loop. On native targets the event loop drives device polling.
 
 ```rust,ignore
 use mopmesh::workgroup::SummaryReport;
 
-let copy = summary.reports().prepare_readback(&device)?;
-copy.encode(&mut encoder);
-queue.submit([encoder.finish()]);
+let mut copy = summary.prepare_readback()?;
+summary.encode(&mut encoder);
+copy.encode(&mut encoder)?;
+queue.submit([encoder.finish()]).ok_or("native submission failed")?;
 let reports = copy.readback().await?;
 assert_eq!(reports.len(), 2);
 
@@ -126,8 +127,9 @@ isolated vertices separately. Rust includes both in the live vertex count.
 After a successful run, try a bad descriptor and then short scratch.
 Neither failure may expose the previous success.
 
-**Today** the [Rust example](../examples/summary.rs) uses `batch.upload(&device)`
-and `gpu.summarize()`. It still handles the readback buffer explicitly.
+**Today** the [Rust example](../examples/summary.rs) uses `batch.upload(&device)`,
+`gpu.summarize()` and a [typed report copy](../README.md#read-reports-on-the-cpu).
+It waits on the device once and consumes the result with `try_readback()`.
 The [custom shader](../examples/shaders/workgroup_counts.wesl)
 and [packaged kernel](../shaders/kernels/summary.wesl) now call
 [`summarize_mesh`](../shaders/workgroup/summary.wesl). See the
@@ -380,11 +382,13 @@ for custom ranks or grouped publication.
 | `prepare()` | A reusable operation with checked bindings, output storage and launch configuration |
 | `encode()` | Commands recorded on the caller's encoder |
 | `reports()` | GPU results suitable for another pass, with their valid range |
+| `prepare_readback()` | Reusable staging for one in-flight snapshot |
 | `readback()` | Explicit access to a copy after the caller submits it |
 
 - The application owns the device, queue and submission. Preparation can
   allocate. Recording must not allocate GPU resources, compile pipelines,
-  submit, wait or map. A convenience like `gpu.legalize(&positions)?` should
+  submit, wait or map. A separate report copy requests mapping on submission.
+  A convenience like `gpu.legalize(&positions)?` should
   prepare the same operation as the explicit path, with safe defaults.
 - Keep the reusable pipeline distinct from bindings for a particular batch.
   The [default operations](../src/workgroup/gpu/defaults.rs) retain a

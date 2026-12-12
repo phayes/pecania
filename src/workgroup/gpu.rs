@@ -33,8 +33,10 @@ mod faces;
 pub use faces::{FacePass, FaceQuery};
 mod growth;
 mod legalize;
+mod readback;
 pub use growth::{AttributeCopy, Growth, GrowthError};
 pub use legalize::{GridAttributes, GridBuffers, GridConfig, GridLegalizer, LegalizationPass};
+pub use readback::{GpuReport, ReadbackError, ReportReadback};
 
 use super::{
     Batch, BatchLayout, BuildReport, Counts, FaceReport, LayoutError, LegalizationReport,
@@ -65,7 +67,7 @@ pub enum SetupError {
     },
     /// A buffer is missing the STORAGE usage.
     NotStorage { resource: &'static str },
-    /// A relocation source or destination lacks the required copy usage.
+    /// A relocation or readback buffer lacks the required copy usage.
     MissingCopyUsage { resource: &'static str },
     /// Bindings must consist of whole u32 words.
     PartialWord { resource: &'static str, bytes: u64 },
@@ -659,6 +661,7 @@ impl ReportKernel {
             entries: &entries,
         });
         Ok(ReportPass {
+            device: self.device.clone(),
             pipeline: self.pipeline.clone(),
             bindings,
             reports,
@@ -777,9 +780,11 @@ pub type ValidationPass = ReportPass<ValidationReport>;
 pub type SummaryPass = ReportPass<SummaryReport>;
 
 /// Bound resources for a reusable dispatch producing reports of type R.
+/// Bind [Self::reports] on the GPU or use [Self::prepare_readback] for a CPU copy.
 #[must_use = "call encode on the prepared pass to record the GPU operation"]
 #[derive(Debug)]
 pub struct ReportPass<R> {
+    device: wgpu::Device,
     pipeline: wgpu::ComputePipeline,
     bindings: wgpu::BindGroup,
     reports: wgpu::Buffer,

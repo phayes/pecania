@@ -75,13 +75,16 @@ fn live_counts_growth_shrink_and_refusal_reuse_one_schedule() {
     assert_eq!(pass.len(), 3);
     assert_eq!(pass.output_bytes(), 48);
     assert_eq!(FaceGeometry::buffer_bytes(gpu.layout()), 20 * 32);
-    let run = |mut encoder: wgpu::CommandEncoder| {
+    let mut copy = pass.prepare_readback().unwrap();
+    let mut run = |mut encoder: wgpu::CommandEncoder| {
         pass.encode(&mut encoder);
+        copy.encode(&mut encoder).unwrap();
         let words = read_words(&device, &queue, encoder, pass.reports());
         assert_eq!(&words[12..], &[STALE; 4]);
         let results = std::array::from_fn::<_, 3, _>(|m| {
             FaceReport::from_words(&words[4 * m..4 * m + 4]).unwrap()
         });
+        assert_eq!(copy.try_readback().unwrap().unwrap(), results);
         let data = read_words(
             &device,
             &queue,

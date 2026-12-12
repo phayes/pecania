@@ -44,7 +44,7 @@ let batch = Batch::build(&[
 let gpu = batch.upload(&device)?;
 let pass = gpu.summarize()?;
 pass.encode(&mut encoder);
-// Bind pass.reports() in a later pass, or copy pass.output_bytes() for readback.
+// Bind pass.reports() in a later pass, or record a prepared CPU copy.
 ```
 
 The builder validates connectivity. The runtime prepares storage,
@@ -60,6 +60,7 @@ you can retain separate before and after results. Keep the pass and
 call `encode` again to reuse all its resources. Consume or copy its
 previous results first. Each `batch.upload(&device)` starts a fresh cache.
 For repeated uploads, [reuse a runtime](#reuse-pipelines-across-uploads).
+To inspect results on the CPU, [prepare a report copy](#read-reports-on-the-cpu).
 Use an explicit [Summarizer](#record-a-live-summary) to choose another
 workgroup size.
 
@@ -273,8 +274,8 @@ Reuse the pipeline and bindings. Recording allocates no GPU buffers,
 submits no work and performs no readback. The caller controls the queue.
 Validation and edits may reuse the claims in successive passes. Avoid
 concurrent writers. Every validation replaces all report slots. Consume
-or copy each result before reusing the pass. For readback, decode each
-slot with `mopmesh::workgroup::ValidationReport::from_bytes` or `from_words`.
+or copy each result before reusing the pass. For manual readback, decode
+each slot with `mopmesh::workgroup::ValidationReport::from_bytes` or `from_words`.
 
 For a reusable pipeline with a chosen lane count, call
 `Validator::new(&device, 128)?` and `validator.for_batch(&buffers)?`.
@@ -473,7 +474,7 @@ let results = pass.reports();
 
 Use the summary on a validated mesh. One workgroup per mesh reads the
 current counts and revision. It counts isolated vertices and boundary
-edges with Nibe's workgroup reduction. For CPU readback, decode each
+edges with Nibe's workgroup reduction. For manual readback, decode each
 eight-word slot using `mopmesh::workgroup::SummaryReport::from_bytes` or `from_words`.
 `Ready(summary)` includes the total live vertices in `summary.counts`.
 `summary.euler_characteristic()` excludes isolated vertices.
@@ -485,6 +486,32 @@ buffers. Use distinct whole storage buffers with one slot per mesh
 An empty dispatch and a larger buffer's tail retain their old contents.
 Add `COPY_SRC` if you need to copy results. Use separate buffers or
 record a copy between dispatches to preserve both snapshots.
+
+### Read reports on the CPU
+
+The [summary example](examples/summary.rs) shows the native path.
+Validation, summaries, legalization, triangle building and face queries
+all support the same steps.
+
+1. Prepare `let mut copy = pass.prepare_readback()?;` once. Caller-owned
+   report buffers need `COPY_SRC` for nonempty batches. The staging buffer
+   holds exactly the written prefix.
+2. Record `pass.encode(&mut encoder);` then `copy.encode(&mut encoder)?;`
+   before anything overwrites the reports. Submit the encoder yourself.
+3. On native targets, drive `device.poll`. Use `copy.try_readback()?`
+   for a nonblocking check or `copy.readback().await?` when the application
+   drives polling separately. Each completed read yields one typed report
+   per mesh in batch order, including individual refusals.
+
+The copy can be reused after consumption. Prepare one per in-flight
+snapshot. Empty passes need no staging and yield an empty vector.
+A malformed slot fails the read with its mesh number. A successful map
+alone cannot prove that a pass ran or that its results are current.
+Check wgpu errors and discard the copy if submission fails. On native
+targets require a submission index. Browser WebGPU always returns `None`,
+so use WebGPU error handling there and await `copy.readback()`.
+Check any revision you depend on. For a single map
+across multiple buffers, see the [combined copy](examples/legalize.rs).
 
 ### Compute face geometry
 

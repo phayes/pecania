@@ -179,11 +179,15 @@ fn refusals_preserve_every_word_and_a_retry_can_fill_the_same_destination() {
         .unwrap()
         .for_batch(&gpu, &rows, &indices)
         .unwrap();
-    let run = || {
+    let mut copy = build.prepare_readback().unwrap();
+    let mut run = || {
         let mut encoder = device.create_command_encoder(&Default::default());
         build.encode(&mut encoder);
+        copy.encode(&mut encoder).unwrap();
         let words = read_words(&device, &queue, encoder, gpu.mesh());
-        (words, reports(&device, &queue, build.reports()))
+        let slots = reports(&device, &queue, build.reports());
+        assert_eq!(copy.try_readback().unwrap().unwrap(), slots);
+        (words, slots)
     };
     let (words, bad) = run();
     assert_eq!(words, batch.words());

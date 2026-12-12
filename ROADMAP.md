@@ -76,7 +76,9 @@ reveal better names, signatures, resource lifetimes or error handling.
      summaries and legalization. A [runtime](README.md#reuse-pipelines-across-uploads)
      shares the pipelines across independent uploads. [GPU tests](tests/flat_defaults.rs)
      compare both paths and count resources across reuse and growth.
-   - [ ] Prepare typed report copies and decode them after explicit submission.
+   - [x] [Typed report copies](README.md#read-reports-on-the-cpu) let the
+     application submit and drive polling. [Tests](tests/flat_readback.rs)
+     exercise multiple snapshots, cancellation, refusals and reuse.
    - [ ] Remove packed-word indexing from the consumer examples with local
      edge lookup and checked attribute addressing.
 5. [ ] **Define attribute transfer through edits.** Start with a protected

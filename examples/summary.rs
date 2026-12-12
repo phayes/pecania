@@ -28,39 +28,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let gpu = batch.upload(&device)?;
     let pass = gpu.summarize()?;
 
+    // A GPU consumer can use pass.reports() directly. Here we want
+    // the results on the CPU, so prepare staging and record a copy.
+    let mut copy = pass.prepare_readback()?;
     let mut encoder = device.create_command_encoder(&Default::default());
-    if pass.is_empty() {
-        return Ok(());
-    }
     pass.encode(&mut encoder);
-    // A GPU consumer can bind pass.reports() here. For this example
-    // we copy the two output slots and submit once.
-    let size = pass.output_bytes();
-    let staging = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("summaries"),
-        size,
-        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    encoder.copy_buffer_to_buffer(pass.reports(), 0, &staging, 0, size);
-    let submission = queue.submit([encoder.finish()]);
-    let (tx, rx) = std::sync::mpsc::channel();
-    staging
-        .slice(..size)
-        .map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
+    copy.encode(&mut encoder)?;
+    let submission = queue
+        .submit([encoder.finish()])
+        .ok_or("native summary submission failed")?;
     device.poll(wgpu::PollType::Wait {
-        submission_index: submission,
+        submission_index: Some(submission),
         timeout: Some(std::time::Duration::from_secs(30)),
     })?;
-    rx.try_recv()??;
-    let data = staging.slice(..size).get_mapped_range()?;
-    let (slots, remainder) = data.as_chunks::<{ SummaryReport::BYTES }>();
-    assert!(remainder.is_empty());
-    assert_eq!(slots.len(), 2);
-    for (id, slot) in slots.iter().enumerate() {
-        let report = SummaryReport::from_bytes(slot).ok_or("invalid summary")?;
+    let reports = copy.try_readback()?.ok_or("summary map still pending")?;
+    assert_eq!(reports.len(), 2);
+    for (id, report) in reports.into_iter().enumerate() {
         let SummaryReport::Ready(stats) = report else {
             return Err(format!("mesh {id} failed with {report:?}").into());
         };
@@ -81,8 +64,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             [(2, 4, 0, 1), (1, 3, 1, 1)][id]
         );
     }
-    drop(data);
-    staging.unmap();
     Ok(())
 }
 
