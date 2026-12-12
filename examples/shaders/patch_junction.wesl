@@ -127,7 +127,7 @@ fn inspect(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let s = surfaces[group.x];
     var result = Report(0u, INVALID);
     // All lanes preflight every participant before following a single relation.
-    if s.patch_count == 0u || s.patch_count > 32u {
+    if s.revision == INVALID || s.patch_count == 0u || s.patch_count > 32u {
         fail(&result, LOCAL, 0u, 0u, 0u);
     }
     for (var side = 0u; side < s.patch_count && s.patch_count <= 32u; side++) {

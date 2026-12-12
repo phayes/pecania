@@ -199,3 +199,190 @@ fn shortage_on_an_early_copy_cannot_make_a_later_ribbon_cut_retryable() {
     assert_eq!(trial.snapshot.topology, b.topology);
     assert_eq!(trial.snapshot.rows, b.rows);
 }
+
+fn same_live_rows(a: &Snapshot, b: &Snapshot) {
+    assert_eq!(a.topology.layout(), b.topology.layout());
+    for &d in a.topology.layout().meshes() {
+        for (start, len) in [
+            (d.ve, d.vertex_count),
+            (d.ev, 2 * d.edge_count),
+            (d.ef, 2 * d.edge_count),
+            (d.fe, 3 * d.face_count),
+        ] {
+            let range = start as usize..(start + len) as usize;
+            assert_eq!(
+                &a.topology.words()[range.clone()],
+                &b.topology.words()[range]
+            );
+        }
+        for (start, len) in
+            surface::bases(d)
+                .into_iter()
+                .zip([d.vertex_count, d.edge_count, d.face_count])
+        {
+            let range = start..start + len as usize;
+            assert_eq!(&a.rows[range.clone()], &b.rows[range]);
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn retry_after_growth_matches_starting_with_sufficient_space_on_every_copy() {
+    let surfaces: Vec<_> = [3, 4]
+        .into_iter()
+        .flat_map(|arity| (0..arity * 3).map(move |_| Surface::grid(arity, 1, 0)))
+        .collect();
+    let refs: Vec<_> = surfaces.iter().map(Reference::new).collect();
+    let requests: Vec<_> = surfaces.iter().map(edit::jobs).collect();
+    let original = Snapshot::pack(&surfaces, |s, side, p| {
+        let id = if s < 9 { s } else { s - 9 };
+        if side == id / 3 {
+            match id % 3 {
+                VERTEX => p.spare.vertices = 0,
+                EDGE => p.spare.edges = 2,
+                _ => p.spare.faces = 1,
+            }
+        }
+    });
+    let full = Snapshot::pack(&surfaces, |_, _, _| {});
+    let (device, queue) = support::device();
+    let direct = edit::round(&device, &queue, &full, &refs, &requests, 64);
+    let retry = edit::retry(
+        &device,
+        &queue,
+        &original,
+        &refs,
+        &requests,
+        &capacities(&full),
+        64,
+    );
+    assert_eq!(retry.scheduled, requests);
+    assert_eq!(retry.second.plans, direct.plans);
+    assert_eq!(retry.second.decisions, direct.decisions);
+    assert_eq!(retry.second.surfaces, direct.surfaces);
+    same_live_rows(&retry.relocated, &full);
+    same_live_rows(&retry.second.snapshot, &direct.snapshot);
+    strict(&retry.relocated.topology);
+    strict(&retry.second.snapshot.topology);
+    let mut start = 0;
+    for (i, s) in surfaces.iter().enumerate() {
+        assert_eq!(retry.first.decisions[i], [0, 0, 1, 0]);
+        assert_eq!(
+            retry.first.plans[i].map(|p| p.status),
+            [SHORTAGE, SHORTAGE, DISABLED]
+        );
+        assert_eq!(
+            refs[i].inspect(retry.relocated.patches(start, s.patches)),
+            Report::clean()
+        );
+        assert_eq!(retry.second.decisions[i], [1, 1, PUBLISHED, 0]);
+        let expected = split::reference(s, &[requests[i][1][0]], 1);
+        for trial in [&direct, &retry.second] {
+            let p = trial.snapshot.patches(start, s.patches);
+            trial.check_table(i, &expected);
+            assert_eq!(expected.inspect(p), Report::clean());
+            expected.reconstruct(p);
+        }
+        start += s.patches;
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn mixed_retry_carries_published_banks_and_never_replays_expired_work() {
+    // 0 retries, 1 already published, 2 published only a disjoint winner,
+    // 3 refuses twice, 4 has a stale job, 5 is invalid, 6 has no requests.
+    let surfaces: Vec<_> = [1, 2, 2, 1, 1, 1, 1]
+        .into_iter()
+        .map(|n| Surface::grid(3, n, 0))
+        .collect();
+    let mut refs: Vec<_> = surfaces.iter().map(Reference::new).collect();
+    let mut requests: Vec<_> = surfaces.iter().map(edit::jobs).collect();
+    let mut b = Snapshot::pack(&surfaces, |s, side, p| {
+        if side == 2 && matches!(s, 0 | 2 | 3 | 4) {
+            p.spare.edges = 2;
+        }
+    });
+    let revs = [4, 19, 8, 11, 14, 3, 2];
+    crate::gpu_tests::set_revisions(&mut b, &mut refs, &revs);
+    for (jobs, rev) in requests.iter_mut().zip(revs) {
+        for r in jobs.iter_mut().filter(|r| r[0] != INVALID) {
+            r[1] = rev;
+        }
+    }
+    requests[4][0][1] -= 1;
+    requests[6] = [[INVALID; 4]; 3];
+    let mut room = capacities(&b);
+    let mut start = 0;
+    for (i, s) in surfaces.iter().enumerate() {
+        if i != 3 {
+            room[start + 2].edges += 3;
+        }
+        if i == 5 {
+            b.rows[surface::bases(b.topology.layout().meshes()[start])[VERTEX]][2] = 0;
+        }
+        start += s.patches;
+    }
+    let (device, queue) = support::device();
+    for lanes in [1, 3, 128, 256] {
+        let result = edit::retry(&device, &queue, &b, &refs, &requests, &room, lanes);
+        let mut scheduled = vec![[[INVALID; 4]; 3]; surfaces.len()];
+        for i in [0, 3] {
+            scheduled[i] = requests[i];
+        }
+        scheduled[4][1] = requests[4][1];
+        assert_eq!(result.scheduled, scheduled);
+        assert_eq!(
+            result.first.plans[2].map(|p| p.status),
+            [SHORTAGE, SHORTAGE, WON]
+        );
+        assert_eq!(result.second.plans[2].map(|p| p.status), [DISABLED; 3]);
+        assert_eq!(
+            result.second.plans[3].map(|p| p.status),
+            [SHORTAGE, SHORTAGE, DISABLED]
+        );
+        assert_eq!(
+            result.second.plans[4].map(|p| p.status),
+            [DISABLED, WON, DISABLED]
+        );
+        let mut start = 0;
+        for (i, s) in surfaces.iter().enumerate() {
+            let grown = result.relocated.patches(start, s.patches);
+            let p = result.second.snapshot.patches(start, s.patches);
+            start += s.patches;
+            if i == 5 {
+                assert_eq!(result.first.decisions[i][0], INVALID);
+                assert_eq!(result.second.decisions[i][0], INVALID);
+                assert!(grown.meshes.iter().all(|d| d.vertex_count == 0));
+                continue;
+            }
+            let slots: &[usize] = match i {
+                0 | 4 => &[1],
+                1 => &[1, 2],
+                2 => &[2],
+                _ => &[],
+            };
+            let edges: Vec<_> = slots.iter().map(|&slot| requests[i][slot][0]).collect();
+            let rev = revs[i] + u32::from(!edges.is_empty());
+            let expected = split::reference(s, &edges, rev);
+            let retried = matches!(i, 0 | 4);
+            let previous = if retried { &refs[i] } else { &expected };
+            assert_eq!(
+                previous.inspect(grown),
+                Report::clean(),
+                "surface {i}, {lanes} lanes"
+            );
+            previous.reconstruct(grown);
+            let choice = if retried {
+                [1, rev, PUBLISHED, 0]
+            } else {
+                [0, rev, 1, 0]
+            };
+            assert_eq!(result.second.decisions[i], choice);
+            assert_eq!(expected.inspect(p), Report::clean());
+            expected.reconstruct(p);
+            result.second.check_table(i, &expected);
+        }
+    }
+}

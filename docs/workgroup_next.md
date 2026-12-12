@@ -177,11 +177,27 @@ stays byte-for-byte intact and its valid neighbor still publishes.
 The reader rejects a replayed decision on a failed trial even when
 the trial revision matches, and reserves the last u32 value for INVALID.
 
-Grow the deficient storage and retry an eligible request once, without
-a host decision between passes. Compare with a run that had sufficient
-capacity from the start. Reuse dirty scratch on the next batch. Verify
-that only requests for the visible revision can run and that a second
-refusal terminates with a usable snapshot.
+The [growth path](../examples/patch_junction/gpu/edit/growth.rs)
+preallocates a nonshrinking destination. The GPU copies the visible
+topology, attributes and reference table for each surface. It retries
+only requests refused for capacity on an unchanged surface. A failed
+postcondition gets no retry. If a disjoint request already advanced
+the revision, the application must issue a fresh request. The GPU
+rechecks all capacities and a second refusal ends the operation.
+
+[Kokkos's fixed-capacity map](https://kokkos.org/kokkos-core-wiki/API/containers/Unordered-Map.html)
+also makes insertion failure explicit. Here a per-patch resource mask
+distinguishes capacity from contention. The larger allocation is chosen
+before submission, so there is no host decision between attempts. The
+two attempts share pipelines and keep separate buffers. The full batch
+is relocated even when only one patch is short. This bounds the work
+and can cost considerably more memory than an ordinary round.
+
+The [growth tests](../examples/patch_junction/edit_tests.rs) compare
+all 21 single-resource shortages at three- and four-way junctions with
+a run that had sufficient capacity from the start. They also mix
+unchanged, published, stale, invalid and twice-refused surfaces in one
+submission. A separate test prevents capacity retry after rollback.
 
 ### E. Measure the cost before defining the device API
 

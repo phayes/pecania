@@ -11,16 +11,6 @@ fn original_reads(b: &Snapshot) -> Vec<Row> {
         .collect()
 }
 
-fn capture(
-    device: &wgpu::Device,
-    encoder: &mut wgpu::CommandEncoder,
-    src: &wgpu::Buffer,
-) -> wgpu::Buffer {
-    let dst = buffer(device, "checkpoint", src.size());
-    encoder.copy_buffer_to_buffer(src, 0, &dst, 0, src.size());
-    dst
-}
-
 #[test]
 #[ignore = "needs a GPU"]
 fn readers_see_only_the_original_until_publish_even_when_reusing_a_published_trial() {

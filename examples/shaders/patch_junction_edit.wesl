@@ -5,7 +5,9 @@ public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import package::patch_junction::{Surface, Element, Report, bases};
 import mopmesh::workgroup::layout::{
-    INVALID, MeshDesc, mesh_desc_checked_rows, set_mesh_growth,
+    INVALID, MeshDesc, MeshWords, mesh_desc_checked_rows, set_mesh_growth,
+    vertex_edge, edge_vertices, edge_faces, face_edges,
+    set_vertex_edge, set_edge_vertices, set_edge_faces, set_face_edges,
 };
 import mopmesh::workgroup::split::{
     SPLIT_INTERIOR, SplitOffer, split_offer, split_delta, split_initialize, split_commit,
@@ -344,18 +346,26 @@ fn publish(@builtin(workgroup_id) group: vec3u) {
 // One receipt per patch follows the surface records in the same buffer.
 // Reading both validation reports still fits eight bindings.
 
+fn visible_bank(i: u32) -> u32 {
+    let choice = decisions[i];
+    if !passed(precheck[i]) { return INVALID; }
+    let trial = choice.x == 1u && choice.z == PUBLISHED;
+    let original = choice.x == 0u && (choice.z == ORIGINAL || choice.z == REJECTED);
+    if !(trial || original) || before[i].revision >= INVALID - choice.x ||
+        choice.y != before[i].revision + choice.x { return INVALID; }
+    if trial && !passed(postcheck[i]) { return INVALID; }
+    return choice.x;
+}
+
 @compute @workgroup_size(1)
 fn read_visible(@builtin(workgroup_id) group: vec3u) {
     let m = group.x;
     let i = surface_of(m);
     let choice = decisions[i];
     decisions[arrayLength(&before) + m] = vec4u(INVALID);
-    if !passed(precheck[i]) { return; }
-    let trial = choice.x == 1u && choice.z == PUBLISHED;
-    let original = choice.x == 0u && (choice.z == ORIGINAL || choice.z == REJECTED);
-    if !(trial || original) || before[i].revision >= INVALID - choice.x ||
-        choice.y != before[i].revision + choice.x { return; }
-    if trial && !passed(postcheck[i]) { return; }
+    let bank = visible_bank(i);
+    if bank == INVALID { return; }
+    let trial = bank == 1u;
     var d: MeshDesc;
     if trial {
         d = mesh_desc_checked_rows(&trial_mesh, m).desc;
@@ -374,4 +384,99 @@ fn read_visible(@builtin(workgroup_id) group: vec3u) {
         }
     }
     decisions[arrayLength(&before) + m] = vec4u(live, choice.y);
+}
+
+// One optional capacity retry. The source and trial stay live while a
+// separate dense allocation is filled from the published selection.
+@group(0) @binding(14) var<storage, read_write> next_surfaces: array<Surface>;
+@group(0) @binding(15) var<storage, read_write> next_elements: array<Element>;
+@group(0) @binding(16) var<storage, read_write> next_jobs: array<vec4u>;
+@group(0) @binding(17) var<storage, read_write> next_mesh: array<u32>;
+@group(0) @binding(18) var<storage, read_write> next_rows: array<vec4u>;
+
+@compute @workgroup_size(1)
+fn carry_selection(@builtin(workgroup_id) group: vec3u) {
+    let i = group.x;
+    let bank = visible_bank(i);
+    var s = before[i];
+    if bank == 1u { s = after[i]; }
+    if bank == INVALID || s.revision != decisions[i].y { s.revision = INVALID; }
+    next_surfaces[i] = s;
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn carry_table(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    let i = group.x;
+    let s = next_surfaces[i];
+    let choice = decisions[i];
+    // Retry only capacity refusals on an unchanged, valid input. An
+    // advanced surface needs fresh requests even on its untouched patches.
+    for (var j = ctx.index; j < JOBS; j += WORKGROUP_SIZE) {
+        let k = JOBS * i + j;
+        next_jobs[k] = vec4u(INVALID);
+        if s.revision != INVALID && choice.z == ORIGINAL &&
+            plans[k].status == SHORTAGE && jobs[k].y == s.revision {
+            next_jobs[k] = jobs[k];
+        }
+    }
+    let total = s.counts.x + s.counts.y + s.counts.z;
+    // Keep unused table entries invalid across relocation, including
+    // every record belonging to an invalid input surface.
+    var end = arrayLength(&next_elements);
+    if i+1u < arrayLength(&next_surfaces) { end = next_surfaces[i+1u].first_element; }
+    for (var j = ctx.index; j < end - s.first_element; j += WORKGROUP_SIZE) {
+        let k = s.first_element + j;
+        if s.revision == INVALID || j >= total {
+            next_elements[k] = Element(INVALID, INVALID, INVALID, INVALID, vec4u(INVALID), vec4u(INVALID));
+        } else if choice.x == 1u { next_elements[k] = predicted[k]; }
+        else { next_elements[k] = source[k]; }
+    }
+}
+
+fn copy_topology(src: MeshWords, d: MeshDesc, dst: MeshDesc, lane: u32) {
+    for (var v = lane; v < d.vertex_count; v += WORKGROUP_SIZE) {
+        set_vertex_edge(&next_mesh, dst, v, vertex_edge(src, d, v));
+    }
+    for (var e = lane; e < d.edge_count; e += WORKGROUP_SIZE) {
+        set_edge_vertices(&next_mesh, dst, e, edge_vertices(src, d, e));
+        set_edge_faces(&next_mesh, dst, e, edge_faces(src, d, e));
+    }
+    for (var f = lane; f < d.face_count; f += WORKGROUP_SIZE) {
+        set_face_edges(&next_mesh, dst, f, face_edges(src, d, f));
+    }
+}
+
+// Binding 2 is the newly selected surface table for this entry point.
+// The host checked the new capacities against both banks with grow_to.
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn carry_patch(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    let m = group.x;
+    let i = surface_of(m);
+    let rev = before[i].revision;
+    let updated = decisions[i].x == 1u;
+    let dst = mesh_desc_checked_rows(&next_mesh, m).desc;
+    var d: MeshDesc;
+    var valid = false;
+    if rev != INVALID {
+        if updated { d = mesh_desc_checked_rows(&trial_mesh, m).desc; }
+        else { d = mesh_desc_checked_rows(&mesh, m).desc; }
+        valid = d.revision == rev &&
+            all(counts(d) <= vec3u(dst.vertex_capacity, dst.edge_capacity, dst.face_capacity));
+    }
+    if valid {
+        if updated { copy_topology(&trial_mesh, d, dst, ctx.index); }
+        else { copy_topology(&mesh, d, dst, ctx.index); }
+        let old = bases(d);
+        let dest = bases(dst);
+        let live = counts(d);
+        for (var k = 0u; k < 3u; k++) {
+            for (var j = ctx.index; j < live[k]; j += WORKGROUP_SIZE) {
+                let at = old[k] + j;
+                if updated { next_rows[dest[k] + j] = trial_rows[at]; }
+                else { next_rows[dest[k] + j] = rows[at]; }
+            }
+        }
+    }
+    storageBarrier();
+    if valid && ctx.index == 0u { set_mesh_growth(&next_mesh, m, counts(d), rev); }
 }

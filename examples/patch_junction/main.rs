@@ -36,6 +36,20 @@ fn strict(batch: &Batch) {
         .unwrap();
 }
 
+#[cfg(feature = "workgroup-gpu")]
+fn capacities(b: &Snapshot) -> Vec<Counts> {
+    b.topology
+        .layout()
+        .meshes()
+        .iter()
+        .map(|d| Counts {
+            vertices: d.vertex_capacity,
+            edges: d.edge_capacity,
+            faces: d.face_capacity,
+        })
+        .collect()
+}
+
 fn main() {
     let surfaces = [
         Surface::grid(3, 1, 0),
@@ -100,5 +114,29 @@ fn main() {
             start += s.patches;
             println!("Surface {i} published splits of edges {accepted:?} at revision 1");
         }
+        // Starve just the third copy of a seam. The GPU selects the
+        // requests for the expanded allocation without a host decision.
+        let small = Snapshot::pack(&surfaces[..1], |_, side, p| {
+            if side == 2 {
+                p.spare.edges = 2;
+            }
+        });
+        let space = capacities(&snapshot);
+        let retry = gpu::edit::retry(
+            &device,
+            &queue,
+            &small,
+            &references[..1],
+            &jobs[..1],
+            &space[..3],
+            64,
+        );
+        assert_eq!(retry.first.decisions[0], [0, 0, 1, 0]);
+        assert_eq!(retry.scheduled[0], jobs[0]);
+        references[0].reconstruct(retry.relocated.patches(0, 3));
+        assert_eq!(retry.second.decisions[0], [1, 1, gpu::edit::PUBLISHED, 0]);
+        split::reference(&surfaces[0], &[jobs[0][1][0]], 1)
+            .reconstruct(retry.second.snapshot.patches(0, 3));
+        println!("Repacked three patches and published one retry in a single submission");
     }
 }

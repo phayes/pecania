@@ -443,7 +443,8 @@ item 2.4 is the separate transaction for edits that add elements.
   [retries after growth](docs/device_pair.md#growth-and-one-retry).
   The [junction experiment](docs/workgroup_next.md#phase-40-experiment)
   validates three and four copies, resolves competing seam splits and
-  publishes disjoint winners together. Recovery at junctions, general
+  publishes disjoint winners together. A failed trial preserves its
+  source and a capacity refusal can retry once after growth. General
   partitioning, slicing and a measured scheduling policy remain open.
 - [ ] 4.1 Build it: queries and flips at parity with the legacy tests, plus
   cross-patch splits and insertions, patch slicing and capacity growth

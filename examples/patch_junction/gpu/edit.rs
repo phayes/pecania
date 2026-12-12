@@ -105,6 +105,16 @@ fn buffer(device: &wgpu::Device, name: &str, size: u64) -> wgpu::Buffer {
     })
 }
 
+fn capture(
+    device: &wgpu::Device,
+    encoder: &mut wgpu::CommandEncoder,
+    src: &wgpu::Buffer,
+) -> wgpu::Buffer {
+    let dst = buffer(device, "checkpoint", src.size());
+    encoder.copy_buffer_to_buffer(src, 0, &dst, 0, src.size());
+    dst
+}
+
 impl Table {
     fn trial(&self, device: &wgpu::Device) -> Self {
         Self {
@@ -170,8 +180,55 @@ struct Round {
     m: u32,
 }
 
+// Compile each entry point once and rebind it to either allocation.
+struct Program {
+    verifier: Verifier,
+    module: wgpu::ShaderModule,
+    config: WorkgroupConfig,
+    begin: Kernel,
+    bid: Kernel,
+    resolve: Kernel,
+    predict: Kernel,
+    stage: Kernel,
+    #[cfg(test)]
+    rest: Kernel,
+    publish: Kernel,
+    read: Kernel,
+}
+
+impl Program {
+    fn new(device: &wgpu::Device, lanes: u32) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("junction edit"),
+            source: wgpu::ShaderSource::Wgsl(support::shader("patch_junction_edit").into()),
+        });
+        let config = WorkgroupConfig::linear(lanes);
+        let kernel = |name, cfg| Kernel::new(device, &module, name, cfg);
+        Self {
+            verifier: Verifier::new(device, lanes, lanes),
+            begin: kernel("begin_round", None),
+            bid: kernel("bid", None),
+            resolve: kernel("resolve", None),
+            predict: kernel("predict", Some(config)),
+            stage: kernel("stage", Some(config)),
+            #[cfg(test)]
+            rest: kernel("stage_rest", Some(config)),
+            publish: kernel("publish", None),
+            read: kernel("read_visible", None),
+            module,
+            config,
+        }
+    }
+}
+
+mod growth;
+pub use growth::retry;
+
 impl Round {
     fn prepare(device: &wgpu::Device, input: Input, lanes: u32) -> Self {
+        Self::bind(device, input, &Program::new(device, lanes))
+    }
+    fn bind(device: &wgpu::Device, input: Input, program: &Program) -> Self {
         let Input {
             gpu,
             rows,
@@ -192,61 +249,37 @@ impl Round {
         let trial = buffer(device, "trial topology", gpu.mesh().size());
         let trial_rows = buffer(device, "trial tags", rows.size());
 
-        let verifier = Verifier::new(device, lanes, lanes);
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("junction edit"),
-            source: wgpu::ShaderSource::Wgsl(support::shader("patch_junction_edit").into()),
-        });
-        let pass = |name, config, bindings: &[(u32, &wgpu::Buffer)]| {
-            Kernel::new(device, &module, name, config).bind(bindings)
-        };
-        let cfg = Some(WorkgroupConfig::linear(lanes));
+        let verifier = &program.verifier;
         let pre = verifier.prepare(gpu, gpu.mesh(), rows, before);
         let post = verifier.prepare(gpu, &trial, &trial_rows, &after);
-        let begin = pass(
-            "begin_round",
-            None,
-            &[
-                (2, &before.surfaces),
-                (4, &before.reports),
-                (11, &decisions),
-            ],
-        );
-        let bid = pass(
-            "bid",
-            None,
-            &[
-                (0, gpu.mesh()),
-                (1, rows),
-                (2, &before.surfaces),
-                (3, &before.elements),
-                (4, &before.reports),
-                (5, jobs),
-                (6, &claims),
-                (7, &plans),
-            ],
-        );
-        let resolve = pass(
-            "resolve",
-            None,
-            &[
-                (2, &before.surfaces),
-                (6, &claims),
-                (7, &plans),
-                (8, &after.surfaces),
-            ],
-        );
-        let predict = pass(
-            "predict",
-            cfg,
-            &[
-                (2, &before.surfaces),
-                (3, &before.elements),
-                (7, &plans),
-                (8, &after.surfaces),
-                (9, &after.elements),
-            ],
-        );
+        let begin = program.begin.bind(&[
+            (2, &before.surfaces),
+            (4, &before.reports),
+            (11, &decisions),
+        ]);
+        let bid = program.bid.bind(&[
+            (0, gpu.mesh()),
+            (1, rows),
+            (2, &before.surfaces),
+            (3, &before.elements),
+            (4, &before.reports),
+            (5, jobs),
+            (6, &claims),
+            (7, &plans),
+        ]);
+        let resolve = program.resolve.bind(&[
+            (2, &before.surfaces),
+            (6, &claims),
+            (7, &plans),
+            (8, &after.surfaces),
+        ]);
+        let predict = program.predict.bind(&[
+            (2, &before.surfaces),
+            (3, &before.elements),
+            (7, &plans),
+            (8, &after.surfaces),
+            (9, &after.elements),
+        ]);
         let staging = [
             (0, &trial),
             (1, &trial_rows),
@@ -254,34 +287,26 @@ impl Round {
             (7, &plans),
             (8, &after.surfaces),
         ];
-        let stage = pass("stage", cfg, &staging);
+        let stage = program.stage.bind(&staging);
         #[cfg(test)]
-        let rest = pass("stage_rest", cfg, &staging);
-        let publish = pass(
-            "publish",
-            None,
-            &[
-                (2, &before.surfaces),
-                (4, &before.reports),
-                (8, &after.surfaces),
-                (10, &after.reports),
-                (11, &decisions),
-            ],
-        );
-        let read = pass(
-            "read_visible",
-            None,
-            &[
-                (0, gpu.mesh()),
-                (1, rows),
-                (2, &before.surfaces),
-                (4, &before.reports),
-                (11, &decisions),
-                (12, &trial),
-                (13, &trial_rows),
-                (10, &after.reports),
-            ],
-        );
+        let rest = program.rest.bind(&staging);
+        let publish = program.publish.bind(&[
+            (2, &before.surfaces),
+            (4, &before.reports),
+            (8, &after.surfaces),
+            (10, &after.reports),
+            (11, &decisions),
+        ]);
+        let read = program.read.bind(&[
+            (0, gpu.mesh()),
+            (1, rows),
+            (2, &before.surfaces),
+            (4, &before.reports),
+            (11, &decisions),
+            (12, &trial),
+            (13, &trial_rows),
+            (10, &after.reports),
+        ]);
         Self {
             input,
             after,
