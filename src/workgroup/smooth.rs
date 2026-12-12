@@ -28,6 +28,8 @@ pub enum VertexReport {
     Refused,
     /// Source positions were unavailable or stale for this topology.
     Stale,
+    /// Frozen feature locks were unavailable or no longer fit this topology.
+    StaleFeatures,
     /// Some rows failed, for example because of a fan walk limit.
     Incomplete { failed: u32 },
     /// A workgroup scratch allocation failed.
@@ -86,6 +88,7 @@ impl VertexReport {
             4 => Some(Self::Stale),
             6 => Some(Self::InsufficientScratch),
             7 if generation == u32::MAX => Some(Self::Exhausted),
+            8 if id != 0 => Some(Self::StaleFeatures),
             _ => None,
         }
     }

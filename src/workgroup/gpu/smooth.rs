@@ -1,8 +1,9 @@
 //! Prepared position and normal passes. Field reports follow their data
 //! across writes, including writes by a different prepared pass.
 use super::{
-    DEFAULT_LANES, GpuBatch, Input, Operation, ReportKernel, ReportPass, ReportReadback,
-    SetupError, VertexReport, binding, bytes, groups, require, storage, storage_limit,
+    AnalysisPass, DEFAULT_LANES, GpuBatch, Input, Operation, ReportKernel, ReportPass,
+    ReportReadback, SetupError, VertexReport, binding, bytes, groups, require, storage,
+    storage_limit,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -15,7 +16,7 @@ use wgpu::util::DeviceExt;
 #[derive(Debug)]
 pub struct Positions {
     mesh: wgpu::Buffer,
-    values: Arc<wgpu::Buffer>,
+    pub(super) values: Arc<wgpu::Buffer>,
     publish: ReportPass<VertexReport>,
 }
 
@@ -43,7 +44,7 @@ impl Positions {
         self.publish.prepare_readback()
     }
 
-    fn check(&self, batch: &GpuBatch) -> Result<(), SetupError> {
+    pub(super) fn check(&self, batch: &GpuBatch) -> Result<(), SetupError> {
         if self.mesh != *batch.mesh() {
             return Err(SetupError::WrongBatch);
         }
@@ -56,8 +57,14 @@ impl Positions {
 #[derive(Clone, Copy, Debug)]
 pub struct Smoothing<'a> {
     factor: f32,
-    locks: Option<&'a wgpu::Buffer>,
+    locks: Option<MotionLocks<'a>>,
     limit: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum MotionLocks<'a> {
+    Raw(&'a wgpu::Buffer),
+    Frozen(&'a AnalysisPass),
 }
 
 impl<'a> Smoothing<'a> {
@@ -73,7 +80,16 @@ impl<'a> Smoothing<'a> {
     /// Keep vertices with nonzero flags in place. One u32 per vertex slot.
     /// These movement locks are separate from protection against topology edits.
     pub fn lock(mut self, locks: &'a wgpu::Buffer) -> Self {
-        self.locks = Some(locks);
+        self.locks = Some(MotionLocks::Raw(locks));
+        self
+    }
+
+    /// Pin all classified features, including caller locks supplied to
+    /// the analysis. Replaces any previous lock choice. The mask stays
+    /// fixed across steps until the analysis runs again. A topology
+    /// change or failed analysis makes this step refuse the affected mesh.
+    pub fn freeze_features(mut self, analysis: &'a AnalysisPass) -> Self {
+        self.locks = Some(MotionLocks::Frozen(analysis));
         self
     }
 
@@ -151,7 +167,7 @@ impl NormalsPass {
     }
 }
 
-fn params(device: &wgpu::Device, words: &[u32]) -> wgpu::Buffer {
+pub(super) fn params(device: &wgpu::Device, words: &[u32]) -> wgpu::Buffer {
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("vertex parameters"),
         contents: bytemuck::cast_slice(words),
@@ -160,11 +176,11 @@ fn params(device: &wgpu::Device, words: &[u32]) -> wgpu::Buffer {
 }
 
 impl GpuBatch {
-    fn vertex_bytes(&self) -> u64 {
+    pub(super) fn vertex_bytes(&self) -> u64 {
         bytes(self.layout.sizes().rows.vertices) * 4
     }
 
-    fn topology(&self) -> Input<'_> {
+    pub(super) fn topology(&self) -> Input<'_> {
         Input::bound("mesh", self.mesh(), bytes(self.layout.sizes().mesh_words))
     }
 
@@ -307,28 +323,57 @@ impl GpuBatch {
             return Err(SetupError::InvalidFactor);
         }
         let defaults = &self.scratch.defaults;
-        let kernel = defaults
-            .smooth
-            .get_or_init(|| ReportKernel::new(&defaults.device, Operation::Smooth, DEFAULT_LANES))
+        let (locks, frozen) = match rule.locks {
+            Some(MotionLocks::Frozen(features)) => {
+                if features.mesh != *self.mesh() {
+                    return Err(SetupError::WrongBatch);
+                }
+                (Some(features.marks()), Some(features.reports()))
+            }
+            Some(MotionLocks::Raw(flags)) => (Some(flags), None),
+            None => (None, None),
+        };
+        let (cache, op) = if frozen.is_some() {
+            (&defaults.frozen, Operation::Frozen)
+        } else {
+            (&defaults.smooth, Operation::Smooth)
+        };
+        let kernel = cache
+            .get_or_init(|| ReportKernel::new(&defaults.device, op, DEFAULT_LANES))
             .as_ref()
             .map_err(Clone::clone)?;
         let params = params(&defaults.device, &[rule.factor.to_bits(), rule.limit]);
-        let pass = kernel.bind_reports(
-            self.layout(),
-            [
-                self.topology(),
-                Input::bound("positions", source.values(), self.vertex_bytes()),
-                Input::bound("source reports", source.reports(), source.reports().size()),
-                Input::bound("destination", destination.values(), self.vertex_bytes()),
-                Input::bound("params", &params, 8),
-                Input {
-                    name: "motion locks",
-                    buffer: rule.locks,
-                    bytes: bytes(self.layout.sizes().rows.vertices),
-                },
-            ],
-            Some(destination.reports()),
-        )?;
+        let inputs = [
+            self.topology(),
+            Input::bound("positions", source.values(), self.vertex_bytes()),
+            Input::bound("source reports", source.reports(), source.reports().size()),
+            Input::bound("destination", destination.values(), self.vertex_bytes()),
+            Input::bound("params", &params, 8),
+            Input {
+                name: "motion locks",
+                buffer: locks,
+                bytes: bytes(self.layout.sizes().rows.vertices),
+            },
+        ];
+        let out = Some(destination.reports());
+        let pass = if let Some(reports) = frozen {
+            let [mesh, src, stamp, dst, params, marks] = inputs;
+            kernel.bind_reports(
+                self.layout(),
+                [
+                    mesh,
+                    src,
+                    stamp,
+                    dst,
+                    params,
+                    marks,
+                    Input::bound("analysis reports", reports, reports.size()),
+                ],
+                out,
+            )?
+        } else {
+            kernel.bind_reports(self.layout(), inputs, out)?
+        };
         Ok(PositionPass {
             pass,
             _source: Some(source.values.clone()),

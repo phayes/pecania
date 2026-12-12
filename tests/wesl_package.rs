@@ -33,6 +33,7 @@ fn downstream_shader_can_link_packaged_library() {
         "delaunay",
         "workgroup_counts",
         "workgroup_smooth",
+        "workgroup_analysis",
         "workgroup_legalize",
         "workgroup",
         "insert",
@@ -46,7 +47,10 @@ fn downstream_shader_can_link_packaged_library() {
             resolver.add_package(package);
         }
         let mut compiler = wesl::Compiler::default();
-        if matches!(name, "workgroup_counts" | "workgroup_smooth") {
+        if matches!(
+            name,
+            "workgroup_counts" | "workgroup_smooth" | "workgroup_analysis"
+        ) {
             compiler.options.features.set("mesh_read_only", true);
         }
         let compiled = compiler
@@ -93,7 +97,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
     // Guard against a dropped output hidden by an old include in OUT_DIR.
     let patch = if cfg!(feature = "patch-gpu") { 29 } else { 0 };
     let workgroup = if cfg!(feature = "workgroup-gpu") {
-        10
+        12
     } else {
         0
     };
@@ -111,6 +115,8 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
         "flat_smooth.wgsl",
         "flat_positions.wgsl",
         "flat_normals.wgsl",
+        "flat_analysis.wgsl",
+        "flat_frozen.wgsl",
     ] {
         assert_eq!(
             names.contains(name),
@@ -155,11 +161,20 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
         ("positions", "publish"),
         ("smooth", "relax"),
         ("normals", "normals"),
+        ("analysis", "analyze"),
+        ("frozen", "relax_frozen"),
     ] {
         let mut compiler = wesl::Compiler::default();
         if matches!(
             module,
-            "validate" | "summary" | "faces" | "positions" | "smooth" | "normals"
+            "validate"
+                | "summary"
+                | "faces"
+                | "positions"
+                | "smooth"
+                | "normals"
+                | "analysis"
+                | "frozen"
         ) {
             compiler.options.features.set("mesh_read_only", true);
         }

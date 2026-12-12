@@ -2,6 +2,8 @@
 #[path = "../examples/support/workgroup.rs"]
 #[allow(dead_code)]
 mod app;
+#[path = "support/read_shader.rs"]
+mod read_shader;
 use app::{Kernel, finish, storage, take};
 use mopmesh::{
     wgpu,
@@ -21,27 +23,6 @@ const SQUARE: [Row; 5] = [
     [-1., 1., 0., 8.],
     [0., 0., 0.25, 9.],
 ];
-
-fn shader(device: &wgpu::Device) -> wgpu::ShaderModule {
-    let mut resolver = wesl::resolver::StandardResolver::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/examples/shaders"
-    ));
-    for package in mopmesh::shader_packages() {
-        resolver.add_package(package);
-    }
-    let mut compiler = wesl::Compiler::default();
-    compiler.options.features.set("mesh_read_only", true);
-    let wgsl = compiler
-        .with_resolver(resolver)
-        .compile_module(&"package::workgroup_smooth".parse().unwrap())
-        .unwrap()
-        .to_string();
-    device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("application smoothing"),
-        source: wgpu::ShaderSource::Wgsl(wgsl.into()),
-    })
-}
 
 fn approx(actual: Row, expected: Row) {
     for i in 0..4 {
@@ -105,7 +86,7 @@ enum Policy {
 #[ignore = "requires a GPU adapter"]
 fn two_steps_and_fresh_normals_from_three_consumers() {
     let (device, queue) = app::device();
-    let module = shader(&device);
+    let module = read_shader::read_shader(&device, "workgroup_smooth");
     let cfg = WorkgroupConfig::linear(3).with_scratch_words(3);
     let kernel = |name| Kernel::new(&device, &module, name, Some(cfg));
     let grid = grid();
@@ -329,7 +310,7 @@ fn ping_pong_replay_and_external_writes_invalidate_cached_normals() {
     let ba = gpu.smooth(&b, &a, Smoothing::laplacian(0.5)).unwrap();
     let normals = gpu.vertex_normals(&b).unwrap();
     let flags = storage(&device, "flags", &[7u32; 2]);
-    let module = shader(&device);
+    let module = read_shader::read_shader(&device, "workgroup_smooth");
     let gate = Kernel::new(
         &device,
         &module,
@@ -439,7 +420,7 @@ fn refuses_bad_bindings_factors_and_short_scratch() {
     }
     let locks = storage(&device, "locks", &[0u32; 5]);
     let limit = storage(&device, "limit", &[4u32]);
-    let module = shader(&device);
+    let module = read_shader::read_shader(&device, "workgroup_smooth");
     let pass = Kernel::new(
         &device,
         &module,
@@ -474,7 +455,7 @@ fn refuses_bad_bindings_factors_and_short_scratch() {
 #[ignore = "requires a GPU adapter"]
 fn standalone_wesl_publication_and_short_report_bindings_preserve_data_pairs() {
     let (device, queue) = app::device();
-    let module = shader(&device);
+    let module = read_shader::read_shader(&device, "workgroup_smooth");
     let config = WorkgroupConfig::linear(8).with_scratch_words(8);
     let kernel = |name| Kernel::new(&device, &module, name, Some(config));
     let square = MeshInput::new(5, &FAN);

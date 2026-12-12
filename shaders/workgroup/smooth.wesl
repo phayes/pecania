@@ -21,6 +21,7 @@ public const VERTEX_STALE = 4u;
 public const VERTEX_INCOMPLETE = 5u;
 public const VERTEX_NO_SCRATCH = 6u;
 public const VERTEX_EXHAUSTED = 7u;
+public const VERTEX_STALE_FEATURES = 8u;
 
 // One slot per mesh per field. A position field owns a unique nonzero
 // id. Never reset its generation, even on failure. Normal slots borrow
@@ -93,7 +94,7 @@ public struct VertexStep {
 // Every lane calls with identical inputs. Supply one output report per
 // mesh and finish even refused steps with that same output binding.
 // A missing output slot leaves both data and reports untouched.
-// Never change a returned step.
+// A caller may turn a ready step into a refusal. Preserve every other field.
 public fn begin_step(mesh: MeshWords, m: u32, source: Positions, reports: Reports,
                      output: ValuesOut, out: ReportsOut, locks: Locks, factor: f32) -> VertexStep {
     var step = begin_normals(mesh, m, source, reports, output, out);
@@ -109,12 +110,19 @@ public fn begin_step(mesh: MeshWords, m: u32, source: Positions, reports: Report
 // Preflight a normal query. Only process rows if status is POSITIONS_READY.
 // All lanes must finish with the same output report array.
 public fn begin_normals(mesh: MeshWords, m: u32, source: Positions, reports: Reports,
-                  output: ValuesOut, out: ReportsOut) -> VertexStep {
+                        output: ValuesOut, out: ReportsOut) -> VertexStep {
+    return begin_vertices(mesh, m, source, reports, arrayLength(output), arrayLength(out));
+}
+
+// Common preflight for position-derived fields with one row per vertex.
+// Output row and report counts come from the caller's own bindings.
+public fn begin_vertices(mesh: MeshWords, m: u32, source: Positions, reports: Reports,
+                         rows: u32, slots: u32) -> VertexStep {
     let checked = mesh_desc_checked_rows(mesh, m);
     let d = checked.desc;
-    if !checked.ok || m >= arrayLength(reports) || m >= arrayLength(out)
+    if !checked.ok || m >= arrayLength(reports) || m >= slots
         || !attribute_rows_fit(d.vertex_base, d.vertex_count, arrayLength(source))
-        || !attribute_rows_fit(d.vertex_base, d.vertex_count, arrayLength(output)) {
+        || !attribute_rows_fit(d.vertex_base, d.vertex_count, rows) {
         return VertexStep(m, d, VertexReport(), VERTEX_REFUSED, 0.0);
     }
     let p = (*reports)[m];
@@ -173,45 +181,43 @@ public fn normal_vertex(mesh: MeshWords, d: MeshDesc, source: Positions,
 // Every lane contributes the number of its failed rows. Needs
 // WORKGROUP_SIZE free ordinary scratch words and zero-initialized
 // workgroup memory. No storage scratch. A previous shortfall also counts.
-fn finish_vertices(step: VertexStep, failed: u32, out: ReportsOut, normals: bool,
-                   ctx: WorkgroupContext) {
+// All lanes receive the same result. The caller publishes on lane zero
+// after this barrier and orders any later reads of that slot.
+public fn vertex_result(step: VertexStep, failed: u32, ctx: WorkgroupContext) -> VertexReport {
     let count = reduce_sum_u32(failed, ctx);
     let missing = scratch_max_missing(ctx);
     storageBarrier();
-    let m = step.mesh_id;
-    if ctx.index == 0u && m < arrayLength(out) {
-        var status = step.status;
-        var bad = 0u;
-        if status == POSITIONS_READY {
-            if missing != 0u {
-                status = VERTEX_NO_SCRATCH;
-            } else if count != 0u {
-                status = VERTEX_INCOMPLETE;
-                bad = count;
-            }
-        }
-        if !normals {
-            (*out)[m] = position_result((*out)[m], step.desc, status, bad);
-        } else if status == POSITIONS_READY {
-            var report = step.source;
-            report.status = NORMALS_READY;
-            (*out)[m] = report;
-        } else {
-            (*out)[m] = VertexReport(status, 0u, 0u, 0u, 0u, bad);
-        }
+    if step.status != POSITIONS_READY {
+        return VertexReport(step.status, 0u, 0u, 0u, 0u, 0u);
     }
-    storageBarrier();
+    if missing != 0u {
+        return VertexReport(VERTEX_NO_SCRATCH, 0u, 0u, 0u, 0u, 0u);
+    }
+    if count != 0u {
+        return VertexReport(VERTEX_INCOMPLETE, 0u, 0u, 0u, 0u, count);
+    }
+    return step.source;
 }
 
 // All lanes must finish, including on refusal. Write a separate report
 // array paired permanently with the destination positions.
 public fn finish_step(step: VertexStep, failed: u32, out: ReportsOut, ctx: WorkgroupContext) {
-    finish_vertices(step, failed, out, false, ctx);
+    let result = vertex_result(step, failed, ctx);
+    let m = step.mesh_id;
+    if ctx.index == 0u && m < arrayLength(out) {
+        (*out)[m] = position_result((*out)[m], step.desc, result.status, result.failed);
+    }
+    storageBarrier();
 }
 
 // After begin_normals, publish a normal field with the source stamp.
 public fn finish_normals(step: VertexStep, failed: u32, out: ReportsOut, ctx: WorkgroupContext) {
-    finish_vertices(step, failed, out, true, ctx);
+    var result = vertex_result(step, failed, ctx);
+    if result.status == POSITIONS_READY { result.status = NORMALS_READY; }
+    if ctx.index == 0u && step.mesh_id < arrayLength(out) {
+        (*out)[step.mesh_id] = result;
+    }
+    storageBarrier();
 }
 
 // Call both collectives in uniform control flow with the unchanged
@@ -220,6 +226,13 @@ public fn smooth_mesh(mesh: MeshWords, m: u32, source: Positions, reports: Repor
                       output: ValuesOut, locks: Locks, factor: f32, limit: u32,
                       out: ReportsOut, ctx: WorkgroupContext) {
     let step = begin_step(mesh, m, source, reports, output, out, locks, factor);
+    apply_step(mesh, step, source, output, locks, limit, out, ctx);
+}
+
+// Run the default vertex rule after preflight. A caller may additionally
+// refuse the step before calling this collective.
+public fn apply_step(mesh: MeshWords, step: VertexStep, source: Positions, output: ValuesOut,
+                     locks: Locks, limit: u32, out: ReportsOut, ctx: WorkgroupContext) {
     let d = step.desc;
     var failed = 0u;
     if step.status == POSITIONS_READY {

@@ -24,6 +24,8 @@
 //!     Ok(pass.reports().clone())
 //! }
 //! ```
+mod analysis;
+pub use analysis::{Analysis, AnalysisPass};
 mod build;
 mod defaults;
 pub use build::{BuildPass, TriangleBuffers, TriangleBuilder};
@@ -41,8 +43,8 @@ pub use readback::{GpuReport, ReadbackError, ReportReadback};
 pub use smooth::{NormalsPass, PositionPass, Positions, Smoothing};
 
 use super::{
-    Batch, BatchLayout, BuildReport, Counts, FaceReport, LayoutError, LegalizationReport,
-    SummaryReport, ValidationReport, VertexReport,
+    AnalysisReport, Batch, BatchLayout, BuildReport, Counts, FaceReport, LayoutError,
+    LegalizationReport, SummaryReport, ValidationReport, VertexReport,
 };
 use std::fmt;
 use std::sync::Arc;
@@ -81,6 +83,8 @@ pub enum SetupError {
     WrongBatch,
     /// The smoothing factor must be finite and in [0, 1].
     InvalidFactor,
+    /// A crease threshold must be finite and between 0 and 180 degrees.
+    InvalidAngle,
     /// A publication range is reversed or extends beyond the batch.
     InvalidMeshRange,
     /// No further unique position field IDs can be issued.
@@ -112,6 +116,7 @@ impl fmt::Display for SetupError {
             Self::AliasedBuffers => f.write_str("incompatible roles must use distinct buffers"),
             Self::InvalidMeshRange => f.write_str("invalid mesh range"),
             Self::WrongBatch => f.write_str("position field belongs to another batch"),
+            Self::InvalidAngle => f.write_str("crease angle must be in [0, 180] degrees"),
             Self::InvalidFactor => f.write_str("smoothing factor must be in [0, 1]"),
             Self::FieldIdsExhausted => f.write_str("position field IDs exhausted"),
             Self::ZeroLanes => f.write_str("workgroup size must be positive"),
@@ -414,6 +419,8 @@ enum Operation {
     Faces,
     FaceJobs,
     Publish,
+    Analyze,
+    Frozen,
     Smooth,
     Normals,
     Build,
@@ -426,6 +433,8 @@ impl Operation {
     fn entry(self) -> &'static str {
         match self {
             Self::Publish => "publish",
+            Self::Analyze => "analyze",
+            Self::Frozen => "relax_frozen",
             Self::Smooth => "relax",
             Self::Normals => "normals",
             Self::Faces => "by_mesh",
@@ -439,6 +448,8 @@ impl Operation {
     fn source(self) -> &'static str {
         match self {
             Self::Publish => include_str!(concat!(env!("OUT_DIR"), "/flat_positions.wgsl")),
+            Self::Analyze => include_str!(concat!(env!("OUT_DIR"), "/flat_analysis.wgsl")),
+            Self::Frozen => include_str!(concat!(env!("OUT_DIR"), "/flat_frozen.wgsl")),
             Self::Smooth => include_str!(concat!(env!("OUT_DIR"), "/flat_smooth.wgsl")),
             Self::Normals => include_str!(concat!(env!("OUT_DIR"), "/flat_normals.wgsl")),
             Self::Faces | Self::FaceJobs => FaceQuery::WGSL,
@@ -454,13 +465,15 @@ impl Operation {
             Self::FaceJobs => 5,
             Self::Validate(_) => 3,
             Self::Smooth => 7,
+            Self::Analyze | Self::Frozen => 8,
             Self::Summarize => 2,
             Self::Build | Self::Legalize(_) | Self::Normals => 6,
         }
     }
     fn report_words(self) -> usize {
         match self {
-            Self::Publish | Self::Smooth | Self::Normals => VertexReport::WORDS,
+            Self::Analyze => AnalysisReport::WORDS,
+            Self::Publish | Self::Smooth | Self::Normals | Self::Frozen => VertexReport::WORDS,
             Self::Faces | Self::FaceJobs => FaceReport::WORDS,
             Self::Validate(_) => ValidationReport::WORDS,
             Self::Build => BuildReport::WORDS,
@@ -472,7 +485,9 @@ impl Operation {
         // Round every variable to 16 bytes, including any broadcast slot.
         match self {
             Self::Faces | Self::FaceJobs | Self::Publish => 0,
-            Self::Smooth | Self::Normals => 32 + (4 * u64::from(lanes)).next_multiple_of(16),
+            Self::Smooth | Self::Normals | Self::Analyze | Self::Frozen => {
+                32 + (4 * u64::from(lanes)).next_multiple_of(16)
+            }
             Self::Build => 16 + 32 + 16 + (4 * u64::from(lanes)).next_multiple_of(16),
             Self::Validate(_) => 16 + 96,  // 21 atomic words
             Self::Legalize(_) => 16 + 176, // broadcast + one GridState (21 + 15 + 6 atomic words)
@@ -487,7 +502,9 @@ impl Operation {
             | Self::Publish
             | Self::Validate(_)
             | Self::Legalize(_) => config,
-            Self::Build | Self::Smooth | Self::Normals => config.with_scratch_words(lanes),
+            Self::Build | Self::Smooth | Self::Normals | Self::Analyze | Self::Frozen => {
+                config.with_scratch_words(lanes)
+            }
             Self::Summarize => config.with_scratch_words(2 * lanes),
         }
     }
@@ -881,6 +898,8 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Publish,
         Operation::Smooth,
         Operation::Normals,
+        Operation::Analyze,
+        Operation::Frozen,
     ] {
         let module = naga::front::wgsl::parse_str(op.source()).unwrap();
         let info = naga::valid::Validator::new(

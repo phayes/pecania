@@ -20,6 +20,8 @@ pub(super) struct Defaults {
     legalization: Pipeline<GridLegalizer>,
     pub(super) fields: std::sync::Mutex<Vec<std::sync::Weak<wgpu::Buffer>>>,
     pub(super) publish: Pipeline<super::ReportKernel>,
+    pub(super) analyze: Pipeline<super::ReportKernel>,
+    pub(super) frozen: Pipeline<super::ReportKernel>,
     pub(super) smooth: Pipeline<super::ReportKernel>,
     pub(super) normals: Pipeline<super::ReportKernel>,
 }
@@ -62,6 +64,8 @@ impl Runtime {
             legalization: OnceLock::new(),
             fields: Default::default(),
             publish: OnceLock::new(),
+            analyze: OnceLock::new(),
+            frozen: OnceLock::new(),
             smooth: OnceLock::new(),
             normals: OnceLock::new(),
         }))

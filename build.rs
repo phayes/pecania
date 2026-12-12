@@ -77,6 +77,8 @@ fn main() {
         "positions",
         "smooth",
         "normals",
+        "analysis",
+        "frozen",
     ]
     .into_iter()
     .filter(|_| enabled("CARGO_FEATURE_WORKGROUP_GPU"))
@@ -86,7 +88,14 @@ fn main() {
             format!("package::shaders::kernels::{name}"),
             matches!(
                 name,
-                "validate" | "summary" | "faces" | "positions" | "smooth" | "normals"
+                "validate"
+                    | "summary"
+                    | "faces"
+                    | "positions"
+                    | "smooth"
+                    | "normals"
+                    | "analysis"
+                    | "frozen"
             ),
         )
     });

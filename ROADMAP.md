@@ -575,9 +575,10 @@ describe the workloads in delivery order.
   - [x] [Constrained Laplacian steps and area-weighted normals](README.md#smooth-a-surface-and-refresh-vertex-normals)
     pass the [three consumer tests](tests/flat_smooth.rs), including
     buffer reuse, short walks and stale normals.
-  - [ ] Classify boundaries and sharp features, measure triangle quality
-    and use the resulting locks in smoothing. Measure long walks and
-    uneven batches, then test bounded GPU iteration.
+  - [x] [Feature classification and triangle quality](README.md#classify-features-and-measure-triangle-quality)
+    feed frozen motion locks into smoothing. [Consumer tests](tests/flat_analysis.rs)
+    distinguish current measurements from locks tied to the original shape.
+  - [ ] Measure long walks and uneven batches, then test bounded GPU iteration.
   - [ ] Extend the same operators to boundary loops, connected components,
     manifold diagnostics, cotangent weights and curvature estimates.
   - [ ] Evaluate Taubin and tangential smoothing with the same fixed

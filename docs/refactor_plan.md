@@ -441,7 +441,7 @@ ownership, inputs and failure behavior.
 |---|---|---|
 | Neighborhood traversal | [Vertex fan walks](../shaders/workgroup/query.wesl) | Gather neighbors for smoothing and curvature |
 | Weighted accumulation | [Area-weighted vertex normals](../shaders/workgroup/smooth.wesl) | Cotangent operators |
-| Feature classification | [Protected edges and application labels](../README.md#attributes-and-protected-edits) | Detect creases and preserve them during motion and edits |
+| Feature classification | [Creases and frozen motion locks](../tests/flat_analysis.rs) | Preserve classified features through topology edits |
 | Iterative relaxation | [Two Jacobi steps from stable snapshots](../tests/flat_smooth.rs) | Reuse tangential motion in remeshing |
 | Candidate evaluation and ranking | [Heightfield quadrics](simplification.md) and [edit priority](edit_priority.md) | Rank legal 3D contractions under application policies |
 | Conflict-free selection | [Fixed-endpoint contraction claims](collapse.md#selecting-concurrent-contractions) | Cover the full affected neighborhood when a retained vertex moves |
@@ -525,12 +525,14 @@ on Metal. The [tests](../tests/flat_smooth.rs) cover unequal incident
 areas, adjacent free vertices, locked and isolated rows, cancelling and
 zero areas, short walks, alternating buffers and stale results.
 
-1. Measure triangle quality and classify boundaries and creases. Test
-   the feature locks on a subsequent step, including degenerate faces.
-2. Measure one long walk and one large mesh among small meshes. Report
+[Triangle quality and crease classification](../README.md#classify-features-and-measure-triangle-quality)
+now feed two smoothing steps. An [application shader](../examples/shaders/workgroup_analysis.wesl)
+can also freeze the vertices of thin triangles.
+
+1. Measure one long walk and one large mesh among small meshes. Report
    motion, normal error and elapsed time. Test GPU stopping decisions
    separately from the fixed two-step case.
-3. Extend traversal to loops and components. Use the validators for
+2. Extend traversal to loops and components. Use the validators for
    diagnostics on untrusted input. Define cotangent and curvature conventions
    before exposing those operators. Compare Taubin and tangential smoothing
    against the first step for shape change, feature drift and cost.

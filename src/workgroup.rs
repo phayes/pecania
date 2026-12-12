@@ -29,6 +29,7 @@
 //! remain with the caller. Opposite-winding pairs of faces are permitted
 //! by default. Use [`ValidationRules::simplicial`] to reject them.
 mod access;
+mod analysis;
 mod build;
 mod faces;
 mod flip;
@@ -36,6 +37,7 @@ mod flip;
 pub(crate) mod harness;
 mod smooth;
 pub use access::{AccessError, CornerValues, ElementValues, MeshView};
+pub use analysis::{AnalysisReport, FaceQuality, VertexFeatures};
 pub use faces::{FaceGeometry, FaceReport};
 pub use flip::{FlipProgress, FlipReport};
 pub use smooth::{PositionStamp, VertexReport};

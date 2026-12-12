@@ -22,7 +22,14 @@ pub(super) fn packaged(name: &str) -> String {
     let mut compiler = wesl::Compiler::default();
     if matches!(
         name,
-        "validate" | "summary" | "faces" | "positions" | "smooth" | "normals"
+        "validate"
+            | "summary"
+            | "faces"
+            | "positions"
+            | "smooth"
+            | "normals"
+            | "analysis"
+            | "frozen"
     ) {
         compiler.options.features.set("mesh_read_only", true);
     }

@@ -61,6 +61,7 @@ so a retry can leave completed tiles alone.
 ## How the algorithms use the same ideas
 
 [Constrained smoothing and vertex normals](../README.md#smooth-a-surface-and-refresh-vertex-normals)
+and [surface analysis](../README.md#classify-features-and-measure-triangle-quality)
 now run on Metal. The remaining [Phase 3.5 goals](../ROADMAP.md#phase-35-workgroup-algorithms-and-tools)
 build on those operations.
 The [API sketches](api_design.md) may change during implementation.

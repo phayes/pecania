@@ -650,6 +650,70 @@ directly. Keep the same bindings paired for every write. Call the
 [collectives](shaders/workgroup/smooth.wesl) in uniform control flow and
 consume results in later dispatches.
 
+### Classify features and measure triangle quality
+
+```rust
+use mopmesh::workgroup::gpu::{Analysis, Smoothing};
+
+let a = gpu.positions(&positions)?;
+let b = gpu.positions(&temporary)?;
+let reference = gpu.analyze(&a, Analysis::crease_angle_degrees(60.0).lock(&locks))?;
+let rule = Smoothing::laplacian(0.5).freeze_features(&reference);
+let first = gpu.smooth(&a, &b, rule)?;
+let second = gpu.smooth(&b, &a, rule)?;
+
+a.mark_written(&mut encoder);
+reference.encode(&mut encoder);
+first.encode(&mut encoder);
+second.encode(&mut encoder);
+```
+
+One group per mesh measures each triangle once, then shares those
+results across the vertex walks. `reference.faces()` holds a
+[`FaceQuality`](src/workgroup/analysis.rs) at each live face row.
+Its xyz is the oriented unit normal or zero. Its w is
+`4√3 × area / sum(squared edge lengths)`, ranging from zero for
+collinear corners to one for an equilateral triangle. This measures
+shape only. It cannot detect an inversion. Follow Nibe’s input bounds
+for `triangle_quality_3d`. Every nonzero coordinate difference along
+an edge must have magnitude from 2⁻³¹ to 2³⁰. Below a squared
+doubled area of 2⁻¹⁰² the normal is zero. Quality has its own cutoff at
+2⁻¹²⁶. A tiny right triangle can therefore have a useful shape score
+and an undefined normal.
+
+`reference.marks()` holds one u32 per live vertex. Its
+[`VertexFeatures`](src/workgroup/analysis.rs) bits can overlap.
+
+| Bit value | Reason for a motion lock |
+|---:|---|
+| 1 | Boundary vertex |
+| 2 | An incident edge has two defined face normals separated by more than the chosen angle |
+| 4 | At least one incident triangle has a zero computed normal, including very small triangles |
+| 8 | Caller lock was nonzero when the analysis ran |
+
+The crease test uses an f32 cosine threshold. Near parallel and
+opposite directions it compares squared chord lengths to avoid rounding
+a flat edge into a crease. Equality stays smooth. Rounding can still
+change decisions near a threshold. Within about 0.014° of either
+endpoint, the f32 cosine rounds to 1 or −1. A 180° threshold disables
+this test. An isolated vertex
+inherits only its caller lock and stays in place during smoothing.
+
+**Choose the lifetime deliberately.** `freeze_features` pins every
+nonzero mark through both steps. It requires successful analysis on the
+same topology. Rerun the analysis to adopt new caller locks or a new
+reference shape. A topology edit, failed analysis or missing report
+invalidates those locks. Using the raw `lock` method bypasses the check.
+Pass the caller mask to `Analysis::lock` to combine it with features.
+
+To consume measurements for the current shape, compare
+`reference.reports()` with the exact position stamp as well. See
+[`analysis_matches` and `frozen_locks_ready`](shaders/workgroup/analysis.wesl).
+The [application shader](examples/shaders/workgroup_analysis.wesl)
+adds its own bit for vertices touching thin triangles and checks both
+lifetimes. [Metal tests](tests/flat_analysis.rs) compare all three paths
+against a CPU calculation.
+
 ### Compile a packaged kernel
 
 No Rust GPU runtime or application shader file is required to link the
@@ -675,14 +739,16 @@ let wgsl = compiler.with_resolver(resolver)
 | `mopmesh::kernels::positions` | `publish` | mesh (read), positions (read), half-open mesh range (read, vec2u), reports | 6 |
 | `mopmesh::kernels::smooth` | `relax` | mesh (read), source (read), source reports (read), destination, factor and walk limit (read), locks (read), destination reports | 6 |
 | `mopmesh::kernels::normals` | `normals` | mesh (read), source (read), source reports (read), normals, walk limit (read), normal reports | 6 |
+| `mopmesh::kernels::analysis` | `analyze` | mesh (read), source (read), position reports (read), locks (read), cosine and walk limit (read), faces, marks, reports | 8 |
+| `mopmesh::kernels::frozen` | `relax_frozen` | mesh (read), source (read), position reports (read), destination, factor and walk limit (read), marks (read), analysis reports (read), destination reports | 6 |
 | `mopmesh::kernels::build` | `build` | mesh (write), claims, edits, counts (read), triangle indices (read), reports | 6 |
 | `mopmesh::kernels::legalize` | `legalize` | mesh (write), claims, edits, points (read), protected edges (read), reports | 6 |
 
 Use `mesh_read_only` for every kernel except build and legalize.
-Build, smooth and normals need one ordinary workgroup scratch
+Build, smooth, normals, analysis and frozen each need one ordinary workgroup scratch
 word per lane and zero-initialized workgroup memory. Publish needs no
 scratch. Supply a u32 walk limit in edges, preceded by an f32 factor
-for relaxation. Legalize takes an optional u32 override at ID
+for relaxation or an f32 cosine for analysis. Legalize takes an optional u32 override at ID
 1000 for the pass limit, defaulting to 16.
 
 Use one workgroup per mesh along X, except for `by_job`, which needs

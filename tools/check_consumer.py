@@ -16,6 +16,7 @@ EDIT_PROGRAMS = {
     "split": ("split", "retry"),
 }
 READ_PROGRAMS = {
+    "workgroup_analysis": ("classify", "protect_thin", "check_surface"),
     "workgroup_smooth": ("initialize", "publish", "half_step", "capped_step",
                          "refresh", "check_draw"),
 }
@@ -247,6 +248,7 @@ def check_host(library, readme, app, gpu):
         "### Record a live summary",
         "### Compute face geometry",
         "### Smooth a surface and refresh vertex normals",
+        "### Classify features and measure triangle quality",
         "### Legalize projected diagonals",
         "### Prepare a reusable grid pipeline",
     ]

@@ -125,7 +125,17 @@ API can change as we implement them.
 - **Evidence and remaining work.** The [consumer tests](../tests/flat_smooth.rs)
   cover the raised square, asymmetric grid, capped WESL rule, motion locks,
   isolated vertices, degenerate triangles, short walks and recovery.
-  Test a classified crease. Use a high-valence pole and a batch with one long-running mesh for timing.
+  [Analysis tests](../tests/flat_analysis.rs) cover a classified crease
+  and caller-defined locks on thin triangles. Analysis adds 16 bytes per
+  face slot, 4 per vertex mark and 32 per mesh, plus parameters.
+  If the caller omits locks the pass allocates a zero-filled table
+  costing another 4 bytes per vertex. Use a high-valence pole and a batch with one
+  long-running mesh for timing. As in [CGAL’s feature detection](https://doc.cgal.org/5.6.2/Polygon_mesh_processing/group__PMP__detect__features__grp.html),
+  the angle threshold is strict. Before allowing motion along creases,
+  distinguish a simple crease from a corner by counting incident sharp
+  edges. Keep shape, size and orientation checks separate when comparing
+  results, as [VTK’s quality measures](https://vtk.org/doc/nightly/html/classvtkMeshQuality.html)
+  illustrate.
   Count walks and measure normal error. Following [VTK’s smoothing
   diagnostics](https://vtk.org/doc/nightly/html/classvtkSmoothPolyDataFilter.html),
   measure total drift from the original in addition to motion in the
