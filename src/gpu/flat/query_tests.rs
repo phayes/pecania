@@ -936,7 +936,7 @@ fn mesh_rows(batch: &FlatBatch, m: usize, out: &QueryOutputs) -> Vec<u32> {
     .concat()
 }
 
-pub(super) fn link_flat_counts() -> String {
+pub(super) fn link_example(name: &str, read_only: bool) -> String {
     let mut resolver = wesl::resolver::StandardResolver::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/examples/shaders"
@@ -945,10 +945,10 @@ pub(super) fn link_flat_counts() -> String {
         resolver.add_package(package);
     }
     let mut compiler = wesl::Compiler::default();
-    compiler.options.features.set("mesh_read_only", true);
+    compiler.options.features.set("mesh_read_only", read_only);
     compiler
         .with_resolver(resolver)
-        .compile_module(&"package::flat_counts".parse().unwrap())
+        .compile_module(&format!("package::{name}").parse().unwrap())
         .unwrap()
         .to_string()
 }
@@ -995,7 +995,7 @@ fn flat_counts_example_reports_refusal_in_its_own_slot() {
     use wgpu::util::DeviceExt;
     use workgroup::config::WorkgroupConfig;
 
-    let wgsl = link_flat_counts();
+    let wgsl = link_example("flat_counts", true);
     let (device, queue) = test_support::device(wgpu::Limits::default());
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("flat counts"),

@@ -25,7 +25,7 @@ nibe_gpu = "0.2"
 workgroup = "0.1"
 
 [dev-dependencies]
-bytemuck = "1"
+bytemuck = { version = "1", features = ["derive"] }
 # `counters` lets the benchmarks count the GPU buffers and bind groups each query creates.
 wgpu = { git = "https://github.com/phayes/wgpu", rev = "644baca7df94cbb4f20115c440abb5247a1f211b", features = ["counters"] }
 pollster = "0.4"
@@ -88,4 +88,8 @@ required-features = ["patch-gpu"]
 
 [[test]]
 name = "flat_gpu"
+required-features = ["flat-gpu"]
+
+[[example]]
+name = "workgroup"
 required-features = ["flat-gpu"]

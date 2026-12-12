@@ -39,7 +39,11 @@ A stricter application policy can be added independently of core safety.
 
 [Optional runtime](../src/flat/gpu.rs) implemented for storage and validation.
 [Integration tests](../tests/flat_gpu.rs) exercise recordings over reusable
-storage and direct bindings. The consumer example is the next checkpoint.
+storage and direct bindings. The [consumer example](../examples/workgroup.rs)
+meets the single-submission check below on Metal. Its failure tests cover
+descriptor refusal, insufficient claims, invalid rows and a failed Nibe
+reduction. The [shader](../examples/shaders/workgroup.wesl) binds seven
+storage buffers, leaving one for application-specific data.
 
 Bring forward a narrow part of 3.1–3.3. Keep the host runtime opt-in for
 this tier. Keep the WESL functions usable without its choices of bindings.

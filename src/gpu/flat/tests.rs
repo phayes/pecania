@@ -1150,7 +1150,12 @@ fn flat_export_wgsl() {
     );
     write("flat_flip_fault.wgsl", &compile("flat_flip_fault"));
     write("flat_consumer.wgsl", &link_consumer());
-    write("flat_counts.wgsl", &super::query_tests::link_flat_counts());
+    for (name, read_only) in [("flat_counts", true), ("workgroup", false)] {
+        write(
+            &format!("{name}.wgsl"),
+            &super::query_tests::link_example(name, read_only),
+        );
+    }
     write("flat_query.wgsl", &super::query::QueryKernel::wgsl());
     write("flat_measure.wgsl", &super::bench::wgsl());
     write("flat_validate.wgsl", &super::validation::wgsl());

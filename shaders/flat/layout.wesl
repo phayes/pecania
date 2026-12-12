@@ -81,6 +81,7 @@ public const MESH_LAYOUT_VERSION: u32 = 2u;
 public const HEADER_WORDS: u32 = 8u;
 // Words in each mesh's descriptor.
 public const DESC_WORDS: u32 = 16u;
+const REVISION_WORD: u32 = 12u;
 // The largest edge capacity a mesh may have. Below it, no packed FE or VE
 // word equals `INVALID`.
 public const MAX_EDGE_CAPACITY: u32 = 0x7fffffffu;
@@ -123,7 +124,7 @@ public struct MeshHeader {
 //   the caller's own per-vertex, per-edge and per-face arrays, as element
 //   indices. Vertex `v` of this mesh is element `vertex_base + v`.
 // - `revision`: a number the caller may use to tell versions of the mesh
-//   apart. The functions in these modules never change it.
+//   apart. Only an explicit publication by the caller changes it.
 // - `claim_base` and `edit_base`: where the mesh's scratch starts in the
 //   claim and edit buffers, in words.
 public struct MeshDesc {
@@ -173,7 +174,7 @@ public fn mesh_desc(mesh: MeshWords, m: u32) -> MeshDesc {
         (*mesh)[at + 3u], (*mesh)[at + 4u], (*mesh)[at + 5u],
         (*mesh)[at + 6u], (*mesh)[at + 7u], (*mesh)[at + 8u],
         (*mesh)[at + 9u], (*mesh)[at + 10u], (*mesh)[at + 11u],
-        (*mesh)[at + 12u], (*mesh)[at + 13u], (*mesh)[at + 14u], (*mesh)[at + 15u],
+        (*mesh)[at + REVISION_WORD], (*mesh)[at + 13u], (*mesh)[at + 14u], (*mesh)[at + 15u],
     );
 }
 
@@ -368,6 +369,17 @@ public fn face_vertices(mesh: MeshWords, d: MeshDesc, f: u32) -> vec3u {
 // word that is not `INVALID` is `v`.
 public fn vertex_edge(mesh: MeshWords, d: MeshDesc, v: u32) -> u32 {
     return (*mesh)[d.ve + v];
+}
+
+// Publish the caller's topology revision from one lane after edits have
+// completed and all lanes have synchronized storage. Refuses an invalid
+// descriptor or mesh ID. Invalidate caches before reusing a revision.
+@if(!mesh_read_only)
+public fn set_mesh_revision(mesh: MeshWords, m: u32, revision: u32) {
+    if !mesh_desc_checked_rows(mesh, m).ok { return; }
+    let header = mesh_header(mesh);
+    let at = header.desc_base + m * header.desc_stride;
+    (*mesh)[at + REVISION_WORD] = revision;
 }
 
 // Sets the VE word of vertex `v` of mesh `d` to `packed`, which must be

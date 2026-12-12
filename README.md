@@ -199,6 +199,37 @@ offsets, bases and capacities fixed. Validate the layout again if a
 producer can change them. The shader cannot check overlap between meshes.
 See the [GPU integration tests](tests/flat_gpu.rs).
 
+### Try a complete workgroup pipeline
+
+```sh
+cargo run --release --no-default-features --features flat-gpu --example workgroup
+cargo test --release --no-default-features --features flat-gpu --example workgroup -- --ignored
+```
+
+The [host](examples/workgroup.rs) uploads two quads with separate positions
+and corner UVs. The [application shader](examples/shaders/workgroup.wesl)
+asks for shorter diagonals on positively wound planar triangles. The second
+quad has a texture seam across its diagonal, so it keeps that edge.
+The application records the following operations in one command encoder.
+
+1. Validate topology and summarize each input. Skip the edit if validation
+   fails or the reduction runs out of scratch.
+2. Select and apply flips. Transfer the UVs and advance the mesh revision
+   once if any flip committed.
+3. Recheck connectivity, write a second summary, and check both summaries
+   against the current revision on the GPU.
+
+There is one submission and one final readback. Both quads still have
+five edges. The old summary of the first mesh is stale. The second mesh
+and its corner values are unchanged. The example also checks the output
+with the CPU validator. It uses small, exactly representable coordinates
+and exact UV equality. Choose predicates and a seam policy for your data.
+
+The caller owns revision publication. After all storage updates synchronize,
+one lane can call `set_mesh_revision` on a checked descriptor. Invalidate
+cached versions before a revision wraps. A cache of geometry also needs
+to track changes to positions independently of connectivity.
+
 ### Workgroup shaders
 
 - [Validate topology](shaders/flat/validate.wesl) before editing meshes

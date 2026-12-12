@@ -11,7 +11,7 @@ import mopmesh::flat::layout::{
     mesh_header, mesh_desc, mesh_desc_checked, edge_vertices, edge_faces, face_edges,
     face_vertices, vertex_edge, pack_face_edge, packed_edge, packed_reversed, packed_start,
     packed_end, set_edge_vertices, set_edge_faces, set_edge_face, set_face_edges,
-    set_vertex_edge, mesh_relation_words, mesh_prefix_words, flip_claim_words, flip_edit_words,
+    set_mesh_revision, set_vertex_edge, mesh_relation_words, mesh_prefix_words, flip_claim_words, flip_edit_words,
 };
 
 const I = 0xffffffffu;
@@ -228,4 +228,21 @@ fn test_sizes() -> array<u32, 11> {
         mesh_prefix_words(0x10000000u), flip_claim_words(0xffffffffu),
         flip_edit_words(0x30000000u), flip_claim_words(0xf8000000u),
     );
+}
+
+@buffer(mesh, 97u, 0u)
+@setup(write_words)
+@expects(1u)
+fn test_revision_publication_only_writes_a_valid_descriptor() -> u32 {
+    set_mesh_revision(&mesh, 2u, 99u);
+    set_mesh_revision(&mesh, 0xffffffffu, 101u);
+    mesh[8] = 0u;
+    set_mesh_revision(&mesh, 0u, 103u);
+    mesh[8] = WORDS[8];
+    set_mesh_revision(&mesh, 1u, 9u);
+    for (var i = 0u; i < 97u; i++) {
+        let expected = select(WORDS[i], 9u, i == HEADER_WORDS + DESC_WORDS + 12u);
+        if mesh[i] != expected { return 0u; }
+    }
+    return 1u;
 }

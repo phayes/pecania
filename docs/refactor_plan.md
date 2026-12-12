@@ -7,7 +7,9 @@ measured this work on Metal. The second hardware
 backend (0.4) remains open. The [roadmap](../ROADMAP.md) tracks delivery.
 The [next stages](workgroup_next.md) bring forward parts of Phase 3.
 The experimental Rust batch API and optional `flat-gpu` upload and
-validation passes are available. The patch runtime remains the default.
+validation passes are available. The [workgroup example](../examples/workgroup.rs)
+uses them for an edit with a protected UV seam. The patch runtime remains
+the default.
 
 ## Bottom line
 

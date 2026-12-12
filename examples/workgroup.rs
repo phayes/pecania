@@ -1,0 +1,351 @@
+//! Validate, measure, edit and consume two GPU-resident meshes.
+//! Run with `cargo run --release --no-default-features --features flat-gpu --example workgroup`.
+#[path = "support/workgroup.rs"]
+mod support;
+use mopmesh::{
+    ElementKind,
+    flat::{
+        AttributeBinding, Batch, MeshInput, ValidationReport,
+        gpu::{GpuBatch, ValidationPass, Validator},
+    },
+    wgpu,
+};
+use support::{Pass, storage};
+use workgroup::config::WorkgroupConfig;
+
+const LANES: u32 = 64;
+const FACES: [[u32; 3]; 2] = [[0, 1, 2], [0, 2, 3]];
+const XY: [[f32; 2]; 4] = [[0., 0.], [2., 0.], [3., 2.], [0., 1.]];
+const MESHES: usize = 2;
+// Match the u32-only Summary and Result in workgroup.wesl.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
+struct Summary {
+    ready: u32,
+    missing: u32,
+    revision: u32,
+    counts: [u32; 5],
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
+struct MeshResult {
+    before: Summary,
+    after: Summary,
+    attempted: u32,
+    flips: u32,
+    old_current: u32,
+    new_current: u32,
+}
+const RESULT_WORDS: usize = size_of::<MeshResult>() / 4;
+
+fn main() {
+    let (device, queue) = support::device();
+    let demo = Demo::new(&device, WorkgroupConfig::linear(LANES));
+    let output = demo.run(&device, &queue);
+    demo.verify(&output);
+    for (m, result) in output.results.iter().enumerate() {
+        println!(
+            "mesh {m}   flips {}   revision {} -> {}   previous summary {}",
+            result.flips,
+            result.before.revision,
+            result.after.revision,
+            if result.old_current == 1 {
+                "current"
+            } else {
+                "stale"
+            }
+        );
+    }
+}
+
+struct Demo {
+    topology: Batch,
+    corners: Vec<[f32; 2]>,
+    gpu: GpuBatch,
+    uv: wgpu::Buffer,
+    results: wgpu::Buffer,
+    check: ValidationPass,
+    before: Pass,
+    edit: Pass,
+    after: Pass,
+    consume: Pass,
+}
+
+struct Output {
+    results: Vec<MeshResult>,
+    topology: Vec<u32>,
+    corners: Vec<[f32; 2]>,
+    reports: Vec<ValidationReport>,
+}
+
+impl Demo {
+    fn new(device: &wgpu::Device, measure_config: WorkgroupConfig) -> Self {
+        let topology = Batch::build(&[MeshInput::new(4, &FACES); MESHES]).unwrap();
+        let sizes = topology.layout().sizes();
+        let mut points = vec![[0.; 2]; sizes.rows.vertices as usize];
+        let mut corners = vec![[0.; 2]; 3 * sizes.rows.faces as usize];
+        for (m, d) in topology.layout().meshes().iter().enumerate() {
+            for (v, [x, y]) in XY.into_iter().enumerate() {
+                points[d.vertex_base as usize + v] = [x + 10. * m as f32, y];
+            }
+            for (i, &v) in FACES.as_flattened().iter().enumerate() {
+                corners[3 * d.face_base as usize + i] = [v as f32, m as f32];
+            }
+        }
+        // A seam in mesh 1. Vertex 0 has a different UV in the second face.
+        let seam = topology.layout().meshes()[1];
+        corners[3 * (seam.face_base as usize + 1)] = [7., 1.];
+        topology
+            .layout()
+            .check_attributes(&[
+                AttributeBinding {
+                    kind: ElementKind::Vertex,
+                    len: points.len() as u32,
+                    stride: 1,
+                },
+                AttributeBinding {
+                    kind: ElementKind::Face,
+                    len: corners.len() as u32,
+                    stride: 3,
+                },
+            ])
+            .unwrap();
+        let gpu = GpuBatch::upload(device, &topology).unwrap();
+        let positions = storage(device, "positions", &points);
+        let uv = storage(device, "UVs", &corners);
+        let results = storage(device, "results", &[u32::MAX; MESHES * RESULT_WORDS]);
+        let check = Validator::new(device, LANES)
+            .unwrap()
+            .for_batch(&gpu)
+            .unwrap();
+
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("workgroup"),
+            source: wgpu::ShaderSource::Wgsl(support::shader("workgroup").into()),
+        });
+        let common = [(0, gpu.mesh()), (5, check.reports()), (6, &results)];
+        let before = Pass::new(
+            device,
+            &module,
+            "measure_before",
+            Some(measure_config),
+            &common,
+        );
+        let after = Pass::new(
+            device,
+            &module,
+            "measure_after",
+            Some(measure_config),
+            &common,
+        );
+        let consume = Pass::new(device, &module, "consume", None, &common);
+        let edit = Pass::new(
+            device,
+            &module,
+            "edit",
+            Some(WorkgroupConfig::linear(LANES)),
+            &[
+                (0, gpu.mesh()),
+                (1, gpu.claims()),
+                (2, gpu.edits()),
+                (3, &positions),
+                (4, &uv),
+                (5, check.reports()),
+                (6, &results),
+            ],
+        );
+        Self {
+            topology,
+            corners,
+            gpu,
+            uv,
+            results,
+            check,
+            before,
+            edit,
+            after,
+            consume,
+        }
+    }
+
+    fn run(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Output {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let n = self.gpu.layout().meshes().len() as u32;
+        self.check.encode(&mut encoder);
+        self.before.encode(&mut encoder, n);
+        self.edit.encode(&mut encoder, n);
+        // Reuse the validation pass as an independent check of the edit.
+        // This overwrites the validation reports after their last use.
+        self.check.encode(&mut encoder);
+        self.after.encode(&mut encoder, n);
+        self.consume.encode(&mut encoder, n);
+
+        let words = support::finish(
+            device,
+            queue,
+            encoder,
+            &[
+                &self.results,
+                self.gpu.mesh(),
+                &self.uv,
+                self.check.reports(),
+            ],
+        );
+        let (results, rest) = words.split_at(MESHES * RESULT_WORDS);
+        let (mesh, rest) = rest.split_at(self.topology.words().len());
+        let (uv, reports) = rest.split_at(self.corners.len() * 2);
+        Output {
+            results: bytemuck::cast_slice(results).to_vec(),
+            topology: mesh.to_vec(),
+            corners: bytemuck::cast_slice(uv).to_vec(),
+            reports: reports
+                .as_chunks::<{ ValidationReport::WORDS }>()
+                .0
+                .iter()
+                .map(|row| ValidationReport::from_words(row).unwrap())
+                .collect(),
+        }
+    }
+
+    fn verify(&self, out: &Output) {
+        assert!(out.reports.iter().all(ValidationReport::valid));
+        let updated = Batch::from_words(out.topology.clone()).unwrap();
+        for (m, desc) in updated.layout().meshes().iter().enumerate() {
+            let changed = u32::from(m == 0);
+            let r = out.results[m];
+            let before = Summary {
+                ready: 1,
+                missing: 0,
+                revision: 0,
+                counts: [4, 0, 5, 2, 4],
+            };
+            assert_eq!(
+                r,
+                MeshResult {
+                    before,
+                    after: Summary {
+                        revision: changed,
+                        ..before
+                    },
+                    attempted: 1,
+                    flips: changed,
+                    old_current: 1 - changed,
+                    new_current: 1
+                }
+            );
+            assert_eq!(desc.revision, changed);
+            // The new faces are [2,3,1] and [3,0,1]. Check every corner
+            // through FE and EV independently of the application shader.
+            let expected = if m == 0 {
+                [[2, 3, 1], [3, 0, 1]]
+            } else {
+                FACES
+            };
+            for (i, &v) in expected.as_flattened().iter().enumerate() {
+                let packed = out.topology[desc.fe as usize + i];
+                assert_eq!(out.topology[desc.ev as usize + packed as usize], v);
+                let slot = 3 * desc.face_base as usize + i;
+                let value = if m == 0 {
+                    [v as f32, 0.]
+                } else {
+                    self.corners[slot]
+                };
+                assert_eq!(out.corners[slot], value);
+            }
+        }
+        // The protected mesh is last in this contiguous packed layout.
+        let start = updated.layout().meshes()[1].ev as usize;
+        assert_eq!(&out.topology[start..], &self.topology.words()[start..]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mopmesh::flat::{HEADER_WORDS, INVALID, ValidationStatus};
+    const CLAIM_BASE_WORD: usize = 13;
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn edit_rejects_a_stale_summary_even_with_a_valid_report() {
+        let (device, queue) = support::device();
+        let demo = Demo::new(&device, WorkgroupConfig::linear(LANES));
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let n = MESHES as u32;
+        demo.check.encode(&mut encoder);
+        demo.before.encode(&mut encoder, n);
+        demo.edit.encode(&mut encoder, n);
+        demo.check.encode(&mut encoder);
+        // Intentionally omit the new measurement before a second edit.
+        demo.edit.encode(&mut encoder, n);
+        demo.after.encode(&mut encoder, n);
+        demo.consume.encode(&mut encoder, n);
+        let words = support::finish(&device, &queue, encoder, &[&demo.results]);
+        let results: &[MeshResult] = bytemuck::cast_slice(&words);
+        assert_eq!(results[0].after.revision, 1);
+        assert_eq!(results[0].old_current, 0);
+        assert_eq!(results[0].new_current, 1);
+        assert_eq!(results[0].attempted, 0);
+        assert_eq!(results[0].flips, 0);
+        assert_eq!(results[1].attempted, 1);
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn refuses_bad_inputs_after_success_on_the_same_buffers() {
+        let (device, queue) = support::device();
+        let demo = Demo::new(&device, WorkgroupConfig::linear(LANES));
+        demo.verify(&demo.run(&device, &queue));
+        for (word, corrupt, expected) in [
+            (HEADER_WORDS, 0, ValidationStatus::Refused),
+            (
+                HEADER_WORDS + CLAIM_BASE_WORD,
+                INVALID,
+                ValidationStatus::InsufficientScratch,
+            ),
+            (
+                demo.topology.layout().meshes()[0].ev as usize,
+                INVALID,
+                ValidationStatus::InvalidTopology,
+            ),
+        ] {
+            // Restore the original desirable diagonal but keep dirty
+            // results and scratch. No bad mesh may be edited.
+            let mut words = demo.topology.words().to_vec();
+            words[word] = corrupt;
+            queue.write_buffer(demo.gpu.mesh(), 0, bytemuck::cast_slice(&words));
+            queue.write_buffer(&demo.uv, 0, bytemuck::cast_slice(&demo.corners));
+            let out = demo.run(&device, &queue);
+            assert_eq!(out.reports[0].status(), expected);
+            assert!(out.reports[1].valid());
+            assert_eq!(out.results[0], MeshResult::default());
+            assert_eq!(out.results[1].new_current, 1);
+            assert_eq!(out.corners, demo.corners);
+            assert_eq!(out.topology, words);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn failed_reduction_cannot_authorize_an_edit() {
+        let (device, queue) = support::device();
+        let demo = Demo::new(
+            &device,
+            WorkgroupConfig::linear(LANES).with_scratch_words(LANES),
+        );
+        let out = demo.run(&device, &queue);
+        assert!(out.reports.iter().all(ValidationReport::valid));
+        assert_eq!(out.corners, demo.corners);
+        assert_eq!(out.topology, demo.topology.words());
+        for result in out.results {
+            for summary in [result.before, result.after] {
+                assert_eq!(summary.ready, 0);
+                assert_eq!(summary.missing, LANES);
+            }
+            assert_eq!(
+                result.attempted | result.flips | result.old_current | result.new_current,
+                0
+            );
+        }
+    }
+}
