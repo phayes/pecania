@@ -59,14 +59,14 @@ fn main() {
                 false,
             )
         });
-    let flat = ["validate", "summary", "legalize", "build"]
+    let flat = ["validate", "summary", "legalize", "build", "faces"]
         .into_iter()
         .filter(|_| enabled("CARGO_FEATURE_FLAT_GPU"))
         .map(|name| {
             (
                 format!("flat_{name}"),
                 format!("package::shaders::kernels::{name}"),
-                matches!(name, "validate" | "summary"),
+                matches!(name, "validate" | "summary" | "faces"),
             )
         });
     for (name, path, read_only) in patch.chain(flat) {

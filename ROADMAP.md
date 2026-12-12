@@ -404,7 +404,7 @@ item 2.4 is the separate transaction for edits that add elements.
 ### Refactor phase 3 — Public runtime and standalone kernels: complete
 
 - [x] 3.1 [Optional WESL entry points](shaders/kernels) for construction, validation,
-  topology summaries and [bounded projected legalization](shaders/kernels/legalize.wesl),
+  topology summaries, [face geometry](docs/face_queries.md) and [bounded projected legalization](shaders/kernels/legalize.wesl),
   linkable directly from the WESL package.
 - [x] 3.2 [Optional Rust runtime](src/flat/gpu.rs) for upload, borrowed
   buffers, validation, summaries, [legalization](examples/legalize.rs) and

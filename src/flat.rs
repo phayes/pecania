@@ -26,6 +26,8 @@
 //! Validation covers connectivity. Geometry and application constraints
 //! remain with the caller. Opposite-winding pairs of faces are permitted.
 mod build;
+mod faces;
+pub use faces::{FaceGeometry, FaceReport};
 #[cfg(feature = "flat-gpu")]
 pub mod gpu;
 pub(crate) mod layout;

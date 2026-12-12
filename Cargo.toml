@@ -129,3 +129,7 @@ required-features = ["flat-gpu"]
 [[example]]
 name = "generated"
 required-features = ["flat-gpu"]
+
+[[test]]
+name = "flat_faces"
+required-features = ["flat-gpu"]

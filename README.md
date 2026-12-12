@@ -302,6 +302,41 @@ An empty dispatch and a larger buffer's tail retain their old contents.
 Add `COPY_SRC` if you need to copy results. Use separate buffers or
 record a copy between dispatches to preserve both snapshots.
 
+### Compute face geometry
+
+```rust
+use mopmesh::flat::{FaceGeometry, gpu::FaceQuery};
+use mopmesh::wgpu;
+
+let rows = device.create_buffer(&wgpu::BufferDescriptor {
+    label: Some("face geometry"),
+    size: FaceGeometry::buffer_bytes(gpu.layout()),
+    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+    mapped_at_creation: false,
+});
+let query = FaceQuery::new(&device, 128)?;
+let pass = query.for_batch(&gpu, &positions, &rows)?;
+pass.encode(&mut encoder);
+```
+
+Supply one vec4f per vertex of capacity (xyz plus padding). The output
+contains two vec4f values per face, `(centroid, area)` and `(normal, 0)`.
+Use at least one row per binding, even for empty input. Use valid meshes
+and finite coordinates in [Nibe's numeric range](src/flat/gpu/faces.rs).
+The normal is zero for degenerate or very small triangles.
+
+After the pass, read the `FaceReport` for each mesh. Only consume the
+reported live rows starting at `face_base`. A refused descriptor leaves
+its geometry untouched. Use `FaceGeometry::from_bytes` for optional CPU
+inspection. Track position changes separately from topology revisions.
+
+The query can [share the reads](docs/face_queries.md) for a large mesh
+across workgroups. It prepares the schedule once from the capacities,
+with a default budget of 256 extra groups across the batch. Use
+`query.with_extra_groups(0)` for one group per mesh, for example when
+most capacity is spare. Both schedules read current counts on the GPU
+and write exactly one report per mesh.
+
 ### Compile a packaged kernel
 
 No Rust GPU runtime or application shader file is required to link the
@@ -323,18 +358,21 @@ let wgsl = compiler.with_resolver(resolver)
 |---|---|---|---:|
 | `mopmesh::kernels::validate` | `validate` | mesh (read), claims, reports | 20 |
 | `mopmesh::kernels::summary` | `summarize` | mesh (read), reports | 8 |
+| `mopmesh::kernels::faces` | `by_mesh` or `by_job` | mesh (read), positions (read), geometry, reports, jobs (read, by_job only) | 4 |
 | `mopmesh::kernels::build` | `build` | mesh (write), claims, edits, counts (read), triangle indices (read), reports | 6 |
 | `mopmesh::kernels::legalize` | `legalize` | mesh (write), claims, edits, points (read), protected edges (read), reports | 6 |
 
-Use `mesh_read_only` for validate and summary. Omit that option when
+Use `mesh_read_only` for validate, summary and faces. Omit that option when
 compiling build or legalize. Build needs one ordinary workgroup scratch
 word per lane and zero-initialized workgroup memory. Legalize takes an optional u32 override at ID
 1000 for the pass limit, defaulting to 16.
 
-Use one workgroup per mesh along X and supply pipeline constants from
+Use one workgroup per mesh along X, except for `by_job`, which needs
+one workgroup per entry of a [trusted schedule](shaders/kernels/faces.wesl).
+Supply pipeline constants from
 `WorkgroupConfig::linear(lanes)` with WESL's `EscapeMangler`. Summary
 needs at least two ordinary scratch words per lane and zero-initialized
-workgroup memory. With `flat-gpu`, `TriangleBuilder::WGSL`, `Validator::WGSL`, `Summarizer::WGSL`
+workgroup memory. With `flat-gpu`, `FaceQuery::WGSL`, `TriangleBuilder::WGSL`, `Validator::WGSL`, `Summarizer::WGSL`
 and `GridLegalizer::WGSL` also expose the linked sources. The binding-free functions remain in
 `mopmesh::flat` for custom kernels.
 

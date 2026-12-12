@@ -1,5 +1,5 @@
 //! How much do we gain by sharing only read-only work across groups?
-use super::kernel::{compile_with, read_words};
+use super::kernel::read_words;
 use super::layout::{DESC_WORDS, FlatBatch, HEADER_WORDS};
 use super::query::UNWRITTEN;
 use super::query_tests::{assert_close, cross, normalize_or_zero};
@@ -9,7 +9,7 @@ use wgpu::{BufferUsages as Usage, util::DeviceExt};
 use workgroup::config::WorkgroupConfig;
 
 pub(super) fn wgsl() -> String {
-    compile_with("flat_faces", &[("mesh_read_only", true)])
+    super::validation::packaged("faces")
 }
 
 struct Kernels {

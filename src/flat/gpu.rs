@@ -25,14 +25,16 @@
 //! ```
 mod build;
 pub use build::{BuildPass, TriangleBuffers, TriangleBuilder};
+mod faces;
+pub use faces::{FacePass, FaceQuery};
 mod growth;
 mod legalize;
 pub use growth::{AttributeCopy, Growth, GrowthError};
 pub use legalize::{GridBuffers, GridLegalizer, LegalizationPass};
 
 use super::{
-    Batch, BatchLayout, BuildReport, Counts, LayoutError, LegalizationReport, SummaryReport,
-    ValidationReport,
+    Batch, BatchLayout, BuildReport, Counts, FaceReport, LayoutError, LegalizationReport,
+    SummaryReport, ValidationReport,
 };
 use std::fmt;
 use wgpu::util::DeviceExt;
@@ -261,6 +263,8 @@ impl GpuBatch {
 
 #[derive(Debug, Clone, Copy)]
 enum Operation {
+    Faces,
+    FaceJobs,
     Build,
     Validate,
     Summarize,
@@ -270,6 +274,8 @@ enum Operation {
 impl Operation {
     fn entry(self) -> &'static str {
         match self {
+            Self::Faces => "by_mesh",
+            Self::FaceJobs => "by_job",
             Self::Validate => "validate",
             Self::Build => "build",
             Self::Summarize => "summarize",
@@ -278,6 +284,7 @@ impl Operation {
     }
     fn source(self) -> &'static str {
         match self {
+            Self::Faces | Self::FaceJobs => FaceQuery::WGSL,
             Self::Validate => Validator::WGSL,
             Self::Build => TriangleBuilder::WGSL,
             Self::Summarize => Summarizer::WGSL,
@@ -286,6 +293,8 @@ impl Operation {
     }
     fn slots(self) -> u64 {
         match self {
+            Self::Faces => 4,
+            Self::FaceJobs => 5,
             Self::Validate => 3,
             Self::Summarize => 2,
             Self::Build | Self::Legalize(_) => 6,
@@ -293,6 +302,7 @@ impl Operation {
     }
     fn report_words(self) -> usize {
         match self {
+            Self::Faces | Self::FaceJobs => FaceReport::WORDS,
             Self::Validate => ValidationReport::WORDS,
             Self::Build => BuildReport::WORDS,
             Self::Summarize => SummaryReport::WORDS,
@@ -300,8 +310,9 @@ impl Operation {
         }
     }
     fn workgroup_bytes(self, lanes: u32) -> u64 {
-        // Round every variable to 16 bytes. Each uses a broadcast slot.
+        // Round every variable to 16 bytes, including any broadcast slot.
         match self {
+            Self::Faces | Self::FaceJobs => 0,
             Self::Build => 16 + 32 + 16 + (4 * u64::from(lanes)).next_multiple_of(16),
             Self::Validate => 16 + 80,              // 19 atomic words
             Self::Legalize(_) => 16 + 80 + 64 + 32, // broadcast, validation, flip state, projection
@@ -311,7 +322,7 @@ impl Operation {
     fn config(self, lanes: u32) -> WorkgroupConfig {
         let config = WorkgroupConfig::linear(lanes);
         match self {
-            Self::Validate | Self::Legalize(_) => config,
+            Self::Faces | Self::FaceJobs | Self::Validate | Self::Legalize(_) => config,
             Self::Build => config.with_scratch_words(lanes),
             Self::Summarize => config.with_scratch_words(2 * lanes),
         }
@@ -422,6 +433,16 @@ impl ReportKernel {
         inputs: &[(&'static str, &wgpu::Buffer, u64)],
         output: Option<&wgpu::Buffer>,
     ) -> Result<ReportPass<R>, SetupError> {
+        self.bind_scheduled(layout, inputs, output, None)
+    }
+
+    fn bind_scheduled<R>(
+        &self,
+        layout: &BatchLayout,
+        inputs: &[(&'static str, &wgpu::Buffer, u64)],
+        output: Option<&wgpu::Buffer>,
+        jobs: Option<&[[u32; 3]]>,
+    ) -> Result<ReportPass<R>, SetupError> {
         let limits = self.device.limits();
         let count = groups(layout, &limits)?;
         for (i, &(name, buffer, needed)) in inputs.iter().enumerate() {
@@ -438,10 +459,34 @@ impl ReportKernel {
         } else {
             storage(&self.device, "flat reports", size)
         };
+        let workgroups = jobs.map_or(count as u64, |j| j.len() as u64);
+        require(
+            "dispatch groups",
+            workgroups,
+            u64::from(limits.max_compute_workgroups_per_dimension),
+        )?;
+        let schedule = if let Some(jobs) = jobs {
+            require(
+                "schedule bytes",
+                size_of_val(jobs) as u64,
+                storage_limit(&limits),
+            )?;
+            Some(
+                self.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("face jobs"),
+                        contents: bytemuck::cast_slice(jobs),
+                        usage: wgpu::BufferUsages::STORAGE,
+                    }),
+            )
+        } else {
+            None
+        };
         let entries: Vec<_> = inputs
             .iter()
             .map(|&(_, b, _)| b)
             .chain([&reports])
+            .chain(schedule.as_ref())
             .enumerate()
             .map(|(i, b)| wgpu::BindGroupEntry {
                 binding: i as u32,
@@ -458,6 +503,7 @@ impl ReportKernel {
             bindings,
             reports,
             count,
+            workgroups: workgroups as u32,
             label: self.op.entry(),
             output_bytes: u64::from(count) * self.op.report_words() as u64 * 4,
             marker: std::marker::PhantomData,
@@ -565,6 +611,7 @@ pub struct ReportPass<R> {
     bindings: wgpu::BindGroup,
     reports: wgpu::Buffer,
     count: u32,
+    workgroups: u32,
     label: &'static str,
     output_bytes: u64,
     marker: std::marker::PhantomData<fn() -> R>,
@@ -583,7 +630,7 @@ impl<R> ReportPass<R> {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bindings, &[]);
-        pass.dispatch_workgroups(self.count, 1, 1);
+        pass.dispatch_workgroups(self.workgroups, 1, 1);
     }
 
     /// Whole output binding. The first [Self::len] slots are overwritten
@@ -613,6 +660,8 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Summarize,
         Operation::Legalize(16),
         Operation::Build,
+        Operation::Faces,
+        Operation::FaceJobs,
     ] {
         let module = naga::front::wgsl::parse_str(op.source()).unwrap();
         let info = naga::valid::Validator::new(
@@ -635,13 +684,32 @@ fn workgroup_limits_match_specialized_linked_shaders() {
                 &constants,
             )
             .unwrap();
+            let report_slot = match op {
+                Operation::FaceJobs => {
+                    // Three scalar words. A vec3u would silently change
+                    // the array stride to 16 bytes.
+                    let job = specialized
+                        .global_variables
+                        .iter()
+                        .find(|(_, v)| v.binding.as_ref().is_some_and(|b| b.binding == 4))
+                        .unwrap()
+                        .1;
+                    let naga::TypeInner::Array { stride, .. } = specialized.types[job.ty].inner
+                    else {
+                        panic!("expected job array")
+                    };
+                    assert_eq!(stride as usize, size_of::<[u32; 3]>());
+                    3
+                }
+                _ => op.slots() - 1,
+            };
             let output = specialized
                 .global_variables
                 .iter()
                 .find(|(_, v)| {
                     v.binding
                         .as_ref()
-                        .is_some_and(|b| u64::from(b.binding) + 1 == op.slots())
+                        .is_some_and(|b| u64::from(b.binding) == report_slot)
                 })
                 .unwrap()
                 .1;

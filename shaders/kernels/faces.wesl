@@ -1,19 +1,27 @@
-// Compare schedules for the same read-only face query. The host owns
-// the schedule and supplies a partition of every mesh's face capacity.
-// Each workgroup processes one stripe of blocks of WORKGROUP_SIZE faces.
+// Compile with mesh_read_only on. Requires validated, disjoint meshes,
+// immutable topology and positions, and whole buffers at offset zero.
+// Use by_mesh (one workgroup per mesh) or by_job (one group per Job).
+// Each report is (1, revision, live face count, 0) on successful setup
+// or (2, 0, 0, 0) on refusal. This is a range check, not validation.
+// Consume only the reported live rows in a subsequent pass. Positions
+// must satisfy the numeric preconditions of Nibe's triangle functions.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::geom::triangle::{triangle_centroid_3d, triangle_area_3d, triangle_normal};
-import package::shaders::flat::layout::{INVALID, mesh_desc_checked_rows};
-import package::shaders::flat::query::face_corners;
+import super::super::flat::layout::{INVALID, mesh_desc_checked_rows};
+import super::super::flat::query::face_corners;
 
-struct Job {
+// Trusted schedule. For each mesh include every part in 0..parts
+// exactly once with identical parts. Use 1 <= parts <= max(1,
+// ceil(face_capacity / WORKGROUP_SIZE)). Include empty meshes.
+// Malformed or incomplete schedules can race or leave stale outputs.
+public struct Job {
     mesh_id: u32,
     part: u32,
     parts: u32,
 }
 
-struct Geometry {
+public struct Geometry {
     centroid_area: vec4f,
     normal: vec4f,
 }

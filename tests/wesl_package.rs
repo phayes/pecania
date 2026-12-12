@@ -171,9 +171,10 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
         ("summary", "summarize"),
         ("legalize", "legalize"),
         ("build", "build"),
+        ("faces", "by_mesh"),
     ] {
         let mut compiler = wesl::Compiler::default();
-        if matches!(module, "validate" | "summary") {
+        if matches!(module, "validate" | "summary" | "faces") {
             compiler.options.features.set("mesh_read_only", true);
         }
         let compiler = compiler.with_resolver(&resolver);
@@ -183,7 +184,16 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
             .to_string();
         validate(&wgsl);
         let linked = naga::front::wgsl::parse_str(&wgsl).unwrap();
-        assert_eq!(linked.entry_points.len(), 1);
-        assert_eq!(linked.entry_points[0].name, entry);
+        let mut names: Vec<_> = linked
+            .entry_points
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
+        names.sort_unstable();
+        if module == "faces" {
+            assert_eq!(names, ["by_job", entry]);
+        } else {
+            assert_eq!(names, [entry]);
+        }
     }
 }

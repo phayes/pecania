@@ -12,7 +12,7 @@ MOPMESH_BENCH=1 cargo test --locked --release --lib flat_face_rows_benchmark -- 
 cargo test --locked --release --lib face_schedules_match_cpu -- --ignored
 ```
 
-The [harness](../src/gpu/flat/face_rows.rs) times a [face query](../runtime_shaders/flat_faces.wesl)
+The [harness](../src/gpu/flat/face_rows.rs) times a [face query](../shaders/kernels/faces.wesl)
 on the Apple M1 Max using Metal. Each lane gathers corners and three
 positions and computes the centroid, area and unit normal using Nibe.
 It writes two vec4s per live face. Each mesh gets a fresh status, revision
@@ -80,3 +80,12 @@ across a batch, keep direct dispatch available for sparse or heavily
 overallocated layouts, and keep the schedule reusable when live counts
 change on the GPU. Do not promise a universal cutoff from one adapter.
 The device-tier comparison and second physical backend remain open.
+
+The [prepared query](../src/flat/gpu/faces.rs) budgets 256 extra groups
+by default, subject to dispatch and storage limits. The target work per
+group is the larger of the lane count and total face capacity divided
+by the budget, rounded up. Round each individual capacity up to a
+multiple of that target to count its groups. Use at least one group
+even if the capacity is zero. The sum of extra groups fits the budget.
+If every mesh gets one group, dispatch directly. The table above
+compares three fixed strategies. It does not time this adaptive default.
