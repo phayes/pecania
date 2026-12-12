@@ -1,6 +1,8 @@
 //! Prepared topology-only legalization, using just the public API.
 #[path = "support/device.rs"]
 mod device;
+#[path = "../examples/support/workgroup.rs"]
+mod support;
 use device::{gpu_device, read_words};
 use mopmesh::wgpu::{self, util::DeviceExt};
 use mopmesh::workgroup::{
@@ -10,6 +12,8 @@ use mopmesh::workgroup::{
 type Point = [i32; 2];
 const QUAD: [[u32; 3]; 2] = [[0, 1, 2], [0, 2, 3]];
 const POINTS: [Point; 4] = [[0, 0], [2, 0], [3, 2], [0, 1]];
+const POLYGON: [Point; 6] = [[5, 0], [3, 4], [-3, 4], [-5, 0], [-3, -4], [3, -4]];
+const FAN: [[u32; 3]; 4] = [[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5]];
 
 fn storage<T: bytemuck::Pod>(device: &wgpu::Device, data: &[T]) -> wgpu::Buffer {
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -54,6 +58,213 @@ fn diagonal(batch: &Batch, d: MeshDesc) -> u32 {
     (0..d.edge_count)
         .find(|&e| ends(batch, d, e) == [0, 2])
         .unwrap()
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn custom_shader_inspects_then_edits_then_reads_the_live_revision() {
+    use mopmesh::workgroup::SummaryReport;
+    use workgroup::config::WorkgroupConfig;
+
+    const N: usize = 4;
+    const TILE: usize = 2 * Report::WORDS + SummaryReport::WORDS;
+    let (device, queue) = support::device();
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("application legalization"),
+        source: wgpu::ShaderSource::Wgsl(support::shader("workgroup_legalize").into()),
+    });
+    let batch = Batch::build(&[MeshInput::new(4, &QUAD); N]).unwrap();
+    let desc = batch.layout().meshes();
+    let mut points = POINTS.repeat(N);
+    points[desc[2].vertex_base as usize + 1] = [0, 0];
+    let mut flags = vec![0u32; batch.layout().sizes().rows.edges as usize];
+    flags[(desc[1].edge_base + diagonal(&batch, desc[1])) as usize] = 1;
+    let xy = storage(&device, &points);
+    let locked = storage(&device, &flags);
+    let budgets = support::storage(&device, "pass limits", &[1u32; N]);
+    let output = storage(&device, &[INVALID; TILE * (N + 1)]);
+
+    for lanes in [1, 3, 64, 128, 256] {
+        queue.write_buffer(&output, 0, bytemuck::cast_slice(&[INVALID; TILE * (N + 1)]));
+        let app = GpuBatch::upload(&device, &batch).unwrap();
+        let reference = GpuBatch::upload(&device, &batch).unwrap();
+        let config = WorkgroupConfig::linear(lanes).with_scratch_words(2 * lanes);
+        let kernel = support::Kernel::new(&device, &module, "update", Some(config));
+        let packaged = |limit| {
+            GridLegalizer::new(&device, lanes, limit)
+                .unwrap()
+                .for_batch(&reference, &xy, Some(&locked))
+                .unwrap()
+        };
+        let inspect = packaged(0);
+        let apply = packaged(1);
+        let bind = |xy: &wgpu::Buffer, limits: &wgpu::Buffer| {
+            kernel.bind(&[
+                (0, &output),
+                (1, app.mesh()),
+                (2, app.claims()),
+                (3, app.edits()),
+                (4, xy),
+                (5, &locked),
+                (6, limits),
+            ])
+        };
+        let compare = |xy: &wgpu::Buffer, limits: &wgpu::Buffer| {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            bind(xy, limits).encode(&mut encoder, N as u32);
+            inspect.encode(&mut encoder);
+            apply.encode(&mut encoder);
+            let words = support::finish(
+                &device,
+                &queue,
+                encoder,
+                &[
+                    &output,
+                    inspect.reports(),
+                    apply.reports(),
+                    app.mesh(),
+                    reference.mesh(),
+                ],
+            );
+            let mut rest = words.as_slice();
+            let tiles = support::take::<[u32; TILE]>(&mut rest, N + 1);
+            let before = support::take::<[u32; Report::WORDS]>(&mut rest, N);
+            let after = support::take::<[u32; Report::WORDS]>(&mut rest, N);
+            assert_eq!(tiles[N], [INVALID; TILE]);
+            assert_eq!(&rest[..batch.words().len()], &rest[batch.words().len()..]);
+            for m in 0..N {
+                let (a, tail) = tiles[m].split_at(Report::WORDS);
+                let (b, summary) = tail.split_at(Report::WORDS);
+                if xy.size() < ((m + 1) * size_of_val(&POINTS)) as u64
+                    || limits.size() < ((m + 1) * size_of::<u32>()) as u64
+                {
+                    assert_eq!(
+                        Report::from_words(a),
+                        Some(Report::Refused(GridError::Bindings))
+                    );
+                    assert_eq!(a, b);
+                } else {
+                    assert_eq!(a, before[m]);
+                    assert_eq!(b, after[m]);
+                }
+                match Report::from_words(b).unwrap() {
+                    Report::Converged(progress) => {
+                        let Some(SummaryReport::Ready(live)) = SummaryReport::from_words(summary)
+                        else {
+                            panic!("missing live summary {summary:?}")
+                        };
+                        assert_eq!(live.revision, progress.revision);
+                        assert_eq!(live.boundary_edges, 4);
+                    }
+                    Report::Refused(_) => assert_eq!(summary, [0; SummaryReport::WORDS]),
+                    other => panic!("unexpected outcome {other:?}"),
+                }
+            }
+            after
+                .iter()
+                .map(|r| Report::from_words(r).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let first = compare(&xy, &budgets);
+        assert!(matches!(first[0], Report::Converged(r) if r.flips == 1 && r.revision == 1));
+        assert!(matches!(first[1], Report::Converged(r) if r.flips == 0 && r.revision == 0));
+        assert_eq!(first[2], Report::Refused(GridError::Degenerate));
+        // Overwrite earlier successes. Mesh 3 has already converged, so a
+        // short application binding cannot change its topology either.
+        compare(&xy, &storage(&device, &[1u32; N - 1]));
+        compare(&xy, &budgets);
+        compare(&storage(&device, &points[..12]), &budgets);
+        for gpu in [&app, &reference] {
+            queue.write_buffer(
+                gpu.mesh(),
+                4 * u64::from(desc[0].ev),
+                bytemuck::bytes_of(&INVALID),
+            );
+        }
+        assert_eq!(
+            compare(&xy, &budgets)[0],
+            Report::Refused(GridError::Topology)
+        );
+
+        // Identical unlocked quads with different storage-sourced budgets.
+        queue.write_buffer(app.mesh(), 0, bytemuck::cast_slice(batch.words()));
+        let mut encoder = device.create_command_encoder(&Default::default());
+        bind(&xy, &storage(&device, &[1u32, 1, 1, 0])).encode(&mut encoder, N as u32);
+        let words = read_words(&device, &queue, encoder, &output);
+        let tile = &words[3 * TILE..4 * TILE];
+        let (report, summary) = tile[Report::WORDS..].split_at(Report::WORDS);
+        assert!(
+            matches!(Report::from_words(report), Some(Report::BudgetExhausted(r))
+            if r.revision == 0 && r.remaining == 1 && r.flips == 0)
+        );
+        assert!(
+            matches!(SummaryReport::from_words(summary), Some(SummaryReport::Ready(r))
+            if r.revision == 0 && r.boundary_edges == 4)
+        );
+        let live = download(&device, &queue, &app);
+        assert_eq!(ends(&live, desc[0], diagonal(&batch, desc[0])), [1, 3]);
+        assert_eq!(ends(&live, desc[3], diagonal(&batch, desc[3])), [0, 2]);
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn every_lane_observes_partial_progress_refusal_and_resumption() {
+    use mopmesh::workgroup::SummaryReport;
+    use workgroup::config::WorkgroupConfig;
+
+    const SLOT: usize = Report::WORDS + SummaryReport::WORDS;
+    let (device, queue) = gpu_device();
+    let source = support::shader_from(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shaders"),
+        "flat_legalize_lanes",
+    );
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("all-lane reports"),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    let batch = Batch::build(&[MeshInput::new(6, &FAN)]).unwrap();
+    let xy = storage(&device, &POLYGON);
+    let flags = storage(&device, &[0u32; 9]);
+    for lanes in [1, 3, 64, 128, 256] {
+        let gpu = GpuBatch::upload(&device, &batch).unwrap();
+        let reports = storage(&device, &vec![INVALID; 3 * SLOT * lanes as usize]);
+        let config = WorkgroupConfig::linear(lanes).with_scratch_words(2 * lanes);
+        let pass = support::Kernel::new(&device, &module, "record", Some(config)).bind(&[
+            (0, gpu.mesh()),
+            (1, gpu.claims()),
+            (2, gpu.edits()),
+            (3, &xy),
+            (4, &flags),
+            (5, &reports),
+        ]);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        pass.encode(&mut encoder, 1u32);
+        let words = read_words(&device, &queue, encoder, &reports);
+        let (slots, remainder) = words.as_chunks::<SLOT>();
+        assert!(remainder.is_empty());
+        assert_eq!(slots.len(), 3 * lanes as usize);
+        for (step, block) in slots.chunks_exact(lanes as usize).enumerate() {
+            let (edit, live) = block[0].split_at(Report::WORDS);
+            assert!(block.iter().all(|slot| slot == &block[0]));
+            let r = Report::from_words(edit).unwrap();
+            match step {
+                0 => assert!(matches!(r, Report::BudgetExhausted(p)
+                    if (p.passes,p.flips,p.remaining,p.revision) == (1,1,1,1))),
+                1 => assert_eq!(r, Report::Refused(GridError::Layout)),
+                _ => assert!(matches!(r, Report::Converged(p)
+                    if (p.passes,p.flips,p.remaining,p.revision) == (1,1,0,2))),
+            }
+            assert!(
+                matches!(SummaryReport::from_words(live), Some(SummaryReport::Ready(s))
+                if s.revision == [1, 1, 2][step] && s.boundary_edges == 6)
+            );
+        }
+        assert_eq!(
+            download(&device, &queue, &gpu).layout().meshes()[0].revision,
+            2
+        );
+    }
 }
 
 #[test]
@@ -394,16 +605,14 @@ fn bounded_passes_match_an_independent_scan_and_resume_to_the_same_mesh() {
 fn cocircular_fan_resume_matches_one_shot_in_both_windings_and_across_wrap() {
     use mopmesh::workgroup::{DESC_WORDS, HEADER_WORDS};
     let (device, queue) = gpu_device();
-    let polygon = [[5i32, 0], [3, 4], [-3, 4], [-5, 0], [-3, -4], [3, -4]];
-    let fan = [[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5]];
-    let reverse = fan.map(|[a, b, c]| [5 - c, 5 - b, 5 - a]);
-    let src = MeshInput::new(6, &fan);
+    let reverse = FAN.map(|[a, b, c]| [5 - c, 5 - b, 5 - a]);
+    let src = MeshInput::new(6, &FAN);
     let batch = Batch::build(&[src, src, MeshInput::new(6, &reverse)]).unwrap();
     let mut words = batch.words().to_vec();
     words[HEADER_WORDS + 12] = u32::MAX;
     let batch = Batch::from_words(words).unwrap();
     let desc = batch.layout().meshes();
-    let mut points = polygon.repeat(3);
+    let mut points = POLYGON.repeat(3);
     points[12..].reverse();
     let mut flags = vec![0u32; batch.layout().sizes().rows.edges as usize];
     flags[(desc[1].edge_base + diagonal(&batch, desc[1])) as usize] = 1;

@@ -1157,9 +1157,14 @@ fn flat_export_wgsl() {
     write("flat_compact.wgsl", &link_test_shader("flat_compact"));
     write("flat_priority.wgsl", &link_test_shader("flat_priority"));
     write("flat_grid.wgsl", &link_test_shader("flat_grid"));
+    write(
+        "flat_legalize_lanes.wgsl",
+        &link_test_shader("flat_legalize_lanes"),
+    );
     write("flat_height.wgsl", &link_test_shader("flat_height"));
     for (name, read_only) in [
         ("workgroup_counts", true),
+        ("workgroup_legalize", false),
         ("generated", false),
         ("contract", false),
         ("coarsen", false),

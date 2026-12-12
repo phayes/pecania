@@ -6,10 +6,14 @@ use mopmesh::wgpu;
 use workgroup::config::WorkgroupConfig;
 
 pub fn shader(name: &str) -> String {
-    let mut resolver = wesl::resolver::StandardResolver::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/examples/shaders"
-    ));
+    shader_from(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/examples/shaders"),
+        name,
+    )
+}
+
+pub fn shader_from(directory: &str, name: &str) -> String {
+    let mut resolver = wesl::resolver::StandardResolver::new(directory);
     for package in mopmesh::shader_packages() {
         resolver.add_package(package);
     }

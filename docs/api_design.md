@@ -191,7 +191,7 @@ bindings and workgroup state. The operation owns the synchronized phases.
 ```wgsl
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import mopmesh::workgroup::grid::{
+import mopmesh::workgroup::legalize::{
     GridState, LegalizationReport, GRID_BUDGET, legalize_mesh,
 };
 
@@ -234,7 +234,10 @@ corner carries additional meaning, use a custom edit policy.
 
 **Today** the [Rust example](../examples/legalize.rs) uses a prepared
 `GridLegalizer` and explicit edge flags. The [packaged kernel](../shaders/kernels/legalize.wesl)
-contains the control flow that the proposed `legalize_mesh` should expose.
+and a [custom shader](../examples/shaders/workgroup_legalize.wesl) both
+call `workgroup::legalize::legalize_mesh`. The custom shader uses a
+per-mesh budget and returns a summary after the edit. The local predicates
+stay in `workgroup::grid` for shaders that only need geometry.
 
 ### 3. Protect a seam and transfer corner UVs
 

@@ -427,8 +427,8 @@ impl Operation {
         match self {
             Self::Faces | Self::FaceJobs => 0,
             Self::Build => 16 + 32 + 16 + (4 * u64::from(lanes)).next_multiple_of(16),
-            Self::Validate(_) => 16 + 96,           // 21 atomic words
-            Self::Legalize(_) => 16 + 96 + 64 + 32, // broadcast, validation, flip state, projection
+            Self::Validate(_) => 16 + 96,  // 21 atomic words
+            Self::Legalize(_) => 16 + 176, // broadcast + one GridState (21 + 15 + 6 atomic words)
             Self::Summarize => 16 + 32 + (8 * u64::from(lanes)).next_multiple_of(16), // arena + two scratch words/lane
         }
     }

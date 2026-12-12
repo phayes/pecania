@@ -20,7 +20,7 @@ pub enum GridError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Legalization {
-    /// Current topology revision. Advances once per dispatch with any flips.
+    /// Current topology revision. Advances once per call with any flips.
     pub revision: u32,
     /// Number of passes that changed the mesh.
     pub passes: u32,
@@ -32,14 +32,16 @@ pub struct Legalization {
     pub remaining: u32,
 }
 
-/// One output slot of `mopmesh::kernels::legalize`. Local legality assumes a
-/// planar embedding. Overlaps and intersections are the caller's responsibility.
+/// One result of the WESL collective `mopmesh::workgroup::legalize::legalize_mesh`
+/// or its packaged entry point `mopmesh::kernels::legalize`. Local legality
+/// assumes a planar embedding. The caller must rule out overlaps and intersections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LegalizationReport {
     /// No eligible unprotected edge needs a flip.
     Converged(Legalization),
-    /// A subsequent pass can try the remaining requests.
+    /// A subsequent pass can try the remaining requests. With a zero
+    /// budget this means the scan found work and no edit was attempted.
     BudgetExhausted(Legalization),
     /// Requests remain but the last selection made no progress. Check the embedding
     /// before retrying. Earlier successful passes remain committed.

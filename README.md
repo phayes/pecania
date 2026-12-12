@@ -573,8 +573,8 @@ A pass limit of zero checks input and counts requests without editing.
 The first three outcomes describe the committed result. Each reports
 the current revision, passes with changes, total flips and remaining
 requests. Flip totals above u32::MAX clamp to that value and set
-`saturated`. Each changed mesh advances its revision exactly once per
-dispatch. Invalidate caches before revision wrap. The number of passes
+`saturated`. The packaged kernel advances each changed mesh's revision
+once per dispatch. Invalidate caches before revision wrap. The number of passes
 depends on the conflict order. This kernel uses hashed local edge IDs.
 Renumbering can change a bounded prefix. The remaining count includes
 all unlocked requests, including conflicts. A zero budget can report
@@ -582,6 +582,25 @@ outstanding work without testing whether the next edit can proceed.
 A blocked result warrants checking the embedding. In a planar embedding
 the replacement diagonal of a strictly convex pair cannot already exist.
 Size the budget for your target adapter.
+
+For a custom shader, import `GridState` and `legalize_mesh` from
+[`mopmesh::workgroup::legalize`](shaders/workgroup/legalize.wesl).
+The [WESL example](examples/shaders/workgroup_legalize.wesl) inspects
+each mesh, applies its own budget and reads a summary in one dispatch.
+The Rust pass calls the same function with a single budget for the batch.
+
+- Give each workgroup one mesh, one `var<workgroup> state: GridState` and
+  the [usual flip scratch](#wesl-calling-conventions). Legalization needs
+  no Nibe arena space. The optional summary needs two words per lane.
+- Establish disjoint ranges across meshes. Order earlier storage writes
+  with `storageBarrier()`. Call from every lane with the same inputs and
+  the unchanged entry-point context. The limit can come from storage.
+- All lanes receive the same six words. On `GRID_CONVERGED`,
+  `GRID_BUDGET` or `GRID_BLOCKED`, the mesh is ready to read. Its revision
+  advances once per call that flipped any edges. Each refusal leaves the
+  mesh unchanged. Reuse state and scratch immediately on either path.
+  Use `legalization_committed(status)` to recognize those three outcomes.
+  Broadcast the status before branching around another collective.
 
 ### Try a complete workgroup pipeline
 

@@ -59,7 +59,11 @@ reveal better names, signatures, resource lifetimes or error handling.
      [packaged kernel](shaders/kernels/summary.wesl) and application shaders.
      A GPU test compares both binding orders on success, bad descriptors
      and short scratch.
-   - [ ] Apply the same pattern to legalization and the phases of a custom edit.
+   - [x] [`legalize_mesh`](shaders/workgroup/legalize.wesl) serves the Rust
+     pass and a [custom shader](examples/shaders/workgroup_legalize.wesl).
+     [GPU tests](tests/flat_legalize.rs) compare reports, live revisions
+     and topology after inspection, edits and refusal.
+   - [ ] Apply the same pattern to the phases of a custom edit.
 4. [ ] **Simplify Rust.** Give the common path defaults and keep reusable
    pipelines, borrowed buffers and explicit preparation. Prove both paths
    agree, allocate no GPU resources while encoding and leave submission
