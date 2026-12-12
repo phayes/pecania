@@ -161,7 +161,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn hierarchical_scan_matches_integer_prefixes() {
         let instance = wgpu::Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();

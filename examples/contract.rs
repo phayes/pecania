@@ -1,6 +1,6 @@
 //! Single and concurrent edge contractions per mesh. This example is purely
 //! combinatorial. A placement policy must also check geometry and seams.
-//! cargo run --release --no-default-features --features flat-gpu --example contract
+//! cargo run --release --example contract
 #[path = "support/coarsen.rs"]
 mod coarsen;
 #[path = "support/workgroup.rs"]
@@ -10,11 +10,11 @@ mod support;
 mod tests;
 
 use mopmesh::{
-    flat::{
+    wgpu,
+    workgroup::{
         Batch, MeshInput, ValidationReport, ValidationRules,
         gpu::{GpuBatch, Validator},
     },
-    wgpu,
 };
 use support::{Kernel, storage, take};
 use workgroup::config::WorkgroupConfig;

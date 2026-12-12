@@ -1,7 +1,7 @@
 //! Smooths a bumpy grid with its boundary held in place, then compares how
 //! much the surface bends and its total area before and after.
 //!
-//! Run: cargo run --example smoothing
+//! Run: cargo run --features patch-gpu --example smoothing
 #[path = "support/bending.rs"]
 mod bending;
 use mopmesh::{

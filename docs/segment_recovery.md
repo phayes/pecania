@@ -1,6 +1,6 @@
 # Recovering a projected breakline
 
-[Library](../shaders/flat/segment.wesl) · [Consumer](../examples/shaders/recover.wesl) · [Host](../examples/recover.rs) · [Tests](../examples/support/recover_tests.rs)
+[Library](../shaders/workgroup/segment.wesl) · [Consumer](../examples/shaders/recover.wesl) · [Host](../examples/recover.rs) · [Tests](../examples/support/recover_tests.rs)
 
 ## Contract
 

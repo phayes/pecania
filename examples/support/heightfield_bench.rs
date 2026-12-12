@@ -1,5 +1,5 @@
 //! Time the same refinement passes used by the public example.
-//! MOPMESH_BENCH=1 cargo test --release --no-default-features --features flat-gpu \
+//! MOPMESH_BENCH=1 cargo test --release \
 //!     --example heightfield growing_tiles_benchmark -- --ignored --nocapture
 use super::*;
 use std::{cell::Cell, time::Instant};

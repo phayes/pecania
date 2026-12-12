@@ -36,7 +36,7 @@ Decided on 8 December 2026. The
 - **One flat layout and one edit kernel for both.** The device tier is to be
   rebuilt on the workgroup tier's kernel.
 - **The WESL core takes the caller's buffers by storage pointer**, which
-  needs the `phayes/wgpu` fork. This branch already builds on it.
+  needs the `phayes/wgpu` fork. The fork is pinned in Cargo.toml.
 - **MOPMesh uses Nibe 0.2** for collectives, collections and geometry,
   and **workgroup 0.1** for the shared lane configuration and scratch.
 - **The existing patch code is the legacy device tier.** It stays working
@@ -50,19 +50,19 @@ Decided on 8 December 2026. The
 The [Phase 2 tasks](docs/phase2_plan.md#tasks) are complete through **P2.6**
 (GPU topology validation). [Gate A](docs/workgroup_gate_a.md) measured the
 shared fan traversal, validation and reductions on Metal. The
-[public consumer](examples/workgroup.rs) uses the optional Rust runtime,
+[public consumer](examples/workgroup.rs) uses the default Rust runtime,
 a custom flip rule and corner UVs. [Face insertion](examples/insert.rs)
 now exercises ordered growth, constraints and caller attributes.
 [Edge splits](examples/split.rs) cover interior and boundary rounds.
-Refinement (2.7) now has [exact projected flip decisions](shaders/flat/grid.wesl),
-[capacity growth between dispatches](src/flat/gpu/growth.rs) and
+Refinement (2.7) now has [exact projected flip decisions](shaders/workgroup/grid.wesl),
+[capacity growth between dispatches](src/workgroup/gpu/growth.rs) and
 [segment recovery](docs/segment_recovery.md). The
 [heightfield example](docs/heightfield.md) combines them with incremental
 error updates, indirect dispatch and GPU convergence. Its second level
 preserves parent edges and per-side materials. The [timing study](docs/heightfield.md#refreshing-the-active-list)
 compares per-round scheduling with several rounds per list on growing
 batches, including inputs with only one busy mesh. Phase 3 now has [packaged
-kernels](shaders/kernels/), a [runtime](src/flat/gpu.rs) and a
+kernels](shaders/kernels/), a [runtime](src/workgroup/gpu.rs) and a
 [complete first example](examples/summary.rs).
 
 [Contraction rounds](docs/collapse.md) and [heightfield simplification](docs/simplification.md)
@@ -72,7 +72,7 @@ checks agreement across a pair of overlapping patches and splits a
 seam edge with one publication decision for both copies.
 
 Edge flips are built as library code (refactor phase 1, 8 December 2026):
-binding-free WESL under `shaders/flat/` for the packed layout, the edge
+binding-free WESL under `shaders/workgroup/` for the packed layout, the edge
 quad and existing-edge check, selection and the batch functions, with a
 crate kernel, a CPU model and GPU tests that match it word for word. Its
 benchmark gate (9 December 2026, Metal only) put it at 0.7–1.65x the
@@ -206,7 +206,7 @@ These apply to the refactor phases and everything after them.
   and request orders. Topology correctness, constraints and transactional
   failure guarantees always apply.
   [Ranked flips](docs/edit_priority.md) implement caller priorities and
-  tie keys as an opt-in path with measured overhead. [Ordered growth](shaders/flat/order.wesl)
+  tie keys as an opt-in path with measured overhead. [Ordered growth](shaders/workgroup/order.wesl)
   uses the same priorities for split claims and allocation in both growing
   edits. Extend this requirement to future operations and the device tier.
 - **Valid input required; containment on any input.** Decided on 9 December
@@ -272,8 +272,8 @@ reasoning, the open decisions and what "done" means for each phase.
 - [ ] 0.4 Rerun the workgroup-mesh benchmark on a second backend, ideally a
   discrete GPU. Needs hardware. It now times the legacy baseline and the
   library kernel; the library kernel's benchmark-only variants can be
-  timed at commit `b162981` (with Nibe at `795a0b4`) and the spike's
-  variants A and B at commit `ebabf28`.
+  timed at commit `47b749f` (with Nibe at `795a0b4`) and the spike's
+  variants A and B at commit `02de2f1`.
 - [x] 0.5 Make workgroup zero-fill a per-pipeline setting, on for any kernel
   that reaches Nibe's scratch. `pipeline::compute_pipeline_with` takes the
   pipeline's options; `compute_pipeline_no_zero_fill` keeps zero-fill off
@@ -314,18 +314,18 @@ and P1.8 (retiring the spike) and step 1.12 are done.
 
 - [x] 1.1 Layout module: the mesh descriptor and relation accessors as
   binding-free functions over storage pointers. Settle how many buffers the
-  core binds. Done: `shaders/flat/layout.wesl`; three caller-owned storage
+  core binds. Done: `shaders/workgroup/layout.wesl`; three caller-owned storage
   buffers.
 - [x] 1.2 Edge quad and the existing-edge check, with bounded fan walks that
-  report when a bound is hit. Done: `shaders/flat/quad.wesl`.
+  report when a bound is hit. Done: `shaders/workgroup/quad.wesl`.
 - [x] 1.3 Selection: bids, claims and rounds, with no 65,535-edge limit.
-  Settle where scratch lives. Done: `shaders/flat/select.wesl`; scratch in
+  Settle where scratch lives. Done: `shaders/workgroup/select.wesl`; scratch in
   caller-owned storage. Caller-defined priorities (see the
   [cross-cutting requirement](#cross-cutting-edit-requirements)) were
   deferred out of Phase 1 by the owner, to be measured later.
 - [x] 1.4 The caller's rule runs in the caller's kernel: the library offers
   candidates, the caller requests, the library selects and applies. Done:
-  `shaders/flat/batch.wesl`.
+  `shaders/workgroup/batch.wesl`.
 - [x] 1.5 One status per requested edge, and a result block per mesh.
 - [x] 1.6 Bounded batches with the simple retry contract, and a settle that
   needs no CPU readback: in one dispatch, or as pre-recorded dispatches.
@@ -343,9 +343,9 @@ and P1.8 (retiring the spike) and step 1.12 are done.
   Done: `FlipDelta`, with the caller's code before and after each flip.
 - [x] 1.11 Delete the spike kernels; keep the report and benchmark harness.
   Done on 9 December 2026, after the owner accepted the benchmark gate's
-  result. The spike kernels are last present at commit `ebabf28`; the
+  result. The spike kernels are last present at commit `02de2f1`; the
   library kernel's benchmark-only variants were removed at the start of
-  phase 2 and are last present at commit `b162981`.
+  phase 2 and are last present at commit `47b749f`.
 - [x] 1.12 State the input contract in the flip modules' headers: what a
   valid mesh is, what holds on any input, and that "invalid topology" is
   best-effort. Comments only; after the benchmark gate. Done on 9 December
@@ -366,12 +366,12 @@ item 2.4 is the separate transaction for edits that add elements.
   edge per vertex, traversal, face neighbours, centroids, areas, normals,
   boundary flags, smoothing and per-mesh reductions. Tested through
   `runtime_shaders/flat_query.wesl`. [Gate A timings](docs/workgroup_gate_a.md).
-- [x] 2.2 Caller-owned attributes use per-mesh bases. [Flip maps](shaders/flat/policy.wesl)
-  and [insertion deltas](shaders/flat/insert.wesl) support transfer,
+- [x] 2.2 Caller-owned attributes use per-mesh bases. [Flip maps](shaders/workgroup/policy.wesl)
+  and [insertion deltas](shaders/workgroup/insert.wesl) support transfer,
   initialization and invalidation in application shaders.
 - [x] 2.3 Protected edges, vertices, faces and seams for flips and
   insertion. Children inherit feature labels on authorized edge splits.
-- [x] 2.4 [Fixed-cost edit transaction](shaders/flat/growth.wesl) with
+- [x] 2.4 [Fixed-cost edit transaction](shaders/workgroup/growth.wesl) with
   stable admission, initialization, commit and publication. Tested
   with face insertion, including each resource limiting the prefix.
 - [x] 2.5 Interior edge splits and arbitrary face insertion, with provenance
@@ -383,15 +383,15 @@ item 2.4 is the separate transaction for edits that add elements.
     projected domain. A point on an edge is a split of that edge.
   - [x] Preserve winding and initialise attributes through caller policies
     for [interior face insertion](examples/shaders/insert.wesl).
-  - [x] [Split edges](shaders/flat/split.wesl), including boundary
+  - [x] [Split edges](shaders/workgroup/split.wesl), including boundary
     edges. Preserve feature labels on both pieces and chart seams.
-- [x] 2.6 The [CPU builder](src/flat.rs) checks manifold inputs and supports
-  spare rows. [Packed validation](src/flat/packed.rs) also checks independently
+- [x] 2.6 The [CPU builder](src/workgroup.rs) checks manifold inputs and supports
+  spare rows. [Packed validation](src/workgroup/packed.rs) also checks independently
   supplied buffers, including ranges that wrap in `u32` and supplied
-  attribute strides. [GPU construction](shaders/flat/build.wesl) for small
+  attribute strides. [GPU construction](shaders/workgroup/build.wesl) for small
   meshes checks GPU-supplied counts and indices, with [tests](tests/flat_build.rs)
   for CPU agreement, capacity and retries.
-- [x] 2.9 [GPU validation](shaders/flat/validate.wesl) checks the same
+- [x] 2.9 [GPU validation](shaders/workgroup/validate.wesl) checks the same
   topology as the CPU validator after host layout checks. Each workgroup
   produces a report even when its descriptor is refused. Run once on
   unverified input and again after external writes. Both validators accept
@@ -418,14 +418,15 @@ item 2.4 is the separate transaction for edits that add elements.
 - [x] 3.1 [Optional WESL entry points](shaders/kernels) for construction, validation,
   topology summaries, [face geometry](docs/face_queries.md) and [bounded projected legalization](shaders/kernels/legalize.wesl),
   linkable directly from the WESL package.
-- [x] 3.2 [Optional Rust runtime](src/flat/gpu.rs) for upload, borrowed
-  buffers, validation, summaries, [legalization](examples/legalize.rs) and
-  growth with the caller's encoder. See the [storage and
+- [x] 3.2 [Rust runtime](src/workgroup/gpu.rs) enabled by default with
+  `workgroup-gpu` for upload, borrowed buffers, validation, summaries,
+  [legalization](examples/legalize.rs) and growth with the caller's
+  encoder. See the [storage and
   lifetime contract](README.md#upload-and-validate-with-wgpu).
 - [x] 3.3 [README](README.md) and [examples](examples/summary.rs) start with
   the workgroup API. The [original patch guide](docs/patch_runtime.md)
-  and its examples remain available.
-- [x] 3.4 The public [builder, layout and validators](src/flat.rs) are
+  and its examples remain available with `patch-gpu`.
+- [x] 3.4 The public [builder, layout and validators](src/workgroup.rs) are
   available without either GPU runtime. Reference edit models stay in tests.
 
 ### Refactor phase 4 — Device tier on the kernel: in progress
@@ -440,15 +441,18 @@ item 2.4 is the separate transaction for edits that add elements.
   A [cross-patch split](docs/device_pair.md#splitting-one-seam-edge)
   preserves both originals on insufficient space or a failed trial and
   [retries after growth](docs/device_pair.md#growth-and-one-retry).
-  General partitioning, more than two replicas, slicing and a measured
-  scheduling policy remain open.
+  The [next experiment](docs/workgroup_next.md#proposed-next-stages)
+  targets a vertex shared by three patches. General partitioning, more
+  than two replicas, slicing and a measured scheduling policy remain open.
 - [ ] 4.1 Build it: queries and flips at parity with the legacy tests, plus
   cross-patch splits and insertions, patch slicing and capacity growth
   across patches with their own acceptance tests.
 - [ ] 4.2 Construction of large meshes on the GPU, with no mandatory CPU
   readback (see the legacy [GPU construction follow-ups](#gpu-construction-follow-ups)
   for what the existing build taught).
-- [ ] 4.3 Remove the legacy patch code once 4.1's tests pass.
+- [ ] 4.3 Remove the legacy patch code once 4.1's tests pass and the
+  [workgroup test harness](docs/workgroup_next.md#first-separate-test-infrastructure-from-the-patch-runtime)
+  can run and export its shaders independently of `patch-gpu`.
 
 ### Refactor phase 5 — Switchover guidance: not started
 
@@ -1007,7 +1011,7 @@ broader downstream uses remain later work.
   example, generations or explicit retirement epochs).
 - [ ] **Dirty geometry tracking.** Track modified, created and retired
   geometry and affected neighborhoods on the GPU, including position-only
-  changes. [Dirty face lists](shaders/flat/dirty.wesl) implement the first
+  changes. [Dirty face lists](shaders/workgroup/dirty.wesl) implement the first
   step on the workgroup tier. Let consumers incrementally recompute derived attributes, spatial
   structures and Bevy meshlets. Define dirty-record lifetime and consumption
   across batches; compare incremental results with complete rebuilds.
@@ -1037,7 +1041,7 @@ breakline between existing vertices](docs/segment_recovery.md) are in place. Rem
   robustness contract within the current numeric policy; any required precision
   extension needs an explicit design decision rather than an implicit f32
   tolerance presented as robust.
-- [x] **Adaptive heightfield refinement example.** [Exact sample errors](shaders/flat/height.wesl)
+- [x] **Adaptive heightfield refinement example.** [Exact sample errors](shaders/workgroup/height.wesl)
   drive the [GPU loop](examples/shaders/heightfield.wesl). [Replay tests](examples/support/heightfield_tests.rs)
   cover changed triangles, full scans, capacity growth and inherited labels.
   [Nested refinement](docs/heightfield.md#nested-refinement) preserves projected

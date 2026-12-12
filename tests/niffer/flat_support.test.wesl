@@ -1,7 +1,7 @@
 // Test support for the flat mesh tests: builds a one-mesh packed buffer from
 // triangles on the GPU, with the same edge numbering as the Rust builder
 // (edges in the order the faces first use them).
-import mopmesh::flat::layout::{
+import mopmesh::workgroup::layout::{
     INVALID, MESH_MAGIC, MESH_LAYOUT_VERSION, HEADER_WORDS, DESC_WORDS, MeshWords,
 };
 

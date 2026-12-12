@@ -1,6 +1,6 @@
 //! Public API only. The application chooses both position and corner formats.
 use mopmesh::ElementKind;
-use mopmesh::flat::{
+use mopmesh::workgroup::{
     AttributeBinding, Batch, BatchPlan, Counts, FaultKind, INVALID, LayoutError, MeshInput,
     ValidationError, check_layout, validate_packed,
 };
@@ -201,7 +201,7 @@ fn each_mesh_fits_but_aggregate_storage_overflows() {
 
 #[test]
 fn import_checks_shifted_descriptor_table_and_aliasing() {
-    use mopmesh::flat::{DESC_WORDS, HEADER_WORDS, MAX_EDGE_CAPACITY};
+    use mopmesh::workgroup::{DESC_WORDS, HEADER_WORDS, MAX_EDGE_CAPACITY};
     let mut words = Batch::build(&[MeshInput::new(3, &TRIANGLE); 2])
         .unwrap()
         .into_words();
@@ -316,7 +316,7 @@ fn growth_planning_preserves_the_upload_snapshot_and_checks_every_capacity() {
 
 #[test]
 fn summary_decoding_checks_slots_and_accounts_for_isolated_vertices() {
-    use mopmesh::flat::SummaryReport;
+    use mopmesh::workgroup::SummaryReport;
     let Some(SummaryReport::Ready(s)) = SummaryReport::from_words(&[1, 0, 37, 3, 2, 3, 1, 3])
     else {
         panic!("summary")
@@ -358,7 +358,7 @@ fn summary_decoding_checks_slots_and_accounts_for_isolated_vertices() {
 
 #[test]
 fn mapped_report_bytes_are_little_endian_and_need_one_complete_slot() {
-    use mopmesh::flat::{SummaryReport, ValidationReport};
+    use mopmesh::workgroup::{SummaryReport, ValidationReport};
     fn check<T: std::fmt::Debug + Eq>(words: &[u32], result: T, decode: fn(&[u8]) -> Option<T>) {
         let mut bytes = vec![0xff]; // No alignment assumption on mapped bytes.
         bytes.extend(words.iter().flat_map(|w| w.to_le_bytes()));
@@ -393,7 +393,7 @@ fn mapped_report_bytes_are_little_endian_and_need_one_complete_slot() {
 
 #[test]
 fn legalization_reports_distinguish_refusal_progress_and_convergence() {
-    use mopmesh::flat::{GridError, LegalizationReport as Report};
+    use mopmesh::workgroup::{GridError, LegalizationReport as Report};
     for slot in [
         [0; 6],
         [4, 1, 0, 0, 0, 0],
@@ -424,7 +424,7 @@ fn legalization_reports_distinguish_refusal_progress_and_convergence() {
 
 #[test]
 fn empty_build_plan_and_report_decoding_do_not_require_wgpu() {
-    use mopmesh::flat::{BatchLayout, BuildReport};
+    use mopmesh::workgroup::{BatchLayout, BuildReport};
     let caps = Counts {
         vertices: 4,
         edges: 5,
@@ -458,7 +458,7 @@ fn empty_build_plan_and_report_decoding_do_not_require_wgpu() {
 
 #[test]
 fn optional_simplicial_rule_reports_the_lower_face_and_respects_precedence() {
-    use mopmesh::flat::ValidationRules;
+    use mopmesh::workgroup::ValidationRules;
     let rules = ValidationRules::simplicial();
     for forward in [[0, 1, 2], [1, 2, 0], [2, 0, 1]] {
         for reverse in [[2, 1, 0], [1, 0, 2], [0, 2, 1]] {

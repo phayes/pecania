@@ -1,7 +1,7 @@
 // Check nonzero bases and all pairs of rotations of the two faces.
-import mopmesh::flat::layout::empty_mesh_desc;
-import mopmesh::flat::quad::Quad;
-import mopmesh::flat::policy::{flip_rows, flip_corners, FlipProtection, flip_allowed};
+import mopmesh::workgroup::layout::empty_mesh_desc;
+import mopmesh::workgroup::quad::Quad;
+import mopmesh::workgroup::policy::{flip_rows, flip_corners, FlipProtection, flip_allowed};
 
 @expects(1u)
 fn test_flip_mapping_all_rotations() -> u32 {

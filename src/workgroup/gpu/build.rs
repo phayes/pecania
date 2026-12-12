@@ -28,7 +28,7 @@ pub struct TriangleBuffers<'a> {
 pub struct TriangleBuilder(ReportKernel);
 
 /// Reusable bindings for GPU construction. Successful nonempty meshes
-/// will report [crate::flat::BuildFailure::Occupied] on the next execution.
+/// will report [crate::workgroup::BuildFailure::Occupied] on the next execution.
 pub type BuildPass = ReportPass<BuildReport>;
 
 impl TriangleBuilder {

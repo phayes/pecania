@@ -1,9 +1,9 @@
 // Exercise the pre-selection checks independently of the validation pass.
-import mopmesh::flat::layout::{
+import mopmesh::workgroup::layout::{
     INVALID, mesh_desc, set_edge_vertices, set_edge_face, set_mesh_growth,
     face_vertices, edge_faces, vertex_edge,
 };
-import mopmesh::flat::split::{split_offer, split_initialize, split_commit, strictly_between_grid};
+import mopmesh::workgroup::split::{split_offer, split_initialize, split_commit, strictly_between_grid};
 import package::flat_support::build_mesh;
 
 @group(1) @binding(0) var<storage, read_write> mesh: array<u32>;

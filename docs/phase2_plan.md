@@ -46,7 +46,7 @@ below marks what that lost.
   exceeds the header's, `mesh_desc` returns an empty descriptor and
   `flip_end` writes a 16-word result block at word 0 of the edit buffer,
   over the first mesh's results. Found by reading
-  `runtime_shaders/flat_flip.wesl` and `shaders/flat/batch.wesl`; not
+  `runtime_shaders/flat_flip.wesl` and `shaders/workgroup/batch.wesl`; not
   reproduced in a test. The checked load closes it (task P2.1).
 
 ## Forks for the owner
@@ -92,7 +92,7 @@ offset in descriptor word 15, which is unused today.
   for a to d and b to c are already in hand, so the repair is: if `VE[a]`
   names the flipped edge, write the a-to-d word; the same for b with the
   b-to-c word. c and d keep their entries. Checked against
-  `shaders/flat/quad.wesl`.
+  `shaders/workgroup/quad.wesl`.
 - An entry names the vertex's own end of an edge, so an edit that moves the
   far end of an edge leaves it correct. That is what makes repairs local.
 - Every planned edit can repair inside the vertices it already claims.
@@ -233,7 +233,7 @@ The gate's questions (candidate width, claims in workgroup memory, packed
 or separate buffers) were asked of the Phase 1 kernel, and a second
 backend can answer them at the commit that holds it:
 
-- MOPMesh `b162981`
+- MOPMesh `47b749f`
 - Nibe `795a0b4` (a path dependency, so it must be checked out to match)
 - `phayes/wgpu` at `644baca`
 
@@ -314,18 +314,18 @@ checks VE; a mesh whose every interior vertex's entry names an edge about
 to flip.
 
 **Gate V.** A benchmark run on AC power, when the owner says: the library
-flip row at this commit against a worktree of `b162981`, in the same run
+flip row at this commit against a worktree of `47b749f`, in the same run
 on an idle machine. The owner confirms stored VE or switches to the
 derived form (fork 1) before P2.3 starts.
 
 *Ran on 9 December 2026; the owner kept stored VE.* Over 64 library rows
 (4 inputs, 1 to 256 meshes, 128 and 256 lanes, per-dispatch and
 in-kernel, 9 runs each), the tree with VE and the checked load was 1 to 3%
-slower than `b162981`, at most 3.4%, with a median ratio of 1.013. Flip
+slower than `47b749f`, at most 3.4%, with a median ratio of 1.013. Flip
 counts, dispatches and rounds were identical on every row. The baseline's
 rounds were noisy, so a few rows read faster.
 
-**P2.3 Traversal and queries.** A new `shaders/flat/query.wesl`:
+**P2.3 Traversal and queries.** A new `shaders/workgroup/query.wesl`:
 
 - `vertex_fan_begin(mesh, d, v, limit)` and `vertex_fan_next(mesh, d,
   it)`. `vertex_fan_begin` only loads the vertex's seed word and hands it
@@ -360,7 +360,7 @@ in `layout.wesl`, VE included. It reports the first fault by kind. Still
 crate-private; Phase 3 makes it public. `violations_in` loses its unused
 vertex-group argument.
 
-Implemented in [packed.rs](../src/flat/packed.rs). A binding may
+Implemented in [packed.rs](../src/workgroup/packed.rs). A binding may
 have extra words after the declared layout. No relation can use those
 words. The caller supplies actual lengths and strides for each attribute
 it intends to use, including corner arrays. Layout and binding checks
@@ -369,7 +369,7 @@ variants of `FaultKind`, then by local element ID. The CPU constructs each
 vertex link from oriented face corners and detects repeated unordered
 pairs with a set. This gives independent checks for the GPU fan walks.
 
-**P2.6 GPU validator.** `shaders/flat/validate.wesl` and a kernel. One
+**P2.6 GPU validator.** `shaders/workgroup/validate.wesl` and a kernel. One
 workgroup per mesh, a result block per mesh with a count per kind of
 fault and the first faulty element of each.
 
@@ -389,7 +389,7 @@ Tests: a corpus of valid meshes, each also mutated one fault at a time
 valid or not and on the kind. Every Phase 1 flip test runs the GPU
 validator on its result.
 
-Implemented in [validate.wesl](../shaders/flat/validate.wesl) with a
+Implemented in [validate.wesl](../shaders/workgroup/validate.wesl) with a
 [read-only driver](../shaders/kernels/validate.wesl). The host
 remains responsible for global layout checks and operation-specific
 bindings. The driver checks each descriptor and its live claim range.
@@ -414,7 +414,7 @@ and change inputs between dispatches over the same report slots.
 cover this checkpoint. The original criteria follow.
 
 - A benchmark run on AC power, when the owner says: the library flip row
-  with and without the `edge_joined` commit, against the `b162981`
+  with and without the `edge_joined` commit, against the `47b749f`
   worktree; the cost of the validator and of each reduction at a few mesh
   sizes.
 - A Codex review of the diff.
@@ -505,7 +505,7 @@ Recorded while building P2.3, on 9 December 2026.
   condition (`quad` has no `flip_quad`), and without it every link is as
   before. `batch.wesl` and `select.wesl` carry no condition: they only
   edit, and a read-only link must not import them.
-- **The one-edge step lives in its own module, `shaders/flat/fan.wesl`.**
+- **The one-edge step lives in its own module, `shaders/workgroup/fan.wesl`.**
   `query.wesl` imports `quad.wesl` for `edge_diamond`, and `quad.wesl`'s
   `edge_joined` now uses the step too, so the step could live in neither
   without a cyclic import. `fan_edge(mesh, d, word, forward)` turns either
@@ -542,7 +542,7 @@ Recorded while building P2.3, on 9 December 2026.
 Recorded while building P2.4, on 9 December 2026.
 
 - **The topology reductions are in their own module,
-  `shaders/flat/reduce.wesl`.** They are collectives that import Nibe's
+  `shaders/workgroup/reduce.wesl`.** They are collectives that import Nibe's
   `reduce` and take the entry point's context, unlike the per-lane
   functions of `query.wesl`, which a kernel can use without pulling in Nibe
   collectives or their scratch. The module imports `layout`, Nibe and `workgroup`,

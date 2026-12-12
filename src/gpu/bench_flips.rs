@@ -2,7 +2,7 @@
 //! on a fresh editable upload for every run, timing each compute pass the
 //! batch records.
 //!
-//! Run: `MOPMESH_BENCH=1 cargo test --release --lib gpu_flip_benchmark -- --ignored --nocapture`.
+//! Run: `MOPMESH_BENCH=1 cargo test --release --features patch-gpu --lib gpu_flip_benchmark -- --ignored --nocapture`.
 //! Without `MOPMESH_BENCH` it returns at once. Settings, all optional:
 //! - `MOPMESH_BENCH_FACES`: comma-separated target face counts, default
 //!   `524288,2097152`.

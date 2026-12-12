@@ -1,5 +1,5 @@
-import mopmesh::flat::layout::{mesh_desc_checked_rows};
-import mopmesh::flat::collapse::collapse_offer;
+import mopmesh::workgroup::layout::{mesh_desc_checked_rows};
+import mopmesh::workgroup::collapse::collapse_offer;
 @if(mesh_read_only)
 @group(0) @binding(0) var<storage, read> mesh: array<u32>;
 @if(!mesh_read_only)

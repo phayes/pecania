@@ -5,11 +5,13 @@ other backend or GPU was measured.** The phase 1 library kernel was measured
 against variant A on 9 December 2026; see
 [Phase 1 benchmark gate (P1.7)](#phase-1-benchmark-gate-p17).
 
+For the original commit IDs see [reproducing earlier measurements](workgroup_next.md#reproducing-earlier-measurements).
+
 **The spike kernels were retired on 9 December 2026**, after the owner
 accepted that gate's result. Variants A, B and B2, the pointer check, their
 shaders (`runtime_shaders/spike_{a,b,b2,flat,pointers}.wesl`), their Rust
 (`src/gpu/spike_{a,b,pointers}.rs`), their tests and `spike_export_wgsl` are
-last present at commit `ebabf28`. This report is kept as measured; where it
+last present at commit `02de2f1`. This report is kept as measured; where it
 names those files, tests or kernel rows, check out that commit to run them.
 What remains: the benchmark (`spike_workgroup_mesh_benchmark` in
 `src/gpu/spike_bench.rs`), which now times the legacy baseline and the
@@ -22,7 +24,7 @@ library kernel; the baseline (`src/gpu/spike_baseline.rs`); the inputs
 (`runtime_shaders/flat_bench_*.wesl`, `runtime_shaders/flat_split/`,
 `src/gpu/flat/variants.rs`, and the `pending`, `double`, `one-word`, `wg`
 and `split` rows of the benchmark). They are last present at commit
-`b162981`. To rerun the P1.7 gate there, for example on a second backend,
+`47b749f`. To rerun the P1.7 gate there, for example on a second backend,
 check out Nibe at `795a0b4` beside it, since Nibe is a path dependency;
 `Cargo.toml` at that commit already pins `phayes/wgpu` at `644baca`.
 
@@ -268,7 +270,7 @@ on the last run of every benchmark row:
 ## Results
 
 One run of the whole matrix, 5 timed runs per row after one warm-up, at
-commit `ae29ea1` plus small edits that do not touch the timed kernels
+commit `6324ea8` plus small edits that do not touch the timed kernels
 (the baseline's scratch accounting and two test-code checks). The committed
 code differs from the measured build in one more way: `flip_quad` now tests
 a compile-time `FAULT` constant, which is 0 outside one test. A shorter run
@@ -897,10 +899,10 @@ questions are left to the owner (see
   - The range is over the four inputs.
   - "(k/4 overlap)" means that for k of the four inputs the two rows' run
     ranges overlap, so the difference is not separable in this run.
-- **Provenance.** The main, 1K and 7K runs were built at commit `aa9d309`.
+- **Provenance.** The main, 1K and 7K runs were built at commit `f6e3a3b`.
   They took 9, 1 and 8 minutes. Before each, AC power and Low Power Mode
   off were checked; after them, AC power. The double-clear run was built at
-  `b64de57`, with both checked before and after. The commands and complete
+  `749d9fe`, with both checked before and after. The commands and complete
   output are in
   [the raw file](spike_workgroup_mesh_raw.md#phase-1-benchmark-gate-p17--raw-output).
 
@@ -1033,7 +1035,7 @@ the default inputs (about 4K vertices).
 
 #### The clear and its barrier, run twice
 
-A fourth run, at commit `b64de57` (04:45–04:48, AC power and Low Power Mode
+A fourth run, at commit `749d9fe` (04:45–04:48, AC power and Low Power Mode
 off before and after), timed only the library kernel and a `double clear`
 variant on the default grid. That variant runs each round's clear of every
 claim, and the barrier after it, twice. Its time over the library's is the

@@ -352,7 +352,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn flat_queries_match_the_patched_queries() {
         let (device, queue) = test_support::device(wgpu::Limits::default());
         let flat_queries = FlatQueries::new(&device);

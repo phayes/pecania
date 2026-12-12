@@ -229,7 +229,7 @@ fn check(device: &wgpu::Device, queue: &wgpu::Queue, q: &Queries, mesh: &Mesh, c
 }
 
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
 fn queries_skip_unused_ids_between_used_ones() {
     let (device, queue) = test_support::device(wgpu::Limits::default());
     let q = Queries {
@@ -268,7 +268,7 @@ fn queries_skip_unused_ids_between_used_ones() {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
 fn flips_report_unused_edge_ids_and_keep_the_mesh_valid() {
     let (device, queue) = test_support::device(wgpu::Limits::default());
     let flip = EdgeFlipQuery::new(&device);

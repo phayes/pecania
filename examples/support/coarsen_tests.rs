@@ -1,7 +1,7 @@
 //! Independent bid and rebuild oracle for multiple winners per mesh.
 use super::*;
 use coarsen::{Job, run};
-use mopmesh::flat::{Counts, INVALID};
+use mopmesh::workgroup::{Counts, INVALID};
 use std::collections::BTreeSet;
 use tests::{cases, check_round, check_unchanged, ends};
 

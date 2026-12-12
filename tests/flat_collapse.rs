@@ -4,7 +4,7 @@ mod classify;
 #[path = "support/device.rs"]
 mod device;
 
-use mopmesh::flat::{Batch, Counts, INVALID, MeshInput, ValidationRules};
+use mopmesh::workgroup::{Batch, Counts, INVALID, MeshInput, ValidationRules};
 use std::collections::BTreeSet;
 
 #[path = "support/collapse_cases.rs"]

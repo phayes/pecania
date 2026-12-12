@@ -1,7 +1,7 @@
 //! Independent checks for the public split example.
 
 use super::*;
-use mopmesh::flat::MeshDesc;
+use mopmesh::workgroup::MeshDesc;
 
 const OTHER_ROUND: u32 = 1;
 const BAD_SITE: u32 = 2;

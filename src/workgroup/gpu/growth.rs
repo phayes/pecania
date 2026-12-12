@@ -2,7 +2,7 @@
 //! current counts, relation rows or caller attributes is needed.
 use super::{GpuBatch, SetupError, binding};
 use crate::ElementKind;
-use crate::flat::{Counts, LayoutError, MeshDesc};
+use crate::workgroup::{Counts, LayoutError, MeshDesc};
 use std::fmt;
 use wgpu::{Buffer, BufferUsages as Usage};
 
@@ -100,7 +100,7 @@ pub struct Growth<'a> {
 
 impl GpuBatch {
     /// Prepare a larger allocation for the same mesh IDs and local element
-    /// IDs. Use [`BatchLayout::grow_to`](crate::flat::BatchLayout::grow_to)
+    /// IDs. Use [`BatchLayout::grow_to`](crate::workgroup::BatchLayout::grow_to)
     /// to size caller-owned arrays first. Supply one copy per array to
     /// preserve. Each destination must be distinct from all other buffers.
     /// This checks whole wgpu buffer identities. If importing native handles,
@@ -113,7 +113,7 @@ impl GpuBatch {
     /// Growth assumes valid topology, and does not repair untrusted rows.
     ///
     /// ```no_run
-    /// use mopmesh::{ElementKind, flat::{Counts, gpu::{AttributeCopy, GpuBatch, GrowthError}}, wgpu};
+    /// use mopmesh::{ElementKind, workgroup::{Counts, gpu::{AttributeCopy, GpuBatch, GrowthError}}, wgpu};
     /// fn grow(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder,
     ///         gpu: &GpuBatch, capacities: &[Counts], positions: &wgpu::Buffer,
     ///         larger: &wgpu::Buffer) -> Result<GpuBatch, GrowthError> {

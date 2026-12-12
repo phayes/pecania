@@ -1,10 +1,10 @@
 //! A CPU model of a flip batch on one flat mesh: the quad, the two-fan
 //! existing-edge check, the flip, and selection in rounds, each matching
-//! the WESL in `shaders/flat/` step for step, so the GPU's statuses can be
+//! the WESL in `shaders/workgroup/` step for step, so the GPU's statuses can be
 //! compared with it exactly.
 use super::layout::{INVALID, MeshRelations};
 
-/// Per-edge statuses; `FLIP_*` in `shaders/flat/quad.wesl`.
+/// Per-edge statuses; `FLIP_*` in `shaders/workgroup/quad.wesl`.
 pub const NOT_REQUESTED: u32 = 0;
 pub const FLIPPED: u32 = 1;
 pub const BOUNDARY: u32 = 2;

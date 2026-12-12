@@ -24,8 +24,8 @@ mesh or changing its IDs. The [face query experiment](face_queries.md) now measu
 
 ## Move one application through the API earlier
 
-Today a downstream shader can import the [flip functions](../shaders/flat/batch.wesl)
-and the [read-only queries](../shaders/flat/query.wesl). A Rust caller
+Today a downstream shader can import the [flip functions](../shaders/workgroup/batch.wesl)
+and the [read-only queries](../shaders/workgroup/query.wesl). A Rust caller
 cannot build their input through the public API. The [flat builder](../src/gpu/flat/layout.rs)
 is test-only, the [flip harness](../src/gpu/flat/kernel.rs) allocates a
 uniform and bind group each time it encodes, and the [query harness](../src/gpu/flat/query.rs)
@@ -65,7 +65,7 @@ length while the shader accepts a valid prefix.
 **Give every attempted mesh a fresh outcome.** A bad descriptor cannot
 safely address its own result block. The existing flip kernel leaves that
 block untouched. Use a trusted, dispatch-indexed slot for validation, as in
-[flat_counts](../examples/shaders/flat_counts.wesl). For the eight-binding
+[workgroup_counts](../examples/shaders/workgroup_counts.wesl). For the eight-binding
 [custom flip](../tests/shaders/flat_consumer.wesl), try reserving a fixed
 prefix of the edit buffer before adding a ninth binding. Keep the low-level
 no-write-on-refusal contract. A wrapper can clear a trusted status slot

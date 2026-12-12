@@ -1,7 +1,7 @@
 //! Replay GPU winner records without consuming its priority, compact
 //! maps or quadric matrices. All indices in this model are stable IDs.
 use super::*;
-use mopmesh::flat::INVALID;
+use mopmesh::workgroup::INVALID;
 use std::collections::{BTreeMap, BTreeSet};
 
 type Point = [u32; 4];

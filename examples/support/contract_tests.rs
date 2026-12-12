@@ -3,7 +3,7 @@
 #[path = "../../tests/support/collapse_cases.rs"]
 pub(super) mod cases;
 use super::*;
-use mopmesh::flat::{Counts, INVALID, MeshDesc};
+use mopmesh::workgroup::{Counts, INVALID, MeshDesc};
 use std::collections::BTreeSet;
 
 pub(super) fn ends(scene: &Scene, d: MeshDesc, e: u32) -> [u32; 2] {
@@ -336,7 +336,7 @@ fn next_request_resolves_an_edge_after_all_three_domains_moved() {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn both_replacements_in_one_face_work_for_all_stored_directions() {
-    use mopmesh::flat::ValidationRules;
+    use mopmesh::workgroup::ValidationRules;
     let (device, queue) = support::device();
     let faces = [[0, 1, 3], [1, 2, 3], [2, 0, 3]];
     let batch = Batch::build(&[MeshInput::new(4, &faces); 64]).unwrap();

@@ -4,12 +4,12 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import mopmesh::flat::layout::{INVALID, mesh_desc_checked_rows, set_mesh_growth};
-import mopmesh::flat::split::{split_offer, split_cost, split_delta, split_initialize, split_commit};
-import mopmesh::flat::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
-import mopmesh::flat::collapse::{collapse_offer, COLLAPSE_ALLOWED, COLLAPSE_INVALID};
-import mopmesh::flat::contract::{plan_collapse, apply_collapse, publish_collapse};
-import mopmesh::flat::retire::{
+import mopmesh::workgroup::layout::{INVALID, mesh_desc_checked_rows, set_mesh_growth};
+import mopmesh::workgroup::split::{split_offer, split_cost, split_delta, split_initialize, split_commit};
+import mopmesh::workgroup::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
+import mopmesh::workgroup::collapse::{collapse_offer, COLLAPSE_ALLOWED, COLLAPSE_INVALID};
+import mopmesh::workgroup::contract::{plan_collapse, apply_collapse, publish_collapse};
+import mopmesh::workgroup::retire::{
     RowRetirement, HandleTable, handle_table, row_handle, handle_row, ElementHandle,
     can_retire_handles, can_append_handles, retire_handles, remaining_row,
 };

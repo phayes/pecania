@@ -2,7 +2,7 @@
 //! correctly: a workgroup reduction, which uses shared workgroup scratch, and
 //! a storage-pointer bitset function from `collections::device`.
 //!
-//! Run: `cargo test --release --lib nibe_link -- --ignored --nocapture`.
+//! Run: `cargo test --release --features patch-gpu --lib nibe_link -- --ignored --nocapture`.
 use super::spike_support::read_words;
 use super::{pipeline, test_support};
 use wgpu::util::DeviceExt;

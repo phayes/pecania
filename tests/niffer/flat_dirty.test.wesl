@@ -1,9 +1,9 @@
-import mopmesh::flat::layout::{mesh_desc, INVALID};
-import mopmesh::flat::dirty::{
+import mopmesh::workgroup::layout::{mesh_desc, INVALID};
+import mopmesh::workgroup::dirty::{
     dirty_face_words, dirty_faces, dirty_reset, mark_face, mark_vertex_faces, dirty_count,
     dirty_face_at, dirty_clear,
 };
-import mopmesh::flat::query::face_corners;
+import mopmesh::workgroup::query::face_corners;
 import package::flat_support::build_mesh;
 import workgroup::context::{WorkgroupContext, WORKGROUP_SIZE};
 

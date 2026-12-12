@@ -8,8 +8,8 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::geom::triangle::{triangle_centroid_3d, triangle_area_3d, triangle_normal};
-import super::super::flat::layout::{INVALID, mesh_desc_checked_rows};
-import super::super::flat::query::face_corners;
+import super::super::workgroup::layout::{INVALID, mesh_desc_checked_rows};
+import super::super::workgroup::query::face_corners;
 
 // Trusted schedule. For each mesh include every part in 0..parts
 // exactly once with identical parts. Use 1 <= parts <= max(1,

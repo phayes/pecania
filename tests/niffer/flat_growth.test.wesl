@@ -1,7 +1,7 @@
 // The same stable edit keys are admitted at every workgroup size.
 // Ranks use a subrange of caller storage with canaries on either side.
-import mopmesh::flat::layout::{MeshDesc, INVALID, empty_mesh_desc};
-import mopmesh::flat::growth::{GrowthRows, GrowthRoom, growth_limit, reserve_growth, growth_rows};
+import mopmesh::workgroup::layout::{MeshDesc, INVALID, empty_mesh_desc};
+import mopmesh::workgroup::growth::{GrowthRows, GrowthRoom, growth_limit, reserve_growth, growth_rows};
 import workgroup::scratch::{SCRATCH_SIZE, scratch_acquire, scratch_release};
 import workgroup::context::{WorkgroupContext, WORKGROUP_SIZE};
 

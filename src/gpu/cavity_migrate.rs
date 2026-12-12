@@ -453,7 +453,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn rounds_migrate_like_the_cpu_model() {
         let seen = migrate_batches(1.5);
         assert!(seen.imports > 0, "some acting patch imports copies");
@@ -469,7 +469,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn acting_patches_without_room_change_nothing() {
         let seen = migrate_batches(1.0);
         assert!(seen.failures > 0, "some acting patch runs out of room");
@@ -477,7 +477,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn cleanup_leaves_fresh_uploads_unchanged() {
         let (device, queue) = test_support::device(wgpu::Limits::default());
         let migrate = CavityMigrate::new(&device);
@@ -529,7 +529,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn cleanup_rebuilds_maps_past_the_erase_threshold() {
         let (device, queue) = test_support::device(wgpu::Limits::default());
         let migrate = CavityMigrate::new(&device);

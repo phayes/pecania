@@ -16,10 +16,10 @@
 // nothing.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import mopmesh::flat::layout::{MeshDesc, mesh_desc_checked};
-import mopmesh::flat::quad::Quad;
-import mopmesh::flat::select::{FlipState, flip_scratch, flip_select};
-import mopmesh::flat::batch::{
+import mopmesh::workgroup::layout::{MeshDesc, mesh_desc_checked};
+import mopmesh::workgroup::quad::Quad;
+import mopmesh::workgroup::select::{FlipState, flip_scratch, flip_select};
+import mopmesh::workgroup::batch::{
     FLIP_FAN_LIMIT, flip_begin, flip_offer, flip_request, flip_candidate_count, flip_selected,
     flip_apply_one, flip_applied, flip_end,
 };

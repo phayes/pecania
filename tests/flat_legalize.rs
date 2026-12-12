@@ -2,11 +2,11 @@
 #[path = "support/device.rs"]
 mod device;
 use device::{gpu_device, read_words};
-use mopmesh::flat::{
+use mopmesh::wgpu::{self, util::DeviceExt};
+use mopmesh::workgroup::{
     Batch, Counts, GridError, INVALID, LegalizationReport as Report, MeshDesc, MeshInput,
     gpu::{GpuBatch, GridBuffers, GridLegalizer, LegalizationPass, SetupError, Validator},
 };
-use mopmesh::wgpu::{self, util::DeviceExt};
 type Point = [i32; 2];
 const QUAD: [[u32; 3]; 2] = [[0, 1, 2], [0, 2, 3]];
 const POINTS: [Point; 4] = [[0, 0], [2, 0], [3, 2], [0, 1]];
@@ -59,7 +59,7 @@ fn diagonal(batch: &Batch, d: MeshDesc) -> u32 {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn flips_reuse_dirty_scratch_across_different_layouts() {
-    use mopmesh::flat::gpu::BatchScratch;
+    use mopmesh::workgroup::gpu::BatchScratch;
 
     let (device, queue) = gpu_device();
     let quad = MeshInput::new(4, &QUAD);
@@ -362,7 +362,7 @@ fn bounded_passes_match_an_independent_scan_and_resume_to_the_same_mesh() {
         verify.encode(&mut encoder);
         let checks = read_words(&device, &queue, encoder, verify.reports());
         assert!(
-            mopmesh::flat::ValidationReport::from_words(&checks)
+            mopmesh::workgroup::ValidationReport::from_words(&checks)
                 .unwrap()
                 .valid()
         );
@@ -392,7 +392,7 @@ fn bounded_passes_match_an_independent_scan_and_resume_to_the_same_mesh() {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn cocircular_fan_resume_matches_one_shot_in_both_windings_and_across_wrap() {
-    use mopmesh::flat::{DESC_WORDS, HEADER_WORDS};
+    use mopmesh::workgroup::{DESC_WORDS, HEADER_WORDS};
     let (device, queue) = gpu_device();
     let polygon = [[5i32, 0], [3, 4], [-3, 4], [-5, 0], [-3, -4], [3, -4]];
     let fan = [[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5]];

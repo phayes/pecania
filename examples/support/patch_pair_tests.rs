@@ -438,7 +438,7 @@ fn check_repacked(first: &Trial, next: &Trial) {
                 next.source.words()[y as usize..(y + n) as usize]
             );
         }
-        let bases = |d: &mopmesh::flat::MeshDesc| {
+        let bases = |d: &mopmesh::workgroup::MeshDesc| {
             let v = d.vertex_base + d.edge_base + d.face_base;
             [
                 v,
@@ -548,7 +548,7 @@ fn retry_only_capacity_failures_and_relocate_the_selected_pair() {
 #[test]
 #[ignore = "needs a GPU"]
 fn stop_before_the_reserved_revision() {
-    use mopmesh::flat::{DESC_WORDS, HEADER_WORDS};
+    use mopmesh::workgroup::{DESC_WORDS, HEADER_WORDS};
     let (device, queue) = support::device();
     let mut batch = PairBatch::build(&[Case::Clean; 2]);
     let mut words = batch.topology.words().to_vec();

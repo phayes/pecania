@@ -9,14 +9,14 @@ vendors and backends remain unmeasured.
 
 The comparison uses three builds, all with the same Cargo lockfile, Nibe
 0.2.0, workgroup 0.1.0 and wgpu revision `644baca7`. The baseline is a
-source snapshot of `b162981`, including its version 1 layout and Rust
+source snapshot of `47b749f`, including its version 1 layout and Rust
 builder. To build it with the new dependencies, use the Cargo manifests
-and build script from `2b40cd3`. In the old shader sources and workgroup
+and build script from `1100d16`. In the old shader sources and workgroup
 override path replace `nibe_gpu::workgroup::` with `workgroup::` and
 `lowbias32_u32` with `lowbias32`. Only the library kernel is timed.
-The two version 2 builds both use `2b40cd3`. The control replaces
-`shaders/flat/quad.wesl` with the file from `d2bdf35`, reversing just
-`5d39509`. This comparison isolates the shared fan step. Comparing with
+The two version 2 builds both use `1100d16`. The control replaces
+`shaders/flat/quad.wesl` with the file from `4e109d4`, reversing just
+`1d166b1`. This comparison isolates the shared fan step. Comparing with
 the baseline also includes VE, checked descriptors and other changes.
 
 ```sh
@@ -140,7 +140,7 @@ it for a single large mesh.
 
 ## Review of the workgroup changes
 
-I reviewed the changes from `b162981` through `2b40cd3` around descriptor
+I reviewed the changes from `47b749f` through `1100d16` around descriptor
 loading, fan traversal, edits, validation and the test drivers.
 
 - The packed end bit has the same meaning in EV, FE, EF and VE. The

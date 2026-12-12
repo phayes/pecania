@@ -28,7 +28,7 @@ fn downstream_shader_can_link_packaged_library() {
         "neighborhood",
         "bending",
         "delaunay",
-        "flat_counts",
+        "workgroup_counts",
         "workgroup",
         "insert",
         "split",
@@ -41,7 +41,7 @@ fn downstream_shader_can_link_packaged_library() {
             resolver.add_package(package);
         }
         let mut compiler = wesl::Compiler::default();
-        if name == "flat_counts" {
+        if name == "workgroup_counts" {
             compiler.options.features.set("mesh_read_only", true);
         }
         let compiled = compiler
@@ -81,20 +81,24 @@ fn validate(wgsl: &str) {
     .expect("portable WGSL validation");
 }
 
-#[cfg(any(feature = "flat-gpu", feature = "patch-gpu"))]
+#[cfg(any(feature = "workgroup-gpu", feature = "patch-gpu"))]
 #[test]
 fn all_linked_runtime_shaders_are_portable_wgsl() {
     let shaders: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/runtime_shaders.rs"));
     // Guard against a dropped output hidden by an old include in OUT_DIR.
     let patch = if cfg!(feature = "patch-gpu") { 31 } else { 0 };
-    let flat = if cfg!(feature = "flat-gpu") { 5 } else { 0 };
+    let workgroup = if cfg!(feature = "workgroup-gpu") {
+        5
+    } else {
+        0
+    };
     let mut names = std::collections::BTreeSet::new();
     for &(name, wgsl) in shaders {
         assert!(names.insert(name), "duplicate runtime shader {name}");
         eprintln!("Checking {name}");
         validate(wgsl);
     }
-    assert_eq!(names.len(), patch + flat);
+    assert_eq!(names.len(), patch + workgroup);
 }
 
 #[test]

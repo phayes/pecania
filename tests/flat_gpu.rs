@@ -1,13 +1,13 @@
-//! Public flat-gpu API.
+//! Public workgroup-gpu API.
 
 #[path = "support/device.rs"]
 mod device;
 use device::{gpu_device, read_words};
-use mopmesh::flat::{
+use mopmesh::wgpu::{self, BufferUsages as Usage, util::DeviceExt};
+use mopmesh::workgroup::{
     Batch, BatchPlan, Counts, FaultKind, INVALID, MeshInput, ValidationReport, ValidationStatus,
     gpu::{GpuBatch, SetupError, Validator},
 };
-use mopmesh::wgpu::{self, BufferUsages as Usage, util::DeviceExt};
 
 const TRIANGLE: [[u32; 3]; 1] = [[0, 1, 2]];
 
@@ -192,7 +192,7 @@ fn caller_can_bind_minimal_validation_scratch_without_flip_storage() {
     ));
     let mut damaged = batch.words().to_vec();
     damaged[layout.meshes()[0].ev as usize] = INVALID;
-    let imported = mopmesh::flat::BatchLayout::from_words(&damaged).unwrap();
+    let imported = mopmesh::workgroup::BatchLayout::from_words(&damaged).unwrap();
     assert_eq!(layout, &imported);
     let damaged_mesh = data(&damaged, Usage::STORAGE);
     for (buffer, fault) in [
@@ -214,7 +214,7 @@ fn caller_can_bind_minimal_validation_scratch_without_flip_storage() {
 // A valid import with a shifted descriptor table, independent attribute
 // gaps, trailing padding and two empty neighbors around a growing mesh.
 fn shifted(live: bool) -> Batch {
-    use mopmesh::flat::{DESC_WORDS, HEADER_WORDS};
+    use mopmesh::workgroup::{DESC_WORDS, HEADER_WORDS};
     let center = if live {
         MeshInput::new(4, &[[0, 1, 3], [1, 2, 3], [2, 0, 3]])
     } else {
@@ -258,7 +258,7 @@ fn shifted(live: bool) -> Batch {
 #[ignore = "requires a GPU adapter"]
 fn growth_reads_live_rows_and_revisions_in_one_submission() {
     use mopmesh::ElementKind::{Edge, Face, Vertex};
-    use mopmesh::flat::gpu::AttributeCopy;
+    use mopmesh::workgroup::gpu::AttributeCopy;
     let (device, queue) = gpu_device();
     let original = shifted(false);
     let current = shifted(true);
@@ -386,7 +386,7 @@ fn growth_reads_live_rows_and_revisions_in_one_submission() {
 #[ignore = "requires a GPU adapter"]
 fn growth_preflight_rejects_aliases_strides_sizes_and_usage() {
     use mopmesh::ElementKind::Vertex;
-    use mopmesh::flat::gpu::{AttributeCopy, GrowthError};
+    use mopmesh::workgroup::gpu::{AttributeCopy, GrowthError};
     let (device, queue) = gpu_device();
     let batch = Batch::build(&[MeshInput::new(3, &TRIANGLE)]).unwrap();
     let gpu = GpuBatch::upload(&device, &batch).unwrap();
@@ -590,7 +590,7 @@ fn growth_preflight_rejects_aliases_strides_sizes_and_usage() {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn summaries_and_validation_can_target_reusable_caller_storage() {
-    use mopmesh::flat::{DESC_WORDS, HEADER_WORDS, SummaryReport, gpu::Summarizer};
+    use mopmesh::workgroup::{DESC_WORDS, HEADER_WORDS, SummaryReport, gpu::Summarizer};
     let (device, queue) = gpu_device();
     let batch = Batch::build(&[
         MeshInput::new(5, &TRIANGLE),
@@ -769,7 +769,7 @@ fn summaries_and_validation_can_target_reusable_caller_storage() {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn summary_short_scratch_replaces_a_previous_success() {
-    use mopmesh::flat::{SummaryReport, gpu::Summarizer};
+    use mopmesh::workgroup::{SummaryReport, gpu::Summarizer};
     use workgroup::config::WorkgroupConfig;
     let (device, queue) = gpu_device();
     let batch = Batch::build(&[MeshInput::new(3, &TRIANGLE)]).unwrap();
@@ -833,7 +833,7 @@ fn summary_short_scratch_replaces_a_previous_success() {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn optional_simplicial_rule_is_per_mesh_and_never_reuses_old_results() {
-    use mopmesh::flat::ValidationRules;
+    use mopmesh::workgroup::ValidationRules;
     let (device, queue) = gpu_device();
     let mut faces = vec![[0, 1, 2]];
     for i in 1..=137 {
@@ -875,13 +875,13 @@ fn optional_simplicial_rule_is_per_mesh_and_never_reuses_old_results() {
             sizes.edit_words,
             &[]
         ),
-        Err(mopmesh::flat::ValidationError::Topology {
+        Err(mopmesh::workgroup::ValidationError::Topology {
             mesh: 1,
             kind: FaultKind::VertexFan,
             element: 0
         })
     );
-    let run = |pass: &mopmesh::flat::gpu::ValidationPass| {
+    let run = |pass: &mopmesh::workgroup::gpu::ValidationPass| {
         let mut encoder = device.create_command_encoder(&Default::default());
         pass.encode(&mut encoder);
         read_words(&device, &queue, encoder, pass.reports())
@@ -938,7 +938,7 @@ fn optional_simplicial_rule_is_per_mesh_and_never_reuses_old_results() {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn copy_scratch_results_before_reuse_in_submission_order() {
-    use mopmesh::flat::gpu::BatchScratch;
+    use mopmesh::workgroup::gpu::BatchScratch;
     let (device, queue) = gpu_device();
     let batch = Batch::build(&[MeshInput::new(3, &TRIANGLE)]).unwrap();
     let scratch = BatchScratch::new(&device, &[batch.layout()]).unwrap();

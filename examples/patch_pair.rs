@@ -1,13 +1,13 @@
 //! Phase 4.0 experiment. Two overlapping local meshes per surface.
-//! cargo run --release --no-default-features --features flat-gpu --example patch_pair
+//! cargo run --release --example patch_pair
 #[path = "support/workgroup.rs"]
 mod support;
 use mopmesh::{
-    flat::{
+    wgpu,
+    workgroup::{
         Batch, BatchLayout, Counts, INVALID, MeshInput, ValidationRules,
         gpu::{GpuBatch, Validator},
     },
-    wgpu,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use support::{Kernel, storage, take};

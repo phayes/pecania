@@ -1,14 +1,13 @@
 //! Validate, measure, edit and consume two GPU-resident meshes.
-//! Run with `cargo run --release --no-default-features --features flat-gpu --example workgroup`.
+//! Run with `cargo run --release --example workgroup`.
 #[path = "support/workgroup.rs"]
 mod support;
 use mopmesh::{
-    ElementKind,
-    flat::{
+    ElementKind, wgpu,
+    workgroup::{
         AttributeBinding, Batch, MeshInput, ValidationReport,
         gpu::{GpuBatch, ValidationPass, Validator},
     },
-    wgpu,
 };
 use support::{Kernel, Pass, storage};
 use workgroup::config::WorkgroupConfig;
@@ -274,7 +273,7 @@ impl Demo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mopmesh::flat::{HEADER_WORDS, INVALID, ValidationStatus};
+    use mopmesh::workgroup::{HEADER_WORDS, INVALID, ValidationStatus};
     const CLAIM_BASE_WORD: usize = 13;
 
     #[test]

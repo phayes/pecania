@@ -1255,7 +1255,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn editable_upload_matches_host_contents() {
         let (device, queue) = test_support::device(wgpu::Limits::default());
         let limits = device.limits();

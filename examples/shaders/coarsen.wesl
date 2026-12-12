@@ -3,15 +3,15 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import mopmesh::flat::layout::{INVALID, MeshDesc, mesh_header, mesh_desc_checked_rows};
-import mopmesh::flat::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
-import mopmesh::flat::collapse::{collapse_offer, collapse_claim, collapse_won};
-import mopmesh::flat::contract::{
+import mopmesh::workgroup::layout::{INVALID, MeshDesc, mesh_header, mesh_desc_checked_rows};
+import mopmesh::workgroup::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
+import mopmesh::workgroup::collapse::{collapse_offer, collapse_claim, collapse_won};
+import mopmesh::workgroup::contract::{
     begin_collapses, mark_collapse, finish_collapses, apply_collapses, publish_collapses, batch_vertex,
 };
-import mopmesh::flat::order::{edit_keys, set_edit_key, sort_edits, edit_slot};
-import mopmesh::flat::compact::{RowMoves, move_source};
-import mopmesh::flat::retire::{handle_table, row_handle, can_move_handles, move_handles};
+import mopmesh::workgroup::order::{edit_keys, set_edit_key, sort_edits, edit_slot};
+import mopmesh::workgroup::compact::{RowMoves, move_source};
+import mopmesh::workgroup::retire::{handle_table, row_handle, can_move_handles, move_handles};
 
 @group(0) @binding(0) var<storage, read_write> mesh: array<u32>;
 @group(0) @binding(1) var<storage, read_write> claims: array<atomic<u32>>;

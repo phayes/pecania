@@ -1,19 +1,20 @@
 //! GPU triangle meshes with one workgroup per mesh.
 //!
-//! Start with [flat] to pack indexed triangles and check connectivity.
-//! Link the WESL library through [shader_packages] or enable `flat-gpu`
-//! for construction, validation, summaries and projected edits in `flat::gpu`. Callers
+//! Start with [`workgroup`] to pack triangles and check
+//! connectivity. The default `workgroup-gpu` feature provides construction,
+//! validation, queries and projected edits in `workgroup::gpu`. Callers
 //! own positions, attributes, submission and readback.
 //!
-//! The original patch runtime is available as `gpu` with the default
-//! `patch-gpu` feature. The two representations use different buffers.
+//! Link the WESL library through [shader_packages] with or without a GPU
+//! runtime. Enable `patch-gpu` for the original patch API in `gpu`.
+//! The two representations use different buffers.
 mod attribute;
-pub mod flat;
 #[cfg(feature = "patch-gpu")]
 pub mod gpu;
+pub mod workgroup;
 
 /// The wgpu version used by the enabled runtimes.
-#[cfg(any(feature = "patch-gpu", feature = "flat-gpu"))]
+#[cfg(any(feature = "patch-gpu", feature = "workgroup-gpu"))]
 pub use wgpu;
 mod handle;
 mod mesh;
@@ -25,6 +26,10 @@ pub use attribute::{
 pub use handle::{EdgeHandle, FaceHandle, VertexHandle};
 pub use mesh::{BuildError, Mesh, MeshBuilder, MeshId};
 pub use patch::{DirectedEdge, Patch};
+
+// The WESL module `mopmesh::workgroup` shadows the dependency inside the
+// generated Rust. Put the alias used by build.rs in the extern prelude.
+extern crate workgroup as workgroup_crate;
 
 // Packaged sources can be linked by downstream WESL compilers independently
 // of the host mesh API. No GPU device or MOPMesh entry point is required.

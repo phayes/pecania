@@ -1,7 +1,7 @@
 //! Insert two neighboring points per quad. The second mesh has room
 //! for just one insertion. Its lower-numbered face wins even though
 //! the requests arrive in reverse order.
-//! Run with `cargo run --release --no-default-features --features flat-gpu --example insert`.
+//! Run with `cargo run --release --example insert`.
 #[path = "support/workgroup.rs"]
 mod support;
 #[cfg(test)]
@@ -10,11 +10,11 @@ mod tests;
 
 use bytemuck::{Pod, Zeroable};
 use mopmesh::{
-    flat::{
+    wgpu,
+    workgroup::{
         Batch, Counts, INVALID, MeshInput, ValidationReport,
         gpu::{GpuBatch, Validator},
     },
-    wgpu,
 };
 use support::{Kernel, storage, take};
 use workgroup::config::WorkgroupConfig;

@@ -18,6 +18,17 @@ fn mopmesh_package_depends_on_nibe_and_workgroup() {
         .collect();
     names.sort_unstable();
     assert_eq!(names, ["nibe_gpu", "workgroup"]);
+
+    // The generated Rust also has a child module called `workgroup`.
+    // The direct dependency and Nibe must still reference the same static.
+    for package in [&mopmesh::mopmesh::PACKAGE, &nibe_gpu::nibe_gpu::PACKAGE] {
+        assert!(
+            package
+                .dependencies
+                .iter()
+                .any(|dependency| { std::ptr::eq(*dependency, &workgroup::workgroup::PACKAGE) })
+        );
+    }
 }
 
 fn link_consumer(name: &str) -> String {

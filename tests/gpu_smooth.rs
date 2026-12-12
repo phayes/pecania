@@ -17,7 +17,7 @@ mod bending;
 mod fixtures;
 
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --test gpu_smooth -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --test gpu_smooth -- --ignored --nocapture"]
 fn downstream_bending_operator_matches_reference() {
     let (device, queue) = gpu_device();
     let (grid_positions, triangles) = fixtures::grid(9);
@@ -99,7 +99,7 @@ fn neighbor_sets(vertices: usize, triangles: &[[u32; 3]]) -> Vec<BTreeSet<usize>
 
 // Explicit opt-in: a missing adapter is a failure, never a silent successful test.
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --test gpu_smooth -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --test gpu_smooth -- --ignored --nocapture"]
 fn gpu_smoothing_matches_reference() {
     let (device, queue) = gpu_device();
     let adjacency_query = AdjacencyQuery::new(&device);
@@ -185,7 +185,7 @@ fn gpu_smoothing_matches_reference() {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --test gpu_smooth -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --test gpu_smooth -- --ignored --nocapture"]
 fn smoothing_rejects_mismatched_inputs() {
     let (device, _queue) = gpu_device();
     let (positions, triangles) = fixtures::grid(3);

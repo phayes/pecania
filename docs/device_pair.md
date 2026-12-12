@@ -4,8 +4,8 @@ This Phase 4.0 experiment uses two [flat meshes](../README.md) per
 surface. Run it on a GPU with the same runtime as the other examples.
 
 ```sh
-cargo run --release --locked --no-default-features --features flat-gpu --example patch_pair
-cargo test --release --locked --no-default-features --features flat-gpu --example patch_pair -- --include-ignored
+cargo run --release --locked --example patch_pair
+cargo test --release --locked --example patch_pair -- --include-ignored
 ```
 
 ## What the checks establish
@@ -114,7 +114,7 @@ two-patch footprint here, so a reduction over the two requests would
 also suffice. The test exercises concurrent bids on both patch words.
 
 Each workgroup edits its **own** trial patch using the existing
-[split functions](../shaders/flat/split.wesl). The two views start from
+[split functions](../shaders/workgroup/split.wesl). The two views start from
 one vector of global counts, so they allocate the same IDs without an
 inter-group counter. A local edge keeps the half at its first endpoint.
 The global ID follows the half at the smaller global endpoint instead.

@@ -210,7 +210,7 @@ fn colliding(mirror: &Mirror, p: u32, kind: u32, target: u32, start: u32, n: usi
 }
 
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
 fn patch_map_operations_match_a_host_mirror() {
     let (device, queue) = test_support::device(wgpu::Limits::default());
     let (mesh, gpu) = grid_upload(&device, 9, 16);
@@ -286,7 +286,7 @@ fn patch_map_operations_match_a_host_mirror() {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
 fn concurrent_sets_of_colliding_ids_all_land() {
     let (device, queue) = test_support::device(wgpu::Limits::default());
     let pipeline = consumer(&device, "patch_map_consumer", "concurrent");
@@ -336,7 +336,7 @@ fn concurrent_sets_of_colliding_ids_all_land() {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
 fn fresh_slot_and_in_place_flips_keep_every_invariant() {
     let (device, queue) = test_support::device(wgpu::Limits::default());
     let pipeline = consumer(&device, "flip_consumer", "main");

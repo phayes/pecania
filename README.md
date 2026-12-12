@@ -8,12 +8,12 @@ Each group can walk connectivity, choose compatible edits and update
 its mesh while the rest of the batch runs in parallel. The application
 owns positions, attributes and scheduling.
 
-- [Run a query from Rust](#run-a-query-from-rust) with the optional wgpu runtime.
+- [Run a query from Rust](#run-a-query-from-rust) with the default wgpu runtime.
 - [Write a WESL kernel](#import-and-compile-wesl) with the same topology buffers.
 - [Refine a heightfield](docs/heightfield.md) with exact projected predicates,
   constrained edges, incremental updates and nested levels.
 - [Use the original patch API](docs/patch_runtime.md) for a mesh distributed
-  across workgroups. It remains the default Cargo feature for compatibility.
+  across workgroups. Enable the `patch-gpu` feature for this runtime.
 
 APIs and buffer layouts can change. The workgroup implementation runs
 on Metal. Measurements on a second physical backend and a new device
@@ -24,7 +24,7 @@ tier for large meshes are [open work](ROADMAP.md).
 With a GPU adapter, run the [complete example](examples/summary.rs).
 
 ```sh
-cargo run --release --no-default-features --features flat-gpu --example summary
+cargo run --release --example summary
 ```
 
 The quad has four boundary edges. The second mesh has one triangle,
@@ -33,7 +33,7 @@ characteristic one. Here is the recording step with an existing device
 and command encoder.
 
 ```rust
-use mopmesh::flat::{Batch, MeshInput, gpu::{GpuBatch, Summarizer}};
+use mopmesh::workgroup::{Batch, MeshInput, gpu::{GpuBatch, Summarizer}};
 
 let batch = Batch::build(&[
     MeshInput::new(4, &[[0, 1, 2], [0, 2, 3]]),
@@ -46,7 +46,7 @@ pass.encode(&mut encoder);
 // Bind pass.reports() in a later pass, or copy pass.output_bytes() for readback.
 ```
 
-The builder validates connectivity. The optional runtime prepares storage,
+The builder validates connectivity. The runtime prepares storage,
 pipelines and bindings. You submit the encoder. If another producer writes
 topology, [validate it](#upload-and-validate-with-wgpu) before use.
 
@@ -73,7 +73,7 @@ stable Rust. The mapped-byte example uses `as_chunks` (Rust 1.88+).
 
 ```toml
 [dependencies]
-mopmesh = { path = "../mopmesh", default-features = false, features = ["flat-gpu"] }
+mopmesh = { path = "../mopmesh" }
 pollster = "0.4"
 ```
 
@@ -82,10 +82,10 @@ Choose the Cargo features for the part that uses wgpu.
 
 | Features | Rust GPU API |
 | --- | --- |
-| Default (`patch-gpu`) | Existing `mopmesh::gpu` patch queries and edits |
+| Default (`workgroup-gpu`) | `mopmesh::workgroup::gpu` upload, construction, validation, queries, legalization and growth |
 | `--no-default-features` | No GPU runtime |
-| `--no-default-features --features flat-gpu` | `mopmesh::flat::gpu` upload, construction, validation, summaries, legalization and growth |
-| `--features flat-gpu` with defaults | Both runtimes |
+| `--no-default-features --features patch-gpu` | `mopmesh::gpu` patch queries and edits |
+| `--features patch-gpu` with defaults | Both runtimes |
 
 Both runtimes re-export their wgpu version as `mopmesh::wgpu`.
 The runtime uses the [`phayes/wgpu`](https://github.com/phayes/wgpu) fork of
@@ -98,13 +98,24 @@ require a compiler supporting `unrestricted_pointer_parameters`.
 ## Import and compile WESL
 
 Most library functions declare no bindings. Copy
-[flat_counts.wesl](examples/shaders/flat_counts.wesl) to
-`my_shaders/flat_counts.wesl` for a complete shader using the read-only
+[workgroup_counts.wesl](examples/shaders/workgroup_counts.wesl) to
+`my_shaders/workgroup_counts.wesl` for a complete shader using the read-only
 topology functions and a Nibe reduction. Its [two bindings](#workgroup-shaders)
 are supplied by the application.
 
 Cargo resolves [Nibe](https://github.com/phayes/nibe) 0.2 and
 [workgroup](https://github.com/phayes/workgroup) 0.1 from crates.io.
+In both Rust and WESL, `mopmesh::workgroup` contains the mesh API.
+The separate `workgroup` package supplies lane configuration and scratch
+storage. A shader can import both `mopmesh::workgroup::layout` and
+`workgroup::context`.
+
+If you package your own shaders with WESL 0.6, a top-level shader module
+can shadow a dependency with the same name in the generated Rust. Give
+them distinct names or use a private crate alias as in [build.rs](build.rs)
+and [lib.rs](src/lib.rs). This affects package generation. Applications
+linking shaders through the resolver below can use both imports directly.
+
 A Rust consumer can link all three shader packages with these dependencies.
 
 ```toml
@@ -124,7 +135,7 @@ for package in mopmesh::shader_packages() {
 let mut compiler = wesl::Compiler::default();
 compiler.options.features.set("mesh_read_only", true);
 let wgsl = compiler.with_resolver(resolver)
-    .compile_module(&"package::flat_counts".parse()?)?
+    .compile_module(&"package::workgroup_counts".parse()?)?
     .to_string();
 ```
 
@@ -135,11 +146,11 @@ directly.
 
 ## One workgroup per mesh
 
-The [flat modules](shaders/flat/) operate on a packed batch of independent
+The [workgroup modules](shaders/workgroup/) operate on a packed batch of independent
 meshes. Each workgroup owns one mesh. Lanes process successive stripes of
 its elements, so a mesh can have more elements than lanes. The caller owns
 the bindings and supplies positions and other attributes separately.
-The [layout](shaders/flat/layout.wesl) is at version 2.
+The [layout](shaders/workgroup/layout.wesl) is at version 2.
 
 Use consistently wound manifold triangles. Empty meshes, boundaries,
 disconnected components, isolated vertices and opposite-winding pairs of
@@ -148,14 +159,14 @@ The builder accepts connectivity alone. Check geometry and constraints
 separately. A change of position can invalidate geometry results even
 when the topology revision stays the same.
 
-The experimental [Rust API](src/flat.rs) builds a packed topology from
+The experimental [Rust API](src/workgroup.rs) builds a packed topology from
 vertex counts and local triangle indices. Two meshes can use the same
 indices and have different attributes. Plan first to inspect storage
 requirements, or call `Batch::build(&meshes)` to pack immediately.
 
 ```rust
 use mopmesh::ElementKind;
-use mopmesh::flat::{AttributeBinding, BatchPlan, Counts, MeshInput};
+use mopmesh::workgroup::{AttributeBinding, BatchPlan, Counts, MeshInput};
 
 let triangles = [[0, 1, 2]];
 let meshes = [
@@ -186,13 +197,13 @@ explicit claim and edit buffer lengths. See [consumer tests](tests/flat_batch.rs
 
 ### Upload and validate with wgpu
 
-Enable `flat-gpu` to record validation on the application's device.
+Use the default `workgroup-gpu` feature to record validation on the application's device.
 Use `GpuBatch::check_limits(plan.layout(), &device.limits())` before
 packing when the input size is uncertain. After packing, a typical
 sequence is
 
 ```rust
-use mopmesh::flat::gpu::{GpuBatch, Validator};
+use mopmesh::workgroup::gpu::{GpuBatch, Validator};
 
 let buffers = GpuBatch::upload(&device, &batch)?;
 let validator = Validator::new(&device, 128)?; // reuse per device
@@ -206,7 +217,7 @@ submits no work and performs no readback. The caller controls the queue.
 Validation and edits may reuse the claims in successive passes. Avoid
 concurrent writers. Every validation replaces all report slots. Consume
 or copy each result before reusing the pass. For readback, decode each
-slot with `mopmesh::flat::ValidationReport::from_bytes` or `from_words`.
+slot with `mopmesh::workgroup::ValidationReport::from_bytes` or `from_words`.
 
 To use your own storage, call `BatchLayout::from_words` to check disjoint
 ranges and `validator.prepare(&layout, &mesh, &claims)` to bind whole
@@ -219,11 +230,11 @@ See the [GPU integration tests](tests/flat_gpu.rs).
 
 `GpuBatch::upload` and `GpuBatch::allocate_empty` give each batch
 private storage. If batches run in order on one queue, create one
-[`BatchScratch`](src/flat/gpu.rs) for their layouts. It owns the device
+[`BatchScratch`](src/workgroup/gpu.rs) for their layouts. It owns the device
 handle and two work buffers. Each batch keeps its own topology.
 
 ```rust
-use mopmesh::flat::gpu::{BatchScratch, Validator};
+use mopmesh::workgroup::gpu::{BatchScratch, Validator};
 
 let scratch = BatchScratch::new(&device, &[batch.layout(), other.layout()])?;
 let a = scratch.upload(&batch)?;
@@ -240,7 +251,7 @@ Use `scratch.allocate_empty(&mut encoder, &capacities)` for GPU construction.
 For a new layout, `scratch.check_capacity(layout)` checks both buffers
 before packing. Upload and construction repeat that check. An undersized
 workspace returns `SetupError::TooShort` in bytes before upload or recording.
-There is no automatic resize. [Growth](src/flat/gpu/growth.rs) gives the
+There is no automatic resize. [Growth](src/workgroup/gpu/growth.rs) gives the
 relocated batch private scratch. Existing batches retain their old buffers.
 
 | Whole storage binding | Required length in `u32` words |
@@ -280,7 +291,7 @@ vertices. They form a closed two-face component, or pillow. Use
 the mandatory checks. Empty meshes and isolated vertices still pass.
 
 ```rust
-use mopmesh::flat::{ValidationRules, gpu::Validator};
+use mopmesh::workgroup::{ValidationRules, gpu::Validator};
 
 let rules = ValidationRules::simplicial();
 let sizes = batch.layout().sizes();
@@ -305,7 +316,7 @@ with the same package version. The packed mesh layout is unchanged.
 ### Build small meshes from GPU triangle buffers
 
 ```rust
-use mopmesh::flat::{Counts, gpu::{GpuBatch, TriangleBuilder}};
+use mopmesh::workgroup::{Counts, gpu::{GpuBatch, TriangleBuilder}};
 
 let capacities = [Counts { vertices: 4, edges: 6, faces: 2 }];
 let buffers = GpuBatch::allocate_empty(&device, &mut encoder, &capacities)?;
@@ -324,7 +335,7 @@ separate. Three edges per triangle suffice when counts are unknown.
 `BatchLayout::empty` plans this storage before allocating buffers.
 Use `prepare` or `prepare_into` with `TriangleBuffers` for your own storage.
 
-[Construction](shaders/flat/build.wesl) requires an empty destination.
+[Construction](shaders/workgroup/build.wesl) requires an empty destination.
 It checks index bounds, distinct corners, unique directed sides and
 single vertex fans before writing topology. It numbers edges by first
 appearance in the input, just like the CPU builder. Isolated vertices
@@ -348,7 +359,7 @@ every live row with the CPU builder and check failure isolation.
 ### Draw directly after a GPU edit
 
 ```sh
-cargo run --release --no-default-features --features flat-gpu --example generated
+cargo run --release --example generated
 ```
 
 The [example](examples/generated.rs) records one command buffer from
@@ -359,7 +370,7 @@ buffer so the job list can stay bound during editing. A validation pass
 then checks the results. The CPU reads back diagnostics and pixels after
 drawing.
 
-Use [`write_draw_indices`](shaders/flat/draw.wesl) on validated meshes
+Use [`write_draw_indices`](shaders/workgroup/draw.wesl) on validated meshes
 to reuse the input triangle buffer as a u32 index buffer. The output
 indices include `vertex_base`. Bind the whole vertex and index buffers
 at offset zero. Write a 20-byte `DrawIndexed` command for **every**
@@ -370,7 +381,7 @@ one-flip completion test is specific to the tiny input tiles.
 ### Record a live summary
 
 ```rust
-use mopmesh::flat::gpu::Summarizer;
+use mopmesh::workgroup::gpu::Summarizer;
 
 let summarize = Summarizer::new(&device, 128)?;
 let pass = summarize.for_batch(&buffers)?;
@@ -381,7 +392,7 @@ let results = pass.reports();
 Use the summary on a validated mesh. One workgroup per mesh reads the
 current counts and revision. It counts isolated vertices and boundary
 edges with Nibe's workgroup reduction. For CPU readback, decode each
-eight-word slot using `mopmesh::flat::SummaryReport::from_bytes` or `from_words`.
+eight-word slot using `mopmesh::workgroup::SummaryReport::from_bytes` or `from_words`.
 `Ready(summary)` includes the total live vertices in `summary.counts`.
 `summary.euler_characteristic()` excludes isolated vertices.
 
@@ -396,7 +407,7 @@ record a copy between dispatches to preserve both snapshots.
 ### Compute face geometry
 
 ```rust
-use mopmesh::flat::{FaceGeometry, gpu::FaceQuery};
+use mopmesh::workgroup::{FaceGeometry, gpu::FaceQuery};
 use mopmesh::wgpu;
 
 let rows = device.create_buffer(&wgpu::BufferDescriptor {
@@ -413,7 +424,7 @@ pass.encode(&mut encoder);
 Supply one vec4f per vertex of capacity (xyz plus padding). The output
 contains two vec4f values per face, `(centroid, area)` and `(normal, 0)`.
 Use at least one row per binding, even for empty input. Use valid meshes
-and finite coordinates in [Nibe's numeric range](src/flat/gpu/faces.rs).
+and finite coordinates in [Nibe's numeric range](src/workgroup/gpu/faces.rs).
 The normal is zero for degenerate or very small triangles.
 
 After the pass, read the `FaceReport` for each mesh. Only consume the
@@ -463,14 +474,14 @@ one workgroup per entry of a [trusted schedule](shaders/kernels/faces.wesl).
 Supply pipeline constants from
 `WorkgroupConfig::linear(lanes)` with WESL's `EscapeMangler`. Summary
 needs at least two ordinary scratch words per lane and zero-initialized
-workgroup memory. With `flat-gpu`, `FaceQuery::WGSL`, `TriangleBuilder::WGSL`, `Validator::WGSL`, `Summarizer::WGSL`
+workgroup memory. With `workgroup-gpu`, `FaceQuery::WGSL`, `TriangleBuilder::WGSL`, `Validator::WGSL`, `Summarizer::WGSL`
 and `GridLegalizer::WGSL` also expose the linked sources. The binding-free functions remain in
-`mopmesh::flat` for custom kernels.
+`mopmesh::workgroup` for custom kernels.
 
 ### Legalize projected diagonals
 
 ```sh
-cargo run --release --no-default-features --features flat-gpu --example legalize
+cargo run --release --example legalize
 ```
 
 The [example](examples/legalize.rs) measures two quads before and after
@@ -479,7 +490,7 @@ protected diagonal. Both end with zero outstanding requests. All three
 passes share a submission.
 
 ```rust
-use mopmesh::flat::gpu::GridLegalizer;
+use mopmesh::workgroup::gpu::GridLegalizer;
 
 let legalize = GridLegalizer::new(&device, 64, 16)?;
 let edit = legalize.for_batch(&buffers, &points, Some(&protected_edges))?;
@@ -500,7 +511,7 @@ across components. It cannot establish the embedding. It uses the
 and vertex rows intact. Slots of flipped edges and incident faces change
 meaning. Use a custom pass to preserve attributes on those rows or corners.
 
-Decode each fresh slot with `mopmesh::flat::LegalizationReport::from_bytes`.
+Decode each fresh slot with `mopmesh::workgroup::LegalizationReport::from_bytes`.
 A pass limit of zero checks input and counts requests without editing.
 
 | Outcome | What the caller can rely on |
@@ -526,8 +537,8 @@ Size the budget for your target adapter.
 ### Try a complete workgroup pipeline
 
 ```sh
-cargo run --release --no-default-features --features flat-gpu --example workgroup
-cargo test --release --no-default-features --features flat-gpu --example workgroup -- --ignored
+cargo run --release --example workgroup
+cargo test --release --example workgroup -- --ignored
 ```
 
 The [host](examples/workgroup.rs) uploads two quads with separate positions
@@ -556,11 +567,11 @@ to track changes to positions independently of connectivity.
 
 ### Projected geometry
 
-`mopmesh::flat::grid::delaunay_grid(a, b, c, d)` tests the current
+`mopmesh::workgroup::grid::delaunay_grid(a, b, c, d)` tests the current
 diagonal `a-b` of triangles `a-b-c` and `b-a-d`. Pass projected `vec2i`
 coordinates in either consistent winding. Elevation is independent. Use
 one grid for the mesh and keep each axis span at most 2³¹ − 1. The
-[Nibe predicates](shaders/flat/grid.wesl) are exact on that grid.
+[Nibe predicates](shaders/workgroup/grid.wesl) are exact on that grid.
 Choosing a quantization and handling coincident samples are up to the caller.
 
 `GridFlip.status` distinguishes excessive span, degeneracy, inconsistent
@@ -574,8 +585,8 @@ or certify an entire triangulation.
 ### Refine an adaptive heightfield
 
 ```sh
-cargo run --release --no-default-features --features flat-gpu --example heightfield
-cargo test --release --no-default-features --features flat-gpu --example heightfield -- --include-ignored
+cargo run --release --example heightfield
+cargo test --release --example heightfield -- --include-ignored
 ```
 
 The [heightfield example](examples/heightfield.rs) recovers a breakline,
@@ -598,7 +609,7 @@ error guarantee applies at the supplied samples. See the
 
 ### Measure vertical error
 
-[Heightfield helpers](shaders/flat/height.wesl) take three `vec3i`
+[Heightfield helpers](shaders/workgroup/height.wesl) take three `vec3i`
 triangle corners and a `vec3i` sample. XY uses the bounded projection
 above. Z can span the full signed 32-bit range. `height_error_grid`
 classifies a sample as outside, at a vertex, along an edge, or strictly
@@ -616,13 +627,13 @@ separate plane equation and a quotient-and-remainder comparison.
 ### Recover a breakline
 
 ```sh
-cargo run --release --no-default-features --features flat-gpu --example recover
-cargo test --release --no-default-features --features flat-gpu --example recover -- --ignored
+cargo run --release --example recover
+cargo test --release --example recover -- --ignored
 ```
 
 The [recovery example](examples/recover.rs) inserts a missing segment
 between existing vertices of a planar triangulation. A neighboring mesh
-has a locked crossing and stays untouched. The [workgroup routine](shaders/flat/segment.wesl)
+has a locked crossing and stays untouched. The [workgroup routine](shaders/workgroup/segment.wesl)
 allows a bounded number of flips per dispatch, including intermediate
 diagonals that still cross the target. A partial result can resume in the
 same encoder. It preserves nonzero edge labels. Legalize other edges
@@ -630,7 +641,7 @@ separately. See the [requirements, statuses and termination proof](docs/segment_
 
 ### Attributes and protected edits
 
-The [flip policy helpers](shaders/flat/policy.wesl) take values and
+The [flip policy helpers](shaders/workgroup/policy.wesl) take values and
 declare no bindings. The application decides how to store lock bits
 and compare attribute values. For each valid offer `q` on mesh `d`,
 
@@ -657,16 +668,16 @@ The [workgroup example](examples/shaders/workgroup.wesl) uses the last
 of eight storage bindings for three lock columns indexed independently
 by vertex, edge and face rows.
 
-For edits that add elements, [ordered reservation](shaders/flat/growth.wesl)
+For edits that add elements, [ordered reservation](shaders/workgroup/growth.wesl)
 assigns new rows in stable key order. It checks topology and application
 room before the caller changes any existing rows. See the [reservation
 contract](docs/workgroup_next.md#4-grow-by-one-fixed-cost-operation).
 
 ### Choose which conflicting flip wins
 
-`mopmesh::flat::select::flip_select` gives distinct bids by hashing local
+`mopmesh::workgroup::select::flip_select` gives distinct bids by hashing local
 edge IDs with a seed. Use it when those IDs are stable or any compatible
-set of flips is acceptable. Use [flip_select_ranked](shaders/flat/select.wesl)
+set of flips is acceptable. Use [flip_select_ranked](shaders/workgroup/select.wesl)
 when the application supplies priorities.
 
 ```wesl
@@ -692,7 +703,7 @@ See the [consumer shader](tests/shaders/flat_priority.wesl) and
 
 ### Carry priorities through growth
 
-The [order helpers](shaders/flat/order.wesl) use the same descending
+The [order helpers](shaders/workgroup/order.wesl) use the same descending
 priority, tie key and local ID as ranked flips. Set `ranked` in a mesh's
 control row in the insertion or split examples and supply `key` on
 each original face or edge. With `ranked = 0` the examples use increasing
@@ -717,8 +728,8 @@ order when the items or priorities change. See [storage and cost](docs/edit_prio
 ### Insert points in faces
 
 ```sh
-cargo run --release --no-default-features --features flat-gpu --example insert
-cargo test --release --no-default-features --features flat-gpu --example insert -- --include-ignored
+cargo run --release --example insert
+cargo test --release --example insert -- --include-ignored
 ```
 
 The [host example](examples/insert.rs) gives each quad two requests in
@@ -733,7 +744,7 @@ additional faces and one provenance record.
 winding. It rejects a span greater than 2³¹−1 on either axis across the
 four input points, degenerate triangles and points on or outside a side.
 A point on an edge needs a separate edge split. Choose a different
-placement test for another domain. The [topology operations](shaders/flat/insert.wesl)
+placement test for another domain. The [topology operations](shaders/workgroup/insert.wesl)
 do not read positions or impose an attribute format.
 
 **Transaction.** Start with verified topology and a fixed descriptor.
@@ -764,8 +775,8 @@ See [CPU and GPU comparisons](examples/support/insert_tests.rs).
 ### Split edges without losing a feature or seam
 
 ```sh
-cargo run --release --no-default-features --features flat-gpu --example split
-cargo test --release --no-default-features --features flat-gpu --example split -- --ignored
+cargo run --release --example split
+cargo test --release --example split -- --ignored
 ```
 
 The [host](examples/split.rs) supplies one point per requested edge.
@@ -793,7 +804,7 @@ in the same dispatch.
   each vertex. Only edges winning every vertex proceed
   to ordered reservation. This conservative round can leave room unused.
   A conflict may be retried against the next snapshot.
-- Initialize all new rows before committing rewrites. The [library](shaders/flat/split.wesl)
+- Initialize all new rows before committing rewrites. The [library](shaders/workgroup/split.wesl)
   repairs the incident seeds, including when the only face runs the
   edge in reverse. Publish once per mesh. After success, read decisions
   at `edit_base + result.original_edges` by original edge ID. Read
@@ -808,7 +819,7 @@ rotations, conflict retries and deterministic capacity cuts.
 
 ### Recompute only changed faces
 
-The [dirty list](shaders/flat/dirty.wesl) holds each local face ID at
+The [dirty list](shaders/workgroup/dirty.wesl) holds each local face ID at
 most once, regardless of how many of its corners changed. It uses a
 Nibe atomic bitset and one list slot per face. Appending is unordered.
 Use the face ID for addressing and decisions that affect future edits.
@@ -837,7 +848,7 @@ including a boundary and an isolated vertex.
 
 ### Grow a batch between dispatches
 
-With `flat-gpu`, a caller can reserve more capacity for specific meshes
+With `workgroup-gpu`, a caller can reserve more capacity for specific meshes
 without reading counts back. Growth is explicit. It allocates new backing
 buffers on the host and copies the live batch on the GPU.
 
@@ -859,12 +870,12 @@ Counts, revisions and local IDs survive the move. Prepared passes, scratch
 and cached absolute row indices belong to the old allocation. Imported
 padding can disappear. Every old capacity row is copied. Initialize new
 rows before publishing them. The CPU descriptors still show counts and
-revisions at initial upload. See the [API](src/flat/gpu/growth.rs) and
+revisions at initial upload. See the [API](src/workgroup/gpu/growth.rs) and
 [one-submission test](tests/flat_gpu.rs).
 
 ### Workgroup shaders
 
-- [Validate topology](shaders/flat/validate.wesl) before editing meshes
+- [Validate topology](shaders/workgroup/validate.wesl) before editing meshes
   from another producer. Check the layout on the host first, including
   disjoint scratch ranges and the lengths and strides of caller arrays.
   The [read-only kernel](shaders/kernels/validate.wesl) takes one
@@ -874,9 +885,9 @@ revisions at initial upload. See the [API](src/flat/gpu/growth.rs) and
 - [Test and commit edge contractions](docs/collapse.md) on a validated
   simplicial surface. For [multiple winners](examples/shaders/coarsen.wesl)
   choose a direction and a priority per edge. Check placement, seams and locks
-  separately. [Handle tables](shaders/flat/retire.wesl) distinguish
+  separately. [Handle tables](shaders/workgroup/retire.wesl) distinguish
   a retired ID from its later reuse.
-- [Count elements](examples/shaders/flat_counts.wesl) uses two storage
+- [Count elements](examples/shaders/workgroup_counts.wesl) uses two storage
   buffers. Set `compiler.options.features.set("mesh_read_only", true)`
   before linking this example. Dispatch one group per mesh along x.
   Each result holds seven `u32` words in order — descriptor accepted,
@@ -922,7 +933,11 @@ Benchmarks and simulations have separate commands. The driver uses
 to avoid excluding other cases with similar names. It compares the full
 and filtered lists, so a missing or ambiguous benchmark name fails the check.
 
-Check the documented API from two temporary, independent Cargo projects.
+Some internal workgroup tests and the shader exporter share the original
+patch test harness. Plain `cargo test` omits them. The suites above use
+`--all-features` for full coverage.
+
+Check the documented API from three temporary, independent Cargo projects.
 Run the first command with Python 3.9 or later, Git and Rust. The second
 requires a GPU and the Tint command line validator.
 
@@ -934,8 +949,10 @@ python3 tools/check_consumer.py --gpu --require-tint
 The [consumer check](tools/check_consumer.py) stages tracked sources in
 Cargo's package file list. It reports the Git revision and any local
 edits included in the build. It runs the README's CPU and shader examples,
-links the GPU example and compiles the Rust recording snippets. Each
-project resolves its own lockfile. Cargo metadata checks the source path
+links the default GPU example and compiles the Rust recording snippets.
+The third project builds the [patch-only query](docs/patch_runtime.md#patch-only-rust-setup)
+with the workgroup runtime disabled. Each project resolves its own
+lockfile. Cargo metadata checks the source path
 and exact features on this host, including build dependencies. Use
 `CARGO_NET_OFFLINE=true` with a populated Cargo cache. This checks source
 consumption. [Cargo packaging](https://doc.rust-lang.org/cargo/commands/cargo-package.html)

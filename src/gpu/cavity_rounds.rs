@@ -466,7 +466,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn rounds_select_exactly_the_predicted_requests() {
         let (device, queue) = test_support::device(wgpu::Limits::default());
         let rounds = CavityRounds::new(&device);

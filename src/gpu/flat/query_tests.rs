@@ -1,4 +1,4 @@
-//! GPU tests of the query module (`shaders/flat/query.wesl`) through the
+//! GPU tests of the query module (`shaders/workgroup/query.wesl`) through the
 //! query kernel, against values computed on the CPU from each mesh's
 //! triangles.
 use super::kernel::{compile_with, try_compile_with};
@@ -989,13 +989,13 @@ fn runtime_kernels_link_with_the_host_overrides() {
 /// whose descriptor is now invalid. The valid mesh next to it still runs.
 #[test]
 #[ignore = "requires a GPU adapter"]
-fn flat_counts_example_reports_refusal_in_its_own_slot() {
+fn workgroup_counts_example_reports_refusal_in_its_own_slot() {
     use super::layout::{DESC_WORDS, HEADER_WORDS, MeshInput};
     use crate::gpu::pipeline;
     use wgpu::util::DeviceExt;
     use workgroup::config::WorkgroupConfig;
 
-    let wgsl = link_example("flat_counts", true);
+    let wgsl = link_example("workgroup_counts", true);
     let (device, queue) = test_support::device(wgpu::Limits::default());
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("flat counts"),

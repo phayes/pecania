@@ -4,7 +4,7 @@ mod classify;
 #[path = "support/device.rs"]
 mod device;
 
-use mopmesh::flat::INVALID;
+use mopmesh::workgroup::INVALID;
 use std::cmp::Ordering;
 
 type Point = [i32; 4]; // xyz, threshold in the sample's last word

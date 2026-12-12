@@ -11,7 +11,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 FEATURES = (
     ("--no-default-features",),
-    ("--no-default-features", "--features", "flat-gpu"),
+    ("--no-default-features", "--features", "patch-gpu"),
     (),
     ("--all-features",),
 )
@@ -58,7 +58,7 @@ def expected_flat():
     names.update(p.stem for p in (ROOT / "tests/shaders").glob("flat_*.wesl"))
     names.update(
         p.stem for p in (ROOT / "examples/shaders").glob("*.wesl")
-        if "mopmesh::flat" in p.read_text(encoding="utf-8")
+        if "mopmesh::workgroup" in p.read_text(encoding="utf-8")
     )
     return names
 
@@ -106,8 +106,7 @@ def check_selection(all_tests, selected):
 
 def gpu():
     # Exercise the default adapter and print its name, type and backend.
-    run("cargo", "run", *RELEASE, "--no-default-features", "--features",
-        "flat-gpu", "--example", "summary")
+    run("cargo", "run", *RELEASE, "--example", "summary")
     tests = ("cargo", "test", *RELEASE, "--all-features", "--all-targets",
              "--no-fail-fast", "--", "--include-ignored", "--exact")
     skips = [arg for name in MANUAL for arg in ("--skip", name)]

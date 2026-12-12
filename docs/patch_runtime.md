@@ -1,9 +1,34 @@
 # Patch runtime and shader guide
 
 This is the original MOPMesh API for a mesh distributed over patches
-with ribbons. Enable the default `patch-gpu` feature. See [host setup](../README.md#rust-host-setup)
+with ribbons. Enable the `patch-gpu` feature. See [host setup](../README.md#rust-host-setup)
 for the wgpu dependency. [Independent meshes](../README.md#one-workgroup-per-mesh)
 use different buffers.
+
+## Patch-only Rust setup
+
+To use just the patch runtime from a sibling checkout, disable the default
+workgroup runtime and enable `patch-gpu`.
+
+```toml
+[dependencies]
+mopmesh = { path = "../mopmesh", default-features = false, features = ["patch-gpu"] }
+```
+
+An application can prepare a query once and record it against an uploaded mesh.
+
+```rust
+use mopmesh::{gpu::{FaceVertexQuery, FaceVertices, GpuError, GpuMesh}, wgpu};
+
+pub fn record_faces(
+    device: &wgpu::Device,
+    encoder: &mut wgpu::CommandEncoder,
+    query: &FaceVertexQuery,
+    mesh: &GpuMesh,
+) -> Result<FaceVertices, GpuError> {
+    query.encode(device, encoder, mesh)
+}
+```
 
 ## Start with a shader
 
@@ -53,7 +78,7 @@ your operator. The complete [shader](../examples/shaders/weighted_boundary.wesl)
 [runnable example](../examples/weighted_boundary.rs) are included:
 
 ```sh
-cargo run --example weighted_boundary
+cargo run --features patch-gpu --example weighted_boundary
 ```
 
 This runs on a two-triangle unit square and reports five edges, four boundary
@@ -153,7 +178,7 @@ competing edits. The [Delaunay shader](../examples/shaders/delaunay.wesl) reques
 flip when the angles opposite an edge sum to more than 180 degrees:
 
 ```sh
-cargo run --example delaunay_flips
+cargo run --features patch-gpu --example delaunay_flips
 ```
 
 A batch is one dispatch with one `PATCH_LANES` workgroup per patch, as in RXMesh's
@@ -238,8 +263,8 @@ single-flip consumer does.
 Try the other application examples:
 
 ```sh
-cargo run --example neighborhood
-cargo run --example smoothing
+cargo run --features patch-gpu --example neighborhood
+cargo run --features patch-gpu --example smoothing
 ```
 
 The neighborhood example computes degrees, boundary-edge counts, and weighted
@@ -285,7 +310,7 @@ adjacency, centroids, normals, areas, boundary flags, reductions, and Laplacian
 smoothing. Generate the Rust API reference with:
 
 ```sh
-cargo doc --no-deps --open
+cargo doc --features patch-gpu --no-deps --open
 ```
 
 Keep inputs on the same device and mesh. Built-in operations check mesh identity

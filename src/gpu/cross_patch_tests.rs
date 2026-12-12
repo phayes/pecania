@@ -226,7 +226,7 @@ fn flip_batches(capacity: f32) -> Seen {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
 fn cross_patch_flips_match_the_prediction() {
     let seen = flip_batches(2.0);
     assert!(seen.cross_flips > 0, "some flip crosses patch borders");
@@ -243,7 +243,7 @@ fn cross_patch_flips_match_the_prediction() {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
 fn cross_patch_flips_without_room_report_out_of_capacity() {
     let seen = flip_batches(1.0);
     assert!(

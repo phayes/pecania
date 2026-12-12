@@ -3,7 +3,7 @@
 mod classify;
 #[path = "support/device.rs"]
 mod device;
-use mopmesh::flat::INVALID;
+use mopmesh::workgroup::INVALID;
 use workgroup::config::WorkgroupConfig;
 
 struct Trials {

@@ -28,7 +28,7 @@ impl Queries {
 
 // Explicit opt-in: a missing adapter is a failure, never a silent successful test.
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --test gpu_reduce -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --test gpu_reduce -- --ignored --nocapture"]
 fn gpu_reductions_match_host_arithmetic() {
     // The default device, then one whose dispatch grid needs two dimensions.
     for limit in [None, Some(128)] {
@@ -157,7 +157,7 @@ fn check(device: &wgpu::Device, queue: &wgpu::Queue, queries: &Queries, mesh: &M
 }
 
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --test gpu_reduce -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --test gpu_reduce -- --ignored --nocapture"]
 fn dot_product_rejects_attributes_of_different_meshes() {
     let (device, _queue) = gpu_device(None);
     let (a, b) = (grid(3), grid(3));

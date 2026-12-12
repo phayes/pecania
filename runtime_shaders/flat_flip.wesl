@@ -12,10 +12,10 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import package::shaders::flat::layout::{MeshDesc, mesh_desc_checked, edge_vertices};
-import package::shaders::flat::quad::Quad;
-import package::shaders::flat::select::{FlipState, flip_scratch, flip_select};
-import package::shaders::flat::batch::{
+import package::shaders::workgroup::layout::{MeshDesc, mesh_desc_checked, edge_vertices};
+import package::shaders::workgroup::quad::Quad;
+import package::shaders::workgroup::select::{FlipState, flip_scratch, flip_select};
+import package::shaders::workgroup::batch::{
     flip_begin, flip_offer, flip_request, flip_apply, flip_settled, flip_end,
 };
 

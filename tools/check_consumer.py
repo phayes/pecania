@@ -1,4 +1,4 @@
-"""Build a standalone consumer with the documented dependencies and examples."""
+"""Check independent shader, workgroup and patch consumers against the guides."""
 
 import argparse
 import hashlib
@@ -102,7 +102,7 @@ def cargo(app, *args):
     subprocess.run(["cargo", *args], cwd=app, check=True)
 
 
-def resolve(app, library, runtime):
+def resolve(app, library, expected):
     cargo(app, "generate-lockfile")
     # Resolve the host graph, including build dependencies. A cached
     # registry copy or a second Git checkout would invalidate the check.
@@ -117,9 +117,9 @@ def resolve(app, library, runtime):
     if len(sources) != 1 or not Path(sources[0]["manifest_path"]).samefile(library / "Cargo.toml"):
         raise RuntimeError("MOPMesh must resolve to the staged source alone")
     features = set(nodes[sources[0]["id"]]["features"])
-    expected = {"flat-gpu"} if runtime else set()
     if features != expected:
         raise RuntimeError(f"Expected MOPMesh features {expected}, got {features}")
+    runtime = bool(expected & {"workgroup-gpu", "patch-gpu"})
     if any(p["name"] == "wgpu" for p in packages) != runtime:
         raise RuntimeError(f"Unexpected wgpu dependency graph in {app.name}")
 
@@ -129,7 +129,7 @@ def link_shaders(library, readme, app, require_tint):
     project(app, block(readme, heading, "toml"))
     (app / "my_shaders").mkdir()
     shutil.copyfile(
-        library / "examples/shaders/flat_counts.wesl", app / "my_shaders/flat_counts.wesl"
+        library / "examples/shaders/workgroup_counts.wesl", app / "my_shaders/workgroup_counts.wesl"
     )
     source = "fn main() -> Result<(), Box<dyn std::error::Error>> {\n"
     source += block(readme, "## One workgroup per mesh") + "\n"
@@ -141,7 +141,7 @@ std::fs::write("{entry}.wgsl", wgsl)?;
 }}
 '''
     (app / "src/main.rs").write_text(source + "Ok(())\n}\n", encoding="utf-8")
-    resolve(app, library, runtime=False)
+    resolve(app, library, set())
     cargo(app, "run", "--locked", "--release")
     if shutil.which("tint"):
         for _, name in kernels:
@@ -175,19 +175,28 @@ def check_host(library, readme, app, gpu):
 #[allow(unused_variables)]
 pub fn encode(
     device: mopmesh::wgpu::Device, mut encoder: mopmesh::wgpu::CommandEncoder,
-    batch: mopmesh::flat::Batch, other: mopmesh::flat::Batch,
-    buffers: mopmesh::flat::gpu::GpuBatch,
-    gpu: mopmesh::flat::gpu::GpuBatch, counts: Buffer, triangles: Buffer,
+    batch: mopmesh::workgroup::Batch, other: mopmesh::workgroup::Batch,
+    buffers: mopmesh::workgroup::gpu::GpuBatch,
+    gpu: mopmesh::workgroup::gpu::GpuBatch, counts: Buffer, triangles: Buffer,
     positions: Buffer, points: Buffer, protected_edges: Buffer,
 ) -> Result<(), Box<dyn std::error::Error>> {
 """
     for heading in examples:
         source += "{\n" + block(readme, heading) + "\n}\n"
     (app / "src/lib.rs").write_text(source + "Ok(())\n}\n", encoding="utf-8")
-    resolve(app, library, runtime=True)
+    resolve(app, library, {"default", "workgroup-gpu"})
     cargo(app, "run" if gpu else "build", "--locked", "--release")
     if not gpu:
         print("GPU binary linked. Skipped hardware execution.", flush=True)
+
+
+def check_patch(library, app):
+    guide = (library / "docs/patch_runtime.md").read_text(encoding="utf-8")
+    heading = "## Patch-only Rust setup"
+    project(app, block(guide, heading, "toml"))
+    (app / "src/lib.rs").write_text(block(guide, heading) + "\n", encoding="utf-8")
+    resolve(app, library, {"patch-gpu"})
+    cargo(app, "build", "--locked", "--release")
 
 
 def check(root, gpu, require_tint):
@@ -197,9 +206,10 @@ def check(root, gpu, require_tint):
     baseline = digest(library)
     link_shaders(library, readme, root / "shader-consumer", require_tint)
     check_host(library, readme, root / "host-consumer", gpu)
+    check_patch(library, root / "patch-consumer")
     if digest(library) != baseline:
         raise RuntimeError("The consumer builds modified the staged library")
-    print("Both standalone consumers passed.")
+    print("All three standalone consumers passed.")
 
 
 if __name__ == "__main__":

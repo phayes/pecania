@@ -1,4 +1,4 @@
-//! Workgroup storage and prepared compute passes (feature `flat-gpu`).
+//! Workgroup storage and prepared compute passes (feature `workgroup-gpu`).
 //!
 //! [`GpuBatch::upload`] is a convenience for applications using flips.
 //! To share temporary buffers across ordered batches, use [`BatchScratch`].
@@ -13,10 +13,10 @@
 //! through its usual error handling. [SetupError] covers preflight checks.
 //!
 //! ```no_run
-//! use mopmesh::flat::{Batch, gpu::{GpuBatch, Validator}};
+//! use mopmesh::workgroup::{Batch, gpu::{GpuBatch, Validator}};
 //! use mopmesh::wgpu;
 //! fn record(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder,
-//!           batch: &Batch) -> Result<wgpu::Buffer, mopmesh::flat::gpu::SetupError> {
+//!           batch: &Batch) -> Result<wgpu::Buffer, mopmesh::workgroup::gpu::SetupError> {
 //!     let buffers = GpuBatch::upload(device, batch)?;
 //!     let validator = Validator::new(device, 256)?;
 //!     let pass = validator.for_batch(&buffers)?;
@@ -186,7 +186,7 @@ fn storage(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
 /// allocates fresh scratch for the new batch.
 ///
 /// ```no_run
-/// use mopmesh::{flat::{Batch, gpu::{BatchScratch, SetupError, Validator}}, wgpu};
+/// use mopmesh::{workgroup::{Batch, gpu::{BatchScratch, SetupError, Validator}}, wgpu};
 /// fn record(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder,
 ///           a: &Batch, b: &Batch) -> Result<[wgpu::Buffer; 2], SetupError> {
 ///     let scratch = BatchScratch::new(device, &[a.layout(), b.layout()])?;

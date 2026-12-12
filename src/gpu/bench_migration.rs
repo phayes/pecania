@@ -4,7 +4,7 @@
 //! whether the spare slot capacity holds, and how many bid rounds drain a
 //! batch.
 //!
-//! Run: `MOPMESH_BENCH=1 cargo test --release --lib migration_simulation -- --ignored --nocapture`.
+//! Run: `MOPMESH_BENCH=1 cargo test --release --features patch-gpu --lib migration_simulation -- --ignored --nocapture`.
 //! Without `MOPMESH_BENCH` it returns at once. Settings, all optional:
 //! - `MOPMESH_BENCH_FACES`: comma-separated target face counts for the
 //!   all-edges batch, default `524288`.

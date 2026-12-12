@@ -4,7 +4,7 @@
 //! Vertex IDs are local to each mesh. The caller owns all attributes.
 //!
 //! ```
-//! use mopmesh::flat::{BatchPlan, Counts, MeshInput};
+//! use mopmesh::workgroup::{BatchPlan, Counts, MeshInput};
 //! let triangle = [[0, 1, 2]];
 //! let plan = BatchPlan::new(&[
 //!     MeshInput::new(3, &triangle).with_spare(Counts { vertices: 1, edges: 3, faces: 2 }),
@@ -17,7 +17,7 @@
 //! assert_eq!(second.vertex_base, 4);
 //! let batch = plan.pack()?;
 //! assert_eq!(batch.words().len(), sizes.mesh_words as usize);
-//! # Ok::<(), mopmesh::flat::LayoutError>(())
+//! # Ok::<(), mopmesh::workgroup::LayoutError>(())
 //! ```
 //!
 //! [`check_layout`] proves disjointness and scratch sizes for raw buffers.
@@ -29,7 +29,7 @@
 mod build;
 mod faces;
 pub use faces::{FaceGeometry, FaceReport};
-#[cfg(feature = "flat-gpu")]
+#[cfg(feature = "workgroup-gpu")]
 pub mod gpu;
 pub(crate) mod layout;
 pub use build::{BuildFailure, BuildReport};

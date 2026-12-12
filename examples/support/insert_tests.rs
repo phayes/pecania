@@ -1,7 +1,7 @@
 //! Check insertion with an independent CPU triangle model.
 
 use super::*;
-use mopmesh::flat::MeshDesc;
+use mopmesh::workgroup::MeshDesc;
 const NONE: u32 = 0;
 const LOCKED: u32 = 1;
 const BAD_POINT: u32 = 2;
@@ -469,7 +469,7 @@ fn refusal_is_local_and_does_not_publish_misleading_counts() {
     let d = scene.batch.layout().meshes()[1];
     for (word, value, expected) in [
         (
-            mopmesh::flat::HEADER_WORDS + mopmesh::flat::DESC_WORDS,
+            mopmesh::workgroup::HEADER_WORDS + mopmesh::workgroup::DESC_WORDS,
             0,
             1,
         ),

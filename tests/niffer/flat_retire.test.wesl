@@ -1,5 +1,5 @@
-import mopmesh::flat::layout::INVALID;
-import mopmesh::flat::retire::{
+import mopmesh::workgroup::layout::INVALID;
+import mopmesh::workgroup::retire::{
     RowRetirement, retire_rows, source_row, remaining_row, ElementHandle, HandleTable,
     handle_table, initialize_handles, row_handle, handle_row, can_retire_handles, can_append_handles, retire_handles,
 };

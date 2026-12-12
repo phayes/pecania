@@ -1,11 +1,11 @@
 //! Topology in, one summary per mesh out. Native Rust, no application shader.
-//! cargo run --release --no-default-features --features flat-gpu --example summary
+//! cargo run --release --example summary
 use mopmesh::{
-    flat::{
+    wgpu,
+    workgroup::{
         Batch, MeshInput, SummaryReport,
         gpu::{GpuBatch, Summarizer},
     },
-    wgpu,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

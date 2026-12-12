@@ -1,5 +1,7 @@
 # Spike: one workgroup edits one whole mesh — raw benchmark output
 
+The recorded revisions correspond to these [commits on master](workgroup_next.md#reproducing-earlier-measurements).
+
 Output of the run reported in [spike_workgroup_mesh.md](spike_workgroup_mesh.md): Apple M1 Max, Metal, AC power, Low Power Mode off, 8 December 2026.
 
 

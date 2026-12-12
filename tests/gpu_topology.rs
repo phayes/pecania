@@ -31,7 +31,7 @@ fn gpu_device(limits: wgpu::Limits) -> (wgpu::Device, wgpu::Queue) {
 
 // Explicit opt-in: a missing adapter is a failure, never a silent successful test.
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --test gpu_topology -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --test gpu_topology -- --ignored --nocapture"]
 fn gpu_topology_queries_match_alum() {
     let (device, queue) = gpu_device(Default::default());
     let queries = Queries::new(&device);
@@ -130,7 +130,7 @@ fn gpu_topology_queries_match_alum() {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --test gpu_topology -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --test gpu_topology -- --ignored --nocapture"]
 fn gpu_build_errors_match_the_cpu_builder() {
     let (device, queue) = gpu_device(Default::default());
     let mut builder = GpuMeshBuilder::new(&device);

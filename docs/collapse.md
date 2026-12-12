@@ -1,7 +1,7 @@
 # Edge contraction on a flat surface
 
 Roadmap 2.8 includes single-edge and [parallel contractions](#committing-many-contractions).
-Both start with a read-only [collapse offer](../shaders/flat/collapse.wesl). It checks
+Both start with a read-only [collapse offer](../shaders/workgroup/collapse.wesl). It checks
 one edge of an oriented, **simplicial** triangle surface with optional
 boundary and isolated vertices. Run [strict validation](../README.md#require-a-simplicial-surface)
 on untrusted input first. The ordinary validator permits an
@@ -65,7 +65,7 @@ corresponding FE and VE bits preserved every decision.
 ## Dense rows and long-lived identity
 
 A local row index is useful while a pass owns the current snapshot.
-A long-lived reference needs a separate identity. [Row retirement](../shaders/flat/retire.wesl)
+A long-lived reference needs a separate identity. [Row retirement](../shaders/workgroup/retire.wesl)
 keeps the version 2 layout dense and moves at most one row per deletion.
 It works independently for vertices, edges and faces. No global renumbering
 or second copy of the mesh is needed.
@@ -119,8 +119,8 @@ on wrap or an invalid inverse and arithmetic near the u32 limit.
 ## Committing one contraction per mesh
 
 ```sh
-cargo run --release --no-default-features --features flat-gpu --example contract
-cargo test --release --no-default-features --features flat-gpu --example contract -- --ignored
+cargo run --release --example contract
+cargo test --release --example contract -- --ignored
 ```
 
 The [consumer](../examples/shaders/contract.wesl) uses the same storage
@@ -133,7 +133,7 @@ or interpolation at those corners.
 1. Validate with the simplicial rule. Resolve the input edge handle
    and verify the expected topology revision. Both checks matter since
    an edge can keep its ID while changing its endpoints.
-2. Read a fresh offer and call [`plan_collapse`](../shaders/flat/contract.wesl).
+2. Read a fresh offer and call [`plan_collapse`](../shaders/workgroup/contract.wesl).
    Reserve one claim word per surviving vertex. Before accepting,
    check the application policy and all three handle tables. Retain
    the plan until every move is complete. Do not start another edit.
@@ -215,7 +215,7 @@ A smaller slot wins. Keep the same offers, slots and mesh until the
 entire round has finished.
 
 1. Clear the claim of each live vertex to `INVALID` and synchronize storage.
-2. Call [`collapse_claim`](../shaders/flat/collapse.wesl) for each
+2. Call [`collapse_claim`](../shaders/workgroup/collapse.wesl) for each
    eligible offer b→a. It bids for b and **all** its neighbours.
 3. Synchronize storage and use `collapse_won` to check the same slots.
    Every claimed vertex must agree. Losing bids can block other offers
@@ -250,7 +250,7 @@ Metal, up to six on one connected mesh.
 
 ## Retiring many rows at once
 
-[`begin_deletions`](../shaders/flat/compact.wesl) takes a disjoint
+[`begin_deletions`](../shaders/workgroup/compact.wesl) takes a disjoint
 range of two temporary words per original live row and prepares two
 identity maps. Give each deleted row one writer calling `mark_deleted`.
 Call `finish_deletions` uniformly and check `ok`. Discard failed plans.
@@ -353,10 +353,10 @@ in the closed neighbourhood. A pin preserves a position. Freezing a
 vertex additionally preserves its incidence. Mark seams and material
 boundaries as features before this pass.
 
-[`collapse_wedge`](../shaders/flat/policy.wesl) returns the face's
+[`collapse_wedge`](../shaders/workgroup/policy.wesl) returns the face's
 old and proposed corner indices in winding order, and the slot being
 replaced. Ignore the proposed triangle if that face disappears. Otherwise
-[`replace_corner_grid`](../shaders/flat/grid.wesl) requires both signs of
+[`replace_corner_grid`](../shaders/workgroup/grid.wesl) requires both signs of
 the oriented double areas to be equal and nonzero. Reject a span above
 2³¹−1 on either axis before subtracting signed coordinates. Both mesh
 windings work.

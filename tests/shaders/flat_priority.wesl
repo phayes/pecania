@@ -3,9 +3,9 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import mopmesh::flat::layout::mesh_desc_checked;
-import mopmesh::flat::select::{FlipState, flip_scratch, flip_select_ranked};
-import mopmesh::flat::batch::{flip_begin, flip_offer, flip_request, flip_apply, flip_end};
+import mopmesh::workgroup::layout::mesh_desc_checked;
+import mopmesh::workgroup::select::{FlipState, flip_scratch, flip_select_ranked};
+import mopmesh::workgroup::batch::{flip_begin, flip_offer, flip_request, flip_apply, flip_end};
 
 struct Params {
     mesh_count: u32,

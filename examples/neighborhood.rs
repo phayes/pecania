@@ -1,4 +1,4 @@
-//! Run: cargo run --example neighborhood
+//! Run: cargo run --features patch-gpu --example neighborhood
 #[path = "support/neighborhood.rs"]
 mod neighborhood;
 use mopmesh::{

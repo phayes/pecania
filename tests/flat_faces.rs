@@ -2,11 +2,11 @@
 #[path = "support/device.rs"]
 mod device;
 use device::{gpu_device, read_words};
-use mopmesh::flat::{
+use mopmesh::wgpu::{self, util::DeviceExt};
+use mopmesh::workgroup::{
     Batch, Counts, DESC_WORDS, FaceGeometry, FaceReport, HEADER_WORDS, MeshInput,
     gpu::{FaceQuery, GpuBatch, SetupError, TriangleBuilder},
 };
-use mopmesh::wgpu::{self, util::DeviceExt};
 
 fn storage<T: bytemuck::Pod>(device: &wgpu::Device, data: &[T]) -> wgpu::Buffer {
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

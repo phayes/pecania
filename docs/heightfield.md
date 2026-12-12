@@ -3,8 +3,8 @@
 [Host](../examples/heightfield.rs) · [Shader](../examples/shaders/heightfield.wesl) · [CPU reference and integration tests](../examples/support/heightfield_tests.rs)
 
 ```sh
-cargo run --release --no-default-features --features flat-gpu --example heightfield
-cargo test --release --no-default-features --features flat-gpu --example heightfield -- --ignored
+cargo run --release --example heightfield
+cargo test --release --example heightfield -- --ignored
 ```
 
 This example starts each tile with two triangles. It uses an existing
@@ -22,7 +22,7 @@ to 4,096 samples each and a batch to 256 tiles. The host checks those
 conditions when building a scene. It orders sample IDs by coordinates, so
 the storage order of samples has no influence on ties.
 
-[Connectivity](../src/flat.rs) stays separate from application arrays.
+[Connectivity](../src/workgroup.rs) stays separate from application arrays.
 
 - Each vertex carries a sample and its creation stencil. A face insertion
   records three parent vertex IDs. A split records two. Initial vertices
@@ -32,7 +32,7 @@ the storage order of samples has no influence on ties.
   have label 0. A split copies the label to both halves. A flip may change
   only a free diagonal.
 - A face caches its worst remaining sample, or an explicit empty result.
-  When a face changes, enqueue its local ID in a [dirty list](../shaders/flat/dirty.wesl).
+  When a face changes, enqueue its local ID in a [dirty list](../shaders/workgroup/dirty.wesl).
   More edits to the same face need no additional list slots.
 
 ## One submission
@@ -47,13 +47,13 @@ The host groups up to 16 rounds under one active list.
    counts them. The host records a 12-byte GPU copy into a separate
    indirect argument buffer. List order is immaterial because mesh
    ranges are disjoint. The list stays fixed for this group of rounds.
-2. One workgroup per active mesh runs a [parallel flip batch](../shaders/flat/batch.wesl).
-   Free edges use the [projected Delaunay test](../shaders/flat/grid.wesl).
+2. One workgroup per active mesh runs a [parallel flip batch](../shaders/workgroup/batch.wesl).
+   Free edges use the [projected Delaunay test](../shaders/workgroup/grid.wesl).
    A changing mesh waits for the next round with the affected faces marked dirty.
    A failed offer or a batch unable to make progress cannot certify convergence.
 3. For each settled mesh, recompute the worst sample on every dirty
    triangle. Compare the cached winners of **all** live faces. Use
-   [exact fractions](../shaders/flat/height.wesl), then XY order, then
+   [exact fractions](../shaders/workgroup/height.wesl), then XY order, then
    local face ID. A shared-edge sample has the same error on both sides.
    A workgroup reduction selects a single winner. At or below tolerance,
    finish. Otherwise, insert into a face or split an edge, update labels
@@ -79,7 +79,7 @@ insertion per noncorner sample is necessary. Legalization can take multiple
 batches between insertions. A finite recording budget can leave work pending.
 
 At an explicit host-planned point between iterations, the example
-[grows storage](../src/flat/gpu/growth.rs), including cached errors,
+[grows storage](../src/workgroup/gpu/growth.rs), including cached errors,
 vertices and edge labels. The dirty lists already have room for the final
 capacities. The example rebinds the larger buffers, retries tiles waiting
 for capacity, and leaves completed tiles alone. It needs no intermediate
@@ -195,11 +195,11 @@ adapter with timestamp queries. Save stdout to retain individual trials
 in microseconds. The normal example does not need timestamps.
 
 ```sh
-MOPMESH_BENCH=1 cargo test --locked --release --no-default-features --features flat-gpu \
+MOPMESH_BENCH=1 cargo test --locked --release \
     --example heightfield growing_tiles_benchmark -- --ignored --nocapture
 ```
 
-The baseline at `aefdb14` used Apple M1 Max through Metal, 64 lanes, six
+The baseline at `2989e85` used Apple M1 Max through Metal, 64 lanes, six
 warmups and 24 timed repetitions per variant. Each group of four tiles
 uses rows 0, 1, 2 and 0 from the table above. The singleton uses row 0.
 Trials interleave the six variants, balancing positions and neighboring
@@ -270,7 +270,7 @@ queues, untouched sentinel words and input states. This follows
 also rules out borrowing another pipeline's automatically inferred bind
 group, even if the binding numbers match.
 
-At `f8fd1b5` the benchmark finished with a paired comparison on 256 dirty
+At `2555926` the benchmark finished with a paired comparison on 256 dirty
 tiles at 64 rounds on the same M1 Max. Each trial uses the same shader modules,
 allocates new buffers and runs the same GPU commands. The control recreates
 the seven pipelines once per batch. Both variants warm up six times, then

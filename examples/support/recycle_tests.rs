@@ -1,7 +1,7 @@
 //! A single submission cycles through growth, contraction, reuse,
 // replay of an old handle with a fresh revision, then contraction again.
 use super::*;
-use mopmesh::flat::{Counts, INVALID};
+use mopmesh::workgroup::{Counts, INVALID};
 use wgpu::BufferUsages as Usage;
 
 const N: usize = 7;

@@ -1,6 +1,6 @@
 # Choosing between competing edits
 
-The [flip selector](../shaders/flat/select.wesl) has two entry points.
+The [flip selector](../shaders/workgroup/select.wesl) has two entry points.
 Both keep the same scratch sizes, round and fan limits, and set of statuses.
 The original `flip_select` hashes the edge ID with a seed. It needs no
 priority table. `flip_select_ranked` takes eight bytes per edge in a
@@ -66,7 +66,7 @@ MOPMESH_BENCH=1 cargo test --locked --release --all-features --lib flat_ranked_b
 
 [Insertions](../examples/shaders/insert.wesl) and [splits](../examples/shaders/split.wesl)
 need a total order across the mesh to decide which requests get space.
-[EditKeys](../shaders/flat/order.wesl) holds the locations of pairs of
+[EditKeys](../shaders/workgroup/order.wesl) holds the locations of pairs of
 u32 values. A collective merge sort produces an `EditOrder` with unique
 slots. The merge compares items from two runs by binary searching the
 other run. Each item's destination counts the items that precede it in

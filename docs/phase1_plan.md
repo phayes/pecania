@@ -377,7 +377,7 @@ harness and the validator.
   check (`runtime_shaders/spike_{a,b,b2,flat,pointers}.wesl`,
   `src/gpu/spike_{a,b,pointers}.rs`), their five GPU tests, the spike's
   own mesh layout and variant B's grouping helpers in `spike_mesh.rs`, and
-  `spike_export_wgsl`. They are last present at commit `ebabf28`.
+  `spike_export_wgsl`. They are last present at commit `02de2f1`.
 - Kept: the benchmark, which now times the legacy baseline, the library
   kernel and its benchmark-only variants; the baseline; the benchmark
   inputs; and the checks, already in `flat/validate.rs`. The file, test and
@@ -387,7 +387,7 @@ harness and the validator.
   `flat/variants.rs`) stay until a second backend has been measured, since
   two of the gate's open questions depend on them. *Changed on 9 December
   2026:* the owner had them removed at the start of phase 2. They are last
-  present at commit `b162981`; the
+  present at commit `47b749f`; the
   [spike report](spike_workgroup_mesh.md) says how to rerun the gate there.
 - `flat_export_wgsl` now also writes the Nibe link kernel, which
   `spike_export_wgsl` used to write.
@@ -415,8 +415,8 @@ Recorded while building Phase 1 (from 8 December 2026).
   rest of the descriptor, so it needs no separate per-mesh table. Word 15
   stays reserved. The layout check covers these ranges, and the caller's
   vertex, edge and face attribute ranges, for overlap.
-- **P1.1. Module and names.** The WESL is `shaders/flat/layout.wesl`
-  (`mopmesh::flat::layout`). The relation-size function takes only edge
+- **P1.1. Module and names.** The WESL is `shaders/workgroup/layout.wesl`
+  (`mopmesh::workgroup::layout`). The relation-size function takes only edge
   and face capacity, since vertices have no stored relation yet. An
   out-of-range mesh index reads as an empty descriptor rather than
   garbage. `revision` is written by the builder as 0 and never changed by
@@ -427,7 +427,7 @@ Recorded while building Phase 1 (from 8 December 2026).
   Phase 3 question. The spike's checks moved there and `spike_mesh`
   re-exports them, so the spike tests (its GPU fault-injection test
   included) now run on the promoted validator.
-- **P1.2. Quad and check.** `shaders/flat/quad.wesl` holds `quad_of`,
+- **P1.2. Quad and check.** `shaders/workgroup/quad.wesl` holds `quad_of`,
   `edge_joined` and `flip_quad`, and the per-edge status codes. `Quad`
   carries `ok` and a `status`: boundary, degenerate, or invalid topology,
   which covers a missing pair of faces, a face out of range, a face that
@@ -453,7 +453,7 @@ Recorded while building Phase 1 (from 8 December 2026).
   library's were different types. At the owner's request niffer now maps
   nested package names onto the mounted package (`SharedPackages` in
   `/opt/niffer/src/compile.rs`), and `niffer` was reinstalled.
-- **P1.3. Selection** is `shaders/flat/select.wesl`: `FlipScratch` (from
+- **P1.3. Selection** is `shaders/workgroup/select.wesl`: `FlipScratch` (from
   the descriptor, rather than from the mesh buffer and mesh index),
   `FlipState`, `FlipCandidate`, `flip_bid`, the scratch sizes and
   `flip_select(mesh, claims, edits, d, s, rounds, seed, fan_limit, state,
@@ -468,7 +468,7 @@ Recorded while building Phase 1 (from 8 December 2026).
   the batch functions around it. The CPU model (`src/gpu/flat/model.rs`)
   mirrors the WESL step by step, round budget included, and a test shows
   that its rounds pick the same set as greedy selection in bid order.
-- **P1.4. Batch functions** are `shaders/flat/batch.wesl`. Differences
+- **P1.4. Batch functions** are `shaders/workgroup/batch.wesl`. Differences
   from the sample kernel: `flip_begin` takes a `pass_index` (0 resets the
   dispatch's totals); `flip_select` lives in `select.wesl` and takes the
   fan limit (`FLIP_FAN_LIMIT` = 4,096 is the suggested value);
@@ -538,8 +538,8 @@ Recorded while building Phase 1 (from 8 December 2026).
   at commit `506cd15` or later, which links a package imported by both the
   library and a test once.
 - **P1.4. Library imports use `super::`**, like the legacy modules, so the
-  same files link as `mopmesh::flat::…` for consumers and niffer and as
-  `package::shaders::flat::…` from `runtime_shaders`.
+  same files link as `mopmesh::workgroup::…` for consumers and niffer and as
+  `package::shaders::workgroup::…` from `runtime_shaders`.
 - **P1.7. Two settle schedules against A.** The library kernel's settle
   was timed two ways:
   - the way variant A runs: one dispatch per batch, the seed set to the

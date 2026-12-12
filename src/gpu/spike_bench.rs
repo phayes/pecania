@@ -399,7 +399,7 @@ fn print_row(input: &str, meshes: usize, faces: usize, kernel: &str, out: &Outco
     );
 }
 
-/// Run: `MOPMESH_BENCH=1 cargo test --release --lib spike_workgroup_mesh_benchmark -- --ignored --nocapture`.
+/// Run: `MOPMESH_BENCH=1 cargo test --release --features patch-gpu --lib spike_workgroup_mesh_benchmark -- --ignored --nocapture`.
 /// Without `MOPMESH_BENCH` it returns at once. Settings, all optional:
 /// - `MOPMESH_BENCH_FACES`: target faces per mesh, default `8192`.
 /// - `SPIKE_BATCHES`: comma-separated meshes per batch, default `1,8,64,256`.

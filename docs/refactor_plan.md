@@ -1,14 +1,14 @@
 # Refactor plan: two tiers on one flat kernel
 
-Updated 12 December 2026. The branch passed the Phase 1 Metal gate and
+Updated 12 December 2026. MOPMesh passed the Phase 1 Metal gate and
 implemented [Phase 2 tasks](phase2_plan.md#tasks) through P2.6, including
 CPU and GPU validation of packed meshes. [Gate A](workgroup_gate_a.md)
 measured this work on Metal. The second hardware
 backend (0.4) remains open. The [roadmap](../ROADMAP.md) tracks delivery.
 The [implementation notes](workgroup_next.md) cover the Phase 3 batch
-API, packaged kernels, optional `flat-gpu` Rust runtime and examples
+API, packaged kernels, default `workgroup-gpu` Rust runtime and examples
 through GPU refinement and coarsening. The [first Phase 4 experiment](device_pair.md)
-checks overlapping patches. The original patch runtime remains the default.
+checks overlapping patches. Enable `patch-gpu` for the original patch runtime.
 
 ## Bottom line
 
@@ -109,7 +109,7 @@ behind the first three decisions.
    batch's edits, which ones are admitted must not depend on scheduling. The
    spike appends candidates in whatever order lanes reach an atomic counter,
    so admitting "in lane order" over that list would not be stable. Admission
-   follows the stable request key in [fixed-cost reservation](../shaders/flat/growth.wesl).
+   follows the stable request key in [fixed-cost reservation](../shaders/workgroup/growth.wesl).
    The [refinement measurements](heightfield.md#timing-independent-tiles)
    include growth. They do not isolate the cost of sorting competing requests.
 5. **Shader dependencies.** Register `mopmesh::shader_packages()` with
@@ -139,7 +139,7 @@ detailed on purpose; each gets its own plan when it starts.
     - `runtime_shaders/nibe_link.wesl` exercises reductions and storage
       pointers on Metal. `tests/nibe_package.rs` checks the linked names,
       GPU results and scratch exhaustion.
-    - The [read-only example](../examples/shaders/flat_counts.wesl) calls
+    - The [read-only example](../examples/shaders/workgroup_counts.wesl) calls
       Nibe through the public MOPMesh reduction and reads the allocator
       status through `workgroup`. The [flip consumer](../tests/shaders/flat_consumer.wesl)
       exercises the read-write path.
@@ -163,8 +163,8 @@ detailed on purpose; each gets its own plan when it starts.
     DX12, on a discrete GPU if one is available. Needs hardware from the
     owner. The benchmark now times the legacy baseline and the library
     kernel. To time the library kernel's benchmark-only variants as well,
-    run it at commit `b162981`, with Nibe at `795a0b4`; for the spike's
-    variants A and B, at commit `ebabf28`.
+    run it at commit `47b749f`, with Nibe at `795a0b4`; for the spike's
+    variants A and B, at commit `02de2f1`.
 
 0.5 **Workgroup zero-fill.** MOPMesh's pipelines turn off wgpu's zero-fill of
     workgroup memory; `workgroup::scratch` arenas rely on it. Make the
@@ -257,9 +257,9 @@ owner's decisions on open decisions 1 to 3 (8 December 2026).
     harness.
     - *Done on 9 December 2026*, after the owner accepted the benchmark
       gate's result. The spike kernels are last present at commit
-      `ebabf28`. The library kernel's benchmark-only variants were
+      `02de2f1`. The library kernel's benchmark-only variants were
       removed the same day, at the start of Phase 2, and are last present
-      at commit `b162981`. Details are in the
+      at commit `47b749f`. Details are in the
       [phase 1 plan](phase1_plan.md).
 
 1.12 **State the input contract in the flip modules.** Decision 9, in the
@@ -290,7 +290,7 @@ mixed batches, and its benchmark is within noise of the spike's variant A.
 2.2 **Attributes.** One value per mesh-local ID, in the caller's arrays at a
     per-mesh base. Edits report what they created and changed so the
     caller's kernel can initialise, transfer or invalidate values.
-    [Flip rows and corner sources](../shaders/flat/policy.wesl) are available.
+    [Flip rows and corner sources](../shaders/workgroup/policy.wesl) are available.
 
 2.3 **Constraints.** Protected edges and vertices that flips, splits and
     insertions respect, and how a constraint passes to the pieces of a split
@@ -304,7 +304,7 @@ mixed batches, and its benchmark is within noise of the spike's variant A.
       attributes and provenance records. A batch decides admission before it
       writes anything, in the stable order of open decision 4. A refused
       edit changes nothing and leaks no IDs. For fixed costs, [ordered
-      ranks](../shaders/flat/growth.wesl) reserve all kinds together
+      ranks](../shaders/workgroup/growth.wesl) reserve all kinds together
       using Nibe's `allocate_ranges_ordered`.
     - *Initialise* the new rows and attributes.
     - *Commit* the rewrites of existing rows.
@@ -322,15 +322,15 @@ mixed batches, and its benchmark is within noise of the spike's variant A.
     faces. Each must write the new rows of all four relations, rewrite the
     faces it keeps and the edge-to-face entries of the surrounding edges,
     set the incident-edge entries, pass on constraints, and emit provenance
-    (parent and new IDs) and dirty marks. [Face insertion](../shaders/flat/insert.wesl)
-    and [edge splitting](../shaders/flat/split.wesl) have integer-grid
+    (parent and new IDs) and dirty marks. [Face insertion](../shaders/workgroup/insert.wesl)
+    and [edge splitting](../shaders/workgroup/split.wesl) have integer-grid
     examples. Boundary edges consume two new edges and one additional
     face, with a separate fixed-cost round.
 
 2.6 **Building a mesh.** The Phase 1 builder gains the current validation
     (oriented manifold, no repeated corners, opposite-winding pairs
     [allowed](phase2_plan.md#6-what-a-valid-mesh-is)) and spare
-    capacity. The [workgroup builder](../shaders/flat/build.wesl) constructs
+    capacity. The [workgroup builder](../shaders/workgroup/build.wesl) constructs
     small meshes from GPU count and triangle rows. The same validation, as a function on its own, is the CPU
     validator of decision 9: it checks a packed buffer a caller did not
     build with the builder, descriptors included. The layout check must
@@ -351,11 +351,11 @@ mixed batches, and its benchmark is within noise of the spike's variant A.
 
 2.7 **Refinement on top of the edits.** These are separate pieces of work,
     not consequences of 2.5, and the heightfield example needs all of them:
-    [exact orientation and in-circle predicates](../shaders/flat/grid.wesl)
+    [exact orientation and in-circle predicates](../shaders/workgroup/grid.wesl)
     in the projected plane (implemented for a bounded integer grid),
     [constraint recovery](segment_recovery.md) between existing vertices,
-    parent-to-child refinement, [capacity growth](../src/flat/gpu/growth.rs)
-    between dispatches (implemented), [selective face processing](../shaders/flat/dirty.wesl)
+    parent-to-child refinement, [capacity growth](../src/workgroup/gpu/growth.rs)
+    between dispatches (implemented), [selective face processing](../shaders/workgroup/dirty.wesl)
     and dirty marks for position-only changes (implemented for faces).
 
 2.8 **Collapses.** After refinement, the [edge contraction example](collapse.md)
@@ -394,7 +394,7 @@ preserves parent triangles in projection, including per-side attributes.
     feature. The CPU validator and layout check are not such code: callers
     with unverified input need them, so they become public here, with the
     builder. Brought forward after Gate A in the experimental
-    [flat API](../src/flat.rs).
+    [workgroup API](../src/workgroup.rs).
 
 ### Phase 4: the device tier on the kernel
 
@@ -444,8 +444,8 @@ win and why.
 
 The first row uses the standalone `workgroup` package. Other paths are
 relative to `nibe_gpu`. The table includes possible extensions as well as
-the modules already used. [Projected predicates](../shaders/flat/grid.wesl)
-and [height errors](../shaders/flat/height.wesl) implement their own
+the modules already used. [Projected predicates](../shaders/workgroup/grid.wesl)
+and [height errors](../shaders/workgroup/height.wesl) implement their own
 domain checks and use wider integer arithmetic for exact comparisons.
 
 | Need | Module | Notes |

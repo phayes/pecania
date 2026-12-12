@@ -1130,7 +1130,7 @@ fn flat_delaunay_settles_in_one_dispatch() {
 /// `MOPMESH_WGSL_EXPORT`, or to `flat-wgsl` in the build
 /// script's output directory if it is unset, and prints the directory.
 ///
-/// Run: `MOPMESH_WGSL_EXPORT=target/flat-wgsl cargo test --release --lib
+/// Run: `MOPMESH_WGSL_EXPORT=target/flat-wgsl cargo test --release --features patch-gpu --lib
 /// flat_export_wgsl -- --ignored --nocapture`, then
 /// `python3 /opt/nibe/tools/tint-check/check.py target/flat-wgsl` and
 /// `tint --format wgsl -o /dev/null` on each file. Use a new or empty
@@ -1159,7 +1159,7 @@ fn flat_export_wgsl() {
     write("flat_grid.wgsl", &link_test_shader("flat_grid"));
     write("flat_height.wgsl", &link_test_shader("flat_height"));
     for (name, read_only) in [
-        ("flat_counts", true),
+        ("workgroup_counts", true),
         ("generated", false),
         ("contract", false),
         ("coarsen", false),

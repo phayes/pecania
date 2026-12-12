@@ -7,8 +7,8 @@ meshes, no GPU timestamp queries, no allocation counts. That baseline is in
 [the baseline report](baseline_benchmark.md).
 
 ```sh
-cargo run --release --example bench_alum            # grids 128, 512, 1024
-cargo run --release --example bench_alum 256 2048   # custom grid sizes
+cargo run --release --features patch-gpu --example bench_alum            # grids 128, 512, 1024
+cargo run --release --features patch-gpu --example bench_alum 256 2048   # custom grid sizes
 ```
 
 ## Method
@@ -54,7 +54,7 @@ prints it as "build (GPU, + input)". The stage breakdown and split comparison
 below come from the internal benchmark:
 
 ```sh
-MOPMESH_BENCH=1 cargo test --release --lib gpu_build_benchmark -- --ignored --nocapture
+MOPMESH_BENCH=1 cargo test --release --features patch-gpu --lib gpu_build_benchmark -- --ignored --nocapture
 ```
 
 Apple M1 Max, Metal, patch size 128, median of 7 runs, 2026-11-26. This run

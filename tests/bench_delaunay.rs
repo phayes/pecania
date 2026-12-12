@@ -3,7 +3,7 @@
 //! number of batches, the edges flipped, and the time spent running batches
 //! (submit to completion; reading statuses back is not counted).
 //!
-//! Run: `MOPMESH_BENCH=1 cargo test --release --test bench_delaunay -- --ignored --nocapture`.
+//! Run: `MOPMESH_BENCH=1 cargo test --release --features patch-gpu --test bench_delaunay -- --ignored --nocapture`.
 //! Settings, all optional:
 //! - `MOPMESH_BENCH_SIDES`: grid sides in vertices, default `513,1025`
 //!   (about 524 K and 2.1 M faces).

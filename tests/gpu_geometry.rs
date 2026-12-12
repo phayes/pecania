@@ -23,7 +23,7 @@ struct Queries {
 
 // Explicit opt-in: a missing adapter is a failure, never a silent successful test.
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --test gpu_geometry -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --test gpu_geometry -- --ignored --nocapture"]
 fn gpu_geometry_matches_reference() {
     let (device, queue) = gpu_device();
     let queries = Queries {
@@ -114,7 +114,7 @@ fn gpu_geometry_matches_reference() {
 
 /// Edge and face attributes upload, round-trip and accept slice writes.
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --test gpu_geometry -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --test gpu_geometry -- --ignored --nocapture"]
 fn gpu_edge_and_face_attributes_round_trip() {
     let (device, queue) = gpu_device();
     let (positions, triangles) = fixtures::grid(5);

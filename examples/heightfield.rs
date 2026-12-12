@@ -1,6 +1,6 @@
 //! Adaptive refinement of a sampled heightfield. One encoder, one
 //! submission and one readback for a batch of independent tiles.
-//! Run with `cargo run --release --no-default-features --features flat-gpu --example heightfield`.
+//! Run with `cargo run --release --example heightfield`.
 #[cfg(test)]
 #[path = "support/heightfield_bench.rs"]
 mod benchmark;
@@ -13,11 +13,11 @@ mod tests;
 use bytemuck::{Pod, Zeroable};
 use mopmesh::{
     ElementKind,
-    flat::{
+    wgpu::{self, Buffer, BufferUsages as Usage},
+    workgroup::{
         Batch, Counts, INVALID, MeshInput, ValidationReport,
         gpu::{AttributeCopy, GpuBatch, Validator},
     },
-    wgpu::{self, Buffer, BufferUsages as Usage},
 };
 use std::{collections::BTreeMap, num::NonZeroU32};
 use support::{Kernel, storage};

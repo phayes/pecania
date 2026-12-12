@@ -1,6 +1,6 @@
 //! Adapt test inputs with float positions to the public topology packer.
-pub use crate::flat::layout::*;
-use crate::flat::{Batch, Counts, MeshInput as TopologyInput};
+pub use crate::workgroup::layout::*;
+use crate::workgroup::{Batch, Counts, MeshInput as TopologyInput};
 
 /// One mesh to lay out.
 #[derive(Clone, Copy, Debug)]

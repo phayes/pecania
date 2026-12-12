@@ -2,7 +2,7 @@
 //! and warm query times on the patch arena against the unpartitioned
 //! [`FlatMesh`] twins, on generated, shuffled and OBJ meshes. Not a pass/fail test.
 //!
-//! Run: `MOPMESH_BENCH=1 cargo test --release --lib gpu_baseline_benchmark -- --ignored --nocapture`.
+//! Run: `MOPMESH_BENCH=1 cargo test --release --features patch-gpu --lib gpu_baseline_benchmark -- --ignored --nocapture`.
 //! Without `MOPMESH_BENCH` it returns at once. Settings, all optional:
 //! - `MOPMESH_BENCH_FACES`: comma-separated target face counts for the
 //!   generated meshes, default `32768,524288,2097152`.

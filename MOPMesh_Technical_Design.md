@@ -198,7 +198,7 @@ word per entry:
   Isolated vertices hold `INVALID`. Edits repair affected entries.
 - The four relations share one packed buffer with the header and one
   descriptor per mesh. Flip claims and edit scratch use two additional
-  buffers. The [layout module](shaders/flat/layout.wesl) defines the format.
+  buffers. The [layout module](shaders/workgroup/layout.wesl) defines the format.
 
 The spike measured 36 bytes of topology per face in this layout, before the
 incident-edge words and any spare capacity.

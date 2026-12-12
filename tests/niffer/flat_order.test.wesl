@@ -1,5 +1,5 @@
-import mopmesh::flat::layout::INVALID;
-import mopmesh::flat::order::{
+import mopmesh::workgroup::layout::INVALID;
+import mopmesh::workgroup::order::{
     edit_keys, set_edit_key, sort_edits, edit_slot, edit_item,
 };
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};

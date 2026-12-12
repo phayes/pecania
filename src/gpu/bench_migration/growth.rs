@@ -4,7 +4,7 @@
 //! and its neighbours, how large collapse footprints get, and how often a
 //! patch would run out of room and need slicing.
 //!
-//! Run: `MOPMESH_BENCH=1 cargo test --release --lib growth_simulation -- --ignored --nocapture`.
+//! Run: `MOPMESH_BENCH=1 cargo test --release --features patch-gpu --lib growth_simulation -- --ignored --nocapture`.
 //! Without `MOPMESH_BENCH` it returns at once. Settings, all optional:
 //! - `MOPMESH_BENCH_FACES`: comma-separated target face counts, default
 //!   `32768`.

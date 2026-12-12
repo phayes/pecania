@@ -3,15 +3,15 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import mopmesh::flat::layout::{MeshDesc, mesh_desc_checked, mesh_desc_checked_rows, set_mesh_revision};
-import mopmesh::flat::build::{BuildReport, BUILD_OK};
-import mopmesh::flat::validate::{ValidationReport, VALIDATION_OK};
-import mopmesh::flat::grid::delaunay_grid;
-import mopmesh::flat::select::{FlipState, flip_scratch, flip_select};
-import mopmesh::flat::batch::{
+import mopmesh::workgroup::layout::{MeshDesc, mesh_desc_checked, mesh_desc_checked_rows, set_mesh_revision};
+import mopmesh::workgroup::build::{BuildReport, BUILD_OK};
+import mopmesh::workgroup::validate::{ValidationReport, VALIDATION_OK};
+import mopmesh::workgroup::grid::delaunay_grid;
+import mopmesh::workgroup::select::{FlipState, flip_scratch, flip_select};
+import mopmesh::workgroup::batch::{
     flip_begin, flip_offer, flip_request, flip_apply, flip_end, FLIP_RESULT_REQUESTED, FLIP_RESULT_FLIPPED,
 };
-import mopmesh::flat::draw::{DrawIndexed, write_draw_indices};
+import mopmesh::workgroup::draw::{DrawIndexed, write_draw_indices};
 
 struct Outcome {
     attempted: u32,

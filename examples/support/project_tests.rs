@@ -1,7 +1,7 @@
 //! Check every placement verdict on disks with an independently built
 //! ordered boundary. The shader walks the packed fan in stored order.
 use super::*;
-use mopmesh::flat::{Counts, INVALID};
+use mopmesh::workgroup::{Counts, INVALID};
 use tests::ends;
 
 fn inspect(scene: &Scene, lanes: u32) -> Vec<[u32; 4]> {

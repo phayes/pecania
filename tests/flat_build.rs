@@ -2,12 +2,12 @@
 #[path = "support/device.rs"]
 mod device;
 use device::{gpu_device, read_words};
-use mopmesh::flat::{
+use mopmesh::wgpu::{self, BufferUsages as Usage, util::DeviceExt};
+use mopmesh::workgroup::{
     Batch, BatchLayout, BuildFailure as Failure, BuildReport as Report, Counts, INVALID, MeshInput,
     ValidationReport,
     gpu::{GpuBatch, SetupError, TriangleBuffers, TriangleBuilder, Validator},
 };
-use mopmesh::wgpu::{self, BufferUsages as Usage, util::DeviceExt};
 
 fn storage<T: bytemuck::Pod>(device: &wgpu::Device, data: &[T]) -> wgpu::Buffer {
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -46,7 +46,7 @@ fn grid(n: u32) -> Vec<[u32; 3]> {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn matches_cpu_edge_ids_orientations_and_seeds_at_every_lane_count() {
-    use mopmesh::flat::{DESC_WORDS, HEADER_WORDS};
+    use mopmesh::workgroup::{DESC_WORDS, HEADER_WORDS};
     let (device, queue) = gpu_device();
     let grid = grid(19);
     let fan: Vec<_> = (0..137).map(|i| [0, 1 + i, 1 + (i + 1) % 137]).collect();
@@ -381,7 +381,7 @@ fn short_workgroup_scratch_or_index_binding_does_not_touch_the_destination() {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn mixed_build_writes_only_live_rows_and_leaves_dirty_spare_capacity_alone() {
-    use mopmesh::flat::{DESC_WORDS, HEADER_WORDS};
+    use mopmesh::workgroup::{DESC_WORDS, HEADER_WORDS};
     let (device, queue) = gpu_device();
     let room = Counts {
         vertices: 7,
@@ -479,7 +479,7 @@ fn mixed_build_writes_only_live_rows_and_leaves_dirty_spare_capacity_alone() {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn host_upload_and_gpu_build_share_only_ordered_scratch() {
-    use mopmesh::flat::gpu::BatchScratch;
+    use mopmesh::workgroup::gpu::BatchScratch;
     let (device, queue) = gpu_device();
     // The maximum number of claim words belongs to the first batch.
     // The maximum number of edit words belongs to the second.

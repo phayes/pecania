@@ -875,7 +875,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn each_edge_flips_like_alum_or_is_rejected_unchanged() {
         let gpu = Gpu::new();
         let mut seen = std::collections::BTreeSet::new();
@@ -953,7 +953,7 @@ mod tests {
     /// `EdgeFlipQuery::encode`: edges across patch borders flip too. Patches
     /// may exchange elements, so only the triangles are compared.
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn each_edge_flips_like_alum_across_patch_borders() {
         let gpu = Gpu::new();
         let mut seen = std::collections::BTreeSet::new();
@@ -1096,7 +1096,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn flipping_twice_restores_the_mesh_and_counts_versions() {
         let gpu = Gpu::new();
         let capacity = EditCapacity::default();
@@ -1146,7 +1146,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn repeated_flips_need_no_spare_slots() {
         // With no spare slots at all, each flip rewrites its own edge and
         // faces, so the masks and owner tables never change.
@@ -1319,7 +1319,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn batches_flip_exactly_the_predicted_winners_like_alum() {
         let gpu = Gpu::new();
         let capacity = EditCapacity::new(1.0).unwrap();
@@ -1472,7 +1472,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn batches_in_patches_larger_than_one_staging_chunk_flip_as_predicted() {
         // A 31 x 31 grid in one patch holds 2,610 edges: several chunks of
         // the edge slots the claim stage stages at a time.
@@ -1534,7 +1534,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn retrying_lost_claims_eventually_flips_every_valid_diagonal() {
         let gpu = Gpu::new();
         let (positions, triangles) = fixtures::grid(9);
@@ -1612,7 +1612,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn batches_without_spare_slots_flip_as_predicted() {
         // With no spare slots, every flip rewrites its own edge and faces.
         let gpu = Gpu::new();
@@ -1644,7 +1644,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn empty_batches_record_nothing_but_count_a_version() {
         let gpu = Gpu::new();
         let (_, mesh, _) = single_patch_grid();

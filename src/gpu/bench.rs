@@ -1,7 +1,7 @@
 //! Release-mode benchmark of the GPU build against the CPU build plus upload,
 //! and of query times on each patch split. Not a pass/fail test.
 //!
-//! Run: `MOPMESH_BENCH=1 cargo test --release --lib gpu_build_benchmark -- --ignored --nocapture`.
+//! Run: `MOPMESH_BENCH=1 cargo test --release --features patch-gpu --lib gpu_build_benchmark -- --ignored --nocapture`.
 //! Without `MOPMESH_BENCH` it returns at once, so `--include-ignored` test runs
 //! stay fast.
 //! Grid sizes come from `MOPMESH_BENCH_GRIDS` (comma-separated vertex counts per

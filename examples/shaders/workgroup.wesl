@@ -5,14 +5,14 @@ public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import mopmesh::flat::validate::{ValidationReport, VALIDATION_OK};
-import mopmesh::flat::layout::{MeshDesc, mesh_desc_checked, mesh_desc_checked_rows, set_mesh_revision};
-import mopmesh::flat::reduce::{TopologyCounts, mesh_topology_counts};
-import mopmesh::flat::quad::Quad;
-import mopmesh::flat::grid::delaunay_grid;
-import mopmesh::flat::policy::{flip_rows, flip_corners, FlipProtection, flip_allowed};
-import mopmesh::flat::select::{FlipState, flip_scratch, flip_select};
-import mopmesh::flat::batch::{
+import mopmesh::workgroup::validate::{ValidationReport, VALIDATION_OK};
+import mopmesh::workgroup::layout::{MeshDesc, mesh_desc_checked, mesh_desc_checked_rows, set_mesh_revision};
+import mopmesh::workgroup::reduce::{TopologyCounts, mesh_topology_counts};
+import mopmesh::workgroup::quad::Quad;
+import mopmesh::workgroup::grid::delaunay_grid;
+import mopmesh::workgroup::policy::{flip_rows, flip_corners, FlipProtection, flip_allowed};
+import mopmesh::workgroup::select::{FlipState, flip_scratch, flip_select};
+import mopmesh::workgroup::batch::{
     FLIP_FAN_LIMIT, FLIP_RESULT_FLIPPED, flip_begin, flip_offer, flip_request,
     flip_candidate_count, flip_selected, flip_apply_one, flip_applied, flip_end,
 };

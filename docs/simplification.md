@@ -17,7 +17,7 @@ as derived below. Keep the cost separate from hard limits. For example,
 weights alongside explicit vertex and border locks. In this example
 the placement rule enforces locks before the cost ranks the survivors.
 
-[`flat::qem`](../shaders/flat/qem.wesl) is a binding-free set of value
+[`mopmesh::workgroup::qem`](../shaders/workgroup/qem.wesl) is a binding-free set of value
 functions for small meshes. It evaluates the sum of squared plane
 residuals and an optional penalty for a scalar vertex attribute such
 as luminance. The application keeps one `GridQuadric` per live cluster.
@@ -100,8 +100,8 @@ cargo test --release --locked --no-default-features --test flat_qem -- --include
 ## One GPU submission
 
 ```sh
-cargo run --release --locked --no-default-features --features flat-gpu --example simplify
-cargo test --release --locked --no-default-features --features flat-gpu --example simplify -- --include-ignored
+cargo run --release --locked --example simplify
+cargo test --release --locked --example simplify -- --include-ignored
 ```
 
 The [example](../examples/simplify.rs) builds small, embedded integer

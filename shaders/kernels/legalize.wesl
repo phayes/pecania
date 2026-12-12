@@ -6,13 +6,13 @@ public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import nibe_gpu::geom::predicates::orient2d_grid;
-import super::super::flat::layout::{MeshDesc, mesh_desc_checked, set_mesh_revision};
-import super::super::flat::validate::{ValidationState, VALIDATION_OK, validate_mesh};
-import super::super::flat::face::checked_face;
-import super::super::flat::grid::delaunay_grid;
-import super::super::flat::quad::Quad;
-import super::super::flat::select::{FlipState, flip_scratch, flip_select};
-import super::super::flat::batch::{
+import super::super::workgroup::layout::{MeshDesc, mesh_desc_checked, set_mesh_revision};
+import super::super::workgroup::validate::{ValidationState, VALIDATION_OK, validate_mesh};
+import super::super::workgroup::face::checked_face;
+import super::super::workgroup::grid::delaunay_grid;
+import super::super::workgroup::quad::Quad;
+import super::super::workgroup::select::{FlipState, flip_scratch, flip_select};
+import super::super::workgroup::batch::{
     flip_begin, flip_offer, flip_request, flip_candidate_count, flip_apply, flip_end,
 };
 

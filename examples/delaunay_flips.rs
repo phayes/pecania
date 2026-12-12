@@ -4,7 +4,7 @@
 //! then runs queries on the edited mesh: results from before the flips are
 //! rejected, and recomputed ones describe the new triangles.
 //!
-//! Run with `cargo run --example delaunay_flips` on a machine with a GPU adapter.
+//! Run with `cargo run --features patch-gpu --example delaunay_flips` on a machine with a GPU adapter.
 #[path = "support/delaunay.rs"]
 mod delaunay;
 use mopmesh::gpu::{

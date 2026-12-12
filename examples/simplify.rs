@@ -1,5 +1,5 @@
 //! Bounded endpoint simplification. Each mesh has a separate cost budget.
-//! cargo run --release --no-default-features --features flat-gpu --example simplify
+//! cargo run --release --example simplify
 #[path = "support/scene.rs"]
 mod scene;
 #[path = "support/workgroup.rs"]
@@ -7,11 +7,11 @@ mod support;
 
 use bytemuck::{Pod, Zeroable};
 use mopmesh::{
-    flat::{
+    wgpu,
+    workgroup::{
         Batch, Counts, MeshInput, ValidationReport, ValidationRules,
         gpu::{GpuBatch, Validator},
     },
-    wgpu,
 };
 use scene::Scene;
 use support::{Kernel, storage, take};

@@ -1,5 +1,5 @@
 //! Shared storage for the contraction and simplification consumers.
-use mopmesh::flat::Batch;
+use mopmesh::workgroup::Batch;
 
 pub struct Scene {
     pub topology: Batch,

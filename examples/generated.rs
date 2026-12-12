@@ -1,15 +1,15 @@
 //! Build, select jobs, edit, validate and render entirely on the GPU.
-//! cargo run --release --no-default-features --features flat-gpu --example generated
+//! cargo run --release --example generated
 #[path = "support/render.rs"]
 mod render;
 #[path = "support/workgroup.rs"]
 mod support;
 use mopmesh::{
-    flat::{
+    wgpu::{self, BufferUsages as Usage},
+    workgroup::{
         BuildFailure, BuildReport, Counts, INVALID, ValidationReport,
         gpu::{GpuBatch, TriangleBuilder, Validator},
     },
-    wgpu::{self, BufferUsages as Usage},
 };
 use support::{Kernel, storage, take};
 use workgroup::config::WorkgroupConfig;

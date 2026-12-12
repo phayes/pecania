@@ -13,7 +13,7 @@ use mopmesh::{
 use wgpu::util::DeviceExt;
 
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --test gpu_flip_consumer -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --test gpu_flip_consumer -- --ignored --nocapture"]
 fn downstream_kernel_flips_only_shortening_edges_like_the_library() {
     let (device, queue) = gpu_device();
     let consumer = consumer_pipeline(&device);
@@ -115,7 +115,7 @@ fn downstream_kernel_flips_only_shortening_edges_like_the_library() {
 /// Checks that the example reports flips with no shared vertices per batch,
 /// and that replaying those flips satisfies its angle rule within 64 batches.
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --test gpu_flip_consumer -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --test gpu_flip_consumer -- --ignored --nocapture"]
 fn delaunay_example_settles_on_a_delaunay_mesh_with_disjoint_flips() {
     let (device, queue) = gpu_device();
     let (mesh, positions, mut triangles) = delaunay::skewed_grid(11, 256);
@@ -258,7 +258,7 @@ fn crossing_violations(side: u32, patch_size: usize) -> usize {
 /// At the default patch size and capacity, flips across patch borders let
 /// the example settle multi-patch grids completely.
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --test gpu_flip_consumer -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --test gpu_flip_consumer -- --ignored --nocapture"]
 fn delaunay_example_settles_across_patch_borders() {
     for side in [65, 129] {
         assert!(
@@ -278,7 +278,7 @@ fn delaunay_example_settles_across_patch_borders() {
 /// Small patches can run out of room, which must be reported rather than
 /// look settled, and must leave a valid mesh.
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --test gpu_flip_consumer -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --test gpu_flip_consumer -- --ignored --nocapture"]
 fn delaunay_example_reports_patches_out_of_room() {
     let s = settle(65, 16);
     let left = violating_edges(&s.triangles, &s.positions);

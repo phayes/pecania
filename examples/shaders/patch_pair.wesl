@@ -6,14 +6,14 @@ public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32, reduce_or_u32};
 import workgroup::scratch::scratch_max_missing;
-import mopmesh::flat::layout::{
+import mopmesh::workgroup::layout::{
     INVALID, MeshDesc, mesh_desc_checked_rows, edge_vertices, face_edges,
     MeshWords, set_mesh_growth, set_edge_vertices, set_edge_faces, set_face_edges,
     set_vertex_edge, vertex_edge, edge_faces,
 };
-import mopmesh::flat::split::{SplitOffer, split_offer, split_delta, split_initialize, split_commit};
-import mopmesh::flat::query::{face_corners, edge_is_boundary};
-import mopmesh::flat::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
+import mopmesh::workgroup::split::{SplitOffer, split_offer, split_delta, split_initialize, split_commit};
+import mopmesh::workgroup::query::{face_corners, edge_is_boundary};
+import mopmesh::workgroup::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
 
 @group(0) @binding(0) var<storage, read_write> patches: array<u32>;
 // Global ID, owner (0 or 1), snapshot revision, payload. Edge tag bit

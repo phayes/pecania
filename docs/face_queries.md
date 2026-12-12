@@ -8,8 +8,8 @@ for fan walks, reductions or writes to connectivity.
 ## Experiment
 
 ```sh
-MOPMESH_BENCH=1 cargo test --locked --release --lib flat_face_rows_benchmark -- --ignored --nocapture
-cargo test --locked --release --lib face_schedules_match_cpu -- --ignored
+MOPMESH_BENCH=1 cargo test --locked --release --features patch-gpu --lib flat_face_rows_benchmark -- --ignored --nocapture
+cargo test --locked --release --features patch-gpu --lib face_schedules_match_cpu -- --ignored
 ```
 
 The [harness](../src/gpu/flat/face_rows.rs) times a [face query](../shaders/kernels/faces.wesl)
@@ -81,7 +81,7 @@ overallocated layouts, and keep the schedule reusable when live counts
 change on the GPU. Do not promise a universal cutoff from one adapter.
 The device-tier comparison and second physical backend remain open.
 
-The [prepared query](../src/flat/gpu/faces.rs) budgets 256 extra groups
+The [prepared query](../src/workgroup/gpu/faces.rs) budgets 256 extra groups
 by default, subject to dispatch and storage limits. The target work per
 group is the larger of the lane count and total face capacity divided
 by the budget, rounded up. Round each individual capacity up to a

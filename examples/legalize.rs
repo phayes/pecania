@@ -1,10 +1,10 @@
 //! Change only one of two projected quads. No custom shader required.
-//! cargo run --release --no-default-features --features flat-gpu --example legalize
+//! cargo run --release --example legalize
 #[path = "support/buffers.rs"]
 mod buffers;
 
 use buffers::{device, finish, storage, take};
-use mopmesh::flat::{
+use mopmesh::workgroup::{
     Batch, LegalizationReport, MeshInput, SummaryReport,
     gpu::{GpuBatch, GridLegalizer, Summarizer},
 };

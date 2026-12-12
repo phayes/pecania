@@ -1,4 +1,4 @@
-//! Run: cargo run --example weighted_boundary
+//! Run: cargo run --features patch-gpu --example weighted_boundary
 #[path = "support/boundary.rs"]
 mod boundary;
 use mopmesh::{

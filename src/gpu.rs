@@ -657,7 +657,7 @@ mod tests {
     // Checks the comparison harness end to end: the uploaded arena, read back
     // from the GPU, equals the CPU reference words for every fixture.
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn uploaded_arena_matches_the_cpu_reference() {
         let (device, queue) = test_support::device(wgpu::Limits::default());
         let limits = device.limits();

@@ -1,9 +1,9 @@
 // Checks the edge quad, the existing-edge check and the single flip on small
 // meshes built in a setup step by `flat_support::build_mesh`.
-import mopmesh::flat::layout::{
+import mopmesh::workgroup::layout::{
     INVALID, mesh_desc, vertex_edge, set_vertex_edge, pack_face_edge, packed_start, packed_end,
 };
-import mopmesh::flat::quad::{
+import mopmesh::workgroup::quad::{
     FLIP_BOUNDARY, FLIP_DEGENERATE, FLIP_INVALID_TOPOLOGY, JOIN_NO, JOIN_YES, JOIN_LIMIT,
     quad_of, edge_joined, flip_quad,
 };

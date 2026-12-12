@@ -4,8 +4,8 @@ public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import super::super::flat::layout::mesh_desc_checked_rows;
-import super::super::flat::reduce::{TopologyCounts, mesh_topology_counts};
+import super::super::workgroup::layout::mesh_desc_checked_rows;
+import super::super::workgroup::reduce::{TopologyCounts, mesh_topology_counts};
 
 // A ready slot (1) includes the caller's revision. A refused descriptor
 // (2) and insufficient scratch (3) return zero counts. Zero is unwritten.

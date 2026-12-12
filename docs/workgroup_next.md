@@ -1,8 +1,11 @@
-# Workgroup tier after validation
+# Workgroup API and next steps
 
-Updated 12 December 2026. Order following [Gate A](workgroup_gate_a.md).
-The numbered items in the [refactor plan](refactor_plan.md) still track
-the larger goals. Keep the existing patch runtime working throughout.
+Updated 12 December 2026. The current [Rust and WESL API](../README.md)
+uses `mopmesh::workgroup`. Rust enables `workgroup-gpu` by default.
+The original runtime is available with `patch-gpu`. The
+[roadmap](../ROADMAP.md#refactor-phases) tracks completion and the
+[implementation notes](#1-let-another-crate-own-a-batch) below record
+the decisions since [Gate A](workgroup_gate_a.md).
 
 ## Recommended direction after the first device experiment
 
@@ -22,27 +25,177 @@ example for now. Sixteen rounds per list worked well on this device
 because no tile can reactivate between two list refreshes. A scheduler
 that admits new jobs during a phase has different requirements.
 
-For Phase 4.0, first try **a shared vertex present in three patches**.
-Give the copies different local row numbers. Issue competing edits on
-two seams, exhaust space on just one replica and inject a stale label
-on the third. Rebuild the global mesh independently after every round.
-Require a single owner for each identity, complete owner neighborhoods
-and agreement from every replica before publishing a new revision.
-Keep the previous snapshot usable when the trial fails. Include two
-unrelated regions so the test can detect needless serialization.
-Measure temporary bytes and progress as well as elapsed time. The
-[two-patch result](device_pair.md) alone cannot establish that general
-protocol or justify retiring the existing runtime.
+## Proposed next stages
+
+### First, separate test infrastructure from the patch runtime
+
+The default build exercises the public workgroup API. Some deeper
+[kernel tests](../src/gpu/flat/tests.rs), CPU comparisons and WGSL
+exports still use the original patch harness for fixtures, dispatch
+and timing. The [full suites](../README.md#development-and-references)
+enable both runtimes. Keep this coverage while moving the shared helpers
+out of the patch implementation.
+
+On 12 December the all-feature library listed 53 cases under
+`gpu::flat`. The GPU suite ran all 48 correctness tests. Four benchmarks
+and the shader exporter are separate. The default library test target
+omitted all 53. Compare the lists with
+`cargo test --release --lib -- --list` and
+`cargo test --release --lib --all-features -- --list`.
+
+Move the shared fixtures and compute helpers into private modules, then run the
+workgroup tests and the exporter with only `workgroup-gpu`. Keep
+comparisons involving both tiers in the combined suite. Compare the
+resulting test and shader inventories with the originals. The default
+consumer must still build without patch kernels. Complete this move
+before deleting any patch infrastructure.
+
+### Phase 4.0 experiment
+
+The [two-patch experiment](device_pair.md) proved a seam split and a
+bounded retry for one pair. The next question is whether a local edit
+can keep **all** copies consistent when a third patch shares a vertex.
+Keep this work in examples until the ownership rules survive these tests.
+
+### A. Establish an independent reference for three patches
+
+Start from a small indexed surface and derive three patches meeting at
+one vertex. Give every copy a different local row order. Rotate face
+corners and use different spare capacities. Include a physical boundary,
+a feature edge and per-face materials. For the parallelism test extend
+the same surface with a second junction whose edits share no patches
+with the first. Add a four-patch junction where the opposite patch
+shares only the central vertex across the two owned regions. This
+tests whether looking only at seam neighbors misses a required update.
+Keep the unpartitioned surface as a CPU reference.
+
+Construct a table keyed by surface, element kind and global ID. For
+each ID, derive the owner, expected replica locations and incident
+faces from the global input and the partition rules. Compare the actual
+set of copies to the expected set. Check each copy against its owner
+for identity, connectivity, attributes and revision. Distinguish a
+ribbon cut from a physical boundary. Separately reconstruct the whole
+surface from owner faces and compare oriented triangles, incidence
+and attributes to the reference. Check that the fixture catches a
+missing replica, a duplicate owner and a reflected triangle before
+writing the GPU protocol.
+
+### B. Validate a snapshot without editing it
+
+Use the existing workgroup validator on each patch, then check the
+global table in a separate dispatch. Require a unique owner, complete
+owner neighborhoods, consistent orientation and matching revisions and
+labels. Check ranges before following a replica reference. Reject a bad
+input without authorizing a read or an edit of that surface.
+
+Inject each fault into the third patch first, then rotate through
+every patch and both owner and replica roles. Include a stale feature,
+a missing incident face, a repeated ID and a wrong boundary flag.
+A valid neighboring surface in the batch must still pass. Accumulate
+fault bits and select the first failure by check order, element kind,
+global ID and patch index. Compare with the CPU reference at 1, 3, 64,
+128 and 256 lanes.
+
+### C. Publish a contested edit across three patches
+
+Give each request a stable priority and determine every patch whose
+topology, attributes or replica records would change. Include the
+third patch even when the requested edge has only two face owners.
+Check the revision and capacity on all participants before bidding.
+Use ordered dispatches to resolve claims, assign global IDs, perform
+local splits into trial buffers, validate the resulting surface and
+publish a single visible revision. Initially copy the entire surface
+into a trial bank, including unchanged patches. If any winner fails
+validation, discard the entire trial for that surface. Keep the
+original snapshot immutable.
+
+Run competing requests on two seams and a disjoint request alongside
+them. Swapping local row numbers must preserve the global result.
+Disjoint winners must be able to make progress in the same round.
+Use an independent GPU reader in a later pass to check that every
+visible row comes from the same revision. This checks the final state.
+Rebuild from the CPU reference after each round to catch a consistently
+wrong edit on all replicas.
+
+### D. Exercise failure, growth and reuse
+
+Exhaust one resource on one replica at a time, corrupt a trial
+attribute after a split and discard a stale decision near the
+revision limit. In a test variant, split staging into two dispatches.
+Record a reader after one patch has written its trial and another
+after validation, before switching the surface record. Both must
+still see the original. Suppress the switch and reuse the trial bank
+to check for a stale publication. A failed trial on valid input must
+leave the original topology and attributes byte-for-byte intact. Distinguish
+invalid input, lost contention, insufficient capacity and a failed
+postcondition in the result.
+
+Grow the deficient storage and retry an eligible request once, without
+a host decision between passes. Compare with a run that had sufficient
+capacity from the start. Reuse dirty scratch on the next batch. Verify
+that only requests for the visible revision can run and that a second
+refusal terminates with a usable snapshot.
+
+### E. Measure the cost before defining the device API
+
+Use independent seams, a heavily contested junction, a mostly idle
+batch and a high-valence vertex. Compare a full scan of requests with a
+queue of deferred requests. Record successful edits per round, retries,
+the longest wait, dispatch count, temporary bytes, GPU timestamps and
+host time to prepare and submit. Separate validation and copying from
+the edit itself. Compare against one workgroup on the unpartitioned
+mesh at sizes where both fit. At larger sizes compare the schedulers
+on identical partitions and use the existing patch runtime for
+overlapping operations such as queries and flips. Verify the final
+surface in every variant.
+
+For a proposed first decision rule, retain the simpler full scan
+unless the queue reduces median end-to-end time by at least 10% on
+the sparse workload in three independent runs, with at most a 5%
+regression on busy workloads. Require exact agreement on accepted
+edits, bounded retries and no starvation in the fixed request set.
+Record variation and peak storage before accepting a speedup.
+
+Decide which ownership data, allocation policy and scheduling strategy
+earn their cost. Keep the simple path if coordination loses. If full
+trial copies dominate, test copying only affected patches under the same
+failure checks before exposing buffer layouts. Record the decision and
+remaining limitations for [Phase 4.0](refactor_plan.md#phase-4-the-device-tier-on-the-kernel).
+
+### F. Turn the evidence into an API
+
+Only after the experiment, try a separate Rust consumer that prepares
+resources once, records edits and queries on its own encoder and reads
+results on the GPU. Reuse the workgroup conventions for planning,
+borrowing buffers, reporting shortfalls and retaining pipelines.
+Keep scheduling policy private until a second workload needs it.
+
+Then test real partitioning, ribbon maintenance and slicing. Compare
+queries and flips with the existing patch suite. Give cross-patch
+splits and insertions their own reference cases. Keep the patch
+runtime available until those checks pass. GPU construction with
+validation and no required readback is a separate milestone.
+
+### Portability in parallel
+
+As soon as a second physical backend is available, run the
+[verification suites](../README.md#development-and-references) and
+the workgroup benchmark on it. Record the adapter, driver, lane counts,
+limits and shader compiler revision. Repeat the contention and recovery
+cases before drawing performance conclusions. Keep software compilation
+results separate from hardware timings. Publish advice on when to
+switch tiers only after comparing both on the same workloads and at
+least two physical GPUs.
 
 ## 1. Let another crate own a batch
 
-Implemented in [`mopmesh::flat`](../src/flat.rs), with
+Implemented in [`mopmesh::workgroup`](../src/workgroup.rs), with
 [public API tests](../tests/flat_batch.rs). `BatchPlan` sizes the
 topology and scratch without allocating storage for unused vertices or
 spare rows. The packer and validators are available outside tests.
 
 Bring part of 3.4 forward. Give the workgroup tier an experimental
-`mopmesh::flat` module alongside the existing patch API. Use indexed
+`mopmesh::workgroup` module alongside the existing patch API. Use indexed
 triangles and a vertex count, so callers can keep their own positions,
 including formats the library never sees. Reserve optional spare rows
 by kind. Validate winding, boundaries, one fan and unique edges. Retain
@@ -68,7 +221,7 @@ rejects opposite-winding pairs after all mandatory checks pass.
 
 ## 2. Prove the GPU boundary with a consumer
 
-[Optional runtime](../src/flat/gpu.rs) implemented for storage and validation.
+The [default runtime](../src/workgroup/gpu.rs) provides storage and validation.
 [Integration tests](../tests/flat_gpu.rs) exercise recordings over reusable
 storage and direct bindings. The [consumer example](../examples/workgroup.rs)
 meets the single-submission check below on Metal. Its failure tests cover
@@ -119,7 +272,7 @@ and detection of a stale summary.
 
 ## 3. Attributes and constraints before allocation
 
-The [policy helpers](../shaders/flat/policy.wesl) cover 2.2 and 2.3 for
+The [policy helpers](../shaders/workgroup/policy.wesl) cover 2.2 and 2.3 for
 flips. The consumer checks both UV endpoints and explicit locks on both
 faces, the diagonal and all four vertices. Shader tests exercise all nine
 face rotations with nonzero bases. Future edits need the same protection
@@ -136,7 +289,7 @@ depends on an application format.
 
 ## 4. Grow by one fixed-cost operation
 
-[Fixed-cost reservation](../shaders/flat/growth.wesl) and its
+[Fixed-cost reservation](../shaders/workgroup/growth.wesl) and its
 [workgroup tests](../tests/niffer/flat_growth.test.wesl) implement the
 first step below. The contract for the caller is
 
@@ -195,13 +348,13 @@ of labels and chart-specific samples, including reverse boundary edges.
 
 ## 5. Refinement
 
-[Projected predicates](../shaders/flat/grid.wesl) cover local placement
+[Projected predicates](../shaders/workgroup/grid.wesl) cover local placement
 and Delaunay tests for integer coordinates within the signed difference
 limit. [An i128 oracle](../tests/flat_grid.rs) checks 4,144 cases on
 Metal. Rotating a square through four vertex numberings and rerunning
 the flip pass keeps the same geometric diagonal.
 
-[Growth between dispatches](../src/flat/gpu/growth.rs) copies old
+[Growth between dispatches](../src/workgroup/gpu/growth.rs) copies old
 capacity ranges, live GPU counts and revisions to a larger layout.
 [Integration tests](../tests/flat_gpu.rs) cover a shifted descriptor table,
 padded attribute bases and a producer in the same command buffer.
@@ -210,11 +363,11 @@ padded attribute bases and a producer in the same command buffer.
 between existing vertices of a planar triangulation. Include a bounded
 recovery pass before refinement and preserve the recovered label.
 
-[Dirty face lists](../shaders/flat/dirty.wesl) track edits and changes
+[Dirty face lists](../shaders/workgroup/dirty.wesl) track edits and changes
 to a vertex's position using the shared fan walk. Their [tests](../tests/niffer/flat_dirty.test.wesl)
 compare affected faces to a full rebuild and cover retries and reset.
 
-[Height errors](../shaders/flat/height.wesl) use exact barycentric
+[Height errors](../shaders/workgroup/height.wesl) use exact barycentric
 weights, a signed 128-bit numerator and a positive 64-bit denominator.
 Use the sample location to choose between inserting in a face and
 splitting an edge. Reject conflicting elevations at a vertex.
@@ -244,3 +397,24 @@ overlap, owner coverage and stale ribbon data. A seam split exercises
 capacity failure and a partially staged edit. It uses the workgroup
 split kernel in both copies, with a separate driver for ownership,
 global IDs, failure handling and publication.
+
+## Reproducing earlier measurements
+
+The 12 December rebase kept the source of each measured revision intact.
+The new commits also include the project status notice in the README.
+Use the right column for a checkout on the history of `master`.
+The original IDs are useful when reading archived benchmark output.
+These revisions predate the public rename and use `shaders/flat/`.
+
+| Original commit | Rebased commit |
+| --- | --- |
+| `ae29ea1` | `6324ea8` |
+| `aa9d309` | `f6e3a3b` |
+| `b64de57` | `749d9fe` |
+| `ebabf28` | `02de2f1` |
+| `b162981` | `47b749f` |
+| `d2bdf35` | `4e109d4` |
+| `5d39509` | `1d166b1` |
+| `2b40cd3` | `1100d16` |
+| `aefdb14` | `2989e85` |
+| `f8fd1b5` | `2555926` |

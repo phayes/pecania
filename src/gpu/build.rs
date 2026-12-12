@@ -1399,7 +1399,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn element_and_connectivity_stages_match_the_cpu_builder() {
         let (device, queue) = test_support::device(wgpu::Limits::default());
         let builder = GpuBuilder::new(&device);
@@ -1493,7 +1493,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn element_stage_checks_dispatch_limits_before_recording() {
         let (device, _queue) = test_support::device(wgpu::Limits {
             max_compute_workgroups_per_dimension: 1,
@@ -1535,7 +1535,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn patch_contents_and_arena_match_the_cpu_builder() {
         let (device, queue) = test_support::device(wgpu::Limits::default());
         let builder = GpuBuilder::new(&device);
@@ -1785,7 +1785,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn radix_sort_is_stable_and_sorts_by_key() {
         let (device, queue) = test_support::device(wgpu::Limits::default());
         let builder = GpuBuilder::new(&device);
@@ -1823,7 +1823,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn two_dimensional_dispatch_gives_the_same_arena() {
         // At most 64 workgroups per dimension forces two-dimensional grids,
         // with partial last rows, for every stage of an 8,192-face build.
@@ -1863,7 +1863,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a GPU adapter; run cargo test --lib -- --ignored --nocapture"]
+    #[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --lib -- --ignored --nocapture"]
     fn gpu_split_builds_meet_the_contract() {
         let (device, queue) = test_support::device(wgpu::Limits::default());
         let builder = GpuBuilder::new(&device);

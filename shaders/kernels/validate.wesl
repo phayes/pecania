@@ -3,7 +3,7 @@
 // Every attempted mesh with a slot gets a fresh result even on refusal.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import super::super::flat::validate::{ValidationReport, ValidationState, ValidationRules, validate_mesh_with_rules};
+import super::super::workgroup::validate::{ValidationReport, ValidationState, ValidationRules, validate_mesh_with_rules};
 
 @id(1001) override PILLOW_ALLOWED: bool = true;
 

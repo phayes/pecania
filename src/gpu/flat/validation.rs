@@ -43,7 +43,7 @@ fn flat_validation_kernel_passes_naga_validation() {
     .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
 }
 
-use crate::flat::{ValidationReport as Report, ValidationStatus};
+use crate::workgroup::{ValidationReport as Report, ValidationStatus};
 use ValidationStatus::{
     InsufficientScratch as SCRATCH, InvalidTopology as INVALID_TOPOLOGY, Refused as REFUSED,
     Valid as OK,

@@ -52,7 +52,7 @@ fn every_partial_quadric_sum_fits_signed_64_bits() {
     // Compute the proof from the limits actually exported by the shader.
     let limit = |name: &str| -> i128 {
         let prefix = format!("public const MAX_QEM_{name} = ");
-        include_str!("../shaders/flat/qem.wesl")
+        include_str!("../shaders/workgroup/qem.wesl")
             .lines()
             .find_map(|s| s.trim().strip_prefix(&prefix))
             .and_then(|s| s.strip_suffix("u;"))

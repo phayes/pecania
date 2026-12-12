@@ -1,4 +1,4 @@
-use mopmesh::flat::{Batch, MeshInput};
+use mopmesh::workgroup::{Batch, MeshInput};
 use std::collections::BTreeSet;
 pub type Triangle = [u32; 3];
 

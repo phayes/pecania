@@ -226,7 +226,7 @@ fn chunked_vertices(mesh: &Mesh) -> bool {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --test gpu_local_query -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --test gpu_local_query -- --ignored --nocapture"]
 fn local_queries_match_the_global_queries_on_every_fixture() {
     let (device, queue) = gpu_device();
     let q = LocalQueries::new(&device);
@@ -250,7 +250,7 @@ fn local_queries_match_the_global_queries_on_every_fixture() {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --test gpu_local_query -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --test gpu_local_query -- --ignored --nocapture"]
 fn a_vertex_with_more_neighbors_than_shared_memory_holds_is_found_by_scanning() {
     // A fan around vertex 0 whose rim has more vertices than VV_ENTRIES,
     // in one patch, so its edges also need several staging chunks.
@@ -271,7 +271,7 @@ fn a_vertex_with_more_neighbors_than_shared_memory_holds_is_found_by_scanning() 
 }
 
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --test gpu_local_query -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --test gpu_local_query -- --ignored --nocapture"]
 fn local_queries_follow_edits_with_reused_slots() {
     let (device, queue) = gpu_device();
     let q = LocalQueries::new(&device);

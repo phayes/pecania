@@ -384,7 +384,7 @@ fn compare(
 }
 
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --test gpu_edited -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --test gpu_edited -- --ignored --nocapture"]
 fn queries_on_an_edited_mesh_match_a_fresh_upload_of_the_flipped_triangles() {
     edited_queries_match_a_fresh_upload(EditCapacity::new(1.02).unwrap());
 }
@@ -392,7 +392,7 @@ fn queries_on_an_edited_mesh_match_a_fresh_upload_of_the_flipped_triangles() {
 /// With the default spare room, flips also cross patch borders, moving
 /// elements between patches; queries must still match.
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --test gpu_edited -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --test gpu_edited -- --ignored --nocapture"]
 fn queries_after_flips_across_patch_borders_match_a_fresh_upload() {
     edited_queries_match_a_fresh_upload(EditCapacity::default());
 }
@@ -540,7 +540,7 @@ fn edited_queries_match_a_fresh_upload(capacity: EditCapacity) {
 }
 
 #[test]
-#[ignore = "requires a GPU adapter; run cargo test --test gpu_edited -- --ignored --nocapture"]
+#[ignore = "requires a GPU adapter; run cargo test --release --features patch-gpu --test gpu_edited -- --ignored --nocapture"]
 fn results_from_before_an_edit_are_rejected_as_stale() {
     let (device, queue) = gpu_device();
     let (mesh, positions, _) = delaunay::skewed_grid(5, 256);

@@ -1,5 +1,5 @@
 //! Subdivide labeled interior and boundary edges in a single batch.
-//! Run with `cargo run --release --no-default-features --features flat-gpu --example split`.
+//! Run with `cargo run --release --example split`.
 #[path = "support/workgroup.rs"]
 mod support;
 #[cfg(test)]
@@ -8,11 +8,11 @@ mod tests;
 
 use bytemuck::{Pod, Zeroable};
 use mopmesh::{
-    flat::{
+    wgpu,
+    workgroup::{
         Batch, Counts, INVALID, MeshInput, ValidationReport,
         gpu::{GpuBatch, Validator},
     },
-    wgpu,
 };
 use support::{Kernel, storage};
 use workgroup::config::WorkgroupConfig;

@@ -1,6 +1,6 @@
 //! Approximate wall-clock comparison of MOPMesh GPU queries against Alum on the CPU.
 //!
-//! Run: cargo run --release --example bench_alum [grid sizes...]
+//! Run: cargo run --release --features patch-gpu --example bench_alum [grid sizes...]
 //!
 //! Each grid size `n` builds an n x n vertex grid with 2 (n - 1)^2 triangles.
 //! GPU times cover encode, submit and wait (no readback), so they include the

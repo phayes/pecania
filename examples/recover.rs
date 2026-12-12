@@ -1,5 +1,5 @@
 //! Recover a protected segment between existing vertices of a planar mesh.
-//! Run with `cargo run --release --no-default-features --features flat-gpu --example recover`.
+//! Run with `cargo run --release --example recover`.
 #[path = "support/workgroup.rs"]
 mod support;
 #[cfg(test)]
@@ -7,11 +7,11 @@ mod support;
 mod tests;
 
 use mopmesh::{
-    flat::{
+    wgpu,
+    workgroup::{
         Batch, INVALID, MeshDesc, MeshInput, ValidationReport,
         gpu::{GpuBatch, Validator},
     },
-    wgpu,
 };
 use support::{Kernel, storage};
 use workgroup::config::WorkgroupConfig;

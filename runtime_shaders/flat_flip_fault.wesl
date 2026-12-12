@@ -6,9 +6,9 @@
 // Same bindings as `flat_flip`; dispatch exactly `mesh_count` workgroups.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import package::shaders::flat::layout::mesh_desc;
-import package::shaders::flat::select::{FlipState, flip_scratch, flip_select};
-import package::shaders::flat::batch::{
+import package::shaders::workgroup::layout::mesh_desc;
+import package::shaders::workgroup::select::{FlipState, flip_scratch, flip_select};
+import package::shaders::workgroup::batch::{
     flip_begin, flip_offer, flip_request, flip_candidate_count, flip_selected, flip_apply_one,
     flip_applied, flip_end,
 };

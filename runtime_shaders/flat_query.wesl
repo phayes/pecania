@@ -58,16 +58,16 @@ import nibe_gpu::geom::triangle::{
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;
 import nibe_gpu::collectives::reduce::{reduce_sum_f32, reduce_min_max_f32, reduce_min_max_vec3f, MinMax_f32, MinMax_vec3f};
 import workgroup::scratch::scratch_max_missing;
-import package::shaders::flat::layout::{
+import package::shaders::workgroup::layout::{
     INVALID, MeshDesc, CheckedMeshDesc, mesh_desc_checked_rows, edge_vertices, vertex_edge,
 };
-import package::shaders::flat::reduce::mesh_topology_counts;
-import package::shaders::flat::query::{
+import package::shaders::workgroup::reduce::mesh_topology_counts;
+import package::shaders::workgroup::query::{
     VERTEX_FAN_WALKING, VERTEX_FAN_DONE, vertex_fan_begin, vertex_fan_next,
     vertex_valence, vertex_is_boundary, edge_is_boundary, edge_diamond, face_neighbours,
     face_corners,
 };
-import package::shaders::flat::quad::edge_joined;
+import package::shaders::workgroup::quad::edge_joined;
 
 struct Params {
     mesh_count: u32,

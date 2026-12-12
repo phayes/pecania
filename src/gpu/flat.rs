@@ -1,4 +1,4 @@
-//! Workgroup test harnesses and benchmarks. The public `crate::flat`
+//! Workgroup test harnesses and benchmarks. The public `crate::workgroup`
 //! packer supplies the topology. Tests add positions, a CPU edit model,
 //! GPU drivers, and checks on the edited surfaces.
 mod bench;
@@ -7,7 +7,7 @@ mod face_rows;
 pub mod kernel;
 pub mod layout;
 pub mod model;
-pub(crate) use crate::flat::packed;
+pub(crate) use crate::workgroup::packed;
 #[cfg(test)]
 mod packed_tests;
 pub mod query;

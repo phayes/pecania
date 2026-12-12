@@ -3,10 +3,16 @@ fn main() {
     println!("cargo:rerun-if-changed=wesl.toml");
     println!("cargo:rerun-if-changed=shaders");
 
-    // Register the same workgroup instance for direct and transitive imports.
-    let dependencies = [&nibe_gpu::nibe_gpu::PACKAGE, &workgroup::workgroup::PACKAGE];
+    // WESL 0.6 generates relative Rust paths. Its child module `workgroup`
+    // shadows the dependency. Use the crate alias in lib.rs for codegen
+    // only, so the generated dependency points at the original static.
+    // Remove this alias when WESL emits absolute dependency paths.
+    static WORKGROUP_FOR_CODEGEN: wesl::package::StaticPackage = wesl::package::StaticPackage {
+        crate_name: "workgroup_crate",
+        ..workgroup::workgroup::PACKAGE
+    };
     wesl::package::PackageBuilder::new("mopmesh")
-        .add_packages(dependencies)
+        .add_packages([&nibe_gpu::nibe_gpu::PACKAGE, &WORKGROUP_FOR_CODEGEN])
         .scan_toml(".")
         .expect("scan MOPMesh shader package")
         .validate()
@@ -61,7 +67,7 @@ fn main() {
         });
     let flat = ["validate", "summary", "legalize", "build", "faces"]
         .into_iter()
-        .filter(|_| enabled("CARGO_FEATURE_FLAT_GPU"))
+        .filter(|_| enabled("CARGO_FEATURE_WORKGROUP_GPU"))
         .map(|name| {
             (
                 format!("flat_{name}"),
@@ -73,7 +79,7 @@ fn main() {
     let mut shaders = String::from("&[\n");
     for (name, path, read_only) in patch.chain(flat) {
         let mut resolver = wesl::resolver::StandardResolver::new(".");
-        for package in dependencies {
+        for package in [&nibe_gpu::nibe_gpu::PACKAGE, &workgroup::workgroup::PACKAGE] {
             resolver.add_package(package);
         }
         let mut options = wesl::CompileOptions::default();

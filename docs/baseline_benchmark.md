@@ -51,7 +51,7 @@ Earlier figures appear where they show what changed.
 ## Running it
 
 ```sh
-MOPMESH_BENCH=1 cargo test --release --lib gpu_baseline_benchmark -- --ignored --nocapture
+MOPMESH_BENCH=1 cargo test --release --features patch-gpu --lib gpu_baseline_benchmark -- --ignored --nocapture
 ```
 
 Optional settings:

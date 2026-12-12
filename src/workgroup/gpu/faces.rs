@@ -2,7 +2,7 @@ use super::{
     BatchLayout, FaceReport, GpuBatch, Operation, ReportKernel, ReportPass, SetupError, bytes,
     groups, storage_limit,
 };
-use crate::flat::FaceGeometry;
+use crate::workgroup::FaceGeometry;
 
 /// Compute face centroids, areas and normals on validated meshes.
 ///
@@ -173,7 +173,7 @@ fn schedules_fall_back_when_bindings_or_groups_are_full() {
     assert_eq!(job_budget(50, 10, 50, 132), 1);
     assert_eq!(job_budget(u32::MAX, 1, u32::MAX, u64::MAX), u32::MAX - 1);
     let layout = BatchLayout::empty(
-        &[crate::flat::Counts {
+        &[crate::workgroup::Counts {
             faces: 256,
             ..Default::default()
         }; 4],
@@ -186,7 +186,7 @@ fn schedules_fall_back_when_bindings_or_groups_are_full() {
 
 #[test]
 fn schedules_cover_every_live_prefix_within_budget() {
-    use crate::flat::Counts;
+    use crate::workgroup::Counts;
     let counts = [0, 1, 3, 9, 65, 255, 256, 257, 1024, 8192, 32768].map(|faces| Counts {
         faces,
         ..Counts::default()

@@ -4,8 +4,8 @@ public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import mopmesh::flat::layout::mesh_desc_checked_rows;
-import mopmesh::flat::reduce::{TopologyCounts, mesh_topology_counts};
+import mopmesh::workgroup::layout::mesh_desc_checked_rows;
+import mopmesh::workgroup::reduce::{TopologyCounts, mesh_topology_counts};
 
 // Only use counts when accepted == 1 and missing == 0.
 struct Result {
