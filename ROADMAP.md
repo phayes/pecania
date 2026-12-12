@@ -436,7 +436,10 @@ item 2.4 is the separate transaction for edits that add elements.
   checks them. The [two-patch experiment](docs/device_pair.md) covers
   strict local validation, global identity, owner fans and replica checks.
   A [cross-patch split](docs/device_pair.md#splitting-one-seam-edge)
-  preserves both originals on insufficient space or a failed trial.
+  preserves both originals on insufficient space or a failed trial and
+  [retries after growth](docs/device_pair.md#growth-and-one-retry).
+  General partitioning, more than two replicas, slicing and a measured
+  scheduling policy remain open.
 - [ ] 4.1 Build it: queries and flips at parity with the legacy tests, plus
   cross-patch splits and insertions, patch slicing and capacity growth
   across patches with their own acceptance tests.

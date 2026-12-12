@@ -151,3 +151,48 @@ trial storage, decisions and observations at all five lane counts on
 Metal. Other tests cover stale decisions, odd coordinates, extreme
 midpoints, duplicate requests and priorities either side of the limit.
 Full copies, exhaustive validation and readback for testing are expensive.
+
+## Growth and one retry
+
+The [driver](../examples/support/patch_pair_gpu.rs) can record one
+additional round in the same submission. Its fresh, disjoint capacities
+must be at least as large as the old capacities **on each side**.
+The host plans both sets of capacities before submission. Allocation
+failure on the host remains outside this experiment.
+
+A scheduling pass checks the first decision against the expected
+revision and both selected descriptors, then writes the next global
+ranges and two request slots. A second pass copies only live relations
+and labels to the new bases. The row references are patch-local IDs.
+The only absolute offsets are in the new descriptors. Original and
+trial sources stay immutable throughout. The new pair has no readers
+until both copies finish. Repeat the full local and overlap checks
+before accepting any bid.
+
+- **No room.** Carry the old surface. Copy a request unchanged only
+  when addressed to that same revision. Try it once with the larger
+  allocation. A second refusal keeps the relocated old surface.
+- **Success.** Carry the trial. Only an explicitly supplied follow-up
+  addressed to the new revision may run. The losing bid cannot reappear
+  with a new timestamp.
+- **No bid or a failed postcondition.** Carry the original. Disable
+  both requests. Enlarging the storage cannot fix a broken edit.
+- **No valid source.** Leave both destination meshes empty. A reserved
+  revision produces a distinct no-snapshot outcome. No request can
+  read or promote that pair. Decline edits at the last usable revision
+  so incrementing cannot reach the reserved value or wrap.
+
+Both attempts keep their own outcome. A second-round fallback refers
+to the checked input of that round. A failed check on that input
+invalidates it, and the earlier decision and buffers remain available.
+The example dispatches the whole batch again, including idle pairs.
+A general scheduler will need to measure the cost of this against
+compacting pending work.
+
+The mixed test follows 11 pairs through both attempts at each lane
+count. It checks live rows byte for byte at their new offsets, unused
+relation and label slots, a second split at revision 2, stale follow-ups,
+exact and insufficient capacity, and a failure reached only after
+relocation. An independent CPU reconstruction checks the resulting
+topology and labels. The host deliberately retains both generations
+and all trials to make these comparisons possible.

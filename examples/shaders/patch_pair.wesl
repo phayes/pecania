@@ -8,7 +8,8 @@ import nibe_gpu::collectives::reduce::{reduce_sum_u32, reduce_or_u32};
 import workgroup::scratch::scratch_max_missing;
 import mopmesh::flat::layout::{
     INVALID, MeshDesc, mesh_desc_checked_rows, edge_vertices, face_edges,
-    set_mesh_growth, set_edge_vertices,
+    MeshWords, set_mesh_growth, set_edge_vertices, set_edge_faces, set_face_edges,
+    set_vertex_edge, vertex_edge, edge_faces,
 };
 import mopmesh::flat::split::{SplitOffer, split_offer, split_delta, split_initialize, split_commit};
 import mopmesh::flat::query::{face_corners, edge_is_boundary};
@@ -134,7 +135,9 @@ fn inspect_pair(pair: u32, spec: vec4u, ctx: WorkgroupContext) -> u32 {
     let right = mesh_desc_checked_rows(&patches, m + 1u);
     var errors = 0u;
     var owned = 0u;
-    if !left.ok || !right.ok || !locally_valid(m) || !locally_valid(m + 1u) {
+    if spec.w == INVALID {
+        errors |= STALE;
+    } else if !left.ok || !right.ok || !locally_valid(m) || !locally_valid(m + 1u) {
         errors |= LOCAL;
     } else {
         let views = array(view(left.desc, 0u), view(right.desc, 1u));
@@ -186,6 +189,7 @@ const BAD_INPUT = 1u;
 const NO_BID = 2u;
 const NO_ROOM = 3u;
 const FAILED_CHECK = 4u;
+const NO_SNAPSHOT = 5u;
 const GROWTH = vec3u(1u, 3u, 2u);
 
 fn room(d: MeshDesc) -> bool {
@@ -303,14 +307,17 @@ fn publish(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let after = expected[pair] + select(vec4u(), vec4u(GROWTH, 1u), slot != INVALID);
     let post = inspect_pair(pair, after, ctx);
     if ctx.index != 0u { return; }
-    if status[pair] != 0u {
+    if expected[pair].w == INVALID {
+        decisions[pair] = Decision(INVALID, NO_SNAPSHOT, INVALID, STALE, INVALID);
+    } else if status[pair] != 0u {
         decisions[pair] = Decision(INVALID, BAD_INPUT, INVALID, status[pair], INVALID);
     } else if slot == INVALID {
         let fits = room(mesh_desc_checked_rows(&patches, m).desc)
             && room(mesh_desc_checked_rows(&patches, m + 1u).desc);
         decisions[pair] = Decision(0u, select(NO_ROOM, NO_BID, fits), INVALID, 0u, expected[pair].w);
-    } else if post != 0u {
-        decisions[pair] = Decision(0u, FAILED_CHECK, requests[slot].x, post, expected[pair].w);
+    } else if post != 0u || requests[slot].y != expected[pair].w {
+        let stale = select(0u, STALE, requests[slot].y != expected[pair].w);
+        decisions[pair] = Decision(0u, FAILED_CHECK, requests[slot].x, post | stale, expected[pair].w);
     } else {
         decisions[pair] = Decision(1u, PUBLISHED, requests[slot].x, 0u, after.w);
     }
@@ -322,24 +329,31 @@ fn publish(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
 @group(0) @binding(9) var<storage, read> original_rows: array<vec4u>;
 @group(0) @binding(10) var<storage, read_write> receipts: array<vec4u>;
 
+fn visible(pair: u32, result: Decision) -> bool {
+    let valid_choice = (result.bank == 1u && result.outcome == PUBLISHED)
+        || (result.bank == 0u && result.outcome >= NO_BID && result.outcome <= FAILED_CHECK);
+    return valid_choice && result.revision != INVALID
+        && result.revision == expected[pair].w + result.bank;
+}
+
+fn selected_view(m: u32, bank: u32) -> View {
+    if bank == 1u {
+        return view(mesh_desc_checked_rows(&patches, m).desc, m % 2u);
+    }
+    return view(mesh_desc_checked_rows(&original, m).desc, m % 2u);
+}
+
 @compute @workgroup_size(1)
 fn observe(@builtin(workgroup_id) group: vec3u) {
     let m = group.x;
     let result = decisions[m / 2u];
     let bank = result.bank;
-    let valid_choice = (bank == 1u && result.outcome == PUBLISHED)
-        || (bank == 0u && result.outcome >= NO_BID && result.outcome <= FAILED_CHECK);
-    if !valid_choice || result.revision != expected[m / 2u].w + bank {
+    if !visible(m / 2u, result) {
         receipts[2u * m] = vec4u(INVALID);
         receipts[2u * m + 1u] = vec4u(INVALID);
         return;
     }
-    var p: View;
-    if bank == 1u {
-        p = view(mesh_desc_checked_rows(&patches, m).desc, m % 2u);
-    } else {
-        p = view(mesh_desc_checked_rows(&original, m).desc, m % 2u);
-    }
+    let p = selected_view(m, bank);
     if p.d.revision != result.revision || p.size.x == 0u {
         receipts[2u * m] = vec4u(INVALID);
         receipts[2u * m + 1u] = vec4u(INVALID);
@@ -352,4 +366,82 @@ fn observe(@builtin(workgroup_id) group: vec3u) {
         receipts[2u * m + 1u] = original_rows[last];
     }
     receipts[2u * m] = vec4u(p.size, p.d.revision);
+}
+
+// Optional second round. Rebuild a dense input from a mixture of
+// successful trials and original pairs, in a new layout with more room.
+@group(0) @binding(11) var<storage, read_write> next_mesh: array<u32>;
+@group(0) @binding(12) var<storage, read_write> next_rows: array<vec4u>;
+@group(0) @binding(13) var<storage, read_write> next_specs: array<vec4u>;
+@group(0) @binding(14) var<storage, read_write> next_requests: array<vec4u>;
+@group(0) @binding(15) var<storage, read> followups: array<vec4u>;
+
+@compute @workgroup_size(1)
+fn schedule(@builtin(workgroup_id) group: vec3u) {
+    let pair = group.x;
+    let m = 2u * pair;
+    let result = decisions[pair];
+    next_specs[pair] = vec4u(0u, 0u, 0u, INVALID);
+    next_requests[m] = vec4u(INVALID);
+    next_requests[m + 1u] = vec4u(INVALID);
+    if !visible(pair, result) { return; }
+    for (var side = 0u; side < 2u; side++) {
+        let p = selected_view(m + side, result.bank);
+        if p.size.x == 0u || p.d.revision != result.revision { return; }
+    }
+    next_specs[pair] = expected[pair] + select(vec4u(), vec4u(GROWTH, 1u), result.bank == 1u);
+    // Retry unchanged only after an allocation refusal. Following a
+    // commit, allow only explicitly supplied new requests. Never lift
+    // stale requests to a newer revision or replay a discarded trial.
+    for (var side = 0u; side < 2u; side++) {
+        let at = m + side;
+        if result.outcome == NO_ROOM && requests[at].y == result.revision {
+            next_requests[at] = requests[at];
+        }
+        if result.outcome == PUBLISHED && followups[at].y == result.revision {
+            next_requests[at] = followups[at];
+        }
+    }
+}
+
+fn copy_live(src: MeshWords, p: View, dst: View, ctx: WorkgroupContext) {
+    for (var i = ctx.index; i < p.size.x; i += WORKGROUP_SIZE) {
+        set_vertex_edge(&next_mesh, dst.d, i, vertex_edge(src, p.d, i));
+    }
+    for (var i = ctx.index; i < p.size.y; i += WORKGROUP_SIZE) {
+        set_edge_vertices(&next_mesh, dst.d, i, edge_vertices(src, p.d, i));
+        set_edge_faces(&next_mesh, dst.d, i, edge_faces(src, p.d, i));
+    }
+    for (var i = ctx.index; i < p.size.z; i += WORKGROUP_SIZE) {
+        set_face_edges(&next_mesh, dst.d, i, face_edges(src, p.d, i));
+    }
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn repack(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    let m = group.x;
+    let spec = next_specs[m / 2u];
+    let bank = decisions[m / 2u].bank;
+    let dst = view(mesh_desc_checked_rows(&next_mesh, m).desc, m % 2u);
+    var p: View;
+    var accepted = false;
+    if spec.w != INVALID {
+        p = selected_view(m, bank);
+        accepted = p.d.revision == spec.w
+            && all(p.size <= vec3u(dst.d.vertex_capacity, dst.d.edge_capacity, dst.d.face_capacity));
+    }
+    if accepted {
+        if bank == 1u { copy_live(&patches, p, dst, ctx); }
+        else { copy_live(&original, p, dst, ctx); }
+        for (var k = 0u; k < 3u; k++) {
+            for (var i = ctx.index; i < p.size[k]; i += WORKGROUP_SIZE) {
+                let at = p.start[k] + i;
+                let out = dst.start[k] + i;
+                if bank == 1u { next_rows[out] = rows[at]; }
+                else { next_rows[out] = original_rows[at]; }
+            }
+        }
+    }
+    storageBarrier();
+    if accepted && ctx.index == 0u { set_mesh_growth(&next_mesh, m, p.size, spec.w); }
 }

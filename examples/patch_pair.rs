@@ -128,6 +128,7 @@ const SPARE: Counts = Counts {
 };
 
 impl PairBatch {
+    #[cfg(test)]
     fn build(cases: &[Case]) -> Self {
         Self::with_spare(cases, |_| SPARE)
     }
@@ -234,6 +235,8 @@ fn requests() -> Requests {
 }
 
 struct Trial {
+    source: Batch,
+    source_rows: Vec<Tags>,
     before: Vec<u32>,
     decisions: Vec<[u32; 5]>,
     observed: Vec<[Tags; 2]>,
@@ -244,7 +247,7 @@ struct Trial {
 impl Trial {
     // Compare what the consumer actually saw with the authoritative
     // buffer selected by the decision. A refused input has no readers.
-    fn check_observations(&self, batch: &PairBatch) {
+    fn check_observations(&self) {
         let layout = BatchLayout::from_words(&self.words).unwrap();
         for (m, seen) in self.observed.iter().enumerate() {
             let (d, rows) = match self.decisions[m / 2][0] {
@@ -254,7 +257,7 @@ impl Trial {
                     assert_eq!(*seen, [[INVALID; 4]; 2]);
                     continue;
                 }
-                0 => (&batch.topology.layout().meshes()[m], &batch.rows),
+                0 => (&self.source.layout().meshes()[m], &self.source_rows),
                 1 => (&layout.meshes()[m], &self.rows),
                 _ => panic!("unrecognized bank"),
             };
@@ -269,6 +272,10 @@ impl Trial {
     }
 }
 
+#[path = "support/patch_pair_gpu.rs"]
+mod gpu;
+
+#[cfg(test)]
 fn run(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -276,137 +283,7 @@ fn run(
     requests: &[Requests],
     lanes: u32,
 ) -> Trial {
-    let n = batch.expected.len();
-    assert_eq!(requests.len(), n);
-    let original = GpuBatch::upload(device, &batch.topology).unwrap();
-    let original_rows = storage(device, "original labels", &batch.rows);
-    let temporary = |label, src: &wgpu::Buffer| {
-        device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(label),
-            size: src.size(),
-            usage: src.usage(),
-            mapped_at_creation: false,
-        })
-    };
-    let mesh = temporary("trial topology", original.mesh());
-    let rows = temporary("trial labels", &original_rows);
-    let specs = storage(device, "expected surface ranges", &batch.expected);
-    let status = storage(device, "pair checks", &vec![INVALID; n]);
-    let jobs = storage(device, "requests", requests);
-    let bids = storage(device, "patch bids", &vec![INVALID; n * 2]);
-    let decisions = storage(device, "bank selection", &vec![[INVALID; 5]; n]);
-    let observed = storage(device, "GPU observations", &vec![[0u32; 4]; n * 4]);
-    let strict = Validator::with_rules(device, lanes, ValidationRules::simplicial()).unwrap();
-    let check = strict
-        .prepare(original.layout(), &mesh, original.claims())
-        .unwrap();
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("two local patches"),
-        source: wgpu::ShaderSource::Wgsl(support::shader("patch_pair").into()),
-    });
-    let config = Some(WorkgroupConfig::linear(lanes).with_scratch_words(lanes));
-    let pass = |name, cfg, buffers: &[(u32, &wgpu::Buffer)]| {
-        Pass::new(device, &module, name, cfg, buffers)
-    };
-    let inspect = pass(
-        "inspect",
-        config,
-        &[
-            (0, &mesh),
-            (1, &rows),
-            (2, check.reports()),
-            (3, &specs),
-            (4, &status),
-        ],
-    );
-    let bid = pass(
-        "bid",
-        None,
-        &[
-            (0, &mesh),
-            (1, &rows),
-            (3, &specs),
-            (4, &status),
-            (5, &jobs),
-            (6, &bids),
-        ],
-    );
-    let stage = pass(
-        "stage",
-        config,
-        &[(0, &mesh), (1, &rows), (3, &specs), (5, &jobs), (6, &bids)],
-    );
-    let publish = pass(
-        "publish",
-        config,
-        &[
-            (0, &mesh),
-            (1, &rows),
-            (2, check.reports()),
-            (3, &specs),
-            (4, &status),
-            (5, &jobs),
-            (6, &bids),
-            (7, &decisions),
-        ],
-    );
-    let observe = pass(
-        "observe",
-        None,
-        &[
-            (0, &mesh),
-            (1, &rows),
-            (3, &specs),
-            (7, &decisions),
-            (8, original.mesh()),
-            (9, &original_rows),
-            (10, &observed),
-        ],
-    );
-
-    let pairs = n as u32;
-    let mut encoder = device.create_command_encoder(&Default::default());
-    encoder.clear_buffer(&decisions, 0, None);
-    encoder.copy_buffer_to_buffer(original.mesh(), 0, &mesh, 0, mesh.size());
-    encoder.copy_buffer_to_buffer(&original_rows, 0, &rows, 0, rows.size());
-    encoder.clear_buffer(&bids, 0, None);
-    check.encode(&mut encoder);
-    inspect.encode(&mut encoder, pairs);
-    bid.encode(&mut encoder, 2 * pairs);
-    stage.encode(&mut encoder, 2 * pairs);
-    check.encode(&mut encoder);
-    publish.encode(&mut encoder, pairs);
-    observe.encode(&mut encoder, 2 * pairs);
-
-    // The extra copies are only here to test that the old snapshot
-    // is untouched and a consumer sees the selected pair as a unit.
-    let values = support::finish(
-        device,
-        queue,
-        encoder,
-        &[
-            &status,
-            &decisions,
-            &observed,
-            &mesh,
-            &rows,
-            original.mesh(),
-            &original_rows,
-        ],
-    );
-    let mut words = values.as_slice();
-    let len = batch.topology.words().len();
-    let trial = Trial {
-        before: take(&mut words, n),
-        decisions: take(&mut words, n),
-        observed: take(&mut words, 2 * n),
-        words: take(&mut words, len),
-        rows: take(&mut words, batch.rows.len()),
-    };
-    assert_eq!(&words[..len], batch.topology.words());
-    assert_eq!(&words[len..], bytemuck::cast_slice::<_, u32>(&batch.rows));
-    trial.check_observations(batch);
-    trial
+    gpu::rounds(device, queue, batch, requests, lanes, None).0
 }
 
 #[cfg(test)]
@@ -440,7 +317,25 @@ fn main() {
     let (device, queue) = support::device();
     let mut jobs = [requests(); CASES.len()];
     jobs[CASES.len() - 1][0][3] = 1; // simulate one lost update
-    let trial = run(&device, &queue, &PairBatch::build(&CASES), &jobs, 64);
+    let batch = PairBatch::with_spare(&CASES, |m| if m == 1 { Counts::default() } else { SPARE });
+    let capacities = vec![
+        Counts {
+            vertices: 17,
+            edges: 36,
+            faces: 20
+        };
+        2 * CASES.len()
+    ];
+    let followups = [[[INVALID; 4]; 2]; CASES.len()];
+    let (trial, next) = gpu::rounds(
+        &device,
+        &queue,
+        &batch,
+        &jobs,
+        64,
+        Some((&capacities, &followups)),
+    );
+    let next = next.unwrap();
     for (i, case) in CASES.iter().enumerate() {
         let [bank, result, _, bits, _] = trial.decisions[i];
         let selection = match bank {
@@ -451,7 +346,9 @@ fn main() {
         println!("{case:?} -> {selection} (result {result}, checks {bits:#04x})");
         assert_eq!(*case == Case::Clean, bank != INVALID);
     }
-    assert_eq!(trial.decisions[0], [1, 0, jobs[0][0][0], 0, 1]);
+    assert_eq!(trial.decisions[0], [0, 3, INVALID, 0, 0]);
+    assert_eq!(next.decisions[0], [1, 0, jobs[0][0][0], 0, 1]);
+    println!("After growing the right patch, the retry published revision 1");
     assert_eq!(trial.decisions.last().unwrap()[0], 0);
 }
 
