@@ -7,6 +7,7 @@ completion within the stated coverage. Production readiness has separate
 | Where to start | What it covers |
 |---|---|
 | [What I'd like to do next](#what-id-like-to-do-next) | Current work, two architecture checkpoints and when to resume Phase 4 |
+| [How workgroups process a mesh](docs/workgroup_parallelism.md) | What each lane does, when lanes cooperate and when to use more groups |
 | [Workgroup algorithms and tools](#phase-35-workgroup-algorithms-and-tools) | Geometry, analysis, smoothing, simplification and remeshing |
 | [Workgroup API milestones](#workgroup-api-milestones) | Completed steps and independent consumer tests |
 | [API design and consumer examples](docs/api_design.md) | Aspirational code that may change as we implement it |
@@ -22,11 +23,13 @@ record on 27 November 2026.
 ## Direction
 
 Build a **WESL-native mesh processing library with a first-class Rust
-runtime**. A shader author should be able to compose a complete algorithm
-with their own bindings. A Rust application should be able to run useful
-operations without writing a shader. Both paths use the same public WESL
-functions. The [December spike](docs/spike_workgroup_mesh.md) motivated
-the ownership model.
+runtime**. Writing a custom parallel mesh algorithm in WESL should feel
+as natural as writing one with a conventional CPU geometry library.
+
+A shader author should be able to bring their own bindings and policies.
+A Rust application should be able to run the same algorithm without
+writing a shader. Both paths use the same public WESL functions. The
+[December spike](docs/spike_workgroup_mesh.md) motivated the ownership model.
 
 - **`mopmesh::workgroup` is available in both languages.** One writer
   workgroup owns each mesh during edits. Many independent meshes run at
@@ -279,10 +282,10 @@ aspirational. The [README](README.md) documents what callers can use today.
   exercise the [paired cases](docs/api_design.md#how-we-will-test-the-design)
   with application-owned buffers, including a mixed pipeline with no
   intermediate readback. Registry packaging and other backends remain open.
-- **Workgroup algorithms planned.** Require a standalone Rust application
-  and an application-owned WESL implementation using the same operators.
-  Check geometry quality, constraints, failure reports and cost on the
-  [Phase 3.5 workloads](#phase-35-workgroup-algorithms-and-tools).
+- **Workgroup algorithms planned.** For each [Phase 3.5 algorithm](#phase-35-workgroup-algorithms-and-tools),
+  run the default operation from Rust and from an application-owned WESL
+  shader. Build a variation using public WESL functions. Check all three
+  against independent references, including constraints and failures.
 - **Device tier viability under investigation.** Requires conflict-free edits across
   patches on the flat layout, preserved topology on failure, and bounded
   retries. The [junction tests](docs/workgroup_next.md#phase-40-experiment)
@@ -540,10 +543,27 @@ cover the subsequent work on how callers use it.
 
 ### Phase 3.5 workgroup algorithms and tools
 
+Start each algorithm with the smallest useful application. Sketch the
+[three consumer cases](docs/api_design.md#phase-35-consumer-checks) together.
+Apply these checks throughout 3.5a–c.
+
+- [ ] **Prove composition.** Run all three cases outside the library.
+  For instance, let a shader choose edge lengths from curvature while
+  reusing the public remeshing operations.
+- [ ] **Track reuse.** Update the [inventory](docs/refactor_plan.md#reusable-operations)
+  with the public functions each algorithm uses, the tests covering
+  them and any gaps that forced the application to duplicate work.
+- [ ] **Keep iteration on the GPU where practical.** Test meshes that
+  finish independently without intermediate CPU readback. Bound the work
+  and storage. Use [per-mesh reports](docs/refactor_plan.md#gpu-resident-iteration)
+  to distinguish convergence, stalled progress, a work limit and insufficient capacity.
+- [ ] **Measure quality alongside speed.** Compare with a [sequential
+  reference](docs/refactor_plan.md#quality-and-parallelism) under the same
+  constraints. Where edit order matters, vary the number of edits allowed
+  per round. Compare simplification error at equal achieved face counts.
+
 The [design and acceptance cases](docs/refactor_plan.md#phase-35-workgroup-algorithms-and-tools)
-describe the workloads behind these steps. Begin with the smallest useful
-application in each stage. Sketch the Rust and WESL consumers together.
-A harness test or a specialized example is a starting point for a public tool.
+describe the workloads in delivery order.
 
 - [ ] **Checkpoint A, after G2.** Record the useful range of one writer
   per mesh for single surfaces and batches. Separate storage limits,

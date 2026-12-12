@@ -1,0 +1,86 @@
+# How workgroups process a mesh
+
+**A workgroup can make a decision for the whole mesh while its lanes
+work on individual elements.** In a terrain tile, for example, each lane
+can find the worst approximation error in part of the tile. The group can
+then choose a single sample to insert or decide the tile is finished.
+
+## Two levels of parallelism
+
+During a topology edit, one workgroup owns each independent mesh. The GPU
+can run many of these groups at once. Inside a group, a *lane* is one
+invocation of the shader. A 64-lane group can cover 2,048 faces in 32
+visits per lane. Lane 0 takes faces 0, 64, 128 and so on. Lane 1 starts
+at face 1 and uses the same stride.
+
+Mesh data and large temporary arrays live in storage buffers. Lanes can
+use small amounts of shared memory and [Nibe collectives](refactor_plan.md#what-the-workgroup-tier-takes-from-nibe)
+to combine results or broadcast a decision. All lanes call a workgroup
+collective in uniform control flow, even lanes with no elements left.
+
+[WGSL barriers](https://www.w3.org/TR/WGSL/#sync-builtin-functions)
+coordinate lanes within one group. Use `storageBarrier()` for storage
+buffer writes and `workgroupBarrier()` for workgroup memory. When another
+group needs a finished result, use ordered dispatches. The host can
+record several dispatches in one submission without reading intermediate
+results.
+
+## Three examples that run today
+
+**Face geometry.** Each lane reads three corners and writes one face's
+centroid, area and normal. The inputs stay fixed and every output row has
+one writer. Several groups can share one mesh without partitioning it.
+The [Metal measurements](face_queries.md#elapsed-gpu-time) show how much
+the distribution of the same 32,768 faces matters.
+
+| Input | One group per mesh | Default face schedule |
+|---|---:|---:|
+| 64 meshes of 512 faces | 24.9 µs | 17.4 µs |
+| One mesh of 32,768 faces | 933.5 µs | 17.2 µs |
+
+These are median GPU times for a read-only query on an Apple M1 Max with
+64 lanes per group. Editing needs its own measurements.
+
+**Edge collapse.** Imagine a cylinder with four vertices around its middle
+ring. Collapsing either of two opposite edges is legal in isolation. Their
+incident triangles are disjoint, yet collapsing both would leave only two
+vertices on the ring. For a fixed retained endpoint, each candidate claims
+the removed vertex and all its neighbors. After synchronization, candidates
+that won every claim can proceed together. Only one of the two ring edges
+wins. Distant edits can still happen in that round. The [contraction
+tests](collapse.md#selecting-concurrent-contractions) exercise both cases.
+
+**Terrain refinement.** The [heightfield example](heightfield.md#one-submission)
+combines compatible edge flips, cached errors on unchanged triangles and
+a reduction over all live faces to choose the worst sample. A flat tile
+can finish while a mountainous tile keeps refining. Running out of space
+leaves a tile waiting for capacity. The GPU tracks each outcome separately,
+so a retry can leave completed tiles alone.
+
+## How the planned algorithms use the same ideas
+
+These are [Phase 3.5 goals](../ROADMAP.md#phase-35-workgroup-algorithms-and-tools).
+The [API sketches](api_design.md) may change during implementation.
+
+| Algorithm | Work per lane | Where coordination helps |
+|---|---|---|
+| Normals, cotangent weights and curvature | Gather incident triangles for a vertex | Each vertex has one output writer. Combine per-mesh extrema or error counts when needed |
+| Quality, features and diagnostics | Check individual triangles, edges or vertex neighborhoods | Count defects, find the worst triangle or combine validity checks |
+| Connected components | Gather neighboring labels from a snapshot and update one vertex | Repeat until no label changes or the round budget runs out |
+| Constrained smoothing | Read neighbors from one position buffer and write a new position to another | Finish the whole step before swapping buffers. Reduce maximum displacement for a tolerance test |
+| 3D simplification | Score legal edge collapses using quadric error metrics | Select compatible edits within the remaining face budget and refresh affected costs |
+| Isotropic remeshing | Compare edge lengths with local targets and propose edits | Order split, collapse, flip, relaxation and projection phases so each sees the previous result |
+
+The same distinction helps evaluate later candidates. Subdivision needs
+adjacent triangles to agree on the ID of the new vertex on their shared
+edge. Independent ray queries against a fixed surface can distribute
+the rays across groups. Neither algorithm has a delivery date.
+
+## Where parallelism runs out
+
+A lane walking a vertex with hundreds of neighbors can keep other lanes
+waiting. Near convergence, only a handful of edges may still need edits.
+When one large mesh outlasts a batch, a single writer group can leave
+most of the GPU idle. [Checkpoint B](refactor_plan.md#checkpoint-b-choose-the-first-device-workload)
+measures these costs before we decide where multiple groups should edit
+the same surface.

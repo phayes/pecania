@@ -4,11 +4,13 @@
 > APIs and buffer layouts can change.
 
 MOPMesh is an experimental WESL library for GPU triangle meshes. Pack
-independent meshes together and dispatch **one workgroup per mesh**.
-Each group can walk connectivity, choose compatible edits and update
-its mesh while the rest of the batch runs in parallel. The application
-owns positions, attributes and scheduling.
+independent meshes together and dispatch **one workgroup per mesh** for
+topology edits. Its lanes walk connectivity, choose compatible edits and
+update the mesh together. Independent face queries can use several groups
+per mesh. The application owns positions, attributes and scheduling.
 
+- [Explore workgroup parallelism](docs/workgroup_parallelism.md) through
+  face queries, edge collapses and adaptive terrain refinement.
 - [Run a query from Rust](#run-a-query-from-rust) with the default wgpu runtime.
 - [Write a WESL kernel](#import-and-compile-wesl) with the same topology buffers.
 - [Refine a heightfield](docs/heightfield.md) with exact projected predicates,
@@ -207,10 +209,11 @@ See [calling conventions](#wesl-calling-conventions) for composing operations.
 
 ## One workgroup per mesh
 
-The [workgroup modules](shaders/workgroup/) operate on a packed batch of independent
-meshes. Each workgroup owns one mesh. Lanes process successive stripes of
-its elements, so a mesh can have more elements than lanes. The caller owns
-the bindings and supplies positions and other attributes separately.
+The [workgroup modules](shaders/workgroup/) operate on a packed batch of
+independent meshes. In an edit round, each mesh has one writer group.
+Lanes process successive stripes of its elements, so a mesh can have more
+elements than lanes. The caller owns the bindings and supplies positions
+and other attributes separately.
 The [layout](shaders/workgroup/layout.wesl) is at version 2.
 
 Use consistently wound manifold triangles. Empty meshes, boundaries,

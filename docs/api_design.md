@@ -609,6 +609,40 @@ Move each working example into the [current guide](../README.md) with its
 tests. If a consumer has to decode packed words for a routine operation
 or duplicate synchronization logic, review the public interface first.
 
+### Phase 3.5 consumer checks
+
+**Planned for each new algorithm.** Start with one input and three
+downstream uses. The [smoothing sketch](#4-smooth-a-surface-and-refresh-its-normals)
+gives the first test. The names and interfaces remain aspirational.
+
+| Consumer | What the application supplies | Smoothing case |
+|---|---|---|
+| Rust default | Mesh, positions, constraints and an encoder | Record two half steps and refresh normals without writing a shader |
+| WESL default | Its own entry points and bindings | Call the same public operations, preserving step boundaries and reports |
+| WESL variation | A new rule composed with public functions | Cap the length of each free vertex's proposed half step at 1/16, reusing the neighborhood walk, lock checks and normal calculation |
+
+Use the square with a pinned boundary. For the variation, shorten a
+displacement only if its Euclidean length exceeds the cap. Preserve its
+direction. The off-axis case catches both per-coordinate clamping and
+moving a vertex by the full cap when a shorter step would suffice.
+
+| Initial free center | Policy | After one step | After two steps |
+|---|---|---|---|
+| (0, 0, 1/4) | Both defaults | (0, 0, 1/8) | (0, 0, 1/16) |
+| (0, 0, 1/4) | Capped | (0, 0, 3/16) | (0, 0, 1/8) |
+| (3/32, 0, 1/8) | Capped | (9/160, 0, 3/40) | (9/320, 0, 3/80) |
+
+Check the unchanged locked copy and compare positions and normals with
+a CPU reconstruction within a stated tolerance. Exercise refusal, recovery
+and reuse with the same application bindings. A host may order multiple
+dispatches. The shader author should need neither private imports nor a
+copy of the library's synchronization code.
+
+In 3.5c, try a variation that assigns shorter target lengths in regions
+of high curvature. The application supplies the length field. The public
+split, collapse, flip and relaxation operations should still handle the
+edits, constraints and reporting.
+
 ## Where the device tier fits
 
 Use the same vocabulary in Rust and WESL. Keep the ownership models visible

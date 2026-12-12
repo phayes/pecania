@@ -16,7 +16,8 @@ extended to dynamic topology in 2025. Its goal is GPU-resident triangle mesh
 processing on multiple GPU vendors, without a CUDA dependency.
 
 The workgroup tier is available in Rust and WESL as `mopmesh::workgroup`.
-One writer workgroup owns each mesh. The [Rust builder](src/workgroup.rs)
+One workgroup owns topology edits for each mesh. Independent queries can
+[share work across groups](docs/workgroup_parallelism.md). The [Rust builder](src/workgroup.rs)
 packs and validates independent meshes. The default [GPU runtime](src/workgroup/gpu.rs)
 prepares operations for the application's encoder. A shader author can
 also use the [WESL functions](shaders/workgroup/) directly, including
@@ -56,9 +57,10 @@ Performance parity with CUDA RXMesh is unproven.
 
 | Gate | Evidence required | State |
 |---|---|---|
-| Workgroup tier viable | Whole-mesh queries and edits, with an advantage on small meshes | Demonstrated on Metal. The direct comparison with the legacy runtime covers flips |
+| Workgroup tier viable | Whole-mesh queries and edits, with an advantage on small meshes | Demonstrated on Metal. The [face comparison](docs/face_queries.md#compare-the-two-runtimes) is complete. The new [flip comparison](docs/workgroup_next.md#g-compare-the-two-runtimes) remains open |
 | API usable from both languages | Independent Rust and WESL consumers of the same operations | [Standalone projects](tools/check_consumer.py) agree on summaries and projected legalization on Metal. The [mixed checks](docs/api_design.md#how-we-will-test-the-design) cover corner transfer, relocation, stale results and borrowed storage |
-| Device tier viable | Conflict-free publication across patches, bounded retries and preservation on failure | Demonstrated on fixed fixtures. General partitioning, slicing and [cost measurements](docs/workgroup_next.md#e-measure-the-cost-before-defining-the-device-api) remain open |
+| Algorithms compose through the public API | Run each default from Rust and WESL, then change a policy using public WESL operations | [Planned for Phase 3.5](docs/refactor_plan.md#phase-35-workgroup-algorithms-and-tools) |
+| Device tier viable | Conflict-free publication across patches, bounded retries and preservation on failure | [Measured on fixed fixtures](docs/workgroup_next.md#e-measure-the-cost-before-defining-the-device-api). General partitioning, slicing and their costs remain open |
 | Switchover understood | Both tiers measured on the same meshes across sizes and batch counts | Not started |
 | Production viable | More than one vendor and backend, reliable capacity handling, stable contracts and packaging | Not started |
 
@@ -116,7 +118,7 @@ candidates for investigation, not validated RXMesh execution paths. \[5–6\]
 
 | | Workgroup tier | Device tier |
 |---|---|---|
-| Unit of work | One workgroup owns one whole mesh | One mesh spans many workgroups |
+| Edit ownership | One workgroup per mesh | Multiple patch owners per mesh |
 | Stored mesh | Flat relations per mesh | The same flat relations per patch, plus ribbons and ownership |
 | Parallelism | Invocations cooperate within a mesh; many meshes run at once | Patches run at once, with coordination between dispatches |
 | An edit batch | One dispatch | Several coordinated dispatches |
@@ -131,7 +133,9 @@ same layout. Editing introduces conflicts between writers.
 
 Reuse the same local relations and edit functions in both tiers. The device
 tier also needs partitioning, ribbons, global identity and coordination.
-Measure the cost before recommending where to switch.
+Measure the cost before recommending where to switch. The [inventory of
+reusable operations](docs/refactor_plan.md#reusable-operations) tracks where
+algorithms already share code and what remains to be tested.
 
 ## Layers
 
@@ -491,6 +495,9 @@ reconstruction from indexed triangles.
 - Measure GPU time per pass, edits per millisecond, dispatches, bytes per
   face for topology and for scratch, declared workgroup memory, capacity
   failures and time to converge.
+- [Compare quality as parallelism changes](docs/refactor_plan.md#quality-and-parallelism).
+  For simplification, measure the deviation from the original surface at
+  the same achieved face count as a sequential greedy reference.
 - Run on at least two GPUs and backends before publishing guidance. Record
   adapter limits, power source and run-to-run range.
 

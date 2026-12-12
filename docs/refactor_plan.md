@@ -410,33 +410,99 @@ test harness.
 
 ### Phase 3.5 workgroup algorithms and tools
 
-Start after [G2](workgroup_next.md#g-compare-the-two-runtimes). This phase
-uses the workgroup layout to solve complete application problems. Keep one
-writer group per independently edited mesh. Independent reads can use more
-groups. Fixed junctions remain research fixtures throughout this phase.
+Start after [G2](workgroup_next.md#g-compare-the-two-runtimes). For each
+algorithm, [test three consumers](api_design.md#phase-35-consumer-checks).
+Run the default from Rust and application-owned WESL, then change one
+policy using only public WESL functions. Verify each result independently.
+Exercise refusal, recovery and repeated use. Keep GPU submission and optional
+readback under the caller's control. Fixed junctions remain research
+fixtures throughout this phase.
 
 #### How the work is divided
 
-A workgroup owns the topology writes for one mesh. Lanes divide the
-vertices, edges or faces among themselves and can process several rows
-each. They share small reductions and synchronize access to the mesh's
-storage buffers. Large arrays can stay in device memory.
-[WGSL barriers](https://www.w3.org/TR/WGSL/#sync-builtin-functions)
-coordinate lanes within a group. Use ordered dispatches when another
-group needs the result.
-
-| Operation | Independent work | Coordination |
-|---|---|---|
-| Geometry and quality | Gather one face or vertex neighborhood per lane | Reduce per-mesh extrema or counts if requested. Independent rows can span groups. |
-| Smoothing | Read a fixed position snapshot and write one destination per vertex | Finish the step before swapping buffers. When groups share the reads, order the iterations as dispatches. |
-| Simplification | Evaluate candidate costs and constraints per edge | Claim affected neighborhoods, accept compatible edits within the remaining budget, then update and compact rows. |
-| Remeshing | Evaluate lengths and propose local splits, collapses or flips | Reserve space, apply independent edits and refresh changed neighborhoods between phases. |
+Give each mesh one writer group for topology edits. Spread independent
+reads across groups where useful. The [architecture guide](workgroup_parallelism.md)
+shows how lanes divide each algorithm and where synchronization belongs.
 
 [RXMesh](https://damassets.autodesk.net/content/dam/autodesk/research/publications-assets/pdf/RXMesh_authorversion.pdf#page=7)
 assigns a CUDA block to a patch. Our first unit is an independent mesh,
 which avoids ownership transfer at a cut. Measure the cost of a long
 vertex walk and the time spent waiting for one large mesh as smaller
 meshes finish. These are two different sources of uneven work.
+
+#### Reusable operations
+
+Update this inventory as each consumer passes its tests. Link the code
+and tests, record where the operation was reused and identify any gaps
+in the public API. Extract shared functions when concrete uses agree on
+ownership, inputs and failure behavior.
+
+| Operation | Evidence today | Next use to prove |
+|---|---|---|
+| Neighborhood traversal | [Vertex fan walks](../shaders/workgroup/query.wesl) | Gather neighbors for smoothing and curvature |
+| Weighted accumulation | [Area-weighted normals in the harness](../runtime_shaders/flat_query.wesl) | Expose weighted normals and cotangent operators |
+| Feature classification | [Protected edges and application labels](../README.md#attributes-and-protected-edits) | Detect creases and preserve them during motion and edits |
+| Iterative relaxation | [A single smoothing step in the harness](../runtime_shaders/flat_query.wesl) | Repeat from stable snapshots, then reuse tangential motion in remeshing |
+| Candidate evaluation and ranking | [Heightfield quadrics](simplification.md) and [edit priority](edit_priority.md) | Rank legal 3D contractions under application policies |
+| Conflict-free selection | [Fixed-endpoint contraction claims](collapse.md#selecting-concurrent-contractions) | Cover the full affected neighborhood when a retained vertex moves |
+| Incremental updates | [Dirty triangles in refinement](heightfield.md#one-submission) | Refresh geometry and candidate costs after local changes, checking against a full rebuild |
+| Surface projection | Planned for 3.5c | Project relaxed points onto the reference surface while respecting protected features |
+| GPU convergence | [Active tiles and per-tile reports](heightfield.md#one-submission) | Stop meshes independently during smoothing, simplification and remeshing |
+
+#### GPU-resident iteration
+
+Where practical, let the GPU decide whether each mesh should continue.
+Record bounded work with explicit storage limits. Use a loop within one
+group or a sequence of ordered dispatches, with no mandatory CPU readback
+between steps. Document any required host intervention and measure its cost.
+
+Test a mixed batch where one mesh already meets its goal, another needs
+several rounds and a third cannot proceed. Report work completed and the
+reason for stopping per mesh. Distinguish a verified goal from a stall,
+an exhausted round budget, insufficient capacity or a detected input
+failure. For fixed-step methods, report completion of the requested steps
+separately from tolerance-based convergence.
+
+Identify each mesh's output buffer and track topology and position
+versions separately. The caller can also use one common destination if
+the final pass gathers the results there. Mark a measurement stale if it
+predates the last relevant edit or position change. For alternating
+buffers, stop two meshes on odd and even steps while a third keeps running.
+Have the next GPU pass read each final result and compare its output with
+a CPU reference. For growing edits, retry after relocation and verify that
+completed meshes stay unchanged.
+
+#### Quality and parallelism
+
+Use a sequential reference with the same input, constraints and numerical
+conventions. For snapshot smoothing, compare each step within a stated
+tolerance. For order-dependent edits, compare quality as the number of
+edits admitted per round changes. Keep correctness checks on topology,
+locks, seams and attributes in every run.
+
+For 3.5b, use a [sequential greedy algorithm](https://doc.cgal.org/latest/Surface_mesh_simplification/index.html)
+on the CPU as the quality reference. A GPU control should choose the
+globally cheapest legal contraction per mesh after each update. Match
+placement, costs and stable tie keys. Verify the accepted edge sequence
+on a deterministic fixture before allowing more edits per round.
+
+As in [this GPU simplification study](https://pmc.ncbi.nlm.nih.gov/articles/PMC8341488/),
+record time and quality together. Time the GPU control, a small batch and
+all compatible winners within budget using the same timing boundaries.
+Keep candidate ranking fixed. Record actual batch sizes, rounds, elapsed
+time and achieved face counts. Report unmatched counts and stopping
+reasons separately.
+
+At matching face counts, measure attribute error on the same source
+samples. Estimate [surface deviation in both directions](https://doc.cgal.org/latest/Polygon_mesh_processing/group__PMP__distance__grp.html)
+using fixed samples on the original and the same sampling procedure on
+each result. Report the largest sampled distance as an estimate. A strict
+projection bound needs a separate check.
+
+For 3.5c, hold the target length field and stopping rule fixed and compare
+triangle quality, remaining violations and surface deviation. Use the
+results to decide whether callers would benefit from controlling how many
+edits run in a round.
 
 #### Checkpoint A. Establish the workloads
 
@@ -450,12 +516,13 @@ Compare public capabilities and documented examples of libigl,
 geometry-central, CGAL, OpenMesh and RXMesh. For each application record
 what an ordinary caller supplies, what it can customize and what the
 result guarantees. Identify reusable MOPMesh functions, missing operations
-and application policies. Pick the first fixtures and paired consumers.
+and application policies. Pick the first fixtures and consumer variations.
 Review implementation choices against prior art after building each chunk.
 
 #### 3.5a. Geometry, analysis and smoothing
 
-Start with [one concrete consumer](api_design.md#4-smooth-a-surface-and-refresh-its-normals).
+Start with [constrained smoothing](api_design.md#4-smooth-a-surface-and-refresh-its-normals)
+and the [three consumer checks](api_design.md#phase-35-consumer-checks).
 The [query harness](../runtime_shaders/flat_query.wesl) already demonstrates
 a fan walk, an area-weighted normal and one smoothing step. Turn that
 experience into reusable WESL operators and prepared Rust passes.
@@ -522,11 +589,6 @@ against that case. Keep the single-writer path where it meets the workload's
 needs. If no measured case justifies partitioning, record that result and
 continue work on the workgroup tools. If the cause is unclear, run a
 targeted experiment before choosing a partition format.
-
-Each stage needs an independent Rust caller using ordinary defaults, an
-application-owned WESL caller using the same operators and an independent
-correctness check. Exercise refusal, recovery and repeated use. Keep GPU
-submission and optional readback under the caller's control.
 
 ### Phase 4: the device tier on the kernel
 
