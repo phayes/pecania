@@ -9,6 +9,7 @@ pub mod kernel;
 pub mod layout;
 pub mod model;
 mod nibe_link;
+mod smoothing;
 pub(crate) mod spike_mesh;
 pub(crate) mod timing;
 pub(crate) use crate::workgroup::packed;

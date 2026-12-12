@@ -82,8 +82,10 @@ the rays across groups. Neither algorithm has a delivery date.
 
 ## Where parallelism runs out
 
-A lane walking a vertex with hundreds of neighbors can keep other lanes
-waiting. Near convergence, only a handful of edges may still need edits.
+[Smoothing measurements](smoothing.md) separate two effects. A lane
+walking a vertex with hundreds of neighbors can keep other lanes
+waiting. A single large mesh can dominate a batch even if every vertex
+has exactly six neighbors. Near convergence, only a handful of edges may still need edits.
 When one large mesh outlasts a batch, a single writer group can leave
 most of the GPU idle. [Checkpoint B](refactor_plan.md#checkpoint-b-choose-the-first-device-workload)
 measures these costs before we decide where multiple groups should edit

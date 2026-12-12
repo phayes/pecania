@@ -578,7 +578,11 @@ describe the workloads in delivery order.
   - [x] [Feature classification and triangle quality](README.md#classify-features-and-measure-triangle-quality)
     feed frozen motion locks into smoothing. [Consumer tests](tests/flat_analysis.rs)
     distinguish current measurements from locks tied to the original shape.
-  - [ ] Measure long walks and uneven batches, then test bounded GPU iteration.
+  - [x] [Measure long walks and uneven batches](docs/smoothing.md) with
+    equal total work and verified position and normal errors.
+  - [ ] Test bounded GPU iteration with independent stopping per mesh.
+    Compare multiple groups for large read-only passes and a cooperative
+    reduction for long fans before changing default scheduling.
   - [ ] Extend the same operators to boundary loops, connected components,
     manifold diagnostics, cotangent weights and curvature estimates.
   - [ ] Evaluate Taubin and tangential smoothing with the same fixed

@@ -529,9 +529,13 @@ zero areas, short walks, alternating buffers and stale results.
 now feed two smoothing steps. An [application shader](../examples/shaders/workgroup_analysis.wesl)
 can also freeze the vertices of thin triangles.
 
-1. Measure one long walk and one large mesh among small meshes. Report
-   motion, normal error and elapsed time. Test GPU stopping decisions
-   separately from the fixed two-step case.
+[Timing on Metal](smoothing.md) separates long walks from uneven mesh
+sizes and checks motion, drift and normal error. Keep the small-mesh path
+while testing split reads for large meshes and cached neighborhoods for
+long walks. Include cache construction and invalidation costs.
+
+1. Test bounded GPU stopping decisions separately from fixed iteration
+   counts. Include partial failures and different final buffers per mesh.
 2. Extend traversal to loops and components. Use the validators for
    diagnostics on untrusted input. Define cotangent and curvature conventions
    before exposing those operators. Compare Taubin and tangential smoothing
