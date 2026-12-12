@@ -20,7 +20,7 @@ one unusually large member, or edits that allocate rows. Treat one group
 per mesh as an execution strategy. A caller should be able to ask for
 face areas without choosing how many groups read the faces. A later
 read-only kernel can distribute independent rows without partitioning the
-mesh or changing its IDs. Measure this before building another path.
+mesh or changing its IDs. The [face query experiment](face_queries.md) now measures this case.
 
 ## Move one application through the API earlier
 

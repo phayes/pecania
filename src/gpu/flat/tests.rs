@@ -1168,6 +1168,7 @@ fn flat_export_wgsl() {
         );
     }
     write("flat_query.wgsl", &super::query::QueryKernel::wgsl());
+    write("flat_faces.wgsl", &super::face_rows::wgsl());
     write("flat_measure.wgsl", &super::bench::wgsl());
     write("flat_validate.wgsl", &super::validation::wgsl());
     write(

@@ -2,6 +2,8 @@
 //! packer supplies the topology. Tests add positions, a CPU edit model,
 //! GPU drivers, and checks on the edited surfaces.
 mod bench;
+#[cfg(test)]
+mod face_rows;
 pub mod kernel;
 pub mod layout;
 pub mod model;

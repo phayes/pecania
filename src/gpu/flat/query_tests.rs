@@ -57,7 +57,7 @@ fn output_rows(batch: &FlatBatch) -> OutputRows {
 }
 
 /// `a`'s cross product with `b`, in `f64`.
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub(super) fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -67,7 +67,7 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 
 /// `v` scaled to unit length, or zero when its squared length is below
 /// 2^-102, as Nibe's `normalize_or_zero` and `triangle_normal` do.
-fn normalize_or_zero(v: [f64; 3]) -> [f64; 3] {
+pub(super) fn normalize_or_zero(v: [f64; 3]) -> [f64; 3] {
     let squared = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
     if squared < 2f64.powi(-102) {
         return [0.; 3];
@@ -76,7 +76,7 @@ fn normalize_or_zero(v: [f64; 3]) -> [f64; 3] {
 }
 
 /// Asserts `got` is within a small tolerance of `want`.
-fn assert_close(got: [f32; 4], want: [f64; 4], what: &str) {
+pub(super) fn assert_close(got: [f32; 4], want: [f64; 4], what: &str) {
     for k in 0..4 {
         let tolerance = 2e-5 * want[k].abs().max(1.);
         assert!(
