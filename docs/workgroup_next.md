@@ -190,8 +190,10 @@ inherits constraints and materials.
 
 [Parallel contractions](collapse.md#committing-many-contractions) check
 the link condition, select disjoint edits, retire IDs and repair topology
-within a workgroup. The next consumer needs a geometric error metric,
-protected features and a stopping rule.
+within a workgroup. A [projected placement rule](collapse.md#a-placement-rule-for-heightfields)
+protects features. The [bounded quadric cost](simplification.md) ranks
+admissible candidates. A consumer still needs a stopping rule and a
+separate measurement of geometric error.
 
 ## 7. Device tier
 
