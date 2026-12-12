@@ -175,7 +175,7 @@ fn check_splits(trial: &Trial, pair: usize, splits: &[[u32; 2]]) {
 fn split_shared_edges_under_contention_or_keep_both_originals() {
     let (device, queue) = support::device();
     let g = Grid::new();
-    let mut cases = [Case::Clean; 17];
+    let mut cases = [Case::Clean; 18];
     cases[9] = Case::Stale;
     cases[10] = Case::Disagree;
     let batch = PairBatch::with_spare(&cases, |m| {
@@ -188,7 +188,7 @@ fn split_shared_edges_under_contention_or_keep_both_originals() {
         }
         spare
     });
-    let mut jobs = [requests(); 17];
+    let mut jobs = [requests(); 18];
     jobs[1][1][2] = 21;
     jobs[2][0][2] = 10; // tie goes to slot zero
     jobs[6][0][3] = 1; // left updated alone
@@ -204,6 +204,7 @@ fn split_shared_edges_under_contention_or_keep_both_originals() {
     jobs[15][0][2] = 0x7fff_fffe;
     jobs[16][0][2] = 0;
     jobs[16][1][2] = 0;
+    jobs[17][0][3] = 4; // right updated alone
     let mut first = None;
     for lanes in [1, 3, 64, 128, 256] {
         let t = run(&device, &queue, &batch, &jobs, lanes);
@@ -215,6 +216,11 @@ fn split_shared_edges_under_contention_or_keep_both_originals() {
                     [bank, code, id, bits],
                     [0, 3, INVALID, 192 | [8, 2, 32][pair - 3]]
                 ),
+                17 => {
+                    assert_eq!([bank, code, id], [0, 4, jobs[pair][0][0]]);
+                    assert_ne!(bits & 2, 0);
+                    assert_eq!((revision(0), revision(1)), (0, 1));
+                }
                 6..=8 => {
                     assert_eq!([bank, code, id], [0, 4, jobs[pair][0][0]]);
                     assert_ne!(bits & [2, 8, 1][pair - 6], 0);
@@ -303,7 +309,10 @@ fn reject_fractional_midpoints_and_overflowing_tickets() {
 #[ignore = "needs a GPU"]
 fn a_consumer_rejects_old_or_unwritten_decisions() {
     let (device, queue) = support::device();
-    let batch = PairBatch::build(&[Case::Clean; 4]);
+    let mut batch = PairBatch::build(&[Case::Clean; 5]);
+    // No snapshot. A stale published decision at revision zero must
+    // never turn this reserved epoch into a new surface by wrapping.
+    batch.expected[4][3] = INVALID;
     let specs = storage(&device, "input epoch", &batch.expected);
     let mesh = storage(&device, "original", batch.topology.words());
     let trial = storage(&device, "old trial", batch.topology.words());
@@ -317,9 +326,10 @@ fn a_consumer_rejects_old_or_unwritten_decisions() {
             [1, 0, 12, 0, 0],      // trial from last round
             [1, 0, 12, 0, 1],      // correct record but trial only at version zero
             [0, 2, INVALID, 0, 0], // valid fallback
+            [1, 0, 12, 0, 0],      // INVALID + 1 wraps to this old revision
         ],
     );
-    let seen = storage(&device, "consumer observations", &[[0u32; 4]; 16]);
+    let seen = storage(&device, "consumer observations", &[[0u32; 4]; 20]);
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: None,
         source: wgpu::ShaderSource::Wgsl(support::shader("patch_pair").into()),
@@ -333,11 +343,36 @@ fn a_consumer_rejects_old_or_unwritten_decisions() {
         (9, &labels),
         (10, &seen),
     ]);
+    let next = storage(&device, "next specs", &[[0u32; 4]; 5]);
+    let pending = storage(&device, "next jobs", &[[0u32; 4]; 10]);
+    let jobs = storage(&device, "jobs", &[requests(); 5]);
+    let schedule = Kernel::new(&device, &shader, "schedule", None).bind(&[
+        (0, &trial),
+        (3, &specs),
+        (5, &jobs),
+        (7, &decisions),
+        (8, &mesh),
+        (13, &next),
+        (14, &pending),
+        (15, &jobs),
+    ]);
     let mut encoder = device.create_command_encoder(&Default::default());
-    observe.encode(&mut encoder, 8u32);
-    let out = support::finish(&device, &queue, encoder, &[&seen]);
-    assert_eq!(&out[..48], &[INVALID; 48]);
-    for patch in out[48..].chunks_exact(8) {
+    observe.encode(&mut encoder, 10u32);
+    schedule.encode(&mut encoder, 5u32);
+    let out = support::finish(&device, &queue, encoder, &[&seen, &next, &pending]);
+    let mut tail = out.as_slice();
+    let receipts = support::take::<[u32; 16]>(&mut tail, 5);
+    let specs = support::take::<[u32; 4]>(&mut tail, 5);
+    let jobs = support::take::<[u32; 8]>(&mut tail, 5);
+    for pair in [0, 1, 2, 4] {
+        assert_eq!(
+            (receipts[pair], specs[pair], jobs[pair]),
+            ([INVALID; 16], [0, 0, 0, INVALID], [INVALID; 8]),
+            "pair {pair}"
+        );
+    }
+    assert_eq!(specs[3], batch.expected[3]);
+    for patch in receipts[3].chunks_exact(8) {
         assert_eq!(&patch[..4], &[16, 33, 18, 0]);
     }
 }
@@ -466,6 +501,7 @@ fn retry_only_capacity_failures_and_relocate_the_selected_pair() {
     let first_edge = jobs[0][0][0];
     let other_edge = jobs[0][1][0];
     let mut followups = [[[INVALID; 4]; 2]; N];
+    followups[0][0] = [other_edge, 0, 100, 0]; // cannot replace a capacity retry
     followups[1][0] = [other_edge, 1, 1, 0]; // only intentional second edit
     followups[2][0] = [other_edge, 0, 1, 0]; // old timestamp
     followups[5] = requests(); // cannot retry failed postcondition

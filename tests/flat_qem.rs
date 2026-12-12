@@ -49,11 +49,22 @@ fn cost([a, b, c, d, x, [planes, vertices, weight, _]]: Trial) -> Option<i128> {
 
 #[test]
 fn every_partial_quadric_sum_fits_signed_64_bits() {
-    let r = 127i128;
-    let geometry = 12288 * (12 * r.pow(3)).pow(2);
-    let scalar = 8192 * 4 * 255i128.pow(2);
+    // Compute the proof from the limits actually exported by the shader.
+    let limit = |name: &str| -> i128 {
+        let prefix = format!("public const MAX_QEM_{name} = ");
+        include_str!("../shaders/flat/qem.wesl")
+            .lines()
+            .find_map(|s| s.trim().strip_prefix(&prefix))
+            .and_then(|s| s.strip_suffix("u;"))
+            .unwrap_or_else(|| panic!("missing limit {name}"))
+            .parse()
+            .unwrap()
+    };
+    let r = limit("COORD");
+    let geometry = limit("PLANES") * (12 * r.pow(3)).pow(2);
+    let scalar = limit("VERTICES") * 4 * limit("SCALAR").pow(2);
     assert!(scalar <= i32::MAX as i128);
-    assert!(geometry + 65535 * scalar < i64::MAX as i128);
+    assert!(geometry + limit("WEIGHT") * scalar <= i64::MAX as i128);
 }
 
 #[test]

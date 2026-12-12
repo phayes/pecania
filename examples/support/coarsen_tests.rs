@@ -245,3 +245,40 @@ fn two_ears_on_a_six_cycle_and_a_new_boundary_vertex() {
     assert!(words[(d.ef + seed) as usize] < d.face_count);
     assert_eq!(words[(d.ef + (seed ^ 1)) as usize], INVALID);
 }
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn bad_job_ranges_and_short_scratch_never_publish() {
+    let (device, queue) = support::device();
+    let grid = cases::grid(4, 4, false, false);
+    let scene = Scene::new(Batch::build(&[MeshInput::new(16, &grid)]).unwrap());
+    let job = request(&scene, 0, &[(1, 0)]);
+    let base = 3 * scene.handles.len() as u32;
+    let words = base as usize + 4 * job.proposals.len();
+    // A short table, the first header mistaken for a proposal, a base
+    // whose tripled address wraps, and one missing order word.
+    for (rows, first, length) in [
+        (0, 2, words),
+        (0, 0, words),
+        (0x5555_5556, 1, words),
+        (INVALID - 2, 1, words),
+        (0, 1, words - 1),
+    ] {
+        let mut records = vec![[rows, 0, first, base]];
+        records.extend_from_slice(&job.proposals);
+        let (out, reports) = execute(
+            &device,
+            &queue,
+            &scene,
+            &records,
+            3,
+            "coarsen",
+            Some(length),
+        );
+        assert_eq!(reports, [[4, 0, 0, 0]]);
+        check_unchanged(&scene, &out, 0);
+    }
+    let (out, reports) = run(&device, &queue, &scene, &[job], 3);
+    assert_eq!(reports[0][2], 1);
+    check_round(&scene, &out, 0, &grid, &[(1, 0)]);
+}

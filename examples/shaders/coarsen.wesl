@@ -3,7 +3,7 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import mopmesh::flat::layout::{INVALID, mesh_header, mesh_desc_checked_rows};
+import mopmesh::flat::layout::{INVALID, MeshDesc, mesh_header, mesh_desc_checked_rows};
 import mopmesh::flat::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
 import mopmesh::flat::collapse::{collapse_offer, collapse_claim, collapse_won};
 import mopmesh::flat::contract::{
@@ -30,6 +30,16 @@ const STALE = 3u;
 const NO_STORAGE = 4u;
 const BAD_HANDLES = 5u;
 
+// The host assigns disjoint ranges. Prove that each complete range fits
+// before forming a subscript, multiplying a base by three, or clearing
+// any temporary maps. The proposal array follows the mesh headers.
+public fn job_fits(d: MeshDesc, job: vec4u, rows: u32, headers: u32, length: u32) -> bool {
+    return job.x <= rows && d.vertex_capacity <= rows - job.x
+        && d.edge_capacity <= rows - job.x - d.vertex_capacity
+        && d.face_capacity <= rows - job.x - d.vertex_capacity - d.edge_capacity
+        && headers <= job.z && job.z <= length && d.edge_count <= length - job.z;
+}
+
 fn fail(m: u32, condition: bool, status: u32, ctx: WorkgroupContext) -> bool {
     let refused = broadcast_u32(u32(condition), 0u, ctx) == 1u;
     if refused && ctx.index == 0u { results[m] = vec4u(status, 0u, 0u, 0u); }
@@ -52,12 +62,21 @@ fn move_labels(base: u32, p: RowMoves, ctx: WorkgroupContext) {
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn coarsen(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let m = group.x;
+    if m >= arrayLength(&results) { return; }
+    if fail(m, m >= arrayLength(&jobs) || m >= arrayLength(&checks), NO_STORAGE, ctx) { return; }
     let job = jobs[m];
     let checked = mesh_desc_checked_rows(&mesh, m);
     let d = checked.desc;
     let valid = checked.ok && checks[m].status == VALIDATION_OK && checks[m].checked == FAULT_KINDS;
     if fail(m, !valid, BAD_INPUT, ctx) { return; }
     if fail(m, job.y != d.revision, STALE, ctx) { return; }
+    let n = mesh_header(&mesh).mesh_count;
+    let rows = min(arrayLength(&attributes), arrayLength(&handles) / 3u);
+    let size = arrayLength(&results);
+    let lineage_fits = n <= size && d.vertex_base <= size - n
+        && d.vertex_capacity <= size - n - d.vertex_base;
+    let fits = lineage_fits && job_fits(d, job, rows, n, arrayLength(&jobs));
+    if fail(m, !fits, NO_STORAGE, ctx) { return; }
     let vb = job.x;
     let eb = vb + d.vertex_capacity;
     let fb = eb + d.edge_capacity;
@@ -66,13 +85,7 @@ fn coarsen(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let ft = handle_table(&handles, 3u * fb, d.face_capacity);
     let keys = edit_keys(&scratch, job.w, d.edge_count, true);
     let marks = begin_collapses(&scratch, 3u * vb, d, arrayLength(&claims), ctx);
-    let n = mesh_header(&mesh).mesh_count;
-    let size = arrayLength(&results);
-    let lineage_fits = n <= size && d.vertex_base <= size - n
-        && d.vertex_capacity <= size - n - d.vertex_base;
-    let fits = lineage_fits && marks.ok && keys.ok && fb + d.face_capacity <= arrayLength(&attributes)
-        && job.z <= arrayLength(&jobs) && d.edge_count <= arrayLength(&jobs) - job.z;
-    if fail(m, !fits, NO_STORAGE, ctx) { return; }
+    if fail(m, !marks.ok || !keys.ok, NO_STORAGE, ctx) { return; }
 
     for (var v = ctx.index; v < d.vertex_count; v += WORKGROUP_SIZE) {
         atomicStore(&claims[d.claim_base + v], INVALID);

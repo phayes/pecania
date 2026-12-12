@@ -278,8 +278,9 @@ fn stage(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let request = requests[select(slot, 2u * pair, slot == INVALID)];
     let spec = expected[pair];
     let p = view(mesh_desc_checked_rows(&patches, m).desc, side);
-    // Fault 1 simulates losing one half of the update.
-    let active_patch = slot != INVALID && !(side == 1u && request.w == 1u);
+    // Faults 1 and 4 simulate losing the right or left update.
+    let lost = (side == 1u && request.w == 1u) || (side == 0u && request.w == 4u);
+    let active_patch = slot != INVALID && !lost;
     var q: SplitOffer;
     if active_patch && ctx.index == 0u {
         q = split_offer(&patches, p.d, lookup(p, 1u, request.x));
@@ -340,8 +341,11 @@ fn publish(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
 fn visible(pair: u32, result: Decision) -> bool {
     let valid_choice = (result.bank == 1u && result.outcome == PUBLISHED)
         || (result.bank == 0u && result.outcome >= NO_BID && result.outcome <= FAILED_CHECK);
-    return valid_choice && result.revision != INVALID
-        && result.revision == expected[pair].w + result.bank;
+    // INVALID means no snapshot. Keep both that value and a wrapped
+    // successor from ever looking like a fresh decision at revision zero.
+    let revision = expected[pair].w;
+    return valid_choice && revision < INVALID - result.bank
+        && result.revision == revision + result.bank;
 }
 
 fn selected_view(m: u32, bank: u32) -> View {
@@ -377,7 +381,9 @@ fn observe(@builtin(workgroup_id) group: vec3u) {
 }
 
 // Optional second round. Rebuild a dense input from a mixture of
-// successful trials and original pairs, in a new layout with more room.
+// successful trials and original pairs. Before scheduling either side,
+// the host checks both destinations with grow_to. Each must cover the
+// corresponding source capacity, regardless of the selected bank.
 @group(0) @binding(11) var<storage, read_write> next_mesh: array<u32>;
 @group(0) @binding(12) var<storage, read_write> next_rows: array<vec4u>;
 @group(0) @binding(13) var<storage, read_write> next_specs: array<vec4u>;

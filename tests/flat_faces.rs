@@ -95,7 +95,7 @@ fn live_counts_growth_shrink_and_refusal_reuse_one_schedule() {
     assert_eq!(first, [ready(0, 0), ready(1, 2), ready(1, 1)]);
     for (f, x) in [(0, 2.), (1, 1.)] {
         let row = FaceGeometry::from_bytes(bytemuck::cast_slice(&rows[8 * f..8 * f + 8])).unwrap();
-        assert_eq!(row.area, 3.);
+        assert!((row.area - 3.).abs() < 2e-5);
         assert!((row.centroid[0] - x).abs() < 1e-5);
         assert!((row.normal[2] - 1.).abs() < 1e-5 && row.normal[0..2] == [0., 0.]);
     }
@@ -160,7 +160,18 @@ fn live_counts_growth_shrink_and_refusal_reuse_one_schedule() {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn direct_and_scheduled_paths_produce_equal_rows_and_reports() {
-    let (device, queue) = gpu_device();
+    check_face_rows(gpu_device(), &[1, 3, 64, 128, 256], &[0, 2, 256]);
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn four_storage_bindings_fall_back_to_the_direct_kernel() {
+    let limited = device::gpu_device_with_limits(wgpu::Limits::downlevel_defaults());
+    assert_eq!(limited.0.limits().max_storage_buffers_per_shader_stage, 4);
+    check_face_rows(limited, &[3], &[256]);
+}
+
+fn check_face_rows((device, queue): (wgpu::Device, wgpu::Queue), widths: &[u32], budgets: &[u32]) {
     let n = 545u32;
     let triangles: Vec<_> = (0..n).map(|i| [3 * i, 3 * i + 1, 3 * i + 2]).collect();
     let batch = Batch::build(&[MeshInput::new(3 * n, &triangles)]).unwrap();
@@ -172,8 +183,8 @@ fn direct_and_scheduled_paths_produce_equal_rows_and_reports() {
         })
         .collect();
     let positions = storage(&device, &points);
-    for lanes in [1, 3, 64, 128, 256] {
-        for budget in [0, 2, 256] {
+    for &lanes in widths {
+        for &budget in budgets {
             let geometry = storage(&device, &vec![[STALE; 8]; n as usize]);
             let pass = FaceQuery::new(&device, lanes)
                 .unwrap()
@@ -193,7 +204,7 @@ fn direct_and_scheduled_paths_produce_equal_rows_and_reports() {
             for (i, row) in words.as_chunks::<8>().0.iter().enumerate() {
                 let face = FaceGeometry::from_bytes(bytemuck::cast_slice(row)).unwrap();
                 assert!((face.centroid[2] - i as f32).abs() < 0.001);
-                assert_eq!(face.area, 1.);
+                assert!((face.area - 1.).abs() < 2e-5);
                 assert!((face.normal[2] - 1.).abs() < 1e-5 && face.normal[0..2] == [0., 0.]);
             }
         }

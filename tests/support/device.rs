@@ -30,8 +30,16 @@ pub fn read_words(
 }
 
 pub fn gpu_device() -> (wgpu::Device, wgpu::Queue) {
+    gpu_device_with_limits(wgpu::Limits::default())
+}
+
+pub fn gpu_device_with_limits(required_limits: wgpu::Limits) -> (wgpu::Device, wgpu::Queue) {
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
         .expect("GPU adapter required for this test");
-    pollster::block_on(adapter.request_device(&Default::default())).unwrap()
+    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_limits,
+        ..Default::default()
+    }))
+    .unwrap()
 }

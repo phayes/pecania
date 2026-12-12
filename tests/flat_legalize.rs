@@ -247,6 +247,19 @@ fn preflight_checks_the_whole_binding_before_dispatch() {
     assert!(skip.is_empty());
     assert_eq!(skip.output_bytes(), 0);
     assert!(run(&device, &queue, &skip).is_empty());
+
+    // A nonempty dispatch still binds a dummy word for the zero-edge table.
+    let no_edges = Batch::build(&[MeshInput::new(0, &[]), MeshInput::new(1, &[])]).unwrap();
+    let isolated = GpuBatch::upload(&device, &no_edges).unwrap();
+    let pass = legal.for_batch(&isolated, &xy, None).unwrap();
+    let reports = run(&device, &queue, &pass);
+    assert_eq!(reports.len(), 2);
+    for report in reports {
+        assert!(
+            matches!(report, Report::Converged(r) if (r.passes, r.flips, r.remaining) == (0,0,0))
+        );
+    }
+    assert_eq!(download(&device, &queue, &isolated), no_edges);
 }
 
 // Reconstruct adjacency from the triangles. This small fixture fits i128

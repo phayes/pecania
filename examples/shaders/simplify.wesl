@@ -3,6 +3,7 @@
 // Each vertex holds integer xyz and (scalar << 8) | pin/frozen flags.
 // Each edge has a feature ID in x. Each face has a lock in y.
 public import workgroup::context::WORKGROUP_SIZE;
+import package::coarsen::job_fits;
 import workgroup::context::WorkgroupContext;
 import mopmesh::flat::layout::{INVALID, MeshDesc, mesh_desc_checked_rows, mesh_header, edge_vertices};
 import mopmesh::flat::query::face_corners;
@@ -69,15 +70,29 @@ fn blockers(d: MeshDesc, vb: u32, q: CollapseOffer) -> u32 {
     return select(TOPOLOGY, mask, fan.state == VERTEX_FAN_DONE);
 }
 
-// Diagnostics for both directions, using the same checked storage and
-// job ranges as coarsen. Does not make any proposals or change topology.
+// Only write diagnostics or clear old proposals within a checked range.
+// The host supplies one header per mesh, disjoint from all these ranges.
+fn proposals_fit(d: MeshDesc, base: u32) -> bool {
+    let length = arrayLength(&jobs);
+    return base >= mesh_header(&mesh).mesh_count && base <= length && d.edge_count <= length - base;
+}
+
+// Diagnostics on a host-validated mesh. Overwrite stale masks even if
+// the caller has not refreshed the header since the last edit.
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn inspect(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let checked = mesh_desc_checked_rows(&mesh, group.x);
-    if !checked.ok { return; }
+    if !checked.ok || group.x >= arrayLength(&jobs) { return; }
     let d = checked.desc;
     let job = jobs[group.x];
+    if !proposals_fit(d, job.z) { return; }
+    let valid = job.y == d.revision && job_fits(d, job, arrayLength(&attributes),
+        mesh_header(&mesh).mesh_count, arrayLength(&jobs));
     for (var e = ctx.index; e < d.edge_count; e += WORKGROUP_SIZE) {
+        if !valid {
+            jobs[job.z + e] = vec4u(INVALID);
+            continue;
+        }
         let first = blockers(d, job.x, collapse_offer(&mesh, d, e, false));
         let second = blockers(d, job.x, collapse_offer(&mesh, d, e, true));
         jobs[job.z + e] = vec4u(first, second, 0u, 0u);
@@ -119,12 +134,22 @@ fn initial_quadric(d: MeshDesc, vb: u32, v: u32) -> GridQuadric {
     var fan = vertex_fan_begin(&mesh, d, v, d.edge_count);
     loop {
         fan = vertex_fan_next(&mesh, d, fan);
-        if fan.state != VERTEX_FAN_WALKING || fan.face == INVALID { break; }
+        if fan.state != VERTEX_FAN_WALKING { break; }
+        // An open fan has one last neighbour with no face.
+        if fan.face == INVALID { continue; }
         let f = face_corners(&mesh, d, fan.face);
         let plane = plane_quadric(point(vb, f.x).xyz, point(vb, f.y).xyz, point(vb, f.z).xyz);
         q = add_quadrics(q, plane);
     }
+    if fan.state != VERTEX_FAN_DONE { q.planes = INVALID; }
     return q;
+}
+
+fn storage_fits(d: MeshDesc, job: vec4u) -> bool {
+    let rows = min(arrayLength(&attributes), arrayLength(&handles) / 3u);
+    let length = arrayLength(&clusters);
+    return job_fits(d, job, rows, mesh_header(&mesh).mesh_count, arrayLength(&jobs))
+        && d.vertex_base <= length && d.vertex_capacity <= length - d.vertex_base;
 }
 
 // The host supplies checked disjoint allocations and initial handle
@@ -135,14 +160,20 @@ fn initialize(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let checked = mesh_desc_checked_rows(&mesh, m);
     let d = checked.desc;
     let job = jobs[m];
-    let valid = checked.ok && checked_input(m) && job.y == d.revision
+    let valid = checked.ok && checked_input(m) && job.y == d.revision && storage_fits(d, job)
         && d.vertex_count <= MAX_QEM_VERTICES && d.face_count <= MAX_QEM_PLANES / 3u
         && controls[m].weight <= MAX_QEM_WEIGHT;
     var bad = u32(!valid);
     if valid {
         for (var v = ctx.index; v < d.vertex_count; v += WORKGROUP_SIZE) {
-            let q = initial_quadric(d, job.x, v);
             let id = handles[3u * (job.x + v)];
+            // Check the inverse too. Two original rows cannot own the
+            // same output cluster, even with a damaged handle table.
+            if id >= d.vertex_capacity || handles[3u * (job.x + id) + 1u] != v {
+                bad = 1u;
+                continue;
+            }
+            let q = initial_quadric(d, job.x, v);
             clusters[d.vertex_base + id] = q;
             if !quadric_ok(q) { bad = 1u; }
         }
@@ -166,6 +197,8 @@ fn tie_key(id: u32) -> u32 {
 fn choose(d: MeshDesc, vb: u32, e: u32, c: Control) -> vec4u {
     let first = collapse_offer(&mesh, d, e, false);
     if first.status != COLLAPSE_ALLOWED { return vec4u(); }
+    // Link status and site are symmetric. Only kept and removed depend
+    // on direction, so reuse the checked site instead of walking both fans twice.
     var second = first;
     second.kept = first.removed;
     second.removed = first.kept;
@@ -189,10 +222,13 @@ fn propose(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     if !checked.ok { return; }
     let d = checked.desc;
     let job = jobs[m];
+    if !proposals_fit(d, job.z) { return; }
     let c = controls[m];
+    let enabled = c.status == RUNNING && checked_input(m)
+        && d.revision == job.y && storage_fits(d, job);
     for (var e = ctx.index; e < d.edge_count; e += WORKGROUP_SIZE) {
         var proposal = vec4u();
-        if c.status == RUNNING && checked_input(m) && d.revision == job.y {
+        if enabled {
             proposal = choose(d, job.x, e, c);
         }
         jobs[job.z + e] = proposal;

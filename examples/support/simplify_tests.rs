@@ -19,6 +19,7 @@ fn tie(id: u32) -> u32 {
 struct Surface {
     points: Vec<Point>,
     faces: BTreeMap<u32, Triangle>,
+    locked: BTreeSet<u32>,
     edges: BTreeMap<Pair, (u32, u32)>,
 }
 
@@ -36,9 +37,15 @@ impl Surface {
         let words = scene.topology.words();
         let end = |w: u32| id(words[(d.ev + w) as usize]);
         let mut faces = BTreeMap::new();
+        let mut locked = BTreeSet::new();
         for i in 0..d.face_count {
             let t = [0, 1, 2].map(|k| end(words[(d.fe + 3 * i + k) as usize]));
-            assert!(faces.insert(scene.handles[fb + i as usize][0], t).is_none());
+            let row = fb + i as usize;
+            let face = scene.handles[row][0];
+            assert!(faces.insert(face, t).is_none());
+            if scene.labels[row][1] != 0 {
+                locked.insert(face);
+            }
         }
         let mut edges = BTreeMap::new();
         for i in 0..d.edge_count {
@@ -53,6 +60,7 @@ impl Surface {
         Self {
             points,
             faces,
+            locked,
             edges,
         }
     }
@@ -113,6 +121,7 @@ impl Surface {
             for (keep, drop) in [(a, b), (b, a)] {
                 let near = &neighbours[drop as usize];
                 if self.points[drop as usize][3] & 3 != 0
+                    || self.locked.iter().any(|id| self.faces[id].contains(&drop))
                     || near.iter().any(|&v| {
                         let e = edge(v, drop);
                         degree[&e] == 1
@@ -240,6 +249,10 @@ fn replay(input: &Scene, out: &Output, m: usize, setting: [u32; 2]) {
     let gpu = Surface::read(&out.scene, m);
     verify_quality(&original, &gpu, out.quality[m]);
     assert_eq!(gpu.faces, surface.faces);
+    assert_eq!(gpu.locked, original.locked);
+    for id in &original.locked {
+        assert_eq!(gpu.faces[id], original.faces[id]);
+    }
     assert_eq!(gpu.edges, surface.edges);
     let mut area = 0;
     for &t in gpu.faces.values() {
@@ -524,4 +537,47 @@ fn alternating_square_has_zero_sample_error_and_large_interior_error() {
     assert_ne!(e, 0);
     assert_eq!(z, 127 * d);
     assert_eq!(s, 255 * e);
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn frozen_vertex_and_locked_face_survive_repeated_contractions() {
+    let (device, queue) = support::device();
+    let mut scene = terrain(&[9]);
+    let d = scene.topology.layout().meshes()[0];
+    let face_base = (d.vertex_capacity + d.edge_capacity) as usize;
+    let frozen = 2 + 2 * 9;
+    scene.labels[frozen][3] |= 2;
+    scene.labels[face_base + 2 * (5 * 8 + 5)][1] = 1;
+    let settings = [u32::MAX, 0];
+    let out = run(&device, &queue, &scene, &[settings], 3, 24);
+    assert!(out.states[0].contracted > 0);
+    replay(&scene, &out, 0, settings);
+    let star = |surface: Surface| {
+        surface
+            .faces
+            .into_iter()
+            .filter(|(_, t)| t.contains(&(frozen as u32)))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let before = star(Surface::read(&scene, 0));
+    assert!(!before.is_empty());
+    assert_eq!(star(Surface::read(&out.scene, 0)), before);
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn invalid_cluster_ids_cannot_cross_mesh_boundaries_or_alias() {
+    let (device, queue) = support::device();
+    let mut scene = terrain(&[7, 7, 7]);
+    scene.handles[0][0] = scene.topology.layout().meshes()[0].vertex_capacity;
+    scene.handles[scene.bases[1] as usize][0] = 1; // duplicate ID
+    let settings = [[600, 1]; 3];
+    let out = run(&device, &queue, &scene, &settings, 3, 2);
+    for m in 0..2 {
+        assert_eq!(out.states[m].status, 3);
+        assert_eq!(out.states[m].contracted, 0);
+        assert_eq!(out.quality[m], Quality::zeroed());
+    }
+    replay(&scene, &out, 2, settings[2]);
 }

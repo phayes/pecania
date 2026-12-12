@@ -157,7 +157,10 @@ Full copies, exhaustive validation and readback for testing are expensive.
 The [driver](../examples/support/patch_pair_gpu.rs) can record one
 additional round in the same submission. Its fresh, disjoint capacities
 must be at least as large as the old capacities **on each side**.
-The host plans both sets of capacities before submission. Allocation
+The host checks both destinations together with `BatchLayout::grow_to`
+before encoding the schedule or either copy. The scheduler rejects a
+missing snapshot before adding a revision, so an old revision-zero
+decision cannot revive it. Allocation
 failure on the host remains outside this experiment.
 
 A scheduling pass checks the first decision against the expected

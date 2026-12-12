@@ -41,7 +41,7 @@ pub enum LegalizationReport {
     Converged(Legalization),
     /// A subsequent pass can try the remaining requests.
     BudgetExhausted(Legalization),
-    /// Requests remain but no flip could be made. Check the embedding
+    /// Requests remain but the last selection made no progress. Check the embedding
     /// before retrying. Earlier successful passes remain committed.
     Blocked(Legalization),
     /// No topology writes or revision change for this mesh.

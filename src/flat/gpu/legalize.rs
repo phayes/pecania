@@ -29,6 +29,9 @@ pub struct GridBuffers<'a> {
 /// lexicographically first point. Topology changes advance the revision once
 /// per changed mesh, wrapping at u32::MAX. Invalidate caches before wrap.
 ///
+/// Read totals from [LegalizationReport]. The claims and edit buffers
+/// are temporary. Their contents after this operation are unspecified.
+///
 /// This operation preserves vertex rows and protected edges. It does not
 /// transfer attributes on changed edges, faces or corners. Use the WESL
 /// batch functions for application-defined policies and attribute transfer.

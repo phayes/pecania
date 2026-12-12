@@ -5,13 +5,22 @@ use mopmesh::flat::{Counts, INVALID};
 use tests::ends;
 
 fn inspect(scene: &Scene, lanes: u32) -> Vec<[u32; 4]> {
+    inspect_with_revision_offset(scene, lanes, 0)
+}
+
+fn inspect_with_revision_offset(scene: &Scene, lanes: u32, offset: u32) -> Vec<[u32; 4]> {
     let (device, queue) = support::device();
     let gpu = GpuBatch::upload(&device, &scene.topology).unwrap();
     let attributes = storage(&device, "projected coordinates and locks", &scene.labels);
     let mut rows = vec![[0; 4]; scene.bases.len()];
     for (m, d) in scene.topology.layout().meshes().iter().enumerate() {
-        rows[m] = [scene.bases[m], d.revision, rows.len() as u32, 0];
-        rows.resize(rows.len() + d.edge_count as usize, [INVALID; 4]);
+        rows[m] = [
+            scene.bases[m],
+            d.revision.wrapping_add(offset),
+            rows.len() as u32,
+            0,
+        ];
+        rows.resize(rows.len() + d.edge_count as usize, [70, 11, 1, 1]);
     }
     let proposals = storage(&device, "diagnostics", &rows);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -31,6 +40,14 @@ fn inspect(scene: &Scene, lanes: u32) -> Vec<[u32; 4]> {
     let result = take::<[u32; 4]>(&mut words.as_slice(), rows.len());
     assert_eq!(&result[..scene.bases.len()], &rows[..scene.bases.len()]);
     result
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn stale_diagnostic_request_invalidates_every_old_proposal() {
+    let scene = Scene::new(Batch::build(&[MeshInput::new(3, &[[0, 1, 2]])]).unwrap());
+    let results = inspect_with_revision_offset(&scene, 3, 1);
+    assert_eq!(&results[1..], &[[INVALID; 4]; 3]);
 }
 
 fn orient([x, y]: [i32; 2], [u, v]: [i32; 2], [p, q]: [i32; 2]) -> i128 {
