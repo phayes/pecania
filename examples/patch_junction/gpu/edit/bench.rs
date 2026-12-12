@@ -69,12 +69,16 @@ impl Timer {
     }
 
     fn bind(&self, device: &wgpu::Device, r: &Round) -> support::Pass {
+        self.boundary(device, r, r.pre.local.reports())
+    }
+
+    fn boundary(&self, device: &wgpu::Device, r: &Round, watch: &wgpu::Buffer) -> support::Pass {
         self.marker.bind(&[
             (0, &r.trial),
             (1, &r.trial_rows),
             (2, &r.claims),
             (3, &r.after.reports),
-            (4, r.pre.local.reports()),
+            (4, watch),
             (5, &storage(device, "tick", &[0u32])),
         ])
     }
@@ -195,6 +199,7 @@ fn memory(r: &Round) -> [u64; 4] {
 }
 
 mod cases;
+mod schedule;
 use cases::{Case, Scene};
 
 fn quartiles(mut v: Vec<f64>) -> [f64; 3] {
@@ -222,7 +227,7 @@ fn compare<const N: usize>(
     labels: [&str; 2],
     columns: [&str; N],
     sample: impl Fn(usize) -> [f64; N],
-) {
+) -> [Vec<[f64; N]>; 2] {
     let mut samples = [vec![], vec![]];
     for i in 0..WARMUPS + RUNS {
         for j in [i % 2, 1 - i % 2] {
@@ -232,9 +237,10 @@ fn compare<const N: usize>(
             }
         }
     }
-    for (label, data) in labels.into_iter().zip(samples) {
-        report(label, columns, &data);
+    for (label, data) in labels.into_iter().zip(&samples) {
+        report(label, columns, data);
     }
+    samples
 }
 
 #[test]

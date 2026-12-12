@@ -200,7 +200,7 @@ fn shortage_on_an_early_copy_cannot_make_a_later_ribbon_cut_retryable() {
     assert_eq!(trial.snapshot.rows, b.rows);
 }
 
-fn same_live_rows(a: &Snapshot, b: &Snapshot) {
+pub(crate) fn same_live_rows(a: &Snapshot, b: &Snapshot) {
     assert_eq!(a.topology.layout(), b.topology.layout());
     for &d in a.topology.layout().meshes() {
         for (start, len) in [

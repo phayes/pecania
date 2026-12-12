@@ -8,7 +8,7 @@ See the [README](../README.md) for current Rust and WESL usage and the
 - [Independent workgroup tests](#independent-workgroup-tests) run with
   the default `workgroup-gpu` runtime.
 - [Phase 4.0](#phase-40-experiment) covers junctions, recovery and the
-  open cost study.
+  measured costs of fixed partitions.
 - [Implementation history](#1-let-another-crate-own-a-batch) starts with
   the public batch builder after [Gate A](workgroup_gate_a.md).
 - [Earlier measurements](#reproducing-earlier-measurements) map benchmark
@@ -67,8 +67,8 @@ examples use fixed partitions. They expose no public device API.
 | [B. GPU validation](#b-validate-a-snapshot-without-editing-it) | Complete on Metal |
 | [C. Contested publication](#c-publish-a-contested-edit-across-three-patches) | Complete on Metal for fixed request slots |
 | [D. Recovery and growth](#d-exercise-failure-growth-and-reuse) | Complete on Metal through one bounded capacity retry |
-| [E. Cost study](#e-measure-the-cost-before-defining-the-device-api) | One round measured on Metal. Scheduling still open |
-| [F. Device API](#f-turn-the-evidence-into-an-api) | Awaiting E and the [independent workgroup consumers](api_design.md#how-we-will-test-the-design) |
+| [E. Cost study](#e-measure-the-cost-before-defining-the-device-api) | Keep full scans and trial copies for these fixed fixtures on Metal |
+| [F. Device API](#f-turn-the-evidence-into-an-api) | Awaiting the [independent workgroup consumers](api_design.md#how-we-will-test-the-design) |
 
 ### A. Establish an independent reference for three patches
 
@@ -285,28 +285,72 @@ Track replica counts alongside patch size when choosing partitions.
 
 #### E2. Deferred requests
 
-Compare a full scan with a queue of deferred requests. Record successful
-edits per round, retries, the longest wait, dispatch count, temporary
-bytes, GPU timestamps and host time. Verify the final surface in every
-variant. Compare larger partitions and the existing patch runtime on
-overlapping operations such as queries and flips separately.
+**Keep the full bid scan.** The queue missed the predeclared threshold
+on every sparse run. We required at least 10% lower median wall time
+in each of three processes and at most 5% regression on busy inputs.
+Both schedulers [passed the correctness checks](../examples/patch_junction/gpu/edit/bench/schedule.rs).
 
-For a proposed first decision rule, retain the simpler full scan
-unless the queue reduces median end-to-end time by at least 10% on
-the sparse workload in three independent runs, with at most a 5%
-regression on busy workloads. Require exact agreement on accepted
-edits, bounded retries and no starvation in the fixed request set.
-Record variation and peak storage before accepting a speedup.
+```sh
+MOPMESH_BENCH=1 cargo test --release --locked --example patch_junction \
+  gpu::edit::bench::schedule::deferred_benchmark -- --exact --ignored --nocapture
+```
 
-Decide which ownership data, allocation policy and scheduling strategy
-earn their cost. Keep the simple path if coordination loses. If full
-trial copies dominate, test copying only affected patches under the same
-failure checks before exposing buffer layouts. Record the decision and
-remaining limitations for [Phase 4.0](refactor_plan.md#phase-4-the-device-tier-on-the-kernel).
+One submission runs three rounds, with four patches per surface and room
+for three interior splits per patch. Both paths transfer the selected
+surface and reconsider all slots. A lost bid gets a **new** request
+only after publication and only if its feature and global endpoints
+survive. The scan visits every slot in the next bid pass. The queue
+appends eligible slot indices and dispatches that pass indirectly.
+Both use the original slot to break ties and assign IDs.
+
+The 41 application dispatches include two transfers and two eligibility
+passes. The queue also clears its count and plans before each retry.
+Wall time includes those clears, indirect dispatch overhead, encoding,
+submission and completion. GPU timings use two extra boundary passes.
+The table gives median times in µs, scan / queue, using E1's device,
+date and sampling method. Each percentage compares wall medians within
+one process. Negative means the queue finished sooner.
+
+| Surfaces and workload | Edits by round | Retried bids | Wall µs | GPU µs | Queue change across runs |
+|---|---:|---:|---:|---:|---|
+| 64 sparse | 4, 4, 4 | 12 | 2772 / 2858 | 1972 / 1984 | −0.4%, +3.1%, +1.4% |
+| 64 contested | 64, 64, 64 | 192 | 2869 / 2907 | 1977 / 1988 | +1.3%, −7.1%, +0.6% |
+| 64 independent | 128, 0, 0 | 0 | 2580 / 2585 | 1757 / 1756 | −0.4%, +4.2%, +0.2% |
+| 64 fans | 64, 64, 64 | 192 | 3987 / 4020 | 3286 / 3297 | +0.8%, −0.9%, +0.6% |
+| 64 idle | 0, 0, 0 | 0 | 2641 / 2450 | 1696 / 1693 | −7.3%, +2.9%, −0.4% |
+| 256 sparse | 16, 16, 16 | 48 | 4246 / 4256 | 3456 / 3465 | −0.1%, +0.2%, +0.3% |
+| 256 contested | 256, 256, 256 | 768 | 4693 / 4562 | 3923 / 3818 | −1.7%, −2.8%, −1.8% |
+
+On the 256 sparse grids the two GPU spans from eligibility through
+resolution measured 109 / 115 and 79 / 86 µs. Host encoding and submission
+took 624 / 611 µs. Keeping all three rounds for verification required
+49,582,272 / 49,606,872 explicit GPU buffer bytes excluding instrumentation
+and readback. At 64 grids the figures were 12,395,712 / 12,401,880.
+The queue saves bid invocations, but every surface still pays for
+validation, transfer, prediction and publication. The linear patch lookup
+also grows with the batch.
+
+All eligible requests completed within two retries. The CPU checks every
+round against the indexed triangles and compares live rows, decisions,
+active plans, queue membership and receipts. Unused plan IDs have no
+meaning. A separate test exercises busy, damaged, idle and busy again
+on the same buffers. Publishing a smaller snapshot must lower all live
+counts. A failed transfer must invalidate the destination, even if it
+contains a previously valid patch with the expected revision.
+
+[Dynamic Mesh Processing on the GPU](https://escholarship.org/content/qt1sm051d2/qt1sm051d2.pdf#page=9)
+reschedules patches. [Gunrock](https://arxiv.org/abs/1701.01170) processes
+active sets of vertices or edges. If sparse workloads matter on larger
+meshes, test scheduling **whole active surfaces** so that inactive ones
+can skip expensive passes while retaining a proven snapshot. This
+experiment only changes which requests bid. Keep the masks, full copies
+and scheduling policy private. General partitioning, a direct workgroup
+kernel comparison and legacy query and flip comparisons remain open
+in [Phase 4](refactor_plan.md#phase-4-the-device-tier-on-the-kernel).
 
 ### F. Turn the evidence into an API
 
-Once the cost study and workgroup consumer tests are complete, try
+Once the workgroup consumer tests are complete, try
 `mopmesh::device` in a separate Rust project and an application-owned
 WESL pipeline. Reuse [planning, preparation and reporting conventions](api_design.md#conventions-to-prove).
 Show explicitly how a consumer names a global element, checks the published

@@ -54,8 +54,17 @@ fn fan() -> Surface {
     }
 }
 
-const OFF: Row = [INVALID; 4];
-const LOST: u32 = 5;
+pub(super) const OFF: Row = [INVALID; 4];
+pub(super) const LOST: u32 = 5;
+
+impl Case {
+    pub fn surface(self) -> Surface {
+        match self {
+            Self::Fan => fan(),
+            _ => Surface::grid(4, 1, 0),
+        }
+    }
+}
 
 pub(super) struct Scene {
     pub original: Snapshot,
@@ -69,10 +78,15 @@ pub(super) struct Scene {
 
 impl Scene {
     pub fn new(case: Case, whole: bool, n: usize) -> Self {
-        let mut s = match case {
-            Case::Fan => fan(),
-            _ => Surface::grid(4, 1, 0),
-        };
+        Self::build(case, whole, n, false)
+    }
+
+    pub fn for_schedule(case: Case, n: usize) -> Self {
+        Self::build(case, false, n, true)
+    }
+
+    fn build(case: Case, whole: bool, n: usize, reserve_three: bool) -> Self {
+        let mut s = case.surface();
         if whole {
             s.patches = 1;
             for face in &mut s.faces {
@@ -114,7 +128,15 @@ impl Scene {
         let expected = split::reference(&s, &winners, u32::from(!winners.is_empty()));
         let surfaces = vec![s; n];
         let refs = surfaces.iter().map(Reference::new).collect();
-        let original = Snapshot::pack(&surfaces, |_, _, _| {});
+        let original = Snapshot::pack(&surfaces, |_, _, p| {
+            if reserve_three {
+                p.spare = Counts {
+                    vertices: 3,
+                    edges: 9,
+                    faces: 6,
+                };
+            }
+        });
         Self {
             original,
             refs,
@@ -127,19 +149,50 @@ impl Scene {
     }
 
     pub fn check(&self, device: &wgpu::Device, queue: &wgpu::Queue, r: &Round) {
-        // Read the actual last trial, without re-encoding the edit.
+        let trial = self.read(device, queue, r, None);
+        self.check_first(&trial);
+    }
+
+    // Read the actual last trial, without re-encoding the edit.
+    pub fn read(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        r: &Round,
+        carried: Option<&Snapshot>,
+    ) -> Trial {
         let enc = device.create_command_encoder(&Default::default());
         let mut buffers = r.outputs().to_vec();
         buffers.extend([&r.input.before.reports, &r.after.reports]);
         let words = support::finish(device, queue, enc, &buffers);
         let mut data = words.as_slice();
-        let trial = r.decode(&self.original, &self.refs, &mut data);
+        // Relocation copies the published live rows. Spare capacity
+        // may contain data from an earlier, busier submission.
+        let relocated = carried.map(|expected| {
+            let mut head = data;
+            let actual = Snapshot {
+                topology: Batch::from_words(take(&mut head, expected.topology.words().len()))
+                    .unwrap(),
+                rows: take(&mut head, expected.rows.len()),
+            };
+            crate::edit_tests::same_live_rows(&actual, expected);
+            actual
+        });
+        let trial = r.decode(
+            relocated.as_ref().unwrap_or(&self.original),
+            &self.refs,
+            &mut data,
+        );
         assert_eq!(
             take::<[u32; 2]>(&mut data, 2 * self.refs.len()),
             vec![[0, INVALID]; 2 * self.refs.len()]
         );
         assert!(data.is_empty());
         strict(&trial.snapshot.topology);
+        trial
+    }
+
+    pub fn check_first(&self, trial: &Trial) {
         for (i, input) in self.refs.iter().enumerate() {
             let active = self.requests[i] != [OFF; 3];
             let (expected, status, decision) = if active {

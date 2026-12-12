@@ -5,7 +5,7 @@ public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import package::patch_junction::{Surface, Element, Report, bases};
 import mopmesh::workgroup::layout::{
-    INVALID, MeshDesc, MeshWords, mesh_desc_checked_rows, set_mesh_growth,
+    INVALID, MeshDesc, MeshWords, CheckedMeshDesc, mesh_desc_checked_rows, set_mesh_growth, set_mesh_shrink,
     vertex_edge, edge_vertices, edge_faces, face_edges,
     set_vertex_edge, set_edge_vertices, set_edge_faces, set_face_edges,
 };
@@ -109,7 +109,20 @@ fn prepare(i: u32) -> Plan {
 
 @compute @workgroup_size(1)
 fn bid(@builtin(workgroup_id) group: vec3u) {
-    let i = group.x;
+    place_bid(group.x);
+}
+
+// The benchmark appends a compact list of stable slot indices after
+// the three jobs per surface. Arrival order never determines priority.
+@compute @workgroup_size(1)
+fn bid_queued(@builtin(workgroup_id) group: vec3u) {
+    let slots = JOBS * arrayLength(&before);
+    if group.x >= slots || slots + group.x >= arrayLength(&jobs) { return; }
+    let i = jobs[slots + group.x].x;
+    if i < slots { place_bid(i); }
+}
+
+fn place_bid(i: u32) {
     let p = prepare(i);
     plans[i] = p;
     if p.ticket == 0u { return; }
@@ -394,6 +407,45 @@ fn read_visible(@builtin(workgroup_id) group: vec3u) {
 @group(0) @binding(17) var<storage, read_write> next_mesh: array<u32>;
 @group(0) @binding(18) var<storage, read_write> next_rows: array<vec4u>;
 
+// Scheduling experiment only. Reissue a lost bid after publication
+// on this fixed set of feature segments. A new revision alone can
+// never authorize a retry. Check that the original feature still
+// joins the same vertices, then let bid check all copies again.
+fn reissue(slot: u32) -> bool {
+    // This experiment only retries contention. Do not carry the
+    // capacity requests that ordinary relocation would schedule.
+    next_jobs[slot] = vec4u(INVALID);
+    let i = slot / JOBS;
+    let old = before[i];
+    let s = next_surfaces[i];
+    let job = jobs[slot];
+    if plans[slot].status != LOST || plans[slot].edge != job.x || s.revision == INVALID ||
+        old.revision != job.y || s.revision != job.y + 1u ||
+        job.x >= old.counts.y || job.x >= s.counts.y { return false; }
+    let a = source[old.first_element + old.counts.x + job.x];
+    let b = next_elements[s.first_element + s.counts.x + job.x];
+    if b.payload != FEATURE || any(a.vertices != b.vertices) { return false; }
+    next_jobs[slot] = vec4u(job.x, s.revision, job.zw);
+    return true;
+}
+
+@compute @workgroup_size(1)
+fn rescan(@builtin(workgroup_id) group: vec3u) {
+    _ = reissue(group.x);
+}
+
+// Indirect dispatch arguments are (count, 1, 1). There is one producer
+// per original stable slot, so the queue cannot exceed its allocation.
+@group(0) @binding(19) var<storage, read_write> queued: atomic<u32>;
+
+@compute @workgroup_size(1)
+fn enqueue(@builtin(workgroup_id) group: vec3u) {
+    if reissue(group.x) {
+        let at = JOBS * arrayLength(&before) + atomicAdd(&queued, 1u);
+        next_jobs[at] = vec4u(group.x, 0u, 0u, 0u);
+    }
+}
+
 @compute @workgroup_size(1)
 fn carry_selection(@builtin(workgroup_id) group: vec3u) {
     let i = group.x;
@@ -454,15 +506,19 @@ fn carry_patch(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let i = surface_of(m);
     let rev = before[i].revision;
     let updated = decisions[i].x == 1u;
-    let dst = mesh_desc_checked_rows(&next_mesh, m).desc;
-    var d: MeshDesc;
+    let dest = mesh_desc_checked_rows(&next_mesh, m);
+    let dst = dest.desc;
+    var src: CheckedMeshDesc;
     var valid = false;
-    if rev != INVALID {
-        if updated { d = mesh_desc_checked_rows(&trial_mesh, m).desc; }
-        else { d = mesh_desc_checked_rows(&mesh, m).desc; }
-        valid = d.revision == rev &&
-            all(counts(d) <= vec3u(dst.vertex_capacity, dst.edge_capacity, dst.face_capacity));
+    if rev != INVALID && dest.ok {
+        if updated { src = mesh_desc_checked_rows(&trial_mesh, m); }
+        else { src = mesh_desc_checked_rows(&mesh, m); }
+        let live = counts(src.desc);
+        valid = src.ok && src.desc.revision == rev &&
+            all(live <= vec3u(dst.vertex_capacity, dst.edge_capacity, dst.face_capacity)) &&
+            (all(live <= counts(dst)) || all(live >= counts(dst)));
     }
+    let d = src.desc;
     if valid {
         if updated { copy_topology(&trial_mesh, d, dst, ctx.index); }
         else { copy_topology(&mesh, d, dst, ctx.index); }
@@ -478,5 +534,18 @@ fn carry_patch(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         }
     }
     storageBarrier();
-    if valid && ctx.index == 0u { set_mesh_growth(&next_mesh, m, counts(d), rev); }
+    if ctx.index == 0u {
+        // A reused destination may hold more splits from an earlier
+        // submission. Counts in this split-only fixture move together.
+        if !valid {
+            // Never validate a previous submission's same-revision
+            // rows as a successful copy. The missing replicas make
+            // the entire surface unreadable at the next precheck.
+            set_mesh_shrink(&next_mesh, m, vec3u(), INVALID);
+        } else if all(counts(d) <= counts(dst)) {
+            set_mesh_shrink(&next_mesh, m, counts(d), rev);
+        } else {
+            set_mesh_growth(&next_mesh, m, counts(d), rev);
+        }
+    }
 }

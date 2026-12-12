@@ -76,9 +76,10 @@ reveal better names, signatures, resource lifetimes or error handling.
    first. Keep the scheduler, replica tables and trial storage experimental
    until the measurements justify exposing them.
 
-The cost study can proceed alongside steps 1–6. The junction experiments
-have demonstrated validation, contested publication, rollback and one
-capacity retry. Costs and the scheduling decision are still open.
+The fixed junction experiments demonstrated validation, contested
+publication, rollback and one capacity retry. The [cost study](docs/workgroup_next.md#e2-deferred-requests)
+supports full scans and trial copies on these fixtures. The next priority
+is the public workgroup API.
 
 ## Current position and evidence
 
@@ -490,8 +491,11 @@ This records the initial runtime. Track improvements to its public API in
   source and a capacity refusal can retry once after growth.
   - [x] [A–D](docs/workgroup_next.md#phase-40-experiment) Reference, GPU
     validation, contention, failure recovery and bounded retry on fixed fixtures.
-  - [ ] [E](docs/workgroup_next.md#e-measure-the-cost-before-defining-the-device-api)
-    Measure editing, validation, copying and scheduling against a whole mesh.
+  - [x] [E](docs/workgroup_next.md#e-measure-the-cost-before-defining-the-device-api)
+    Measure editing, validation and copying with one or four patches per
+    mesh. Compare full and queued bids over three rounds on fixed partitions.
+  - [ ] Compare the direct workgroup kernel and the existing patch runtime
+    on shared operations and larger meshes before recommending a tier.
   - [ ] [F](docs/workgroup_next.md#f-turn-the-evidence-into-an-api)
     Try the API with independent consumers. Resolve general partitioning,
     slicing and scheduling before committing to a public format.

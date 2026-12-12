@@ -478,7 +478,7 @@ reconstruction from indexed triangles.
 | Cross-patch flips | Coordination and ownership repair across dispatches | Done in the legacy code; costly in passes |
 | One workgroup per mesh | Whether small meshes need patches at all | Done as a spike: not for flips at 8K faces on the one GPU measured ([report](docs/spike_workgroup_mesh.md)) |
 | Repeated edge splits | Capacity pressure, allocation and growth | [CPU simulation](docs/growth_simulation.md) for the legacy design and [GPU refinement](docs/heightfield.md) for the workgroup tier |
-| Shared junctions | Publication, interruption and capacity recovery | [Three- and four-patch fixtures](docs/workgroup_next.md#phase-40-experiment) on Metal. Cost study open |
+| Shared junctions | Publication, interruption and capacity recovery | [Three- and four-patch fixtures](docs/workgroup_next.md#phase-40-experiment) on Metal. [Cost study](docs/workgroup_next.md#e-measure-the-cost-before-defining-the-device-api) supports full bid scans on fixed partitions |
 
 ## Benchmark design
 

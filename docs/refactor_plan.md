@@ -123,7 +123,8 @@ behind the first three decisions.
    verifies flat ribbons, owners, IDs and bounded retries for two patches.
    The [junction experiment](workgroup_next.md#phase-40-experiment) adds
    three- and four-way coverage, contention, rollback and growth. The
-   cost study, general partitioning and slicing remain open.
+   [fixed-partition measurements](workgroup_next.md#e-measure-the-cost-before-defining-the-device-api)
+   favor full scans and trial copies. General partitioning and slicing remain open.
 
 ## Phases
 
@@ -418,7 +419,8 @@ cost before selecting a general protocol. Several decisions remain.
   How do we maintain containment, bound retries and preserve a published
   snapshot when one patch fails?
 - How do the current bids compare with neighbor locks and rescheduling?
-  Do deferred queues or partial trial copies earn their cost?
+  Would scheduling whole active surfaces help where queuing individual
+  bids did not? Revisit partial copies if copying dominates on larger meshes.
 - How should partitioning, allocation, slicing and rebalancing use
   device-wide primitives? What replaces the original GPU sort and scan?
 

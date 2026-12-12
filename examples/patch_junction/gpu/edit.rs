@@ -231,6 +231,15 @@ impl Round {
         Self::bind(device, input, &Program::new(device, lanes))
     }
     fn bind(device: &wgpu::Device, input: Input, program: &Program) -> Self {
+        Self::bind_with_bid(device, input, program, &program.bid)
+    }
+
+    fn bind_with_bid(
+        device: &wgpu::Device,
+        input: Input,
+        program: &Program,
+        bidding: &Kernel,
+    ) -> Self {
         let Input {
             gpu,
             rows,
@@ -259,7 +268,7 @@ impl Round {
             (4, &before.reports),
             (11, &decisions),
         ]);
-        let bid = program.bid.bind(&[
+        let bid = bidding.bind(&[
             (0, gpu.mesh()),
             (1, rows),
             (2, &before.surfaces),
@@ -350,17 +359,35 @@ impl Round {
 
     // Reset visibility before overwriting a possibly published trial.
     // The original is immutable for the duration of every attempt.
-    fn start(&self, encoder: &mut wgpu::CommandEncoder) {
+    fn begin_trial(&self, encoder: &mut wgpu::CommandEncoder) {
         self.pre.encode(encoder);
         self.begin.encode(encoder, self.n);
         self.reset_trial(encoder);
-        self.bid.encode(encoder, 3 * self.n);
-        self.resolve.encode(encoder, self.n);
+    }
+
+    fn arbitrate<'a>(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        bids: impl Into<support::Dispatch<'a>>,
+        resolve_timestamps: Option<wgpu::ComputePassTimestampWrites<'_>>,
+    ) {
+        self.bid.encode(encoder, bids);
+        self.resolve
+            .encode_timed(encoder, self.n, resolve_timestamps);
         self.predict.encode(encoder, self.n);
+    }
+
+    fn start(&self, encoder: &mut wgpu::CommandEncoder) {
+        self.begin_trial(encoder);
+        self.arbitrate(encoder, 3 * self.n, None);
     }
 
     fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
         self.start(encoder);
+        self.finish(encoder);
+    }
+
+    fn finish(&self, encoder: &mut wgpu::CommandEncoder) {
         self.stage.encode(encoder, self.m);
         self.post.encode(encoder);
         self.publish.encode(encoder, self.n);

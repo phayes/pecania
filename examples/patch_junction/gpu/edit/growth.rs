@@ -1,11 +1,11 @@
 //! Materialize the visible mixed batch and retry capacity refusals once.
 use super::*;
 
-struct Growth {
+pub(super) struct Growth {
     select: support::Pass,
     table: support::Pass,
     patches: support::Pass,
-    next: Round,
+    pub(super) next: Round,
 }
 
 impl Growth {
@@ -44,6 +44,34 @@ impl Growth {
         );
         let jobs = buffer(device, "eligible retries", old.jobs.size());
         let before = old.before.trial(device);
+        let next = Round::bind(
+            device,
+            Input {
+                gpu,
+                rows,
+                before,
+                jobs,
+            },
+            program,
+        );
+        Self::bind(device, program, first, next)
+    }
+
+    // Growth checks a nonshrinking layout above. The scheduling
+    // experiment reuses the same transfer with identical layouts.
+    pub(super) fn bind(
+        device: &wgpu::Device,
+        program: &Program,
+        first: &Round,
+        next: Round,
+    ) -> Self {
+        let old = &first.input;
+        let Input {
+            gpu,
+            rows,
+            before,
+            jobs,
+        } = &next.input;
         let pass = |name, config, bindings: &[(u32, &wgpu::Buffer)]| {
             Kernel::new(device, &program.module, name, config).bind(bindings)
         };
@@ -71,7 +99,7 @@ impl Growth {
                 (11, &first.decisions),
                 (14, &before.surfaces),
                 (15, &before.elements),
-                (16, &jobs),
+                (16, jobs),
             ],
         );
         let patches = pass(
@@ -85,18 +113,8 @@ impl Growth {
                 (12, &first.trial),
                 (13, &first.trial_rows),
                 (17, gpu.mesh()),
-                (18, &rows),
+                (18, rows),
             ],
-        );
-        let next = Round::bind(
-            device,
-            Input {
-                gpu,
-                rows,
-                before,
-                jobs,
-            },
-            program,
         );
         Self {
             select,
@@ -106,7 +124,7 @@ impl Growth {
         }
     }
 
-    fn relocate(&self, encoder: &mut wgpu::CommandEncoder) {
+    pub(super) fn relocate(&self, encoder: &mut wgpu::CommandEncoder) {
         self.select.encode(encoder, self.next.n);
         self.table.encode(encoder, self.next.n);
         self.patches.encode(encoder, self.next.m);
