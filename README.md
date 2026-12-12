@@ -52,6 +52,7 @@ topology, [validate it](#upload-and-validate-with-wgpu) before use.
 
 | Example | What it adds |
 |---|---|
+| [legalize](examples/legalize.rs) | Improve projected diagonals and preserve protected edges with a built-in pass |
 | [workgroup](examples/workgroup.rs) | Record validation, a custom flip, corner UV transfer and a freshness check in one submission |
 | [insert](examples/insert.rs) | Add interior vertices with bounded capacity |
 | [split](examples/split.rs) | Split interior and boundary edges and preserve seams |
@@ -78,7 +79,7 @@ Choose the Cargo features for the part that uses wgpu.
 | --- | --- |
 | Default (`patch-gpu`) | Existing `mopmesh::gpu` patch queries and edits |
 | `--no-default-features` | No GPU runtime |
-| `--no-default-features --features flat-gpu` | `mopmesh::flat::gpu` upload, validation, summaries and growth |
+| `--no-default-features --features flat-gpu` | `mopmesh::flat::gpu` upload, validation, summaries, legalization and growth |
 | `--features flat-gpu` with defaults | Both runtimes |
 
 Both runtimes re-export their wgpu version as `mopmesh::wgpu`.
@@ -256,13 +257,74 @@ let wgsl = compiler.with_resolver(resolver)
 |---|---|---|---:|
 | `mopmesh::kernels::validate` | `validate` | mesh (read), claims, reports | 20 |
 | `mopmesh::kernels::summary` | `summarize` | mesh (read), reports | 8 |
+| `mopmesh::kernels::legalize` | `legalize` | mesh (write), claims, edits, points (read), protected edges (read), reports | 6 |
+
+Use `mesh_read_only` for validate and summary. Omit that option when
+compiling legalize. The latter takes an optional u32 override at ID
+1000 for the pass limit, defaulting to 16.
 
 Use one workgroup per mesh along X and supply pipeline constants from
 `WorkgroupConfig::linear(lanes)` with WESL's `EscapeMangler`. Summary
 needs at least two ordinary scratch words per lane and zero-initialized
-workgroup memory. With `flat-gpu`, `Validator::WGSL` and `Summarizer::WGSL`
-also expose the linked sources. The binding-free functions remain in
+workgroup memory. With `flat-gpu`, `Validator::WGSL`, `Summarizer::WGSL`
+and `GridLegalizer::WGSL` also expose the linked sources. The binding-free functions remain in
 `mopmesh::flat` for custom kernels.
+
+### Legalize projected diagonals
+
+```sh
+cargo run --release --no-default-features --features flat-gpu --example legalize
+```
+
+The [example](examples/legalize.rs) measures two quads before and after
+a built-in edit. The first switches diagonals. The second keeps its
+protected diagonal. Both end with zero outstanding requests. All three
+passes share a submission.
+
+```rust
+use mopmesh::flat::gpu::GridLegalizer;
+
+let legalize = GridLegalizer::new(&device, 64, 16)?;
+let edit = legalize.for_batch(&buffers, &points, Some(&protected_edges))?;
+edit.encode(&mut encoder);
+```
+
+Use one `[i32; 2]` per vertex and one `u32` per edge, sized for capacity
+and placed at the layout's attribute bases. A nonzero edge flag preserves
+the edge. Pass `None` to allocate a zero-filled table during setup.
+For application-owned topology and scratch, call `prepare` or
+`prepare_into` with a checked layout and `GridBuffers`.
+
+Supply a planar triangulation with no crossing edges, coincident surface
+vertices or overlapping triangles. The [kernel](shaders/kernels/legalize.wesl)
+checks connectivity, coordinate span, nonzero areas and a common winding
+across components. It cannot establish the embedding. It uses the
+[exact projected rule](#projected-geometry) and leaves protected edges
+and vertex rows intact. Slots of flipped edges and incident faces change
+meaning. Use a custom pass to preserve attributes on those rows or corners.
+
+Decode each fresh slot with `mopmesh::flat::LegalizationReport::from_bytes`.
+A pass limit of zero checks input and counts requests without editing.
+
+| Outcome | What the caller can rely on |
+|---|---|
+| `Converged` | No more unlocked local requests, including when the final allowed pass finishes the job |
+| `BudgetExhausted` | A fresh scan found more work. Record another pass to resume |
+| `Blocked` | A scan found requests but none could proceed. Check the embedding |
+| `Refused` | A precondition failed before edits. Inspect `GridError` and run the validator for topology details |
+
+The first three outcomes describe the committed result. Each reports
+the current revision, passes with changes, total flips and remaining
+requests. Flip totals above u32::MAX clamp to that value and set
+`saturated`. Each changed mesh advances its revision exactly once per
+dispatch. Invalidate caches before revision wrap. The number of passes
+depends on the conflict order. This kernel uses hashed local edge IDs.
+Renumbering can change a bounded prefix. The remaining count includes
+all unlocked requests, including conflicts. A zero budget can report
+outstanding work without testing whether the next edit can proceed.
+A blocked result warrants checking the embedding. In a planar embedding
+the replacement diagonal of a strictly convex pair cannot already exist.
+Size the budget for your target adapter.
 
 ### Try a complete workgroup pipeline
 

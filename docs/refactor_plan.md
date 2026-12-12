@@ -371,7 +371,8 @@ preserves parent triangles in projection, including per-side attributes.
 3.1 **Entry-point wrappers.** Optional WESL modules that declare bindings and
     entry points for callers who want a ready-made kernel. The packaged
     [validator](../shaders/kernels/validate.wesl) and [summary](../shaders/kernels/summary.wesl)
-    link directly as read-only kernel roots.
+    link directly as read-only kernel roots. The [projected legalizer](../shaders/kernels/legalize.wesl)
+    is a bounded read-write kernel with protection flags.
 
 3.2 **Rust runtime, behind a feature.** Upload of mesh batches, encoding into
     the caller's command encoder, borrowed input and output buffers. No

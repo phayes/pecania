@@ -28,7 +28,9 @@
 #[cfg(feature = "flat-gpu")]
 pub mod gpu;
 pub(crate) mod layout;
+mod legalize;
 pub(crate) mod packed;
+pub use legalize::{GridError, Legalization, LegalizationReport};
 mod report;
 mod summary;
 pub use report::{ValidationReport, ValidationStatus};

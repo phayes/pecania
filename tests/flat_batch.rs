@@ -387,3 +387,34 @@ fn mapped_report_bytes_are_little_endian_and_need_one_complete_slot() {
         ValidationReport::from_bytes,
     );
 }
+
+#[test]
+fn legalization_reports_distinguish_refusal_progress_and_convergence() {
+    use mopmesh::flat::{GridError, LegalizationReport as Report};
+    for slot in [
+        [0; 6],
+        [4, 1, 0, 0, 0, 0],
+        [1, 0, 0, 0, 0, 1],
+        [2, 0, 1, 1, 0, 0],
+        [1, 0, 2, 1, 0, 0],
+        [3, 0, 0, 1, 0, 1],
+        [10, 0, 0, 0, 0, 0],
+    ] {
+        assert_eq!(Report::from_words(&slot), None);
+    }
+    assert_eq!(
+        Report::from_words(&[5, 0, 0, 0, 0, 0]),
+        Some(Report::Refused(GridError::Bindings))
+    );
+    assert_eq!(Report::from_words(&[3, 0, 512, 513, 1, 2]), None);
+    assert_eq!(Report::from_words(&[3, 0, 512, u32::MAX, 2, 2]), None);
+    let slot = [3u32, 0, 512, u32::MAX, 1, 2];
+    let bytes: Vec<_> = slot.into_iter().flat_map(u32::to_le_bytes).collect();
+    let Some(Report::Blocked(progress)) = Report::from_bytes(&bytes) else {
+        panic!()
+    };
+    assert_eq!(progress.flips, u32::MAX);
+    assert!(progress.saturated);
+    assert_eq!(progress.remaining, 2);
+    assert!(Report::from_bytes(&bytes[1..]).is_none());
+}

@@ -20,7 +20,9 @@ pub(super) fn packaged(name: &str) -> String {
         resolver.add_package(package);
     }
     let mut compiler = wesl::Compiler::default();
-    compiler.options.features.set("mesh_read_only", true);
+    if name != "legalize" {
+        compiler.options.features.set("mesh_read_only", true);
+    }
     compiler
         .with_resolver(resolver)
         .compile_module(&format!("mopmesh::kernels::{name}").parse().unwrap())

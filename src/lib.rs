@@ -2,7 +2,7 @@
 //!
 //! Start with [flat] to pack indexed triangles and check connectivity.
 //! Link the WESL library through [shader_packages] or enable `flat-gpu`
-//! for reusable validation and summary passes in `flat::gpu`. Callers
+//! for validation, summary and projected edit passes in `flat::gpu`. Callers
 //! own positions, attributes, submission and readback.
 //!
 //! The original patch runtime is available as `gpu` with the default

@@ -222,9 +222,9 @@ These apply to the refactor phases and everything after them.
 The initial release uses native 32-bit GPU values: `u32`/`i32` for integer
 data and `f32` for geometry. Connectivity indices and arena word offsets use
 `u32`. Vectors and records may contain multiple independent 32-bit fields.
-There is no 16-bit storage/arithmetic variant, subword numeric packing, native
-64-bit GPU representation, emulated 64-bit integer arithmetic, or paired-float
-(single-single/double-single) precision path.
+There is no 16-bit storage/arithmetic variant, subword numeric packing,
+native 64-bit GPU representation or paired-float precision path. The
+only wider arithmetic is local to exact geometry.
 
 Host-side `u64`/`usize` size calculations, overflow checks and wgpu API arguments
 remain appropriate. Capacity beyond the
@@ -233,9 +233,12 @@ to wider or packed representations.
 
 Flag bits stored beside an index, such as the direction bit the flat layout
 keeps with each face's edge, are part of a layout and not a change of
-numeric width. Exact planar predicates for constrained triangulation may
-need wider intermediate integers; that needs its own decision (refactor
-step 2.7).
+numeric width. Decision for 2.7 — use Nibe's multiword intermediate
+integers for exact orientation, in-circle, segment and height-error
+comparisons on a common signed grid. This keeps the sign in cases
+with a one-unit residual and avoids overflowing when comparing
+rational heights. See the [predicate oracle](tests/flat_grid.rs)
+and the [error calculation](docs/heightfield.md).
 
 Packing and alternative numeric widths are outside the committed roadmap.
 Reconsider them only for a measured need through a separate design decision.
@@ -399,9 +402,11 @@ item 2.4 is the separate transaction for edits that add elements.
 ### Refactor phase 3 — Public runtime and standalone kernels: complete
 
 - [x] 3.1 [Optional WESL entry points](shaders/kernels) for validation and
-  topology summaries, linkable directly from the WESL package.
+  topology summaries and [bounded projected legalization](shaders/kernels/legalize.wesl),
+  linkable directly from the WESL package.
 - [x] 3.2 [Optional Rust runtime](src/flat/gpu.rs) for upload, borrowed
-  buffers, validation, summaries and growth with the caller's encoder. See the [storage and
+  buffers, validation, summaries, [legalization](examples/legalize.rs) and
+  growth with the caller's encoder. See the [storage and
   lifetime contract](README.md#upload-and-validate-with-wgpu).
 - [x] 3.3 [README](README.md) and [examples](examples/summary.rs) start with
   the workgroup API. The [original patch guide](docs/patch_runtime.md)

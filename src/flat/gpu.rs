@@ -24,9 +24,11 @@
 //! }
 //! ```
 mod growth;
+mod legalize;
 pub use growth::{AttributeCopy, Growth, GrowthError};
+pub use legalize::{GridBuffers, GridLegalizer, LegalizationPass};
 
-use super::{Batch, BatchLayout, SummaryReport, ValidationReport};
+use super::{Batch, BatchLayout, LegalizationReport, SummaryReport, ValidationReport};
 use std::fmt;
 use wgpu::util::DeviceExt;
 use workgroup::config::WorkgroupConfig;
@@ -219,6 +221,7 @@ impl GpuBatch {
 enum Operation {
     Validate,
     Summarize,
+    Legalize(u32),
 }
 
 impl Operation {
@@ -226,37 +229,42 @@ impl Operation {
         match self {
             Self::Validate => "validate",
             Self::Summarize => "summarize",
+            Self::Legalize(_) => "legalize",
         }
     }
     fn source(self) -> &'static str {
         match self {
             Self::Validate => Validator::WGSL,
             Self::Summarize => Summarizer::WGSL,
+            Self::Legalize(_) => GridLegalizer::WGSL,
         }
     }
     fn slots(self) -> u64 {
         match self {
             Self::Validate => 3,
             Self::Summarize => 2,
+            Self::Legalize(_) => 6,
         }
     }
     fn report_words(self) -> usize {
         match self {
             Self::Validate => ValidationReport::WORDS,
             Self::Summarize => SummaryReport::WORDS,
+            Self::Legalize(_) => LegalizationReport::WORDS,
         }
     }
     fn workgroup_bytes(self, lanes: u32) -> u64 {
-        // Round every variable to 16 bytes. Both use a broadcast slot.
+        // Round every variable to 16 bytes. Each uses a broadcast slot.
         match self {
-            Self::Validate => 16 + 80, // 19 atomic words
+            Self::Validate => 16 + 80,              // 19 atomic words
+            Self::Legalize(_) => 16 + 80 + 64 + 32, // broadcast, validation, flip state, projection
             Self::Summarize => 16 + 32 + (8 * u64::from(lanes)).next_multiple_of(16), // arena + two scratch words/lane
         }
     }
     fn config(self, lanes: u32) -> WorkgroupConfig {
         let config = WorkgroupConfig::linear(lanes);
         match self {
-            Self::Validate => config,
+            Self::Validate | Self::Legalize(_) => config,
             Self::Summarize => config.with_scratch_words(2 * lanes),
         }
     }
@@ -313,7 +321,10 @@ impl ReportKernel {
             .config(lanes)
             .pipeline_constants(&wesl::mangler::EscapeMangler)
             .expect("nonzero linear workgroup size already checked");
-        let constants: Vec<_> = names.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+        let mut constants: Vec<_> = names.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+        if let Operation::Legalize(limit) = op {
+            constants.push(("1000", f64::from(limit)));
+        }
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some(op.entry()),
             layout: None,
@@ -339,12 +350,7 @@ impl ReportKernel {
         claims: Option<&wgpu::Buffer>,
         output: Option<&wgpu::Buffer>,
     ) -> Result<ReportPass<R>, SetupError> {
-        let limits = self.device.limits();
-        let count = groups(layout, &limits)?;
-        if claims == Some(mesh) || output == Some(mesh) || (claims.is_some() && claims == output) {
-            return Err(SetupError::AliasedBuffers);
-        }
-        binding("mesh", mesh, bytes(layout.sizes().mesh_words), &limits)?;
+        let mesh_input = ("mesh", mesh, bytes(layout.sizes().mesh_words));
         if let Some(claims) = claims {
             let words = layout
                 .meshes()
@@ -352,7 +358,29 @@ impl ReportKernel {
                 .map(|m| m.claim_base + m.vertex_capacity)
                 .max()
                 .unwrap_or(0);
-            binding("claims", claims, bytes(words), &limits)?;
+            self.bind_reports(
+                layout,
+                &[mesh_input, ("claims", claims, bytes(words))],
+                output,
+            )
+        } else {
+            self.bind_reports(layout, &[mesh_input], output)
+        }
+    }
+
+    fn bind_reports<R>(
+        &self,
+        layout: &BatchLayout,
+        inputs: &[(&'static str, &wgpu::Buffer, u64)],
+        output: Option<&wgpu::Buffer>,
+    ) -> Result<ReportPass<R>, SetupError> {
+        let limits = self.device.limits();
+        let count = groups(layout, &limits)?;
+        for (i, &(name, buffer, needed)) in inputs.iter().enumerate() {
+            if output == Some(buffer) || inputs[..i].iter().any(|&(_, other, _)| other == buffer) {
+                return Err(SetupError::AliasedBuffers);
+            }
+            binding(name, buffer, needed, &limits)?;
         }
         let size = u64::from(count.max(1)) * self.op.report_words() as u64 * 4;
         require("report bytes", size, storage_limit(&limits))?;
@@ -362,8 +390,9 @@ impl ReportKernel {
         } else {
             storage(&self.device, "flat reports", size)
         };
-        let entries: Vec<_> = std::iter::once(mesh)
-            .chain(claims)
+        let entries: Vec<_> = inputs
+            .iter()
+            .map(|&(_, b, _)| b)
             .chain([&reports])
             .enumerate()
             .map(|(i, b)| wgpu::BindGroupEntry {
@@ -531,7 +560,11 @@ impl<R> ReportPass<R> {
 
 #[test]
 fn workgroup_limits_match_specialized_linked_shaders() {
-    for op in [Operation::Validate, Operation::Summarize] {
+    for op in [
+        Operation::Validate,
+        Operation::Summarize,
+        Operation::Legalize(16),
+    ] {
         let module = naga::front::wgsl::parse_str(op.source()).unwrap();
         let info = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),

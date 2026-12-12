@@ -91,6 +91,10 @@ name = "flat_gpu"
 required-features = ["flat-gpu"]
 
 [[example]]
+name = "legalize"
+required-features = ["flat-gpu"]
+
+[[example]]
 name = "summary"
 required-features = ["flat-gpu"]
 
@@ -112,4 +116,8 @@ required-features = ["flat-gpu"]
 
 [[example]]
 name = "heightfield"
+required-features = ["flat-gpu"]
+
+[[test]]
+name = "flat_legalize"
 required-features = ["flat-gpu"]

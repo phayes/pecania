@@ -165,10 +165,16 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
     for package in mopmesh::shader_packages() {
         resolver.add_package(package);
     }
-    let mut compiler = wesl::Compiler::default();
-    compiler.options.features.set("mesh_read_only", true);
-    let compiler = compiler.with_resolver(resolver);
-    for (module, entry) in [("validate", "validate"), ("summary", "summarize")] {
+    for (module, entry) in [
+        ("validate", "validate"),
+        ("summary", "summarize"),
+        ("legalize", "legalize"),
+    ] {
+        let mut compiler = wesl::Compiler::default();
+        if module != "legalize" {
+            compiler.options.features.set("mesh_read_only", true);
+        }
+        let compiler = compiler.with_resolver(&resolver);
         let wgsl = compiler
             .compile_module(&format!("mopmesh::kernels::{module}").parse().unwrap())
             .unwrap()
