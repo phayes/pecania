@@ -58,6 +58,7 @@ topology, [validate it](#upload-and-validate-with-wgpu) before use.
 | [insert](examples/insert.rs) | Add interior vertices with bounded capacity |
 | [split](examples/split.rs) | Split interior and boundary edges and preserve seams |
 | [contract](examples/contract.rs) | Contract one or more disjoint edges per mesh and preserve surviving handles and labels |
+| [simplify](examples/simplify.rs) | Coarsen integer heightfields with [quadric costs](docs/simplification.md) and protected feature edges |
 | [recover](examples/recover.rs) | Recover a missing constraint between existing vertices |
 | [heightfield](examples/heightfield.rs) | Refine samples to a vertical error tolerance and preserve a coarser level |
 

@@ -87,3 +87,61 @@ large costs, invalid values, distinct merge orders and budget ties.
 ```sh
 cargo test --release --locked --no-default-features --test flat_qem -- --include-ignored --nocapture
 ```
+
+## One GPU submission
+
+```sh
+cargo run --release --locked --no-default-features --features flat-gpu --example simplify
+cargo test --release --locked --no-default-features --features flat-gpu --example simplify -- --include-ignored
+```
+
+The [example](../examples/simplify.rs) builds small, embedded integer
+heightfields. A material edge divides each surface in two. The caller
+supplies separate topology, handle and attribute buffers. A vertex
+stores XYZ and a final word containing the scalar shifted left eight
+bits, plus pin and incidence locks in the low two bits. A nonzero
+edge label preserves that segment. Each triangle keeps its material.
+
+1. Strictly validate the mesh. [Initialize](../examples/shaders/simplify.wesl)
+   the original quadrics by walking each vertex fan once. Index them
+   by stable ID. Check the conservative input limits in each mesh.
+2. Generate fresh proposals. Check both directions independently.
+   Keep the cheapest admissible endpoint, preferring the smaller stable
+   vertex ID at equal cost. Prioritize low cost and break ties using a
+   reversible permutation of the original edge ID. Row movement therefore
+   has no effect on equal-cost order.
+3. [Commit disjoint edits](../examples/shaders/coarsen.wesl). The result
+   buffer starts with one status record per mesh, followed by one record
+   per vertex slot. At the original row of each deleted vertex, record
+   its old ID and generation followed by its replacement's ID and
+   generation. Other slots hold four invalid words. Read these records
+   only after a successful job on the same revision.
+4. Validate the new surface, then add each retired cluster to the kept
+   cluster. Separate dispatches order these passes. One workgroup per
+   mesh suffices. Winners have disjoint endpoints, and stable IDs are
+   never reissued in this shrinking loop.
+5. An empty successful round settles the mesh under the current policy.
+   Each nonempty round removes at least one vertex. The host chooses a
+   dispatch limit. Reaching it without observing an empty round leaves
+   the mesh in the running state, even if the last edit happened to be
+   the final one. Invalid inputs and failed edits have distinct states.
+   Terminal meshes disable further proposals. Only the final result
+   needs readback.
+
+The [reference test](../examples/support/simplify_tests.rs) snapshots
+winner records for offline replay. It derives the candidates from
+triangle incidence, evaluates cost directly against the original
+samples in each cluster, computes the winners and updates an independent
+map of surviving edge and face IDs. It also exercises arbitrary ID
+permutations and generations, invalid inputs, early stopping and
+identical outputs at 1, 3, 64, 128 and 256 lanes.
+
+The budget applies to **each merged cluster**. It limits neither the sum
+of all costs nor the number of contractions. A preserved edge keeps its
+own ID when a spoke merges into it. No new IDs are allocated. The merge
+pass accepts a changed record only if its revision follows the requested
+revision, its status is successful, and the fresh validator approves the
+same surface. Failed jobs stay failed. Discard the output of a failed
+postcondition, since the topology can already have changed. There is no
+rollback. Fault injection tests invalidate checks on each side of a
+commit and confirm that old records cannot update clusters twice.

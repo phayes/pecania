@@ -3,15 +3,15 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import mopmesh::flat::layout::{INVALID, mesh_desc_checked_rows};
+import mopmesh::flat::layout::{INVALID, mesh_header, mesh_desc_checked_rows};
 import mopmesh::flat::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
 import mopmesh::flat::collapse::{collapse_offer, collapse_claim, collapse_won};
 import mopmesh::flat::contract::{
-    begin_collapses, mark_collapse, finish_collapses, apply_collapses, publish_collapses,
+    begin_collapses, mark_collapse, finish_collapses, apply_collapses, publish_collapses, batch_vertex,
 };
 import mopmesh::flat::order::{edit_keys, set_edit_key, sort_edits, edit_slot};
 import mopmesh::flat::compact::{RowMoves, move_source};
-import mopmesh::flat::retire::{handle_table, can_move_handles, move_handles};
+import mopmesh::flat::retire::{handle_table, row_handle, can_move_handles, move_handles};
 
 @group(0) @binding(0) var<storage, read_write> mesh: array<u32>;
 @group(0) @binding(1) var<storage, read_write> claims: array<atomic<u32>>;
@@ -66,7 +66,11 @@ fn coarsen(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let ft = handle_table(&handles, 3u * fb, d.face_capacity);
     let keys = edit_keys(&scratch, job.w, d.edge_count, true);
     let marks = begin_collapses(&scratch, 3u * vb, d, arrayLength(&claims), ctx);
-    let fits = marks.ok && keys.ok && fb + d.face_capacity <= arrayLength(&attributes)
+    let n = mesh_header(&mesh).mesh_count;
+    let size = arrayLength(&results);
+    let lineage_fits = n <= size && d.vertex_base <= size - n
+        && d.vertex_capacity <= size - n - d.vertex_base;
+    let fits = lineage_fits && marks.ok && keys.ok && fb + d.face_capacity <= arrayLength(&attributes)
         && job.z <= arrayLength(&jobs) && d.edge_count <= arrayLength(&jobs) - job.z;
     if fail(m, !fits, NO_STORAGE, ctx) { return; }
 
@@ -102,6 +106,21 @@ fn coarsen(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
 
     let edits = p.vertices.before - p.vertices.after;
     let revision = d.revision + u32(edits != 0u);
+    // One record per old vertex slot, only valid for an OK result. Freeze
+    // both handles before either row moves or a generation advances.
+    for (var v = ctx.index; v < d.vertex_capacity; v += WORKGROUP_SIZE) {
+        var pair = vec4u(INVALID);
+        if v < d.vertex_count {
+            let dest = batch_vertex(&scratch, p, v);
+            let source = move_source(&scratch, p.vertices, dest);
+            if source != v {
+                let removed = row_handle(&handles, vt, d.vertex_count, v);
+                let kept = row_handle(&handles, vt, d.vertex_count, source);
+                pair = vec4u(removed.id, removed.generation, kept.id, kept.generation);
+            }
+        }
+        results[n + d.vertex_base + v] = pair;
+    }
     apply_collapses(&mesh, &claims, d, &scratch, p, ctx);
     move_labels(vb, p.vertices, ctx);
     move_labels(eb, p.edges, ctx);

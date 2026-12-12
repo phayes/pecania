@@ -1043,9 +1043,10 @@ breakline between existing vertices](docs/segment_recovery.md) are in place. Rem
   work follows the progressive refinement gate.
 - [ ] **GPU mesh simplification.** Implement parallel edge-collapse
   decimation using quadric error metrics (QEM) and attribute-aware error
-  costs. [Exact bounded endpoint costs](docs/simplification.md) now cover
-  integer positions and an optional scalar. Build on collapses (refactor step 2.8), rendering attributes, constraints and
-  WESL attribute policies. Support remeshing, geometry reduction and the
+  costs. The [integer heightfield example](examples/simplify.rs) now uses
+  [bounded endpoint costs](docs/simplification.md), one optional scalar
+  and a protected material break. Generalize the policies to other surfaces,
+  rendering attributes and constraints. Support remeshing, geometry reduction and the
   Bevy meshlet LOD experiment below; preserve seams and locked features.
 - [ ] Define geometric criteria, error bounds and termination; add reference
   comparisons and downstream compositions. Measure simplification quality,

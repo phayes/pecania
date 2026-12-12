@@ -192,8 +192,9 @@ inherits constraints and materials.
 the link condition, select disjoint edits, retire IDs and repair topology
 within a workgroup. A [projected placement rule](collapse.md#a-placement-rule-for-heightfields)
 protects features. The [bounded quadric cost](simplification.md) ranks
-admissible candidates. A consumer still needs a stopping rule and a
-separate measurement of geometric error.
+admissible candidates. A [GPU loop](../examples/simplify.rs) now
+distinguishes convergence from an exhausted round budget. Measure
+geometric error independently from the cost used for ranking.
 
 ## 7. Device tier
 

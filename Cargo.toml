@@ -137,3 +137,7 @@ required-features = ["flat-gpu"]
 [[example]]
 name = "contract"
 required-features = ["flat-gpu"]
+
+[[example]]
+name = "simplify"
+required-features = ["flat-gpu"]
