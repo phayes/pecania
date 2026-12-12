@@ -165,8 +165,13 @@ capacity ranges, live GPU counts and revisions to a larger layout.
 [Integration tests](../tests/flat_gpu.rs) cover a shifted descriptor table,
 padded attribute bases and a producer in the same command buffer.
 
+[Segment recovery](segment_recovery.md) covers a protected breakline
+between existing vertices of a planar triangulation. Include a bounded
+recovery pass before refinement and preserve the recovered label.
+
 Keep adaptive heightfield refinement as the acceptance test for 2.7.
-Constraint recovery and selective updates need separate tests.
+Add selective updates, including position-only changes, and compare
+to full recomputation.
 Collapses and ID reuse stay deferred. Before sharing a driver with the
 device tier, demonstrate a cross-patch edit with stale ribbon data and a
 neighbor out of capacity.

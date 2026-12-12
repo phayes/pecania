@@ -136,3 +136,22 @@ fn built_in_gpu_query_is_valid_portable_wgsl() {
         validate(wgsl);
     }
 }
+
+#[test]
+fn workgroup_consumers_are_valid_wgsl() {
+    let mut resolver = wesl::resolver::StandardResolver::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/examples/shaders"
+    ));
+    for package in mopmesh::shader_packages() {
+        resolver.add_package(package);
+    }
+    let compiler = wesl::Compiler::default().with_resolver(resolver);
+    for name in ["recover", "workgroup", "insert", "split"] {
+        let wgsl = compiler
+            .compile_module(&format!("package::{name}").parse().unwrap())
+            .unwrap()
+            .to_string();
+        validate(&wgsl);
+    }
+}

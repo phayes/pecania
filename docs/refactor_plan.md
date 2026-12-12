@@ -351,7 +351,8 @@ mixed batches, and its benchmark is within noise of the spike's variant A.
     not consequences of 2.5, and the heightfield example needs all of them:
     [exact orientation and in-circle predicates](../shaders/flat/grid.wesl)
     in the projected plane (implemented for a bounded integer grid),
-    constraint recovery, parent-to-child refinement, [capacity growth](../src/flat/gpu/growth.rs)
+    [constraint recovery](segment_recovery.md) between existing vertices,
+    parent-to-child refinement, [capacity growth](../src/flat/gpu/growth.rs)
     between dispatches (implemented), processing only the elements marked dirty,
     and dirty marks for position-only changes.
 

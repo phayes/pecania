@@ -54,8 +54,9 @@ shared fan traversal, validation and reductions on Metal. The
 a custom flip rule and corner UVs. [Face insertion](examples/insert.rs)
 now exercises ordered growth, constraints and caller attributes.
 [Edge splits](examples/split.rs) cover interior and boundary rounds.
-Refinement (2.7) now has [exact projected flip decisions](shaders/flat/grid.wesl)
-and [capacity growth between dispatches](src/flat/gpu/growth.rs).
+Refinement (2.7) now has [exact projected flip decisions](shaders/flat/grid.wesl),
+[capacity growth between dispatches](src/flat/gpu/growth.rs) and
+[segment recovery](docs/segment_recovery.md).
 
 Edge flips are built as library code (refactor phase 1, 8 December 2026):
 binding-free WESL under `shaders/flat/` for the packed layout, the edge
@@ -979,7 +980,8 @@ broader downstream uses remain later work.
 ### Mesh algorithms
 
 The first two items are refactor step 2.7 on the workgroup tier.
-[Local grid predicates and ties](tests/flat_grid.rs) are in place. Remeshing and simplification follow collapses (2.8).
+[Local grid predicates and ties](tests/flat_grid.rs) and [recovery of a
+breakline between existing vertices](docs/segment_recovery.md) are in place. Remeshing and simplification follow collapses (2.8).
 
 - [ ] **Robust planar constrained Delaunay triangulation.** Extend Delaunay
   flipping with orientation and incircle predicates, geometric flip validation,

@@ -248,6 +248,21 @@ local IDs. Apply the ordinary topological checks, seam and lock policies
 as well. A local test alone cannot recover missing constrained segments
 or certify an entire triangulation.
 
+### Recover a breakline
+
+```sh
+cargo run --release --no-default-features --features flat-gpu --example recover
+cargo test --release --no-default-features --features flat-gpu --example recover -- --ignored
+```
+
+The [recovery example](examples/recover.rs) inserts a missing segment
+between existing vertices of a planar triangulation. A neighboring mesh
+has a locked crossing and stays untouched. The [workgroup routine](shaders/flat/segment.wesl)
+allows a bounded number of flips per dispatch, including intermediate
+diagonals that still cross the target. A partial result can resume in the
+same encoder. It preserves nonzero edge labels. Legalize other edges
+separately. See the [requirements, statuses and termination proof](docs/segment_recovery.md).
+
 ### Attributes and protected edits
 
 The [flip policy helpers](shaders/flat/policy.wesl) take values and
