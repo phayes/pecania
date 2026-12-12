@@ -146,6 +146,31 @@ public struct MeshDesc {
     ve: u32,
 }
 
+// Local capacity checks for application arrays. Length counts entries,
+// e.g. vec2f values for a corner array. Like BatchLayout::check_attributes
+// on the host, allow arbitrary bases for empty allocations. The caller
+// still checks descriptor validity and disjointness across the batch.
+fn attribute_fits(base: u32, capacity: u32, length: u32) -> bool {
+    return capacity == 0u || (base <= length && capacity <= length - base);
+}
+
+public fn vertex_rows_fit(d: MeshDesc, length: u32) -> bool {
+    return attribute_fits(d.vertex_base, d.vertex_capacity, length);
+}
+
+public fn edge_rows_fit(d: MeshDesc, length: u32) -> bool {
+    return attribute_fits(d.edge_base, d.edge_capacity, length);
+}
+
+public fn face_rows_fit(d: MeshDesc, length: u32) -> bool {
+    return attribute_fits(d.face_base, d.face_capacity, length);
+}
+
+// Three consecutive values per face. Divide first to avoid u32 wrap.
+public fn corner_rows_fit(d: MeshDesc, length: u32) -> bool {
+    return face_rows_fit(d, length / 3u);
+}
+
 // Returns the header of the packed buffer `mesh`.
 public fn mesh_header(mesh: MeshWords) -> MeshHeader {
     return MeshHeader(

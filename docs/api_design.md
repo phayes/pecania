@@ -369,7 +369,9 @@ that gives every corner of a vertex the same value cannot prove this.
 vertex and corner values before consuming the plan. It checks the
 returned face winding and UVs with [checked CPU access](../src/workgroup/access.rs).
 The [shader](../examples/shaders/workgroup.wesl) uses the [three flip phases](../shaders/workgroup/flip.wesl)
-with locks, validation and the revision guard `flip_begin_at`. The
+with locks, validation and the revision guard `flip_begin_at`. It also
+[checks the bindings and records UV sources](../README.md#attributes-and-protected-edits)
+for a [CPU reconstruction](../examples/support/flip_transfer_tests.rs). The
 [Rust decoder](../src/workgroup/flip.rs) distinguishes a completed pass,
 layout refusal and stale input. Use [the lower-level sequence](../shaders/workgroup/batch.wesl)
 for custom ranks or grouped publication.

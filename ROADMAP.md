@@ -87,6 +87,11 @@ reveal better names, signatures, resource lifetimes or error handling.
    seam and a continuous flip, then an interior and a boundary split.
    Check provenance, dirty rows, capacity refusals and relocation against
    a CPU reconstruction. Keep interpolation and material rules in the app.
+   - [x] [Flip transfer](README.md#attributes-and-protected-edits) records
+     UV sources, changed diagonals and affected cache rows. [Tests](examples/support/flip_transfer_tests.rs)
+     reconstruct concurrent changes and cover reuse and short arrays.
+   - [ ] Check both sides of a split and retry on larger GPU allocations
+     when a single attribute runs out of room.
 6. [ ] **Test both APIs from a separate consumer project.** Extend the
    [existing consumer check](tools/check_consumer.py) to exercise the
    [paired cases](docs/api_design.md#how-we-will-test-the-design) with only public

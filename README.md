@@ -711,8 +711,9 @@ The application records the following operations in one command encoder.
 
 1. Validate topology and summarize each input. Skip the edit if validation
    fails or the reduction runs out of scratch.
-2. Select and apply flips. Transfer the UVs and advance the mesh revision
-   once if any flip committed.
+2. Check attribute capacities, select and apply flips, and record the
+   [changed rows and UV sources](#attributes-and-protected-edits).
+   Advance the mesh revision once if any flip committed.
 3. Recheck connectivity, write a second summary, and check both summaries
    against the current revision on the GPU.
 
@@ -720,7 +721,9 @@ There is one submission and one final readback. Both quads still have
 five edges. The old summary of the first mesh is stale. The second mesh
 and its corner values are unchanged. The example also checks the output
 with the CPU validator. It uses small, exactly representable coordinates
-and exact UV equality. Choose predicates and a seam policy for your data.
+and checks both chart IDs and exact UV equality. Even numerically identical
+UVs can belong to separate charts. Choose predicates and a seam policy
+for your data.
 
 The [flip API](shaders/workgroup/flip.wesl) checks the expected revision
 with `flip_begin_at` and publishes a new one in `flip_end` when a flip
@@ -827,9 +830,35 @@ and compare attribute values. For each valid offer `q` on mesh `d`,
 Apply the rule before `flip_request`. The low-level functions cannot
 see application constraints. After `flip_apply_one` use the delta
 to refresh values such as edge length, face area and vertex valence.
-The [workgroup example](examples/shaders/workgroup.wesl) uses the last
-of eight storage bindings for three lock columns indexed independently
-by vertex, edge and face rows.
+
+In WESL, `mopmesh::workgroup::layout` provides `vertex_rows_fit`,
+`edge_rows_fit`, `face_rows_fit` and `corner_rows_fit`. Pass the descriptor
+and the number of shader elements, such as `corner_rows_fit(d, arrayLength(&uv))`.
+These checks cover the full allocation, including spare rows. Zero capacity
+requires no elements. Check that ranges are disjoint across meshes separately.
+
+The [flip example](examples/shaders/workgroup.wesl) uses binding 7 for
+locks and a record of this pass. It checks capacities before editing.
+If `short_attributes` is set, fix the binding and retry. Read the records
+only after a fresh, committed edit. Refusal leaves earlier entries in place.
+Each committed pass resets the live entries, including on a no-op.
+
+| Column | Dirty rows for one flip | What the application records |
+|---|---|---|
+| Vertex | Four local vertices | The edit that changed their valence |
+| Edge | Diagonal and four outer edges | The edit affecting incident triangles, plus old endpoints on the diagonal |
+| Face | Both triangles | The edit and the original UV index of each new corner |
+
+Each owner is the local diagonal ID plus one. Zero means clean. The record
+covers one vertex-disjoint set of flips at the published revision. Consume it
+before the next round and initialize new rows when growing a mesh. Columns
+use separate bases and can belong to different meshes at the same index.
+Read and write individual fields. The source indices refer to the old
+allocation and snapshot. The example transfers UVs before publication.
+An application that needs the original values later must save them.
+The [CPU comparison](examples/support/flip_transfer_tests.rs) derives
+the expected rows and corner mapping from the two topologies. Adjacent
+requests exercise a conflict, a second winner and a final empty round.
 
 For edits that add elements, [ordered reservation](shaders/workgroup/growth.wesl)
 assigns new rows in stable key order. It checks topology and application

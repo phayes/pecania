@@ -5,8 +5,8 @@ mod support;
 use mopmesh::{
     ElementKind, wgpu,
     workgroup::{
-        AttributeBinding, Batch, Counts, FlipProgress, FlipReport, MeshInput, SummaryReport,
-        TopologySummary, ValidationReport,
+        AttributeBinding, Batch, CornerValues, Counts, ElementValues, FlipProgress, FlipReport,
+        MeshInput, SummaryReport, TopologySummary, ValidationReport,
         gpu::{GpuBatch, ValidationPass, Validator},
     },
 };
@@ -35,6 +35,7 @@ struct MeshResult {
     edit: [u32; FlipReport::WORDS],
     old_current: u32,
     new_current: u32,
+    short_attributes: u32,
 }
 impl MeshResult {
     fn committed(&self) -> FlipProgress {
@@ -46,6 +47,20 @@ impl MeshResult {
 }
 
 const RESULT_WORDS: usize = size_of::<MeshResult>() / 4;
+
+// The three columns have independent bases. A nonzero owner is the
+// local diagonal ID plus one. Read only after a committed pass.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
+struct Attributes {
+    locks: [u32; 3],
+    chart: u32,
+    vertex_owner: u32,
+    edge_owner: u32,
+    face_owner: u32,
+    old_ends: [u32; 2],
+    sources: [u32; 3],
+}
 
 fn main() {
     let (device, queue) = support::device();
@@ -72,8 +87,7 @@ struct Demo {
     corners: Vec<[f32; 2]>,
     gpu: GpuBatch,
     uv: wgpu::Buffer,
-    #[cfg(test)]
-    locks: wgpu::Buffer,
+    attributes: wgpu::Buffer,
     #[cfg(test)]
     positions: wgpu::Buffer,
     results: wgpu::Buffer,
@@ -88,13 +102,13 @@ struct Output {
     results: Vec<MeshResult>,
     topology: Vec<u32>,
     corners: Vec<[f32; 2]>,
+    attributes: Vec<Attributes>,
     reports: Vec<ValidationReport>,
 }
 
 impl Demo {
     fn new(device: &wgpu::Device, measure_config: WorkgroupConfig) -> Self {
         let plan = Batch::plan(&[MeshInput::new(4, &FACES); MESHES]).unwrap();
-        let sizes = plan.layout().sizes();
         let mut points = plan.layout().vertex_values([0; 2]).unwrap();
         let mut corners = plan.layout().corner_values([0.; 2]).unwrap();
         for m in 0..MESHES {
@@ -105,8 +119,23 @@ impl Demo {
         }
         // A seam in mesh 1. Vertex 0 has a different UV in the second face.
         corners.set(1, 1, 0, [7., 1.]).unwrap();
-        let topology = plan.build().unwrap();
-        let rows = sizes.rows;
+        Self::prepare(
+            device,
+            measure_config,
+            plan.build().unwrap(),
+            points,
+            corners,
+        )
+    }
+
+    fn prepare(
+        device: &wgpu::Device,
+        measure_config: WorkgroupConfig,
+        topology: Batch,
+        points: ElementValues<[i32; 2]>,
+        corners: CornerValues<[f32; 2]>,
+    ) -> Self {
+        let rows = topology.layout().sizes().rows;
         let length = rows.vertices.max(rows.edges).max(rows.faces);
         let lock_column = |kind| AttributeBinding {
             kind,
@@ -123,15 +152,20 @@ impl Demo {
                 corners.binding(),
             ])
             .unwrap();
-        let locks = storage(
+        let attributes = storage(
             device,
-            "vertex, edge and face locks",
-            &vec![[0u32; 3]; length as usize],
+            "locks and change records",
+            &vec![Attributes::default(); length as usize],
         );
         let gpu = topology.upload(device).unwrap();
-        let positions = storage(device, "positions", points.as_slice());
-        let uv = storage(device, "UVs", corners.as_slice());
-        let results = storage(device, "results", &[u32::MAX; MESHES * RESULT_WORDS]);
+        let positions = storage(
+            device,
+            "positions",
+            points.as_slice_for(gpu.layout()).unwrap(),
+        );
+        let uv = storage(device, "UVs", corners.as_slice_for(gpu.layout()).unwrap());
+        let count = topology.layout().meshes().len();
+        let results = storage(device, "results", &vec![u32::MAX; count * RESULT_WORDS]);
         let check = Validator::new(device, LANES)
             .unwrap()
             .for_batch(&gpu)
@@ -161,15 +195,14 @@ impl Demo {
             (4, &uv),
             (5, check.reports()),
             (6, &results),
-            (7, &locks),
+            (7, &attributes),
         ]);
         Self {
             topology,
             corners: corners.into_vec(),
             gpu,
             uv,
-            #[cfg(test)]
-            locks,
+            attributes,
             #[cfg(test)]
             positions,
             results,
@@ -201,14 +234,19 @@ impl Demo {
                 &self.results,
                 self.gpu.mesh(),
                 &self.uv,
+                &self.attributes,
                 self.check.reports(),
             ],
         );
         let mut reports = words.as_slice();
         Output {
-            results: support::take(&mut reports, MESHES),
+            results: support::take(&mut reports, n as usize),
             topology: support::take(&mut reports, self.topology.words().len()),
             corners: support::take(&mut reports, self.corners.len()),
+            attributes: support::take(
+                &mut reports,
+                self.attributes.size() as usize / size_of::<Attributes>(),
+            ),
             reports: reports
                 .as_chunks::<{ ValidationReport::WORDS }>()
                 .0
@@ -224,6 +262,7 @@ impl Demo {
         for (m, desc) in updated.layout().meshes().iter().enumerate() {
             let changed = u32::from(m == 0);
             let r = out.results[m];
+            assert_eq!(r.short_attributes, 0);
             let before = ready(&r.before);
             assert_eq!(
                 before.counts,
@@ -273,6 +312,31 @@ impl Demo {
             updated.mesh(1).unwrap().edges(),
             self.topology.mesh(1).unwrap().edges()
         );
+        // The changed diagonal owns both faces, all four vertices and
+        // all five edges. Its previous endpoints were stored as 2 -> 0.
+        let edge = self.topology.mesh(0).unwrap().edge_between(0, 2).unwrap();
+        let row = updated.layout().edge_row(0, edge).unwrap();
+        assert_eq!(out.attributes[row].old_ends, [2, 0]);
+        for mesh in 0..MESHES {
+            let owner = if mesh == 0 { edge + 1 } else { 0 };
+            for v in 0..4 {
+                let row = updated.layout().vertex_row(mesh, v).unwrap();
+                assert_eq!(out.attributes[row].vertex_owner, owner);
+            }
+            for e in 0..5 {
+                let row = updated.layout().edge_row(mesh, e).unwrap();
+                assert_eq!(out.attributes[row].edge_owner, owner);
+            }
+            for f in 0..2 {
+                let row = updated.layout().face_row(mesh, f).unwrap();
+                assert_eq!(out.attributes[row].face_owner, owner);
+                if owner != 0 {
+                    for (i, &source) in out.attributes[row].sources.iter().enumerate() {
+                        assert_eq!(out.corners[3 * row + i], self.corners[source as usize]);
+                    }
+                }
+            }
+        }
         #[cfg(test)]
         {
             // Independent byte-for-byte check of the last mesh's relations.
@@ -281,6 +345,10 @@ impl Demo {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "support/flip_transfer_tests.rs"]
+mod transfer;
 
 #[cfg(test)]
 mod tests {
@@ -356,6 +424,13 @@ mod tests {
                     let out = demo.run(&device, &queue);
                     assert!(out.reports.iter().all(ValidationReport::valid));
                     let updated = Batch::from_words(out.topology.clone()).unwrap();
+                    transfer::compare(
+                        &batch,
+                        &updated,
+                        &uv,
+                        &vec![Attributes::default(); out.attributes.len()],
+                        &out,
+                    );
                     for (m, d) in updated.layout().meshes().iter().enumerate() {
                         let changed = m == 0 || seam.is_none();
                         let r = out.results[m].committed();
@@ -394,7 +469,7 @@ mod tests {
         let start = 3 * d.face_base as usize;
         let mut continuous = demo.corners.clone();
         continuous[start + 3] = continuous[start];
-        let mut locks = vec![[0u32; 3]; demo.locks.size() as usize / 12];
+        let mut locks = vec![[0u32; 3]; demo.attributes.size() as usize / size_of::<Attributes>()];
         let run = |locks: &[[u32; 3]], corners: &[[f32; 2]]| {
             queue.write_buffer(
                 demo.gpu.mesh(),
@@ -402,7 +477,14 @@ mod tests {
                 bytemuck::cast_slice(demo.topology.words()),
             );
             queue.write_buffer(&demo.uv, 0, bytemuck::cast_slice(corners));
-            queue.write_buffer(&demo.locks, 0, bytemuck::cast_slice(locks));
+            let rows: Vec<_> = locks
+                .iter()
+                .map(|&locks| Attributes {
+                    locks,
+                    ..Default::default()
+                })
+                .collect();
+            queue.write_buffer(&demo.attributes, 0, bytemuck::cast_slice(&rows));
             let out = demo.run(&device, &queue);
             assert!(out.reports.iter().all(ValidationReport::valid));
             Batch::from_words(out.topology.clone()).unwrap();
@@ -460,18 +542,33 @@ mod tests {
     fn edit_rejects_a_stale_summary_even_with_a_valid_report() {
         let (device, queue) = support::device();
         let demo = Demo::new(&device, WorkgroupConfig::linear(LANES));
+        let snapshot = storage(
+            &device,
+            "first log",
+            &vec![0u32; demo.attributes.size() as usize / 4],
+        );
         let mut encoder = device.create_command_encoder(&Default::default());
         let n = MESHES as u32;
         demo.check.encode(&mut encoder);
         demo.before.encode(&mut encoder, n);
         demo.edit.encode(&mut encoder, n);
+        encoder.copy_buffer_to_buffer(&demo.attributes, 0, &snapshot, 0, snapshot.size());
         demo.check.encode(&mut encoder);
         // Intentionally omit the new measurement before a second edit.
         demo.edit.encode(&mut encoder, n);
         demo.after.encode(&mut encoder, n);
         demo.consume.encode(&mut encoder, n);
-        let words = support::finish(&device, &queue, encoder, &[&demo.results]);
-        let results: &[MeshResult] = bytemuck::cast_slice(&words);
+        let words = support::finish(
+            &device,
+            &queue,
+            encoder,
+            &[&demo.results, &snapshot, &demo.attributes],
+        );
+        let (reports, logs) = words.split_at(MESHES * RESULT_WORDS);
+        let (first, second) = logs.split_at(logs.len() / 2);
+        assert!(first.iter().any(|&x| x != 0));
+        assert_eq!(first, second);
+        let results: &[MeshResult] = bytemuck::cast_slice(reports);
         assert_eq!(ready(&results[0].after).revision, 1);
         assert_eq!(results[0].old_current, 0);
         assert_eq!(results[0].new_current, 1);
@@ -487,7 +584,8 @@ mod tests {
     fn edit_scratch_refusal_is_distinct_from_failed_validation() {
         let (device, queue) = support::device();
         let demo = Demo::new(&device, WorkgroupConfig::linear(LANES));
-        demo.verify(&demo.run(&device, &queue));
+        let first = demo.run(&device, &queue);
+        demo.verify(&first);
         let mut words = demo.topology.words().to_vec();
         words[HEADER_WORDS + 14] = INVALID; // only the edit base is bad
         queue.write_buffer(demo.gpu.mesh(), 0, bytemuck::cast_slice(&words));
@@ -499,6 +597,7 @@ mod tests {
             Some(FlipReport::RefusedLayout)
         );
         assert_eq!(out.results[1].committed().flips, 0);
+        assert_eq!(out.attributes, first.attributes);
         assert_eq!(out.corners, demo.corners);
         assert_eq!(out.topology, words);
     }
@@ -508,7 +607,8 @@ mod tests {
     fn refuses_bad_inputs_after_success_on_the_same_buffers() {
         let (device, queue) = support::device();
         let demo = Demo::new(&device, WorkgroupConfig::linear(LANES));
-        demo.verify(&demo.run(&device, &queue));
+        let first = demo.run(&device, &queue);
+        demo.verify(&first);
         for (word, corrupt, expected) in [
             (HEADER_WORDS, 0, ValidationStatus::Refused),
             (
@@ -533,6 +633,7 @@ mod tests {
             assert!(out.reports[1].valid());
             assert_eq!(out.results[0], MeshResult::default());
             assert_eq!(out.results[1].new_current, 1);
+            assert_eq!(out.attributes, first.attributes);
             assert_eq!(out.corners, demo.corners);
             assert_eq!(out.topology, words);
         }

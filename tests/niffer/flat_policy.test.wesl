@@ -1,7 +1,35 @@
 // Check nonzero bases and all pairs of rotations of the two faces.
-import mopmesh::workgroup::layout::empty_mesh_desc;
+import mopmesh::workgroup::layout::{
+    empty_mesh_desc, vertex_rows_fit, edge_rows_fit, face_rows_fit, corner_rows_fit,
+};
 import mopmesh::workgroup::quad::Quad;
 import mopmesh::workgroup::policy::{flip_rows, flip_corners, FlipProtection, flip_allowed};
+
+@expects(1u)
+fn test_attribute_ranges_include_spares_and_never_wrap() -> u32 {
+    var d = empty_mesh_desc();
+    d.vertex_base = 0xffffffffu;
+    d.edge_base = 0xffffffffu;
+    d.face_base = 0xffffffffu;
+    if !vertex_rows_fit(d, 0u) || !edge_rows_fit(d, 0u) ||
+        !face_rows_fit(d, 0u) || !corner_rows_fit(d, 0u) { return 0u; }
+    d.vertex_capacity = 1u;
+    d.edge_capacity = 2u;
+    d.face_capacity = 3u;
+    if vertex_rows_fit(d, 0xffffffffu) || edge_rows_fit(d, 0xffffffffu) ||
+        face_rows_fit(d, 0xffffffffu) || corner_rows_fit(d, 0xffffffffu) { return 0u; }
+    d.vertex_base = 10u;
+    d.edge_base = 20u;
+    d.face_base = 30u;
+    if !vertex_rows_fit(d, 11u) || !edge_rows_fit(d, 22u) ||
+        !face_rows_fit(d, 33u) || !corner_rows_fit(d, 99u) { return 0u; }
+    if vertex_rows_fit(d, 10u) || edge_rows_fit(d, 21u) ||
+        face_rows_fit(d, 32u) || corner_rows_fit(d, 98u) { return 0u; }
+    d.face_base = 0xffffffffu / 3u - 3u;
+    if !corner_rows_fit(d, 0xffffffffu) { return 0u; }
+    d.face_base++;
+    return u32(!corner_rows_fit(d, 0xffffffffu));
+}
 
 @expects(1u)
 fn test_flip_mapping_all_rotations() -> u32 {
