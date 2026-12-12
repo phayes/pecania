@@ -1,7 +1,7 @@
 // Validate one mesh with all lanes of its workgroup. Accepts arbitrary
 // topology. The host must first establish disjoint ranges across meshes,
 // including the claim words. No edit scratch or attributes are accessed.
-// The mesh may be linked read-only. See runtime_shaders/flat_validate.wesl.
+// The mesh may be linked read-only. See shaders/kernels/validate.wesl.
 import super::layout::{
     INVALID, ClaimWords, MeshDesc, MeshWords, mesh_desc_checked_rows,
     edge_vertices, edge_faces, face_edges, packed_start, packed_end, vertex_edge,

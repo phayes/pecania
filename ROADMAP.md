@@ -391,9 +391,10 @@ item 2.4 is the separate transaction for edits that add elements.
 
 ### Refactor phase 3 — Public runtime and standalone kernels: in progress
 
-- [ ] 3.1 Optional WESL entry-point modules that declare bindings.
+- [x] 3.1 [Optional WESL entry points](shaders/kernels) for validation and
+  topology summaries, linkable directly from the WESL package.
 - [x] 3.2 [Optional Rust runtime](src/flat/gpu.rs) for upload, borrowed
-  buffers and validation with the caller's encoder. See the [storage and
+  buffers, validation, summaries and growth with the caller's encoder. See the [storage and
   lifetime contract](README.md#upload-and-validate-with-wgpu).
 - [ ] 3.3 Examples and the README rewritten on the new API.
 - [x] 3.4 The public [builder, layout and validators](src/flat.rs) are

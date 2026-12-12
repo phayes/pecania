@@ -3,7 +3,7 @@
 // Every attempted mesh with a slot gets a fresh result even on refusal.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import package::shaders::flat::validate::{ValidationReport, ValidationState, validate_mesh};
+import super::super::flat::validate::{ValidationReport, ValidationState, validate_mesh};
 
 @group(0) @binding(0) var<storage, read> mesh: array<u32>;
 @group(0) @binding(1) var<storage, read_write> claims: array<atomic<u32>>;

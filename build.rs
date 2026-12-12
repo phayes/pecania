@@ -48,27 +48,39 @@ fn main() {
         "nibe_link",
         "flat_flip",
     ];
-    let flat = ["flat_validate"];
     let enabled = |feature| std::env::var_os(feature).is_some();
-    for name in patch
+    let patch = patch
         .into_iter()
         .filter(|_| enabled("CARGO_FEATURE_PATCH_GPU"))
-        .chain(
-            flat.into_iter()
-                .filter(|_| enabled("CARGO_FEATURE_FLAT_GPU")),
-        )
-    {
+        .map(|name| {
+            (
+                name.to_owned(),
+                format!("package::runtime_shaders::{name}"),
+                false,
+            )
+        });
+    let flat = ["validate", "summary"]
+        .into_iter()
+        .filter(|_| enabled("CARGO_FEATURE_FLAT_GPU"))
+        .map(|name| {
+            (
+                format!("flat_{name}"),
+                format!("package::shaders::kernels::{name}"),
+                true,
+            )
+        });
+    for (name, path, read_only) in patch.chain(flat) {
         let mut resolver = wesl::resolver::StandardResolver::new(".");
         for package in dependencies {
             resolver.add_package(package);
         }
         let mut options = wesl::CompileOptions::default();
-        if name == "flat_validate" {
+        if read_only {
             options.features.set("mesh_read_only", true);
         }
         let compiled = wesl::Compiler::new(options)
             .with_resolver(resolver)
-            .compile_module(&format!("package::runtime_shaders::{name}").parse().unwrap())
+            .compile_module(&path.parse().unwrap())
             .unwrap_or_else(|e| panic!("compile runtime shader {name}: {e}"));
         std::fs::write(
             std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap())

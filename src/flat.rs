@@ -30,7 +30,9 @@ pub mod gpu;
 pub(crate) mod layout;
 pub(crate) mod packed;
 mod report;
+mod summary;
 pub use report::{ValidationReport, ValidationStatus};
+pub use summary::{SummaryReport, TopologySummary};
 
 pub use layout::{
     DESC_WORDS, HEADER_WORDS, INVALID, LayoutError, MAX_EDGE_CAPACITY, MESH_LAYOUT_VERSION,

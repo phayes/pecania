@@ -155,3 +155,24 @@ fn workgroup_consumers_are_valid_wgsl() {
         validate(&wgsl);
     }
 }
+
+#[test]
+fn packaged_kernels_compile_as_roots_without_an_application_shader() {
+    let mut resolver = wesl::resolver::StandardResolver::new("unused");
+    for package in mopmesh::shader_packages() {
+        resolver.add_package(package);
+    }
+    let mut compiler = wesl::Compiler::default();
+    compiler.options.features.set("mesh_read_only", true);
+    let compiler = compiler.with_resolver(resolver);
+    for (module, entry) in [("validate", "validate"), ("summary", "summarize")] {
+        let wgsl = compiler
+            .compile_module(&format!("mopmesh::kernels::{module}").parse().unwrap())
+            .unwrap()
+            .to_string();
+        validate(&wgsl);
+        let linked = naga::front::wgsl::parse_str(&wgsl).unwrap();
+        assert_eq!(linked.entry_points.len(), 1);
+        assert_eq!(linked.entry_points[0].name, entry);
+    }
+}

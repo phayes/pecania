@@ -310,3 +310,45 @@ fn growth_planning_preserves_the_upload_snapshot_and_checks_every_capacity() {
     assert_eq!(d.claim_base, 155);
     assert_eq!(d.edit_base, 16 + 6 * 350);
 }
+
+#[test]
+fn summary_decoding_checks_slots_and_accounts_for_isolated_vertices() {
+    use mopmesh::flat::SummaryReport;
+    let Some(SummaryReport::Ready(s)) = SummaryReport::from_words(&[1, 0, 37, 3, 2, 3, 1, 3])
+    else {
+        panic!("summary")
+    };
+    assert_eq!(
+        s.counts,
+        Counts {
+            vertices: 5,
+            edges: 3,
+            faces: 1
+        }
+    );
+    assert_eq!(s.isolated_vertices, 2);
+    assert_eq!(s.boundary_edges, 3);
+    assert_eq!(s.revision, 37);
+    assert_eq!(s.euler_characteristic(), 1);
+    assert_eq!(
+        SummaryReport::from_words(&[2, 0, 0, 0, 0, 0, 0, 0]),
+        Some(SummaryReport::Refused)
+    );
+    assert_eq!(
+        SummaryReport::from_words(&[3, 5, 0, 0, 0, 0, 0, 0]),
+        Some(SummaryReport::InsufficientScratch { missing_words: 5 })
+    );
+    assert_eq!(SummaryReport::from_words(&[0; 7]), None);
+    assert_eq!(SummaryReport::from_words(&[0; 9]), None);
+    for bad in [
+        [0; 8],
+        [2, 0, 1, 0, 0, 0, 0, 0],
+        [3, 0, 0, 0, 0, 0, 0, 0],
+        [1, 1, 0, 0, 0, 0, 0, 0],
+        [1, 0, 1, u32::MAX, 1, 0, 0, 0],
+        [1, 0, 1, 3, 0, 3, 1, 4],
+        [u32::MAX; 8],
+    ] {
+        assert_eq!(SummaryReport::from_words(&bad), None);
+    }
+}

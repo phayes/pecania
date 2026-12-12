@@ -1,6 +1,5 @@
 //! Runner for the read-only topology validator. Each mesh's slot is
 //! indexed by dispatch ID even when its descriptor cannot be decoded.
-use super::kernel::compile_with;
 
 use super::kernel::GpuBatch;
 use super::layout::{DESC_WORDS, HEADER_WORDS, INVALID};
@@ -12,7 +11,21 @@ use wgpu::util::DeviceExt;
 use workgroup::config::WorkgroupConfig;
 
 pub fn wgsl() -> String {
-    compile_with("flat_validate", &[("mesh_read_only", true)])
+    packaged("validate")
+}
+
+pub(super) fn packaged(name: &str) -> String {
+    let mut resolver = wesl::resolver::StandardResolver::new(env!("CARGO_MANIFEST_DIR"));
+    for package in crate::shader_packages() {
+        resolver.add_package(package);
+    }
+    let mut compiler = wesl::Compiler::default();
+    compiler.options.features.set("mesh_read_only", true);
+    compiler
+        .with_resolver(resolver)
+        .compile_module(&format!("mopmesh::kernels::{name}").parse().unwrap())
+        .unwrap()
+        .to_string()
 }
 
 #[test]

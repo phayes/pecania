@@ -10,9 +10,9 @@ neighborhoods, calculate mesh properties, and flip edges. You choose the
 application buffers, entry points, and output.
 
 The accompanying Rust/wgpu runtime builds and uploads meshes, prepares
-connectivity buffers, and provides ready-made queries. The WESL package lives in
-[`shaders/`](shaders/); the runtime's entry points live separately in
-[`runtime_shaders/`](runtime_shaders/).
+connectivity buffers, and provides ready-made queries. The WESL package
+includes [optional workgroup kernels](shaders/kernels/). The patch runtime
+keeps its entry points in [`runtime_shaders/`](runtime_shaders/).
 
 **The workgroup tier is in development.** [One workgroup per mesh](#one-workgroup-per-mesh)
 supports packing and validation in Rust and flips, traversal, reductions
@@ -199,6 +199,61 @@ buffers. The topology rows can be untrusted. Keep the validated header,
 offsets, bases and capacities fixed. Validate the layout again if a
 producer can change them. The shader cannot check overlap between meshes.
 See the [GPU integration tests](tests/flat_gpu.rs).
+
+### Record a live summary
+
+```rust
+use mopmesh::flat::gpu::Summarizer;
+
+let summarize = Summarizer::new(&device, 128)?;
+let pass = summarize.for_batch(&buffers)?;
+pass.encode(&mut encoder);
+let results = pass.reports();
+```
+
+Use the summary on a validated mesh. One workgroup per mesh reads the
+current counts and revision. It counts isolated vertices and boundary
+edges with Nibe's workgroup reduction. For CPU readback, decode each
+eight-word slot using `mopmesh::flat::SummaryReport::from_words`.
+`Ready(summary)` includes the total live vertices in `summary.counts`.
+`summary.euler_characteristic()` excludes isolated vertices.
+
+Both operations have `prepare_into` variants for caller-owned result
+buffers. Use distinct whole storage buffers with one slot per mesh
+(one dummy slot for an empty batch). The pass writes the first
+`pass.len()` slots. Copy only `pass.output_bytes()` after execution.
+An empty dispatch and a larger buffer's tail retain their old contents.
+Add `COPY_SRC` if you need to copy results. Use separate buffers or
+record a copy between dispatches to preserve both snapshots.
+
+### Compile a packaged kernel
+
+No Rust GPU runtime or application shader file is required to link the
+[validator](shaders/kernels/validate.wesl) and [summary](shaders/kernels/summary.wesl).
+
+```rust
+let mut resolver = wesl::resolver::StandardResolver::new(".");
+for package in mopmesh::shader_packages() {
+    resolver.add_package(package);
+}
+let mut compiler = wesl::Compiler::default();
+compiler.options.features.set("mesh_read_only", true);
+let wgsl = compiler.with_resolver(resolver)
+    .compile_module(&"mopmesh::kernels::summary".parse()?)?
+    .to_string();
+```
+
+| WESL module | Entry | Group 0 bindings in order | Result words per mesh |
+|---|---|---|---:|
+| `mopmesh::kernels::validate` | `validate` | mesh (read), claims, reports | 20 |
+| `mopmesh::kernels::summary` | `summarize` | mesh (read), reports | 8 |
+
+Use one workgroup per mesh along X and supply pipeline constants from
+`WorkgroupConfig::linear(lanes)` with WESL's `EscapeMangler`. Summary
+needs at least two ordinary scratch words per lane and zero-initialized
+workgroup memory. With `flat-gpu`, `Validator::WGSL` and `Summarizer::WGSL`
+also expose the linked sources. The binding-free functions remain in
+`mopmesh::flat` for custom kernels.
 
 ### Try a complete workgroup pipeline
 
@@ -491,7 +546,7 @@ revisions at initial upload. See the [API](src/flat/gpu/growth.rs) and
 - [Validate topology](shaders/flat/validate.wesl) before editing meshes
   from another producer. Check the layout on the host first, including
   disjoint scratch ranges and the lengths and strides of caller arrays.
-  The [read-only kernel](runtime_shaders/flat_validate.wesl) takes one
+  The [read-only kernel](shaders/kernels/validate.wesl) takes one
   atomic claim word per live vertex at `claim_base` and writes one
   20-word report per workgroup. Only `VALIDATION_OK` allows editing.
   This checks connectivity. Geometric checks belong to the caller.

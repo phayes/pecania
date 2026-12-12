@@ -5,6 +5,9 @@
 //! Keep the layout fixed while the GPU owns the topology. Only live counts,
 //! revisions, and relation rows may change. Supply all resources from the
 //! same device. The caller records, submits and consumes results.
+//! Keep buffers usable and unmapped during GPU use. Only consume the
+//! [`ReportPass::output_bytes`] prefix after execution. An empty pass
+//! leaves existing output untouched. Use COPY_SRC for readback copies.
 //! Wgpu reports device mismatches, resource exhaustion and backend errors
 //! through its usual error handling. [SetupError] covers preflight checks.
 //!
@@ -23,7 +26,7 @@
 mod growth;
 pub use growth::{AttributeCopy, Growth, GrowthError};
 
-use super::{Batch, BatchLayout, ValidationReport};
+use super::{Batch, BatchLayout, SummaryReport, ValidationReport};
 use std::fmt;
 use wgpu::util::DeviceExt;
 use workgroup::config::WorkgroupConfig;
@@ -212,25 +215,68 @@ impl GpuBatch {
     }
 }
 
-const VALIDATOR_WGSL: &str = include_str!(concat!(env!("OUT_DIR"), "/flat_validate.wgsl"));
-const VALIDATOR_WORKGROUP_BYTES: u64 = 96;
+#[derive(Debug, Clone, Copy)]
+enum Operation {
+    Validate,
+    Summarize,
+}
 
-/// A validation pipeline, reusable across batches on one device.
+impl Operation {
+    fn entry(self) -> &'static str {
+        match self {
+            Self::Validate => "validate",
+            Self::Summarize => "summarize",
+        }
+    }
+    fn source(self) -> &'static str {
+        match self {
+            Self::Validate => Validator::WGSL,
+            Self::Summarize => Summarizer::WGSL,
+        }
+    }
+    fn slots(self) -> u64 {
+        match self {
+            Self::Validate => 3,
+            Self::Summarize => 2,
+        }
+    }
+    fn report_words(self) -> usize {
+        match self {
+            Self::Validate => ValidationReport::WORDS,
+            Self::Summarize => SummaryReport::WORDS,
+        }
+    }
+    fn workgroup_bytes(self, lanes: u32) -> u64 {
+        // Round every variable to 16 bytes. Both use a broadcast slot.
+        match self {
+            Self::Validate => 16 + 80, // 19 atomic words
+            Self::Summarize => 16 + 32 + (8 * u64::from(lanes)).next_multiple_of(16), // arena + two scratch words/lane
+        }
+    }
+    fn config(self, lanes: u32) -> WorkgroupConfig {
+        let config = WorkgroupConfig::linear(lanes);
+        match self {
+            Self::Validate => config,
+            Self::Summarize => config.with_scratch_words(2 * lanes),
+        }
+    }
+}
+
 #[derive(Debug)]
-pub struct Validator {
+struct ReportKernel {
+    op: Operation,
     device: wgpu::Device,
     pipeline: wgpu::ComputePipeline,
 }
 
-impl Validator {
-    /// Create a linear pipeline with one workgroup per mesh.
-    pub fn new(device: &wgpu::Device, lanes: u32) -> Result<Self, SetupError> {
+impl ReportKernel {
+    fn new(device: &wgpu::Device, op: Operation, lanes: u32) -> Result<Self, SetupError> {
         let limits = device.limits();
         if lanes == 0 {
             return Err(SetupError::ZeroLanes);
         }
         require(
-            "validation lanes",
+            "workgroup lanes",
             u64::from(lanes),
             u64::from(
                 limits
@@ -238,45 +284,41 @@ impl Validator {
                     .min(limits.max_compute_workgroup_size_x),
             ),
         )?;
-        // 19 atomic words rounded to 16 bytes, plus the Nibe broadcast slot.
         require(
-            "validation workgroup bytes",
-            VALIDATOR_WORKGROUP_BYTES,
+            "workgroup bytes",
+            op.workgroup_bytes(lanes),
             u64::from(limits.max_compute_workgroup_storage_size),
         )?;
         require(
-            "validation storage bindings",
-            3,
+            "storage bindings",
+            op.slots(),
             u64::from(limits.max_storage_buffers_per_shader_stage),
         )?;
+        require("bind groups", 1, u64::from(limits.max_bind_groups))?;
         require(
-            "validation bind groups",
-            1,
-            u64::from(limits.max_bind_groups),
-        )?;
-        require(
-            "validation bindings per group",
-            3,
+            "bindings per group",
+            op.slots(),
             u64::from(limits.max_bindings_per_bind_group),
         )?;
         require(
-            "validation non-sampler bindings",
-            3,
+            "non-sampler bindings",
+            op.slots(),
             u64::from(limits.max_non_sampler_bindings),
         )?;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("flat validate"),
-            source: wgpu::ShaderSource::Wgsl(VALIDATOR_WGSL.into()),
+            label: Some(op.entry()),
+            source: wgpu::ShaderSource::Wgsl(op.source().into()),
         });
-        let names = WorkgroupConfig::linear(lanes)
+        let names = op
+            .config(lanes)
             .pipeline_constants(&wesl::mangler::EscapeMangler)
             .expect("nonzero linear workgroup size already checked");
         let constants: Vec<_> = names.iter().map(|(n, v)| (n.as_str(), *v)).collect();
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("flat validate"),
+            label: Some(op.entry()),
             layout: None,
             module: &module,
-            entry_point: Some("validate"),
+            entry_point: Some(op.entry()),
             compilation_options: wgpu::PipelineCompilationOptions {
                 constants: &constants,
                 ..Default::default()
@@ -284,112 +326,256 @@ impl Validator {
             cache: None,
         });
         Ok(Self {
+            op,
             device: device.clone(),
             pipeline,
         })
     }
 
-    /// Validate the current topology in an uploaded batch, reusing its
-    /// claim storage. Allocate report slots once, when preparing the pass.
-    pub fn for_batch(&self, batch: &GpuBatch) -> Result<ValidationPass, SetupError> {
-        self.prepare(batch.layout(), batch.mesh(), batch.claims())
-    }
-
-    /// Bind whole caller-owned storage buffers and allocate report slots.
-    /// The topology may be unverified, but its descriptor table and ranges
-    /// must match `layout`. Keep offsets and capacities fixed during editing.
-    /// Use [BatchLayout::from_words] to check the layout on import.
-    /// After an untrusted write to the header or layout itself, recheck it
-    /// before dispatch. The shader cannot detect overlap between groups.
-    /// Claim storage must cover one word per vertex of capacity at each
-    /// claim base. Scratch contents need no initialization.
-    pub fn prepare(
+    fn bind<R>(
         &self,
         layout: &BatchLayout,
         mesh: &wgpu::Buffer,
-        claims: &wgpu::Buffer,
-    ) -> Result<ValidationPass, SetupError> {
-        let device = &self.device;
-        let limits = device.limits();
+        claims: Option<&wgpu::Buffer>,
+        output: Option<&wgpu::Buffer>,
+    ) -> Result<ReportPass<R>, SetupError> {
+        let limits = self.device.limits();
         let count = groups(layout, &limits)?;
-        if mesh == claims {
+        if claims == Some(mesh) || output == Some(mesh) || (claims.is_some() && claims == output) {
             return Err(SetupError::AliasedBuffers);
         }
         binding("mesh", mesh, bytes(layout.sizes().mesh_words), &limits)?;
-        let claim_words = layout
-            .meshes()
-            .iter()
-            .map(|m| m.claim_base + m.vertex_capacity)
-            .max()
-            .unwrap_or(0);
-        binding("claims", claims, bytes(claim_words), &limits)?;
-        let size = u64::from(count.max(1)) * ValidationReport::WORDS as u64 * 4;
+        if let Some(claims) = claims {
+            let words = layout
+                .meshes()
+                .iter()
+                .map(|m| m.claim_base + m.vertex_capacity)
+                .max()
+                .unwrap_or(0);
+            binding("claims", claims, bytes(words), &limits)?;
+        }
+        let size = u64::from(count.max(1)) * self.op.report_words() as u64 * 4;
         require("report bytes", size, storage_limit(&limits))?;
-        let reports = storage(device, "flat validation reports", size);
-        let entries: Vec<_> = [mesh, claims, &reports]
-            .into_iter()
+        let reports = if let Some(buffer) = output {
+            binding("reports", buffer, size, &limits)?;
+            buffer.clone()
+        } else {
+            storage(&self.device, "flat reports", size)
+        };
+        let entries: Vec<_> = std::iter::once(mesh)
+            .chain(claims)
+            .chain([&reports])
             .enumerate()
             .map(|(i, b)| wgpu::BindGroupEntry {
                 binding: i as u32,
                 resource: b.as_entire_binding(),
             })
             .collect();
-        let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("flat validation"),
+        let bindings = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(self.op.entry()),
             layout: &self.pipeline.get_bind_group_layout(0),
             entries: &entries,
         });
-        Ok(ValidationPass {
+        Ok(ReportPass {
             pipeline: self.pipeline.clone(),
             bindings,
             reports,
             count,
+            label: self.op.entry(),
+            output_bytes: u64::from(count) * self.op.report_words() as u64 * 4,
+            marker: std::marker::PhantomData,
         })
     }
 }
 
-/// Bound resources for a repeatable validation dispatch.
+/// A validation pipeline, reusable across batches on one device.
 #[derive(Debug)]
-pub struct ValidationPass {
+pub struct Validator(ReportKernel);
+
+impl Validator {
+    /// Ready-linked, read-only `mopmesh::kernels::validate` with entry point `validate`.
+    /// Supply workgroup pipeline constants if creating the pipeline yourself.
+    pub const WGSL: &'static str = include_str!(concat!(env!("OUT_DIR"), "/flat_validate.wgsl"));
+
+    /// Create a linear pipeline with one workgroup per mesh.
+    pub fn new(device: &wgpu::Device, lanes: u32) -> Result<Self, SetupError> {
+        ReportKernel::new(device, Operation::Validate, lanes).map(Self)
+    }
+
+    /// Validate the current topology in an uploaded batch, reusing its claims.
+    pub fn for_batch(&self, batch: &GpuBatch) -> Result<ValidationPass, SetupError> {
+        self.prepare(batch.layout(), batch.mesh(), batch.claims())
+    }
+
+    /// Bind caller storage and allocate report slots once. The topology may
+    /// be unverified. Check the descriptor table, disjointness and ranges
+    /// with [BatchLayout::from_words] before dispatch and again if a writer
+    /// can change the layout. Claims need one word per vertex of capacity
+    /// at each claim base. They need no initialization.
+    pub fn prepare(
+        &self,
+        layout: &BatchLayout,
+        mesh: &wgpu::Buffer,
+        claims: &wgpu::Buffer,
+    ) -> Result<ValidationPass, SetupError> {
+        self.0.bind(layout, mesh, Some(claims), None)
+    }
+
+    /// Like [Self::prepare], with caller-owned output for one [ValidationReport]
+    /// per mesh. Bind three different whole storage buffers.
+    pub fn prepare_into(
+        &self,
+        layout: &BatchLayout,
+        mesh: &wgpu::Buffer,
+        claims: &wgpu::Buffer,
+        reports: &wgpu::Buffer,
+    ) -> Result<ValidationPass, SetupError> {
+        self.0.bind(layout, mesh, Some(claims), Some(reports))
+    }
+}
+
+/// Read live counts, isolated vertices, boundary edges and revision.
+/// Assumes validated topology. An accepted descriptor alone cannot
+/// establish connectivity. Use [Validator] for unverified inputs.
+#[derive(Debug)]
+pub struct Summarizer(ReportKernel);
+
+impl Summarizer {
+    /// Ready-linked `mopmesh::kernels::summary` with entry point `summarize`.
+    /// Supply workgroup pipeline constants if creating the pipeline yourself.
+    pub const WGSL: &'static str = include_str!(concat!(env!("OUT_DIR"), "/flat_summary.wgsl"));
+
+    /// Create a read-only pipeline. Reserves two Nibe scratch words per lane.
+    pub fn new(device: &wgpu::Device, lanes: u32) -> Result<Self, SetupError> {
+        ReportKernel::new(device, Operation::Summarize, lanes).map(Self)
+    }
+
+    /// Allocate one summary slot per mesh and bind an uploaded batch.
+    pub fn for_batch(&self, batch: &GpuBatch) -> Result<SummaryPass, SetupError> {
+        self.prepare(batch.layout(), batch.mesh())
+    }
+
+    /// Bind a validated mesh matching this layout and allocate summary slots once.
+    pub fn prepare(
+        &self,
+        layout: &BatchLayout,
+        mesh: &wgpu::Buffer,
+    ) -> Result<SummaryPass, SetupError> {
+        self.0.bind(layout, mesh, None, None)
+    }
+
+    /// Like [Self::prepare], with output space for one [SummaryReport] per
+    /// mesh. The input and output must be different whole storage buffers.
+    pub fn prepare_into(
+        &self,
+        layout: &BatchLayout,
+        mesh: &wgpu::Buffer,
+        reports: &wgpu::Buffer,
+    ) -> Result<SummaryPass, SetupError> {
+        self.0.bind(layout, mesh, None, Some(reports))
+    }
+}
+
+/// Prepared topology validation, with one [ValidationReport] per mesh.
+pub type ValidationPass = ReportPass<ValidationReport>;
+/// Prepared read-only summary, with one [SummaryReport] per mesh.
+pub type SummaryPass = ReportPass<SummaryReport>;
+
+/// Bound resources for a reusable dispatch producing reports of type R.
+#[derive(Debug)]
+pub struct ReportPass<R> {
     pipeline: wgpu::ComputePipeline,
     bindings: wgpu::BindGroup,
     reports: wgpu::Buffer,
     count: u32,
+    label: &'static str,
+    output_bytes: u64,
+    marker: std::marker::PhantomData<fn() -> R>,
 }
 
-impl ValidationPass {
-    /// Record validation without allocating buffers or submitting work.
-    /// A batch with zero meshes records no commands.
+impl<R> ReportPass<R> {
+    /// Record without allocating buffers, submitting or reading results.
+    /// An empty batch records no commands.
     pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
         if self.count == 0 {
             return;
         }
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("flat validation"),
+            label: Some(self.label),
             ..Default::default()
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bindings, &[]);
         pass.dispatch_workgroups(self.count, 1, 1);
     }
-    /// One `mopmesh::flat::validate::ValidationReport` per mesh in
-    /// dispatch order, overwritten on each execution. For an empty batch
-    /// the buffer has dummy storage and contains no reports.
+
+    /// Whole output binding. The first [Self::len] slots are overwritten
+    /// on each execution. An empty batch needs room for one dummy slot.
     pub fn reports(&self) -> &wgpu::Buffer {
         &self.reports
+    }
+    /// Size of the written prefix in bytes. Excludes a dummy slot or
+    /// leftover output from a larger batch.
+    pub fn output_bytes(&self) -> u64 {
+        self.output_bytes
+    }
+    /// Number of reports written by a dispatch.
+    pub fn len(&self) -> u32 {
+        self.count
+    }
+    /// Whether this pass records no commands.
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
     }
 }
 
 #[test]
-fn validator_workgroup_limit_matches_the_linked_shader() {
-    let module = naga::front::wgsl::parse_str(VALIDATOR_WGSL).unwrap();
-    let mut layouts = naga::proc::Layouter::default();
-    layouts.update(module.to_ctx()).unwrap();
-    let bytes: u64 = module
-        .global_variables
-        .iter()
-        .filter(|(_, v)| v.space == naga::AddressSpace::WorkGroup)
-        .map(|(_, v)| u64::from(layouts[v.ty].size.next_multiple_of(16)))
-        .sum();
-    assert_eq!(bytes, VALIDATOR_WORKGROUP_BYTES);
+fn workgroup_limits_match_specialized_linked_shaders() {
+    for op in [Operation::Validate, Operation::Summarize] {
+        let module = naga::front::wgsl::parse_str(op.source()).unwrap();
+        let info = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .unwrap();
+        for lanes in [1, 3, 64, 128, 256] {
+            let constants = op
+                .config(lanes)
+                .pipeline_constants(&wesl::mangler::EscapeMangler)
+                .unwrap()
+                .into_iter()
+                .collect();
+            let (specialized, _) = naga::back::pipeline_constants::process_overrides(
+                &module,
+                &info,
+                Some((naga::ShaderStage::Compute, op.entry())),
+                &constants,
+            )
+            .unwrap();
+            let output = specialized
+                .global_variables
+                .iter()
+                .find(|(_, v)| {
+                    v.binding
+                        .as_ref()
+                        .is_some_and(|b| u64::from(b.binding) + 1 == op.slots())
+                })
+                .unwrap()
+                .1;
+            let naga::TypeInner::Array { stride, .. } = specialized.types[output.ty].inner else {
+                panic!("expected report array")
+            };
+            assert_eq!(stride as usize, op.report_words() * 4);
+            let mut layouts = naga::proc::Layouter::default();
+            layouts.update(specialized.to_ctx()).unwrap();
+            let bytes: u64 = specialized
+                .global_variables
+                .iter()
+                .filter(|(_, v)| v.space == naga::AddressSpace::WorkGroup)
+                .map(|(_, v)| u64::from(layouts[v.ty].size.next_multiple_of(16)))
+                .sum();
+            assert_eq!(bytes, op.workgroup_bytes(lanes), "{op:?} at {lanes} lanes");
+        }
+    }
 }

@@ -1168,6 +1168,7 @@ fn flat_export_wgsl() {
     write("flat_query.wgsl", &super::query::QueryKernel::wgsl());
     write("flat_measure.wgsl", &super::bench::wgsl());
     write("flat_validate.wgsl", &super::validation::wgsl());
+    write("flat_summary.wgsl", &super::validation::packaged("summary"));
     write(
         "nibe_link.wgsl",
         include_str!(concat!(env!("OUT_DIR"), "/nibe_link.wgsl")),

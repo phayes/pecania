@@ -572,3 +572,246 @@ fn growth_preflight_rejects_aliases_strides_sizes_and_usage() {
         Batch::build(&[]).unwrap().words()
     );
 }
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn summaries_and_validation_can_target_reusable_caller_storage() {
+    use mopmesh::flat::{DESC_WORDS, HEADER_WORDS, SummaryReport, gpu::Summarizer};
+    let (device, queue) = gpu_device();
+    let batch = Batch::build(&[
+        MeshInput::new(5, &TRIANGLE),
+        MeshInput::new(0, &[]),
+        MeshInput::new(4, &[[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]]),
+    ])
+    .unwrap();
+    let gpu = GpuBatch::upload(&device, &batch).unwrap();
+    let reports = |words: usize| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("caller output"),
+            contents: bytemuck::cast_slice(&vec![0xdeadbeef_u32; words]),
+            usage: Usage::STORAGE | Usage::COPY_SRC | Usage::COPY_DST,
+        })
+    };
+    let checks = reports(3 * ValidationReport::WORDS + 1);
+    let summaries = reports(3 * SummaryReport::WORDS + 1);
+    let validator = Validator::new(&device, 3).unwrap();
+    let pass = validator
+        .prepare_into(gpu.layout(), gpu.mesh(), gpu.claims(), &checks)
+        .unwrap();
+    assert_eq!(pass.reports(), &checks);
+    assert_eq!(pass.len(), 3);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    pass.encode(&mut encoder);
+    let data = read_words(&device, &queue, encoder, &checks);
+    let (slots, tail) = data.as_chunks::<{ ValidationReport::WORDS }>();
+    assert!(
+        slots
+            .iter()
+            .all(|s| ValidationReport::from_words(s).unwrap().valid())
+    );
+    assert_eq!(tail, [0xdead_beef]);
+    assert!(matches!(
+        Summarizer::new(&device, 0),
+        Err(SetupError::ZeroLanes)
+    ));
+    assert!(matches!(
+        Summarizer::new(&device, u32::MAX),
+        Err(SetupError::Limit { .. })
+    ));
+    let counter = Summarizer::new(&device, 64).unwrap();
+    assert!(matches!(
+        counter.prepare_into(gpu.layout(), gpu.mesh(), gpu.mesh()),
+        Err(SetupError::AliasedBuffers)
+    ));
+    for output in [gpu.mesh(), gpu.claims()] {
+        assert!(matches!(
+            validator.prepare_into(gpu.layout(), gpu.mesh(), gpu.claims(), output),
+            Err(SetupError::AliasedBuffers)
+        ));
+    }
+    let too_short = reports(3 * SummaryReport::WORDS - 1);
+    assert!(matches!(
+        counter.prepare_into(gpu.layout(), gpu.mesh(), &too_short),
+        Err(SetupError::TooShort {
+            resource: "reports",
+            ..
+        })
+    ));
+    assert!(matches!(
+        validator.prepare_into(gpu.layout(), gpu.mesh(), gpu.claims(), &summaries),
+        Err(SetupError::TooShort {
+            resource: "reports",
+            ..
+        })
+    ));
+
+    let empty = GpuBatch::upload(&device, &Batch::build(&[]).unwrap()).unwrap();
+    let pass = counter.for_batch(&empty).unwrap();
+    assert!(pass.is_empty());
+    assert_eq!(pass.reports().size(), 4 * SummaryReport::WORDS as u64);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    pass.encode(&mut encoder);
+    queue.submit([encoder.finish()]);
+    let skipped = counter
+        .prepare_into(empty.layout(), empty.mesh(), &summaries)
+        .unwrap();
+    assert!(skipped.is_empty());
+    assert_eq!(skipped.output_bytes(), 0);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    skipped.encode(&mut encoder);
+    assert!(
+        read_words(&device, &queue, encoder, &summaries)
+            .iter()
+            .all(|&w| w == 0xdead_beef)
+    );
+
+    for lanes in [1, 3, 64, 128, 256] {
+        let counter = Summarizer::new(&device, lanes).unwrap();
+        let pass = counter
+            .prepare_into(gpu.layout(), gpu.mesh(), &summaries)
+            .unwrap();
+        assert_eq!(pass.reports(), &summaries);
+        assert_eq!(pass.len(), 3);
+        assert_eq!(pass.output_bytes(), 3 * SummaryReport::WORDS as u64 * 4);
+        let run = || {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            pass.encode(&mut encoder);
+            let values = read_words(&device, &queue, encoder, pass.reports());
+            let (rows, tail) = values.as_chunks::<{ SummaryReport::WORDS }>();
+            assert_eq!(tail, [0xdead_beef]);
+            rows.iter()
+                .map(|r| SummaryReport::from_words(r).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let write = |index: usize, x: u32| {
+            queue.write_buffer(gpu.mesh(), (index * 4) as u64, bytemuck::bytes_of(&x))
+        };
+        write(HEADER_WORDS + 12, lanes);
+        let before = run();
+        let SummaryReport::Ready(tri) = before[0] else {
+            panic!("{before:?}")
+        };
+        assert_eq!(tri.revision, lanes);
+        assert_eq!(
+            tri.counts,
+            Counts {
+                vertices: 5,
+                edges: 3,
+                faces: 1
+            }
+        );
+        assert_eq!(tri.isolated_vertices, 2);
+        assert_eq!(tri.boundary_edges, 3);
+        assert_eq!(tri.euler_characteristic(), 1);
+        let SummaryReport::Ready(empty) = before[1] else {
+            panic!()
+        };
+        assert_eq!(empty.counts, Counts::default());
+        let SummaryReport::Ready(closed) = before[2] else {
+            panic!()
+        };
+        assert_eq!(
+            closed.counts,
+            Counts {
+                vertices: 4,
+                edges: 6,
+                faces: 4
+            }
+        );
+        assert_eq!(closed.boundary_edges, 0);
+        assert_eq!(closed.euler_characteristic(), 2);
+        let at = HEADER_WORDS + DESC_WORDS;
+        write(at, INVALID);
+        assert_eq!(run(), [before[0], SummaryReport::Refused, before[2]]);
+        write(at, batch.words()[at]);
+        assert_eq!(run(), before);
+        write(0, 0);
+        assert_eq!(run(), [SummaryReport::Refused; 3]);
+        write(0, batch.words()[0]);
+    }
+    let smaller = GpuBatch::upload(
+        &device,
+        &Batch::build(&[MeshInput::new(3, &TRIANGLE)]).unwrap(),
+    )
+    .unwrap();
+    let one = counter
+        .prepare_into(smaller.layout(), smaller.mesh(), &summaries)
+        .unwrap();
+    let mut encoder = device.create_command_encoder(&Default::default());
+    one.encode(&mut encoder);
+    let data = read_words(&device, &queue, encoder, one.reports());
+    let (slot, tail) = data.split_at(one.output_bytes() as usize / 4);
+    assert!(matches!(
+        SummaryReport::from_words(slot),
+        Some(SummaryReport::Ready(_))
+    ));
+    assert_eq!(
+        SummaryReport::from_words(&tail[..8]),
+        Some(SummaryReport::Refused)
+    );
+    assert_eq!(tail.last(), Some(&0xdead_beef));
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn summary_short_scratch_replaces_a_previous_success() {
+    use mopmesh::flat::{SummaryReport, gpu::Summarizer};
+    use workgroup::config::WorkgroupConfig;
+    let (device, queue) = gpu_device();
+    let batch = Batch::build(&[MeshInput::new(3, &TRIANGLE)]).unwrap();
+    let gpu = GpuBatch::upload(&device, &batch).unwrap();
+    let good = Summarizer::new(&device, 64)
+        .unwrap()
+        .for_batch(&gpu)
+        .unwrap();
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl(Summarizer::WGSL.into()),
+    });
+    let names = WorkgroupConfig::linear(64)
+        .with_scratch_words(127)
+        .pipeline_constants(&wesl::mangler::EscapeMangler)
+        .unwrap();
+    let constants = names
+        .iter()
+        .map(|(n, v)| (n.as_str(), *v))
+        .collect::<Vec<_>>();
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: None,
+        module: &module,
+        entry_point: Some("summarize"),
+        layout: None,
+        cache: None,
+        compilation_options: wgpu::PipelineCompilationOptions {
+            constants: &constants,
+            ..Default::default()
+        },
+    });
+    let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: gpu.mesh().as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: good.reports().as_entire_binding(),
+            },
+        ],
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    good.encode(&mut encoder);
+    {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &bindings, &[]);
+        pass.dispatch_workgroups(1, 1, 1);
+    }
+    let words = read_words(&device, &queue, encoder, good.reports());
+    assert_eq!(
+        SummaryReport::from_words(&words),
+        Some(SummaryReport::InsufficientScratch { missing_words: 1 })
+    );
+}

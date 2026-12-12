@@ -389,7 +389,7 @@ valid or not and on the kind. Every Phase 1 flip test runs the GPU
 validator on its result.
 
 Implemented in [validate.wesl](../shaders/flat/validate.wesl) with a
-[read-only driver](../runtime_shaders/flat_validate.wesl). The host
+[read-only driver](../shaders/kernels/validate.wesl). The host
 remains responsible for global layout checks and operation-specific
 bindings. The driver checks each descriptor and its live claim range.
 It needs one atomic word per live vertex and no edit or reduction
