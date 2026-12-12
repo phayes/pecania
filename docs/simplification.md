@@ -8,6 +8,15 @@ of those guarantees.
 
 ## Exact bounded quadric error metric
 
+The accumulated matrix follows [Garland and Heckbert's quadric error
+metric](https://graphics.stanford.edu/courses/cs348a-04-winter/Papers/garland-heckbert.pdf#page=4).
+Their unit normals make each term a squared perpendicular distance.
+Here integer normals preserve exact arithmetic and change the weighting
+as derived below. Keep the cost separate from hard limits. For example,
+[meshoptimizer](https://meshoptimizer.org/#simplification) exposes attribute
+weights alongside explicit vertex and border locks. In this example
+the placement rule enforces locks before the cost ranks the survivors.
+
 [`flat::qem`](../shaders/flat/qem.wesl) is a binding-free set of value
 functions for small meshes. It evaluates the sum of squared plane
 residuals and an optional penalty for a scalar vertex attribute such

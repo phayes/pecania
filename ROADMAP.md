@@ -63,6 +63,11 @@ preserves parent edges and per-side materials. Phase 3 now has [packaged
 kernels](shaders/kernels/), a [runtime](src/flat/gpu.rs) and a
 [complete first example](examples/summary.rs).
 
+[Contraction rounds](docs/collapse.md) and [heightfield simplification](docs/simplification.md)
+exercise coarsening, cluster costs, feature preservation and an independent
+error measurement. The [first device experiment](docs/device_pair.md)
+checks agreement across a pair of overlapping patches.
+
 Edge flips are built as library code (refactor phase 1, 8 December 2026):
 binding-free WESL under `shaders/flat/` for the packed layout, the edge
 quad and existing-edge check, selection and the batch functions, with a
@@ -168,7 +173,7 @@ results are compared with Alum; integer scan results use arithmetic checks.
   elements, with topology unchanged on failure and bounded rounds; and a
   measured advantage over the legacy code at small sizes. The spike shows
   the advantage for flips.
-- **Device tier viable — not started.** Requires conflict-free edits across
+- **Device tier viability under investigation.** Requires conflict-free edits across
   patches on the flat layout, preserved topology on failure, and bounded
   retries. The legacy code shows cross-patch flips are possible; its measured
   locality result for static queries (level with a flat layout in input
@@ -402,8 +407,8 @@ item 2.4 is the separate transaction for edits that add elements.
   keeps one endpoint and rewrites in place, with no new IDs at commit.
   [Concurrent contractions](docs/collapse.md#committing-many-contractions)
   claim the removed vertex and its neighbours. Multiple winners share
-  one workgroup and one publication. Geometry and cost policies for
-  decimation remain separate work.
+  one workgroup and one publication. [Simplification](docs/simplification.md)
+  adds a heightfield placement rule, quadric costs and error measurement.
 
 ### Refactor phase 3 — Public runtime and standalone kernels: complete
 
@@ -420,14 +425,15 @@ item 2.4 is the separate transaction for edits that add elements.
 - [x] 3.4 The public [builder, layout and validators](src/flat.rs) are
   available without either GPU runtime. Reference edit models stay in tests.
 
-### Refactor phase 4 — Device tier on the kernel: not started
+### Refactor phase 4 — Device tier on the kernel: in progress
 
 - [ ] 4.0 Design and spike: ribbons and ownership over flat patches, IDs,
   the cross-patch protocol (including the review of bid-then-act against
   RXMesh's try-lock loop, deferred from legacy phase 5), partitioning,
   allocation across patches, slicing and failure recovery, and what a
   valid mesh and containment mean across patches and which validator
-  checks them.
+  checks them. The [two-patch experiment](docs/device_pair.md) covers
+  strict local validation, global identity, owner fans and replica checks.
 - [ ] 4.1 Build it: queries and flips at parity with the legacy tests, plus
   cross-patch splits and insertions, patch slicing and capacity growth
   across patches with their own acceptance tests.

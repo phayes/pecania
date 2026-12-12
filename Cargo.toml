@@ -141,3 +141,7 @@ required-features = ["flat-gpu"]
 [[example]]
 name = "simplify"
 required-features = ["flat-gpu"]
+
+[[example]]
+name = "patch_pair"
+required-features = ["flat-gpu"]

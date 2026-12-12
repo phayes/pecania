@@ -199,6 +199,7 @@ the continuous height and scalar errors independently of ranking.
 
 ## 7. Device tier
 
-Before sharing a driver with the
-device tier, demonstrate a cross-patch edit with stale ribbon data and a
-neighbor out of capacity.
+The [first device experiment](device_pair.md) checks local meshes,
+overlap, owner coverage and stale ribbon data. Before sharing a driver
+between tiers, demonstrate a cross-patch edit with a neighbor out of
+capacity and recovery after a partially staged edit.

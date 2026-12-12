@@ -201,6 +201,13 @@ assigns no new positions.
 
 ## Selecting concurrent contractions
 
+Papageorgiou and Platis describe [independent neighborhoods for GPU
+simplification](https://users.uop.gr/~nplatis/files/PapageorgiouPlatisGPU.pdf#page=5)
+whose centers have graph distance at least three. Here the removed
+vertices are those centers. Claiming every vertex within distance one
+implements that separation directly. One round can leave usable space
+between the winners. Recompute offers in the next round.
+
 Use one unique slot per directed offer. For one direction per edge this
 can be the original local edge number, or its `edit_slot` in a completed
 [priority order](edit_priority.md). Use `INVALID` to skip an offer.

@@ -23,6 +23,7 @@ fn downstream_shader_can_link_packaged_library() {
         "contract",
         "coarsen",
         "simplify",
+        "patch_pair",
         "weighted_boundary",
         "neighborhood",
         "bending",
