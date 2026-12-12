@@ -530,16 +530,17 @@ now feed two smoothing steps. An [application shader](../examples/shaders/workgr
 can also freeze the vertices of thin triangles.
 
 [Timing on Metal](smoothing.md) separates long walks from uneven mesh
-sizes and checks motion, drift and normal error. Keep the small-mesh path
-while testing split reads for large meshes and cached neighborhoods for
-long walks. Include cache construction and invalidation costs.
+sizes and checks motion, drift and normal error. [Bounded GPU iteration](../tests/flat_relax.rs)
+distinguishes convergence, fixed steps, stalls, budget stops and failures.
+[Splitting normal queries](smoothing.md#splitting-read-only-normal-queries)
+helps large, uneven meshes. Combining dispatches in one compute pass
+also benefits equal meshes on Metal. Compare a cached
+neighborhood for long walks, including construction and invalidation costs.
 
-1. Test bounded GPU stopping decisions separately from fixed iteration
-   counts. Include partial failures and different final buffers per mesh.
-2. Extend traversal to loops and components. Use the validators for
-   diagnostics on untrusted input. Define cotangent and curvature conventions
-   before exposing those operators. Compare Taubin and tangential smoothing
-   against the first step for shape change, feature drift and cost.
+Next extend traversal to loops and components. Use the validators for
+diagnostics on untrusted input. Define cotangent and curvature conventions
+before exposing those operators. Compare Taubin and tangential smoothing
+against the first step for shape change, feature drift and cost.
 
 #### 3.5b. Simplify a general 3D surface
 

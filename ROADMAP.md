@@ -583,8 +583,10 @@ describe the workloads in delivery order.
   - [x] [Bounded GPU iteration](README.md#stop-each-mesh-independently)
     stops meshes independently. [Mixed-batch tests](tests/flat_relax.rs)
     check the final residual, position versions and normals.
-  - [ ] Compare multiple groups for large read-only passes and a cooperative
-    reduction for long fans before changing default scheduling.
+  - [x] [Split independent normal queries](docs/smoothing.md#splitting-read-only-normal-queries)
+    across groups in a benchmark. Compare one compute pass with two.
+  - [ ] Compare a cooperative reduction for long fans and include setup
+    costs before changing default scheduling.
   - [ ] Extend the same operators to boundary loops, connected components,
     manifold diagnostics, cotangent weights and curvature estimates.
   - [ ] Evaluate Taubin and tangential smoothing with the same fixed

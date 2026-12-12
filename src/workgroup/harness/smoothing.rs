@@ -10,6 +10,8 @@ use crate::workgroup::{
 use std::f64::consts::TAU;
 use wgpu::util::DeviceExt;
 
+mod normal_jobs;
+
 type Point = [f64; 3];
 type Row = [f32; 4];
 
@@ -234,6 +236,8 @@ fn workload_pairs_isolate_imbalance() {
 }
 
 struct Prepared {
+    gpu: crate::workgroup::gpu::GpuBatch,
+    result: crate::workgroup::gpu::Positions,
     first: PositionPass,
     second: PositionPass,
     normals: NormalsPass,
@@ -280,6 +284,8 @@ impl Prepared {
             second: gpu.smooth(&temp, &result, rule).unwrap(),
             normals: gpu.vertex_normals(&result).unwrap(),
             expected: [0, 0],
+            gpu,
+            result,
         };
         // Establish valid inputs for the isolated normal query. Each
         // measured replay starts from the same immutable geometry.

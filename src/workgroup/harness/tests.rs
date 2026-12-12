@@ -1166,6 +1166,10 @@ fn flat_export_wgsl() {
         &link_test_shader("flat_legalize_lanes"),
     );
     write("flat_height.wgsl", &link_test_shader("flat_height"));
+    write(
+        "flat_normal_jobs.wgsl",
+        &link_test_shader("flat_normal_jobs"),
+    );
     for (name, read_only) in [
         ("workgroup_counts", true),
         ("workgroup_smooth", true),
@@ -1232,7 +1236,11 @@ pub(crate) fn link_test_shader(name: &str) -> String {
     for package in crate::shader_packages() {
         resolver.add_package(package);
     }
-    wesl::Compiler::default()
+    let mut compiler = wesl::Compiler::default();
+    if name == "flat_normal_jobs" {
+        compiler.options.features.set("mesh_read_only", true);
+    }
+    compiler
         .with_resolver(resolver)
         .compile_module(&format!("package::{name}").parse().unwrap())
         .unwrap_or_else(|e| panic!("{name}: {e}"))

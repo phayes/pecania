@@ -27,7 +27,7 @@ edge once from each endpoint.
 - The next two rows run that last group and the other 63 separately.
 - The final case uses a single grid of 128 × 128 vertices.
 
-Both timing tables show median GPU microseconds with the middle 50%
+The next two timing tables show median GPU microseconds with the middle 50%
 in parentheses. Each cell uses 27 observations. We time the full
 sequence directly.
 
@@ -95,23 +95,114 @@ The coarse tori lose much more shape in two steps than the dense torus.
 Check the shape change separately when deciding whether to use this
 rule for a particular surface.
 
+## Splitting read-only normal queries
+
+**With both dispatches in one compute pass, 64 rows per group cut the
+uneven batch from 2,761.6 to 53.4 µs.** The equal batch also improved,
+from 71.9 to 52.9 µs. With a separate compute pass for publication the
+equal batch took 78.0 µs and the middle 50% overlapped the direct query.
+
+These measurements use the same M1 Max, inputs and second-step positions
+as above, with a fresh direct control. Every output normal was bitwise
+identical to the direct query in this experiment. The
+[test shader](../tests/shaders/flat_normal_jobs.wesl) leaves the public
+scheduler and ownership of topology edits unchanged.
+
+The direct query uses one group per mesh. Each alternative assigns
+disjoint contiguous vertex ranges to groups and records a failed-walk
+count per group. A second dispatch combines the counts and publishes
+a versioned report per mesh. The unsplit control pays for that machinery
+while keeping one range per mesh. All groups have 64 lanes. Each row
+still walks its entire fan on one lane.
+
+### Both dispatches in one compute pass
+
+Each cell is the median GPU time in microseconds across 27 samples.
+
+| Case | Direct | Unsplit | 1,024 rows | 256 rows | 64 rows |
+|---|---:|---:|---:|---:|---:|
+| 64 equal | 71.9 | 84.0 | 84.3 | 84.5 | 52.9 |
+| 64 uneven | 2,761.6 | 2,789.0 | 236.6 | 84.8 | 53.4 |
+| Other 63 | 40.7 | 53.8 | 53.4 | 53.2 | 40.5 |
+| One mesh | 3,191.6 | 3,200.2 | 236.4 | 85.1 | 55.5 |
+| 16 discs, degree 256 | 520.0 | 532.0 | 533.8 | 495.2 | 509.2 |
+| One disc, degree 4,096 | 9,085.3 | 8,593.0 | 7,447.8 | 7,355.6 | 7,775.0 |
+
+### Separate compute passes
+
+The direct column repeats the single-dispatch control. The alternatives
+include the gap between passes. In the equal case at 64 rows, the two
+pass durations sum to only 55.3 µs at the median. The gap between passes
+ranged from 8.9 to 29.9 µs in those 27 samples. Each pass has its own
+timestamp pair, so this comparison includes any timing overhead at
+the boundary. The direct and combined queries each use just one pair.
+
+| Case | Direct | Unsplit | 1,024 rows | 256 rows | 64 rows |
+|---|---:|---:|---:|---:|---:|
+| 64 equal | 71.9 | 112.8 | 115.3 | 114.2 | 78.0 |
+| 64 uneven | 2,761.6 | 2,811.8 | 263.3 | 113.4 | 83.7 |
+| Other 63 | 40.7 | 83.7 | 83.4 | 78.7 | 57.8 |
+| One mesh | 3,191.6 | 3,225.6 | 263.8 | 114.5 | 85.5 |
+| 16 discs, degree 256 | 520.0 | 560.8 | 559.9 | 521.4 | 534.2 |
+| One disc, degree 4,096 | 9,085.3 | 8,909.7 | 7,546.2 | 7,383.3 | 7,752.7 |
+
+Splitting can expose more parallelism even when all meshes are the
+same size. For the equal batch the middle 50% were 68.0–72.4 µs direct,
+52.0–54.3 µs with 64 rows in one pass and 67.9–82.0 µs in two passes.
+For the uneven batch these intervals were 2,743.7–2,771.0, 52.2–56.1
+and 79.2–85.7 µs. The slowest 64-row one-pass sample for that batch
+took 176.8 µs. On the 63 smaller meshes the direct and 64-row one-pass
+intervals overlapped. Keep a direct option and time sparse allocations
+and other adapters before choosing an automatic threshold.
+
+The host builds the ranges from capacity when preparing a pass. Each
+query reads live counts. A reuse test varies the live prefix in a
+256-row allocation through 81, 256, zero and 144 vertices and checks
+that spare rows stay untouched. Rebuild the plan after relocation.
+The split adds 12 bytes of schedule and 4 bytes of failures per job
+plus 8 bytes per mesh. At 64 rows, the uneven batch needs 284 jobs and
+5,056 extra bytes. A runtime policy must bound job count, storage and
+dispatch size even when most rows are spare.
+
+### Reproduce the split comparison
+
+```sh
+for seed in 17041 29573 41039
+do
+  MOPMESH_SEED=$seed MOPMESH_BENCH=1 cargo test --locked --release --lib workgroup::harness::smoothing::normal_jobs::split_normal_benchmark -- --include-ignored --exact --test-threads=1 --nocapture
+done
+```
+
+The [harness](../src/workgroup/harness/smoothing/normal_jobs.rs) on
+`7fd9185` plus these tests produced [1,458 samples](normal_jobs.csv)
+across three runs. The CSV adds a run number in seed order.
+Each run shuffled all case and schedule pairs for
+three warmup and nine measured rounds with its own seed. Each submission
+times one query. Setup, uploads, initial smoothing, output poisoning,
+validation copies and CPU waits are outside the GPU interval. Every
+sample checks all rows against the direct result and the independent
+f64 reconstruction, and verifies the report stamps. Separate tests
+force walk failures, insufficient workgroup scratch and stale input.
+
 ## What to try next
 
-Keep the one-group default for small meshes. For a large mesh, compare
-a read-only partition of the vertex rows plus a second dispatch to
-combine failures. A single long fan needs a different experiment.
-Compare repeated fan walks with a cached neighbor list and a cooperative
-reduction. [Adaptive sparse matrix kernels](https://www.computermachines.org/joe/publications/pdfs/hipc2015_spmv.pdf#page=4)
-assign different amounts of parallel work to short and long rows. A
-mesh fan is a linked walk, so that idea needs an indexable list here.
-Include construction time, extra storage, floating-point
-error and the cost of rebuilding after topology changes. Neither change
-requires distributing ownership of topology edits.
+Splitting rows left most of the cost of the degree-4,096 disc intact.
+The same one-pass test pipeline took 8,593.0 µs unsplit and 7,355.6 µs
+at 256 rows. Changing the schedule lets other groups take over most of
+the short walks. The long walk still runs on one lane. The measurements
+do not isolate its share of the total or explain the entire difference.
+[Merrill and Garland](https://mgarland.org/papers/2016/spmv/) balance
+work within sparse matrix rows using indexed storage. For a mesh we
+would first need an indexable list of incident triangles. Compare
+cooperative reduction over such a list with repeated linked walks.
+Include construction time, extra storage, floating-point error and
+rebuilding after topology changes. [Adaptive sparse matrix kernels](https://www.computermachines.org/joe/publications/pdfs/hipc2015_spmv.pdf#page=4)
+also suggest keeping short rows on one lane.
 
 ## Reproduction
 
 ```sh
-MOPMESH_BENCH=1 cargo test --locked --release --lib workgroup::harness::smoothing:: -- --include-ignored --test-threads=1 --nocapture
+MOPMESH_BENCH=1 cargo test --locked --release --lib workgroup::harness::smoothing::flat_smoothing_benchmark -- --include-ignored --exact --test-threads=1 --nocapture
 ```
 
 [Raw samples](smoothing.csv) cover three executions of this command,
