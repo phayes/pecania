@@ -57,8 +57,10 @@ show a speed gain and a local error tradeoff. A [WESL application](tests/shaders
 sets pins and budgets on the GPU. A [Rust application](examples/simplify_surface.rs)
 preserves a road and refreshes normals in the same submission. A [bounded point query](docs/projection.md)
 checks projection onto the original triangles. The [WESL mesh pass](docs/projection.md#project-a-whole-mesh-in-wesl)
-publishes only complete meshes. Next expose capture and projection to
-Rust callers. The [smoothing comparison](docs/smoothing_comparison.md)
+publishes only complete meshes. [Rust callers](docs/projection.md#reuse-a-surface-from-rust)
+can reuse a capture across edits. The [serial remesher](docs/uniform_remeshing.md)
+measures shape loss in both directions. Next test its edit policy on the
+GPU. The [smoothing comparison](docs/smoothing_comparison.md)
 showed why a local quality check matters even when aggregate error improves.
 General device work is paused until Checkpoint B. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
@@ -645,8 +647,10 @@ describe the workloads in delivery order.
   - [x] [Project free vertices in one workgroup](docs/projection.md#project-a-whole-mesh-in-wesl).
     Keep pins fixed and refuse the entire mesh if a required query fails.
     Test independent stops.
-  - [ ] Expose reusable reference surfaces and projection passes in Rust.
+  - [x] [Capture and project in Rust](docs/projection.md#reuse-a-surface-from-rust).
     Reuse a captured surface across layout changes.
+  - [x] [Check a uniform remeshing reference on the CPU](docs/uniform_remeshing.md).
+    Exercise locks, rollback and sampled surface errors in both directions.
   - [ ] Combine splits, collapses, flips, tangential relaxation and
     projection with uniform lengths, bounded work and protected geometry.
   - [ ] Measure edge lengths, triangle quality, surface deviation, capacity

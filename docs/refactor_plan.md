@@ -651,8 +651,8 @@ attribute error. A low quadric cost alone does not bound either.
 
 The [bounded closest-point query](projection.md) now handles independent
 samples. The [WESL pass](projection.md#project-a-whole-mesh-in-wesl)
-applies it to a complete mesh in one workgroup. Next expose both
-capture and projection as reusable Rust passes. Keep an
+applies it to a complete mesh in one workgroup. [Rust callers](projection.md#reuse-a-surface-from-rust)
+can reuse the same capture across projection passes. Keep an
 immutable copy of the original triangles on the GPU. For small fixtures,
 scan all source triangles per free vertex, skip zero-area triangles and
 break distance ties by source face ID. Set and report a triangle limit
@@ -662,7 +662,8 @@ vertices against a CPU reference. Keep protected vertices fixed.
 This gives the remesher a reference implementation before we consider
 an acceleration structure.
 
-Start with one target per mesh. Combine split, collapse and flip rounds with
+The [CPU reference](uniform_remeshing.md) uses one target per mesh.
+On the GPU, combine split, collapse and flip rounds with
 tangential relaxation. [CGAL's remeshing sequence](https://doc.cgal.org/6.2/PMP_Remeshing/group__PMP__local__remeshing__grp.html)
 is a reference for the phases. State which edges can change, when to project back
 to the source surface and how to prevent opposite edits from oscillating.

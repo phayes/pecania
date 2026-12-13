@@ -2,7 +2,7 @@
 //! Project to the supporting plane. Outside the face, minimize over all sides.
 pub type Point = [f64; 3];
 
-fn minus(a: Point, b: Point) -> Point {
+pub fn minus(a: Point, b: Point) -> Point {
     [0, 1, 2].map(|i| a[i] - b[i])
 }
 
@@ -10,7 +10,7 @@ pub fn dot(a: Point, b: Point) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn cross(a: Point, b: Point) -> Point {
+pub fn cross(a: Point, b: Point) -> Point {
     [0, 1, 2].map(|i| {
         let j = (i + 1) % 3;
         let k = (i + 2) % 3;
@@ -44,7 +44,15 @@ impl Triangle {
     }
 
     pub fn at(&self, bary: Point) -> Point {
-        [0, 1, 2].map(|k| dot(self.points.map(|v| v[k]), bary))
+        // Anchor at the most heavily weighted vertex. This keeps constant
+        // coordinates exact even if the weights sum to 1 + one ulp.
+        let i = (0..3).max_by(|&i, &j| bary[i].total_cmp(&bary[j])).unwrap();
+        let j = (i + 1) % 3;
+        let k = (i + 2) % 3;
+        let a = self.points[i];
+        let ab = minus(self.points[j], a);
+        let ac = minus(self.points[k], a);
+        [0, 1, 2].map(|axis| a[axis] + (ab[axis] * bary[j] + ac[axis] * bary[k]))
     }
 
     pub fn closest(&self, p: Point) -> Hit {

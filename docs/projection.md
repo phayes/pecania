@@ -204,7 +204,9 @@ orientations and decide which moves to accept. [CGAL's remeshing
 API](https://doc.cgal.org/latest/PMP_Remeshing/group__PMP__local__remeshing__grp.html)
 separates fixed vertices from constrained edges that may be resampled.
 To preserve a road exactly, pin its vertices for this pass and protect
-its segments separately during topology edits.
+its segments separately during topology edits. The [uniform remeshing
+reference](uniform_remeshing.md) also checks distances in both directions
+to catch shape loss between projected vertices.
 
 The [mixed-batch test](../tests/flat_surface.rs) erases the original
 positions after capture, projects a different working layout and feeds
