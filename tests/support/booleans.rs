@@ -74,6 +74,49 @@ fn direct_operations_on_the_same_classification() {
         let (vertices, rest) = rest.split_at(count * cap * 12);
         let (indices, rest) = rest.split_at(count * cap * 3);
         let (origins, topology) = rest.split_at(count * cap);
+        // A preview has no solid certificate. Validate after a separate
+        // submission and compare every report and every live row.
+        let mut e = d.create_command_encoder(&Default::default());
+        let candidate = pair.preview(op, cap as u32).unwrap().encode(&mut e);
+        let preview = app::finish(
+            &d,
+            &q,
+            e,
+            &[
+                candidate.reports(),
+                candidate.positions(),
+                candidate.triangles(),
+                candidate.origins(),
+            ],
+        );
+        let (pending, data) = preview.split_at(count * 16);
+        for job in pending.chunks_exact(slots * 16) {
+            let decoded = job.chunks_exact(16).map(report).collect::<Vec<_>>();
+            assert!(BooleanReport::preview_ready(&decoded));
+            if slots == 2 {
+                assert!(!BooleanReport::preview_ready(&decoded[..1]));
+            }
+        }
+        for (i, w) in pending.chunks_exact(16).enumerate() {
+            let row = report(w);
+            assert_eq!((row.status, row.epoch), (S::Indexed, 0));
+            let checked = report(&reports[i * 16..]);
+            assert_eq!((row.vertices, row.faces), (checked.vertices, checked.faces));
+            let (pos, rest) = data.split_at(count * cap * 12);
+            let (tri, src) = rest.split_at(count * cap * 3);
+            for (a, b, stride, n) in [
+                (pos, vertices, 12, row.vertices * 4),
+                (tri, indices, 3, row.faces * 3),
+                (src, origins, 1, row.faces),
+            ] {
+                let start = i * cap * stride;
+                assert_eq!(&a[start..][..n as usize], &b[start..][..n as usize]);
+            }
+        }
+        let mut e = d.create_command_encoder(&Default::default());
+        let validated = candidate.validate().unwrap().encode(&mut e);
+        let delayed = app::finish(&d, &q, e, &[validated.reports()]);
+        assert_eq!(delayed, reports);
         let batch = Batch::from_words(topology.to_vec()).unwrap();
         for (i, &(a, b)) in jobs.iter().enumerate() {
             let left = &shapes[a as usize];
@@ -472,8 +515,29 @@ fn provenance(policy: SplitPolicy) {
     );
     let smaller = reports[0].faces.min(reports[1].faces);
     assert!(smaller < capacity);
+    // A prematurely validated preview has no indexed rows to publish.
+    let mut unsubmitted = d.create_command_encoder(&Default::default());
+    let candidate = pair
+        .preview(Op::Difference, capacity)
+        .unwrap()
+        .encode(&mut unsubmitted);
+    drop(unsubmitted);
     let mut e = d.create_command_encoder(&Default::default());
-    let short = pair.select(Op::Xor, smaller).unwrap().encode(&mut e);
+    let invalid = candidate.validate().unwrap().encode(&mut e);
+    let raw = app::finish(&d, &q, e, &[invalid.reports()]);
+    assert_eq!(report(&raw).status, S::Resource);
+    // Only the second XOR slot fits. Validation must retire both.
+    let mut e = d.create_command_encoder(&Default::default());
+    let candidate = pair.preview(Op::Xor, smaller).unwrap().encode(&mut e);
+    let pending = app::finish(&d, &q, e, &[candidate.reports()]);
+    assert!(!BooleanReport::preview_ready(&[
+        report(&pending),
+        report(&pending[16..])
+    ]));
+    assert_eq!(report(&pending).status, S::Capacity);
+    assert_eq!(report(&pending[16..]).status, S::Indexed);
+    let mut e = d.create_command_encoder(&Default::default());
+    let short = candidate.validate().unwrap().encode(&mut e);
     solid.surface().encode(&mut e);
     let stale = pair.select(Op::Union, capacity).unwrap().encode(&mut e);
     let raw = app::finish(

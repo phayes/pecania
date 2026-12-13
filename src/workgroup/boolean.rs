@@ -44,8 +44,9 @@ pub enum BooleanStatus {
     StitchMismatch,
 }
 
-/// A single output slot. Only Valid authorizes reading a mesh or
-/// its attributes. Never use one half of a failed XOR.
+/// A single output slot. Only Valid authorizes using a checked mesh.
+/// On a BooleanCandidate, Indexed permits reading preview data only.
+/// Never use one half of a failed XOR.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BooleanReport {
     pub job: PairJob,
@@ -67,6 +68,30 @@ pub struct BooleanReport {
 
 impl BooleanReport {
     pub const BYTES: usize = 64;
+    /// Given exactly the contiguous reports for one preview job, can all
+    /// its slots be displayed? Does not authorize solid or topology queries.
+    pub fn preview_ready(rows: &[Self]) -> bool {
+        let Some(first) = rows.first() else {
+            return false;
+        };
+        rows.len() == first.operation.slots() as usize
+            && first.form.is_some()
+            && rows.iter().all(|r| {
+                r.status == BooleanStatus::Indexed
+                    && r.epoch == 0
+                    && r.build == 0
+                    && r.solid == 0
+                    && r.job == first.job
+                    && r.form == first.form
+                    && r.operation == first.operation
+                    && r.capacity == first.capacity
+                    && r.source_base == first.source_base
+                    && r.source_faces == first.source_faces
+                    && r.faces <= r.capacity
+                    && (r.faces == 0) == (r.vertices == 0)
+            })
+    }
+
     /// Decode using the default compact split layout.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         Self::from_bytes_with_layout(bytes, super::SplitLayout::Compact)

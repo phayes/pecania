@@ -2,6 +2,8 @@
 import nibe_gpu::geom::predicates::orient2d_grid;
 import super::layout::INVALID;
 import super::projection::{SourceTriangle,project_triangle,source_triangle,HIT};
+@if(bench_allow_thin)
+import super::triangle::point_supported;
 import super::prepared::FaceFeatures;
 import super::contact::{grid_face,face_units,planar,GridFace};
 import super::rational::{grid_corner,rounded_point};
@@ -116,6 +118,28 @@ fn orientation(t: GridFace, axis: u32) -> i32 {
     return orient2d_grid(planar(t.p[0],axis),planar(t.p[1],axis),planar(t.p[2],axis));
 }
 
+// For exact stored-coordinate predicates only. A nonzero projected turn
+// is mandatory at emission. Never project, interpolate or prepare a
+// surface from this zero-unit record. Parent frames remain strict.
+@if(bench_allow_thin)
+public fn predicate_triangle(a: vec3f, b: vec3f, c: vec3f) -> SourceTriangle {
+    if !point_supported(a) || !point_supported(b) || !point_supported(c) { return SourceTriangle(); }
+    let span = max(abs(b-a),max(abs(c-a),abs(c-b)));
+    let scale = max(span.x,max(span.y,span.z));
+    let bits = bitcast<u32>(scale);
+    if bits < 0x30800000u || bits > 0x4e800000u { return SourceTriangle(); }
+    @if(bench_floor)
+    {
+        let ab = (b-a)/scale;
+        let ac = (c-a)/scale;
+        let bc = (c-b)/scale;
+        let limit = max(dot(ab,ab),max(dot(ac,ac),dot(bc,bc)))/65536.0;
+        let n = cross(ab,ac);
+        if dot(n,n) <= limit*limit { return SourceTriangle(); }
+    }
+    return SourceTriangle(a,0.0,b,HIT,c,vec3f());
+}
+
 fn materialize(out: ptr<function,FaceSplit>, p: ptr<function,Patch>, units: vec3u,
                original: SourceTriangle) -> u32 {
     for (var i = 0u; i < (*p).n; i++) {
@@ -216,6 +240,8 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     @if(bench_retile) let attempts=3u;
     for (var attempt = 0u; attempt < attempts; attempt++) {
         let pieces = emit(&g,p.n,expected);
+        @if(bench_allow_thin)
+        var thin = 0u;
         if pieces.count == 0u { return failed(BAD_CONSTRAINT); }
         var fault = 0u;
         @if(bench_split_trace)
@@ -231,6 +257,19 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
             var reason = 0u;
             if child.kind != HIT {
                 reason = 4u;
+                // Preserve the usual repair schedule before relaxing shape.
+                @if(bench_allow_thin && !bench_lex_split)
+                let last = attempt != 0u || shared_cell || p.n < 5u;
+                @if(bench_allow_thin && bench_lex_split)
+                let last = true;
+                @if(bench_allow_thin)
+                if last {
+                    let raw = predicate_triangle(a,b,c);
+                    if raw.kind == HIT && orientation(grid_face(raw,face_units(raw)),axis) == sign {
+                        reason = 0u;
+                        thin++;
+                    }
+                }
                 @if(bench_split_trace)
                 {
                     // Test the stored coordinates without projecting onto this row.
@@ -260,6 +299,8 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         }
         if fault == 0u {
             out.count = pieces.count;
+            @if(bench_allow_thin)
+            { out.reserved = thin; }
             @if(bench_retile && bench_split_trace) if attempt==2u {out.reserved=1u;}
             return out;
         }

@@ -170,8 +170,18 @@ impl<R: GpuReport> ReportPass<R> {
     /// report storage needs COPY_SRC. Empty passes need no staging or copy usage.
     /// Does not record the pass, submit, map or wait.
     pub fn prepare_readback(&self) -> Result<ReportReadback<R>, SetupError> {
-        let source = self.reports();
-        let staging = if self.is_empty() {
+        debug_assert_eq!(self.output_bytes(), u64::from(self.len()) * R::BYTES as u64);
+        ReportReadback::for_rows(&self.device, self.reports(), self.len())
+    }
+}
+
+impl<R: GpuReport> ReportReadback<R> {
+    pub(super) fn for_rows(
+        device: &wgpu::Device,
+        source: &wgpu::Buffer,
+        count: u32,
+    ) -> Result<Self, SetupError> {
+        let staging = if count == 0 {
             None
         } else {
             if !source.usage().contains(wgpu::BufferUsages::COPY_SRC) {
@@ -179,10 +189,10 @@ impl<R: GpuReport> ReportPass<R> {
                     resource: "reports",
                 });
             }
-            debug_assert_eq!(self.output_bytes(), u64::from(self.len()) * R::BYTES as u64);
-            Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+
+            Some(device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("mesh report readback"),
-                size: self.output_bytes(),
+                size: u64::from(count) * R::BYTES as u64,
                 usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
                 mapped_at_creation: false,
             }))

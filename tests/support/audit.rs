@@ -11,6 +11,7 @@ pub struct Audit {
     pub genus: usize,
     pub flat: usize,
     pub thin: usize,
+    pub thin_faces: Vec<usize>,
     pub shortest: f64,
     pub altitude_ratio: f64,
     pub contact: Option<(usize, usize)>,
@@ -206,7 +207,7 @@ pub fn geometry(s: &Shape) -> Option<Audit> {
         a.components = groups.len();
         a.genus = (2 * a.components + s.faces.len() / 2 - s.xyz.len()) / 2;
     }
-    for &t in &ts {
+    for (face, &t) in ts.iter().enumerate() {
         let n = normal(t);
         let squared = dot(n, n);
         let lengths = edges(t).map(|x| dot(x, x));
@@ -225,6 +226,7 @@ pub fn geometry(s: &Shape) -> Option<Audit> {
         // Divide instead of shifting the squared area past i128.
         if squared <= longest * longest / (4096 * 4096) {
             a.thin += 1;
+            a.thin_faces.push(face);
         }
     }
     if a.flat != 0 {

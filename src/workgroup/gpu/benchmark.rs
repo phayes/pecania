@@ -4,6 +4,32 @@ pub use crate::compute::instrument::{PASS_TIMESTAMPS, PassTimestamps};
 
 use super::{Operation, ReportKernel, Runtime, SetupError, prepared::Stage};
 
+/// Install matched split, verification, classification and certification
+/// kernels for one layout. With bench_links, require the diagnostic finish
+/// and inspect raw refinement status 9. Adaptive retries are unavailable.
+/// No ordinary refinement decoder accepts that as a verified split.
+pub fn effort_experiment(
+    device: &wgpu::Device,
+    layout: crate::workgroup::SplitLayout,
+    sources: [&str; 4],
+) -> Result<Runtime, SetupError> {
+    let mut runtime = Runtime::new(device);
+    std::sync::Arc::get_mut(&mut runtime.0)
+        .unwrap()
+        .effort_layout = Some(layout);
+    let [split, verify, classify, source] = sources;
+    {
+        let stage = Stage::Certify;
+        let kernel =
+            ReportKernel::specialized(device, Operation::Prepared(stage), 64, source, &[])?;
+        runtime.0.prepared[stage as usize]
+            .set(Ok(kernel))
+            .expect("fresh runtime");
+    }
+    super::prepared::effort_kernels(&runtime.0, layout, [split, verify, classify])?;
+    Ok(runtime)
+}
+
 /// Keep custom comparison kernels in the same timestamp stream.
 pub fn pass<'a>(encoder: &'a mut wgpu::CommandEncoder, name: &str) -> wgpu::ComputePass<'a> {
     crate::compute::begin_pass(encoder, name)
@@ -30,6 +56,7 @@ pub fn reference(
 pub fn guarded(mut runtime: Runtime) -> Runtime {
     let defaults = std::sync::Arc::get_mut(&mut runtime.0).expect("private runtime");
     assert!(defaults.indexed_experiment.is_none() && !defaults.contact_experiment);
+    assert!(defaults.effort_layout.is_none());
     defaults.adaptive_verifier = Some(Default::default());
     runtime
 }
@@ -163,6 +190,7 @@ fn install_verifier(
 ) -> Result<Runtime, SetupError> {
     let defaults = std::sync::Arc::get_mut(&mut runtime.0).expect("private runtime");
     assert!(!defaults.contact_experiment);
+    assert!(defaults.effort_layout.is_none());
     assert!(defaults.indexed_experiment.is_none());
     let op = Operation::Prepared(Stage::Verify);
     let kernel = ReportKernel::with_layout(

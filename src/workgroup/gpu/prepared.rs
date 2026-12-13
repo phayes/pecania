@@ -5,7 +5,9 @@ pub use cleanup::{BooleanAttributes, BooleanCleanup, BooleanEdits, CleanupReport
 mod compose;
 pub use compose::{BlendPass, ClosedFields, ClosingPass, ComposedFields, SampledFields};
 mod field;
-pub use boolean::{BooleanOutput, BooleanPass};
+pub use boolean::{
+    BooleanCandidate, BooleanOutput, BooleanPass, BooleanPreviewPass, BooleanValidation,
+};
 pub use field::{FieldOutput, FieldPass};
 mod solid;
 use super::{
@@ -77,6 +79,31 @@ macro_rules! split_source {
 }
 
 mod pair;
+
+#[cfg(feature = "workgroup-bench")]
+pub(super) fn effort_kernels(
+    defaults: &Defaults,
+    layout: SplitLayout,
+    sources: [&str; 3],
+) -> Result<(), SetupError> {
+    let cache = &defaults.split_variants;
+    for ((stage, wide), source) in [
+        (Stage::Corefine, &cache.corefine),
+        (Stage::Verify, &cache.verify),
+        (Stage::Classify, &cache.classify),
+    ]
+    .into_iter()
+    .zip(sources)
+    {
+        let cell = if layout == SplitLayout::Wide {
+            wide
+        } else {
+            &defaults.prepared[stage as usize]
+        };
+        stage.specialize(defaults, cell, source)?;
+    }
+    Ok(())
+}
 
 impl Stage {
     fn split_kernel(

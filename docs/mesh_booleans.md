@@ -48,7 +48,34 @@ pair if either capture or its placement changes. To reuse unchanged
 cutters across [successive cuts](repeated_booleans.md), capture the
 published mesh and call `pack_with`.
 
-## Use the result
+## Preview and defer validation
+
+Use `preview` to stop after indexing. It retains the usual fragment
+checks and classification. It skips the allocation and construction
+of output topology and all final solid checks until requested.
+
+```rust
+let candidate = pair.preview(BooleanOp::Difference, 1024)?.encode(&mut encoder);
+// Optionally submit, inspect the preview, then record on a later encoder.
+let checked = candidate.validate()?.encode(&mut encoder);
+```
+
+Use `candidate.prepare_readback()` and pass the rows for one job to
+`BooleanReport::preview_ready`. Read a `BooleanCandidate` slot only if its own report says `Indexed`.
+For XOR require both reports to say `Indexed`, including an empty second
+slot. An indexed candidate can be open or self-intersecting. It has no
+solid certificate and cannot serve as a prepared input. The GPU exposes
+four floats per position, three local indices per triangle and one
+source piece ID per triangle. For slot i the first vertex is
+`3 * capacity * i` and the first face is `capacity * i`. Never infer
+live counts from a refused slot.
+
+Treat the positions, triangles, origins and reports as immutable. Submit
+the preview before validation if using separate command buffers. Validation
+consumes the handle, reuses its buffers and produces the same checked
+output as `select`. Validate a fresh preview after a geometry change.
+
+## Use the checked result
 
 `PreparedPair::select` returns a [one-shot pass](../src/workgroup/gpu/prepared/boolean.rs).
 Its `encode` consumes the pass and returns a new `BooleanOutput`.
@@ -83,7 +110,7 @@ allocation until a replacement succeeds.
 | `StitchMismatch` | Inspect construction keys, position mismatches and bucket integrity |
 | `PeerFailed` | Inspect the other half of the XOR |
 
-`Selected` and `Indexed` are intermediate states. `build` and `solid`
+`Selected` and `Indexed` are intermediate states on the checked path. `build` and `solid`
 hold WESL status codes from [construction](../shaders/workgroup/build.wesl)
 and [solid validation](../shaders/workgroup/solid.wesl) where available.
 For XOR retry with the maximum face count over **both** slots.

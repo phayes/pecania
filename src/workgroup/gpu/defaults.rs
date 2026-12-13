@@ -39,6 +39,8 @@ pub(super) struct Defaults {
     #[cfg(feature = "workgroup-bench")]
     pub(super) contact_experiment: bool,
     #[cfg(feature = "workgroup-bench")]
+    pub(super) effort_layout: Option<crate::workgroup::SplitLayout>,
+    #[cfg(feature = "workgroup-bench")]
     pub(super) indexed_experiment: Option<(u32, super::ReportKernel)>,
     #[cfg(feature = "workgroup-bench")]
     pub(super) fixed_validation: bool,
@@ -122,6 +124,8 @@ impl Runtime {
             capture_surface: OnceLock::new(),
             #[cfg(feature = "workgroup-bench")]
             contact_experiment: false,
+            #[cfg(feature = "workgroup-bench")]
+            effort_layout: None,
             #[cfg(feature = "workgroup-bench")]
             indexed_experiment: None,
             #[cfg(feature = "workgroup-bench")]

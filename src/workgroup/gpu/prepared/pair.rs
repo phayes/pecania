@@ -330,6 +330,12 @@ impl Intersections {
     ) -> Result<Refinement, SetupError> {
         let defaults = &self.defaults;
         let layout = policy.layout();
+        #[cfg(feature = "workgroup-bench")]
+        if let Some(expected) = defaults.effort_layout {
+            if layout != expected || policy == SplitPolicy::Adaptive {
+                return Err(SetupError::IncompatibleBenchmarkLayout);
+            }
+        }
         // These benchmark verifiers install a compact-only row layout
         // and extra bindings. Never pair either with wide face storage.
         #[cfg(feature = "workgroup-bench")]

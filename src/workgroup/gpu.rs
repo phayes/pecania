@@ -50,9 +50,9 @@ pub use prepared::{
     PreparedStorage, PreparedSurface, SampledFields,
 };
 pub use prepared::{
-    BooleanAttributes, BooleanCleanup, BooleanEdits, BooleanOutput, BooleanPass, CleanupReport,
-    FieldOutput, FieldPass, Intersections, PreparedPair, PreparedSolid, Refinement, SeamPair,
-    SeamReport, SeamStatus,
+    BooleanAttributes, BooleanCandidate, BooleanCleanup, BooleanEdits, BooleanOutput, BooleanPass,
+    BooleanPreviewPass, BooleanValidation, CleanupReport, FieldOutput, FieldPass, Intersections,
+    PreparedPair, PreparedSolid, Refinement, SeamPair, SeamReport, SeamStatus,
 };
 mod readback;
 mod relax;

@@ -16,7 +16,7 @@ import super::arrangement::PIECES;
 import super::seam::SEAM_TAG;
 import super::corefine::{RefinementReport,Refinements};
 import super::split_face::Splits;
-import super::verify_split::{Links,VERIFIED,REVERSED,fragment,piece_face,piece_local};
+import super::verify_split::{Links,READY,REVERSED,fragment,piece_face,piece_local};
 
 public const CLASSIFIED = 1u;
 public const NO_SPLIT = 2u;
@@ -90,7 +90,7 @@ public fn classify(index: u32, surfaces: Prepared, prior: Refinements, faces: Sp
         out.capacity = r.capacity;
         let cap = arrayLength(faces)/arrayLength(prior);
         let rows = min(arrayLength(links),min(arrayLength(labels),min(arrayLength(temp),arrayLength(sides)))/PIECES);
-        if r.status != VERIFIED { out.status = NO_SPLIT; }
+        if r.status != READY { out.status = NO_SPLIT; }
         else if !pair_current(r.job,surfaces) { out.status = STALE; }
         else if cap == r.capacity && r.base == index*cap &&
                 r.faces_a <= 65536u && r.faces_b <= 65536u && r.faces_a+r.faces_b <= cap &&

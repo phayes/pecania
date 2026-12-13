@@ -18,9 +18,15 @@ import super::contact::{triangle_contact,DISJOINT,ADJACENT,UNRESOLVED};
 import super::pair::pair_current;
 import super::corefine::{RefinementReport,Refinements,SPLIT,STALE,RESOURCE,FAILED,LIMIT};
 import super::split_face::{Splits,corner_key,SPLIT_OK};
+@if(bench_allow_thin)
+import super::split_face::predicate_triangle;
 import super::arrangement::{VERTICES,PIECES};
 
 public const VERIFIED = 8u;
+@if(bench_links)
+public const READY = 9u; // linked, geometric contact tests omitted
+@if(!bench_links)
+public const READY = VERIFIED;
 public const BAD_EDGE = 6u;
 public const CRACK = 7u;
 public const INTERSECTION = 8u;
@@ -66,7 +72,10 @@ public fn fragment(faces: Splits, row: u32, part: u32) -> Fragment {
     let a = (*faces)[row].corners[v.x];
     let b = (*faces)[row].corners[v.y];
     let c = (*faces)[row].corners[v.z];
-    return Fragment(source_triangle(a.position,b.position,c.position),
+    var t = source_triangle(a.position,b.position,c.position);
+    @if(bench_allow_thin)
+    if t.kind != HIT { t = predicate_triangle(a.position,b.position,c.position); }
+    return Fragment(t,
         array(corner_key(a),corner_key(b),corner_key(c)),v.w);
 }
 
@@ -207,9 +216,12 @@ fn compare(a: Fragment, b: Fragment, owner: u32, other: u32, same: bool, faces: 
         contact_calls++;
         trace[trace_slot].y |= 0x80000000u;
     }
-    let relation = triangle_contact(a.t,b.t,vec3u(0u,1u,2u),ids,true);
-    if relation == UNRESOLVED { return UNKNOWN; }
-    if relation != select(DISJOINT,ADJACENT,matches_count != 0u) { return INTERSECTION; }
+    @if(!bench_links)
+    {
+        let relation = triangle_contact(a.t,b.t,vec3u(0u,1u,2u),ids,true);
+        if relation == UNRESOLVED { return UNKNOWN; }
+        if relation != select(DISJOINT,ADJACENT,matches_count != 0u) { return INTERSECTION; }
+    }
     return 0u;
 }
 
@@ -615,7 +627,7 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
             r.second = other;
             r.reason = failed & 15u;
         } else if limit != 0u { r.status = LIMIT; }
-        else { r.status = VERIFIED; }
+        else { r.status = READY; }
     }
     @if(bench_fragment_probe)
     {
@@ -623,7 +635,7 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
         probe_counts.y = tests;
         if r.status == VERIFIED && probe_stage < 2u { r.status = 0u; }
     }
-    if r.status != VERIFIED {
+    if r.status != READY {
         r.pieces_a = 0u;
         r.pieces_b = 0u;
     }
