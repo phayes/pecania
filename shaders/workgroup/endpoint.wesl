@@ -2,7 +2,7 @@
 // Build one cluster per vertex with endpoint and add_incident_face.
 // Score both directed edits, then merge only accepted edits. Use only
 // values produced here. The zero-initialized cluster means refusal.
-import super::triangle::triangle_frame;
+import super::triangle::{triangle_frame, orientation_agrees};
 
 public const MAX_SAMPLES = 65536u;
 public const MAX_WEIGHT = 1048576.0f;
@@ -95,7 +95,7 @@ public fn preserves_orientation(old: vec3f, proposed: vec3f, b: vec3f, c: vec3f)
         || !bounded(vec4f(b, 0.0)) || !bounded(vec4f(c, 0.0)) { return false; }
     let a = triangle_frame(old, b, c);
     let d = triangle_frame(proposed, b, c);
-    return a.unit != 0.0 && d.unit != 0.0 && dot(a.area, d.area) > 0.0;
+    return orientation_agrees(a,d);
 }
 
 fn fits(keep: Cluster, remove: Cluster) -> bool {

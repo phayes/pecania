@@ -170,7 +170,9 @@ at query time. Rejected bids need only two evaluations.
 - Input planes and both sides of `preserves_orientation` must pass
   the [same scale and altitude tests as curvature](curvature.md#numerical-limits-and-failures).
   A failed input plane invalidates the cluster. A failed proposed face
-  vetoes the placement. The dot product and the costs are approximate.
+  vetoes the placement. The [orientation test](uniform_remeshing.md#select-one-edit-in-wesl)
+  also vetoes near-perpendicular turns within its rounding margin.
+  The dot product and the costs are approximate.
   Close calls can differ across adapters or with a change of merge order.
 - The displacement calculation explicitly flushes subnormal differences.
   When the shader used a plain subtraction, the translated scalar tests

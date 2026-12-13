@@ -375,3 +375,7 @@ fn reject_duplicate_faces_conflicting_winding_and_disjoint_fans() {
         assert!(Reference::new(mesh, &[], &[]).is_none());
     }
 }
+
+#[cfg(feature = "workgroup-gpu")]
+#[path = "support/remesh_gpu.rs"]
+mod gpu;

@@ -4,6 +4,12 @@
 // the scale or the shortest relative altitude failed the test.
 import nibe_gpu::geom::triangle::triangle_area_vector;
 
+// Use before subtracting corners, including for non-finite input.
+public fn point_supported(p: vec3f) -> bool {
+    let bits = bitcast<vec3u>(p) & vec3u(0x7fffffffu);
+    return all(bits <= vec3u(0x4e800000u)); // 2^30
+}
+
 public struct TriangleFrame {
     ab: vec3f,
     ac: vec3f,
@@ -40,4 +46,22 @@ public fn triangle_frame(a: vec3f, b: vec3f, c: vec3f) -> TriangleFrame {
     let threshold = longest * (1.0 / 4096.0);
     if !(squared > threshold * threshold) { return TriangleFrame(); }
     return TriangleFrame(ab, ac, bc, area_vec, unit);
+}
+
+// The cross product loses relative precision on thin triangles. Budget
+// eight f32 epsilons of the longest squared side for each scaled area
+// vector. This is a conservative filter, not an exact sign predicate.
+fn area_uncertainty(t: TriangleFrame) -> f32 {
+    let longest = max(dot(t.ab,t.ab),max(dot(t.ac,t.ac),dot(t.bc,t.bc)));
+    return longest * (1.0 / 1048576.0);
+}
+
+// Reject an unresolved triangle or a turn too close to 90 degrees to
+// distinguish reliably. Scales may differ between the two frames.
+public fn orientation_agrees(a: TriangleFrame, b: TriangleFrame) -> bool {
+    if a.unit == 0.0 || b.unit == 0.0 { return false; }
+    let ea = area_uncertainty(a);
+    let eb = area_uncertainty(b);
+    let margin = ea * length(b.area) + eb * length(a.area) + ea * eb;
+    return dot(a.area,b.area) > margin;
 }

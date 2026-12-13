@@ -1,7 +1,7 @@
 // Closest points on a bounded, immutable triangle list. Independent lane
 // queries, no bindings or workgroup state. See docs/projection.md.
 import super::layout::{INVALID, attribute_rows_fit};
-import super::triangle::triangle_frame;
+import super::triangle::{point_supported, triangle_frame};
 
 public const HIT = 1u;
 public const EMPTY = 2u;
@@ -30,11 +30,6 @@ public struct Projection {
     barycentric: vec3f,
     face: u32,
     status: u32,
-}
-
-fn supported(p: vec3f) -> bool {
-    let bits = bitcast<vec3u>(p) & vec3u(0x7fffffffu);
-    return all(bits <= vec3u(0x4e800000u)); // 2^30
 }
 
 // Build a more accurate area vector once, before querying the triangle.
@@ -82,7 +77,7 @@ fn zero_cross(u: vec3f, v: vec3f) -> bool {
 public fn source_triangle(a: vec3f, b: vec3f, c: vec3f) -> SourceTriangle {
     var t: SourceTriangle;
     t.kind = BAD_INPUT;
-    if !supported(a) || !supported(b) || !supported(c) { return t; }
+    if !point_supported(a) || !point_supported(b) || !point_supported(c) { return t; }
     let frame = triangle_frame(a, b, c);
     if frame.unit == 0.0 {
         if all(a == b) || all(a == c) || all(b == c) {
@@ -210,7 +205,7 @@ fn project(t: SourceTriangle, p: vec3f, face: u32) -> Projection {
 
 // A single prepared triangle has local ID zero.
 public fn project_triangle(t: SourceTriangle, p: vec3f) -> Projection {
-    if !supported(p) { return refused(BAD_INPUT); }
+    if !point_supported(p) { return refused(BAD_INPUT); }
     return project(t,p,0u);
 }
 
@@ -220,7 +215,7 @@ public fn project_triangle(t: SourceTriangle, p: vec3f) -> Projection {
 public fn project_point(surface: Surface, base: u32, count: u32, limit: u32, p: vec3f) -> Projection {
     if count > limit { return refused(LIMIT); }
     if !attribute_rows_fit(base,count,arrayLength(surface)) { return refused(RESOURCE); }
-    if !supported(p) { return refused(BAD_INPUT); }
+    if !point_supported(p) { return refused(BAD_INPUT); }
     var best = refused(EMPTY);
     for (var i = 0u; i < count; i++) {
         let hit = project((*surface)[base + i], p, i);

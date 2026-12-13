@@ -8,6 +8,7 @@ fn downstream_shader_can_link_packaged_library() {
         "flat_qem",
         "flat_endpoint",
         "flat_projection",
+        "flat_remesh",
         "flat_greedy",
         "flat_compact",
         "flat_retire",
@@ -20,8 +21,9 @@ fn downstream_shader_can_link_packaged_library() {
         "local_query_consumer",
         "patch_map_consumer",
     ] {
-        validate(&compile_consumer(name));
+        validate(&compile_consumer(name, false));
     }
+    validate(&compile_consumer("flat_remesh", true));
     for name in [
         "generated",
         "contract",
@@ -80,7 +82,7 @@ fn downstream_shader_can_link_packaged_library() {
     }
 }
 
-fn compile_consumer(name: &str) -> String {
+fn compile_consumer(name: &str, read_only: bool) -> String {
     let mut resolver = wesl::resolver::StandardResolver::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/shaders"
@@ -88,7 +90,11 @@ fn compile_consumer(name: &str) -> String {
     for package in mopmesh::shader_packages() {
         resolver.add_package(package);
     }
-    let compiled = wesl::Compiler::default()
+    let mut compiler = wesl::Compiler::default();
+    if read_only {
+        compiler.options.features.set("mesh_read_only", true);
+    }
+    let compiled = compiler
         .with_resolver(resolver)
         .compile_module(&format!("package::{name}").parse().unwrap())
         .expect("downstream shader should link against packaged MOPMesh modules");

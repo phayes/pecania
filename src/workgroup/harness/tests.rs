@@ -1160,6 +1160,7 @@ fn flat_export_wgsl() {
     write("flat_qem.wgsl", &link_test_shader("flat_qem"));
     write("flat_endpoint.wgsl", &link_test_shader("flat_endpoint"));
     write("flat_projection.wgsl", &link_test_shader("flat_projection"));
+    write("flat_remesh.wgsl", &link_test_shader("flat_remesh"));
     write("flat_greedy.wgsl", &link_test_shader("flat_greedy"));
     write("flat_compact.wgsl", &link_test_shader("flat_compact"));
     write("flat_priority.wgsl", &link_test_shader("flat_priority"));

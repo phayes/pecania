@@ -9,6 +9,8 @@ use mopmesh::workgroup::{Batch, Counts, MeshInput, ValidationRules};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub type Edge = [u32; 2];
+// Edge, optional survivor and squared length or quality improvement.
+pub type Pick = (Edge, Option<u32>, f64);
 
 pub fn edge(a: u32, b: u32) -> Edge {
     [a.min(b), a.max(b)]
@@ -341,7 +343,7 @@ impl Reference {
     // a new spoke longer than the parent. This also limits propagation
     // from an oversized fixed rim. Rounding the midpoint can shorten a
     // half below the low bound or move it across a triangle's outer edge.
-    fn split(&self, mesh: &mut Mesh, band: Band, capacity: Counts) -> Result<bool, Stop> {
+    fn split(&self, mesh: &mut Mesh, band: Band, capacity: Counts) -> Result<Option<Pick>, Stop> {
         let edges = mesh.edges();
         let mut candidates: Vec<_> = edges
             .keys()
@@ -386,19 +388,19 @@ impl Reference {
                 return Err(Stop::NeedCapacity(need));
             }
             *mesh = trial;
-            return Ok(true);
+            return Ok(Some((e, None, parent)));
         }
-        Ok(false)
+        Ok(None)
     }
 
     // A fixed endpoint may receive a neighbour. Changing neither the
     // retained point nor the just-split pair avoids immediate reversals.
-    fn collapse(&self, mesh: &mut Mesh, band: Band, old_end: u32) -> bool {
+    fn collapse(&self, mesh: &mut Mesh, band: Band, inserted: Option<u32>) -> Option<Pick> {
         let edges = mesh.edges();
         let mut candidates: Vec<_> = edges
             .keys()
             .copied()
-            .filter(|e| e[1] < old_end && mesh.length2(*e) < band.low)
+            .filter(|e| inserted.is_none_or(|v| !e.contains(&v)) && mesh.length2(*e) < band.low)
             .collect();
         candidates.sort_by(|a, b| mesh.length2(*a).total_cmp(&mesh.length2(*b)));
         let mut expected = mesh.topology();
@@ -437,17 +439,18 @@ impl Reference {
                 {
                     continue;
                 }
+                let score = mesh.length2([a, b]);
                 trial.points.remove(&remove);
                 *mesh = trial;
-                return true;
+                return Some(([a, b], Some(keep), score));
             }
         }
-        false
+        None
     }
 
     // Improve the worse of two incident triangles. Require the new
     // diagonal to be in-band and both normals to agree with both old ones.
-    fn flip(&self, mesh: &mut Mesh, band: Band) -> bool {
+    fn flip(&self, mesh: &mut Mesh, band: Band) -> Option<Pick> {
         let edges = mesh.edges();
         let mut best_gain = 1e-6;
         let mut best = None;
@@ -479,15 +482,13 @@ impl Reference {
             let gain = worst(new) - worst(old);
             if gain > best_gain {
                 best_gain = gain;
-                best = Some((first.face, second.face, new));
+                best = Some((*e, first.face, second.face, new));
             }
         }
-        let Some((left, right, [a, b])) = best else {
-            return false;
-        };
+        let (e, left, right, [a, b]) = best?;
         mesh.faces[left].v = a;
         mesh.faces[right].v = b;
-        true
+        Some((e, None, best_gain))
     }
 
     // Simultaneous tangent motion, then projection to the immutable
@@ -563,6 +564,23 @@ impl Reference {
         Err(reason)
     }
 
+    // Compare three separate choices on identical inputs before testing
+    // the effects of committing them sequentially.
+    #[cfg(feature = "workgroup-gpu")]
+    pub fn choices(&self, h: f64, inserted: Option<u32>) -> [Option<Pick>; 3] {
+        let band = Band::new(h).unwrap();
+        let room = Counts {
+            vertices: u32::MAX,
+            edges: u32::MAX,
+            faces: u32::MAX,
+        };
+        [
+            self.split(&mut self.original.clone(), band, room).unwrap(),
+            self.collapse(&mut self.original.clone(), band, inserted),
+            self.flip(&mut self.original.clone(), band),
+        ]
+    }
+
     pub fn run(&self, target: f64, capacity: Counts, budget: u32) -> Option<Outcome> {
         self.run_checked(target, capacity, budget, None)
     }
@@ -589,14 +607,16 @@ impl Reference {
         for _ in 0..budget {
             let mut trial = mesh.clone();
             let split = match self.split(&mut trial, band, capacity) {
-                Ok(s) => s,
+                Ok(s) => s.is_some(),
                 Err(why) => {
                     stop = why;
                     break;
                 }
             };
-            let collapse = self.collapse(&mut trial, band, mesh.next_id);
-            let flip = self.flip(&mut trial, band);
+            let collapse = self
+                .collapse(&mut trial, band, split.then_some(mesh.next_id))
+                .is_some();
+            let flip = self.flip(&mut trial, band).is_some();
             let (moved, reduced) = match self.relax(&mut trial, tolerance) {
                 Ok(d) => d,
                 Err(why) => {
