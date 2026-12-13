@@ -1,4 +1,4 @@
-//! GPU labeling of connected vertex components.
+//! GPU labeling of connected vertices and barrier-delimited face regions.
 use super::{ComponentReport, GpuBatch, Operation, ReportPass, ReportReadback, SetupError};
 
 /// Prepared component query on validated topology.
@@ -47,5 +47,74 @@ impl GpuBatch {
             size_of::<u32>(),
         )?;
         Ok(ComponentPass { pass, labels })
+    }
+}
+
+use super::{DEFAULT_LANES, Input, ReportKernel, require, storage, storage_limit};
+use crate::workgroup::RegionReport;
+
+/// Face labels across unmarked interior edges.
+#[derive(Debug)]
+#[must_use = "call encode after writing barriers"]
+pub struct RegionPass {
+    pass: ReportPass<RegionReport>,
+    labels: wgpu::Buffer,
+}
+
+impl RegionPass {
+    pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
+        self.pass.encode(encoder);
+    }
+    /// One u32 per live face at face_base, the lowest local face ID
+    /// reachable without crossing a barrier.
+    pub fn labels(&self) -> &wgpu::Buffer {
+        &self.labels
+    }
+    pub fn reports(&self) -> &wgpu::Buffer {
+        self.pass.reports()
+    }
+    pub fn prepare_readback(&self) -> Result<ReportReadback<RegionReport>, SetupError> {
+        self.pass.prepare_readback()
+    }
+}
+
+impl GpuBatch {
+    /// Label each connected patch of faces on validated topology.
+    /// Supply one u32 per edge slot. Nonzero marks block traversal.
+    /// Re-encode after editing topology or barriers. Prepare a new
+    /// pass after replacing either allocation.
+    pub fn face_regions(&self, barriers: &wgpu::Buffer) -> Result<RegionPass, SetupError> {
+        let defaults = &self.scratch.defaults;
+        let device = &defaults.device;
+        let limit = storage_limit(&device.limits());
+        let rows = self.layout.sizes().rows;
+        let bytes = u64::from(rows.faces.max(1)) * 4;
+        require("face labels", bytes, limit)?;
+        require(
+            "region reports",
+            self.layout.meshes().len().max(1) as u64 * RegionReport::BYTES as u64,
+            limit,
+        )?;
+        let kernel = defaults
+            .regions
+            .get_or_init(|| ReportKernel::new(device, Operation::Regions, DEFAULT_LANES))
+            .as_ref()
+            .map_err(Clone::clone)?;
+        let labels = storage(device, "face labels", bytes);
+        let pass = kernel.bind_reports(
+            self.layout(),
+            [
+                self.topology(),
+                Input::bound("edge barriers", barriers, u64::from(rows.edges.max(1)) * 4),
+                Input::bound("face labels", &labels, bytes),
+                Input {
+                    name: "face label scratch",
+                    buffer: None,
+                    bytes,
+                },
+            ],
+            None,
+        )?;
+        Ok(RegionPass { pass, labels })
     }
 }

@@ -5,7 +5,10 @@ import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
-import super::layout::{MeshWords, MeshDesc, INVALID, mesh_desc_checked_rows, attribute_rows_fit, edge_vertices};
+import super::layout::{MeshWords, MeshDesc, mesh_desc_checked_rows, attribute_rows_fit, edge_vertices};
+
+public import super::groups::{Labels,Temporary};
+import super::groups::{clear_choices,offer,join,compress};
 
 public const COMPONENTS_READY = 1u;
 public const COMPONENTS_REFUSED = 2u;
@@ -20,73 +23,21 @@ public struct ComponentReport {
     rounds: u32,
 }
 
-public alias Labels = ptr<storage, array<u32>, read_write>;
-public alias Temporary = ptr<storage, array<atomic<u32>>, read_write>;
-
 // Compare with the same mesh and allocation. Edits must publish a new revision.
 public fn components_current(d: MeshDesc, r: ComponentReport) -> bool {
     return r.status == COMPONENTS_READY && r.revision == d.revision && r.vertices == d.vertex_count;
 }
 
-fn clear_choices(d: MeshDesc, temp: Temporary, ctx: WorkgroupContext) {
-    for (var v = ctx.index; v < d.vertex_count; v += WORKGROUP_SIZE) {
-        atomicStore(&(*temp)[d.vertex_base + v], INVALID);
-    }
-    storageBarrier();
-}
-
-// Each set chooses its lowest neighboring representative, even if
-// that neighbor has a larger ID. Both directions see the same snapshot.
 fn join_sets(mesh: MeshWords, d: MeshDesc, labels: Labels, temp: Temporary,
              ctx: WorkgroupContext) -> u32 {
     let base = d.vertex_base;
-    clear_choices(d, temp, ctx);
+    clear_choices(base,d.vertex_count, temp, ctx);
     for (var e = ctx.index; e < d.edge_count; e += WORKGROUP_SIZE) {
         let ends = edge_vertices(mesh, d, e);
         if any(ends >= vec2u(d.vertex_count)) { continue; }
-        let x = (*labels)[base + ends.x];
-        let y = (*labels)[base + ends.y];
-        if x != y {
-            atomicMin(&(*temp)[base + x], y);
-            atomicMin(&(*temp)[base + y], x);
-        }
+        offer(base,ends,labels,temp);
     }
-    storageBarrier();
-
-    // In any directed cycle the predecessor of its largest member
-    // would prefer its own predecessor, unless the two are the same.
-    // Break each mutual choice by keeping its smaller root.
-    var joined = 0u;
-    for (var v = ctx.index; v < d.vertex_count; v += WORKGROUP_SIZE) {
-        let old = (*labels)[base + v];
-        let other = atomicLoad(&(*temp)[base + old]);
-        if other != INVALID && (other < old || atomicLoad(&(*temp)[base + other]) != old) {
-            (*labels)[base + v] = other;
-            joined += u32(v == old);
-        }
-    }
-    storageBarrier();
-    return reduce_sum_u32(joined, ctx);
-}
-
-// Each link in the longest chain costs one joined representative.
-// Two pointer jumps per iteration cover four times the distance and
-// leave the result in labels. Never read a snapshot while rewriting it.
-fn compress(d: MeshDesc, labels: Labels, temp: Temporary, joined: u32,
-            ctx: WorkgroupContext) {
-    let base = d.vertex_base;
-    for (var left = joined - 1u; left > 0u; left >>= 2u) {
-        for (var v = ctx.index; v < d.vertex_count; v += WORKGROUP_SIZE) {
-            let parent = (*labels)[base + v];
-            atomicStore(&(*temp)[base + v], (*labels)[base + parent]);
-        }
-        storageBarrier();
-        for (var v = ctx.index; v < d.vertex_count; v += WORKGROUP_SIZE) {
-            let parent = atomicLoad(&(*temp)[base + v]);
-            (*labels)[base + v] = atomicLoad(&(*temp)[base + parent]);
-        }
-        storageBarrier();
-    }
+    return join(base,d.vertex_count,labels,temp,ctx);
 }
 
 // All lanes call in uniform flow with the same bindings, mesh ID
@@ -120,7 +71,7 @@ public fn connected_components(mesh: MeshWords, m: u32, labels: Labels,
     for (var bound = count; bound > 1u; bound >>= 1u) {
         let joined = join_sets(mesh, d, labels, temp, ctx);
         if joined == 0u { break; }
-        compress(d, labels, temp, joined, ctx);
+        compress(d.vertex_base,d.vertex_count,labels, temp, joined, ctx);
         count -= joined;
         rounds++;
     }

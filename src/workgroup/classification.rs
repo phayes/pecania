@@ -1,0 +1,135 @@
+//! Operation-independent classification of a pair of split solids.
+use super::{INVALID, PairJob, PreparedReport, report::decode_words};
+
+/// Relative membership of a fragment with respect to the other operand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Side {
+    Inside = 1,
+    Outside = 2,
+    Aligned = 3,
+    Opposed = 4,
+}
+
+impl Side {
+    pub fn from_word(word: u32) -> Option<Self> {
+        Some(match word {
+            1 => Self::Inside,
+            2 => Self::Outside,
+            3 => Self::Aligned,
+            4 => Self::Opposed,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ClassificationStatus {
+    Classified,
+    NoSplit,
+    Stale,
+    Resource,
+    Uncertain,
+}
+
+/// One report per ordered pair. Only Classified permits consuming labels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClassificationReport {
+    pub job: PairJob,
+    pub status: ClassificationStatus,
+    pub base: u32,
+    pub capacity: u32,
+    pub faces: [u32; 2],
+    pub pieces: u32,
+    /// Number of noncoincident regions probed.
+    pub queries: u32,
+    pub inside: u32,
+    /// Counts both copies, one from each operand.
+    pub coincident: u32,
+    /// Number of exact ray tests after box filtering.
+    pub tests: u32,
+    /// Relative source face and local piece for an ambiguous sample.
+    pub first: Option<[u32; 2]>,
+    pub rounds: u32,
+}
+
+impl ClassificationReport {
+    pub const BYTES: usize = 64;
+    pub const STRIDE: u32 = 43;
+
+    /// Use the latest descriptors on this allocation.
+    pub fn matches(self, slots: &[PreparedReport]) -> bool {
+        self.status == ClassificationStatus::Classified && self.job.current(slots)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        use ClassificationStatus::*;
+        let [
+            a,
+            b,
+            ea,
+            eb,
+            s,
+            base,
+            na,
+            nb,
+            pieces,
+            queries,
+            inside,
+            coincident,
+            tests,
+            first,
+            rounds,
+            capacity,
+        ] = decode_words::<16>(bytes)?;
+        let status = match s {
+            1 => Classified,
+            2 => NoSplit,
+            3 => Stale,
+            4 => Resource,
+            5 => Uncertain,
+            _ => return None,
+        };
+        base.checked_add(capacity)?;
+        if na > 65536 || nb > 65536 || na + nb > capacity {
+            return None;
+        }
+        let stride = Self::STRIDE;
+        if matches!(status, Classified | Uncertain) {
+            base.checked_add(na + nb)?.checked_mul(stride)?;
+            if ea == 0
+                || eb == 0
+                || !(na + nb..=(na + nb) * stride).contains(&pieces)
+                || coincident > pieces
+                || !coincident.is_multiple_of(2)
+                || inside > pieces - coincident
+                || queries > pieces - coincident
+                || (queries == 0) != (pieces == coincident)
+                || rounds > pieces.max(1).ilog2()
+                || (first != INVALID) != (status == Uncertain)
+                || (first != INVALID && first >= (na + nb) * stride)
+            {
+                return None;
+            }
+        } else if [na, nb, pieces, queries, inside, coincident, tests, rounds] != [0; 8]
+            || first != INVALID
+        {
+            return None;
+        }
+        Some(Self {
+            job: PairJob::new(a, b, ea, eb),
+            status,
+            base,
+            capacity,
+            faces: [na, nb],
+            pieces,
+            queries,
+            inside,
+            coincident,
+            tests,
+            first: (first != INVALID).then_some([first / stride, first % stride]),
+            rounds,
+        })
+    }
+}

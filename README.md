@@ -664,6 +664,29 @@ by taking the label of any one corner of each face. Isolated vertices
 then have zero faces. In a later pass, check `components_current`
 before using labels. See the [consumer tests](tests/flat_components.rs).
 
+### Label face regions
+
+Use a nonzero edge mark to block traversal across a cut, a material
+boundary or a UV seam. Faces connect across unmarked interior edges.
+Sharing a vertex alone never joins regions. An open cut can leave
+another route around its endpoints.
+
+```rust
+let cpu = batch.mesh(0)?.face_regions(|edge| local_marks[edge as usize] != 0)?;
+let patches = gpu.face_regions(&marks)?; // one u32 per edge slot
+patches.encode(&mut encoder);
+```
+
+Read `patches.reports()` as [RegionReport](src/workgroup/components.rs)
+rows. For each successful mesh, read `patches.labels()[face_base + f]`
+for the smallest local face ID in the region containing f. Reserve two
+u32s per face slot for labels and temporary storage and 24 bytes per
+mesh. Use validated topology. Rerun whenever the mesh or marks change,
+even if the number of regions stays the same. Recreate the pass after
+replacing either buffer. In WESL call [face_regions](shaders/workgroup/regions.wesl)
+from all lanes of one group per mesh with one free scratch word per lane.
+See the [barrier fixtures](tests/flat_components.rs).
+
 ### Inspect surface topology
 
 Use this query when a batch has a checked, disjoint layout but its
@@ -1040,7 +1063,8 @@ Check each result for unresolved cases.
 [Intersect two solids](docs/intersection_curves.md) to obtain shared
 points, segments and coplanar areas before choosing a Boolean operation.
 [Split both meshes](docs/corefinement.md) along those cuts and check
-that the rounded pieces still fit together.
+that the rounded pieces still fit together. [Classify the split pair](docs/classification.md)
+once to identify inside, outside and coincident regions.
 
 ### Remesh toward a target edge length
 

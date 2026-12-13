@@ -1,4 +1,4 @@
-//! Connected components of the undirected graph of live vertices and edges.
+//! Connected vertex components and regions of adjacent faces.
 use super::{AccessError, MeshDesc, report::decode_words};
 
 /// Labels for one validated CPU mesh.
@@ -9,18 +9,21 @@ pub struct Components {
 }
 
 impl Components {
-    /// One entry per live vertex. Each label is the smallest local vertex
-    /// ID in that component. Labels can have gaps.
+    /// One entry per live vertex or face according to the query. Each
+    /// label is the smallest local ID in that set. Labels can have gaps.
     pub fn labels(&self) -> &[u32] {
         &self.labels
     }
 
-    /// Number of distinct labels, including one for each isolated vertex.
+    /// Number of distinct labels, including isolated elements.
     pub fn count(&self) -> u32 {
         self.count
     }
 
-    pub(super) fn from_edges(vertices: u32, edges: &[[u32; 2]]) -> Result<Self, AccessError> {
+    pub(super) fn from_edges(
+        vertices: u32,
+        edges: impl IntoIterator<Item = [u32; 2]>,
+    ) -> Result<Self, AccessError> {
         fn root(labels: &mut [u32], mut v: u32) -> u32 {
             while labels[v as usize] != v {
                 let parent = labels[v as usize];
@@ -36,7 +39,7 @@ impl Components {
             .map_err(|_| AccessError::Allocation)?;
         labels.extend(0..vertices);
         let mut count = vertices;
-        for &[a, b] in edges {
+        for [a, b] in edges {
             let x = root(&mut labels, a);
             let y = root(&mut labels, b);
             if x != y {
@@ -155,4 +158,55 @@ fn reject_bad_component_reports() {
         ComponentReport::from_words(&[1, 0, 9, 3, 1, 1]),
         Some(ComponentReport::Ready { revision: 9, .. })
     ));
+}
+
+/// Labels for one mesh's face adjacency graph. A changed barrier mask
+/// invalidates the labels even if the topology revision still matches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RegionReport {
+    Ready {
+        revision: u32,
+        faces: u32,
+        regions: u32,
+        rounds: u32,
+    },
+    Refused,
+    InsufficientScratch {
+        missing_words: u32,
+    },
+}
+
+impl RegionReport {
+    pub const BYTES: usize = 24;
+
+    /// Also keep the same allocation, mesh and barrier mask.
+    pub fn matches(self, d: &MeshDesc) -> bool {
+        matches!(self, Self::Ready {revision, faces, ..}
+            if revision == d.revision && faces == d.face_count)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        match decode_words::<6>(bytes)? {
+            [1, 0, revision, faces, regions, rounds]
+                if (faces == regions && rounds == 0)
+                    || (regions > 0
+                        && regions < faces
+                        && rounds > 0
+                        && rounds <= (faces - regions + 1).ilog2()) =>
+            {
+                Some(Self::Ready {
+                    revision,
+                    faces,
+                    regions,
+                    rounds,
+                })
+            }
+            [2, 0, 0, 0, 0, 0] => Some(Self::Refused),
+            [3, missing_words, 0, 0, 0, 0] if missing_words > 0 => {
+                Some(Self::InsufficientScratch { missing_words })
+            }
+            _ => None,
+        }
+    }
 }

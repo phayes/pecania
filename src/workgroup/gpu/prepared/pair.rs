@@ -150,6 +150,8 @@ use crate::workgroup::RefinementReport;
 #[derive(Debug)]
 #[must_use = "encode the subdivision before reading split faces"]
 pub struct Refinement {
+    defaults: std::sync::Arc<super::Defaults>,
+    descriptors: wgpu::Buffer,
     split: ReportPass<RefinementReport>,
     verify: ReportPass<RefinementReport>,
     links: wgpu::Buffer,
@@ -197,6 +199,8 @@ impl Intersections {
             None,
         )?;
         Ok(Refinement {
+            defaults: self.defaults.clone(),
+            descriptors: self.descriptors.clone(),
             split,
             faces,
             verify,
@@ -224,5 +228,82 @@ impl Refinement {
     }
     pub fn prepare_readback(&self) -> Result<ReportReadback<RefinementReport>, SetupError> {
         self.verify.prepare_readback()
+    }
+}
+
+use crate::workgroup::ClassificationReport;
+
+/// One operation-independent classification for each ordered pair.
+/// Keep the two sources and refinement unchanged during reuse.
+#[derive(Debug)]
+#[must_use = "encode before reading the classification"]
+pub struct PreparedPair {
+    pass: ReportPass<ClassificationReport>,
+    labels: wgpu::Buffer,
+    sides: wgpu::Buffer,
+    faces: wgpu::Buffer,
+}
+
+impl Refinement {
+    /// Classify a single seed per noncoincident region. Requires a
+    /// verified split and both original snapshots at the same epochs.
+    pub fn classify(&self) -> Result<PreparedPair, SetupError> {
+        let count = self.verify.len();
+        let device = &self.defaults.device;
+        // Smaller than the checked face allocation, including its dummy slot.
+        let bytes =
+            (self.faces.size() / Self::FACE_BYTES) * u64::from(ClassificationReport::STRIDE) * 4;
+        let labels = storage(device, "piece regions", bytes);
+        let sides = storage(device, "piece membership", bytes);
+        let pass = Stage::Classify.kernel(&self.defaults)?.bind_rows(
+            count,
+            count.into(),
+            [
+                input("descriptors", &self.descriptors),
+                input("refinement reports", self.reports()),
+                input("pieces", self.faces()),
+                input("piece neighbors", self.links()),
+                input("piece regions", &labels),
+                Input {
+                    name: "contraction scratch",
+                    buffer: None,
+                    bytes,
+                },
+                input("piece membership", &sides),
+            ],
+            None,
+            None,
+        )?;
+        Ok(PreparedPair {
+            pass,
+            labels,
+            sides,
+            faces: self.faces.clone(),
+        })
+    }
+}
+
+impl PreparedPair {
+    pub fn encode(&self, e: &mut wgpu::CommandEncoder) {
+        self.pass.encode(e);
+    }
+    pub fn prepare_readback(&self) -> Result<ReportReadback<ClassificationReport>, SetupError> {
+        self.pass.prepare_readback()
+    }
+    pub fn reports(&self) -> &wgpu::Buffer {
+        self.pass.reports()
+    }
+    /// The same FaceSplit rows as in the refinement.
+    pub fn faces(&self) -> &wgpu::Buffer {
+        &self.faces
+    }
+    /// A u32 per piece. Index by absolute source face row times 43
+    /// plus local piece. Roots are relative to the start of the job.
+    pub fn labels(&self) -> &wgpu::Buffer {
+        &self.labels
+    }
+    /// A [crate::workgroup::Side] per live piece in label order.
+    pub fn sides(&self) -> &wgpu::Buffer {
+        &self.sides
     }
 }

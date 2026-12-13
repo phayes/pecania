@@ -418,3 +418,123 @@ fn per_mesh_refusals_revision_and_recovery_on_the_same_pass() {
     let labels = finish(&device, &queue, record(), &[pass.labels()]);
     assert_eq!(labels, [0, 1, 2, 0, 0, 0, 0, 0]);
 }
+
+#[cfg(feature = "workgroup-gpu")]
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn cut_patches_and_attribute_barriers() {
+    use mopmesh::workgroup::RegionReport;
+    let (device, queue) = app::device();
+    let oct = [
+        [4, 0, 1],
+        [4, 1, 2],
+        [4, 2, 3],
+        [4, 3, 0],
+        [5, 1, 0],
+        [5, 2, 1],
+        [5, 3, 2],
+        [5, 0, 3],
+    ];
+    let band = strip(&(0..259).collect::<Vec<_>>());
+    let shell = MeshInput::new(6, &oct).with_spare(Counts {
+        edges: 3,
+        faces: 2,
+        ..Default::default()
+    });
+    let batch = Batch::build(&[
+        shell,
+        shell,
+        shell,
+        shell,
+        MeshInput::new(259, &band),
+        MeshInput::new(0, &[]),
+    ])
+    .unwrap();
+    let mut marks = vec![0u32; batch.layout().sizes().rows.edges as usize];
+    let expected = [
+        vec![0; 8],                   // uncut
+        vec![0, 0, 0, 0, 4, 4, 4, 4], // closed equator
+        vec![0; 8],                   // open cut, one link left
+        vec![0, 0, 2, 2, 4, 4, 6, 6], // two materials split at a UV seam
+        (0..257).map(|f| (f / 17) * 17).collect(),
+        vec![],
+    ];
+    for (m, want) in expected.iter().enumerate() {
+        let view = batch.mesh(m).unwrap();
+        let desc = batch.layout().meshes()[m];
+        for (e, &[x, y]) in view.edges().iter().enumerate() {
+            let (a, b) = (x.min(y), x.max(y));
+            let mark = match m {
+                1 if b < 4 => 1,
+                2 if b < 4 && [a, b] != [0, 1] => 1,
+                3 if b < 4 => 2,            // material ID changes across the equator
+                3 if a == 0 || a == 2 => 4, // discontinuous UVs along both poles
+                4 if b == a + 1 && a % 17 == 0 => 8,
+                _ => 0,
+            };
+            marks[desc.edge_base as usize + e] = mark;
+        }
+        let cpu = view
+            .face_regions(|e| marks[(desc.edge_base + e) as usize] != 0)
+            .unwrap();
+        assert_eq!(cpu.labels(), want, "mesh {m}");
+    }
+    let gpu = batch.upload(&device).unwrap();
+    let mask = storage(&device, "edge marks", &marks);
+    assert!(
+        gpu.face_regions(&storage(&device, "short", &[1u32]))
+            .is_err()
+    );
+    let query = gpu.face_regions(&mask).unwrap();
+    let mut e = device.create_command_encoder(&Default::default());
+    query.encode(&mut e);
+    let results = finish(&device, &queue, e, &[query.reports(), query.labels()]);
+    let (reports, labels) = results.split_at(6 * expected.len());
+    for (m, want) in expected.iter().enumerate() {
+        let d = &batch.layout().meshes()[m];
+        let report =
+            RegionReport::from_bytes(bytemuck::cast_slice(&reports[6 * m..][..6])).unwrap();
+        assert!(report.matches(d));
+        let RegionReport::Ready { regions, .. } = report else {
+            panic!()
+        };
+        assert_eq!(
+            regions as usize,
+            want.iter().collect::<std::collections::BTreeSet<_>>().len()
+        );
+        assert_eq!(
+            &labels[d.face_base as usize..][..want.len()],
+            want,
+            "mesh {m}"
+        );
+    }
+    queue.write_buffer(&mask, 0, bytemuck::cast_slice(&vec![u32::MAX; marks.len()]));
+    let mut e = device.create_command_encoder(&Default::default());
+    query.encode(&mut e);
+    let results = finish(&device, &queue, e, &[query.labels()]);
+    for d in batch.layout().meshes() {
+        for f in 0..d.face_count {
+            assert_eq!(results[(d.face_base + f) as usize], f);
+        }
+    }
+}
+
+#[test]
+fn split_fan_never_connects_through_its_center() {
+    let fan = [[4, 0, 1], [4, 1, 2], [4, 2, 3], [4, 3, 0]];
+    let batch = Batch::build(&[MeshInput::new(5, &fan)]).unwrap();
+    let view = batch.mesh(0).unwrap();
+    let a = view.edge_between(4, 0).unwrap();
+    let b = view.edge_between(4, 2).unwrap();
+    for (marks, want) in [
+        (vec![], [0; 4]),
+        (vec![a], [0; 4]),
+        (vec![a, b], [0, 0, 2, 2]),
+    ] {
+        assert_eq!(
+            view.face_regions(|e| marks.contains(&e)).unwrap().labels(),
+            want
+        );
+    }
+    assert_eq!(view.face_regions(|_| true).unwrap().count(), 4);
+}

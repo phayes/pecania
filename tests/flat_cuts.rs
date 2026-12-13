@@ -3,6 +3,8 @@
 #[path = "../examples/support/workgroup.rs"]
 #[allow(dead_code, unused_imports)]
 mod app;
+#[path = "support/classification.rs"]
+mod classification;
 #[path = "support/corefinement.rs"]
 mod corefine;
 #[path = "support/cut_reference.rs"]

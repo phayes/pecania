@@ -1,0 +1,199 @@
+// Cache the position of each verified piece relative to the other
+// operand. No operation-specific coincidence decisions in this pass.
+import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
+import workgroup::scratch::scratch_max_missing;
+import nibe_gpu::collectives::broadcast::broadcast_u32;
+import nibe_gpu::collectives::reduce::{reduce_min_u32,reduce_sum_u32};
+import nibe_gpu::geom::box::box_overlaps_3d_f32;
+import super::layout::{INVALID,attribute_rows_fit};
+import super::groups::{Labels,Temporary,clear_choices,offer,join,compress};
+import super::prepared::{Prepared,triangle_bounds};
+import super::pair::{PairJob,pair_current};
+import super::contact::{grid_face,face_axis,face_units};
+import super::orientation::{axis_box,crosses_probe};
+import super::arrangement::PIECES;
+import super::corefine::{RefinementReport,Refinements};
+import super::split_face::Splits;
+import super::verify_split::{Links,VERIFIED,REVERSED,fragment,piece_face,piece_local};
+
+public const CLASSIFIED = 1u;
+public const NO_SPLIT = 2u;
+public const STALE = 3u;
+public const RESOURCE = 4u;
+public const UNCERTAIN = 5u;
+
+public const INSIDE = 1u;
+public const OUTSIDE = 2u;
+public const ALIGNED = 3u;
+public const OPPOSED = 4u;
+
+public struct ClassificationReport {
+    job: PairJob,
+    status: u32,
+    base: u32,
+    faces_a: u32,
+    faces_b: u32,
+    pieces: u32,
+    queries: u32,
+    inside: u32,
+    coincident: u32,
+    tests: u32,
+    first: u32,
+    rounds: u32,
+    capacity: u32,
+}
+
+public alias Classifications = ptr<storage,array<ClassificationReport>,read>;
+public alias Sides = ptr<storage,array<u32>,read>;
+
+public fn offset(id: u32) -> u32 {
+    return piece_face(id)*PIECES+piece_local(id);
+}
+
+fn membership(r: RefinementReport, faces: Splits, i: u32, k: u32,
+              tests: ptr<function,u32>) -> u32 {
+    let a = fragment(faces,r.base+i,k).t;
+    let g = grid_face(a,face_units(a));
+    if !g.ok { return 0u; }
+    let axis = face_axis(g.p[0],g.p[1],g.p[2]);
+    let ray = axis_box(a.a,axis);
+    var parity = 0u;
+    let start = select(0u,r.faces_a,i < r.faces_a);
+    let end = select(r.faces_a,r.faces_a+r.faces_b,i < r.faces_a);
+    // This is a subset of the comparisons made by verification,
+    // with no more than 262144 visits even if all pieces are seeds.
+    for (var j = start; j < end; j++) {
+        let row = r.base+j;
+        for (var l = 0u; l < (*faces)[row].count; l++) {
+            let b = fragment(faces,row,l).t;
+            if !box_overlaps_3d_f32(ray,triangle_bounds(b)) { continue; }
+            *tests += 1u;
+            let crossing = crosses_probe(a,b,axis);
+            if crossing < 0i { return 0u; }
+            parity ^= u32(crossing);
+        }
+    }
+    return select(OUTSIDE,INSIDE,parity != 0u);
+}
+
+public fn classify(index: u32, surfaces: Prepared, prior: Refinements, faces: Splits, links: Links,
+                   labels: Labels, temp: Temporary, sides: Labels, ctx: WorkgroupContext) -> ClassificationReport {
+    var out: ClassificationReport;
+    out.first = INVALID;
+    out.status = RESOURCE;
+    var r: RefinementReport;
+    if index < arrayLength(prior) {
+        r = (*prior)[index];
+        out.job = r.job;
+        out.base = r.base;
+        out.capacity = r.capacity;
+        let cap = arrayLength(faces)/arrayLength(prior);
+        let rows = min(arrayLength(links),min(arrayLength(labels),min(arrayLength(temp),arrayLength(sides)))/PIECES);
+        if r.status != VERIFIED { out.status = NO_SPLIT; }
+        else if !pair_current(r.job,surfaces) { out.status = STALE; }
+        else if cap == r.capacity && r.base == index*cap &&
+                r.faces_a <= 65536u && r.faces_b <= 65536u && r.faces_a+r.faces_b <= cap &&
+                r.faces_a == (*surfaces)[r.job.a].capture.faces &&
+                r.faces_b == (*surfaces)[r.job.b].capture.faces &&
+                attribute_rows_fit(r.base,r.faces_a+r.faces_b,rows) {
+            out.status = CLASSIFIED;
+        }
+    }
+    if broadcast_u32(u32(out.status == CLASSIFIED),0u,ctx) == 0u {
+        if out.status == CLASSIFIED { out.status = RESOURCE; }
+        return out;
+    }
+
+    let n = r.faces_a+r.faces_b;
+    let size = n*PIECES;
+    let base = r.base*PIECES;
+    for (var i = ctx.index; i < size; i += WORKGROUP_SIZE) {
+        (*labels)[base+i] = i;
+    }
+    storageBarrier();
+    var live = 0u;
+    for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) { live += (*faces)[r.base+i].count; }
+    let pieces = reduce_sum_u32(live,ctx);
+    // Recheck the visit limit even for a caller using fewer lanes
+    // than the verifier. Refuse before the first contraction on short scratch.
+    let over = reduce_sum_u32(u32(live > 262144u/(max(pieces,2u)-1u)),ctx);
+    let short = scratch_max_missing(ctx);
+    if short != 0u || over != 0u { out.status = RESOURCE; return out; }
+    for (var bound = pieces; bound > 1u; bound >>= 1u) {
+        clear_choices(base,size,temp,ctx);
+        for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) {
+            let row = r.base+i;
+            for (var k = 0u; k < (*faces)[row].count; k++) {
+                let edge = (*links)[row].links[k];
+                if edge.w != INVALID { continue; }
+                let flags = (*faces)[row].pieces[k].w;
+                let p = i*PIECES+k;
+                for (var l = 0u; l < 3u; l++) {
+                    if (flags & (1u << l)) != 0u || p >= offset(edge[l]) { continue; }
+                    let b = r.base+piece_face(edge[l]);
+                    if (*links)[b].links[piece_local(edge[l])].w == INVALID {
+                        offer(base,vec2u(p,offset(edge[l])),labels,temp);
+                    }
+                }
+            }
+        }
+        let joined = join(base,size,labels,temp,ctx);
+        if joined == 0u { break; }
+        compress(base,size,labels,temp,joined,ctx);
+        out.rounds++;
+    }
+
+    var queries = 0u;
+    var twins = 0u;
+    var tests = 0u;
+    var first = INVALID;
+    for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) {
+        let row = r.base+i;
+        for (var k = 0u; k < (*faces)[row].count; k++) {
+            let p = i*PIECES+k;
+            if (*labels)[base+p] != p { continue; }
+            let twin = (*links)[row].links[k].w;
+            if twin != INVALID {
+                (*sides)[base+p] = select(ALIGNED,OPPOSED,(twin & REVERSED) != 0u);
+                twins++;
+            } else {
+                let side = membership(r,faces,i,k,&tests);
+                if side == 0u { first = min(first,p); }
+                (*sides)[base+p] = side;
+                queries++;
+            }
+        }
+    }
+    storageBarrier();
+    var inside = 0u;
+    for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) {
+        for (var k = 0u; k < (*faces)[r.base+i].count; k++) {
+            let p = i*PIECES+k;
+            let root = (*labels)[base+p];
+            let side = (*sides)[base+root];
+            if root != p { (*sides)[base+p] = side; }
+            inside += u32(side == INSIDE);
+        }
+    }
+    storageBarrier();
+    out.pieces = pieces;
+    out.faces_a = r.faces_a;
+    out.faces_b = r.faces_b;
+    out.queries = reduce_sum_u32(queries,ctx);
+    out.coincident = reduce_sum_u32(twins,ctx);
+    out.inside = reduce_sum_u32(inside,ctx);
+    out.first = reduce_min_u32(first,ctx);
+    out.tests = reduce_sum_u32(tests,ctx);
+    let missing = scratch_max_missing(ctx);
+    if missing != 0u || pieces != r.pieces_a+r.pieces_b {
+        var failed: ClassificationReport;
+        failed.job = r.job;
+        failed.base = r.base;
+        failed.capacity = r.capacity;
+        failed.first = INVALID;
+        failed.status = RESOURCE;
+        return failed;
+    }
+    else if out.first != INVALID { out.status = UNCERTAIN; }
+    return out;
+}

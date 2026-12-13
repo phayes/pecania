@@ -730,6 +730,9 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
   Label connected faces with caller-defined edge barriers. Reuse one
   prepared pair for union, intersection, both differences and XOR in
   Rust and WESL. Preserve seams, attributes and untouched triangles.
+  - [x] [Label face regions](README.md#label-face-regions) and
+    [classify the split pair](docs/classification.md) with one probe
+    per noncoincident region.
   - [ ] **[Tolerance experiment](docs/roadmap_mopmesh_sdf.md#tolerance-aware-direct-booleans).**
     Vary surface deviation and permission to change small features
     independently. Test adaptive cuts and optional coarser prepared

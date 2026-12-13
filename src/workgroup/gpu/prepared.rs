@@ -9,7 +9,7 @@ use super::{
 use crate::workgroup::{
     BoxJob, BoxReport, ContactReport, PointJob, PreparedReport, QueryHit, RayHit, RayJob,
 };
-pub use pair::{Intersections, Refinement};
+pub use pair::{Intersections, PreparedPair, Refinement};
 pub use solid::PreparedSolid;
 use std::sync::Arc;
 
@@ -29,8 +29,9 @@ pub(super) enum Stage {
     Cuts,
     Corefine,
     Verify,
+    Classify,
 }
-pub(super) const STAGE_COUNT: usize = Stage::Verify as usize + 1;
+pub(super) const STAGE_COUNT: usize = Stage::Classify as usize + 1;
 
 impl Stage {
     pub(super) fn entry(self) -> &'static str {
@@ -43,6 +44,7 @@ impl Stage {
             Self::Raycast => "prepared_raycast",
             Self::Overlaps => "prepared_overlaps",
             Self::Contacts => "prepared_contacts",
+            Self::Classify => "prepared_classify",
             Self::Verify => "prepared_verify",
             Self::Corefine => "prepared_corefine",
             Self::Cuts => "prepared_cuts",
@@ -65,6 +67,9 @@ impl Stage {
                 include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_corefine.wgsl"))
             }
             Self::Verify => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_verify.wgsl")),
+            Self::Classify => {
+                include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_classify.wgsl"))
+            }
             Self::Begin => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_begin.wgsl")),
             Self::Gather => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_gather.wgsl")),
             Self::Plan => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_plan.wgsl")),
@@ -82,6 +87,7 @@ impl Stage {
     pub(super) fn slots(self) -> u64 {
         match self {
             Self::Begin => 1,
+            Self::Classify => 8,
             Self::Verify => 5,
             Self::Corefine => 8,
             Self::Cuts => 8,

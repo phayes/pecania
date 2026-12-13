@@ -424,6 +424,9 @@ fn loops(r: PairReport, links: &[u32]) -> u32 {
 // Invoke the public kernels outside the Rust wrapper so incorrect
 // stage wiring and short resources are actually exercised.
 pub fn kernel(d: &mopmesh::wgpu::Device, name: &str) -> app::Kernel {
+    kernel_with(d, name, 64, 64)
+}
+pub fn kernel_with(d: &mopmesh::wgpu::Device, name: &str, lanes: u32, words: u32) -> app::Kernel {
     use mopmesh::wgpu;
     use workgroup::config::WorkgroupConfig;
     let mut resolver = wesl::resolver::StandardResolver::new(concat!(
@@ -446,7 +449,7 @@ pub fn kernel(d: &mopmesh::wgpu::Device, name: &str) -> app::Kernel {
         d,
         &module,
         name,
-        Some(WorkgroupConfig::linear(64).with_scratch_words(64)),
+        Some(WorkgroupConfig::linear(lanes).with_scratch_words(words)),
     )
 }
 

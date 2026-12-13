@@ -133,7 +133,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
     // Guard against a dropped output hidden by an old include in OUT_DIR.
     let patch = if cfg!(feature = "patch-gpu") { 29 } else { 0 };
     let workgroup = if cfg!(feature = "workgroup-gpu") {
-        53
+        55
     } else {
         0
     };
@@ -164,6 +164,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
         "flat_prepared_raycast.wgsl",
         "flat_prepared_overlaps.wgsl",
         "flat_prepared_contacts.wgsl",
+        "flat_prepared_classify.wgsl",
         "flat_prepared_verify.wgsl",
         "flat_prepared_corefine.wgsl",
         "flat_prepared_cuts.wgsl",
@@ -192,6 +193,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
         "flat_simplify_finish.wgsl",
         "flat_boundaries.wgsl",
         "flat_components.wgsl",
+        "flat_regions.wgsl",
         "flat_inspection.wgsl",
         "flat_curvature.wgsl",
     ] {
@@ -251,6 +253,7 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
         ("prepared_raycast", "prepared_raycast"),
         ("prepared_overlaps", "prepared_overlaps"),
         ("prepared_contacts", "prepared_contacts"),
+        ("prepared_classify", "prepared_classify"),
         ("prepared_verify", "prepared_verify"),
         ("prepared_corefine", "prepared_corefine"),
         ("prepared_cuts", "prepared_cuts"),
@@ -268,6 +271,7 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
         ("curvature", "curvature"),
         ("inspection", "inspect"),
         ("components", "components"),
+        ("regions", "regions"),
         ("boundaries", "boundaries"),
     ] {
         let mut compiler = wesl::Compiler::default();
@@ -292,6 +296,7 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
                 | "simplify_finish"
                 | "boundaries"
                 | "components"
+                | "regions"
                 | "inspection"
                 | "curvature"
         ) {

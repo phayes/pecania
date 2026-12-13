@@ -198,7 +198,25 @@ impl<'a> MeshView<'a> {
     /// Label vertices connected by paths of edges. An isolated vertex is
     /// a component of one. Each label is the component's smallest vertex ID.
     pub fn connected_components(&self) -> Result<super::Components, AccessError> {
-        super::Components::from_edges(self.desc.vertex_count, self.edges())
+        super::Components::from_edges(self.desc.vertex_count, self.edges().iter().copied())
+    }
+
+    /// Label patches across interior edges. The callback receives a
+    /// local edge ID and returns true to block traversal across it.
+    pub fn face_regions(
+        &self,
+        mut blocked: impl FnMut(u32) -> bool,
+    ) -> Result<super::Components, AccessError> {
+        let d = self.desc;
+        let links = self.words[d.ef as usize..][..2 * d.edge_count as usize]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .enumerate()
+            .filter_map(|(e, &[a, b])| {
+                (a < d.face_count && b < d.face_count && !blocked(e as u32)).then_some([a, b])
+            });
+        super::Components::from_edges(d.face_count, links)
     }
 
     /// Count connected surfaces, boundary loops and handles on this

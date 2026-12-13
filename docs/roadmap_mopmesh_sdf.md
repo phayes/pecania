@@ -146,12 +146,12 @@ different diagonals on the same face and nearly coincident cuts.
 
 ### 3.6d. Region classification and direct mesh Booleans
 
-Add a reusable face-region query alongside [connected components](../README.md#label-connected-components).
+Use the [face-region query](../README.md#label-face-regions) alongside [connected components](../README.md#label-connected-components).
 Traverse adjacent faces only across edges the caller allows. Test no
 barriers, a closed cut loop, open cuts, material boundaries and UV seams.
 Faces sharing only a vertex must not connect across a barrier.
 
-Mark cut edges and coplanar boundaries as barriers. Classify one
+Mark cut edges and coplanar boundaries as barriers. [Classify](classification.md) one
 unambiguous interior sample per uniform region and propagate its label.
 Handle coincident regions separately. Retry ambiguous samples with a
 bounded policy or report uncertainty. Include disconnected and nested

@@ -30,7 +30,7 @@ mod components;
 mod curvature;
 pub use analysis::{Analysis, AnalysisPass};
 pub use boundary::BoundaryPass;
-pub use components::ComponentPass;
+pub use components::{ComponentPass, RegionPass};
 pub use curvature::CurvaturePass;
 mod build;
 mod defaults;
@@ -42,7 +42,7 @@ pub use faces::{FacePass, FaceQuery};
 mod growth;
 mod legalize;
 mod prepared;
-pub use prepared::{Intersections, PreparedSolid, Refinement};
+pub use prepared::{Intersections, PreparedPair, PreparedSolid, Refinement};
 pub use prepared::{OverlapPass, Preparation, PreparedStorage, PreparedSurface};
 mod readback;
 mod relax;
@@ -509,6 +509,7 @@ enum Operation {
     FaceJobs,
     Boundaries,
     Components,
+    Regions,
     Curvature,
     Publish,
     Analyze,
@@ -540,6 +541,7 @@ impl Operation {
             Self::Publish => "publish",
             Self::Boundaries => "boundaries",
             Self::Components => "components",
+            Self::Regions => "regions",
             Self::Curvature => "curvature",
             Self::Analyze => "analyze",
             Self::Frozen => "relax_frozen",
@@ -566,6 +568,7 @@ impl Operation {
             Self::Remesh(stage) => stage.source(),
             Self::Simplify(stage) => stage.source(),
             Self::Curvature => include_str!(concat!(env!("OUT_DIR"), "/flat_curvature.wgsl")),
+            Self::Regions => include_str!(concat!(env!("OUT_DIR"), "/flat_regions.wgsl")),
             Self::Components => include_str!(concat!(env!("OUT_DIR"), "/flat_components.wgsl")),
             Self::Boundaries => include_str!(concat!(env!("OUT_DIR"), "/flat_boundaries.wgsl")),
             Self::Publish => include_str!(concat!(env!("OUT_DIR"), "/flat_positions.wgsl")),
@@ -597,7 +600,7 @@ impl Operation {
         match self {
             Self::Prepared(stage) => stage.slots(),
             Self::Faces | Self::Publish | Self::Boundaries | Self::Components => 4,
-            Self::FaceJobs | Self::RelaxFinish => 5,
+            Self::FaceJobs | Self::RelaxFinish | Self::Regions => 5,
             Self::Simplify(Stage::One) | Self::CaptureSurface => 6,
             Self::Simplify(Stage::Prepare | Stage::Batch | Stage::Finish) => 7,
             Self::Simplify(Stage::Start) => 8,
@@ -625,6 +628,7 @@ impl Operation {
             Self::Prepared(prepared::Stage::Cuts) => super::PairReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Corefine) => super::RefinementReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Verify) => super::RefinementReport::BYTES / 4,
+            Self::Prepared(prepared::Stage::Classify) => super::ClassificationReport::BYTES / 4,
             Self::Prepared(_) => super::PreparedReport::BYTES / 4,
             Self::CaptureSurface => SurfaceReport::WORDS,
             Self::ProjectVertices => ProjectionReport::WORDS,
@@ -635,6 +639,7 @@ impl Operation {
             Self::Analyze => AnalysisReport::WORDS,
             Self::Boundaries => BoundaryReport::WORDS,
             Self::Components => ComponentReport::WORDS,
+            Self::Regions => super::RegionReport::BYTES / 4,
             Self::Curvature => CurvatureReport::WORDS,
             Self::RelaxStart | Self::RelaxStep => RelaxationReport::WORDS,
             Self::Publish | Self::Smooth | Self::Normals | Self::Frozen | Self::RelaxFinish => {
@@ -655,7 +660,7 @@ impl Operation {
                 0
             }
             Self::Remesh(stage) => stage.workgroup_bytes(lanes),
-            Self::Prepared(prepared::Stage::Gather) => {
+            Self::Prepared(prepared::Stage::Gather | prepared::Stage::Classify) => {
                 48 + (4 * u64::from(lanes)).next_multiple_of(16)
             }
             Self::Prepared(
@@ -668,9 +673,11 @@ impl Operation {
             ) => 32 + (4 * u64::from(lanes)).next_multiple_of(16),
             Self::Prepared(_) => 0,
             Self::Simplify(Stage::Prepare | Stage::Finish) | Self::PublishProjection => 0,
-            Self::Simplify(_) | Self::Boundaries | Self::Components | Self::RelaxStep => {
-                16 + 32 + (4 * u64::from(lanes)).next_multiple_of(16)
-            }
+            Self::Simplify(_)
+            | Self::Boundaries
+            | Self::Components
+            | Self::Regions
+            | Self::RelaxStep => 16 + 32 + (4 * u64::from(lanes)).next_multiple_of(16),
             Self::Smooth
             | Self::Normals
             | Self::Analyze
@@ -690,6 +697,7 @@ impl Operation {
         match self {
             Self::Prepared(
                 prepared::Stage::Gather
+                | prepared::Stage::Classify
                 | prepared::Stage::Contacts
                 | prepared::Stage::Solid
                 | prepared::Stage::Candidates
@@ -718,6 +726,7 @@ impl Operation {
             | Self::Build
             | Self::Boundaries
             | Self::Components
+            | Self::Regions
             | Self::RelaxStep
             | Self::CaptureSurface
             | Self::ProjectVertices
@@ -1136,6 +1145,7 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Publish,
         Operation::Boundaries,
         Operation::Components,
+        Operation::Regions,
         Operation::Curvature,
         Operation::Smooth,
         Operation::Normals,
@@ -1150,6 +1160,7 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Prepared(prepared::Stage::Raycast),
         Operation::Prepared(prepared::Stage::Overlaps),
         Operation::Prepared(prepared::Stage::Contacts),
+        Operation::Prepared(prepared::Stage::Classify),
         Operation::Prepared(prepared::Stage::Verify),
         Operation::Prepared(prepared::Stage::Corefine),
         Operation::Prepared(prepared::Stage::Cuts),

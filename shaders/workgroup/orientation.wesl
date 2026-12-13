@@ -25,8 +25,10 @@ public fn turn(a: GridFace, axis: u32) -> i32 {
     return orient2d_grid(planar(a.p[0],axis),planar(a.p[1],axis),planar(a.p[2],axis));
 }
 
+// A positive ray from a symbolic interior point of a. Call with
+// axis < 3 and a nonzero projected turn of a along that axis.
 // 1 above the probe, 0 no crossing, -1 cannot decide.
-fn crosses_probe(a: SourceTriangle, b: SourceTriangle, axis: u32) -> i32 {
+public fn crosses_probe(a: SourceTriangle, b: SourceTriangle, axis: u32) -> i32 {
     let units = min(face_units(a),face_units(b));
     let probe = grid_face(a,units);
     let face = grid_face(b,units);
