@@ -706,10 +706,11 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     topology and position changes through [reuse, refit and rebuild](docs/prepared_geometry.md#refresh-after-moving-vertices).
   - [ ] Compare expanded and indexed snapshots before fixing the public layout.
   - [ ] Benchmark [Nibe BVH](docs/prepared_geometry.md#reuse-nibes-bvh)
-    build and query ordering. Confirm triangle intersections among
-    overlapping boxes.
+    build and query ordering.
+  - [x] [Confirm triangle contacts and detect self-intersections](docs/triangle_contact.md).
+    Check adjacent faces for overlap beyond their shared edge or vertex.
   - [ ] Report components, watertightness, orientation, degeneracies
-    and self-intersections. Keep open surfaces usable for unsigned queries.
+    and contact checks together. Keep open surfaces usable for unsigned queries.
   - [ ] Deliver containment and on-demand signed distance for solids.
     Test closest-feature pseudonormals against independent references.
     Leave persistent mesh-to-SDF baking unscheduled.

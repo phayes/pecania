@@ -444,6 +444,12 @@ version lacks the BVH modules.
 
 ## Solid diagnostics
 
+The [triangle contact pass](triangle_contact.md#check-a-whole-capture)
+now covers geometric self-intersections on prepared surfaces. Use
+the existing inspection and component passes on the same topology.
+Checking nested shell orientation and certifying the combined result
+remain separate steps.
+
 1. Reuse [topology inspection](../README.md#inspect-surface-topology)
    and [component labels](../README.md#label-connected-components).
    Report boundaries and invalid fans. Require a closed, consistently
@@ -460,7 +466,7 @@ version lacks the BVH modules.
    property from one that passed. Allow explicitly trusted input, and
    record which properties the caller supplied.
 
-Start the intersection tests with a small all-pairs CPU reference.
+The intersection tests use a small all-pairs CPU reference.
 The GPU diagnostics need only contact decisions. Phase 3.6b adds
 construction and ordering, then 3.6c builds the curves and splits faces.
 

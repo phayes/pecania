@@ -100,6 +100,8 @@ pub enum SetupError {
     ZeroLanes,
     /// A position field belongs to a different topology allocation.
     WrongBatch,
+    /// This query requires both an index and original corner identities.
+    MissingPreparedCapabilities,
     /// A reference surface needs one source mesh per working mesh, in the same order.
     SurfaceCount { expected: usize, supplied: usize },
     /// The smoothing factor must be finite and in [0, 1].
@@ -148,6 +150,9 @@ impl fmt::Display for SetupError {
             Self::InvalidMeshRange => f.write_str("invalid mesh range"),
             Self::SurfaceCount { expected, supplied } => {
                 write!(f, "expected {expected} reference meshes, got {supplied}")
+            }
+            Self::MissingPreparedCapabilities => {
+                f.write_str("prepare with features and an index before checking contacts")
             }
             Self::WrongBatch => f.write_str("position field belongs to another batch"),
             Self::InvalidScalarWeight => f.write_str("scalar weight must be in [0, 1048576]"),
@@ -612,6 +617,7 @@ impl Operation {
             Self::Prepared(prepared::Stage::Nearest) => super::QueryHit::BYTES / 4,
             Self::Prepared(prepared::Stage::Raycast) => super::RayHit::BYTES / 4,
             Self::Prepared(prepared::Stage::Overlaps) => super::BoxReport::BYTES / 4,
+            Self::Prepared(prepared::Stage::Contacts) => super::ContactReport::BYTES / 4,
             Self::Prepared(_) => super::PreparedReport::BYTES / 4,
             Self::CaptureSurface => SurfaceReport::WORDS,
             Self::ProjectVertices => ProjectionReport::WORDS,
@@ -645,6 +651,9 @@ impl Operation {
             Self::Prepared(prepared::Stage::Gather) => {
                 48 + (4 * u64::from(lanes)).next_multiple_of(16)
             }
+            Self::Prepared(prepared::Stage::Contacts) => {
+                32 + (4 * u64::from(lanes)).next_multiple_of(16)
+            }
             Self::Prepared(_) => 0,
             Self::Simplify(Stage::Prepare | Stage::Finish) | Self::PublishProjection => 0,
             Self::Simplify(_) | Self::Boundaries | Self::Components | Self::RelaxStep => {
@@ -667,7 +676,9 @@ impl Operation {
     fn config(self, lanes: u32) -> WorkgroupConfig {
         let config = WorkgroupConfig::linear(lanes);
         match self {
-            Self::Prepared(prepared::Stage::Gather) => config.with_scratch_words(lanes),
+            Self::Prepared(prepared::Stage::Gather | prepared::Stage::Contacts) => {
+                config.with_scratch_words(lanes)
+            }
             Self::Prepared(_) => config,
             Self::Remesh(stage) => {
                 if stage.scratch() {
@@ -1120,6 +1131,7 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Prepared(prepared::Stage::Nearest),
         Operation::Prepared(prepared::Stage::Raycast),
         Operation::Prepared(prepared::Stage::Overlaps),
+        Operation::Prepared(prepared::Stage::Contacts),
         Operation::ProjectVertices,
         Operation::PublishProjection,
         Operation::RelaxStart,

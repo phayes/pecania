@@ -4,7 +4,9 @@ use super::{
     ReportKernel, ReportPass, ReportReadback, SetupError, require, smooth::params, storage,
     storage_limit,
 };
-use crate::workgroup::{BoxJob, BoxReport, PointJob, PreparedReport, QueryHit, RayHit, RayJob};
+use crate::workgroup::{
+    BoxJob, BoxReport, ContactReport, PointJob, PreparedReport, QueryHit, RayHit, RayJob,
+};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug)]
@@ -16,8 +18,9 @@ pub(super) enum Stage {
     Nearest,
     Raycast,
     Overlaps,
+    Contacts,
 }
-pub(super) const STAGE_COUNT: usize = Stage::Overlaps as usize + 1;
+pub(super) const STAGE_COUNT: usize = Stage::Contacts as usize + 1;
 
 impl Stage {
     pub(super) fn entry(self) -> &'static str {
@@ -29,6 +32,7 @@ impl Stage {
             Self::Nearest => "prepared_nearest",
             Self::Raycast => "prepared_raycast",
             Self::Overlaps => "prepared_overlaps",
+            Self::Contacts => "prepared_contacts",
         }
     }
     pub(super) fn source(self) -> &'static str {
@@ -39,6 +43,9 @@ impl Stage {
             Self::Fit => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_fit.wgsl")),
             Self::Nearest => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_nearest.wgsl")),
             Self::Raycast => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_raycast.wgsl")),
+            Self::Contacts => {
+                include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_contacts.wgsl"))
+            }
             Self::Overlaps => {
                 include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_overlaps.wgsl"))
             }
@@ -50,7 +57,7 @@ impl Stage {
             Self::Gather => 7,
             Self::Plan => 3,
             Self::Fit => 5,
-            Self::Nearest | Self::Raycast => 6,
+            Self::Nearest | Self::Raycast | Self::Contacts => 6,
             Self::Overlaps => 7,
         }
     }
@@ -314,6 +321,43 @@ impl PreparedSurface {
     }
     pub fn prepare_readback(&self) -> Result<ReportReadback<PreparedReport>, SetupError> {
         self.begin.prepare_readback()
+    }
+
+    /// Check the latest capture for unexpected triangle contacts.
+    /// Requires both features and an index. This covers geometry only.
+    /// Also inspect topology and check orientation before treating a mesh as solid.
+    /// Allows 8,192 triangle tests and 262,144 node visits per lane.
+    /// Large meshes can exceed this even without self-intersections.
+    pub fn self_contacts(&self) -> Result<ReportPass<ContactReport>, SetupError> {
+        self.self_contacts_with_budget(8192, 262144)
+    }
+
+    /// Limit triangle tests and node visits per lane across all its
+    /// source faces. Exhaustion discards counts for the whole mesh.
+    pub fn self_contacts_with_budget(
+        &self,
+        tests: u32,
+        visits: u32,
+    ) -> Result<ReportPass<ContactReport>, SetupError> {
+        let features = self
+            .features()
+            .filter(|_| !self.build.is_empty())
+            .ok_or(SetupError::MissingPreparedCapabilities)?;
+        let budget = params(&self.defaults.device, &[tests, visits]);
+        let count = self.begin.len();
+        Stage::Contacts.kernel(&self.defaults)?.bind_rows(
+            count,
+            u64::from(count),
+            [
+                input("descriptors", self.descriptors()),
+                input("triangles", self.triangles()),
+                input("features", features),
+                input("BVH nodes", self.nodes()),
+                input("contact budget", &budget),
+            ],
+            None,
+            None,
+        )
     }
 
     /// One [PointJob] per input row. Use the index if requested at

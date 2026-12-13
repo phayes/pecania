@@ -1,0 +1,109 @@
+# Exact contact decisions for prepared triangles
+
+Use [triangle_contact](../shaders/workgroup/contact.wesl) to confirm
+box candidates. This is the contact stage of [solid diagnostics](prepared_geometry.md#solid-diagnostics).
+A ray picker cannot decide whether a triangle touches a surface.
+
+## Numerical contract
+
+Use one right-handed local frame. Supply original, nondegenerate
+[prepared triangles](projection.md) in their captured corner order.
+Any instance transforms run before capture. The predicates decide the
+geometry of those stored f32 values. There is no epsilon, snapping or
+implicit conversion to a coarser input. Use [strict Metal math](numerical_contract.md).
+
+For each axis separately, express the six coordinates as integers in
+units of the smallest significant binary place on that axis. Decode
+the exponent and mantissa as bits. Ignore zero when picking the unit.
+Accept zero and normal finite coordinates of magnitude at most 2³⁰.
+Refuse subnormal values and axes needing more than 30 magnitude bits.
+This gives each coordinate magnitude at most 2³⁰ − 1, so the largest
+difference fits a signed 32-bit word. Scaling each axis by a positive
+power of two preserves orientation and incidence. A range refusal
+says nothing about contact. Propagate it to the caller.
+
+**This can affect ordinary meshes.** Full-precision f32 values near
+0.001 and 0.9 on the same axis can need 33 bits. A face near a local
+coordinate plane can therefore require a wider predicate. Until a
+wider path is available the pass reports such pairs as unresolved.
+An exactly collapsed face that survived the floating-point capture
+filter also prevents an exact decision.
+
+Use Nibe's [integer orientation predicates](https://github.com/phayes/nibe/blob/97f8c66/shaders/geom/predicates.wesl)
+and [segment test](https://github.com/phayes/nibe/blob/97f8c66/shaders/geom/triangle.wesl).
+The triple product uses wide integer arithmetic. No rounded constructed
+point participates in the decision. Constructing, ordering and
+publishing cut vertices are separate steps.
+
+## Adjacency
+
+For independent inputs, treat every contact as significant. For pairs
+from the same validated mesh, identify common corners by source vertex
+ID. Equal coordinates alone do not establish adjacency. A duplicate
+face is an overlap.
+
+- With one shared vertex, a contact beyond the vertex must reach the
+  opposite edge of at least one face. Extend the segment from the
+  common vertex through any other shared point until it leaves one
+  triangle. Only the two opposite edges need testing.
+- With a shared edge, noncoplanar faces can meet only on that edge.
+  In one plane, project along an axis with nonzero signed area and
+  check which side of the edge contains each third vertex. Equal sides
+  mean overlap. Opposite sides mean only the expected adjacency.
+- With no shared IDs, test the edges of each triangle against the other
+  closed triangle. This includes contained coplanar triangles and
+  isolated point contacts.
+
+## Check a whole capture
+
+```rust
+let plan = Preparation::new(4096).with_features().with_index();
+let prepared = gpu.prepare_surface(&positions, plan)?;
+let check = prepared.self_contacts()?;
+prepared.encode(&mut encoder);
+check.encode(&mut encoder);
+```
+
+Bind already published positions and a validated mesh. Read
+`check.reports()` as one 40-byte `ContactReport` per mesh or use
+`check.prepare_readback()?`. In a custom shader use
+[`self_contacts`](../shaders/workgroup/self_contact.wesl) with one
+linear workgroup per mesh and one free scratch word per lane.
+
+The check visits each usable triangle, walks the BVH, retains larger
+face IDs and rechecks the unpadded triangle boxes. It tests each
+overlapping unordered pair once. `tested` includes expected adjacency.
+The three issue counts and their first witnesses are independent.
+
+| Count | First witness | Meaning |
+|---|---|---|
+| `contacts` | `first_contact` | Face pair intersecting beyond the shared feature |
+| `unresolved` | `first_unresolved` | Face pair outside the exact range or lacking a nondegenerate frame |
+| `skipped` | `first_skipped` | Degenerate face omitted during capture |
+
+Only `Checked` publishes counts. WESL packs a pair as
+`(lower_id << 16) | higher_id` with all ones reserved for no witness.
+This limits the pass to 65,536 faces including skipped faces per mesh.
+Larger slots return `TooManyFaces`. A missing or failed capture gives
+`Unavailable`. Rust requires both features and an index at setup.
+
+`self_contacts()` limits each lane to 8,192 exact pair tests and
+262,144 BVH node visits across all its source faces. Dense overlap
+can exhaust either limit. The mesh returns `Budget` with no partial
+counts. Retry with `self_contacts_with_budget(tests, visits)` after
+assessing the workload. WESL takes the same two words in a
+`ContactBudget`. These limit the work per lane, without promising
+a particular execution time.
+
+Call `report.contact_free(live)` with the latest prepared descriptor
+on the same mesh and allocation. This checks status as well as epoch
+because exhaustion keeps the last epoch. It requires a nonempty check with all three
+counts zero. An open sheet can pass. Separately validate topology,
+closure and shell orientation before using a solid classifier.
+
+The [Metal test](../tests/flat_contact.rs) uses an independent CPU
+separating-axis test with i128 arithmetic on small integer fixtures.
+It checks 2,441 direct cases including one-ULP changes, scale limits, adjacency and
+permutations. A batch test compares counts and first contacts against
+all 4,656 unordered pairs of a 97-face soup. It also checks failed
+slots and repairs a fold between two incident triangles.

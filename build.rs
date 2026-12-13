@@ -89,6 +89,7 @@ fn main() {
         "prepared_nearest",
         "prepared_raycast",
         "prepared_overlaps",
+        "prepared_contacts",
         "surface_project",
         "surface_publish",
         "relax_finish",
