@@ -99,8 +99,11 @@ fn disks(f: Cell) -> bool {
             let a = f.values[j];
             let b = f.values[j|(1u<<k)];
             counts += vec3u(u32(a<0.0),u32(b<0.0),u32(a < -b));
-            up = up && a < b;
-            down = down && a > b;
+            // A nonconstant monotone fiber family has a strict
+            // derivative in the open cell. A constant family extrudes
+            // the tested bilinear end face. See field_extraction.md.
+            up = up && a <= b;
+            down = down && a >= b;
         }
         if up || down || any(counts==vec3u(0u)) || any(counts==vec3u(4u)) { return true; }
     }

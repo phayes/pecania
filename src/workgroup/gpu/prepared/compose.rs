@@ -4,21 +4,28 @@ use super::{
     storage_limit,
 };
 use crate::workgroup::{
-    BlendJob, BlendReport, Extractor, FieldJob, SampleGrid,
-    gpu::{FieldPass, Runtime, binding},
+    BlendJob, BlendReport, ClosingJob, ClosingReport, Extractor, FieldJob, SampleGrid,
+    gpu::{FieldPass, GpuReport, Runtime, binding},
 };
 
 #[derive(Debug)]
 #[must_use = "encode the field composition before extraction"]
 pub struct BlendPass(ComposedFields);
 
-/// Combined samples for further field operations or extraction.
+pub type ComposedFields = SampledFields<BlendReport>;
+pub type ClosedFields = SampledFields<ClosingReport>;
+
 #[derive(Debug)]
-pub struct ComposedFields {
+#[must_use = "encode the closing before extraction"]
+pub struct ClosingPass(ClosedFields);
+
+/// Dense samples for further field operations or extraction.
+#[derive(Debug)]
+pub struct SampledFields<R> {
     runtime: Runtime,
     grids: Vec<SampleGrid>,
     samples: wgpu::Buffer,
-    pass: ReportPass<BlendReport>,
+    pass: ReportPass<R>,
 }
 impl Runtime {
     /// All sampled operands use offsets into `samples`. All solid operands
@@ -110,7 +117,76 @@ impl BlendPass {
         self.0
     }
 }
-impl ComposedFields {
+impl Runtime {
+    /// Close negative-inside samples with a discrete spherical kernel.
+    /// Identity jobs preserve the input isovalue and samples exactly.
+    /// Nontrivial jobs produce binary values at ±half a step.
+    pub fn close_grid(
+        &self,
+        samples: &wgpu::Buffer,
+        jobs: &[ClosingJob],
+    ) -> Result<ClosingPass, SetupError> {
+        let device = &self.0.device;
+        let limits = device.limits();
+        let n = jobs.len() as u64;
+        let limit = storage_limit(&limits);
+        require(
+            "closing jobs",
+            n,
+            u64::from(limits.max_compute_workgroups_per_dimension),
+        )?;
+        require(
+            "closing descriptors",
+            n.max(1) * ClosingJob::BYTES as u64,
+            limit,
+        )?;
+        binding("input samples", samples, 4, &limits)?;
+        let stride = jobs
+            .iter()
+            .filter_map(|j| j.grid.samples())
+            .max()
+            .unwrap_or(1);
+        let bytes = 4 * u64::from(stride) * n.max(1);
+        require("closing samples", bytes, limit)?;
+        let mut words = jobs.iter().map(|j| j.words(stride)).collect::<Vec<_>>();
+        if words.is_empty() {
+            words.push([0; 16]);
+        }
+        let grids = jobs
+            .iter()
+            .enumerate()
+            .map(|(i, j)| j.output_grid(i as u32, stride))
+            .collect();
+        let rows = params(device, words.as_flattened());
+        let output = storage(device, "closed samples", bytes);
+        let temp = storage(device, "closing workspace", bytes);
+        let pass = Stage::Close.kernel(&self.0)?.bind_rows(
+            n as u32,
+            n,
+            [
+                input("closing jobs", &rows),
+                input("input samples", samples),
+                input("closed samples", &output),
+                input("closing workspace", &temp),
+            ],
+            None,
+            None,
+        )?;
+        Ok(ClosingPass(SampledFields {
+            runtime: self.clone(),
+            grids,
+            samples: output,
+            pass,
+        }))
+    }
+}
+impl ClosingPass {
+    pub fn encode(self, e: &mut wgpu::CommandEncoder) -> ClosedFields {
+        self.0.pass.encode(e);
+        self.0
+    }
+}
+impl<R: GpuReport> SampledFields<R> {
     pub fn grids(&self) -> &[SampleGrid] {
         &self.grids
     }
@@ -121,7 +197,7 @@ impl ComposedFields {
     pub fn reports(&self) -> &wgpu::Buffer {
         self.pass.reports()
     }
-    pub fn prepare_readback(&self) -> Result<ReportReadback<BlendReport>, SetupError> {
+    pub fn prepare_readback(&self) -> Result<ReportReadback<R>, SetupError> {
         self.pass.prepare_readback()
     }
     /// Failed slots propagate through an invalid sample. Always consume

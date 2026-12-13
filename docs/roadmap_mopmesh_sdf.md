@@ -340,6 +340,8 @@ grid alignment needed to capture the bridge, especially at 0.5.
 
 ### 3.6g. Draped envelopes and morphological closing (optional)
 
+[Implementation and measurements](closing.md)
+
 Smooth union needs two input values at each sample. For a single combined
 solid, test morphological closing with a separate radius in local units.
 Use a grid-space dilation followed by erosion with the same spherical

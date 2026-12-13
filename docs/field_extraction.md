@@ -55,14 +55,27 @@ Similarly a parallel plane of one sign separates two such subcells.
 Try the midplane first. Otherwise intersect the four intervals along
 parallel edges that share a sign. Order the endpoints by comparing
 products exactly. Equal endpoints count only for the exterior, which
-expands under the declared positive perturbation. If
-all four parallel differences along an axis have one strict sign,
+expands under the declared positive perturbation.
+
+If all four parallel differences along an axis have one strict sign,
 the surface is a graph over the region between the signs of the
 end faces (lower negative and upper positive for an increasing
 field under the perturbation). No component of its complement can be
 an interior island.
 From any point on a bilinear face, move to the boundary along a
 coordinate line without changing sign. Thus each loop bounds a disk.
+The monotone test also admits equal endpoints on some edges. If any
+parallel difference is strict, the derivative has that strict sign
+throughout the open cell by bilinear interpolation. A boundary fiber
+may be entirely zero, but all boundary crossings are regular after
+the common perturbation and the face saddle test. A further sufficiently
+small tilt raising only the higher end face makes every difference
+strict. This keeps zero endpoints on the positive side.
+Along this deformation the interior derivative stays strict, face
+crossings stay regular, edge roots stay simple and vertex signs stay
+fixed. Hence the same disk proof applies. If all differences vanish,
+the cell just extrudes the checked bilinear end face.
+
 Use these proofs even for a single loop. Do not assume a particular
 filling merely from the boundary.
 
@@ -140,6 +153,8 @@ the individual cell and face decisions directly.
 sign configurations with their complements under varying magnitudes
 against independent CPU face graphs and interval tests. The sufficient
 conditions certify 336 of 512. The remaining 176 give `Uncertain`.
+The 256 equal-magnitude binary masks separately give 136 successes
+and 120 refusals at singular face crossings.
 This is a deliberate stress set. A different distribution of field
 values changes the refusal rate. The face product tests include
 underflow-scale normal inputs and differences of one mantissa product

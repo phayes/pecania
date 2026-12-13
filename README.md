@@ -1101,6 +1101,9 @@ accepts spheres, values already in a storage buffer and on-demand queries
 on prepared solids. Only the combined samples are stored. Check both the
 composition and extraction reports before using the result.
 
+For a single combined field, [close recesses with a spherical kernel](docs/closing.md)
+using a separate radius in local units.
+
 ### Remesh toward a target edge length
 
 Keep a road or a chart seam intact while improving nearby triangles.

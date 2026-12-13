@@ -747,10 +747,9 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
   [Blend fields](docs/field_composition.md) from analytic shapes, grids
   and on-demand prepared distances. Tested bridge formation, singular
   contacts and sampling failures across widths and cell sizes.
-- [ ] **3.6g. [Draped envelopes](docs/roadmap_mopmesh_sdf.md#36g-draped-envelopes-and-morphological-closing-optional) (optional).**
-  Compare smooth union with morphological closing on separated spheres.
-  Measure bridging, outer shape and detail loss. This experiment does
-  not block 3.6h.
+- [x] **3.6g. [Draped envelopes](docs/roadmap_mopmesh_sdf.md#36g-draped-envelopes-and-morphological-closing-optional) (optional).**
+  [Compared closing with smooth union](docs/closing.md) on two separated
+  spheres and a grooved block. Verified each node against a CPU ball test.
 - [ ] **3.6h. [Repeated operations and end-to-end benchmarks](docs/roadmap_mopmesh_sdf.md#36h-repeated-operations-and-end-to-end-benchmarks).**
   Chain cuts through published meshes. Check geometry, topology and
   attributes after every step. Measure preparation, reuse and peak memory.

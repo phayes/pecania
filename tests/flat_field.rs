@@ -14,6 +14,8 @@ use mopmesh::{
 
 #[path = "support/blending.rs"]
 mod blending;
+#[path = "support/closing.rs"]
+mod closing;
 
 struct Lab {
     device: wgpu::Device,
@@ -692,6 +694,30 @@ fn exact_decisions_in_a_consumer_shader() {
         cells.push(cell);
         cells.push(cell.map(|x| -x));
     }
+    for mask in 0..256 {
+        cells.push(std::array::from_fn(|i| {
+            if mask & (1 << i) == 0 { 1. } else { -1. }
+        }));
+    }
+    let mut seed = 13579u32;
+    // Mixed ties and zeros. Draw endpoint pairs and sort along a
+    // rotating axis, making at least one parallel edge constant.
+    for k in 0..512 {
+        let mut next = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            ((seed >> 8) % 5) as f32 - 2.
+        };
+        let mut v = [0.; 8];
+        let axis = 1 << (k % 3);
+        for i in (0..8).filter(|i| i & axis == 0) {
+            let a = next();
+            let b = if i == 0 { a } else { next() };
+            v[i] = a.min(b);
+            v[i | axis] = a.max(b);
+        }
+        cells.push(v);
+    }
+    let decisions = cells.len();
     let mut seed = 13579u32;
     for _ in 0..2048 {
         let mut x = std::array::from_fn(|_| {
@@ -716,6 +742,7 @@ fn exact_decisions_in_a_consumer_shader() {
         .encode(&mut e, (cells.len() as u32).div_ceil(64));
     let words = app::finish(&lab.device, &lab.queue, e, &[&output]);
     let mut verified = 0;
+    let mut binary = 0;
     for (index, (&v, row)) in cells.iter().zip(words.as_chunks::<4>().0).enumerate() {
         let v = v.map(f64::from);
         let a = (v[0] * v[1]).abs();
@@ -731,7 +758,7 @@ fn exact_decisions_in_a_consumer_shader() {
             },
             "product {index}"
         );
-        if index >= 512 {
+        if index >= decisions {
             continue;
         }
         let mut arcs = vec![];
@@ -777,6 +804,12 @@ fn exact_decisions_in_a_consumer_shader() {
             }
         }
         assert_eq!(row[2], rings, "{index}");
+        if (512..768).contains(&index) {
+            // Every nonsingular binary mask is monotone along some
+            // axis or has exactly two opposite minority corners.
+            assert_eq!(row[0], 0, "binary mask {}", index - 512);
+            binary += 1;
+        }
         // Independently find a separating plane by enumerating every
         // open interval between consecutive edge roots and each root.
         // Equal rational roots round alike here. For a boundary
@@ -795,7 +828,7 @@ fn exact_decisions_in_a_consumer_shader() {
                 })
                 .collect::<Vec<_>>();
             roots.sort_by(f64::total_cmp);
-            if lines.iter().all(|&(a, b)| a > b) || lines.iter().all(|&(a, b)| a < b) {
+            if lines.iter().all(|&(a, b)| a >= b) || lines.iter().all(|&(a, b)| a <= b) {
                 return true;
             }
             roots
@@ -818,15 +851,27 @@ fn exact_decisions_in_a_consumer_shader() {
                     negative == 0 || negative == 4
                 })
         });
+        let pole = (0..8).any(|i| {
+            (0..8).all(|j| {
+                (v[j] < 0.)
+                    == if j == i || j == 7 - i {
+                        v[i] < 0.
+                    } else {
+                        v[i] >= 0.
+                    }
+            })
+        });
+        let certified = certified || ((512..768).contains(&index) && pole);
         assert_eq!(
             row[0],
             if certified { 0 } else { S::Uncertain as u32 },
             "cell {index}"
         );
-        verified += u32::from(row[0] == 0);
+        verified += u32::from(index < 512 && row[0] == 0);
     }
     eprintln!("{verified} cell topology certificates of 512 trials");
     assert_eq!(verified, 336);
+    assert_eq!(binary, 136);
 }
 
 #[test]
