@@ -27,9 +27,11 @@
 mod analysis;
 mod boundary;
 mod components;
+mod curvature;
 pub use analysis::{Analysis, AnalysisPass};
 pub use boundary::BoundaryPass;
 pub use components::ComponentPass;
+pub use curvature::CurvaturePass;
 mod build;
 mod defaults;
 pub use build::{BuildPass, TriangleBuffers, TriangleBuilder};
@@ -50,8 +52,8 @@ pub use smooth::{NormalsPass, PositionPass, Positions, Smoothing};
 
 use super::{
     AnalysisReport, Batch, BatchLayout, BoundaryReport, BuildReport, ComponentReport, Counts,
-    FaceReport, InspectionReport, LayoutError, LegalizationReport, RelaxationReport, SummaryReport,
-    ValidationReport, VertexReport,
+    CurvatureReport, FaceReport, InspectionReport, LayoutError, LegalizationReport,
+    RelaxationReport, SummaryReport, ValidationReport, VertexReport,
 };
 use std::fmt;
 use std::sync::Arc;
@@ -472,6 +474,7 @@ enum Operation {
     FaceJobs,
     Boundaries,
     Components,
+    Curvature,
     Publish,
     Analyze,
     Frozen,
@@ -493,6 +496,7 @@ impl Operation {
             Self::Publish => "publish",
             Self::Boundaries => "boundaries",
             Self::Components => "components",
+            Self::Curvature => "curvature",
             Self::Analyze => "analyze",
             Self::Frozen => "relax_frozen",
             Self::Smooth => "relax",
@@ -511,6 +515,7 @@ impl Operation {
     }
     fn source(self) -> &'static str {
         match self {
+            Self::Curvature => include_str!(concat!(env!("OUT_DIR"), "/flat_curvature.wgsl")),
             Self::Components => include_str!(concat!(env!("OUT_DIR"), "/flat_components.wgsl")),
             Self::Boundaries => include_str!(concat!(env!("OUT_DIR"), "/flat_boundaries.wgsl")),
             Self::Publish => include_str!(concat!(env!("OUT_DIR"), "/flat_positions.wgsl")),
@@ -535,7 +540,7 @@ impl Operation {
             Self::FaceJobs | Self::RelaxFinish => 5,
             Self::Validate(_) => 3,
             Self::Smooth | Self::Inspect(_) => 7,
-            Self::Analyze | Self::Frozen | Self::RelaxStart => 8,
+            Self::Analyze | Self::Frozen | Self::RelaxStart | Self::Curvature => 8,
             Self::Summarize => 2,
             Self::Build | Self::Legalize(_) | Self::Normals | Self::RelaxStep => 6,
         }
@@ -545,6 +550,7 @@ impl Operation {
             Self::Analyze => AnalysisReport::WORDS,
             Self::Boundaries => BoundaryReport::WORDS,
             Self::Components => ComponentReport::WORDS,
+            Self::Curvature => CurvatureReport::WORDS,
             Self::RelaxStart | Self::RelaxStep => RelaxationReport::WORDS,
             Self::Publish | Self::Smooth | Self::Normals | Self::Frozen | Self::RelaxFinish => {
                 VertexReport::WORDS
@@ -570,6 +576,7 @@ impl Operation {
                 32 + (4 * u64::from(lanes)).next_multiple_of(16)
             }
             Self::Build => 16 + 32 + 16 + (4 * u64::from(lanes)).next_multiple_of(16),
+            Self::Curvature => 32 + (8 * u64::from(lanes)).next_multiple_of(16),
             Self::Inspect(_) => Self::Summarize.workgroup_bytes(lanes) + 96,
             Self::Validate(_) => 16 + 96,  // 21 atomic words
             Self::Legalize(_) => 16 + 176, // broadcast + one GridState (21 + 15 + 6 atomic words)
@@ -594,7 +601,9 @@ impl Operation {
             | Self::Normals
             | Self::Analyze
             | Self::Frozen => config.with_scratch_words(lanes),
-            Self::Summarize | Self::Inspect(_) => config.with_scratch_words(2 * lanes),
+            Self::Summarize | Self::Inspect(_) | Self::Curvature => {
+                config.with_scratch_words(2 * lanes)
+            }
         }
     }
 }
@@ -990,6 +999,7 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Publish,
         Operation::Boundaries,
         Operation::Components,
+        Operation::Curvature,
         Operation::Smooth,
         Operation::Normals,
         Operation::Analyze,

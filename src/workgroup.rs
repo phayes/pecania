@@ -33,6 +33,7 @@ mod analysis;
 mod boundary;
 mod build;
 mod components;
+mod curvature;
 mod faces;
 mod flip;
 #[cfg(all(test, feature = "workgroup-gpu"))]
@@ -44,6 +45,7 @@ pub use access::{AccessError, CornerValues, ElementValues, MeshView};
 pub use analysis::{AnalysisReport, FaceQuality, VertexFeatures};
 pub use boundary::{BoundaryLink, BoundaryReport};
 pub use components::{ComponentReport, Components};
+pub use curvature::{CotangentWeight, CurvatureReport, VertexCurvature};
 pub use faces::{FaceGeometry, FaceReport};
 pub use flip::{FlipProgress, FlipReport};
 pub use inspection::{InspectionReport, InspectionStage, SurfaceTopology};

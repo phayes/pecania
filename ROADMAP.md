@@ -47,9 +47,9 @@ writing a shader. Both paths use the same public WESL functions. The
 ## What I'd like to do next
 
 **Phase 3.5a is in progress.** [Constrained smoothing and refreshed normals](README.md#smooth-a-surface-and-refresh-vertex-normals),
-[feature analysis](README.md#classify-features-and-measure-triangle-quality)
-and [surface topology inspection](README.md#inspect-surface-topology)
-run on Metal. Next define cotangent weights and curvature, then measure
+[feature analysis](README.md#classify-features-and-measure-triangle-quality),
+[surface topology inspection](README.md#inspect-surface-topology)
+and [curvature measurements](docs/curvature.md) run on Metal. Next measure
 how well Taubin and tangential smoothing preserve shape and features.
 General device work is paused until Checkpoint B. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
@@ -599,8 +599,9 @@ describe the workloads in delivery order.
   - [x] [Manifold diagnostics](README.md#inspect-surface-topology)
     validate before counting surfaces, boundary loops and handles.
     [Check failure recovery](tests/flat_inspection.rs) in mixed batches.
-  - [ ] Define cotangent weights and curvature estimates, including boundary
-    and degeneracy conventions.
+  - [x] [Cotangent weights and curvature](docs/curvature.md) separate
+    interior estimates from boundary turn. [Compare with an f64 reference](tests/flat_curvature.rs)
+    and use a custom mask to constrain smoothing.
   - [ ] Evaluate Taubin and tangential smoothing with the same fixed
     vertices, feature constraints and quality checks.
 - [ ] **3.5b. General 3D simplification.** Extend [contractions](docs/collapse.md)

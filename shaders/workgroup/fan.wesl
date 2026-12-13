@@ -41,7 +41,7 @@ public struct FanEdge {
 
 // Returns the slot (0, 1 or 2) where a face's packed words hold `packed`, or
 // 3 if none does.
-fn face_slot(edges: vec3u, packed: u32) -> u32 {
+public fn face_slot(edges: vec3u, packed: u32) -> u32 {
     return select(select(select(3u, 2u, edges.z == packed), 1u, edges.y == packed), 0u, edges.x == packed);
 }
 

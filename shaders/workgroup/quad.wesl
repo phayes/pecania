@@ -21,7 +21,7 @@ import super::layout::{
 import super::layout::{
     set_edge_vertices, set_edge_faces, set_edge_face, set_face_edges, set_vertex_edge,
 };
-import super::fan::{FAN_EDGE_BAD_EDGE, FAN_EDGE_BOUNDARY, FAN_EDGE_BAD_FACE, fan_edge};
+import super::fan::{FAN_EDGE_BAD_EDGE, FAN_EDGE_BOUNDARY, FAN_EDGE_BAD_FACE, fan_edge, face_slot};
 
 // Statuses of an edge in a flip batch. The quad and existing-edge checks
 // report the ones that apply to them.
@@ -74,12 +74,6 @@ public struct Quad {
     second_slot: u32,
 }
 
-// Returns the slot (0, 1 or 2) where a face's packed words hold `packed`, or
-// 3 if none does.
-fn slot_of(edges: vec3u, packed: u32) -> u32 {
-    return select(select(select(3u, 2u, edges.z == packed), 1u, edges.y == packed), 0u, edges.x == packed);
-}
-
 // Returns a quad that is not ok, with `status`.
 fn failed_quad(edge: u32, status: u32) -> Quad {
     var q: Quad;
@@ -110,8 +104,8 @@ public fn quad_of(mesh: MeshWords, d: MeshDesc, edge: u32) -> Quad {
     // Each face must hold the edge in the direction EF files it under.
     let first = face_edges(mesh, d, faces.x);
     let second = face_edges(mesh, d, faces.y);
-    let first_slot = slot_of(first, pack_face_edge(edge, false));
-    let second_slot = slot_of(second, pack_face_edge(edge, true));
+    let first_slot = face_slot(first, pack_face_edge(edge, false));
+    let second_slot = face_slot(second, pack_face_edge(edge, true));
     if first_slot == 3u || second_slot == 3u {
         return failed_quad(edge, FLIP_INVALID_TOPOLOGY);
     }

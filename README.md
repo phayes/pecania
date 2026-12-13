@@ -887,6 +887,38 @@ adds its own bit for vertices touching thin triangles and checks both
 lifetimes. [Metal tests](tests/flat_analysis.rs) compare all three paths
 against a CPU calculation.
 
+### Measure cotangent weights and curvature
+
+```rust
+let a = gpu.positions(&positions)?;
+let shape = gpu.curvature(&a)?;
+a.mark_written(&mut encoder);
+shape.encode(&mut encoder);
+// Read shape.reports(), shape.weights() and shape.vertices() in a later pass.
+```
+
+A successful [report](src/workgroup/curvature.rs) identifies the source
+position stamp, counts live faces and edges and reports how many edge
+and vertex rows are undefined. Read `CotangentWeight` at `edge_base + e`
+and `VertexCurvature` at `vertex_base + v`.
+
+- Edge weights are signed. Each incident triangle contributes half
+  the cotangent of the angle opposite the edge.
+- Interior vertices give barycentric area, angle defect, estimated
+  Gaussian curvature and a mean curvature normal. Boundary vertices
+  give area and integrated turn. Isolated vertices have their own result.
+- A degenerate or poorly conditioned triangle marks its incident edges
+  and vertices undefined. A failed walk invalidates the whole mesh.
+  Use `gpu.curvature_with_limit(&a, max_edges)?` to cap fan walks.
+
+Use finite coordinates with finite edge differences. Read the
+[conventions, scale limits and examples](docs/curvature.md) before
+choosing thresholds. Check [`curvature_matches`](shaders/workgroup/curvature.wesl)
+against live topology and position reports. The [WESL example](examples/shaders/workgroup_curvature.wesl)
+uses the measurements immediately to set motion locks.
+[Consumer tests](tests/flat_curvature.rs) apply those locks to a
+Rust smoothing pass and compare the measurements with an f64 reference.
+
 ### Compile a packaged kernel
 
 No Rust GPU runtime or application shader file is required to link the
@@ -911,6 +943,7 @@ let wgsl = compiler.with_resolver(resolver)
 | `mopmesh::kernels::boundaries` | `boundaries` | mesh (read), links, temporary links, reports | 6 |
 | `mopmesh::kernels::components` | `components` | mesh (read), labels, temporary atomic words, reports | 6 |
 | `mopmesh::kernels::inspection` | `inspect` | mesh (read), claims, links, temporary links, labels, temporary atomic words, reports | 32 |
+| `mopmesh::kernels::curvature` | `curvature` | mesh (read), source (read), position reports (read), walk limit (read), temporary face rows, weights, vertex curvatures, reports | 10 |
 | `mopmesh::kernels::faces` | `by_mesh` or `by_job` | mesh (read), positions (read), geometry, reports, jobs (read, by_job only) | 4 |
 | `mopmesh::kernels::positions` | `publish` | mesh (read), positions (read), half-open mesh range (read, vec2u), reports | 6 |
 | `mopmesh::kernels::smooth` | `relax` | mesh (read), source (read), source reports (read), destination, factor and walk limit (read), locks (read), destination reports | 6 |
@@ -941,8 +974,8 @@ u32 walk limit and u32 parity. The even buffer is the destination.
 Use one workgroup per mesh along X, except for `by_job`, which needs
 one workgroup per entry of a [trusted schedule](shaders/kernels/faces.wesl).
 Supply pipeline constants from
-`WorkgroupConfig::linear(lanes)` with WESL's `EscapeMangler`. Summary and
-inspection need two ordinary scratch words per lane and zero-initialized
+`WorkgroupConfig::linear(lanes)` with WESL's `EscapeMangler`. Summary,
+inspection and curvature need two ordinary scratch words per lane and zero-initialized
 workgroup memory. Validation and inspection accept boolean override
 1001 to allow opposite-winding pairs (true by default). With `workgroup-gpu`, `FaceQuery::WGSL`, `TriangleBuilder::WGSL`, `Validator::WGSL`, `Summarizer::WGSL`
 and `GridLegalizer::WGSL` also expose the linked sources. The binding-free functions remain in

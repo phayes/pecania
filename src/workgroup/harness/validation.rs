@@ -36,6 +36,7 @@ pub(super) fn packaged(name: &str) -> String {
             | "boundaries"
             | "components"
             | "inspection"
+            | "curvature"
     ) {
         compiler.options.features.set("mesh_read_only", true);
     }

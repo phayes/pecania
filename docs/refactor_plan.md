@@ -439,11 +439,11 @@ ownership, inputs and failure behavior.
 
 | Operation | Evidence today | Next use to prove |
 |---|---|---|
-| Neighborhood traversal | [Vertex fan walks](../shaders/workgroup/query.wesl) for [smoothing](../tests/flat_smooth.rs) | Gather neighbors for curvature |
+| Neighborhood traversal | [Vertex fan walks](../shaders/workgroup/query.wesl) for [smoothing](../tests/flat_smooth.rs) and [curvature](../tests/flat_curvature.rs) | Tangential motion |
 | Boundary traversal | [Face-oriented successors](../shaders/workgroup/query.wesl) and [loop labels](../shaders/workgroup/boundary.wesl) for [edge counts](../tests/flat_boundaries.rs) | Preserve boundary loops through edits |
 | Connected components | [Vertex component labels](../shaders/workgroup/components.wesl) and [face counts](../tests/flat_components.rs) | Compare per-component counts after simplification |
 | Manifold diagnostics | [Inspect topology](../shaders/workgroup/inspection.wesl) using validation, boundary loops, components and a [summary](../shaders/workgroup/summary.wesl) | Check that remeshing preserves components, loops and genus |
-| Weighted accumulation | [Area-weighted vertex normals](../shaders/workgroup/smooth.wesl) | Cotangent operators |
+| Weighted accumulation | [Area-weighted normals](../shaders/workgroup/smooth.wesl) and [cotangent weights](../shaders/workgroup/curvature.wesl) | Choose adaptive edge lengths from curvature |
 | Feature classification | [Creases and frozen motion locks](../tests/flat_analysis.rs) | Preserve classified features through topology edits |
 | Iterative relaxation | [Single steps](../tests/flat_smooth.rs) and [bounded Jacobi iteration](../tests/flat_relax.rs) | Reuse tangential motion in remeshing |
 | Candidate evaluation and ranking | [Heightfield quadrics](simplification.md) and [edit priority](edit_priority.md) | Rank legal 3D contractions under application policies |
@@ -587,7 +587,11 @@ checks](https://www.open3d.org/docs/release/tutorial/geometry/mesh.html),
 test self-intersections separately before drawing conclusions about a
 geometric enclosure.
 
-Next define cotangent and curvature conventions before exposing those operators. Compare Taubin and tangential smoothing
+[Cotangent weights and curvature](curvature.md) share face measurements
+across all incident edges and vertices. [Consumer tests](../tests/flat_curvature.rs)
+feed a custom curvature mask into a Rust smoothing step.
+
+Next compare Taubin and tangential smoothing
 against the first step for shape change, feature drift and cost.
 
 #### 3.5b. Simplify a general 3D surface

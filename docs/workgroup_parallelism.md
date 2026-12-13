@@ -68,7 +68,8 @@ The [API sketches](api_design.md) may change during implementation.
 
 | Algorithm | Work per lane | Where coordination helps |
 |---|---|---|
-| Normals, cotangent weights and curvature | Gather incident triangles for a vertex | Each vertex has one output writer. Combine per-mesh extrema or error counts when needed |
+| [Normals](../README.md#smooth-a-surface-and-refresh-vertex-normals) | Gather incident triangles for a vertex | Each vertex has one output writer. Combine errors across the group |
+| [Cotangent weights and curvature](curvature.md) | Measure a face, gather opposite corners for an edge, then walk a vertex fan | Barriers let adjacent edges and vertices share one measurement and degeneracy decision per triangle |
 | Quality, features and diagnostics | Check individual triangles, edges or vertex neighborhoods | Count defects, find the worst triangle or combine validity checks |
 | [Boundary loops](../README.md#follow-boundary-loops) | Follow a vertex's outgoing boundary edge | Double the length of each walk every round to find a common start for the loop |
 | [Connected components](../README.md#label-connected-components) | Inspect edges and nominate a neighboring set | [Merge sets and shorten paths](refactor_plan.md#35a-geometry-analysis-and-smoothing) until all vertices in each region share a label |

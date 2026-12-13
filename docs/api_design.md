@@ -526,6 +526,13 @@ of triangles touching only at a vertex fails the vertex fan check before
 the shader considers any counts. The count of handles is a mesh-wide
 sum. Finding which component contains a handle needs more information.
 
+**Implemented curvature example.** A [custom shader](../examples/shaders/workgroup_curvature.wesl)
+uses the [same measurement](curvature.md) as `gpu.curvature(&positions)?`.
+It uses one storage binding for an application lock mask by choosing
+a walk limit in the shader. The [consumer](../tests/flat_curvature.rs)
+uses this mask to move a free vertex on a flat disk while keeping
+vertices with large angle defects fixed.
+
 **Aspirational WESL.** Group related queries where a shader author can
 find them. These two local queries operate on a validated mesh without
 workgroup state.

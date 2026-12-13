@@ -16,6 +16,7 @@ EDIT_PROGRAMS = {
     "split": ("split", "retry"),
 }
 READ_PROGRAMS = {
+    "workgroup_curvature": ("curvature", "lock_bends", "check_current"),
     "workgroup_inspection": ("inspect", "select_spheres", "read_genus", "check_current"),
     "workgroup_components": ("label", "count_faces", "check_labels"),
     "workgroup_boundaries": ("extract", "count_edges", "check_loops"),
@@ -257,6 +258,7 @@ def check_host(library, readme, app, gpu):
         "### Smooth a surface and refresh vertex normals",
         "### Stop each mesh independently",
         "### Classify features and measure triangle quality",
+        "### Measure cotangent weights and curvature",
         "### Legalize projected diagonals",
         "### Prepare a reusable grid pipeline",
     ]

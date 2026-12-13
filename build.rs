@@ -85,6 +85,7 @@ fn main() {
         "boundaries",
         "components",
         "inspection",
+        "curvature",
     ]
     .into_iter()
     .filter(|_| enabled("CARGO_FEATURE_WORKGROUP_GPU"))
@@ -108,6 +109,7 @@ fn main() {
                     | "boundaries"
                     | "components"
                     | "inspection"
+                    | "curvature"
             ),
         )
     });
