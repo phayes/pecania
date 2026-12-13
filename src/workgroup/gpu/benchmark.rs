@@ -82,7 +82,9 @@ pub fn prefix256(device: &wgpu::Device, source: &str) -> Result<Runtime, SetupEr
 }
 
 /// Compare face triangulations and candidate scans with the normal verifier,
-/// classifier and output checks. The split layout must be unchanged.
+/// classifier and output checks. This override applies only to Compact.
+/// The host retry control uses Wide on these same cuts to reach the
+/// ordinary wide splitter without the compact experiment's hint.
 /// Both variants use the production device-limit check. This reserves
 /// headroom for the index even when a linear control omits it.
 pub fn split_experiment(device: &wgpu::Device, source: &str) -> Result<Runtime, SetupError> {
@@ -92,46 +94,6 @@ pub fn split_experiment(device: &wgpu::Device, source: &str) -> Result<Runtime, 
     runtime.0.prepared[stage as usize]
         .set(Ok(kernel))
         .expect("fresh runtime");
-    Ok(runtime)
-}
-
-/// Test-only matched shader set for one direct Boolean. The caller must
-/// supply the matching allocation and may not use other face consumers
-/// (seams, cleanup or transfer) with the resulting runtime.
-pub fn direct_experiment(
-    device: &wgpu::Device,
-    source: impl Fn(&str) -> String,
-) -> Result<Runtime, SetupError> {
-    let runtime = Runtime::new(device);
-    // Do not lazily compile compact face consumers on this runtime.
-    for stage in [Stage::Match, Stage::Zip, Stage::Cleanup] {
-        runtime.0.prepared[stage as usize]
-            .set(Err(SetupError::IncompatibleBenchmarkLayout))
-            .expect("fresh runtime");
-    }
-    for stage in [
-        Stage::Corefine,
-        Stage::Verify,
-        Stage::Classify,
-        Stage::Select,
-        Stage::Index,
-    ] {
-        let lanes = if matches!(stage, Stage::Verify) {
-            256
-        } else {
-            64
-        };
-        let kernel = ReportKernel::specialized(
-            device,
-            Operation::Prepared(stage),
-            lanes,
-            &source(stage.entry()),
-            &[],
-        )?;
-        runtime.0.prepared[stage as usize]
-            .set(Ok(kernel))
-            .expect("fresh runtime");
-    }
     Ok(runtime)
 }
 

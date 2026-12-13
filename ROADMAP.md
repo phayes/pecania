@@ -933,6 +933,10 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     Both opt-in policies recovered five differences. Adaptive saved
     1.35% in total against wide at the same memory cost, losing all
     six batches with retries. Keep compact as the default.
+  - [x] Consolidate [Boolean benchmark controls](docs/boolean_width.md#reproduce).
+    Share the case list, timings, production layouts and verifier
+    entry point. Preserve the host retry reference and historical
+    data. Remove the singleton allocation workaround.
 - [ ] **Checkpoint B, after 3.6m.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and

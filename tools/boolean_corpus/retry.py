@@ -1,15 +1,21 @@
 """Check the selective-width experiment and summarize paired singleton costs."""
 import csv
-import math
 from collections import Counter
 from pathlib import Path
 from statistics import median
 import sys
 
 from diagonals import KEY, key, records
+from lookup import index, table, timing
 
 MODES = ("compact", "wide", "retry", "hint")
 STAGES = ("wall", "cuts", "split", "verify", "classify")
+
+
+def wide_bytes(row):
+    # The original singleton control padded compact arrays. The current
+    # reference uses production rows, including the third label array.
+    return 2676 * row["padded"] if "padded" in row else 3636 * row["slots"]
 
 
 def summarize(rows):
@@ -24,8 +30,8 @@ def summarize(rows):
                 int(r["large_bytes" if r[m + "_wide"] else "small_bytes"])
                 for r in rows) / 2**20, 2),
             "cumulative split allocations MiB", round(sum(
-                2676 * ((r["slots"] if m != "wide" else 0) +
-                        (r["padded"] if r[m + "_wide"] else 0))
+                (2676 * r["slots"] if m != "wide" else 0) +
+                (wide_bytes(r) if r[m + "_wide"] else 0)
                 for r in rows) / 2**20, 2))
     for group, items in [
         ("all", rows),
@@ -59,12 +65,8 @@ def main(path):
         traced = {key(r): r for r in csv.DictReader(f)}
     with (docs / "boolean_boundary.csv").open() as f:
         boxes = {key(r): int(r["boxes"]) for r in csv.DictReader(f)}
-    readings = {}
-    for sample in samples:
-        slot = (key(sample), sample["mode"], int(sample["round"]))
-        if slot in readings:
-            raise ValueError(f"Duplicate sample {slot}")
-        readings[slot] = sample
+    readings = index(samples, "round")
+    legacy = None
     rows = []
     for case, route in zip(cases, choices, strict=True):
         k = key(case)
@@ -83,11 +85,15 @@ def main(path):
         padded = (slots * 59 + 42) // 43
         shared = 3 * 64 + boxes[k] * (496 + 8)
         # Final reports, cuts, faces, links, regions and membership.
-        if (slots <= 0 or small != shared + 2504 * slots
-                or large != shared + 2504 * padded):
+        if legacy is None:
+            legacy = large == shared + 2504 * padded
+        expected = 2504 * padded if legacy else 3400 * slots
+        if slots <= 0 or small != shared + 2504 * slots or large != shared + expected:
             raise ValueError(f"Invalid allocation {k}")
-        row = dict(zip(KEY, k, strict=True))
-        row.update(slots=slots, padded=padded, max_vertices=case["max_vertices"],
+        row = dict(zip(KEY, k, strict=True), slots=slots)
+        if legacy:
+            row.update(padded=padded)
+        row.update(max_vertices=case["max_vertices"],
                    result_24=case["result_24"], result_32=case["result_32"],
                    dense=int(dense), veto=veto, small_bytes=small, large_bytes=large)
         for m, wide in zip(MODES, (False, True, dense, dense and veto == 0), strict=True):
@@ -100,10 +106,7 @@ def main(path):
             if any(t["faces"] != faces for t in trials):
                 raise ValueError(f"Wrong timed result {k} {m}")
             for stage in STAGES:
-                times = [float(t[stage]) for t in trials]
-                if not all(0 < t and math.isfinite(t) for t in times):
-                    raise ValueError(f"Invalid timing {k} {m} {stage}")
-                row[f"{m}_{stage}_ms"] = f"{median(times):.6f}"
+                row[f"{m}_{stage}_ms"] = timing(trials, stage)
         rows.append(row)
     if readings:
         raise ValueError("Extra samples")
@@ -112,9 +115,7 @@ def main(path):
     if not any(r["hint_wide"] and r["result_32"] == "Valid" for r in rows):
         raise ValueError("No successful wide retry")
     summarize(rows)
-    writer = csv.DictWriter(sys.stdout, fieldnames=rows[0], lineterminator="\n")
-    writer.writeheader()
-    writer.writerows(rows)
+    table(sys.stdout, rows)
 
 
 if __name__ == "__main__":

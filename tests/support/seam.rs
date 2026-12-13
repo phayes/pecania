@@ -116,8 +116,8 @@ impl Experiment {
         };
         let verify = kernel(
             super::variants(
-                ROOT,
-                "seam_verify",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
+                "kernels::prepared_verify",
                 &[
                     "indexed_verify",
                     "bench_legacy_index_budget",

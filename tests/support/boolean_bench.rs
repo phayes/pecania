@@ -242,8 +242,8 @@ fn two_bores() {
 // buffer requested in the peak submission and its live source handles.
 // For step two also carry the previous publication and its recapture.
 use mopmesh::workgroup::{
-    Batch, BatchLayout, BuildReport, ClassificationReport, ContactReport, Counts, DESC_WORDS,
-    HEADER_WORDS, InspectionReport, SolidReport, VertexReport, gpu::Preparation,
+    Batch, BatchLayout, BuildReport, ContactReport, Counts, DESC_WORDS, HEADER_WORDS,
+    InspectionReport, SolidReport, SplitLayout, VertexReport, gpu::Preparation,
 };
 fn allocation(l: &BatchLayout) -> u64 {
     let s = l.sizes();
@@ -306,11 +306,14 @@ fn operation(jobs: u32, candidates: u32, slots: u32, capacity: u32, origins: boo
     let l = destination(jobs, capacity);
     let m = u64::from(jobs);
     let f = u64::from(l.sizes().rows.faces);
+    let split = SplitLayout::Compact;
     let pair = 16 * m
         + 8
         + 504 * m * u64::from(candidates)
         + 5 * 64 * m
-        + (1472 + 688 + 12 * u64::from(ClassificationReport::STRIDE)) * m * u64::from(slots);
+        + (split.face_bytes() + split.link_bytes() + 12 * u64::from(split.pieces()))
+            * m
+            * u64::from(slots);
     let prefix = 4 * (HEADER_WORDS as u64 + DESC_WORDS as u64 * m);
     let selection = allocation(&l)
         + prefix

@@ -328,82 +328,7 @@ impl Intersections {
         face_capacity: u32,
         policy: SplitPolicy,
     ) -> Result<Refinement, SetupError> {
-        self.corefine_with(face_capacity, &self.defaults, policy)
-    }
-
-    /// Reuse these exact cuts with the matched 32-corner benchmark
-    /// kernels. Only singleton jobs have base zero in both layouts.
-    /// Keep the original intersection handle and its runtime unchanged.
-    #[cfg(feature = "workgroup-bench")]
-    #[doc(hidden)]
-    pub fn benchmark_wide_singleton(
-        &self,
-        wide: &super::super::Runtime,
-        faces: u32,
-    ) -> Result<Refinement, SetupError> {
-        let bad = SetupError::IncompatibleBenchmarkLayout;
-        if self.exact.len() != 1
-            || self.defaults.device != wide.0.device
-            || !matches!(
-                wide.0.prepared[Stage::Zip as usize].get(),
-                Some(Err(SetupError::IncompatibleBenchmarkLayout))
-            )
-        {
-            return Err(bad);
-        }
-        // Cover both the 1984/1472 face stride and the 59/43 link and
-        // label strides. The kernels infer logical capacity from bytes.
-        let padded = u32::try_from((u64::from(faces.max(1)) * 59).div_ceil(43)).map_err(|_| bad)?;
-        self.corefine_with(padded, &wide.0, SplitPolicy::Compact)
-    }
-
-    fn indexed_verifier<'a>(
-        &self,
-        defaults: &'a super::Defaults,
-        face_capacity: u32,
-        layout: SplitLayout,
-    ) -> Result<Option<&'a super::ReportKernel>, SetupError> {
-        let fits = |threshold: u32| {
-            face_capacity >= threshold && self.triangles.size() / 64 >= u64::from(threshold)
-        };
-        #[cfg(feature = "workgroup-bench")]
-        if let Some((threshold, kernel)) = &defaults.indexed_experiment {
-            return Ok(fits(*threshold).then_some(kernel));
-        }
-        let Some(cache) = &defaults.adaptive_verifier else {
-            return Ok(None);
-        };
-        if !fits(1024) {
-            return Ok(None);
-        }
-        let op = super::Operation::Prepared(Stage::Verify);
-        let lanes = Stage::Verify.lanes(&defaults.device.limits());
-        cache[layout as usize]
-            .get_or_init(|| {
-                super::ReportKernel::with_layout(
-                    &defaults.device,
-                    op,
-                    lanes,
-                    match layout {
-                        SplitLayout::Compact => split_source!("verify_indexed"),
-                        SplitLayout::Wide => split_source!("verify_indexed_wide"),
-                    },
-                    &[],
-                    7,
-                    op.workgroup_bytes(lanes),
-                )
-            })
-            .as_ref()
-            .map(Some)
-            .map_err(Clone::clone)
-    }
-
-    fn corefine_with(
-        &self,
-        face_capacity: u32,
-        defaults: &std::sync::Arc<super::Defaults>,
-        policy: SplitPolicy,
-    ) -> Result<Refinement, SetupError> {
+        let defaults = &self.defaults;
         let layout = policy.layout();
         // These benchmark verifiers install a compact-only row layout
         // and extra bindings. Never pair either with wide face storage.
@@ -512,6 +437,46 @@ impl Intersections {
             eligible_contacts,
             links,
         })
+    }
+    fn indexed_verifier<'a>(
+        &self,
+        defaults: &'a super::Defaults,
+        face_capacity: u32,
+        layout: SplitLayout,
+    ) -> Result<Option<&'a super::ReportKernel>, SetupError> {
+        let fits = |threshold: u32| {
+            face_capacity >= threshold && self.triangles.size() / 64 >= u64::from(threshold)
+        };
+        #[cfg(feature = "workgroup-bench")]
+        if let Some((threshold, kernel)) = &defaults.indexed_experiment {
+            return Ok(fits(*threshold).then_some(kernel));
+        }
+        let Some(cache) = &defaults.adaptive_verifier else {
+            return Ok(None);
+        };
+        if !fits(1024) {
+            return Ok(None);
+        }
+        let op = super::Operation::Prepared(Stage::Verify);
+        let lanes = Stage::Verify.lanes(&defaults.device.limits());
+        cache[layout as usize]
+            .get_or_init(|| {
+                super::ReportKernel::with_layout(
+                    &defaults.device,
+                    op,
+                    lanes,
+                    match layout {
+                        SplitLayout::Compact => split_source!("verify_indexed"),
+                        SplitLayout::Wide => split_source!("verify_indexed_wide"),
+                    },
+                    &[],
+                    7,
+                    op.workgroup_bytes(lanes),
+                )
+            })
+            .as_ref()
+            .map(Some)
+            .map_err(Clone::clone)
     }
 }
 impl Refinement {

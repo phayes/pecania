@@ -1,9 +1,9 @@
 //! Production GPU routes share exact cuts and a single verification per pair.
 use super::super::super::super::Timer;
-use super::diagonals::{corpus_cases, for_batches, same_mesh};
+use super::differences::{corpus_cases, for_batches, measure, same_mesh};
 use super::{Lab, Op, PairStatus, R, S, app, prepare, sat};
 use crate::trials::{Operands, Output};
-use mopmesh::workgroup::{BooleanReport, RefinementFault, SplitPolicy as Policy};
+use mopmesh::workgroup::{RefinementFault, SplitPolicy as Policy};
 
 const POLICIES: [Policy; 3] = [Policy::Compact, Policy::Wide, Policy::Adaptive];
 
@@ -178,22 +178,7 @@ fn batched_width() {
             for k in 0..3 {
                 let m = (round + k * (1 + round / 3 % 2)) % 3;
                 let p = POLICIES[m];
-                let start = timer.start();
-                let mut e = lab.d.create_command_encoder(&Default::default());
-                let c = lab.classify_with(&src, p, &mut e);
-                let out = c.pair.select(Op::Difference, cap).unwrap().encode(&mut e);
-                let raw = app::finish(&lab.d, &lab.q, e, &[out.reports()]);
-                let t = timer.stop(&lab, start, false);
-                assert_eq!(raw.len(), 16 * chunk.len());
-                for (words, expected) in raw.as_chunks::<16>().0.iter().zip(&outputs[m]) {
-                    assert_eq!(
-                        BooleanReport::from_bytes_with_layout(
-                            bytemuck::cast_slice(words),
-                            p.layout()
-                        ),
-                        Some(expected.boolean)
-                    );
-                }
+                let t = measure(&lab, &timer, &src, cap, &outputs[m], p);
                 println!(
                     "WIDTH,{batch},{},{p:?},{round},{:.6},{:.6},{:.6},{:.6},{:.6}",
                     chunk.len(),

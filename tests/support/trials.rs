@@ -35,16 +35,15 @@ pub struct Classified {
 impl Classified {
     /// Drop compact face storage before allocating the retry. Only
     /// the original intersection buffers need to survive the readback.
-    pub fn retry_wide(self, runtime: &Runtime, slots: u32, e: &mut wgpu::CommandEncoder) -> Self {
+    pub fn retry_wide(self, slots: u32, e: &mut wgpu::CommandEncoder) -> Self {
         let Self {
             jobs,
             cuts,
             split,
             pair,
         } = self;
-        assert_eq!(jobs, 1);
         drop((split, pair));
-        let split = cuts.benchmark_wide_singleton(runtime, slots).unwrap();
+        let split = cuts.corefine_with_policy(slots, SplitPolicy::Wide).unwrap();
         let pair = split.classify().unwrap();
         split.encode(e);
         pair.encode(e);
@@ -153,16 +152,11 @@ impl Lab {
         capture: bool,
         e: &mut wgpu::CommandEncoder,
     ) -> Classified {
-        let jobs = (src.jobs.size() / 16) as u32;
         if capture {
             src.positions.mark_written(e);
             src.solid.encode(e);
         }
-        let cuts = src
-            .solid
-            .intersections(&src.jobs, jobs, src.candidates)
-            .unwrap();
-        self.refine(cuts, jobs, src.slots, e)
+        self.classify_with(src, SplitPolicy::Compact, e)
     }
 
     pub fn refine(
@@ -175,7 +169,6 @@ impl Lab {
         self.refine_with(cuts, jobs, slots, SplitPolicy::Compact, e)
     }
 
-    #[cfg(feature = "workgroup-bench")]
     pub fn classify_with(
         &self,
         src: &Operands,

@@ -38,17 +38,14 @@ earlier. The largest face needs 107.
 ### Layout and cost
 
 Each adjacency set fits a 32-bit mask. A 32-vertex triangle can
-contain 59 pieces, within a six-bit piece ID. The [test](../tests/support/seam/batch/corpus/diagonals.rs)
-builds matched split, verify, classify, select and index kernels with
-`bench_wide_split`. The public layout stays fixed. For a single job
-the first row is always zero, so the test reserves enough bytes with
-the compact allocator by multiplying the source face count by 59/43
-and rounding up. This works only for a single pair. Never use this
-runtime for a batch, seam matching, cleanup or attribute transfer.
-The runtime rejects match, zip and cleanup at setup. The comparison
-reads only aggregate reports within the normal decoder limits. It
-stops on a work limit, uncertain classification or a failed Boolean
-after a verified split. None occurred here.
+contain 59 pieces, within a six-bit piece ID. The original singleton
+study allocated compact rows at 59/43 times the source face count,
+rounded up. Base zero let all five experimental consumers use the
+wider stride. This workaround did not support nonzero batch offsets.
+The [current test](../tests/support/seam/batch/corpus/diagonals.rs)
+uses the [production wide layout](boolean_width.md) directly.
+The checks still stop on a work limit, uncertain classification or
+a failed Boolean after a verified split. None occurred here.
 
 | Bytes per reserved face | Compact | Wide |
 |---|---:|---:|

@@ -91,9 +91,10 @@ policies ran in all six orders. Each timing starts with prepared solids
 and includes candidate generation, cuts, all split dispatches, verification,
 classification, selection, final validation and report readback.
 The table sums the per-batch medians. Buffer figures are the largest
-single batch's retained candidate pairs, cuts, reports, faces, links,
-labels and sides. They exclude preparation, temporary scratch and
-output storage.
+single batch's retained candidate pairs, cuts, faces, links, labels,
+sides and three final reports (intersection, verification and
+classification). They exclude the intermediate 64-byte split report
+per job, preparation, temporary scratch and output storage.
 
 | Policy | Valid | Wide jobs | Wall sum | Split GPU sum | Largest retained batch |
 |---|---:|---:|---:|---:|---:|
@@ -131,11 +132,21 @@ short-edge removal and attribute locks at nonzero offsets.
 
 ## Reproduce
 
+The [shared benchmark helpers](../tests/support/seam/batch/corpus/differences.rs)
+select the intersecting size-three placements and use the same
+candidate capacity, report comparison and timer for each policy on
+the same jobs. The [host retry reference](boolean_retry.md#reproduction)
+retains its intermediate report readback. The indexed trace and
+legacy verification controls use the production verifier entry
+point with different WESL features. The Oloid and planet gear fail
+input capture. A separate test requires both to refuse publication
+under all three split policies.
+
 Use the [corpus setup](boolean_corpus.md) and its environment variables.
 For the full matrix include the opt-in Stanford research fixture.
 
 ```sh
 MOPMESH_WIDTH=6 cargo test --locked --release --features workgroup-bench --test flat_cuts corpus::width::batched_width -- --ignored --nocapture --test-threads=1 >width.log 2>&1
 python3 -B tools/boolean_corpus/width.py width.log >width.csv
-cargo test --locked --release --features workgroup-bench --test flat_cuts -- --ignored --nocapture --test-threads=1 corpus::width::wide_operations corpus::width::retry_gate corpus::width::reject_compact cleanup::reused_pair_and_batched_rows booleans::wide_provenance
+cargo test --locked --release --features workgroup-bench --test flat_cuts -- --ignored --nocapture --test-threads=1 corpus::differences::capture_refusals corpus::width::wide_operations corpus::width::retry_gate corpus::width::reject_compact cleanup::reused_pair_and_batched_rows booleans::wide_provenance
 ```

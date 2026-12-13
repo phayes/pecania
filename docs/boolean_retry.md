@@ -62,8 +62,9 @@ The largest absolute volume residual was 2.53 × 10⁻⁷ cubic units.
 We checked union plus intersection against the two input volumes
 added together, and each difference plus intersection against its
 minuend. Recapturing the input made the old cuts stale and produced
-empty output on every pair. A separate setup test rejected a compact
-runtime, overflow in padding, and a two-job request.
+empty output on every pair. The current regression combines all
+recoveries in one batch at nonzero offsets. It also checks that
+compact-only benchmark verifiers reject wide storage.
 
 This control exercises the exact split and classification path. The
 [operation-specific weld study](boolean_boundary.md) measured a
@@ -131,11 +132,14 @@ matched wide splitter, verifier, classifier, selector and indexer.
 Verification and publication checks run in full. No CPU geometry
 is part of the decision.
 
-The benchmark uses the same [singleton padding](boolean_capacity.md#layout-and-cost)
-and report limits as the earlier wide control. The [entry point](../src/workgroup/gpu/prepared/pair.rs)
-requires one job, the same device and a direct-experiment runtime.
-The face range starts at zero. No seam path, cleanup pass, origin
-transfer or batched wide layout is supported by this experiment.
+The original benchmark used the same [singleton padding](boolean_capacity.md#layout-and-cost)
+as the earlier wide control. It required a separate test runtime.
+The [current reference](../tests/support/seam/batch/corpus/retry.rs)
+submits `SplitPolicy::Wide` on the original cuts and shares the
+[production buffers and kernels](boolean_width.md) with the batch
+benchmark. Keeping the host decision here allows the two routing
+methods to be compared. Applications can use the adaptive policy
+without any intermediate report readback.
 
 ## How to read the results
 
@@ -163,13 +167,17 @@ Their frequencies do not estimate a production workload.
 The memory comparison separates two quantities.
 
 - The sum of the retained buffer sizes of the final attempts counts
-  candidate IDs, exact cuts, three reports, face rows, links, regions
-  and membership. It excludes classification scratch and output.
+  candidate IDs, exact cuts, three final reports, face rows, links,
+  regions and membership. It excludes the intermediate split report,
+  classification scratch and output.
 - The sum of requested bytes for the affected arrays includes
   subdivision, links and all three classification arrays, including
-  scratch and the compact attempt on every retry. It uses 2,676 bytes
-  per physical slot, with wide allocations padded up to 59/43 times
-  the number of source faces.
+  scratch and the compact attempt on every retry. The original run
+  used 2,676 bytes per physical slot, with wide allocations padded
+  up to 59/43 times the number of source faces. The current reference
+  uses 2,676 compact or 3,636 wide bytes per source slot. The script
+  recognizes the old logs by their allocation sizes and only emits
+  the historical `padded` column for those runs.
 
 Both sums cover sequential singleton jobs. Peak physical memory and
 the timing of allocation reclamation are unmeasured.
@@ -186,5 +194,5 @@ MOPMESH_RETRIES=4 cargo test --locked --release --features workgroup-bench --tes
   --ignored --nocapture --test-threads=1 corpus::retry::compare_retries > retries.log 2>&1
 python3 tools/boolean_corpus/retry.py retries.log > retry.csv
 cargo test --locked --release --features workgroup-bench --test flat_cuts -- \
-  --ignored --nocapture --test-threads=1 corpus::retry::recovered_operations corpus::retry::reject_mixed_width
+  --ignored --nocapture --test-threads=1 corpus::width::wide_operations corpus::width::reject_compact corpus::width::retry_gate
 ```

@@ -11,6 +11,8 @@ use std::path::Path;
 mod boundary;
 #[path = "corpus/diagonals.rs"]
 mod diagonals;
+#[path = "corpus/differences.rs"]
+mod differences;
 #[path = "corpus/retry.rs"]
 mod retry;
 #[path = "corpus/trace.rs"]

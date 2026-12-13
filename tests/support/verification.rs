@@ -307,21 +307,7 @@ fn contact_shader(root: &str, name: &str) -> String {
 fn variant_shader(root: &str, name: &str, feature: &str) -> String {
     variants(root, name, &[feature])
 }
-fn variants(root: &str, name: &str, features: &[&str]) -> String {
-    let mut resolver = wesl::resolver::StandardResolver::new(root);
-    for package in mopmesh::shader_packages() {
-        resolver.add_package(package);
-    }
-    let mut compiler = wesl::Compiler::default();
-    for &feature in features {
-        compiler.options.features.set(feature, true);
-    }
-    compiler
-        .with_resolver(resolver)
-        .compile_module(&format!("package::{name}").parse().unwrap())
-        .unwrap_or_else(|e| panic!("link {name}: {e}"))
-        .to_string()
-}
+use app::shader_features as variants;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Traversal {
@@ -344,18 +330,12 @@ fn verifier_shader(path: Traversal, once: bool, trace: bool) -> String {
     }
     if path != Traversal::Scan {
         features.push("indexed_verify");
-        variants(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shaders"),
-            "seam_verify",
-            &features,
-        )
-    } else {
-        variants(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
-            "kernels::prepared_verify",
-            &features,
-        )
     }
+    variants(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
+        "kernels::prepared_verify",
+        &features,
+    )
 }
 
 fn schedule(
