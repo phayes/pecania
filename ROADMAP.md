@@ -72,7 +72,7 @@ adds [prepared point queries](docs/prepared_geometry.md#query-a-snapshot)
 using that same capture. A broader verification sweep remains open.
 The [smoothing comparison](docs/smoothing_comparison.md)
 showed why a local quality check matters even when aggregate error improves.
-[Phases 3.6a–l](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
+[Phases 3.6a–m](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
 are complete on Metal. [Two nine-cut tests](docs/repeated_booleans.md)
 use the published boundary at each step. [Measurements](docs/boolean_benchmarks.md)
 show the cost of single-part cuts, independent batches and validation.
@@ -95,10 +95,12 @@ BVHs reduced total time on the dense mixed seam by 30%. Smaller cuts
 often ran fastest with a scan and one contact test per fragment pair.
 The public verifier now scans and shares the exact contact test while
 retaining both directions for topology checks.
-**3.6m** will revisit correspondence across whole boundaries, including
-regions with no reliable anchors, before Checkpoint B.
-Include recapture and output checks when comparing the remaining
-bottlenecks with device workloads. The
+[3.6m](docs/boolean_whole.md) compared whole-boundary refinement and
+zippering. The [combined experiment](docs/boolean_combined.md) welded
+16 of 18 pairs with a wider search, consistent boundary selection
+and the original motion limit. At Checkpoint B, include recapture
+and output checks when comparing the remaining bottlenecks with
+device workloads. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
 still needs hardware.
 
@@ -114,7 +116,7 @@ still needs hardware.
 | 8 | [3.6j. Matched seams](docs/boolean_seams.md) complete on Metal | A known loop saved 27–28% on the larger timed pair. Compare early short-edge removal with postprocessing. |
 | 9 | [3.6k. Early matching and Boolean cleanup](docs/boolean_matching.md) complete on Metal | Early matching saved 34% on the dense pocket and 40% on the uneven one. Use it when drift is acceptable. Keep the final solid checks. |
 | 10 | [3.6l. Partial seam matches](docs/boolean_rounds.md) complete on Metal | Direct transfer saved 23–36% on longer intervals. Independent loops saved about 11–13%. Extra rounds reached the same cases as direct transfer. |
-| 11 | 3.6m. Whole-boundary matching | Test Biermann et al.’s boundary refinement and Schmidt and Brochu’s adaptive zippering separately against 3.6l. |
+| 11 | [3.6m. Whole-boundary matching](docs/boolean_whole.md) complete on Metal | Compared boundary refinement and adaptive zippering against 3.6l. [Combining wider search with boundary selection](docs/boolean_combined.md) recovered five additional welds over wider search alone. |
 | 12 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
 | 13 | [Resume Phase 4 if justified](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
 
@@ -854,8 +856,13 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     math with fast math disabled.
   - Both whole-loop trials welded 11 of 13 pairs. Wider discovery with
     3.6l direct insertion got 10 without increasing permissible travel.
-    Consistent ring selection worked on the offset cutter. These are
-    benchmark controls pending evaluation on more meshes.
+    Consistent ring selection worked on the offset cutter.
+  - [x] [Combine wider discovery with consistent boundary selection](docs/boolean_combined.md)
+    in the same workgroup. The combined matcher welded 11/13 original
+    pairs and all five cases designed to stress offsets and side selection.
+    Wide search alone welded 11/18 overall. Two competing-loop cases
+    still retried exact cutting.
+    Keep this experimental pending broader coverage and quality checks.
 - [ ] **Checkpoint B, after 3.6m.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and

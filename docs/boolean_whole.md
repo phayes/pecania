@@ -1,13 +1,13 @@
 # 3.6m. Whole-boundary matching in one workgroup
 
-**First try a wider search on 3.6l's direct interval matcher.** The
-two whole-loop proposals each welded 11 of 13 test pairs. A wider
-search got 10 of those 11, preserved the per-donor motion budget and
-gave better triangles on the uneven mesh. For the remaining offset
-case a consistent choice of ring alone was enough. No fixture required
-the full curve or zipper algorithm to get a weld that the simpler
-controls could not also produce. The choices were tested separately.
-We have no timing for chaining them.
+**A wider search and a consistent boundary choice explain the gains
+on these 13 pairs.** The two whole-loop proposals each welded 11.
+Widening the direct search got 10 of those 11, preserved the per-donor
+motion budget and gave better triangles on the uneven mesh. For the
+remaining offset case a consistent choice of ring alone was enough.
+The [follow-up benchmark](boolean_combined.md) combines both ideas in
+one early proposal and adds five harder cases. The measurements below
+are the original comparison of the separate strategies.
 
 ## Results
 

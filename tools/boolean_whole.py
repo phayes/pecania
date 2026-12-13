@@ -8,24 +8,26 @@ from pathlib import Path
 
 MODES = "exact single direct wide loops strip curve zipper".split()
 CASES = "regular dense missing sparse mid three uneven both short offset curved nearby dual".split()
+RING_MODES = "exact single direct wide ring inner elect turn combined zipper".split()
+RING_CASES = CASES + "offset_gap offset_chain offset_uneven offset_dense outer".split()
 FIELDS = ("status input_faces rounds paired inserted collapsed seam_checks fallback_checks "
           "max_move shortest_edge min_quality faces volume").split()
 STAGES = "wall match zip cuts split verify check".split()
 
 
-def collect(path, reverse, baseline):
+def collect(path, reverse, baseline, modes=MODES, cases=CASES):
     log = Path(path).read_text()
     if "test result: ok." not in log or "FAILED" in log:
         raise ValueError(f"unsuccessful run in {path}")
     rows = [line.split(",")[1:] for line in log.splitlines() if line.startswith("WHOLE,")]
-    samples, remainder = divmod(len(rows), len(CASES) * len(MODES))
+    samples, remainder = divmod(len(rows), len(cases) * len(modes))
     if remainder or samples < 3:
         raise ValueError(f"incomplete run in {path}")
     stream = iter(rows)
-    for case in CASES:
-        values = {m: [] for m in MODES}
+    for case in cases:
+        values = {m: [] for m in modes}
         for k in range(samples):
-            order = MODES if k == 0 or not reverse else MODES[::-1]
+            order = modes if k == 0 or not reverse else modes[::-1]
             for j in range(len(order)):
                 mode = order[(j + max(0, k - 1)) % len(order)]
                 row = next(stream)
@@ -39,16 +41,17 @@ def collect(path, reverse, baseline):
                     raise ValueError(f"invalid timing in {path}: {row}")
                 if k:
                     values[mode].append(timing)
-        for mode in MODES:
+        for mode in modes:
             medians = [f"{statistics.median(v):.4f}" for v in zip(*values[mode])]
             yield [case, mode, "reverse" if reverse else "forward", samples - 1,
                    *baseline[case, mode], *medians]
 
 
-def main(forward, reverse):
+def main(forward, reverse, combined=False):
     baseline = {}
-    a = list(collect(forward, False, baseline))
-    b = list(collect(reverse, True, baseline))
+    matrix = (RING_MODES, RING_CASES) if combined else (MODES, CASES)
+    a = list(collect(forward, False, baseline, *matrix))
+    b = list(collect(reverse, True, baseline, *matrix))
     if a[0][3] != b[0][3]:
         raise ValueError("different repetition counts")
     writer = csv.writer(sys.stdout, lineterminator="\n")
@@ -59,4 +62,10 @@ def main(forward, reverse):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--combined", action="store_true", help="use the ring and radius comparison")
+    parser.add_argument("forward")
+    parser.add_argument("reverse")
+    main(**vars(parser.parse_args()))

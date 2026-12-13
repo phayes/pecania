@@ -27,6 +27,33 @@ fn runtime(device: &wgpu::Device, curve: bool) -> Runtime {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Ring {
+    Inner,
+    Elected,
+    Corners,
+    Gaps,
+    Narrow,
+    Combined,
+}
+
+fn ring_matcher(device: &wgpu::Device, mode: Ring) -> Runtime {
+    let mut flags = vec!["bench_chains", "bench_ring"];
+    if !matches!(mode, Ring::Narrow) {
+        flags.push("bench_wide_search");
+    }
+    if !matches!(mode, Ring::Inner) {
+        flags.push("bench_side");
+    }
+    if matches!(mode, Ring::Corners | Ring::Narrow | Ring::Combined) {
+        flags.push("bench_turn");
+    }
+    if matches!(mode, Ring::Gaps | Ring::Narrow | Ring::Combined) {
+        flags.push("bench_bridge");
+    }
+    experiment(device, &flags)
+}
+
 fn policy() -> BooleanCleanup {
     BooleanCleanup {
         short_edge: 1. / 64.,
@@ -97,6 +124,55 @@ fn capacity(s: &[Shape; 2]) -> u32 {
     s.iter().map(|m| m.faces.len() as u32).sum::<u32>() + 1400
 }
 
+fn combined_cases() -> Vec<(&'static str, [Shape; 2])> {
+    let mut pairs = cases();
+    let offset = |mut s: [Shape; 2], gap: bool| {
+        for p in &mut s[1].xyz {
+            p[0] += 1. / 128.;
+            if gap && p[2] == -1. / 32. {
+                p[2] = -11. / 128.;
+            }
+        }
+        cleanup::shifted(s)
+    };
+    // Move the inside ring out of reach while leaving the outside
+    // ring feasible. A bias toward either side can lose a valid seam.
+    let mut outer = make(4, 3, false);
+    for p in &mut outer[0].xyz {
+        if p[2] == 0. && p[0].abs().max(p[1].abs()) == 15. / 16. {
+            for v in &mut p[..2] {
+                *v = *v / (15. / 16.) * (14. / 16.);
+            }
+        }
+    }
+    pairs.extend([
+        ("offset_gap", offset(make(4, 3, false), true)),
+        (
+            "offset_chain",
+            offset(adaptive::chains(make(4, 3, false), 3), true),
+        ),
+        (
+            "offset_uneven",
+            offset(adaptive::uneven(make(8, 5, false)), false),
+        ),
+        ("offset_dense", offset(make(16, 3, false), true)),
+        ("outer", cleanup::shifted(outer)),
+    ]);
+    pairs
+}
+
+// Independent of the GPU contact filter and the choice of ring.
+fn vertices_in_reach(s: &[Shape; 2]) -> usize {
+    s[1].xyz
+        .iter()
+        .filter(|b| {
+            s[0].xyz
+                .iter()
+                .any(|a| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>() <= rounds::SNAP.powi(2))
+        })
+        .count()
+}
+
 #[test]
 #[ignore = "strict Metal"]
 fn proposals() {
@@ -104,16 +180,7 @@ fn proposals() {
     let modes = [runtime(&x.lab.d, false), runtime(&x.lab.d, true)];
     for (case, s) in cases() {
         if matches!(case, "missing" | "sparse") {
-            let close = s[1]
-                .xyz
-                .iter()
-                .filter(|b| {
-                    s[0].xyz.iter().any(|a| {
-                        (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>() <= rounds::SNAP.powi(2)
-                    })
-                })
-                .count();
-            assert_eq!(close, if case == "missing" { 0 } else { 4 });
+            assert_eq!(vertices_in_reach(&s), if case == "missing" { 0 } else { 4 });
         }
         let exact = x.run(&s, Op::Difference, capacity(&s), Mode::Exact, true);
         for (index, device) in modes.iter().enumerate() {
@@ -182,8 +249,14 @@ fn guards() {
         Mode::Exact,
         true,
     );
-    for curve in [false, true] {
-        x.lab.runtime = runtime(&x.lab.d, curve);
+    for (name, matcher) in [
+        ("zipper", runtime(&x.lab.d, false)),
+        ("curve", runtime(&x.lab.d, true)),
+        ("combined", ring_matcher(&x.lab.d, Ring::Combined)),
+    ] {
+        // Whole uses the same encode path as Early and reads one extra
+        // proposal report. All three can use it in this untimed test.
+        x.lab.runtime = matcher;
         let locked = x.run(
             &s,
             Op::ReverseDifference,
@@ -216,7 +289,7 @@ fn guards() {
         assert_eq!(
             refused.seam.unwrap().status,
             SeamStatus::Contact,
-            "{curve} {:?}",
+            "{name} {:?}",
             refused.seam
         );
         clean.same(&refused);
@@ -235,10 +308,86 @@ fn guards() {
                 true,
             );
             let m = out.seam.unwrap();
-            assert_eq!(m.status, SeamStatus::Matched, "{curve} {m:?}");
+            assert_eq!(m.status, SeamStatus::Matched, "{name} {m:?}");
             assert!(out.valid());
             assert_eq!(m.inserted, 12);
             early::correspondence(&out, &s);
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal"]
+fn combined_welds_and_retries() {
+    let mut x = Experiment::new();
+    let d = &x.lab.d;
+    let combined = ring_matcher(d, Ring::Combined);
+    let wide = experiment(d, &["bench_chains", "bench_wide_search"]);
+    let narrow = ring_matcher(d, Ring::Narrow);
+    let inner = ring_matcher(d, Ring::Inner);
+    let gaps = ring_matcher(d, Ring::Gaps);
+    let corners = ring_matcher(d, Ring::Corners);
+    for (case, s) in combined_cases() {
+        if matches!(case, "offset_gap" | "offset_chain" | "offset_dense") {
+            assert_eq!(vertices_in_reach(&s), 0, "{case}");
+        }
+        let cap = capacity(&s);
+        let exact = x.run(&s, Op::Difference, cap, Mode::Exact, true);
+        let weld = Mode::Early(rounds::SNAP, policy(), None);
+        x.lab.runtime = combined.clone();
+        let out = x.run(&s, Op::Difference, cap, weld, true);
+        let m = out.seam.unwrap();
+        assert!(out.valid() && exact.valid(), "{case} {m:?}");
+        if matches!(case, "nearby" | "dual") {
+            assert_eq!(m.status, SeamStatus::Incomplete);
+            exact.same(&out);
+            continue;
+        }
+        assert_eq!(m.status, SeamStatus::Matched, "{case} {m:?}");
+        assert!(m.max_move <= rounds::SNAP);
+        assert!((out.volumes[0] - exact.volumes[0]).abs() < 1e-6);
+        early::correspondence(&out, &s);
+        match case {
+            "offset_gap" | "offset_chain" => {
+                assert_eq!(m.paired, 16);
+                assert_eq!(m.inserted, if case == "offset_chain" { 12 } else { 0 });
+                // The two controls each fail for a different reason. In
+                // particular, a rejected packed chain must not leave
+                // extra links in the unused tail of the exact rows.
+                for (matcher, reason) in [
+                    (&wide, SeamStatus::Topology),
+                    (&narrow, SeamStatus::Incomplete),
+                ] {
+                    x.lab.runtime = matcher.clone();
+                    let retry = x.run(&s, Op::Difference, cap, weld, true);
+                    let p = retry.seam.unwrap();
+                    assert_eq!(p.status, reason);
+                    assert_eq!((m.contacts, m.candidates), (p.contacts, p.candidates));
+                    if case == "offset_chain" && reason == SeamStatus::Topology {
+                        assert!(p.inserted > 0);
+                    }
+                    exact.same(&retry);
+                }
+            }
+            "offset_dense" => {
+                assert_eq!((m.paired, m.inserted), (64, 0));
+                for (matcher, paired) in [(&gaps, 62), (&corners, 63)] {
+                    x.lab.runtime = matcher.clone();
+                    let retry = x.run(&s, Op::Difference, cap, weld, true);
+                    assert_eq!(retry.seam.unwrap().paired, paired);
+                    exact.same(&retry);
+                }
+            }
+            "uneven" => assert_eq!((m.short_collapses, m.inserted), (32, 0)),
+            "both" => assert_eq!(m.inserted, 2),
+            "outer" => {
+                assert_eq!((m.paired, m.inserted), (16, 0));
+                x.lab.runtime = inner.clone();
+                let retry = x.run(&s, Op::Difference, cap, weld, true);
+                assert_eq!(retry.seam.unwrap().status, SeamStatus::Distortion);
+                exact.same(&retry);
+            }
+            _ => {}
         }
     }
 }
@@ -248,8 +397,18 @@ fn guards() {
 #[test]
 #[ignore = "strict Metal, set MOPMESH_WHOLE to timed repetitions"]
 fn profile() {
+    compare("MOPMESH_WHOLE", false);
+}
+
+#[test]
+#[ignore = "strict Metal, set MOPMESH_COMBINED to timed repetitions"]
+fn combined_profile() {
+    compare("MOPMESH_COMBINED", true);
+}
+
+fn compare(variable: &str, combined: bool) {
     use super::super::Timer;
-    let Ok(repeats) = std::env::var("MOPMESH_WHOLE") else {
+    let Ok(repeats) = std::env::var(variable) else {
         return;
     };
     let repeats = repeats.parse::<usize>().unwrap();
@@ -259,7 +418,7 @@ fn profile() {
     let timer = Timer::new(d);
     let passes = rounds::Loops::new(d);
     let standard = benchmark::validation(d, [256; 2]).unwrap();
-    let modes = [
+    let mut modes = vec![
         ("exact", standard.clone()),
         ("single", standard),
         ("direct", rounds::with_widths(d, Some(0), [256; 2])),
@@ -267,15 +426,26 @@ fn profile() {
             "wide",
             experiment(d, &["bench_chains", "bench_wide_search"]),
         ),
-        ("loops", rounds::with_widths(d, None, [256; 2])),
-        (
+    ];
+    if combined {
+        modes.extend([
+            ("ring", ring_matcher(d, Ring::Narrow)),
+            ("inner", ring_matcher(d, Ring::Inner)),
+            ("elect", ring_matcher(d, Ring::Elected)),
+            ("turn", ring_matcher(d, Ring::Corners)),
+            ("combined", ring_matcher(d, Ring::Combined)),
+        ]);
+    } else {
+        modes.push(("loops", rounds::with_widths(d, None, [256; 2])));
+        modes.push((
             "strip",
             experiment(d, &["bench_chains", "bench_boundary", "bench_strip"]),
-        ),
-        ("curve", runtime(d, true)),
-        ("zipper", runtime(d, false)),
-    ];
-    for (case, s) in cases() {
+        ));
+        modes.push(("curve", runtime(d, true)));
+    }
+    modes.push(("zipper", runtime(d, false)));
+    let inputs = if combined { combined_cases() } else { cases() };
+    for (case, s) in inputs {
         let mut reference = Vec::<super::ResultMesh>::new();
         let rows = s.iter().map(|m| m.faces.len() as u32).sum::<u32>();
         for k in 0..=repeats {
@@ -291,7 +461,8 @@ fn profile() {
                 let mode = match *name {
                     "exact" => Mode::Exact,
                     "loops" => Mode::Loops(&passes, policy()),
-                    "single" | "direct" | "wide" => Mode::Early(rounds::SNAP, policy(), None),
+                    "single" | "direct" | "wide" | "ring" | "inner" | "elect" | "turn"
+                    | "combined" => Mode::Early(rounds::SNAP, policy(), None),
                     _ => Mode::Whole(rounds::SNAP, policy(), None),
                 };
                 let start = timer.start();

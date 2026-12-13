@@ -41,8 +41,9 @@ fn mark(w:Work,i:u32,a:SourceTriangle,b:SourceTriangle) {
         }
     }
 }
-fn inside(w:Work,c:u32)->bool {
-    return atomicLoad(&(*w)[base+(*w)[base+c].id].start)==0u;
+fn selected(w:Work,c:u32,side:vec2u)->bool {
+    let v=(*w)[base+c].id;
+    return atomicLoad(&(*w)[base+v].start)==side[u32(v>=border)];
 }
 
 public fn observe(w:Work,p:u32,ids:vec2u,a:SourceTriangle,b:SourceTriangle,
@@ -477,8 +478,9 @@ fn zipper(w:Work,snap:f32,short_limit:f32,out:ptr<function,SeamReport>,
     return LIMIT;
 }
 
-public fn propose(w:Work,snap:f32,short_limit:f32,out:ptr<function,SeamReport>,
-                  ctx:WorkgroupContext)->u32 {
+// Local status and sample count. All votes must be visible before
+// extraction. The direct matcher consumes the sparse rings as-is.
+public fn select_rings(w:Work,side:vec2u,ctx:WorkgroupContext)->vec2u {
     var error=PENDING;
     var local=0u;
     for (var v=ctx.index;v<spare;v+=WORKGROUP_SIZE) {
@@ -486,17 +488,19 @@ public fn propose(w:Work,snap:f32,short_limit:f32,out:ptr<function,SeamReport>,
         let head=atomicLoad(&(*w)[s].head);
         (*w)[s].live=0u;
         if head==INVALID {continue;}
-        (*w)[s].point=(*w)[base+head].original;
-        (*w)[s].low=(*w)[s].point;
+        @if(bench_boundary) {
+            (*w)[s].point=(*w)[base+head].original;
+            (*w)[s].low=(*w)[s].point;
+        }
         var a=INVALID;
         var b=INVALID;
         for (var c=head;c!=INVALID;c=(*w)[base+c].next) {
-            if atomicLoad(&(*w)[base+c/3u].touched)==0u || !inside(w,c) {continue;}
-            if inside(w,following(c)) && !inside(w,previous(c)) {
+            if atomicLoad(&(*w)[base+c/3u].touched)==0u || !selected(w,c,side) {continue;}
+            if selected(w,following(c),side) && !selected(w,previous(c),side) {
                 if b!=INVALID {error=INCOMPLETE;}
                 b=(*w)[base+following(c)].id;
             }
-            if inside(w,previous(c)) && !inside(w,following(c)) {
+            if selected(w,previous(c),side) && !selected(w,following(c),side) {
                 if a!=INVALID {error=INCOMPLETE;}
                 a=(*w)[base+previous(c)].id;
             }
@@ -508,9 +512,16 @@ public fn propose(w:Work,snap:f32,short_limit:f32,out:ptr<function,SeamReport>,
         (*w)[s].live=1u;
         local++;
     }
+    return vec2u(error,local);
+}
+
+public fn propose(w:Work,snap:f32,short_limit:f32,out:ptr<function,SeamReport>,
+                  ctx:WorkgroupContext)->u32 {
+    let rings=select_rings(w,vec2u(),ctx);
+    let local=rings.y;
     let scan=inclusive_scan_sum_total(local,ctx);
     count=scan.total;
-    let broken=reduce_max_u32(error,ctx);
+    let broken=reduce_max_u32(rings.x,ctx);
     if broken!=0u || count<6u {return INCOMPLETE;}
     if count>256u {return LIMIT;}
     var rank=scan.through-local;

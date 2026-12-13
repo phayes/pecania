@@ -30,6 +30,7 @@ import super::super::workgroup::verify_split::{Neighbors,piece_id};
 var<private> base:u32;
 var<private> na:u32;
 var<private> rows:u32;
+@if(bench_chains) var<private> emitted_end:u32;
 fn head(v:u32)->u32 {return atomicLoad(&work[base+v].start);}
 fn next(c:u32)->u32 {return work[base+c].successor;}
 fn id(c:u32)->u32 {return work[base+c].mapped;}
@@ -240,6 +241,7 @@ fn check(m:u32,ctx:WorkgroupContext)->SeamReport {
         r.status=LIMIT;
         return r;
     }
+    @if(bench_chains) emitted_end=n;
     var dst=queue.through-moved;
     for (var i=ctx.index;i<n;i+=WORKGROUP_SIZE) {
         if work[base+i].live!=0u && work[base+i].changed!=0u {
@@ -302,6 +304,16 @@ fn prepared_zip(ctx:WorkgroupContext,@builtin(workgroup_id) group:vec3u) {
     let m=group.x;
     let r=check(m,ctx);
     storageBarrier();
+    @if(bench_chains) if r.status!=MATCHED {
+        // Retry replaces all face rows, but writes only the links for
+        // live exact pieces. Erase the extra links a failed chain may
+        // have published beyond that range. Each packed child owns one.
+        for (var i=rows+ctx.index;i<emitted_end;i+=WORKGROUP_SIZE) {
+            if work[base+i].live==0u {continue;}
+            let address=identifier(i);
+            links[base/6u+(address>>6u)].links[address&63u]=vec4u();
+        }
+    }
     if ctx.index==0u {
         // Only this pair's fallback dispatches see the masked candidate
         // header. They do no cuts, subdivision or verification on a match.

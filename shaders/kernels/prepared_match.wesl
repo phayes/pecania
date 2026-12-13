@@ -11,7 +11,7 @@ import super::super::workgroup::prepared::{PreparedDesc,FaceFeatures};
 import super::super::workgroup::projection::{SourceTriangle,HIT,source_triangle};
 import super::super::workgroup::triangle::point_supported;
 import super::super::workgroup::cuts::feature_id;
-import super::super::workgroup::seam_boundary::{begin_boundary,observe,propose,bracket};
+import super::super::workgroup::seam_boundary::{begin_boundary,observe,select_rings,propose,bracket};
 import super::super::workgroup::contact::{triangle_contact,DISJOINT,CONTACT};
 import super::super::workgroup::pair::{PairReport,CANDIDATES,pair_current};
 import super::super::workgroup::cleanup::{following,previous};
@@ -31,6 +31,8 @@ import super::super::workgroup::seam::{Slot,SeamReport,PAIRED,SHORT,SIMPLIFY,INS
 // Boundary proposals use the chain workspace initialization, packed
 // children and bidirectional synthetic links as a single layout.
 @if(bench_boundary && !bench_chains) const_assert false;
+@if(bench_ring && (!bench_chains || bench_boundary || bench_curve)) const_assert false;
+@if((bench_side || bench_turn || bench_bridge) && !bench_ring) const_assert false;
 
 var<private> base: u32;
 var<private> na: u32;
@@ -164,6 +166,12 @@ fn priority(v:u32,d2:f32,radius:f32)->u32 {
     return (u32(spare)<<31u) | (u32(min(1.,d2/radius)*16382.)<<17u) | (u32(flat)<<16u) | v;
 }
 
+@if(bench_ring)
+fn ring_edge(v:u32,u:u32)->bool {
+    return work[base+v].live!=0u &&
+        (work[base+v].mapped==u || work[base+v].successor==u);
+}
+
 // A surplus vertex lies between the two retained samples of a broken
 // interval. Their partners must already form one edge on the other side.
 fn interval(v:u32)->vec2u {
@@ -171,12 +179,14 @@ fn interval(v:u32)->vec2u {
     var b=INVALID;
     for (var c=head(v);c!=INVALID;c=next(c)) {
         let u=id(following(c));
+        @if(bench_ring) if !ring_edge(v,u) {continue;}
         if !reciprocal(u) {continue;}
         if b!=INVALID {return vec2u(INVALID);}
         b=a;
         a=u;
     }
     if b==INVALID || neighbor(a,b) || !neighbor(partner(a),partner(b)) {return vec2u(INVALID);}
+    @if(bench_ring) if !ring_edge(partner(a),partner(b)) {return vec2u(INVALID);}
     let x=pos(v)-pos(a);
     let y=pos(v)-pos(b);
     // The triangle on either side of the interval can also supply a
@@ -195,24 +205,81 @@ fn discover(i:u32,j:u32)->u32 {
     if relation!=CONTACT {return 2u;}
     atomicStore(&work[base+i].touched,1u);
     atomicStore(&work[base+j].touched,1u);
-    // Search-only control. Both vertices can travel snap. Keep the
-    // unchanged individual budgets in project_pair and final staging.
-    @if(bench_wide_search) let radius=4.*options.snap*options.snap;
-    @if(!bench_wide_search) let radius=options.snap*options.snap;
+    vote(i,j,false);
+    return 1u;
+}
+
+// Search-only control. Both vertices can travel snap. Keep the
+// unchanged individual budgets in project_pair and final staging.
+fn radius_squared()->f32 {
+    @if(bench_wide_search) return 4.*options.snap*options.snap;
+    @if(!bench_wide_search) return options.snap*options.snap;
+}
+
+fn vote(i:u32,j:u32,filtered:bool) {
+    let radius=radius_squared();
     for (var k=0u;k<3u;k++) {
         let v=id(3u*i+k);
+        @if(bench_ring) if filtered && work[base+v].live==0u {continue;}
         let p=work[base+3u*i+k].original;
         for (var l=0u;l<3u;l++) {
             let u=id(3u*j+l);
+            @if(bench_ring) if filtered && work[base+u].live==0u {continue;}
             let d=p-work[base+3u*j+l].original;
             let d2=dot(d,d);
             if d2>radius {continue;}
             // Quantization only orders proposals. Recheck true travel.
-            atomicMin(&work[base+v].best,priority(u,d2,radius));
-            atomicMin(&work[base+u].best,priority(v,d2,radius));
+            // A corner can be closer to a sample just around the bend
+            // than to its mate. Rank unlike turns as spare candidates.
+            @if(bench_turn) let penalty=u32(filtered && d2>0. &&
+                work[base+v].changed!=work[base+u].changed)<<31u;
+            @if(!bench_turn) let penalty=0u;
+            atomicMin(&work[base+v].best,priority(u,d2,radius)|penalty);
+            atomicMin(&work[base+u].best,priority(v,d2,radius)|penalty);
         }
     }
-    return 1u;
+}
+
+// The initial unrestricted reciprocal pairs vote for one side per
+// operand. A split decision along a loop can alternate between two
+// rings and break its connectivity. Prefer the inner side on a tie.
+@if(bench_side)
+fn chosen_sides(ctx:WorkgroupContext)->vec2u {
+    var outside=vec2u();
+    var pairs_found=0u;
+    for (var v=ctx.index;v<3u*na;v+=WORKGROUP_SIZE) {
+        if !reciprocal(v) {continue;}
+        outside.x+=atomicLoad(&work[base+v].start);
+        outside.y+=atomicLoad(&work[base+partner(v)].start);
+        pairs_found++;
+    }
+    let total=reduce_sum_u32(pairs_found,ctx);
+    let a=reduce_sum_u32(outside.x,ctx);
+    let b=reduce_sum_u32(outside.y,ctx);
+    return vec2u(u32(2u*a>total),u32(2u*b>total));
+}
+
+// If both sides are missing a single partner between the same two
+// anchors, ring adjacency can supply a unique candidate even when
+// its own incident triangles did not meet. Require a two-way choice.
+@if(bench_bridge)
+fn between_anchors(v:u32)->u32 {
+    if reciprocal(v) {return INVALID;}
+    let a=work[base+v].mapped;
+    let b=work[base+v].successor;
+    if !reciprocal(a) || !reciprocal(b) {return INVALID;}
+    let x=partner(a);
+    let y=partner(b);
+    var found=INVALID;
+    for (var j=0u;j<2u;j++) {
+        let u=select(work[base+x].mapped,work[base+x].successor,j!=0u);
+        if !ring_edge(u,y) || reciprocal(u) {continue;}
+        let d=pos(v)-pos(u);
+        if dot(d,d)>radius_squared() {continue;}
+        if found!=INVALID {return INVALID;}
+        found=u;
+    }
+    return found;
 }
 
 fn directed(a:u32,b:u32)->u32 {
@@ -281,6 +348,7 @@ fn chain(forward:u32,n:u32,budget:ptr<function,u32>)->vec2u {
     let x=id(forward);
     let y=id(following(forward));
     if x>=y || !reciprocal(x) || !reciprocal(y) {return vec2u();}
+    @if(bench_ring) if !ring_edge(x,y) {return vec2u();}
     let a=partner(x);
     let b=partner(y);
     if neighbor(a,b) {return vec2u();}
@@ -300,6 +368,7 @@ fn chain(forward:u32,n:u32,budget:ptr<function,u32>)->vec2u {
         var at=0.;
         for (var c=head(v);c!=INVALID;c=next(c)) {
             let u=id(following(c));
+            @if(bench_ring) if !ring_edge(v,u) {continue;}
             if u!=b && reciprocal(u) {continue;}
             let t=select(dot(pos(u)-pos(a),axis)/length2,1.,u==b);
             if !(t>progress && (t<1. || u==b)) {continue;}
@@ -539,9 +608,18 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     out.faces_b=b.faces;
     if n>min(cap,MAX_ROWS) || r.count>262144u ||
             a.source.vertices>3u*na || b.source.vertices>3u*b.faces {out.status=LIMIT;return out;}
-    @if(bench_boundary) {
+    @if(bench_boundary || bench_ring) {
         begin_boundary(base,na,n);
         @if(bench_curve) if r.count>3u*n {out.status=LIMIT;return out;}
+    }
+    @if(bench_ring) {
+        // One bit per box candidate in the unused zip valence field.
+        // The certifier initializes its own valences after matching.
+        let words=(r.count+31u)/32u;
+        if words>6u*n {out.status=LIMIT;return out;}
+        for (var j=ctx.index;j<words;j+=WORKGROUP_SIZE) {
+            atomicStore(&work[base+j].valence,0u);
+        }
     }
     for (var v=ctx.index;v<3u*n;v+=WORKGROUP_SIZE) {
         let slot=base+v;
@@ -594,10 +672,14 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     var hits=0u;
     for (var p=ctx.index;p<r.count;p+=WORKGROUP_SIZE) {
         let ids=pairs[r.base+p];
-        @if(!bench_boundary) let hit=discover(ids.x,na+ids.y);
-        @if(bench_boundary) let hit=observe(&work,p,ids,
+        @if(!bench_boundary && !bench_ring) let hit=discover(ids.x,na+ids.y);
+        @if(bench_boundary || bench_ring) let hit=observe(&work,p,ids,
             triangles[source(ids.x)],triangles[start_b+ids.y],
             features[source(ids.x)],features[start_b+ids.y],r.units);
+        @if(bench_ring) if hit==1u {
+            @if(bench_side) vote(ids.x,na+ids.y,false);
+            atomicOr(&work[base+p/32u].valence,1u<<(p%32u));
+        }
         if hit==2u {error=INCOMPLETE;}
         hits+=u32(hit==1u);
     }
@@ -606,6 +688,51 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     storageBarrier();
     if scratch_max_missing(ctx)!=0u {out.status=LIMIT;return out;}
     if failed!=0u || out.contacts==0u {out.status=INCOMPLETE;return out;}
+    @if(bench_ring) {
+        // Finish all incident plane votes before ranking. Replay only
+        // the original contacting pairs, without another contact test.
+        @if(bench_side) let sides=chosen_sides(ctx);
+        @if(!bench_side) let sides=vec2u();
+        let rings=select_rings(&work,sides,ctx);
+        let broken=reduce_max_u32(rings.x,ctx);
+        storageBarrier();
+        if scratch_max_missing(ctx)!=0u {out.status=LIMIT;return out;}
+        if broken!=0u {out.status=broken;return out;}
+        // Exterior marks are dead. The chain pass uses start for
+        // exclusive claims, including on an elected outer ring.
+        for (var v=ctx.index;v<3u*n;v+=WORKGROUP_SIZE) {
+            let s=base+v;
+            @if(bench_side) atomicStore(&work[s].best,INVALID);
+            if work[s].live==0u {continue;}
+            atomicStore(&work[s].start,0u);
+            @if(bench_turn) {
+                let incoming=pos(v)-pos(work[s].mapped);
+                let outgoing=pos(work[s].successor)-pos(v);
+                work[s].changed=u32(dot(normalize(incoming),normalize(outgoing))<0.5);
+            }
+        }
+        storageBarrier();
+        for (var p=ctx.index;p<r.count;p+=WORKGROUP_SIZE) {
+            if (atomicLoad(&work[base+p/32u].valence)&(1u<<(p%32u)))==0u {continue;}
+            let ids=pairs[r.base+p];
+            vote(ids.x,na+ids.y,true);
+        }
+        storageBarrier();
+        @if(bench_bridge) {
+            // All votes are now fixed. Reuse the turn flag for one
+            // parallel proposal per vertex, then publish mutual pairs.
+            for (var v=ctx.index;v<3u*n;v+=WORKGROUP_SIZE) {
+                if work[base+v].live!=0u {work[base+v].changed=between_anchors(v);}
+            }
+            storageBarrier();
+            for (var v=ctx.index;v<3u*n;v+=WORKGROUP_SIZE) {
+                if work[base+v].live==0u {continue;}
+                let u=work[base+v].changed;
+                if u!=INVALID && work[base+u].changed==v {atomicStore(&work[base+v].best,u);}
+            }
+            storageBarrier();
+        }
+    }
     @if(bench_boundary) {
         let decision=whole(n,&out,ctx);
         if decision!=PENDING {out.status=decision;return out;}
@@ -667,8 +794,12 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
         if head(v)==INVALID || reciprocal(v) {continue;}
         @if(bench_chains) if work[base+v].kind==INSERT {continue;}
         work[base+v].point=pos(v);
+        @if(bench_ring) if work[base+v].live==0u {continue;}
         let ends=interval(v);
-        if ends.x==INVALID {continue;}
+        if ends.x==INVALID {
+            @if(bench_ring) error=max(error,INCOMPLETE);
+            continue;
+        }
         let u=ends.x;
         // Link, normal and attribute tests, including a possible veto
         // followed by a second attribute check for splitting instead.
