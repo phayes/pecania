@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>pecania · Starfield</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#101c32;--blue:#065b80;--paper:#f4f3ef;--line:#dcdedc;--night:#070d1e}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
+main{max-width:1310px;margin:auto;padding:18px 3vw 28px}
+header,.row,.stagebar,.slider label{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{margin-bottom:18px}
+h1{font:normal 32px/1 Didot,Georgia,serif;letter-spacing:.08em;margin:0}h1 span{display:inline-block;font:600 11px system-ui;letter-spacing:.16em;margin-left:18px;vertical-align:middle;text-transform:uppercase;color:#536272}
+button,select{color:inherit;font:inherit;cursor:pointer;border:0;background:transparent}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #2d9eca;outline-offset:3px}
+#download{background:var(--ink);color:#fff;border-radius:7px;padding:11px 18px;font-weight:600}
+#download:hover{background:#184866}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 345px;overflow:hidden;border:1px solid var(--line);border-radius:14px;background:white}
+#stage{display:flex;flex-direction:column;justify-content:center;position:relative;background:var(--night);min-width:0;color:#dde9f5}
+#stage.white{background:white;color:var(--ink)}
+#art{display:grid;place-items:center}
+#art svg{display:block;width:100%;height:auto;max-height:max(550px,calc(100vh - 166px))}
+.stagebar{padding:15px 21px;gap:4px;font-size:12px}
+#count{font-variant-numeric:tabular-nums}
+#stage button{font-weight:550;padding:6px 8px;opacity:.68}
+#stage button[aria-pressed=true]{opacity:1;text-decoration:underline;text-underline-offset:5px}
+aside{padding:22px 24px;border-left:1px solid var(--line)}
+h2{font-size:16px;font-weight:650;margin:0}
+#reset{font-size:13px;font-weight:600;color:var(--blue);padding:3px 0}
+#presets{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:13px 0 18px}
+#presets button{display:flex;align-items:center;gap:9px;text-align:left;padding:11px 9px;border:1px solid var(--line);border-radius:6px;font-size:13px;font-weight:550;white-space:nowrap}
+#presets b{color:#a74a0a}
+#presets button:hover{border-color:#677788}
+#presets [aria-pressed=true]{background:#102039;color:white;border-color:#102039}
+#presets [aria-pressed=true] b{color:#ffc565}
+.slider{margin:14px 0}
+.slider label,.shape{font-size:13px;font-weight:560}
+output{font-variant-numeric:tabular-nums;color:var(--blue);font-weight:550}
+input{accent-color:#155c78;cursor:pointer}
+input[type=range]{display:block;width:100%;margin:9px 0 0;height:15px}
+input[type=checkbox]{width:16px;height:16px;margin:0}
+select{border:1px solid var(--line);border-radius:5px;padding:6px 5px}
+p{color:#61707f;font-size:12px;margin:7px 0 0}
+.checks{padding-top:5px;border-top:1px solid var(--line)}
+.checks label{display:flex;gap:9px;align-items:center;margin-top:11px;cursor:pointer;font-size:13px}
+details{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
+summary{cursor:pointer;color:var(--blue);font-weight:600;font-size:13px}
+#command{display:block;user-select:all;overflow-wrap:anywhere;padding:10px;background:var(--paper);border-radius:5px;margin-top:7px;font-size:12px}
+footer{display:flex;justify-content:space-between;flex-wrap:wrap;gap:5px;color:#536272;font-size:12px;margin-top:12px}
+[hidden]{display:none!important}
+@media(max-width:820px){main{padding:14px}header{margin-bottom:14px}.layout{display:block}aside{border-left:0;border-top:1px solid var(--line);padding:18px}#art svg{max-height:55vh}.stagebar{padding:7px 10px}#stage button{padding:5px}h1{font-size:28px}h1 span{display:block;font-size:9px;margin:5px 0 0}#download{font-size:13px;padding:10px 13px}#presets button{padding:9px 6px}}
+</style>
+<main>
+<header><h1>pecanıa <span>Starfield</span></h1><button id="download">Download SVG ↓</button></header>
+<div class="layout">
+<div id="stage">
+<div id="art"></div>
+<div class="stagebar"><span id="count" aria-live="polite"></span><div><button id="navy" aria-pressed="true">Navy</button><button id="white" aria-pressed="false">White</button></div></div>
+</div>
+<aside>
+<div class="row"><h2>Sky styles</h2><button id="reset">Reset</button></div>
+<div id="presets"></div>
+<div class="slider">
+<label for="limit">Magnitude cutoff <output for="limit"></output></label>
+<input id="limit" type="range" min="2" max="13.6" step=".1">
+<p>Move left for brighter stars only. Far right includes the entire catalogue crop.</p>
+</div>
+<div class="row shape"><label for="style">Bright stars</label><select id="style"><option value="round">Round</option><option value="four">Four points</option><option value="eight">Eight points</option></select></div>
+<div class="slider" id="threshold"><label for="accent">Stylize through <output for="accent"></output></label><input id="accent" type="range" min="2.1" max="6.5" step=".1"></div>
+<div class="slider"><label for="size">Star size <output for="size"></output></label><input id="size" type="range" min="45" max="180" step="1"></div>
+<div class="slider"><label for="light">Star brightness <output for="light"></output></label><input id="light" type="range" min="15" max="100" step="1"></div>
+<div class="checks">
+<label><input type="checkbox" id="clear" checked> Keep lettering clear</label>
+<label><input type="checkbox" id="throughMesh"> Show stars through the mesh</label>
+<label><input type="checkbox" id="hide"> Compare with Checkpoint E</label>
+</div>
+<details><summary>Python command</summary>
+<p>Run from the repository root to reproduce this SVG download.</p>
+<code id="command"></code></details>
+</aside></div>
+<footer><span>AT-HYG v3.2 · 51,030 background stars · Apparent visual magnitude</span><span>SVG exports keep the navy disc and transparent exterior.</span></footer>
+</main>
+<script>
+/*DRAW*/
+const presets=/*PRESETS*/;
+const initial=presets.find(p=>p.id===/*DEFAULT*/);
+const data=/*DATA*/;
+const el=id=>document.getElementById(id);
+const sliders=['limit','accent','size','light'];
+let current;
+function settings(){
+  const opts={style:el('style').value};
+  sliders.forEach(k=>opts[k]=Number(el(k).value));
+  if(opts.limit===13.6) opts.limit=18;
+  for(const k of ['clear','throughMesh','hide']) opts[k]=el(k).checked;
+  return opts;
+}
+function command(opts){
+  const flags=opts.hide?['--checkpoint-e']:[
+    '--limit',opts.limit===18?'all':opts.limit,'--style',opts.style,'--accent',opts.accent,
+    '--size',opts.size,'--brightness',opts.light,
+    opts.clear?'--clear-lettering':'--no-clear-lettering',
+    opts.throughMesh?'--through-mesh':'--no-through-mesh'
+  ];
+  return ['python3','-B','misc/logo/pecania/sky/build.py',...flags,'-o','pecania.svg'].join(' ');
+}
+function draw(){
+  const opts=settings();
+  el('command').textContent=command(opts);
+  for(const k of sliders){
+    const v=opts[k];
+    const formatted=k==='limit'||k==='accent'?(v===18?'All':'≤ '+v.toFixed(1)):v+'%';
+    document.querySelector('output[for='+k+']').value=formatted;
+  }
+  el('threshold').hidden=opts.style==='round';
+  current=render(data,opts);
+  el('count').textContent=opts.hide?'Checkpoint E':current.count.toLocaleString('en-CA')+' stars before masking';
+  el('art').innerHTML=current.svg;
+  presets.forEach(p=>el(p.id).setAttribute('aria-pressed',!opts.hide&&Object.keys(p).every(k=>!(k in opts)||p[k]===opts[k])));
+}
+function apply(p){
+  for(const k of sliders) el(k).value=p[k];
+  el('style').value=p.style;
+  for(const k of ['clear','throughMesh','hide']) el(k).checked=p[k];
+  draw();
+}
+for(const p of presets){
+  const btn=document.createElement('button');
+  btn.id=p.id;
+  btn.innerHTML='<b>'+p.id+'</b>'+p.name;
+  btn.onclick=()=>apply(p);
+  el('presets').append(btn);
+}
+for(const field of document.querySelectorAll('input,select')) field.oninput=()=>{
+  if(field.id!=='hide')el('hide').checked=false;
+  draw();
+};
+function surface(white){
+  el('stage').classList.toggle('white',white);
+  el('white').setAttribute('aria-pressed',white);
+  el('navy').setAttribute('aria-pressed',!white);
+}
+el('white').onclick=()=>surface(true);
+el('navy').onclick=()=>surface(false);
+el('reset').onclick=()=>{surface(false);apply(initial)};
+el('download').onclick=()=>{
+  const opts=settings();
+  const url=URL.createObjectURL(new Blob([current.svg],{type:'image/svg+xml;charset=utf-8'}));
+  const a=document.createElement('a');
+  a.href=url;
+  a.download=opts.hide?'pecania-orbit.svg':'pecania-'+opts.style+'-'+(opts.limit===18?'all':opts.limit.toFixed(1))+'.svg';
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),5000);
+};
+apply(initial);
+</script>
+</html>
