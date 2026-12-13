@@ -86,6 +86,46 @@ pub fn split_experiment(device: &wgpu::Device, source: &str) -> Result<Runtime, 
     Ok(runtime)
 }
 
+/// Test-only matched shader set for one direct Boolean. The caller must
+/// supply the matching allocation and may not use other face consumers
+/// (seams, cleanup or transfer) with the resulting runtime.
+pub fn direct_experiment(
+    device: &wgpu::Device,
+    source: impl Fn(&str) -> String,
+) -> Result<Runtime, SetupError> {
+    let runtime = Runtime::new(device);
+    // Do not lazily compile compact face consumers on this runtime.
+    for stage in [Stage::Match, Stage::Zip, Stage::Cleanup] {
+        runtime.0.prepared[stage as usize]
+            .set(Err(SetupError::IncompatibleBenchmarkLayout))
+            .expect("fresh runtime");
+    }
+    for stage in [
+        Stage::Corefine,
+        Stage::Verify,
+        Stage::Classify,
+        Stage::Select,
+        Stage::Index,
+    ] {
+        let lanes = if matches!(stage, Stage::Verify) {
+            256
+        } else {
+            64
+        };
+        let kernel = ReportKernel::specialized(
+            device,
+            Operation::Prepared(stage),
+            lanes,
+            &source(stage.entry()),
+            &[],
+        )?;
+        runtime.0.prepared[stage as usize]
+            .set(Ok(kernel))
+            .expect("fresh runtime");
+    }
+    Ok(runtime)
+}
+
 /// Install a matched producer and verifier, both built with bench_contact_reuse.
 /// The ordinary pipeline neither produces nor consumes identity stamps.
 pub fn contact_experiment(

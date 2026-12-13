@@ -901,6 +901,12 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     now yield 51 validated differences, 59 precision refusals and 24
     vertex-limit refusals. Keep intersection points, shared coplanar
     triangulations, triangle quality limits and all publication checks.
+  - [x] [Measure 32-vertex faces and trace early weld proposals](docs/boolean_capacity.md).
+    Five additional placements passed, with 35.9% more per-face storage
+    for the affected buffers. Keep the compact layout for production.
+    Of 134 placements, 79 stopped at boundary selection and none
+    reached weld validation. Investigate closed boundaries and selective
+    wider retries before expanding the default allocation.
 - [ ] **Checkpoint B, after 3.6m.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and

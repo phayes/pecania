@@ -104,6 +104,16 @@ fn bent_cut() {
 #[test]
 #[ignore = "opt-in real meshes and strict Metal"]
 fn compare_diagonals() {
+    compare(false);
+}
+
+#[test]
+#[ignore = "opt-in real meshes and strict Metal"]
+fn compare_capacity() {
+    compare(true);
+}
+
+fn compare(wide: bool) {
     if std::env::var_os("MOPMESH_CORPUS").is_none() {
         return;
     }
@@ -111,8 +121,24 @@ fn compare_diagonals() {
     let reverse = std::env::var_os("MOPMESH_REVERSE").is_some();
     let mut lab = super::super::super::Experiment::new().lab;
     let timer = Timer::new(&lab.d);
-    let variants = [lexicographic(&lab), lab.runtime.clone()];
-    println!("DIAGONALS,a,b,extent,axis,group,mode,repeat,faces,wall,split,verify,classify");
+    let (runs, modes, series) = if wide {
+        let expanded = benchmark::direct_experiment(&lab.d, |kernel| {
+            variants(
+                concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
+                &format!("kernels::{kernel}"),
+                &["bench_wide_split"],
+            )
+        })
+        .unwrap();
+        ([lab.runtime.clone(), expanded], ["24", "32"], "WIDE")
+    } else {
+        (
+            [lexicographic(&lab), lab.runtime.clone()],
+            ["original", "repair"],
+            "DIAGONALS",
+        )
+    };
+    println!("{series},a,b,extent,axis,group,mode,repeat,faces,wall,split,verify,classify");
     placements(|shapes, tags| {
         if !tags[0].contains(",3,") || tags.len() != 3 {
             return;
@@ -124,12 +150,22 @@ fn compare_diagonals() {
                 continue;
             }
             let shapes = [a.clone(), b.clone()];
-            let src = variants.each_ref().map(|rt| {
+            let mut src = runs.each_ref().map(|rt| {
                 lab.runtime = rt.clone();
                 let mut s = prepare(&lab, &shapes, &[PairJob::new(0, 1, 1, 1)]);
                 s.candidates = candidates.max(1);
                 s
             });
+            if wide {
+                // Only a singleton has base zero for both row strides.
+                // Reserve enough bytes via the compact allocator for
+                // 59 links and labels, and one 1984-byte face per row.
+                let n = src[1].slots;
+                let padded = (n * 59).div_ceil(43);
+                assert!(u64::from(padded) * 43 >= u64::from(n) * 59);
+                assert!(u64::from(padded) * 1472 >= u64::from(n) * 1984);
+                src[1].slots = padded;
+            }
             let cap = src[0].slots + 1400;
             let warm = src
                 .each_ref()
@@ -140,6 +176,29 @@ fn compare_diagonals() {
                 continue;
             }
             assert_eq!(old.pairs.count, new.pairs.count);
+            if wide {
+                assert_eq!(new.split.base, 0);
+                assert!(new.split.capacity >= src[0].slots);
+                assert_eq!(old.pairs.status, new.pairs.status);
+                for o in &warm {
+                    // The ordinary host decoders still use 43 for
+                    // aggregate limits. Only inspect unambiguous reports.
+                    assert!(
+                        matches!(o.split.status, R::Failed | R::Verified),
+                        "{tag} {:?}",
+                        o.split
+                    );
+                    assert!(o.labels.first.is_none());
+                    assert_eq!(o.split.status == R::Verified, o.boolean.status == S::Valid);
+                }
+                println!(
+                    "CAPACITY,{tag},{:?},{:?},{},{}",
+                    old.split.failure.map(|f| f.1),
+                    new.split.failure.map(|f| f.1),
+                    old.boolean.faces,
+                    new.boolean.faces
+                );
+            }
             if new.boolean.status == S::Valid {
                 sat::check(&new.shape);
             }
@@ -155,7 +214,9 @@ fn compare_diagonals() {
                 );
                 "retained"
             } else if new.boolean.status == S::Valid {
-                assert_eq!(old.split.failure.unwrap().1, RefinementFault::Precision);
+                if !wide {
+                    assert_eq!(old.split.failure.unwrap().1, RefinementFault::Precision);
+                }
                 assert_eq!(new.split.status, R::Verified);
                 "recovered"
             } else {
@@ -182,9 +243,9 @@ fn compare_diagonals() {
                     let sample = timer.stop(&lab, start, false);
                     let report = BooleanReport::from_bytes(bytemuck::cast_slice(&raw)).unwrap();
                     assert_eq!(report, warm[m].boolean);
-                    let mode = ["original", "repair"][m];
+                    let mode = modes[m];
                     println!(
-                        "DIAGONALS,{tag},{group},{mode},{round},{},{:.6},{:.6},{:.6},{:.6}",
+                        "{series},{tag},{group},{mode},{round},{},{:.6},{:.6},{:.6},{:.6}",
                         report.faces, sample.wall, sample.split, sample.verify, sample.classify
                     );
                 }

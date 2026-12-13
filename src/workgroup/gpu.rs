@@ -85,6 +85,9 @@ use workgroup::config::WorkgroupConfig;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SetupError {
+    /// A benchmark runtime uses a different face layout for this stage.
+    #[cfg(feature = "workgroup-bench")]
+    IncompatibleBenchmarkLayout,
     /// Requested mesh capacities do not fit the packed layout.
     Layout(LayoutError),
     /// A byte length, workgroup dimension or dispatch count exceeds a device limit.
@@ -138,6 +141,10 @@ pub enum SetupError {
 impl fmt::Display for SetupError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            #[cfg(feature = "workgroup-bench")]
+            Self::IncompatibleBenchmarkLayout => {
+                f.write_str("stage unavailable with the benchmark face layout")
+            }
             Self::Layout(error) => error.fmt(f),
             Self::Limit {
                 resource,

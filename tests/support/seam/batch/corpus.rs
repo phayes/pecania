@@ -187,6 +187,10 @@ fn run(lab: &Lab, passes: &shared::Passes, shapes: &[Shape], tags: &[String], tu
             unreachable!()
         };
         let diagnostics = work.diagnostics(lab);
+        let proposals = std::env::var_os("MOPMESH_MATCH_TRACE").map(|_| {
+            let e = lab.d.create_command_encoder(&Default::default());
+            app::finish(&lab.d, &lab.q, e, &[attempt.plan.benchmark_proposal()])
+        });
         for (i, row) in rows.iter().enumerate() {
             row.audit();
             let (boxes, contacts, strips) = stats[i];
@@ -208,6 +212,37 @@ fn run(lab: &Lab, passes: &shared::Passes, shapes: &[Shape], tags: &[String], tu
                 route(row, first, verdict, retry)
             };
             let reference = &direct[i];
+            if let Some(data) = &proposals {
+                let proposal = &data[16 * i..][..16];
+                assert_eq!(proposal[6], row.seam.contacts);
+                let gate = if proposal[0] == 0 {
+                    // Successful proposals retain the missing-face count.
+                    if proposal[15] == 0 {
+                        "whole"
+                    } else {
+                        "partial"
+                    }
+                } else {
+                    [
+                        "input_or_limit",
+                        "contact",
+                        "ring",
+                        "pair_count",
+                        "projection",
+                        "chain",
+                        "interval",
+                        "allocation",
+                        "staging",
+                    ][proposal[15] as usize]
+                };
+                if tags[i].starts_with("control,") {
+                    assert_eq!(gate, "partial");
+                }
+                println!(
+                    "PROPOSAL,{},{turn},{gate},{},{:?},{path}",
+                    tags[i], proposal[7], row.seam.status
+                );
+            }
             if row.seam.status != SeamStatus::Matched {
                 assert_eq!(reference.boolean.status, row.output.status);
                 assert_eq!(reference.split.status, row.fallback.status);
@@ -342,7 +377,11 @@ fn real_meshes() {
     }
     let mut lab = super::super::Experiment::new().lab;
     let passes = shared::Passes::new(&lab.d);
-    lab.runtime = whole::variant(&lab.d, &["bench_loops"], None);
+    let mut flags = vec!["bench_loops"];
+    if std::env::var_os("MOPMESH_MATCH_TRACE").is_some() {
+        flags.push("bench_match_trace");
+    }
+    lab.runtime = whole::variant(&lab.d, &flags, None);
     println!(
         "CORPUS,a,b,extent,axis,turn,vertices_a,vertices_b,solid_a,solid_b,candidates,contacts,strips,observed,seam,paired,changed,route,cut,cut_pairs,first_split,first_fault,retry_cut,fallback,fallback_fault,labels,output,faces,direct"
     );

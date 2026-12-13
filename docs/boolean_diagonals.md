@@ -39,7 +39,8 @@ remaining precision refusals also have overfull faces. Across the
 41 affected placements, 22 need at most 32 vertices on any one face.
 The largest needs 107. Seven of those 22 have no other detected
 failure on faces that fit. Wider storage alone could recover at most
-those seven with the same algorithm.
+those seven with the same algorithm. The [32-vertex experiment](boolean_capacity.md)
+recovered five.
 
 ## Which diagonals can change
 

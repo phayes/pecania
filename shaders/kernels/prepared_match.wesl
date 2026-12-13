@@ -37,6 +37,9 @@ import super::super::workgroup::seam::{Slot,SeamReport,PAIRED,SHORT,SIMPLIFY,INS
 @if(bench_inner && !bench_global) const_assert false;
 @if(bench_strip_trace && (bench_no_ring || bench_global || bench_loops)) const_assert false;
 @if(bench_strip_one && !bench_strip_trace) const_assert false;
+// The zip pass ignores failed proposals and clears their reserved
+// word. Pending proposals keep the ordinary residual contact count.
+@if(bench_match_trace && (!bench_loops || bench_no_ring || bench_single)) const_assert false;
 
 var<private> base: u32;
 var<private> na: u32;
@@ -710,7 +713,10 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     let failed=reduce_max_u32(error,ctx);
     storageBarrier();
     if scratch_max_missing(ctx)!=0u {out.status=LIMIT;return out;}
-    if failed!=0u || out.contacts==0u {out.status=INCOMPLETE;return out;}
+    if failed!=0u || out.contacts==0u {
+        @if(bench_match_trace) {out.reserved=1u;}
+        out.status=INCOMPLETE;return out;
+    }
     @if(!bench_no_ring) {
         // Finish all incident plane votes before ranking. Replay only
         // the original contacting pairs, without another contact test.
@@ -725,7 +731,10 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
         let broken=reduce_max_u32(rings.x,ctx);
         storageBarrier();
         if scratch_max_missing(ctx)!=0u {out.status=LIMIT;return out;}
-        if broken!=0u {out.status=broken;return out;}
+        if broken!=0u {
+            @if(bench_match_trace) {out.reserved=2u;}
+            out.status=broken;return out;
+        }
         // Exterior marks are dead. The chain pass uses start for
         // exclusive claims, including on an elected outer ring.
         for (var v=ctx.index;v<3u*n;v+=WORKGROUP_SIZE) {
@@ -801,6 +810,7 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     storageBarrier();
     if scratch_max_missing(ctx)!=0u {out.status=LIMIT;return out;}
     if rejected!=0u || out.paired<3u {
+        @if(bench_match_trace) {out.reserved=select(3u,4u,rejected!=0u);}
         out.status=max(INCOMPLETE,rejected);
         out.vetoes=locked_pairs;
         return out;
@@ -815,7 +825,10 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
         let aborted=reduce_max_u32(error,ctx);
         storageBarrier();
         if scratch_max_missing(ctx)!=0u {out.status=LIMIT;return out;}
-        if aborted!=0u {out.status=aborted;return out;}
+        if aborted!=0u {
+            @if(bench_match_trace) {out.reserved=5u;}
+            out.status=aborted;return out;
+        }
     }
     var short=0u;
     var simplified=0u;
@@ -863,7 +876,10 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     let incomplete=reduce_max_u32(error,ctx);
     storageBarrier();
     if scratch_max_missing(ctx)!=0u {out.status=LIMIT;return out;}
-    if incomplete!=0u {out.status=incomplete;return out;}
+    if incomplete!=0u {
+        @if(bench_match_trace) {out.reserved=6u;}
+        out.status=incomplete;return out;
+    }
     }
     var travel=0.;
     var dropped=vec2u();
@@ -895,7 +911,10 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
         let refused=reduce_max_u32(error,ctx);
         storageBarrier();
         if scratch_max_missing(ctx)!=0u || allocation.total>n {out.status=LIMIT;return out;}
-        if refused!=0u {out.status=refused;return out;}
+        if refused!=0u {
+            @if(bench_match_trace) {out.reserved=7u;}
+            out.status=refused;return out;
+        }
         extra+=allocation.through-needed;
     }
     @if(bench_loops) var uncovered=0u;
@@ -1015,7 +1034,10 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     let added_a=reduce_sum_u32(added.x,ctx);
     let added_b=reduce_sum_u32(added.y,ctx);
     // Keep the per-operand row bound of the public report as well.
-    @if(!bench_single) if added_a>na || added_b>b.faces {out.status=LIMIT;return out;}
+    @if(!bench_single) if added_a>na || added_b>b.faces {
+        @if(bench_match_trace) {out.reserved=8u;}
+        out.status=LIMIT;return out;
+    }
     out.live_a=na+added_a-reduce_sum_u32(dropped.x,ctx);
     out.live_b=b.faces+added_b-reduce_sum_u32(dropped.y,ctx);
     out.changed=reduce_sum_u32(changed,ctx);
@@ -1027,6 +1049,7 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
             added_a+added_b!=2u*out.inserted || n+added_a+added_b-out.live_a-out.live_b!=2u*(out.short+out.simplified)) {
         out.status=INCOMPLETE;
     }
+    @if(bench_match_trace) if out.status!=PENDING {out.reserved=8u;}
     return out;
 }
 

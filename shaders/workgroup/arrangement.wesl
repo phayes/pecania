@@ -5,8 +5,17 @@ import super::rational::{RationalPoint,compare_points,projected_turn};
 import super::layout::INVALID;
 import super::triangle::triangle_frame;
 
+@if(!bench_wide_split)
 public const VERTICES = 24u;
+@if(!bench_wide_split)
 public const PIECES = 43u;
+// Single-pair experiment only. All five consumers use the same layout.
+// 32 bits per adjacency mask. A triangle with 29 interior points can
+// contain at most 59 children, within the six-bit piece index.
+@if(bench_wide_split)
+public const VERTICES = 32u;
+@if(bench_wide_split)
+public const PIECES = 59u;
 
 public struct Patch {
     n: u32,
