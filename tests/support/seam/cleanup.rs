@@ -1,4 +1,7 @@
-//! In-pipeline edits on the exact Boolean boundary. No CPU edits.
+//! In-pipeline edits on the exact Boolean boundary. Only the explicit
+//! postprocessing benchmark edits a result on the CPU.
+#[path = "cleanup/profile.rs"]
+mod profile;
 use super::{
     BooleanAttributes, BooleanCleanup as Policy, BooleanReport, CleanupReport, Experiment, Mode,
     Op, S, app, audit, make,
@@ -362,13 +365,7 @@ fn reused_pair_and_batched_rows() {
     }
 }
 
-// A sealed void lies just inside the cutter. The snapped wall intersects
-// it without any local inversion. Only the final solid test sees this.
-#[test]
-#[ignore = "strict Metal"]
-fn refuses_nonlocal_contact_and_preserves_pair() {
-    let x = Experiment::new();
-    let lab = &x.lab;
+fn cavity() -> [super::Shape; 2] {
     let mut s = near(8, 5);
     let count = s[0].faces.len();
     let gap = 1. / 512.;
@@ -380,6 +377,17 @@ fn refuses_nonlocal_contact_and_preserves_pair() {
     for f in &mut s[0].faces[count..] {
         f.swap(0, 1);
     }
+    s
+}
+
+// A sealed void lies just inside the cutter. The snapped wall intersects
+// it without any local inversion. Only the final solid test sees this.
+#[test]
+#[ignore = "strict Metal"]
+fn refuses_nonlocal_contact_and_preserves_pair() {
+    let x = Experiment::new();
+    let lab = &x.lab;
+    let s = cavity();
     let src = lab.operands(&s, &[(0, 1)], 4096);
     let mut e = lab.d.create_command_encoder(&Default::default());
     let set = lab.classify(&src, true, &mut e);
