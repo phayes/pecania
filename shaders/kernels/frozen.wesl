@@ -1,7 +1,7 @@
 // Link with mesh_read_only. Dispatch one linear workgroup per mesh.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import super::super::workgroup::smooth::VertexReport;
+import super::super::workgroup::smooth::{Rule, VertexReport};
 import super::super::workgroup::analysis::{AnalysisReport, smooth_frozen};
 
 @group(0) @binding(0) var<storage, read> mesh: array<u32>;
@@ -9,7 +9,7 @@ import super::super::workgroup::analysis::{AnalysisReport, smooth_frozen};
 @group(0) @binding(2) var<storage, read> reports: array<VertexReport>;
 @group(0) @binding(3) var<storage, read_write> output: array<vec4f>;
 struct Params {
-    factor: f32,
+    rule: Rule,
     limit: u32,
 }
 @group(0) @binding(4) var<storage, read> params: Params;
@@ -20,5 +20,5 @@ struct Params {
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn relax_frozen(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     smooth_frozen(&mesh, group.x, &source, &reports, &output, &marks, &analysis,
-        params.factor, params.limit, &results, ctx);
+        params.rule, params.limit, &results, ctx);
 }

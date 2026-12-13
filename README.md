@@ -723,14 +723,25 @@ normals.encode(&mut encoder);
 // in a later pass. The application submits when ready.
 ```
 
-Each free vertex moves the requested fraction of the way toward its
-neighbors' mean, preserving w. Each step reads one immutable snapshot.
+With Laplacian smoothing each free vertex moves the requested fraction
+of the way toward its neighbors' mean, preserving w. Each step reads
+one immutable snapshot.
 The factor must be in [0, 1]. Use finite coordinates with enough room
 for sums, differences, cross products and squared lengths. Smoothing
 can shrink a surface or invert a triangle. Normals use the oriented sum
 of incident triangle area vectors, including at fixed vertices. Isolated
 vertices and area sums with squared length below 2⁻¹⁰² get zero.
 Normal w is zero.
+
+Use `Smoothing::tangential(0.5)` to slide vertices within their local
+tangent planes. The shader gathers the mean neighbor displacement and
+current area normal in the same walk. It projects the displacement into
+the tangent plane before applying the factor. Each step computes a new
+plane. A free, non-isolated vertex with a zero normal fails the mesh
+with `Incomplete` when evaluated. Pin it to skip the projection. A
+fixed step with factor zero copies the input without a walk. A tolerance
+test still evaluates the projected displacement even at factor zero. Sliding
+can still drift off the original surface, especially on tight bends.
 
 **Only consume matching results.** Each field owns one 24-byte
 [`VertexReport`](src/workgroup/smooth.rs) per mesh. A position stamp
@@ -789,18 +800,27 @@ normals.encode(&mut encoder);
 ```
 
 The residual is the largest absolute coordinate difference between a
-free vertex and its neighbor mean, in position units **before damping**.
+free vertex and its target, in position units **before damping**.
+Laplacian smoothing uses the neighbor mean. Tangential smoothing
+checks only the projected motion. A raised center directly above the
+middle of a flat square can already meet that test at full height.
 The GPU checks the input and every accepted snapshot, including the last.
+The shader averages offsets from a nearby reference point and keeps
+the displacement separate from the absolute target. This preserves a
+residual even if rounding the move to f32 leaves the position unchanged.
 Fixed rows contribute zero. A mesh that starts within tolerance takes no
 steps. Use a finite, nonnegative tolerance on the scale of the geometry.
-Expect f32 rounding near the threshold. Check surface quality and
+Choose a tolerance above f32 rounding noise. On a tilted surface,
+projection can leave a small residual even for purely normal motion.
+Check surface quality and
 distance from the original shape separately.
 
 Each 36-byte [progress report](src/workgroup/relax.rs) records the accepted
 step count, stop reason and destination report. A converged mesh met the
 tolerance. A budget stop still exceeds it on the last allowed snapshot.
 A stall means the next step would change no coordinates despite exceeding
-tolerance. Oscillation can consume the whole budget. All three publish
+tolerance. For instance, a factor of zero stalls immediately above
+tolerance if a step is allowed. Oscillation can consume the whole budget. All three publish
 usable positions and a final residual. Use `rule.steps(12)` for fixed
 work without a residual test. A failure invalidates that mesh's output.
 Use `report.matches(current_positions)` and check the live topology before
@@ -822,6 +842,32 @@ control flow. Alternate the destination and temporary buffers starting
 with parity zero. Keep topology, locks and parameters fixed until
 publication. Never consume the intermediate reports. See the
 [mixed-batch tests](tests/flat_relax.rs) for the binding sequence.
+
+### Reduce shrinkage with complete Taubin pairs
+
+```rust
+use mopmesh::workgroup::gpu::Relaxation;
+
+let plan = Relaxation::taubin(2).lock(&locks);
+let pass = gpu.relax(&a, &b, plan)?;
+pass.encode(&mut encoder);
+```
+
+The first step moves halfway to the neighbor mean. The second step
+recomputes that mean from the new positions and moves away from it
+by a factor of 0.53. A pair counts as two accepted steps. Two pairs
+use four step dispatches plus the copy and gather. No tolerance check
+can stop a mesh halfway through a pair. A zero pair budget copies the
+input. Keep the budget modest and allow room for extrapolation.
+Taubin smoothing can amplify some variations, change volume and invert
+triangles. Measure the output against your application’s requirements.
+
+All three rules accept `lock`, `freeze_features` and `with_walk_limit`.
+The [WESL example](examples/shaders/workgroup_relax.wesl) reads pair
+counts chosen per mesh. Use the same `taubin(pairs)` goal for start
+and advance. Record two advances per pair up to the largest requested
+count. A missing step invalidates unfinished meshes. The [tests](tests/flat_relax.rs)
+check interrupted pairs, projection, locks and output versions.
 
 ### Classify features and measure triangle quality
 

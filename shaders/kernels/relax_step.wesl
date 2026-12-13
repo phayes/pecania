@@ -9,7 +9,6 @@ import super::super::workgroup::relax::{Goal, RelaxationReport, advance_relaxati
 @group(0) @binding(3) var<storage, read> locks: array<u32>;
 struct Params {
     goal: Goal,
-    factor: f32,
     limit: u32,
     parity: u32,
 }
@@ -18,6 +17,6 @@ struct Params {
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn advance(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
-    advance_relaxation(&mesh, group.x, &current, &trial, &locks, params.factor,
-        params.limit, params.goal, params.parity, &progress, ctx);
+    advance_relaxation(&mesh, group.x, &current, &trial, &locks, params.goal,
+        params.limit, params.parity, &progress, ctx);
 }

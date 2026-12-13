@@ -8,7 +8,7 @@ import super::query::{
     face_corners, vertex_fan_begin, vertex_fan_next, VERTEX_FAN_DONE, VERTEX_FAN_WALKING,
 };
 import super::smooth::{
-    Positions, Reports, ReportsOut, Locks, ValuesOut, VertexReport, VertexStep,
+    Positions, Reports, ReportsOut, Locks, ValuesOut, VertexReport, VertexStep, Rule,
     POSITIONS_READY, VERTEX_REFUSED, VERTEX_STALE_FEATURES, positions_ready,
     begin_vertices, vertex_result, begin_step, apply_step,
 };
@@ -190,8 +190,8 @@ public fn analyze_mesh(mesh: MeshWords, m: u32, source: Positions, reports: Repo
 // The marks and analysis reports must come from the same pass.
 public fn smooth_frozen(mesh: MeshWords, m: u32, source: Positions, reports: Reports,
                         output: ValuesOut, marks: Locks, analysis: Analyses,
-                        factor: f32, limit: u32, out: ReportsOut, ctx: WorkgroupContext) {
-    var step = begin_step(mesh, m, source, reports, output, out, marks, factor);
+                        rule: Rule, limit: u32, out: ReportsOut, ctx: WorkgroupContext) {
+    var step = begin_step(mesh, m, source, reports, output, out, marks, rule);
     if step.status == POSITIONS_READY {
         if m >= arrayLength(analysis) || !frozen_locks_ready(step.desc, (*analysis)[m]) {
             step.status = VERTEX_STALE_FEATURES;

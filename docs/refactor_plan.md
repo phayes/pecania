@@ -591,8 +591,32 @@ geometric enclosure.
 across all incident edges and vertices. [Consumer tests](../tests/flat_curvature.rs)
 feed a custom curvature mask into a Rust smoothing step.
 
-Next compare Taubin and tangential smoothing
-against the first step for shape change, feature drift and cost.
+[Tangential motion and Taubin pairs](../tests/flat_relax.rs) use the
+same locks, step limits and final publication. One walk collects both
+the displacement and the current area sum for tangential smoothing.
+[Taubin pairs](../README.md#reduce-shrinkage-with-complete-taubin-pairs)
+use the committed step count to choose the coefficient.
+
+For an eigenmode of the identity minus the uniform neighbor average
+with eigenvalue k, one pair scales the mode by (1 − 0.5k)(1 + 0.53k).
+[Taubin's analysis](https://graphics.stanford.edu/courses/cs468-01-fall/Papers/taubin-fair-surface.pdf#page=4)
+suggests a test independent of a second implementation. On a periodic
+16 × 16 triangulation, two of the six neighbors are in the same ring
+and two in each adjacent ring. A sinusoid along the rings has
+k = 2(1 − cos θ)/3 where θ is the phase increment between rings.
+The [test](../tests/flat_relax.rs) checks a broad wave and an alternating
+ripple together. Four pairs amplify the broad wave slightly and remove
+almost 90% of the ripple amplitude.
+
+The coefficients match [Open3D's defaults](https://www.open3d.org/docs/release/python_api/open3d.geometry.TriangleMesh.html#open3d.geometry.TriangleMesh.filter_smooth_taubin).
+We keep the neighbor weights uniform so the same linear operator
+applies to both steps. Open3D weights by inverse distance.
+[CGAL](https://doc.cgal.org/latest/PMP_Remeshing/group__PMP__local__remeshing__grp.html)
+also projects a displacement onto the tangent plane. Its centroid
+uses area weights. Keep that option for the remeshing study if uniform
+weights give poor triangle quality.
+
+Next compare all three rules for shape change, feature drift and cost.
 
 #### 3.5b. Simplify a general 3D surface
 

@@ -10,21 +10,45 @@ import super::smooth::{
     Positions, ValuesOut, ReportsOut, Locks, VertexStep, VertexReport,
     POSITIONS_READY, VERTEX_REFUSED, VERTEX_STALE, VERTEX_INCOMPLETE,
     VERTEX_NO_SCRATCH, VERTEX_STALE_FEATURES, position_result, positions_ready,
-    laplacian_target, toward_target, vertex_result,
+    Rule, LAPLACIAN, valid_rule, laplacian, smoothing_displacement, displaced_position, vertex_result,
 };
 
+const COUNT = 0u;
+const RESIDUAL = 1u;
+const TAUBIN = 2u;
+
 public struct Goal {
+    rule: Rule,
+    mode: u32,
     max_steps: u32,
-    check_residual: u32,
     tolerance: f32,
 }
 
-public fn fixed_steps(steps: u32) -> Goal {
-    return Goal(steps, 0u, 0.0);
+public fn fixed_steps(rule: Rule, steps: u32) -> Goal {
+    return Goal(rule, COUNT, steps, 0.0);
 }
 
-public fn until(tolerance: f32, max_steps: u32) -> Goal {
-    return Goal(max_steps, 1u, tolerance);
+public fn until(rule: Rule, tolerance: f32, max_steps: u32) -> Goal {
+    return Goal(rule, RESIDUAL, max_steps, tolerance);
+}
+
+// Each pair first contracts by 0.5, then extrapolates by 0.53.
+// An unrepresentable count produces an invalid (odd) step budget.
+public fn taubin(pairs: u32) -> Goal {
+    let steps = select(2u * pairs, 0xffffffffu, pairs > 0x7fffffffu);
+    return Goal(laplacian(0.5), TAUBIN, steps, 0.0);
+}
+
+// Check an application-provided goal before recording a sequence.
+// Both start and advance perform this check even for raw storage.
+public fn valid_goal(goal: Goal) -> bool {
+    if !valid_rule(goal.rule) { return false; }
+    if goal.mode == RESIDUAL {
+        return goal.tolerance >= 0.0 && (bitcast<u32>(goal.tolerance) & 0x7f800000u) != 0x7f800000u;
+    }
+    if goal.tolerance != 0.0 { return false; }
+    return goal.mode == COUNT || (goal.mode == TAUBIN && (goal.max_steps & 1u) == 0u
+        && goal.rule.kind == LAPLACIAN && goal.rule.factor == 0.5);
 }
 
 const PENDING = 0x80000000u;
@@ -59,8 +83,7 @@ public fn start_relaxation(step: VertexStep, source: Positions, even: ValuesOut,
     let m = step.mesh_id;
     let d = step.desc;
     var status = step.status;
-    if m >= arrayLength(state) || goal.check_residual > 1u
-        || !(goal.tolerance >= 0.0) || (bitcast<u32>(goal.tolerance) & 0x7f800000u) == 0x7f800000u {
+    if m >= arrayLength(state) || !valid_goal(goal) {
         status = VERTEX_REFUSED;
     }
     if status == POSITIONS_READY {
@@ -78,7 +101,7 @@ public fn start_relaxation(step: VertexStep, source: Positions, even: ValuesOut,
             if status != POSITIONS_READY {
                 report.reason |= FAILED;
                 report.positions = VertexReport(status, 0u, 0u, 0u, 0u, 0u);
-            } else if goal.check_residual == 0u && goal.max_steps == 0u {
+            } else if goal.mode != RESIDUAL && goal.max_steps == 0u {
                 report.reason |= FIXED;
             }
             (*state)[m] = report;
@@ -93,7 +116,7 @@ fn decide(r: RelaxationReport, result: VertexReport, goal: Goal,
     if result.status != POSITIONS_READY {
         return RelaxationReport(PENDING | FAILED, r.steps, 0.0, result);
     }
-    if goal.check_residual != 0u {
+    if goal.mode == RESIDUAL {
         if residual <= goal.tolerance {
             return RelaxationReport(PENDING | CONVERGED, r.steps, residual, result);
         }
@@ -104,7 +127,7 @@ fn decide(r: RelaxationReport, result: VertexReport, goal: Goal,
             return RelaxationReport(PENDING | STALLED, r.steps, residual, result);
         }
     }
-    let done = goal.check_residual == 0u && r.steps + 1u == goal.max_steps;
+    let done = goal.mode != RESIDUAL && r.steps + 1u == goal.max_steps;
     return RelaxationReport(select(PENDING, PENDING | FIXED, done), r.steps + 1u, 0.0, result);
 }
 
@@ -118,16 +141,17 @@ fn max_component(v: vec3f) -> f32 {
 // ordinary scratch words. As for smooth_mesh all arithmetic must stay
 // finite. The walk limit bounds the cost of each row in each round.
 public fn advance_relaxation(mesh: MeshWords, m: u32, current: Positions, trial: ValuesOut,
-                             locks: Locks, factor: f32, limit: u32, goal: Goal, parity: u32,
+                             locks: Locks, goal: Goal, limit: u32, parity: u32,
                              state: Progress, ctx: WorkgroupContext) {
     var r = RelaxationReport();
     if m < arrayLength(state) { r = (*state)[m]; }
     if broadcast_u32(r.reason, 0u, ctx) != PENDING { return; }
     let checked = mesh_desc_checked_rows(mesh, m);
     let d = checked.desc;
-    var step = VertexStep(m, d, r.positions, POSITIONS_READY, factor);
+    var step = VertexStep(m, d, r.positions, POSITIONS_READY, goal.rule);
     if !checked.ok || !positions_ready(d, r.positions)
-        || (r.steps & 1u) != parity || !(factor >= 0.0 && factor <= 1.0)
+        || (r.steps & 1u) != parity || !valid_goal(goal)
+        || (goal.mode != RESIDUAL && r.steps >= goal.max_steps)
         || !attribute_rows_fit(d.vertex_base, d.vertex_count, arrayLength(current))
         || !attribute_rows_fit(d.vertex_base, d.vertex_count, arrayLength(trial))
         || !attribute_rows_fit(d.vertex_base, d.vertex_count, arrayLength(locks)) {
@@ -140,19 +164,22 @@ public fn advance_relaxation(mesh: MeshWords, m: u32, current: Positions, trial:
         for (var v = ctx.index; v < d.vertex_count; v += WORKGROUP_SIZE) {
             let i = d.vertex_base + v;
             let p = (*current)[i];
-            if goal.check_residual == 0u && factor == 0.0 {
+            if goal.mode != RESIDUAL && goal.rule.factor == 0.0 {
                 (*trial)[i] = p;
                 continue;
             }
-            let target_row = laplacian_target(mesh, d, current, locks, v, limit);
-            if !target_row.ok {
+            let row = smoothing_displacement(mesh, d, current, locks, goal.rule, v, limit);
+            if !row.ok {
                 failed += 1u;
                 continue;
             }
-            let q = toward_target(p, target_row.value, factor);
+            // Extrapolate only from the committed odd snapshot.
+            let expand = goal.mode == TAUBIN && (r.steps & 1u) != 0u;
+            let factor = select(goal.rule.factor, -0.53, expand);
+            let q = displaced_position(p, row, factor);
             (*trial)[i] = q;
-            if goal.check_residual != 0u {
-                residual = max(residual, max_component(abs(p.xyz - target_row.value.xyz)));
+            if goal.mode == RESIDUAL {
+                residual = max(residual, max_component(abs(row.delta)));
                 motion = max(motion, max_component(abs(p.xyz - q.xyz)));
             }
         }

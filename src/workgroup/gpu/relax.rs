@@ -1,19 +1,78 @@
 //! Reusable bounded relaxation. The host records a fixed number of
 //! dispatches. Each mesh independently decides when to stop doing work.
 use super::{
-    AnalysisReport, DEFAULT_LANES, GpuBatch, Input, Operation, Positions, RelaxationReport,
-    ReportKernel, ReportPass, ReportReadback, SetupError, Smoothing, VertexReport, bytes,
-    smooth::params, storage,
+    AnalysisPass, AnalysisReport, DEFAULT_LANES, GpuBatch, Input, Operation, Positions,
+    RelaxationReport, ReportKernel, ReportPass, ReportReadback, SetupError, Smoothing,
+    VertexReport, bytes, smooth::params, storage,
 };
 use std::sync::Arc;
 
 /// A motion rule and a bounded stopping policy. See [Smoothing::steps]
-/// and [Smoothing::until].
+/// and [Smoothing::until], or use [Relaxation::taubin] for complete pairs.
 #[derive(Clone, Copy, Debug)]
 pub struct Relaxation<'a> {
     rule: Smoothing<'a>,
-    max_steps: u16,
-    tolerance: Option<f32>,
+    schedule: Schedule,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Schedule {
+    Fixed(u16),
+    Until { tolerance: f32, max_steps: u16 },
+    Taubin(u16),
+}
+
+impl<'a> Relaxation<'a> {
+    /// Run complete Taubin pairs on the unweighted neighbor mean.
+    /// Each pair takes a step of 0.5 followed by a step of −0.53 from
+    /// the updated snapshot. Two steps per pair appear in the report.
+    /// The second step extrapolates. Allow headroom for all intermediate
+    /// values, choose a modest pair count and check the resulting shape.
+    /// This reduces shrinkage on some surfaces. It cannot preserve volume
+    /// exactly or guarantee freedom from inversions.
+    pub fn taubin(pairs: u16) -> Self {
+        Self {
+            rule: Smoothing::laplacian(0.5),
+            schedule: Schedule::Taubin(pairs),
+        }
+    }
+
+    /// Apply [Smoothing::lock] to every step.
+    pub fn lock(mut self, locks: &'a wgpu::Buffer) -> Self {
+        self.rule = self.rule.lock(locks);
+        self
+    }
+
+    /// Apply [Smoothing::freeze_features] to every step.
+    pub fn freeze_features(mut self, analysis: &'a AnalysisPass) -> Self {
+        self.rule = self.rule.freeze_features(analysis);
+        self
+    }
+
+    /// Bound each walk as in [Smoothing::with_walk_limit].
+    pub fn with_walk_limit(mut self, limit: u32) -> Self {
+        self.rule = self.rule.with_walk_limit(limit);
+        self
+    }
+
+    // Match the five scalar words of relax::Goal. Widen before doubling.
+    fn goal(self) -> Result<[u32; 5], SetupError> {
+        let [kind, factor] = self.rule.words();
+        let (mode, steps, tolerance) = match self.schedule {
+            Schedule::Fixed(n) => (0, u32::from(n), 0.0),
+            Schedule::Until {
+                tolerance,
+                max_steps,
+            } => {
+                if !tolerance.is_finite() || tolerance < 0.0 {
+                    return Err(SetupError::InvalidTolerance);
+                }
+                (1, u32::from(max_steps), tolerance)
+            }
+            Schedule::Taubin(n) => (2, 2 * u32::from(n), 0.0),
+        };
+        Ok([kind, factor, mode, steps, tolerance.to_bits()])
+    }
 }
 
 impl<'a> Smoothing<'a> {
@@ -22,20 +81,22 @@ impl<'a> Smoothing<'a> {
     pub fn steps(self, steps: u16) -> Relaxation<'a> {
         Relaxation {
             rule: self,
-            max_steps: steps,
-            tolerance: None,
+            schedule: Schedule::Fixed(steps),
         }
     }
 
     /// Stop when the largest absolute coordinate difference to the
-    /// undamped neighbor mean over free vertices is at most `tolerance`.
+    /// undamped target over free vertices is at most `tolerance`.
+    /// Tangential smoothing tests only the projected motion.
     /// Test the initial snapshot and every accepted step, including
     /// the last one. A zero budget checks the input once.
     pub fn until(self, tolerance: f32, max_steps: u16) -> Relaxation<'a> {
         Relaxation {
             rule: self,
-            max_steps,
-            tolerance: Some(tolerance),
+            schedule: Schedule::Until {
+                tolerance,
+                max_steps,
+            },
         }
     }
 }
@@ -101,10 +162,7 @@ impl GpuBatch {
         plan: Relaxation<'_>,
     ) -> Result<RelaxationPass, SetupError> {
         let (locks, frozen) = plan.rule.check(self, source, destination)?;
-        let tolerance = plan.tolerance.unwrap_or_default();
-        if !tolerance.is_finite() || tolerance < 0.0 {
-            return Err(SetupError::InvalidTolerance);
-        }
+        let [kind, factor, mode, max, tol] = plan.goal()?;
         let defaults = &self.scratch.defaults;
         let device = &defaults.device;
         let start = defaults
@@ -123,10 +181,10 @@ impl GpuBatch {
             .as_ref()
             .map_err(Clone::clone)?;
 
-        let max = u32::from(plan.max_steps);
-        let check = u32::from(plan.tolerance.is_some());
-        let tol = tolerance.to_bits();
-        let init = params(device, &[max, check, tol, u32::from(frozen.is_some())]);
+        let init = params(
+            device,
+            &[kind, factor, mode, max, tol, u32::from(frozen.is_some())],
+        );
         let positions = destination.values();
         let out = destination.reports();
         let start = start.bind_reports(
@@ -136,7 +194,7 @@ impl GpuBatch {
                 Input::bound("source", source.values(), self.vertex_bytes()),
                 Input::bound("source reports", source.reports(), source.reports().size()),
                 Input::bound("destination", positions, self.vertex_bytes()),
-                Input::bound("initial goal", &init, 16),
+                Input::bound("initial goal", &init, 24),
                 Input {
                     name: "analysis reports",
                     buffer: frozen,
@@ -157,14 +215,7 @@ impl GpuBatch {
         let step = |from, to, parity| {
             let config = params(
                 device,
-                &[
-                    max,
-                    check,
-                    tol,
-                    plan.rule.factor.to_bits(),
-                    plan.rule.limit,
-                    parity,
-                ],
+                &[kind, factor, mode, max, tol, plan.rule.limit, parity],
             );
             advance.bind_reports(
                 self.layout(),
@@ -173,7 +224,7 @@ impl GpuBatch {
                     Input::bound("current", from, self.vertex_bytes()),
                     Input::bound("trial", to, self.vertex_bytes()),
                     Input::bound("motion locks", &flags, lock_bytes),
-                    Input::bound("relaxation parameters", &config, 24),
+                    Input::bound("relaxation parameters", &config, 28),
                 ],
                 Some(start.reports()),
             )
@@ -194,9 +245,26 @@ impl GpuBatch {
             start,
             advance,
             finish,
-            rounds: max + check,
+            rounds: max + u32::from(matches!(plan.schedule, Schedule::Until { .. })),
             _source: source.values.clone(),
             destination: destination.values.clone(),
         })
     }
+}
+
+#[test]
+fn schedules_preserve_full_pair_budgets_and_share_the_shader_layout() {
+    let half = 0.5f32.to_bits();
+    assert_eq!(
+        Relaxation::taubin(u16::MAX).goal().unwrap(),
+        [1, half, 2, 131070, 0]
+    );
+    assert_eq!(
+        Smoothing::laplacian(0.5).steps(4).goal().unwrap(),
+        [1, half, 0, 4, 0]
+    );
+    assert_eq!(
+        Smoothing::tangential(0.5).until(0.25, 12).goal().unwrap(),
+        [2, half, 1, 12, 0.25f32.to_bits()]
+    );
 }

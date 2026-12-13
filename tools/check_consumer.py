@@ -20,9 +20,10 @@ READ_PROGRAMS = {
     "workgroup_inspection": ("inspect", "select_spheres", "read_genus", "check_current"),
     "workgroup_components": ("label", "count_faces", "check_labels"),
     "workgroup_boundaries": ("extract", "count_edges", "check_loops"),
-    "workgroup_relax": ("start", "half_step", "per_mesh", "finish", "check_draw"),
+    "workgroup_relax": ("start", "half_step", "start_per_mesh", "per_mesh", "start_pairs",
+                        "paired_step", "finish", "check_draw"),
     "workgroup_analysis": ("classify", "protect_thin", "check_surface"),
-    "workgroup_smooth": ("initialize", "publish", "half_step", "capped_step",
+    "workgroup_smooth": ("initialize", "publish", "half_step", "slide", "capped_step",
                          "refresh", "check_draw"),
 }
 

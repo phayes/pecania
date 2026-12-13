@@ -1,7 +1,8 @@
 use super::VertexReport;
 
 /// Why a single mesh stopped. Residuals measure the maximum absolute
-/// coordinate difference to a free vertex's neighbor mean, before damping.
+/// coordinate difference to a free vertex's target before damping. With
+/// tangential smoothing, only motion in the current tangent plane counts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum RelaxationStop {
@@ -20,7 +21,8 @@ pub enum RelaxationStop {
 /// The last execution of a bounded relaxation on one mesh.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RelaxationReport {
-    /// Number of accepted steps. A final residual check does not count.
+    /// Number of accepted steps. Each completed Taubin pair counts as two.
+    /// A final residual check does not count.
     pub steps: u32,
     /// Convergence, another stopping condition or a failure.
     pub stop: RelaxationStop,

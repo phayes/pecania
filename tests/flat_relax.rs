@@ -8,7 +8,7 @@ mod read_shader;
 use app::{Kernel, finish, storage, take};
 use mopmesh::workgroup::{
     Batch, Counts, MeshInput, RelaxationReport as Progress, RelaxationStop as Stop, VertexReport,
-    gpu::{Analysis, SetupError, Smoothing},
+    gpu::{Analysis, Relaxation, SetupError, Smoothing},
 };
 use workgroup::config::WorkgroupConfig;
 
@@ -121,6 +121,15 @@ fn mixed_parity_and_refusals_feed_one_normal_pass() {
         "damping",
         &[0.5f32, 1., 0., 0.5, 0.5, 0.5, 0.5, 0.5, 0.5],
     );
+    let init_custom = kernel("start_per_mesh").bind(&[
+        (0, gpu.mesh()),
+        (1, a.values()),
+        (2, a.reports()),
+        (3, b.values()),
+        (4, b.reports()),
+        (5, pass.reports()),
+        (8, &damping),
+    ]);
     for name in ["rust", "half_step", "per_mesh", "rust"] {
         let custom = name == "per_mesh";
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -128,7 +137,7 @@ fn mixed_parity_and_refusals_feed_one_normal_pass() {
         if name == "rust" {
             pass.encode(&mut encoder);
         } else {
-            init.encode(&mut encoder, n as u32);
+            (if custom { &init_custom } else { &init }).encode(&mut encoder, n as u32);
             let advance = kernel(name);
             let step = |source, output, parity: u32| {
                 let index = storage(&device, "parity", &[parity]);
@@ -500,6 +509,28 @@ fn adjacent_free_vertices_test_the_undamped_coordinate_residual() {
     let b = gpu
         .positions(&storage(&device, "output", &grid(9., 9.)))
         .unwrap();
+    // An f64 scatter of the triangle cross products followed by
+    // d - n * dot(d,n)/dot(n,n) gives these two-step positions.
+    // Both tangent planes change after the first move.
+    let mut tangent = grid(0.5, -0.25);
+    tangent[5] = [1.087_257_5, 1.010_190_7, 0.509_087_1, 5.];
+    tangent[6] = [1.945_566_5, 1.015_932, -0.255_557_78, 6.];
+    for (plan, expected) in [
+        (Smoothing::tangential(0.5).steps(2), tangent),
+        (Relaxation::taubin(1), grid(1031. / 2880., -851. / 5760.)),
+    ] {
+        let pass = gpu.relax(&a, &b, plan).unwrap();
+        let mut encoder = device.create_command_encoder(&Default::default());
+        a.mark_written(&mut encoder);
+        pass.encode(&mut encoder);
+        let data = finish(&device, &queue, encoder, &[pass.values(), pass.reports()]);
+        let mut words = data.as_slice();
+        for (&actual, want) in take::<Row>(&mut words, 12).iter().zip(expected) {
+            assert_close(actual, want);
+        }
+        let r = progress(&mut words, 1)[0];
+        assert_eq!((r.steps, r.stop), (2, Stop::Fixed));
+    }
     for (tolerance, steps, left, right) in [
         (0.25, 1, 11. / 48., -1. / 12.),
         (0.12, 2, 31. / 288., -13. / 576.),
@@ -569,4 +600,454 @@ fn frozen_pin_and_last_lane_stride_control_multiple_components() {
         row[2] *= 0.125;
     }
     assert_eq!(take::<Row>(&mut words, rows.len()), rows);
+}
+
+fn assert_close(actual: Row, expected: Row) {
+    assert_eq!(actual[3], expected[3]);
+    for (a, b) in actual.into_iter().zip(expected) {
+        assert!(
+            (a - b).abs() < 2e-6,
+            "got {actual:?}, expected {expected:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn tangent_planes_control_motion_degeneracy_and_residuals() {
+    let (device, queue) = app::device();
+    let fan = MeshInput::new(5, &FAN);
+    let gpu = Batch::build(&[fan, fan, fan, fan, fan, MeshInput::new(5, &[])])
+        .unwrap()
+        .upload(&device)
+        .unwrap();
+    // Tilt the boundary into z = x. The center's projection onto the
+    // normal line is (-1/4, 0, 1/4), independent of its motion in plane.
+    let mut tilted = square(0.);
+    for [x, _, z, _] in &mut tilted {
+        *z = *x;
+    }
+    tilted[4] = [0.5, 0.25, 1., 17.];
+    let line = square(0.).map(|[x, _, _, w]| [x, 0., 0., w]);
+    let input = [square(1.), tilted, line, tilted, line, tilted].concat();
+    let a = gpu.positions(&storage(&device, "source", &input)).unwrap();
+    let b = gpu
+        .positions(&storage(&device, "destination", &[[99f32; 4]; 30]))
+        .unwrap();
+    let mut flags = [0u32; 30];
+    flags[19] = 1;
+    flags[24] = 3;
+    let flags = storage(&device, "flags", &flags);
+    let rule = Smoothing::tangential(0.5).lock(&flags);
+    let limit = storage(&device, "limit", &[4u32]);
+    let module = read_shader::read_shader(&device, "workgroup_smooth");
+    let custom = Kernel::new(
+        &device,
+        &module,
+        "slide",
+        Some(WorkgroupConfig::linear(3).with_scratch_words(3)),
+    )
+    .bind(&[
+        (0, gpu.mesh()),
+        (1, a.values()),
+        (2, a.reports()),
+        (3, b.values()),
+        (4, b.reports()),
+        (5, &limit),
+        (6, &flags),
+    ]);
+    let step = gpu.smooth(&a, &b, rule).unwrap();
+    let frozen = gpu
+        .analyze(&a, Analysis::crease_angle_degrees(180.).lock(&flags))
+        .unwrap();
+    let pin = gpu.smooth(&a, &b, rule.freeze_features(&frozen)).unwrap();
+    let bounded = gpu.relax(&a, &b, rule.until(0.2, 5)).unwrap();
+    let normals = gpu.vertex_normals(&b).unwrap();
+    for name in ["rust", "slide", "frozen", "until"] {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        a.mark_written(&mut encoder);
+        match name {
+            "rust" => step.encode(&mut encoder),
+            "slide" => custom.encode(&mut encoder, 6),
+            "frozen" => {
+                frozen.encode(&mut encoder);
+                pin.encode(&mut encoder);
+            }
+            _ => bounded.encode(&mut encoder),
+        }
+        normals.encode(&mut encoder);
+        let data = finish(
+            &device,
+            &queue,
+            encoder,
+            &[
+                a.values(),
+                b.values(),
+                b.reports(),
+                normals.reports(),
+                bounded.reports(),
+            ],
+        );
+        let mut words = data.as_slice();
+        assert_eq!(take::<Row>(&mut words, input.len()), input);
+        let rows = take::<Row>(&mut words, input.len());
+        let result = vertices(&mut words, 6);
+        let normal = vertices(&mut words, 6);
+        let reports = (name == "until").then(|| progress(&mut words, 6));
+        for m in 0..6 {
+            if m == 2 && name != "frozen" {
+                // A free vertex with a vanishing normal must not be
+                // reported as converged, even at the neighbor mean.
+                assert_eq!(result[m], VertexReport::Incomplete { failed: 1 });
+                assert_eq!(normal[m], VertexReport::Stale);
+                if let Some(r) = &reports {
+                    assert_eq!(r[m].stop, Stop::Failed);
+                    assert_eq!(r[m].steps, 0);
+                }
+                continue;
+            }
+            assert!(result[m].normals_match(normal[m]), "{name} mesh {m}");
+            let base = m * 5;
+            assert_eq!(rows[base..base + 4], input[base..base + 4]);
+            if m == 1 {
+                let expected = if reports.is_some() {
+                    [-0.0625, 0.0625, 0.4375, 17.]
+                } else {
+                    [0.125, 0.125, 0.625, 17.]
+                };
+                assert_close(rows[base + 4], expected);
+            } else {
+                assert_eq!(rows[base + 4], input[base + 4]);
+            }
+            if let Some(r) = &reports {
+                assert!(r[m].matches(result[m]));
+                let Stop::Converged { residual } = r[m].stop else {
+                    panic!("{:?}", r[m])
+                };
+                assert_eq!(r[m].steps, if m == 1 { 2 } else { 0 });
+                let expected = if m == 1 { 0.1875 } else { 0. };
+                assert!((residual - expected).abs() < 2e-6);
+            }
+        }
+    }
+    let copy = Smoothing::tangential(0.).lock(&flags);
+    for (plan, fixed) in [(copy.steps(1), true), (copy.until(0.1, 0), false)] {
+        let job = gpu.relax(&a, &b, plan).unwrap();
+        let mut encoder = device.create_command_encoder(&Default::default());
+        job.encode(&mut encoder);
+        let data = finish(&device, &queue, encoder, &[job.reports(), b.values()]);
+        let mut words = data.as_slice();
+        let results = progress(&mut words, 6);
+        if fixed {
+            assert!(results.iter().all(|r| r.stop == Stop::Fixed));
+            assert_eq!(take::<Row>(&mut words, input.len()), input);
+        } else {
+            let Stop::Budget { residual } = results[1].stop else {
+                panic!("{:?}", results[1])
+            };
+            assert!((residual - 0.75).abs() < 2e-6);
+            assert_eq!(results[2].positions, VertexReport::Incomplete { failed: 1 });
+        }
+    }
+    for invalid in [-0.5, 1.1, f32::NAN, f32::INFINITY] {
+        let rule = Smoothing::tangential(invalid);
+        assert_eq!(
+            gpu.smooth(&a, &b, rule).unwrap_err(),
+            SetupError::InvalidFactor
+        );
+        assert_eq!(
+            gpu.relax(&a, &b, rule.steps(2)).unwrap_err(),
+            SetupError::InvalidFactor
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn taubin_publishes_only_complete_pairs_with_live_constraints() {
+    let (device, queue) = app::device();
+    let gpu = Batch::build(&[MeshInput::new(5, &FAN); 6])
+        .unwrap()
+        .upload(&device)
+        .unwrap();
+    let input = square(1.).repeat(6);
+    let a = gpu.positions(&storage(&device, "source", &input)).unwrap();
+    let b = gpu
+        .positions(&storage(&device, "destination", &input))
+        .unwrap();
+    let mut flags = [0u32; 30];
+    flags[19] = 1;
+    let locks = storage(&device, "locks", &flags);
+    let mask = gpu
+        .analyze(&a, Analysis::crease_angle_degrees(180.).lock(&locks))
+        .unwrap();
+    let plan = Relaxation::taubin(2).lock(&locks);
+    let pass = gpu.relax(&a, &b, plan).unwrap();
+    let frozen = gpu.relax(&a, &b, plan.freeze_features(&mask)).unwrap();
+    let zero = gpu.relax(&a, &b, Relaxation::taubin(0)).unwrap();
+    let short = gpu.relax(&a, &b, plan.with_walk_limit(3)).unwrap();
+
+    let module = read_shader::read_shader(&device, "workgroup_relax");
+    let kernel = |name| {
+        Kernel::new(
+            &device,
+            &module,
+            name,
+            Some(WorkgroupConfig::linear(3).with_scratch_words(3)),
+        )
+    };
+    let odd = storage(&device, "odd", &input);
+    // Zero, one, two, pinned, overflow and a missing count.
+    let pairs = storage(&device, "pairs", &[0u32, 1, 2, 2, 1 << 31]);
+    let init = kernel("start_pairs").bind(&[
+        (0, gpu.mesh()),
+        (1, a.values()),
+        (2, a.reports()),
+        (3, b.values()),
+        (4, b.reports()),
+        (5, pass.reports()),
+        (10, &pairs),
+    ]);
+    let advance = kernel("paired_step");
+    let step = |from, to, parity: u32| {
+        advance.bind(&[
+            (0, gpu.mesh()),
+            (1, from),
+            (3, to),
+            (5, pass.reports()),
+            (6, &locks),
+            (7, &storage(&device, "parity", &[parity])),
+            (10, &pairs),
+        ])
+    };
+    let forward = step(b.values(), &odd, 0);
+    let back = step(&odd, b.values(), 1);
+    let gather = kernel("finish").bind(&[
+        (0, gpu.mesh()),
+        (1, &odd),
+        (3, b.values()),
+        (4, b.reports()),
+        (5, pass.reports()),
+    ]);
+
+    for name in [
+        "zero",
+        "rust",
+        "short",
+        "frozen",
+        "custom",
+        "interrupted",
+        "custom",
+    ] {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        a.mark_written(&mut encoder);
+        let job = match name {
+            "zero" => &zero,
+            "short" => &short,
+            "frozen" => {
+                mask.encode(&mut encoder);
+                &frozen
+            }
+            _ => &pass,
+        };
+        let custom = matches!(name, "custom" | "interrupted");
+        if custom {
+            init.encode(&mut encoder, 6);
+            for stage in [&forward, &back, &forward] {
+                stage.encode(&mut encoder, 6);
+            }
+            if name == "custom" {
+                back.encode(&mut encoder, 6);
+            }
+            gather.encode(&mut encoder, 6);
+        } else {
+            job.encode(&mut encoder);
+        }
+        let data = finish(
+            &device,
+            &queue,
+            encoder,
+            &[a.values(), b.values(), b.reports(), job.reports()],
+        );
+        let mut words = data.as_slice();
+        assert_eq!(take::<Row>(&mut words, input.len()), input);
+        let output = take::<Row>(&mut words, input.len());
+        let results = vertices(&mut words, 6);
+        let reports = progress(&mut words, 6);
+        for m in 0..6 {
+            let r = reports[m];
+            assert_eq!(r.positions, results[m]);
+            if custom && (m >= 4 || (name == "interrupted" && (2..4).contains(&m))) {
+                assert_eq!(r.stop, Stop::Failed);
+                assert_eq!(r.positions, VertexReport::Refused);
+                continue;
+            }
+            if name == "short" && m != 3 {
+                assert_eq!(r.stop, Stop::Failed);
+                assert_eq!(r.positions, VertexReport::Incomplete { failed: 1 });
+                continue;
+            }
+            let count = if name == "zero" {
+                0
+            } else if custom {
+                m.min(2) as u32
+            } else {
+                2
+            };
+            assert_eq!(r.stop, Stop::Fixed, "{name} mesh {m}");
+            assert_eq!(r.steps, 2 * count);
+            assert!(r.matches(results[m]));
+            let h = if m == 3 {
+                1.
+            } else {
+                0.765f32.powi(count as i32)
+            };
+            for (&got, want) in output[m * 5..m * 5 + 5].iter().zip(square(h)) {
+                assert_close(got, want);
+            }
+        }
+    }
+}
+
+// On this periodic triangulation each vertex has two neighbors in the
+// same ring and two on each adjacent ring. Two independent frequencies
+// have closed-form gains, including slight low-frequency amplification.
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn taubin_recomputes_neighbors_on_a_closed_surface() {
+    use std::f64::consts::TAU;
+    const N: usize = 16;
+    let id = |i: usize, j: usize| ((j % N) * N + i % N) as u32;
+    let angle = |j| TAU * j as f64 / N as f64;
+    let gain = |theta: f64| {
+        let k = (2. / 3.) * (1. - theta.cos());
+        ((1. - 0.5 * k) * (1. + 0.53 * k)).powi(4)
+    };
+    let low = gain(angle(1));
+    let high = gain(angle(N / 2));
+    assert!(low > 1.003 && high < 0.11);
+
+    let mut faces = vec![];
+    let mut input = vec![];
+    let mut expected = vec![];
+    for j in 0..N {
+        let (z, c) = angle(j).sin_cos();
+        let ripple = if j % 2 == 0 { 0.125 } else { -0.125 };
+        for i in 0..N {
+            let (y, x) = angle(i).sin_cos();
+            input.push([
+                ((3. + c) * x) as f32,
+                ((3. + c) * y) as f32,
+                (z + ripple) as f32,
+                i as f32,
+            ]);
+            expected.push(z * low + ripple * high);
+            let [a, b, c, d] = [id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j + 1)];
+            faces.extend([[a, b, c], [a, c, d]]);
+        }
+    }
+    let (device, queue) = app::device();
+    let gpu = Batch::build(&[MeshInput::new(input.len() as u32, &faces)])
+        .unwrap()
+        .upload(&device)
+        .unwrap();
+    let a = gpu.positions(&storage(&device, "source", &input)).unwrap();
+    let b = gpu
+        .positions(&storage(&device, "destination", &input))
+        .unwrap();
+    let job = gpu.relax(&a, &b, Relaxation::taubin(4)).unwrap();
+    let mut encoder = device.create_command_encoder(&Default::default());
+    a.mark_written(&mut encoder);
+    job.encode(&mut encoder);
+    let data = finish(&device, &queue, encoder, &[job.reports(), b.values()]);
+    let mut words = data.as_slice();
+    let r = progress(&mut words, 1)[0];
+    assert_eq!((r.steps, r.stop), (8, Stop::Fixed));
+    for (row, z) in take::<Row>(&mut words, input.len()).iter().zip(expected) {
+        assert!((f64::from(row[2]) - z).abs() < 2e-6, "{row:?} vs {z}");
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn sub_ulp_motion_at_large_coordinates_stalls_instead_of_converging() {
+    let (device, queue) = app::device();
+    let gpu = Batch::build(&[MeshInput::new(5, &FAN)])
+        .unwrap()
+        .upload(&device)
+        .unwrap();
+    let x = 1_048_584.;
+    let input: [Row; 5] = [
+        [x - 2., -2., 0., 1.],
+        [x + 2.125, -2., 0., 2.],
+        [x + 2., 2., 0., 3.],
+        [x - 2., 2., 0., 4.],
+        [x, 0., 0., 5.],
+    ];
+    let a = gpu.positions(&storage(&device, "source", &input)).unwrap();
+    let b = gpu
+        .positions(&storage(&device, "destination", &input))
+        .unwrap();
+    for rule in [Smoothing::tangential(0.5), Smoothing::laplacian(0.5)] {
+        let job = gpu.relax(&a, &b, rule.until(0.01, 2)).unwrap();
+        let mut encoder = device.create_command_encoder(&Default::default());
+        a.mark_written(&mut encoder);
+        job.encode(&mut encoder);
+        let data = finish(&device, &queue, encoder, &[job.reports(), b.values()]);
+        let mut words = data.as_slice();
+        let r = progress(&mut words, 1)[0];
+        let Stop::Stalled { residual } = r.stop else {
+            panic!("{rule:?}: {r:?}")
+        };
+        assert_eq!(r.steps, 0);
+        assert!((residual - 0.03125).abs() < 1e-6);
+        assert_eq!(take::<Row>(&mut words, 5), input);
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn full_laplacian_reaches_the_neighbor_plane_even_for_a_distant_center() {
+    let (device, queue) = app::device();
+    let gpu = Batch::build(&[MeshInput::new(5, &FAN)])
+        .unwrap()
+        .upload(&device)
+        .unwrap();
+    let mut input = square(67_108_864.);
+    for p in &mut input[..4] {
+        p[2] = 1.;
+    }
+    let a = gpu.positions(&storage(&device, "source", &input)).unwrap();
+    let b = gpu
+        .positions(&storage(&device, "destination", &input))
+        .unwrap();
+    let rule = Smoothing::laplacian(1.);
+    let job = gpu.relax(&a, &b, rule.until(0., 1)).unwrap();
+    let step = gpu.smooth(&a, &b, rule).unwrap();
+    input[4][2] = 1.;
+    for bounded in [false, true] {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        a.mark_written(&mut encoder);
+        if bounded {
+            job.encode(&mut encoder);
+        } else {
+            step.encode(&mut encoder);
+        }
+        let data = finish(
+            &device,
+            &queue,
+            encoder,
+            &[b.values(), b.reports(), job.reports()],
+        );
+        let mut words = data.as_slice();
+        assert_eq!(take::<Row>(&mut words, 5), input);
+        assert!(matches!(
+            vertices(&mut words, 1)[0],
+            VertexReport::Positions(_)
+        ));
+        if bounded {
+            let r = progress(&mut words, 1)[0];
+            assert_eq!((r.steps, r.stop), (1, Stop::Converged { residual: 0. }));
+        }
+    }
 }

@@ -5,7 +5,7 @@ import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import mopmesh::workgroup::layout::mesh_desc_checked_rows;
 import mopmesh::workgroup::smooth::{
     VertexReport, POSITIONS_READY, smooth_mesh, vertex_normals, normals_match,
-    begin_step, laplacian_vertex, finish_step, position_slot, mark_written,
+    laplacian, tangential, begin_step, smooth_vertex, finish_step, position_slot, mark_written,
 };
 
 @group(0) @binding(0) var<storage, read> mesh: array<u32>;
@@ -39,7 +39,13 @@ fn publish(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn half_step(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     smooth_mesh(&mesh, group.x, &source, &positions, &destination, &locked,
-        0.5, limit, &reports, ctx);
+        laplacian(0.5), limit, &reports, ctx);
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn slide(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    smooth_mesh(&mesh, group.x, &source, &positions, &destination, &locked,
+        tangential(0.5), limit, &reports, ctx);
 }
 
 // Preserve the direction of long steps and leave shorter motions unchanged.
@@ -53,12 +59,12 @@ fn capped(p: vec4f, next: vec4f) -> vec4f {
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn capped_step(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
-    let step = begin_step(&mesh, group.x, &source, &positions, &destination, &reports, &locked, 0.5);
+    let step = begin_step(&mesh, group.x, &source, &positions, &destination, &reports, &locked, laplacian(0.5));
     let d = step.desc;
     var failed = 0u;
     if step.status == POSITIONS_READY {
         for (var v = ctx.index; v < d.vertex_count; v += WORKGROUP_SIZE) {
-            let row = laplacian_vertex(&mesh, step, &source, &locked, v, limit);
+            let row = smooth_vertex(&mesh, step, &source, &locked, v, limit);
             if !row.ok {
                 failed += 1u;
                 continue;

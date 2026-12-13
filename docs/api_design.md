@@ -401,8 +401,9 @@ reusing the last good stamp.
 
 Rust attaches each buffer once and prepares both directions of the step.
 Use two buffers to alternate or three to keep the original. WESL authors
-can call `smooth_mesh` directly. To change the motion rule, call
-`begin_step`, adjust each successful `laplacian_vertex` result, and call
+can call `smooth_mesh` directly, passing `laplacian(0.5)` or
+`tangential(0.5)`. To change the motion rule, call
+`begin_step`, adjust each successful `smooth_vertex` result, and call
 `finish_step` from every lane with its own failed row count. A subsequent
 `vertex_normals` copies the source stamp on success. The draw pass checks
 both reports against the live topology.
@@ -428,6 +429,23 @@ at most three steps. Expect convergence at steps 0, 1, 2 and 3, followed
 by a budget stop at height 0.125 for the last mesh. The [test](../tests/flat_relax.rs)
 checks all five outcomes, locked and isolated vertices, a failed walk
 and the normals computed directly from the gathered result.
+
+**Motion rules.** The [same consumer tests](../tests/flat_relax.rs)
+compare a tilted boundary with a free center and a locked copy.
+For the plane z = x, a center at (0.5, 0.25, 1) has the undamped
+tangential displacement (−0.75, −0.25, −0.75) toward its neighbors.
+The normal component stays fixed. Two half steps give
+(−0.0625, 0.0625, 0.4375) and a residual of 0.1875. Reject a free
+vertex without a usable tangent plane. Freezing the reference features
+pins vertices touching an undefined face normal. Even when all face
+normals exist, a vertex's area sum can cancel. Supply a lock for that
+vertex to skip the projection.
+
+[Taubin pairs](../README.md#reduce-shrinkage-with-complete-taubin-pairs)
+use fixed work. On a square with a central bump, the first step halves
+the height. The second multiplies the new height by 1.53. Each complete
+pair leaves 76.5% of the previous height. Check that no half pair is
+published even if a later dispatch is omitted.
 
 **Choosing the stopping test.** [VTK](https://vtk.org/doc/nightly/html/classvtkSmoothPolyDataFilter.html)
 scales its motion threshold by the bounding box diagonal. That scale is

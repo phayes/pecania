@@ -56,9 +56,18 @@ impl Positions {
 /// locks stay fixed. This rule does not prevent triangle inversions.
 #[derive(Clone, Copy, Debug)]
 pub struct Smoothing<'a> {
-    pub(super) factor: f32,
+    kind: Rule,
+    factor: f32,
     locks: Option<MotionLocks<'a>>,
     pub(super) limit: u32,
+}
+
+// Discriminants match smooth::Rule in the WESL API.
+#[derive(Clone, Copy, Debug)]
+#[repr(u32)]
+enum Rule {
+    Laplacian = 1,
+    Tangential = 2,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -68,6 +77,10 @@ enum MotionLocks<'a> {
 }
 
 impl<'a> Smoothing<'a> {
+    pub(super) fn words(self) -> [u32; 2] {
+        [self.kind as u32, self.factor.to_bits()]
+    }
+
     pub(super) fn check(
         self,
         batch: &GpuBatch,
@@ -116,9 +129,22 @@ impl<'a> Smoothing<'a> {
     /// Move a fraction in [0, 1] of the way to the unweighted neighbor mean.
     pub fn laplacian(factor: f32) -> Self {
         Self {
+            kind: Rule::Laplacian,
             factor,
             locks: None,
             limit: u32::MAX,
+        }
+    }
+
+    /// Project the displacement toward the neighbor mean into the current
+    /// tangent plane, then apply a factor in [0, 1]. Recompute the oriented
+    /// area sum during each walk. A free vertex with no usable normal
+    /// fails the mesh when evaluated. Pin such vertices to skip them.
+    /// On curved surfaces this can still move points off the surface.
+    pub fn tangential(factor: f32) -> Self {
+        Self {
+            kind: Rule::Tangential,
+            ..Self::laplacian(factor)
         }
     }
 
@@ -373,13 +399,14 @@ impl GpuBatch {
             .get_or_init(|| ReportKernel::new(&defaults.device, op, DEFAULT_LANES))
             .as_ref()
             .map_err(Clone::clone)?;
-        let params = params(&defaults.device, &[rule.factor.to_bits(), rule.limit]);
+        let [kind, factor] = rule.words();
+        let params = params(&defaults.device, &[kind, factor, rule.limit]);
         let inputs = [
             self.topology(),
             Input::bound("positions", source.values(), self.vertex_bytes()),
             Input::bound("source reports", source.reports(), source.reports().size()),
             Input::bound("destination", destination.values(), self.vertex_bytes()),
-            Input::bound("params", &params, 8),
+            Input::bound("params", &params, 12),
             Input {
                 name: "motion locks",
                 buffer: locks,

@@ -86,12 +86,36 @@ public fn mark_written(mesh: MeshWords, m: u32, rows: u32, out: ReportsOut) {
     (*out)[m] = position_result((*out)[m], d, select(VERTEX_REFUSED, POSITIONS_READY, ok), 0u);
 }
 
+// One synchronous update. Only full Taubin pairs may extrapolate,
+// through the bounded relaxation API.
+public const LAPLACIAN = 1u;
+public const TANGENTIAL = 2u;
+
+public struct Rule {
+    kind: u32,
+    factor: f32,
+}
+
+public fn laplacian(factor: f32) -> Rule {
+    return Rule(LAPLACIAN, factor);
+}
+
+public fn tangential(factor: f32) -> Rule {
+    return Rule(TANGENTIAL, factor);
+}
+
+public fn valid_rule(rule: Rule) -> bool {
+    return (rule.kind == LAPLACIAN || rule.kind == TANGENTIAL)
+        && (bitcast<u32>(rule.factor) & 0x7f800000u) != 0x7f800000u
+        && rule.factor >= 0.0 && rule.factor <= 1.0;
+}
+
 public struct VertexStep {
     mesh_id: u32,
     desc: MeshDesc,
     source: VertexReport,
     status: u32,
-    factor: f32,
+    rule: Rule,
 }
 
 // Every lane calls with identical inputs. Supply one output report per
@@ -99,12 +123,12 @@ public struct VertexStep {
 // A missing output slot leaves both data and reports untouched.
 // A caller may turn a ready step into a refusal. Preserve every other field.
 public fn begin_step(mesh: MeshWords, m: u32, source: Positions, reports: Reports,
-                     output: ValuesOut, out: ReportsOut, locks: Locks, factor: f32) -> VertexStep {
+                     output: ValuesOut, out: ReportsOut, locks: Locks, rule: Rule) -> VertexStep {
     var step = begin_normals(mesh, m, source, reports, output, out);
     let d = step.desc;
-    step.factor = factor;
+    step.rule = rule;
     if !attribute_rows_fit(d.vertex_base, d.vertex_count, arrayLength(locks))
-        || !(factor >= 0.0 && factor <= 1.0) {
+        || !valid_rule(rule) {
         step.status = VERTEX_REFUSED;
     }
     return step;
@@ -126,10 +150,10 @@ public fn begin_vertices(mesh: MeshWords, m: u32, source: Positions, reports: Re
     if !checked.ok || m >= arrayLength(reports) || m >= slots
         || !attribute_rows_fit(d.vertex_base, d.vertex_count, arrayLength(source))
         || !attribute_rows_fit(d.vertex_base, d.vertex_count, rows) {
-        return VertexStep(m, d, VertexReport(), VERTEX_REFUSED, 0.0);
+        return VertexStep(m, d, VertexReport(), VERTEX_REFUSED, Rule());
     }
     let p = (*reports)[m];
-    return VertexStep(m, d, p, select(VERTEX_STALE, POSITIONS_READY, positions_ready(d, p)), 0.0);
+    return VertexStep(m, d, p, select(VERTEX_STALE, POSITIONS_READY, positions_ready(d, p)), Rule());
 }
 
 public struct VertexValue {
@@ -139,41 +163,80 @@ public struct VertexValue {
 
 // One lane per live vertex. Keep boundary, locked and isolated positions.
 // A short or broken walk never contributes a partial average. Preserve w.
-public fn laplacian_vertex(mesh: MeshWords, step: VertexStep, source: Positions, locks: Locks,
+public fn smooth_vertex(mesh: MeshWords, step: VertexStep, source: Positions, locks: Locks,
                           v: u32, limit: u32) -> VertexValue {
     let p = (*source)[step.desc.vertex_base + v];
-    if step.factor == 0.0 { return VertexValue(p, true); }
-    let goal = laplacian_target(mesh, step.desc, source, locks, v, limit);
-    if !goal.ok { return VertexValue(); }
-    return VertexValue(toward_target(p, goal.value, step.factor), true);
+    if step.rule.factor == 0.0 { return VertexValue(p, true); }
+    let motion = smoothing_displacement(mesh, step.desc, source, locks, step.rule, v, limit);
+    if !motion.ok { return VertexValue(); }
+    return VertexValue(displaced_position(p, motion, step.rule.factor), true);
 }
 
-// The full neighbor mean, independent of damping. Fixed rows target
-// themselves, so their residual is always zero.
-public fn laplacian_target(mesh: MeshWords, d: MeshDesc, source: Positions, locks: Locks,
-                          v: u32, limit: u32) -> VertexValue {
+public struct Motion {
+    delta: vec3f,
+    endpoint: vec3f,
+    ok: bool,
+}
+
+// Gather differences to keep sub-ULP motion at large coordinates
+// observable to the stopping test. Fixed rows have zero displacement.
+// Tangential motion needs a usable current normal, computed in this walk.
+public fn smoothing_displacement(mesh: MeshWords, d: MeshDesc, source: Positions, locks: Locks,
+                            rule: Rule, v: u32, limit: u32) -> Motion {
+    if !valid_rule(rule) || v >= d.vertex_count { return Motion(); }
     let i = d.vertex_base + v;
     let p = (*source)[i];
     if (*locks)[i] != 0u || vertex_is_boundary(mesh, d, v) {
-        return VertexValue(p, true);
+        return Motion(vec3f(), p.xyz, true);
     }
     var fan = vertex_fan_begin(mesh, d, v, limit);
+    // Sum offsets from a nearby reference. A full Laplacian step
+    // must reach the mean even when the center is far from the fan.
+    var origin = p.xyz;
     var sum = vec3f();
+    var area = vec3f();
     loop {
         fan = vertex_fan_next(mesh, d, fan);
         if fan.state != VERTEX_FAN_WALKING { break; }
-        sum += (*source)[d.vertex_base + fan.far].xyz;
+        let q = (*source)[d.vertex_base + fan.far].xyz;
+        if fan.steps == 1u && rule.kind == LAPLACIAN { origin = q; }
+        sum += q - origin;
+        if rule.kind == TANGENTIAL {
+            let face = incident_area(mesh, d, source, fan.face);
+            if !face.ok { return Motion(); }
+            area += face.value.xyz;
+        }
     }
-    if fan.state != VERTEX_FAN_DONE { return VertexValue(); }
-    if fan.steps == 0u { return VertexValue(p, true); }
-    return VertexValue(vec4f(sum / f32(fan.steps), p.w), true);
+    if fan.state != VERTEX_FAN_DONE { return Motion(); }
+    if fan.steps == 0u { return Motion(vec3f(), p.xyz, true); }
+    let mean = sum / f32(fan.steps);
+    if rule.kind == TANGENTIAL {
+        let n = normalize_or_zero_vec3f(area);
+        if all(n == vec3f()) { return Motion(); }
+        // The double cross removes the normal component. Near-normal
+        // motion can leave small rounding errors in the cross products.
+        let tangent = cross(n, cross(mean, n));
+        return Motion(tangent, p.xyz + tangent, true);
+    }
+    return Motion((origin - p.xyz) + mean, origin + mean, true);
 }
 
-// Avoid a rounding change on fixed rows, including locked vertices.
-public fn toward_target(p: vec4f, goal: vec4f, factor: f32) -> vec4f {
+fn incident_area(mesh: MeshWords, d: MeshDesc, source: Positions, f: u32) -> VertexValue {
+    let ids = face_corners(mesh, d, f);
+    if ids.x == INVALID { return VertexValue(); }
+    let rows = d.vertex_base + ids;
+    let a = triangle_area_vector((*source)[rows.x].xyz, (*source)[rows.y].xyz,
+        (*source)[rows.z].xyz);
+    return VertexValue(vec4f(a, 0.0), true);
+}
+
+// Apply damping before rounding back to an absolute position.
+// Keep the fourth component and all fixed coordinates unchanged.
+public fn displaced_position(p: vec4f, motion: Motion, factor: f32) -> vec4f {
     if factor == 0.0 { return p; }
-    let q = mix(p.xyz, goal.xyz, factor);
-    return vec4f(select(q, p.xyz, p.xyz == goal.xyz), p.w);
+    var q = motion.endpoint;
+    if factor != 1.0 { q = p.xyz + factor * motion.delta; }
+    return vec4f(select(q, p.xyz, motion.delta == vec3f()), p.w);
 }
 
 // Include incident triangles of pinned and boundary vertices. The last
@@ -187,11 +250,9 @@ public fn normal_vertex(mesh: MeshWords, d: MeshDesc, source: Positions,
         fan = vertex_fan_next(mesh, d, fan);
         if fan.state != VERTEX_FAN_WALKING { break; }
         if fan.face == INVALID { continue; }
-        let ids = face_corners(mesh, d, fan.face);
-        if ids.x == INVALID { return VertexValue(); }
-        let rows = d.vertex_base + ids;
-        area += triangle_area_vector((*source)[rows.x].xyz, (*source)[rows.y].xyz,
-            (*source)[rows.z].xyz);
+        let face = incident_area(mesh, d, source, fan.face);
+        if !face.ok { return VertexValue(); }
+        area += face.value.xyz;
     }
     if fan.state != VERTEX_FAN_DONE { return VertexValue(); }
     return VertexValue(vec4f(normalize_or_zero_vec3f(area), 0.0), true);
@@ -242,13 +303,13 @@ public fn finish_normals(step: VertexStep, failed: u32, out: ReportsOut, ctx: Wo
 // Call both collectives in uniform control flow with the unchanged
 // entry-point context. Consume their results in later dispatches.
 public fn smooth_mesh(mesh: MeshWords, m: u32, source: Positions, reports: Reports,
-                      output: ValuesOut, locks: Locks, factor: f32, limit: u32,
+                      output: ValuesOut, locks: Locks, rule: Rule, limit: u32,
                       out: ReportsOut, ctx: WorkgroupContext) {
-    let step = begin_step(mesh, m, source, reports, output, out, locks, factor);
+    let step = begin_step(mesh, m, source, reports, output, out, locks, rule);
     apply_step(mesh, step, source, output, locks, limit, out, ctx);
 }
 
-// Run the default vertex rule after preflight. A caller may additionally
+// Run the selected vertex rule after preflight. A caller may additionally
 // refuse the step before calling this collective.
 public fn apply_step(mesh: MeshWords, step: VertexStep, source: Positions, output: ValuesOut,
                      locks: Locks, limit: u32, out: ReportsOut, ctx: WorkgroupContext) {
@@ -256,7 +317,7 @@ public fn apply_step(mesh: MeshWords, step: VertexStep, source: Positions, outpu
     var failed = 0u;
     if step.status == POSITIONS_READY {
         for (var v = ctx.index; v < d.vertex_count; v += WORKGROUP_SIZE) {
-            let row = laplacian_vertex(mesh, step, source, locks, v, limit);
+            let row = smooth_vertex(mesh, step, source, locks, v, limit);
             if row.ok {
                 (*output)[d.vertex_base + v] = row.value;
             } else {

@@ -50,7 +50,7 @@ writing a shader. Both paths use the same public WESL functions. The
 [feature analysis](README.md#classify-features-and-measure-triangle-quality),
 [surface topology inspection](README.md#inspect-surface-topology)
 and [curvature measurements](docs/curvature.md) run on Metal. Next measure
-how well Taubin and tangential smoothing preserve shape and features.
+how well [Taubin and tangential smoothing](tests/flat_relax.rs) preserve shape and features.
 General device work is paused until Checkpoint B. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
 still needs hardware.
@@ -603,7 +603,8 @@ describe the workloads in delivery order.
     interior estimates from boundary turn. [Compare with an f64 reference](tests/flat_curvature.rs)
     and use a custom mask to constrain smoothing.
   - [ ] Evaluate Taubin and tangential smoothing with the same fixed
-    vertices, feature constraints and quality checks.
+    vertices, feature constraints and quality checks. Both [Rust and WESL
+    paths](tests/flat_relax.rs) run on Metal. Compare shapes and cost next.
 - [ ] **3.5b. General 3D simplification.** Extend [contractions](docs/collapse.md)
   beyond the [heightfield example](docs/simplification.md). Use quadric
   error metrics (QEM), target face counts and attribute-aware costs.

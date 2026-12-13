@@ -2,10 +2,10 @@
 // ordinary scratch word per lane. Dispatch one group per mesh. Keep
 // all bindings stable except the alternating rows and their parity.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import mopmesh::workgroup::smooth::{VertexReport, begin_normals};
+import mopmesh::workgroup::smooth::{VertexReport, begin_normals, laplacian};
 import mopmesh::workgroup::layout::mesh_desc_checked_rows;
 import mopmesh::workgroup::relax::{
-    RelaxationReport, until, start_relaxation, advance_relaxation,
+    Goal, RelaxationReport, until, taubin, start_relaxation, advance_relaxation,
     finish_relaxation, relaxation_matches, CONVERGED,
 };
 
@@ -20,6 +20,8 @@ import mopmesh::workgroup::relax::{
 @group(0) @binding(8) var<storage, read> damping: array<f32>;
 @group(0) @binding(9) var<storage, read_write> draw: array<u32>;
 
+@group(0) @binding(10) var<storage, read> pairs: array<u32>;
+
 const TOLERANCE = 0.0625;
 const STEPS = 3u;
 
@@ -27,23 +29,52 @@ const STEPS = 3u;
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn start(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let step = begin_normals(&mesh, group.x, &source, &reports, &output, &destination);
-    start_relaxation(step, &source, &output, &destination, until(TOLERANCE, STEPS), &progress, ctx);
+    start_relaxation(step, &source, &output, &destination, until(laplacian(0.5), TOLERANCE, STEPS), &progress, ctx);
 }
 
 // Record STEPS + 1 dispatches, alternating even -> odd and odd -> even.
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn half_step(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
-    advance_relaxation(&mesh, group.x, &source, &output, &locks, 0.5, 4u,
-        until(TOLERANCE, STEPS), parity, &progress, ctx);
+    advance_relaxation(&mesh, group.x, &source, &output, &locks,
+        until(laplacian(0.5), TOLERANCE, STEPS), 4u, parity, &progress, ctx);
 }
 
 // Or choose damping per mesh. Missing parameters refuse just that mesh.
+fn damped(m: u32) -> Goal {
+    var factor = -1.0;
+    if m < arrayLength(&damping) { factor = damping[m]; }
+    return until(laplacian(factor), TOLERANCE, STEPS);
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn start_per_mesh(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    let step = begin_normals(&mesh, group.x, &source, &reports, &output, &destination);
+    start_relaxation(step, &source, &output, &destination, damped(group.x), &progress, ctx);
+}
+
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn per_mesh(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
-    var factor = -1.0;
-    if group.x < arrayLength(&damping) { factor = damping[group.x]; }
-    advance_relaxation(&mesh, group.x, &source, &output, &locks, factor, 4u,
-        until(TOLERANCE, STEPS), parity, &progress, ctx);
+    advance_relaxation(&mesh, group.x, &source, &output, &locks,
+        damped(group.x), 4u, parity, &progress, ctx);
+}
+
+// Choose complete pairs per mesh. Record two advances per pair up
+// to the largest requested count. Reject missing or overflowing counts.
+fn paired(m: u32) -> Goal {
+    if m >= arrayLength(&pairs) { return taubin(0xffffffffu); }
+    return taubin(pairs[m]);
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn start_pairs(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    let step = begin_normals(&mesh, group.x, &source, &reports, &output, &destination);
+    start_relaxation(step, &source, &output, &destination, paired(group.x), &progress, ctx);
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn paired_step(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    advance_relaxation(&mesh, group.x, &source, &output, &locks,
+        paired(group.x), 4u, parity, &progress, ctx);
 }
 
 // Bind odd as source and even as output. The next pass only needs even.
