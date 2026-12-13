@@ -115,6 +115,13 @@ commit.
 Use the re-export to avoid mixing wgpu versions. WESL workgroup shaders
 require a compiler supporting `unrestricted_pointer_parameters`.
 
+The runtime requests safe arithmetic and precise functions on Metal. For
+custom WESL geometry pipelines, set `compilation_options` to
+`mopmesh::geometry_pipeline_options(&constants)`. WESL-only consumers
+can set `metal_strict_math: true` directly on the fork. See the
+[numerical contract](docs/numerical_contract.md) for the complete setup,
+input limits and portability.
+
 ## Import and compile WESL
 
 Most library functions declare no bindings. Save the [summary shader](#summarize-a-mesh-in-wesl)

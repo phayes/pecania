@@ -114,10 +114,7 @@ impl Validator {
             &module,
             "validate",
             None,
-            wgpu::PipelineCompilationOptions {
-                constants: &constants.as_wgpu(),
-                ..Default::default()
-            },
+            crate::geometry_pipeline_options(&constants.as_wgpu()),
         );
         let reports = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("validation reports"),

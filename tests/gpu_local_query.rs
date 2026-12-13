@@ -89,7 +89,7 @@ impl LocalQueries {
                 layout: Some(&pipeline_layout),
                 module: &module,
                 entry_point: Some(entry),
-                compilation_options: Default::default(),
+                compilation_options: mopmesh::geometry_pipeline_options(&[]),
                 cache: None,
             })
         };

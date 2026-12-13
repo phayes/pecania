@@ -64,7 +64,9 @@ measures shape loss in both directions. The [GPU selector](docs/uniform_remeshin
 chooses an edit per mesh. A [topology trial](docs/uniform_remeshing.md#apply-a-topology-trial-in-wesl)
 carries protected geometry through compaction. The [motion pass](docs/uniform_remeshing.md#evaluate-projected-motion-in-wesl)
 relaxes and projects a trial and checks both directions of surface error.
-Next establish the numerical contract before publishing remeshing rounds.
+The [numerical contract](docs/numerical_contract.md) now covers the Metal
+compiler settings and predicate limits. Next publish accepted remeshing
+rounds and expose the bounded loop to Rust and WESL.
 The [smoothing comparison](docs/smoothing_comparison.md)
 showed why a local quality check matters even when aggregate error improves.
 After 3.5c, complete [Phase 3.6](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
@@ -664,10 +666,15 @@ describe the workloads in delivery order.
     Preserve chart boundaries, marks and vertex IDs across row moves.
   - [x] [Evaluate projected motion before publication](docs/uniform_remeshing.md#evaluate-projected-motion-in-wesl).
     Check face orientation and optional two-way surface samples after each attempt.
+  - [x] **Numerical correctness milestone.** [Require safe Metal arithmetic](docs/numerical_contract.md)
+    in the runtime, expose the same setup to WESL consumers and audit
+    which predicates are exact, filtered or approximate.
   - [ ] Combine splits, collapses, flips, tangential relaxation and
     projection with uniform lengths, bounded work and protected geometry.
   - [ ] Measure edge lengths, triangle quality, surface deviation, capacity
     retries and remaining violations. Then try adaptive target lengths.
+  - [ ] After feature completion, [compare compiler modes](docs/numerical_contract.md#verification-sweep),
+    check geometry against independent references and measure cost.
 
 ### Phase 3.6 prepared geometry, direct mesh Booleans and SDFs
 

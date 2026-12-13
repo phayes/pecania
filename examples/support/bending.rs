@@ -33,7 +33,7 @@ impl BendingOperator {
                 layout: None,
                 module: &module,
                 entry_point: Some("bending_metric"),
-                compilation_options: Default::default(),
+                compilation_options: mopmesh::geometry_pipeline_options(&[]),
                 cache: None,
             }),
         }

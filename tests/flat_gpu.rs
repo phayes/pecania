@@ -1029,10 +1029,7 @@ fn summary_short_scratch_replaces_a_previous_success() {
         entry_point: Some("summarize"),
         layout: None,
         cache: None,
-        compilation_options: wgpu::PipelineCompilationOptions {
-            constants: &constants,
-            ..Default::default()
-        },
+        compilation_options: mopmesh::geometry_pipeline_options(&constants),
     });
     let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None,

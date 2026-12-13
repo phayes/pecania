@@ -138,7 +138,7 @@ The [delivery checklist](../ROADMAP.md#refactor-phases) tracks completion.
 ### Phase 0: foundations
 
 0.1 **Toolchain.** MOPMesh pins `phayes/wgpu` for WGSL unrestricted pointer
-    support. This choice is independent of the compiler used by Nibe's tools.
+    support and explicit control of floating-point compilation on Metal. This choice is independent of the compiler used by Nibe's tools.
 
 0.2 **Shader dependencies.** Cargo and niffer resolve the released
     `nibe_gpu` 0.2 and `workgroup` 0.1 packages. Both are build and normal
@@ -668,8 +668,11 @@ On the GPU the [topology trial](uniform_remeshing.md#apply-a-topology-trial-in-w
 selects and applies each split, collapse and flip in turn. The
 [motion pass](uniform_remeshing.md#evaluate-projected-motion-in-wesl)
 checks orientation and optional surface samples after tangential relaxation
-and projection. Next establish the numerical contract, then publish
-accepted rounds and repeat within the budget. [CGAL's remeshing sequence](https://doc.cgal.org/6.2/PMP_Remeshing/group__PMP__local__remeshing__grp.html)
+and projection. The [numerical contract](numerical_contract.md) applies
+safe arithmetic to Metal geometry kernels and separates exact grid tests
+from filtered 3D decisions. Next publish accepted rounds and repeat within
+the budget. Keep compiler comparisons and performance measurements for
+the verification sweep. [CGAL's remeshing sequence](https://doc.cgal.org/6.2/PMP_Remeshing/group__PMP__local__remeshing__grp.html)
 is a reference for the phases. State which edges can change, when to project back
 to the source surface and how to prevent opposite edits from oscillating.
 Bound the iteration count. Preserve seams, sharp features and caller locks

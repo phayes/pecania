@@ -30,10 +30,7 @@ fn run(lanes: u32, values: &[u32]) -> (Vec<[u32; 2]>, Vec<u32>) {
         &module,
         "main",
         None,
-        wgpu::PipelineCompilationOptions {
-            constants: &constants.as_wgpu(),
-            ..Default::default()
-        },
+        crate::geometry_pipeline_options(&constants.as_wgpu()),
     );
 
     // Bind the values, a clear bitset and two result words per workgroup.

@@ -31,7 +31,10 @@ impl FreshFlips {
             layout: None,
             module: &module,
             entry_point: Some("main"),
-            compilation_options: Default::default(),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                metal_strict_math: true,
+                ..Default::default()
+            },
             cache: None,
         });
         Self { pipeline }

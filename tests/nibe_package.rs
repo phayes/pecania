@@ -209,6 +209,7 @@ fn consumer_pipeline(
         module: &module,
         entry_point: Some("main"),
         compilation_options: wgpu::PipelineCompilationOptions {
+            metal_strict_math: true,
             constants: &constants,
             zero_initialize_workgroup_memory: true,
         },

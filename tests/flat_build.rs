@@ -317,10 +317,7 @@ fn short_workgroup_scratch_or_index_binding_does_not_touch_the_destination() {
         entry_point: Some("build"),
         layout: None,
         cache: None,
-        compilation_options: wgpu::PipelineCompilationOptions {
-            constants: &constants,
-            ..Default::default()
-        },
+        compilation_options: mopmesh::geometry_pipeline_options(&constants),
     });
     // Only the nonempty side scan uses per-lane scratch. An invalid
     // index fails before the scan, and no faces require no scan at all.

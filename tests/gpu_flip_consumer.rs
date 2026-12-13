@@ -408,7 +408,7 @@ fn consumer_pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
         layout: None,
         module: &module,
         entry_point: Some("main"),
-        compilation_options: Default::default(),
+        compilation_options: mopmesh::geometry_pipeline_options(&[]),
         cache: None,
     })
 }

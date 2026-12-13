@@ -61,10 +61,7 @@ impl QueryKernel {
                 &module,
                 name,
                 None,
-                wgpu::PipelineCompilationOptions {
-                    constants: &constants.as_wgpu(),
-                    zero_initialize_workgroup_memory: true,
-                },
+                crate::geometry_pipeline_options(&constants.as_wgpu()),
             )
         };
         let config = WorkgroupConfig::linear(lanes);

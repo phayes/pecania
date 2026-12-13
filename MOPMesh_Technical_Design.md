@@ -90,9 +90,10 @@ name.
 - **The `phayes/wgpu` fork of wgpu 31**, pinned by commit. It carries a draft
   Naga inline pass that implements WGSL's `unrestricted_pointer_parameters`,
   which lets a function take a pointer to a storage buffer. \[17\] MOPMesh and
-  every application using it must build against the same commit until the
-  feature ships in a wgpu release. Browser support does not follow from the
-  native fork.
+  every application using its Rust GPU types must build against the same
+  commit. The fork also exposes per-stage Metal compiler controls for the
+  [numerical contract](docs/numerical_contract.md). Browser support does
+  not follow from the native fork.
 - **Nibe** (`nibe_gpu`), a WESL utility library licensed MIT or Apache-2.0,
   for collectives, hashing, bitsets and geometry helpers. \[18\] Cargo
   resolves the published 0.2 release. Nibe and MOPMesh both import

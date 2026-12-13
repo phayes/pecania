@@ -756,10 +756,7 @@ impl ReportKernel {
             layout: None,
             module: &module,
             entry_point: Some(op.entry()),
-            compilation_options: wgpu::PipelineCompilationOptions {
-                constants: &constants,
-                ..Default::default()
-            },
+            compilation_options: crate::geometry_pipeline_options(&constants),
             cache: None,
         });
         Ok(Self {

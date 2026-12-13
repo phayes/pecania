@@ -32,7 +32,7 @@ fn consumer(device: &wgpu::Device, name: &str, entry: &str) -> wgpu::ComputePipe
         layout: None,
         module: &module,
         entry_point: Some(entry),
-        compilation_options: Default::default(),
+        compilation_options: crate::geometry_pipeline_options(&[]),
         cache: None,
     })
 }

@@ -158,8 +158,8 @@ pub(super) fn dispatch_indirect_groups(
 /// them must write each workgroup variable before reading it.
 pub(super) const NO_ZERO_FILL: wgpu::PipelineCompilationOptions<'static> =
     wgpu::PipelineCompilationOptions {
-        constants: &[],
         zero_initialize_workgroup_memory: false,
+        ..crate::geometry_pipeline_options(&[])
     };
 
 /// Creates a compute pipeline for `entry_point` in `module`, for the legacy

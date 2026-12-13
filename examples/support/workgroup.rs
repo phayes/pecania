@@ -90,10 +90,7 @@ impl Kernel {
             entry_point: Some(name),
             layout: None,
             cache: None,
-            compilation_options: wgpu::PipelineCompilationOptions {
-                constants: &constants,
-                ..Default::default()
-            },
+            compilation_options: mopmesh::geometry_pipeline_options(&constants),
         });
         Self {
             device: device.clone(),

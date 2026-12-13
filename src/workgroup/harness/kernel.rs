@@ -162,8 +162,8 @@ impl FlipKernel {
             "flip",
             Some(&layout),
             wgpu::PipelineCompilationOptions {
-                constants: &constants.as_wgpu(),
                 zero_initialize_workgroup_memory: zero_fill,
+                ..crate::geometry_pipeline_options(&constants.as_wgpu())
             },
         );
         Self { pipeline, bindings }

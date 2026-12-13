@@ -40,8 +40,8 @@ pub(super) fn shader_module(
 /// is zero-filled. Pass `None` for `layout` to infer buffer bindings from the
 /// shader.
 ///
-/// `wgpu::PipelineCompilationOptions::default()` zero-fills workgroup memory,
-/// which `workgroup::scratch` requires; start new kernels with it.
+/// Start with [crate::geometry_pipeline_options] for safe Metal arithmetic
+/// and the workgroup memory zero-fill required by `workgroup::scratch`.
 /// Turn zero-fill off only for a kernel that writes each workgroup variable
 /// before reading it.
 pub(super) fn compute_pipeline_with(
@@ -52,6 +52,7 @@ pub(super) fn compute_pipeline_with(
     layout: Option<&wgpu::PipelineLayout>,
     options: wgpu::PipelineCompilationOptions<'_>,
 ) -> wgpu::ComputePipeline {
+    debug_assert!(options.metal_strict_math);
     device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some(label),
         layout,

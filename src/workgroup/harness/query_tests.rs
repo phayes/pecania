@@ -1045,10 +1045,7 @@ fn workgroup_counts_matches_packaged_summary_on_success_and_failure() {
                     shader,
                     entry,
                     None,
-                    wgpu::PipelineCompilationOptions {
-                        constants: &constants.as_wgpu(),
-                        ..Default::default()
-                    },
+                    crate::geometry_pipeline_options(&constants.as_wgpu()),
                 )
             };
             let enough = prepare(2 * lanes);

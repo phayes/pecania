@@ -77,6 +77,7 @@ pub fn run_configured<const N: usize>(
         layout: None,
         cache: None,
         compilation_options: wgpu::PipelineCompilationOptions {
+            metal_strict_math: true,
             constants: &constants,
             ..Default::default()
         },

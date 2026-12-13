@@ -20,6 +20,29 @@ pub mod workgroup;
 /// The wgpu version used by the enabled runtimes.
 #[cfg(any(feature = "patch-gpu", feature = "workgroup-gpu"))]
 pub use wgpu;
+
+/// Compile geometry with workgroup initialization and safe Metal arithmetic.
+///
+/// Pass the same overrides used to specialize the linked WESL shader.
+/// On Metal this requests safe arithmetic and precise FP32 functions from
+/// the pinned wgpu fork. Other backends keep their own arithmetic rules.
+///
+/// ```
+/// let options = mopmesh::geometry_pipeline_options(&[("lanes", 32.0)]);
+/// assert!(options.metal_strict_math && options.zero_initialize_workgroup_memory);
+/// assert_eq!(options.constants, &[("lanes", 32.0)]);
+/// ```
+#[cfg(any(feature = "patch-gpu", feature = "workgroup-gpu"))]
+pub const fn geometry_pipeline_options<'a>(
+    constants: &'a [(&'a str, f64)],
+) -> wgpu::PipelineCompilationOptions<'a> {
+    wgpu::PipelineCompilationOptions {
+        constants,
+        metal_strict_math: true,
+        ..wgpu::PipelineCompilationOptions::default()
+    }
+}
+
 mod handle;
 mod mesh;
 mod patch;

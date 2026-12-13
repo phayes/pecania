@@ -88,10 +88,7 @@ impl Kernels {
                 &module,
                 name,
                 None,
-                wgpu::PipelineCompilationOptions {
-                    constants: &config.as_wgpu(),
-                    ..Default::default()
-                },
+                crate::geometry_pipeline_options(&config.as_wgpu()),
             )
         };
         Self {

@@ -1375,10 +1375,7 @@ fn consumer_pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
         &module,
         "flip",
         None,
-        wgpu::PipelineCompilationOptions {
-            constants: &constants.as_wgpu(),
-            ..Default::default()
-        },
+        crate::geometry_pipeline_options(&constants.as_wgpu()),
     )
 }
 

@@ -91,7 +91,7 @@ impl DelaunayFlips {
             layout: Some(&pipeline_layout),
             module: &module,
             entry_point: Some("flip"),
-            compilation_options: Default::default(),
+            compilation_options: mopmesh::geometry_pipeline_options(&[]),
             cache: None,
         });
         Self { flip, layout }
