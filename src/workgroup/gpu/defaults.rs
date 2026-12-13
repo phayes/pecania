@@ -22,6 +22,7 @@ pub(super) struct Defaults {
     pub(super) publish: Pipeline<super::ReportKernel>,
     pub(super) boundaries: Pipeline<super::ReportKernel>,
     pub(super) components: Pipeline<super::ReportKernel>,
+    inspection: [Pipeline<super::ReportKernel>; 2],
     pub(super) analyze: Pipeline<super::ReportKernel>,
     pub(super) frozen: Pipeline<super::ReportKernel>,
     pub(super) smooth: Pipeline<super::ReportKernel>,
@@ -71,6 +72,7 @@ impl Runtime {
             publish: OnceLock::new(),
             boundaries: OnceLock::new(),
             components: OnceLock::new(),
+            inspection: Default::default(),
             analyze: OnceLock::new(),
             frozen: OnceLock::new(),
             smooth: OnceLock::new(),
@@ -125,6 +127,59 @@ impl GpuBatch {
             .as_ref()
             .map_err(Clone::clone)?
             .for_batch(self)
+    }
+
+    /// Validate each mesh and count surface components, boundary loops
+    /// and handles on the same snapshot. See [Self::inspect_topology_with_rules].
+    pub fn inspect_topology(&self) -> Result<super::InspectionPass, SetupError> {
+        self.inspect_topology_with_rules(Default::default())
+    }
+
+    /// Inspect untrusted connectivity in a checked, disjoint allocation.
+    /// Validation stops a bad mesh before measurements. Choose
+    /// [crate::workgroup::ValidationRules::simplicial] to reject closed
+    /// two-face components. Geometry and self-intersections are outside this check.
+    ///
+    /// Uses shared claims in queue order, plus 24 private bytes per vertex
+    /// slot and one [crate::workgroup::InspectionReport] per mesh. For
+    /// connectivity alone use [Self::validate]. To reuse measurements
+    /// on validated input see [crate::workgroup::SurfaceTopology::from_reports].
+    pub fn inspect_topology_with_rules(
+        &self,
+        rules: crate::workgroup::ValidationRules,
+    ) -> Result<super::InspectionPass, SetupError> {
+        use super::{Input, Operation, ReportKernel, bytes};
+        let defaults = &self.scratch.defaults;
+        // Keep the cache key exhaustive when more validation rules arrive.
+        let crate::workgroup::ValidationRules { pillow_allowed } = rules;
+        let kernel = defaults.inspection[usize::from(pillow_allowed)]
+            .get_or_init(|| {
+                ReportKernel::new(&defaults.device, Operation::Inspect(rules), DEFAULT_LANES)
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
+        let size = bytes(self.layout.sizes().rows.vertices);
+        let scratch = |name, bytes| Input {
+            name,
+            buffer: None,
+            bytes,
+        };
+        kernel.bind_reports(
+            self.layout(),
+            [
+                self.topology(),
+                Input::bound(
+                    "claims",
+                    self.claims(),
+                    bytes(self.layout.validation_claim_words()),
+                ),
+                scratch("inspection links", size * 2),
+                scratch("temporary links", size * 2),
+                scratch("inspection labels", size),
+                scratch("temporary labels", size),
+            ],
+            None,
+        )
     }
 
     /// Prepare a live topology summary of each validated mesh.

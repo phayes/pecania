@@ -50,8 +50,8 @@ pub use smooth::{NormalsPass, PositionPass, Positions, Smoothing};
 
 use super::{
     AnalysisReport, Batch, BatchLayout, BoundaryReport, BuildReport, ComponentReport, Counts,
-    FaceReport, LayoutError, LegalizationReport, RelaxationReport, SummaryReport, ValidationReport,
-    VertexReport,
+    FaceReport, InspectionReport, LayoutError, LegalizationReport, RelaxationReport, SummaryReport,
+    ValidationReport, VertexReport,
 };
 use std::fmt;
 use std::sync::Arc;
@@ -482,6 +482,7 @@ enum Operation {
     Normals,
     Build,
     Validate(super::ValidationRules),
+    Inspect(super::ValidationRules),
     Summarize,
     Legalize(u32),
 }
@@ -502,6 +503,7 @@ impl Operation {
             Self::Faces => "by_mesh",
             Self::FaceJobs => "by_job",
             Self::Validate(_) => "validate",
+            Self::Inspect(_) => "inspect",
             Self::Build => "build",
             Self::Summarize => "summarize",
             Self::Legalize(_) => "legalize",
@@ -521,6 +523,7 @@ impl Operation {
             Self::Normals => include_str!(concat!(env!("OUT_DIR"), "/flat_normals.wgsl")),
             Self::Faces | Self::FaceJobs => FaceQuery::WGSL,
             Self::Validate(_) => Validator::WGSL,
+            Self::Inspect(_) => include_str!(concat!(env!("OUT_DIR"), "/flat_inspection.wgsl")),
             Self::Build => TriangleBuilder::WGSL,
             Self::Summarize => Summarizer::WGSL,
             Self::Legalize(_) => GridLegalizer::WGSL,
@@ -531,7 +534,7 @@ impl Operation {
             Self::Faces | Self::Publish | Self::Boundaries | Self::Components => 4,
             Self::FaceJobs | Self::RelaxFinish => 5,
             Self::Validate(_) => 3,
-            Self::Smooth => 7,
+            Self::Smooth | Self::Inspect(_) => 7,
             Self::Analyze | Self::Frozen | Self::RelaxStart => 8,
             Self::Summarize => 2,
             Self::Build | Self::Legalize(_) | Self::Normals | Self::RelaxStep => 6,
@@ -548,6 +551,7 @@ impl Operation {
             }
             Self::Faces | Self::FaceJobs => FaceReport::WORDS,
             Self::Validate(_) => ValidationReport::WORDS,
+            Self::Inspect(_) => InspectionReport::WORDS,
             Self::Build => BuildReport::WORDS,
             Self::Summarize => SummaryReport::WORDS,
             Self::Legalize(_) => LegalizationReport::WORDS,
@@ -566,6 +570,7 @@ impl Operation {
                 32 + (4 * u64::from(lanes)).next_multiple_of(16)
             }
             Self::Build => 16 + 32 + 16 + (4 * u64::from(lanes)).next_multiple_of(16),
+            Self::Inspect(_) => Self::Summarize.workgroup_bytes(lanes) + 96,
             Self::Validate(_) => 16 + 96,  // 21 atomic words
             Self::Legalize(_) => 16 + 176, // broadcast + one GridState (21 + 15 + 6 atomic words)
             Self::Summarize => 16 + 32 + (8 * u64::from(lanes)).next_multiple_of(16), // arena + two scratch words/lane
@@ -589,7 +594,7 @@ impl Operation {
             | Self::Normals
             | Self::Analyze
             | Self::Frozen => config.with_scratch_words(lanes),
-            Self::Summarize => config.with_scratch_words(2 * lanes),
+            Self::Summarize | Self::Inspect(_) => config.with_scratch_words(2 * lanes),
         }
     }
 }
@@ -676,7 +681,7 @@ impl ReportKernel {
         if let Operation::Legalize(limit) = op {
             constants.push(("1000", f64::from(limit)));
         }
-        if let Operation::Validate(rules) = op {
+        if let Operation::Validate(rules) | Operation::Inspect(rules) = op {
             constants.push(("1001", f64::from(u32::from(rules.pillow_allowed))));
         }
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -907,6 +912,8 @@ impl Summarizer {
 
 /// Prepared topology validation, with one [ValidationReport] per mesh.
 pub type ValidationPass = ReportPass<ValidationReport>;
+/// Prepared validation and surface measurements for each mesh.
+pub type InspectionPass = ReportPass<InspectionReport>;
 /// Prepared read-only summary, with one [SummaryReport] per mesh.
 pub type SummaryPass = ReportPass<SummaryReport>;
 
@@ -974,6 +981,7 @@ impl<R> ReportPass<R> {
 fn workgroup_limits_match_specialized_linked_shaders() {
     for op in [
         Operation::Validate(Default::default()),
+        Operation::Inspect(Default::default()),
         Operation::Summarize,
         Operation::Legalize(16),
         Operation::Build,

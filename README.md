@@ -611,6 +611,57 @@ by taking the label of any one corner of each face. Isolated vertices
 then have zero faces. In a later pass, check `components_current`
 before using labels. See the [consumer tests](tests/flat_components.rs).
 
+### Inspect surface topology
+
+Use this query when a batch has a checked, disjoint layout but its
+connectivity may be invalid. One group validates each mesh before
+measuring it. A bad mesh gets its own diagnostic and its neighbors
+continue. For connectivity checks alone, use `gpu.validate()?`.
+
+```rust
+let inspection = gpu.inspect_topology()?;
+inspection.encode(&mut encoder);
+let reports = inspection.reports();
+```
+
+Each [report](src/workgroup/inspection.rs) exposes `validation()` and
+returns complete measurements through `topology()` only on success.
+
+- `Ready` gives a validation report and a `SurfaceTopology` snapshot.
+  Call `components()` for the number of connected surfaces,
+  `boundary_loops()` for the total boundary count and `total_genus()`
+  for the total number of handles. `summary()` gives live counts,
+  including isolated vertices. These vertices contribute to none of the
+  three surface measurements.
+- `Rejected` carries the [validator's report](src/workgroup/report.rs).
+  Check its status. If `first_fault()` returns `(kind, id)`, use
+  `kind.element_kind()` to tell whether the ID names a vertex, edge or face.
+- `Incomplete` identifies the first measurement that failed after
+  validation. A positive `missing_words` reports a workgroup scratch
+  shortage. Zero means a refused binding.
+
+The default accepts two opposite faces on the same three vertices.
+Use `gpu.inspect_topology_with_rules(ValidationRules::simplicial())?`
+to reject them. Require a valid result with
+`report.validation().fault_count(FaultKind::Pillow) == Some(0)` for
+confirmation that the stricter check ran and passed. The [WESL example](examples/shaders/workgroup_inspection.wesl)
+uses that rule and selects a single closed genus-zero surface without
+isolated vertices. Self-intersections and degenerate coordinates need
+separate geometry checks. See the [CPU and Metal cases](tests/flat_inspection.rs).
+
+The pass reuses validation claims in queue order and reserves 24 private
+bytes per vertex slot for its work arrays and 128 bytes per mesh for
+reports. A closed surface skips the boundary walk. Check `matches` or
+[`inspection_current`](shaders/workgroup/inspection.wesl) before
+reusing a measurement on the same mesh. Repeat after edits. Rebind
+after relocation.
+
+For a validated CPU snapshot, use `batch.mesh(0)?.surface_topology()?`.
+If you already have a summary, boundary report and component report
+from the same validated snapshot, `SurfaceTopology::from_reports`
+combines them without another GPU dispatch. Reports carry no buffer or
+mesh identity, so keep them together with their source.
+
 ### Compute face geometry
 
 ```rust
@@ -859,6 +910,7 @@ let wgsl = compiler.with_resolver(resolver)
 | `mopmesh::kernels::summary` | `summarize` | mesh (read), reports | 8 |
 | `mopmesh::kernels::boundaries` | `boundaries` | mesh (read), links, temporary links, reports | 6 |
 | `mopmesh::kernels::components` | `components` | mesh (read), labels, temporary atomic words, reports | 6 |
+| `mopmesh::kernels::inspection` | `inspect` | mesh (read), claims, links, temporary links, labels, temporary atomic words, reports | 32 |
 | `mopmesh::kernels::faces` | `by_mesh` or `by_job` | mesh (read), positions (read), geometry, reports, jobs (read, by_job only) | 4 |
 | `mopmesh::kernels::positions` | `publish` | mesh (read), positions (read), half-open mesh range (read, vec2u), reports | 6 |
 | `mopmesh::kernels::smooth` | `relax` | mesh (read), source (read), source reports (read), destination, factor and walk limit (read), locks (read), destination reports | 6 |
@@ -889,9 +941,10 @@ u32 walk limit and u32 parity. The even buffer is the destination.
 Use one workgroup per mesh along X, except for `by_job`, which needs
 one workgroup per entry of a [trusted schedule](shaders/kernels/faces.wesl).
 Supply pipeline constants from
-`WorkgroupConfig::linear(lanes)` with WESL's `EscapeMangler`. Summary
-needs at least two ordinary scratch words per lane and zero-initialized
-workgroup memory. With `workgroup-gpu`, `FaceQuery::WGSL`, `TriangleBuilder::WGSL`, `Validator::WGSL`, `Summarizer::WGSL`
+`WorkgroupConfig::linear(lanes)` with WESL's `EscapeMangler`. Summary and
+inspection need two ordinary scratch words per lane and zero-initialized
+workgroup memory. Validation and inspection accept boolean override
+1001 to allow opposite-winding pairs (true by default). With `workgroup-gpu`, `FaceQuery::WGSL`, `TriangleBuilder::WGSL`, `Validator::WGSL`, `Summarizer::WGSL`
 and `GridLegalizer::WGSL` also expose the linked sources. The binding-free functions remain in
 `mopmesh::workgroup` for custom kernels.
 

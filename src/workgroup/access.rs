@@ -188,6 +188,32 @@ impl<'a> MeshView<'a> {
         super::Components::from_edges(self.desc.vertex_count, self.edges())
     }
 
+    /// Count connected surfaces, boundary loops and handles on this
+    /// validated CPU snapshot. Isolated vertices are reported separately.
+    pub fn surface_topology(&self) -> Result<super::SurfaceTopology, AccessError> {
+        let d = self.desc;
+        let isolated_vertices = self.words[d.ve as usize..][..d.vertex_count as usize]
+            .iter()
+            .filter(|&&seed| seed == super::INVALID)
+            .count() as u32;
+        let components = self.connected_components()?.count() - isolated_vertices;
+        let loops = self.boundary_loops()?;
+        let summary = super::TopologySummary {
+            revision: d.revision,
+            counts: super::Counts {
+                vertices: d.vertex_count,
+                edges: d.edge_count,
+                faces: d.face_count,
+            },
+            isolated_vertices,
+            boundary_edges: loops.iter().map(|path| path.len() as u32).sum(),
+        };
+        Ok(
+            super::SurfaceTopology::checked(summary, components, loops.len() as u32)
+                .expect("validated oriented triangle mesh"),
+        )
+    }
+
     /// The three local vertex IDs in face winding order, starting at corner zero.
     pub fn face_vertices(&self, face: u32) -> Result<[u32; 3], AccessError> {
         let d = self.desc;

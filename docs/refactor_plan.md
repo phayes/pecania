@@ -441,7 +441,8 @@ ownership, inputs and failure behavior.
 |---|---|---|
 | Neighborhood traversal | [Vertex fan walks](../shaders/workgroup/query.wesl) for [smoothing](../tests/flat_smooth.rs) | Gather neighbors for curvature |
 | Boundary traversal | [Face-oriented successors](../shaders/workgroup/query.wesl) and [loop labels](../shaders/workgroup/boundary.wesl) for [edge counts](../tests/flat_boundaries.rs) | Preserve boundary loops through edits |
-| Connected components | [Vertex component labels](../shaders/workgroup/components.wesl) and [face counts](../tests/flat_components.rs) | Combine with boundary loops and Euler counts for surface diagnostics |
+| Connected components | [Vertex component labels](../shaders/workgroup/components.wesl) and [face counts](../tests/flat_components.rs) | Compare per-component counts after simplification |
+| Manifold diagnostics | [Inspect topology](../shaders/workgroup/inspection.wesl) using validation, boundary loops, components and a [summary](../shaders/workgroup/summary.wesl) | Check that remeshing preserves components, loops and genus |
 | Weighted accumulation | [Area-weighted vertex normals](../shaders/workgroup/smooth.wesl) | Cotangent operators |
 | Feature classification | [Creases and frozen motion locks](../tests/flat_analysis.rs) | Preserve classified features through topology edits |
 | Iterative relaxation | [Single steps](../tests/flat_smooth.rs) and [bounded Jacobi iteration](../tests/flat_relax.rs) | Reuse tangential motion in remeshing |
@@ -515,7 +516,7 @@ edits run in a round.
 [Checkpoint A](workgroup_workloads.md) records measured workloads and
 storage on Metal, the five-library API review and the first tests for
 each application. Retain the split between independent reads and one
-topology writer per mesh. Start with constrained smoothing. Repeat the
+topology writer per mesh. Repeat the
 comparison on a second physical backend when available.
 Review implementation choices against prior art after building each chunk.
 
@@ -570,9 +571,23 @@ O(log V) times and does O(V log² V) vertex work for V ≥ 2.
 every simple graph with up to six vertices. They compare the GPU's
 round counts with that model and the labels with independent flood fills.
 
-Next combine labels, loops and summaries for manifold diagnostics.
-Use the validators for diagnostics on untrusted input. Define cotangent and curvature conventions
-before exposing those operators. Compare Taubin and tangential smoothing
+[Inspection](../README.md#inspect-surface-topology) validates connectivity
+before computing any surface totals. The
+[Euler formula for orientable surfaces](https://webhomes.maths.ed.ac.uk/~v1ranick/papers/hirschdx.pdf#page=102)
+gives χ = 2C − 2G − B across C connected surfaces with G handles and B
+boundary loops in total. Use only vertices incident to edges and subtract
+isolated vertices from the graph component count. [Geometry Central's
+genus documentation](https://geometry-central.net/surface/surface_mesh/basics/)
+highlights the danger of assuming a single component. Our
+[tests](../tests/flat_inspection.rs) distinguish a connected two-handle
+surface from two separate tori and a disk. Both have total genus two.
+
+These measurements describe connectivity. As in [Open3D's mesh
+checks](https://www.open3d.org/docs/release/tutorial/geometry/mesh.html),
+test self-intersections separately before drawing conclusions about a
+geometric enclosure.
+
+Next define cotangent and curvature conventions before exposing those operators. Compare Taubin and tangential smoothing
 against the first step for shape change, feature drift and cost.
 
 #### 3.5b. Simplify a general 3D surface

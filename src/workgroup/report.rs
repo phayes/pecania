@@ -8,6 +8,20 @@ pub(super) fn decode_words<const N: usize>(bytes: &[u8]) -> Option<[u32; N]> {
 }
 
 impl FaultKind {
+    /// Row domain of the offending ID in [ValidationReport::first_fault].
+    pub fn element_kind(self) -> crate::ElementKind {
+        use crate::ElementKind;
+        match self {
+            Self::EdgeVertex | Self::EdgeFace | Self::EdgeBacklink | Self::DuplicateEdge => {
+                ElementKind::Edge
+            }
+            Self::FaceEdge | Self::FaceCycle | Self::FaceBacklink | Self::Pillow => {
+                ElementKind::Face
+            }
+            Self::VertexEdge | Self::VertexFan => ElementKind::Vertex,
+        }
+    }
+
     /// Diagnostic precedence, also the order used in a shader report.
     pub const ALL: &'static [Self] = &[
         Self::EdgeVertex,

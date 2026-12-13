@@ -37,6 +37,7 @@ mod faces;
 mod flip;
 #[cfg(all(test, feature = "workgroup-gpu"))]
 pub(crate) mod harness;
+mod inspection;
 mod relax;
 mod smooth;
 pub use access::{AccessError, CornerValues, ElementValues, MeshView};
@@ -45,6 +46,7 @@ pub use boundary::{BoundaryLink, BoundaryReport};
 pub use components::{ComponentReport, Components};
 pub use faces::{FaceGeometry, FaceReport};
 pub use flip::{FlipProgress, FlipReport};
+pub use inspection::{InspectionReport, InspectionStage, SurfaceTopology};
 pub use relax::{RelaxationReport, RelaxationStop};
 pub use smooth::{PositionStamp, VertexReport};
 #[cfg(feature = "workgroup-gpu")]

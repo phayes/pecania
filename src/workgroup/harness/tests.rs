@@ -1176,6 +1176,7 @@ fn flat_export_wgsl() {
         ("workgroup_smooth", true),
         ("workgroup_analysis", true),
         ("workgroup_relax", true),
+        ("workgroup_inspection", true),
         ("workgroup_components", true),
         ("workgroup_boundaries", true),
         ("workgroup_legalize", false),
@@ -1211,6 +1212,7 @@ fn flat_export_wgsl() {
         "relax_finish",
         "boundaries",
         "components",
+        "inspection",
     ] {
         write(
             &format!("flat_{kernel}.wgsl"),

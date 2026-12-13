@@ -516,6 +516,16 @@ in [CGAL's face components](https://doc.cgal.org/latest/Polygon_mesh_processing/
 The two sides can share vertices, so a single label per vertex cannot
 represent that split.
 
+**Implemented manifold diagnostics.** The
+[inspection pass](../README.md#inspect-surface-topology) validates a
+snapshot and measures its topology in one dispatch. A
+[custom shader](../examples/shaders/workgroup_inspection.wesl) admits
+only the topology of one sphere. It rejects disconnected surfaces,
+isolated vertices, boundaries, handles and two-face components. A pair
+of triangles touching only at a vertex fails the vertex fan check before
+the shader considers any counts. The count of handles is a mesh-wide
+sum. Finding which component contains a handle needs more information.
+
 **Aspirational WESL.** Group related queries where a shader author can
 find them. These two local queries operate on a validated mesh without
 workgroup state.

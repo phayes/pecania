@@ -16,6 +16,7 @@ EDIT_PROGRAMS = {
     "split": ("split", "retry"),
 }
 READ_PROGRAMS = {
+    "workgroup_inspection": ("inspect", "select_spheres", "read_genus", "check_current"),
     "workgroup_components": ("label", "count_faces", "check_labels"),
     "workgroup_boundaries": ("extract", "count_edges", "check_loops"),
     "workgroup_relax": ("start", "half_step", "per_mesh", "finish", "check_draw"),
@@ -251,6 +252,7 @@ def check_host(library, readme, app, gpu):
         "### Record a live summary",
         "### Follow boundary loops",
         "### Label connected components",
+        "### Inspect surface topology",
         "### Compute face geometry",
         "### Smooth a surface and refresh vertex normals",
         "### Stop each mesh independently",
