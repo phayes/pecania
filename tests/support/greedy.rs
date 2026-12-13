@@ -1,9 +1,9 @@
-//! Exercise one greedy winner per workgroup and round. A single submission
+//! Exercise serial and concurrent edits in a single workgroup. A single submission
 //! includes strict validation at both ends, diagnostics and all edits.
 use super::{
     asymmetric,
     decimate::{Face, Stop, Surface},
-    folded, seamed, sphere,
+    disconnected, folded, seamed, sphere,
 };
 use mopmesh::{
     wgpu,
@@ -118,7 +118,37 @@ fn compare_cost(bits: u32, expected: f64) {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn greedy_winners_match_reference_across_compaction_and_mixed_stops() {
-    let cases = fixtures();
+    run(false);
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn simultaneous_winners_match_sorted_claims_budgets_and_reverse_replay() {
+    run(true);
+}
+
+fn run(parallel: bool) {
+    let mut cases = fixtures();
+    if parallel {
+        cases.splice(
+            0..0,
+            [
+                Case::new(disconnected(), 0, 8, 0.125),
+                Case::new(disconnected(), 31, 8, 0.125),
+                Case::new(disconnected(), 0, 3, 0.125),
+            ],
+        );
+    }
+    // These two jobs pass initialization and fail the batch step.
+    // Keep the separate short-history case last in the allocation.
+    let mut zero_cap = None;
+    let mut short_maps = None;
+    if parallel {
+        zero_cap = Some(cases.len() - 1);
+        cases.insert(cases.len() - 1, Case::new(asymmetric(), 0, 2, 0.));
+        short_maps = Some(cases.len() - 1);
+        cases.insert(cases.len() - 1, Case::new(asymmetric(), 0, 2, 0.));
+    }
     let triangles: Vec<Vec<_>> = cases
         .iter()
         .map(|c| c.s.faces.values().map(|f| f.tri).collect())
@@ -140,6 +170,7 @@ fn greedy_winners_match_reference_across_compaction_and_mixed_stops() {
     let mut points = vec![[PAD; 8]; n];
     let mut faces = vec![[PAD; 8]; sizes.rows.faces as usize];
     let mut controls = vec![];
+    let mut temporary_words = 1u32;
     for (c, d) in cases.iter().zip(batch.layout().meshes()) {
         for (v, p) in c.s.vertices.iter().enumerate() {
             let row = &mut points[d.vertex_base as usize + v];
@@ -155,6 +186,7 @@ fn greedy_winners_match_reference_across_compaction_and_mixed_stops() {
             row[6] = f.material;
             row[7] = id;
         }
+        let words = 3 * d.vertex_count + 8 * d.edge_count + 2 * d.face_count;
         controls.push([
             c.goal,
             c.limit,
@@ -163,8 +195,20 @@ fn greedy_winners_match_reference_across_compaction_and_mixed_stops() {
             PAD,
             PAD,
             PAD,
+            0,
+            temporary_words,
             PAD,
+            PAD,
+            words,
         ]);
+        // Exact initial live counts plus one guard between jobs.
+        temporary_words += words + 1;
+    }
+    if let Some(m) = short_maps {
+        // End this allocation one word early, with no following job.
+        let d = &batch.layout().meshes()[m];
+        controls[m][8] = temporary_words;
+        temporary_words += 3 * d.vertex_count + 8 * d.edge_count + 2 * d.face_count - 1;
     }
     let (device, queue) = app::device();
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -181,13 +225,38 @@ fn greedy_winners_match_reference_across_compaction_and_mixed_stops() {
     let groups = cases.len() as u32;
     let limit = cases.iter().map(|c| c.limit).max().unwrap();
     let ne = sizes.rows.edges as usize;
-    for (lanes, scratch, late_short) in [
-        (1, 1, false),
-        (3, 3, false),
-        (64, 64, false),
-        (3, 2, false),
-        (3, 3, true),
-    ] {
+    let schedules: &[(u32, u32, bool, u32)] = if parallel {
+        &[
+            (3, 3, false, 1),
+            (3, 3, false, 2),
+            (64, 64, false, 2),
+            (1, 1, false, INVALID),
+            (3, 3, false, INVALID),
+            (64, 64, false, INVALID),
+            (3, 3, true, INVALID),
+            (3, 2, false, INVALID),
+        ]
+    } else {
+        &[
+            (1, 1, false, 0),
+            (3, 3, false, 0),
+            (64, 64, false, 0),
+            (3, 2, false, 0),
+            (3, 3, true, 0),
+        ]
+    };
+    for &(lanes, scratch, late_short, cap) in schedules {
+        for job in &mut controls {
+            job[7] = cap;
+        }
+        if let Some(m) = zero_cap {
+            controls[m][7] = 0;
+        }
+        let workspace = storage(
+            &device,
+            "order and compaction",
+            &vec![PAD; temporary_words as usize],
+        );
         let gpu = GpuBatch::upload(&device, &batch).unwrap();
         let strict = Validator::with_rules(&device, lanes, ValidationRules::simplicial()).unwrap();
         let check = strict.for_batch(&gpu).unwrap();
@@ -216,7 +285,7 @@ fn greedy_winners_match_reference_across_compaction_and_mixed_stops() {
         ]);
         let inspect =
             kernel("inspect").bind(&[(0, gpu.mesh()), (4, &state), (5, &jobs), (7, &proposals)]);
-        let edit_buffers = [
+        let mut edit_buffers = vec![
             (0, gpu.mesh()),
             (1, gpu.claims()),
             (3, &attrs),
@@ -224,12 +293,18 @@ fn greedy_winners_match_reference_across_compaction_and_mixed_stops() {
             (5, &jobs),
             (7, &history),
         ];
-        let step = kernel("step").bind(&edit_buffers);
+        let operation = if parallel {
+            edit_buffers.push((8, &workspace));
+            "step_batch"
+        } else {
+            "step"
+        };
+        let step = kernel(operation).bind(&edit_buffers);
         let short_step = late_short.then(|| {
             Kernel::new(
                 &device,
                 &module,
-                "step",
+                operation,
                 Some(WorkgroupConfig::linear(lanes).with_scratch_words(lanes - 1)),
             )
             .bind(&edit_buffers)
@@ -261,17 +336,22 @@ fn greedy_winners_match_reference_across_compaction_and_mixed_stops() {
                 &history,
                 &proposals,
                 check.reports(),
+                &workspace,
             ],
         );
         let mut words = data.as_slice();
         let out = Batch::from_words(take(&mut words, batch.words().len())).unwrap();
         let rows = take::<[u32; 8]>(&mut words, faces.len());
         let states = take::<[u32; 24]>(&mut words, n);
-        let reports = take::<[u32; 8]>(&mut words, cases.len());
+        let reports = take::<[u32; 12]>(&mut words, cases.len());
         let log = take::<[u32; 4]>(&mut words, n - 1);
         let bids = take::<[u32; 4]>(&mut words, ne);
         for slot in take::<[u32; ValidationReport::WORDS]>(&mut words, cases.len()) {
             assert!(ValidationReport::from_words(&slot).unwrap().valid());
+        }
+        let temporary = take::<u32>(&mut words, temporary_words as usize);
+        for job in &controls {
+            assert_eq!(temporary[job[8] as usize - 1], PAD);
         }
         assert!(words.is_empty());
         ValidationRules::simplicial()
@@ -279,6 +359,9 @@ fn greedy_winners_match_reference_across_compaction_and_mixed_stops() {
             .unwrap();
         let mut offers = 0;
         let mut edits = 0;
+        let mut rounds = 0;
+        let mut widest = 0;
+        let mut totals = [0u32; 2];
         for (m, c) in cases.iter().enumerate() {
             let initial = &batch.layout().meshes()[m];
             let d = &out.layout().meshes()[m];
@@ -288,14 +371,20 @@ fn greedy_winners_match_reference_across_compaction_and_mixed_stops() {
             let job = reports[m];
             assert_eq!(&job[..3], &controls[m][..3]);
             assert_eq!(job[6], d.face_count);
-            assert_eq!(job[7], PAD);
+            assert_eq!(job[7..9], controls[m][7..9]);
+            assert_eq!(job[11], controls[m][11]);
+            totals[0] += job[9];
+            totals[1] += job[10];
             assert_eq!(rows[fb + initial.face_count as usize], [PAD; 8]);
             assert_eq!(states[vb + initial.vertex_count as usize], [PAD; 24]);
             assert_eq!(bids[eb + initial.edge_count as usize], [PAD; 4]);
             let unused = vb + job[5] as usize..vb + initial.vertex_count as usize;
             assert!(log[unused].iter().all(|&r| r == [PAD; 4]));
-            let refusal = if scratch < lanes {
+            let step_refusal = Some(m) == zero_cap || Some(m) == short_maps;
+            let refusal = if scratch < lanes || Some(m) == short_maps {
                 Some(RESOURCE)
+            } else if Some(m) == zero_cap {
+                Some(BAD_INPUT)
             } else {
                 c.refusal
             };
@@ -306,8 +395,9 @@ fn greedy_winners_match_reference_across_compaction_and_mixed_stops() {
                 assert!(
                     bids[eb..eb + d.edge_count as usize]
                         .iter()
-                        .all(|&b| b == [PAD; 4])
+                        .all(|&b| (b != [PAD; 4]) == (step_refusal && scratch >= lanes))
                 );
+                assert_eq!(job[9..11], [0, 0]);
                 let fr = fb..fb + d.face_count as usize;
                 assert_eq!(rows[fr.clone()], faces[fr]);
                 assert_eq!(out.mesh(m).unwrap().edges(), batch.mesh(m).unwrap().edges());
@@ -336,18 +426,38 @@ fn greedy_winners_match_reference_across_compaction_and_mixed_stops() {
                 }
             }
             let allowed_steps = if late_short { c.limit.min(1) } else { c.limit };
-            let expected =
-                c.s.simplify(c.goal as usize, allowed_steps as usize, c.weight)
-                    .unwrap();
+            let (expected, revisions) = if parallel {
+                let trial =
+                    c.s.parallel(c.goal as usize, c.limit as usize, c.weight, cap, late_short);
+                assert_eq!(job[9..11], [trial.offered, trial.won], "mesh {m} cap {cap}");
+                if cap == 1 {
+                    let serial =
+                        c.s.simplify(c.goal as usize, allowed_steps as usize, c.weight)
+                            .unwrap();
+                    assert_eq!(serial.edits, trial.result.edits);
+                    assert_eq!(serial.faces, trial.result.faces);
+                }
+                (trial.result, trial.revisions)
+            } else {
+                let serial =
+                    c.s.simplify(c.goal as usize, allowed_steps as usize, c.weight)
+                        .unwrap();
+                let revisions = (1..=serial.edits.len() as u32).collect::<Vec<_>>();
+                (serial, revisions)
+            };
             let status = match expected.stop {
-                Stop::Budget if late_short && c.limit > 1 => RESOURCE,
+                Stop::Budget if late_short && expected.edits.len() < c.limit as usize => RESOURCE,
                 Stop::Reached => 2,
                 Stop::Constrained => 3,
                 Stop::Budget => 4,
             };
             assert_eq!(job[4], status, "mesh {m}, {lanes} lanes");
             assert_eq!(job[5] as usize, expected.edits.len(), "mesh {m}");
-            assert_eq!(job[3], job[5]);
+            assert_eq!(job[3], revisions.last().copied().unwrap_or(0));
+            rounds += job[3];
+            for group in revisions.chunk_by(|a, b| a == b) {
+                widest = widest.max(group.len() as u32);
+            }
             assert_eq!(job[3], d.revision);
             assert_eq!(d.face_count as usize, expected.faces.len());
             for (i, edit) in expected.edits.iter().enumerate() {
@@ -358,7 +468,7 @@ fn greedy_winners_match_reference_across_compaction_and_mixed_stops() {
                     "mesh {m}, step {i}"
                 );
                 compare_cost(cost, edit.cost);
-                assert_eq!(rev, i as u32 + 1);
+                assert_eq!(rev, revisions[i]);
                 edits += 1;
             }
             let live = &states[vb..vb + d.vertex_count as usize];
@@ -412,8 +522,12 @@ fn greedy_winners_match_reference_across_compaction_and_mixed_stops() {
             }
             assert_eq!(actual, expected.faces, "mesh {m}");
         }
+        if parallel {
+            assert_eq!(widest, if scratch < lanes { 0 } else { cap.min(4) });
+            assert!(totals[0] >= totals[1] && totals[1] >= edits);
+        }
         eprintln!(
-            "{lanes} lanes, {scratch} scratch words, late refusal {late_short}, {offers} directed offers, {edits} edits"
+            "{lanes} lanes, cap {cap}, {scratch} scratch words, late refusal {late_short}, {offers} directed offers, {edits} edits in {rounds} rounds, widest {widest}, bids/winners {totals:?}"
         );
     }
 }

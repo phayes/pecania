@@ -51,8 +51,9 @@ The [serial 3D simplification reference](docs/surface_simplification.md)
 covers an odd face target, a folded strip with a seam and fully
 protected meshes. The [GPU cost comparison](docs/surface_simplification.md#scoring-endpoints-in-wesl)
 checks repeated merges. The [single-winner GPU control](docs/surface_simplification.md#one-gpu-winner-per-mesh)
-now matches greedy selection on the test meshes. Next compare parallel
-edits at matched face counts. The [smoothing comparison](docs/smoothing_comparison.md)
+now matches greedy selection on the test meshes. [Compatible edits](docs/surface_simplification.md#concurrent-edits-in-one-workgroup)
+reduced the number of rounds. Next compare time and approximation
+error at matched face counts. The [smoothing comparison](docs/smoothing_comparison.md)
 showed why a local quality check matters even when aggregate error improves.
 General device work is paused until Checkpoint B. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
@@ -620,8 +621,8 @@ describe the workloads in delivery order.
     agrees with direct f64 distance tests within tolerance on Metal.
   - [x] [Check admissibility and a single GPU winner per round](tests/support/greedy.rs)
     across mixed targets, seam policies and refusal cases.
-  - [ ] Compare bounded batches with all compatible winners, including
-    mixed mesh targets, constraints, work limits and resource failures.
+  - [x] [Compare bounded batches with all compatible winners](docs/surface_simplification.md#concurrent-edits-in-one-workgroup),
+    including mixed mesh targets, constraints, work limits and resource failures.
   - [ ] Exercise Rust and WESL consumers and compare throughput, surface
     distance and attribute error at matched face counts.
 - [ ] **3.5c. Isotropic remeshing.** First test [bounded projection onto

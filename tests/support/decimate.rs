@@ -43,7 +43,7 @@ pub struct Edit {
     pub cost: f64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Outcome {
     pub faces: Faces,
     pub owner: Vec<u32>,
@@ -240,15 +240,7 @@ impl Surface {
         ValidationRules::simplicial()
             .validate_packed(batch.words(), sizes.claim_words, sizes.edit_words, &[])
             .map_err(|_| "invalid topology")?;
-        let mut uv = vec![[0.; 2]; self.vertices.len()];
-        for face in self.faces.values() {
-            if self.normal(face.tri) == [0.; 3] {
-                return Err("degenerate face");
-            }
-            for (v, corner) in face.tri.into_iter().zip(face.uv) {
-                uv[v as usize] = corner;
-            }
-        }
+        let uv = self.corner_values()?;
         let locks = Protected::classify(&self.faces);
         let mut state = Outcome {
             faces: self.faces.clone(),
@@ -265,28 +257,134 @@ impl Surface {
                 state.stop = Stop::Constrained;
                 break;
             };
-            let Edit { keep, remove, .. } = edit;
-            let count = state.faces.len();
-            state.faces.retain(|_, f| {
-                if let Some(i) = f.tri.iter().position(|&v| v == remove) {
-                    if f.tri.contains(&keep) {
-                        return false;
-                    }
-                    f.tri[i] = keep;
-                    // A valid destination has exactly one UV across its fan.
-                    f.uv[i] = uv[keep as usize];
-                }
-                true
-            });
-            assert_eq!(state.faces.len() + 2, count);
-            assert_eq!(Protected::classify(&state.faces), locks);
-            for v in &mut state.owner {
-                if *v == remove {
-                    *v = keep;
-                }
-            }
-            state.edits.push(edit);
+            state.apply(edit, &uv, &locks);
         }
         Ok(state)
+    }
+
+    fn corner_values(&self) -> Result<Vec<Uv>, &'static str> {
+        let mut uv = vec![[0.; 2]; self.vertices.len()];
+        for face in self.faces.values() {
+            if self.normal(face.tri) == [0.; 3] {
+                return Err("degenerate face");
+            }
+            for (v, corner) in face.tri.into_iter().zip(face.uv) {
+                uv[v as usize] = corner;
+            }
+        }
+        Ok(uv)
+    }
+}
+
+impl Outcome {
+    fn apply(&mut self, edit: Edit, uv: &[Uv], locks: &Protected) {
+        let Edit { keep, remove, .. } = edit;
+        let count = self.faces.len();
+        self.faces.retain(|_, f| {
+            if let Some(i) = f.tri.iter().position(|&v| v == remove) {
+                if f.tri.contains(&keep) {
+                    return false;
+                }
+                f.tri[i] = keep;
+                // A valid destination has exactly one UV across its fan.
+                f.uv[i] = uv[keep as usize];
+            }
+            true
+        });
+        assert_eq!(self.faces.len() + 2, count);
+        assert_eq!(&Protected::classify(&self.faces), locks);
+        for v in &mut self.owner {
+            if *v == remove {
+                *v = keep;
+            }
+        }
+        self.edits.push(edit);
+    }
+}
+
+pub struct Rounds {
+    pub result: Outcome,
+    pub revisions: Vec<u32>,
+    pub offered: u32,
+    pub won: u32,
+}
+
+impl Surface {
+    // Serial model of a workgroup round. Process the cheaper admissible
+    // orientation of each edge in order. Even a losing bid can prevent
+    // a later one from winning in this round.
+    pub fn parallel(
+        &self,
+        target: usize,
+        limit: usize,
+        weight: f32,
+        cap: u32,
+        first_only: bool,
+    ) -> Rounds {
+        assert!(cap > 0);
+        let locks = Protected::classify(&self.faces);
+        let uv = self.corner_values().unwrap();
+        let mut state = self.simplify(self.faces.len(), 0, weight).unwrap();
+        let mut revisions = vec![];
+        let (mut offered, mut won, mut revision) = (0, 0, 0);
+        while state.faces.len() > target {
+            if state.edits.len() == limit || (first_only && revision > 0) {
+                state.stop = Stop::Budget;
+                break;
+            }
+            let mut seen = BTreeSet::new();
+            let mut claimed = BTreeSet::new();
+            let mut winners = vec![];
+            for e in self.offers(&state, &locks, weight.into()) {
+                let edge = [e.keep.min(e.remove), e.keep.max(e.remove)];
+                if !seen.insert(edge) {
+                    continue;
+                }
+                offered += 1;
+                let star: BTreeSet<_> = state
+                    .faces
+                    .values()
+                    .filter(|f| f.tri.contains(&e.remove))
+                    .flat_map(|f| f.tri)
+                    .collect();
+                if claimed.is_disjoint(&star) {
+                    winners.push(e);
+                }
+                claimed.extend(star);
+            }
+            if winners.is_empty() {
+                state.stop = Stop::Constrained;
+                break;
+            }
+            won += winners.len() as u32;
+            let need = (state.faces.len() - target).div_ceil(2);
+            winners.truncate(need.min(limit - state.edits.len()).min(cap as usize));
+            // Require every accepted bid to stay legal, at its original
+            // cost, after any earlier winners in either serial order.
+            let mut reverse = state.clone();
+            let check = |s: &mut Outcome, e: Edit| {
+                assert!(
+                    self.offers(s, &locks, weight.into())
+                        .any(|candidate| candidate == e)
+                );
+                s.apply(e, &uv, &locks);
+            };
+            revision += 1;
+            for &e in &winners {
+                check(&mut state, e);
+                revisions.push(revision);
+            }
+            for &e in winners.iter().rev() {
+                check(&mut reverse, e);
+            }
+            assert_eq!(state.owner, reverse.owner);
+            assert_eq!(state.faces, reverse.faces);
+        }
+        Rounds {
+            result: state,
+            revisions,
+            offered,
+            won,
+        }
     }
 }

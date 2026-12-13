@@ -523,3 +523,43 @@ fn endpoint_factors_track_direct_distances_after_repeated_merges() {
 #[cfg(feature = "workgroup-gpu")]
 #[path = "support/greedy.rs"]
 mod greedy;
+
+// Four disjoint surfaces guarantee a wide first round. The caps and
+// odd target must select a prefix of the ordered winners.
+fn disconnected() -> Surface {
+    let s = asymmetric();
+    let mut points = vec![];
+    let mut triangles = vec![];
+    for i in 0..4u32 {
+        let scale = [3., 1., 4., 2.][i as usize];
+        points.extend(s.vertices.iter().map(|v| {
+            let [x, y, z] = v.position;
+            [x * scale + 50. * (i as f32), y * scale, z * scale]
+        }));
+        triangles.extend(s.faces.values().map(|f| f.tri.map(|v| v + 6 * i)));
+    }
+    let mut model = Surface::new(&points, &triangles);
+    for (i, v) in model.vertices.iter_mut().enumerate() {
+        v.scalar = i as f32 * 0.125;
+    }
+    for face in model.faces.values_mut() {
+        face.material = face.tri[0] / 6;
+        face.uv = face.tri.map(|id| [id as f32, 1.0 + id as f32 * 0.25]);
+    }
+    model
+}
+
+#[test]
+fn parallel_claims_respect_both_caps_and_an_odd_target() {
+    let s = disconnected();
+    let rounds = s.parallel(16, 8, 0.125, u32::MAX, false);
+    assert_eq!(rounds.result.stop, Stop::Reached);
+    assert_eq!(rounds.revisions, [1, 1, 1, 1, 2, 2, 2, 2]);
+    assert!(rounds.offered >= rounds.won);
+    assert_eq!(rounds.won, 8);
+    for (goal, limit, cap, k) in [(31, 8, 4, 1usize), (0, 3, 4, 3), (0, 8, 2, 2)] {
+        let early = s.parallel(goal, limit, 0.125, cap, true);
+        assert_eq!(early.result.edits, rounds.result.edits[..k]);
+        assert_eq!(early.result.faces.len(), 32 - 2 * k);
+    }
+}

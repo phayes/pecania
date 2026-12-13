@@ -6,6 +6,9 @@ import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_min_u32, reduce_sum_u32};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
+import nibe_gpu::collectives::allocate::allocate_ranges_ordered;
+import mopmesh::workgroup::order::{edit_keys, set_edit_key, sort_edits, edit_item, edit_slot};
+import mopmesh::workgroup::compact::move_source;
 import mopmesh::workgroup::layout::{
     INVALID, MeshDesc, mesh_desc_checked_rows, vertex_rows_fit, face_rows_fit, edge_rows_fit,
     attribute_rows_fit,
@@ -17,9 +20,12 @@ import mopmesh::workgroup::query::{
 import mopmesh::workgroup::split::split_offer;
 import mopmesh::workgroup::policy::collapse_wedge;
 import mopmesh::workgroup::collapse::{
-    CollapseOffer, collapse_offer, COLLAPSE_INVALID, COLLAPSE_ALLOWED,
+    CollapseOffer, collapse_offer, collapse_claim, collapse_won, COLLAPSE_INVALID, COLLAPSE_ALLOWED,
 };
-import mopmesh::workgroup::contract::{plan_collapse, apply_collapse, publish_collapse};
+import mopmesh::workgroup::contract::{
+    plan_collapse, apply_collapse, publish_collapse, begin_collapses, mark_collapse,
+    finish_collapses, apply_collapses, publish_collapses,
+};
 import mopmesh::workgroup::retire::source_row;
 import mopmesh::workgroup::endpoint::{
     Cluster, endpoint, add_incident_face, valid_cluster, preserves_orientation,
@@ -53,7 +59,11 @@ struct Job {
     status: u32,
     steps: u32,
     faces: u32,
-    reserved: u32,
+    cap: u32,
+    base: u32,
+    offered: u32,
+    won: u32,
+    words: u32,
 }
 
 @group(0) @binding(0) var<storage,read_write> mesh: array<u32>;
@@ -64,6 +74,7 @@ struct Job {
 @group(0) @binding(5) var<storage,read_write> jobs: array<Job>;
 @group(0) @binding(6) var<storage,read> checks: array<ValidationReport>;
 @group(0) @binding(7) var<storage,read_write> history: array<vec4u>;
+@group(0) @binding(8) var<storage,read_write> scratch: array<u32>;
 
 const ACTIVE = 1u;
 const REACHED = 2u;
@@ -131,6 +142,8 @@ fn initialize(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let d = checked.desc;
     var job = jobs[m];
     job.steps = 0u;
+    job.offered = 0u;
+    job.won = 0u;
     job.faces = d.face_count;
     job.status = progress(job);
     let bits = bitcast<u32>(job.weight);
@@ -189,29 +202,42 @@ fn eligible(d: MeshDesc, q: CollapseOffer) -> bool {
     return fan.state == VERTEX_FAN_DONE;
 }
 
+// x is the nonnegative f32 bit key, y the stable ID pair and z the
+// dense edge and direction. No bid has z == INVALID. A failed query
+// sets w. The cheaper admissible direction is the only bid per edge.
+fn better(a: vec3u, b: vec3u) -> bool {
+    return a.x < b.x || (a.x == b.x && a.y < b.y);
+}
+
+fn bid(d: MeshDesc, weight: f32, e: u32) -> vec4u {
+    var q = collapse_offer(&mesh, d, e, false);
+    var best = vec3u(INVALID);
+    if q.status != COLLAPSE_ALLOWED { return vec4u(best, u32(q.status == COLLAPSE_INVALID)); }
+    for (var side = 0u; side < 2u; side++) {
+        q.kept = q.site.ends[side];
+        q.removed = q.site.ends[1u-side];
+        if !eligible(d, q) { continue; }
+        let a = vertices[d.vertex_base + q.removed];
+        let b = vertices[d.vertex_base + q.kept];
+        let score = endpoint_cost(b.q, a.q, weight);
+        let price = bitcast<u32>(score.value) & 0x7fffffffu;
+        if !score.valid || price >= 0x7f800000u { return vec4u(best, 1u); }
+        let ids = (a.original << 16u) | b.original;
+        let candidate = vec3u(price, ids, e * 2u + side);
+        if better(candidate, best) { best = candidate; }
+    }
+    return vec4u(best, 0u);
+}
+
 // Score every legal direction. Use three scalar minima to preserve
 // full precision as well as both tie IDs across arbitrary lane counts.
 fn winner(d: MeshDesc, weight: f32, ctx: WorkgroupContext) -> vec3u {
     var best = vec3u(INVALID);
     var failed = 0u;
     for (var e = ctx.index; e < d.edge_count; e += WORKGROUP_SIZE) {
-        var q = collapse_offer(&mesh, d, e, false);
-        if q.status == COLLAPSE_INVALID { failed = 1u; }
-        if q.status != COLLAPSE_ALLOWED { continue; }
-        for (var side = 0u; side < 2u; side++) {
-            q.kept = q.site.ends[side];
-            q.removed = q.site.ends[1u-side];
-            if !eligible(d, q) { continue; }
-            let a = vertices[d.vertex_base + q.removed];
-            let b = vertices[d.vertex_base + q.kept];
-            let score = endpoint_cost(b.q, a.q, weight);
-            let price = bitcast<u32>(score.value) & 0x7fffffffu;
-            if !score.valid || price >= 0x7f800000u { failed = 1u; continue; }
-            let ids = (a.original << 16u) | b.original;
-            if price < best.x || (price == best.x && ids < best.y) {
-                best = vec3u(price, ids, e * 2u + side);
-            }
-        }
+        let b = bid(d, weight, e);
+        failed |= b.w;
+        if better(b.xyz, best) { best = b.xyz; }
     }
     let cost = reduce_min_u32(best.x, ctx);
     let ids = reduce_min_u32(select(INVALID, best.y, best.x == cost), ctx);
@@ -299,10 +325,159 @@ fn inspect(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
                 if eligible(d, q) {
                     let cost = endpoint_cost(vertices[d.vertex_base+q.kept].q,
                                              vertices[d.vertex_base+q.removed].q, job.weight);
-                    if cost.valid { row[2u + side] = bitcast<u32>(cost.value); }
+                    if cost.valid { row[2u + side] = bitcast<u32>(cost.value) & 0x7fffffffu; }
                 }
             }
         }
         history[d.edge_base + e] = row;
+    }
+}
+
+// Variants use the same inputs and positive edit limit. Each call is
+// one claim round, with a per-round cap and one publication per mesh.
+// Host assigns disjoint ranges of 3V + 8E + 2F words. The first 4E
+// hold sort keys and permutations, the next E directions then ranks,
+// and the remaining 3V + 3E + 2F the existing batch compaction maps.
+fn halt(m: u32, condition: bool, status: u32, ctx: WorkgroupContext) -> bool {
+    let stop = broadcast_u32(u32(condition), 0u, ctx) != 0u;
+    if stop && ctx.index == 0u { jobs[m].status = status; }
+    return stop;
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn step_batch(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    let m = group.x;
+    var job = jobs[m];
+    if broadcast_u32(job.status, 0u, ctx) != ACTIVE { return; }
+    let checked = mesh_desc_checked_rows(&mesh, m);
+    let d = checked.desc;
+    storageBarrier();
+    if halt(m, !checked.ok || d.revision != job.revision || d.revision == INVALID, STALE, ctx) {
+        return;
+    }
+    if halt(m, job.cap == 0u, BAD_INPUT, ctx) { return; }
+    let ne = broadcast_u32(d.edge_count, 0u, ctx);
+    let length = arrayLength(&scratch);
+    // Initialization bounds vertices by 2^16 and 3*faces by 2^16.
+    // An edge of a strictly validated surface has at least one face.
+    let required = 3u*d.vertex_count + 8u*ne + 2u*d.face_count;
+    let fits = job.base <= length && job.words <= length - job.base && required <= job.words;
+    if halt(m, !fits, RESOURCE, ctx) { return; }
+    let keys = edit_keys(&scratch, job.base, ne, true);
+    let codes = job.base + 4u * ne;
+    let marks = begin_collapses(&scratch, codes + ne, d, arrayLength(&claims), ctx);
+    if halt(m, !keys.ok || !marks.ok, RESOURCE, ctx) { return; }
+
+    var offered = 0u;
+    var bad = 0u;
+    for (var v = ctx.index; v < d.vertex_count; v += WORKGROUP_SIZE) {
+        atomicStore(&claims[d.claim_base + v], INVALID);
+    }
+    for (var e = ctx.index; e < ne; e += WORKGROUP_SIZE) {
+        let b = bid(d, job.weight, e);
+        bad |= b.w;
+        offered += u32(b.z != INVALID);
+        scratch[codes + e] = b.z;
+        // sort_edits orders larger keys first. Disabled edges sort last.
+        set_edit_key(&scratch, keys, e, ~b.xy);
+    }
+    let count = reduce_sum_u32(offered, ctx);
+    let faults = reduce_sum_u32(bad, ctx);
+    let missing = scratch_max_missing(ctx);
+    if halt(m, missing != 0u, RESOURCE, ctx) { return; }
+    if halt(m, faults != 0u, BAD_INPUT, ctx) { return; }
+    if halt(m, count == 0u, CONSTRAINED, ctx) { return; }
+
+    let order = sort_edits(&scratch, keys, ctx);
+    storageBarrier();
+    for (var e = ctx.index; e < ne; e += WORKGROUP_SIZE) {
+        let code = scratch[codes + e];
+        if code == INVALID { continue; }
+        let q = collapse_offer(&mesh, d, e, (code & 1u) != 0u);
+        collapse_claim(&mesh, &claims, d, q, edit_slot(&scratch, order, e));
+    }
+    storageBarrier();
+
+    // Every permitted edit removes exactly two faces. Admit the prefix
+    // of winners in cost order. A loser can never consume budget.
+    let cap = min(min(job.cap, job.limit-job.steps), (job.faces-job.goal+1u)/2u);
+    var won = 0u;
+    for (var base = 0u; base < ne; base += WORKGROUP_SIZE) {
+        let slot = base + ctx.index;
+        var e = INVALID;
+        var code = INVALID;
+        var take = false;
+        if slot < ne {
+            e = edit_item(&scratch, order, slot);
+            code = scratch[codes + e];
+            if code != INVALID {
+                let q = collapse_offer(&mesh, d, e, (code & 1u) != 0u);
+                take = collapse_won(&mesh, &claims, d, q, slot);
+            }
+        }
+        let prefix = allocate_ranges_ordered(u32(take), ctx);
+        let rank = won + prefix.offset;
+        if slot < ne {
+            scratch[codes + e] = select(INVALID, 2u*rank + (code & 1u), take && rank < cap);
+        }
+        won += prefix.total;
+    }
+    storageBarrier();
+    let accepted = min(won, cap);
+    let short = scratch_max_missing(ctx);
+    if halt(m, short != 0u || accepted == 0u, RESOURCE, ctx) { return; }
+    for (var e = ctx.index; e < ne; e += WORKGROUP_SIZE) {
+        let tag = scratch[codes + e];
+        if tag == INVALID { continue; }
+        let q = collapse_offer(&mesh, d, e, (tag & 1u) != 0u);
+        mark_collapse(&scratch, marks, q);
+    }
+    let plan = finish_collapses(&scratch, marks, ctx);
+    let valid = plan.ok && plan.vertices.after + accepted == d.vertex_count
+        && plan.edges.after + 3u*accepted == ne && plan.faces.after + 2u*accepted == job.faces;
+    if halt(m, !valid, RESOURCE, ctx) { return; }
+
+    // First finish every old vertex/face read for corner replacements.
+    let vb = d.vertex_base;
+    for (var f = ctx.index; f < plan.faces.after; f += WORKGROUP_SIZE) {
+        let source = move_source(&scratch, plan.faces, f);
+        let tri = face_corners(&mesh, d, source);
+        var row = faces[d.face_base + source];
+        for (var k = 0u; k < 3u; k++) {
+            let to = scratch[plan.vmap + tri[k]];
+            if to != tri[k] { row.uv[k] = vertices[vb + to].uv; }
+        }
+        faces[d.face_base + f] = row;
+    }
+    storageBarrier();
+
+    // Winners own distinct endpoint pairs. Finish all merges before
+    // moving any tail vertex, including a retained one, into a hole.
+    for (var e = ctx.index; e < ne; e += WORKGROUP_SIZE) {
+        let tag = scratch[codes + e];
+        if tag == INVALID { continue; }
+        let q = collapse_offer(&mesh, d, e, (tag & 1u) != 0u);
+        let a = vertices[vb + q.removed];
+        let b = vertices[vb + q.kept];
+        // Sort preserves its input key pairs in the first 2E words.
+        let price = ~scratch[job.base + 2u*e];
+        history[vb + job.steps + (tag >> 1u)] = vec4u(a.original, b.original, price, d.revision+1u);
+        vertices[vb + q.kept].q = merge_endpoints(b.q, a.q);
+    }
+    storageBarrier();
+    for (var v = ctx.index; v < plan.vertices.after; v += WORKGROUP_SIZE) {
+        let source = move_source(&scratch, plan.vertices, v);
+        if source != v { vertices[vb + v] = vertices[vb + source]; }
+    }
+    apply_collapses(&mesh, &claims, d, &scratch, plan, ctx);
+    publish_collapses(&mesh, m, plan, d.revision + 1u, ctx);
+    if ctx.index == 0u {
+        job.steps += accepted;
+        job.offered += count;
+        job.won += won;
+        job.revision++;
+        job.faces = plan.faces.after;
+        job.status = progress(job);
+        jobs[m] = job;
     }
 }

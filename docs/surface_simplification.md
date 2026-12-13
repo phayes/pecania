@@ -198,7 +198,7 @@ skip later rounds. There is no readback between edits.
 
 The test binds one scratch word per lane, 32 input bytes, 96 bytes of
 cluster and identity state and 16 log bytes per vertex slot, 32 bytes
-per face slot and 32 job bytes per mesh, in addition to topology and
+per face slot and 48 job bytes per mesh, in addition to topology and
 validation. The diagnostics use a separate 16 bytes per edge slot.
 A bad input, stale revision or missing resource refuses a job.
 Ignore temporary state on refusal. Edits published in previous rounds
@@ -220,17 +220,75 @@ workgroup scratch made no edits. Shortening the scratch allocation for
 only the second round preserved all eight first-round edits. Restoring
 scratch in later dispatches did not restart those jobs.
 
+## Concurrent edits in one workgroup
+
+```sh
+cargo test --locked --release --test flat_decimate simultaneous_winners -- --ignored --nocapture
+```
+
+The same [test shader](../tests/shaders/flat_greedy.wesl) has a
+`step_batch` entry point. Give each mesh a disjoint temporary segment
+of 3V + 8E + 2F words using the initial counts of vertices, edges and
+faces. It contains the [sort](../shaders/workgroup/order.wesl), one
+word per edge for directions and ranks, and the existing
+[compaction maps](../shaders/workgroup/contract.wesl).
+
+- Each edge offers its cheaper admissible direction. Sort by the same
+  pair of keys as the control. A vertex grants its claim to the earliest
+  bid covering it. Winners must own the removed vertex and every one of
+  its neighbors. All bids participate, so even a losing bid can block
+  a more expensive one. This produces a conflict-free subset in a single
+  round. It need not be maximal.
+- The cheapest legal bid always wins. A tiled Nibe scan ranks winners
+  in increasing cost order. Take the prefix that fits the per-round
+  cap, remaining edit limit and half the excess faces rounded up.
+  Verify the number of deleted vertices, edges and faces before changing
+  any live data. Each winner must delete exactly one, three and two.
+- The winners have disjoint closed neighborhoods of removed vertices.
+  No winner changes another's removed fan or replaces one of its
+  neighbors. A kept vertex cannot be adjacent to any other removed
+  vertex. The [link checks](collapse.md#eligibility) therefore remain
+  valid during serial replay. Gather corner data before merging the
+  endpoint clusters, then move the surviving rows and publish once.
+  All edits in one round carry the same new revision.
+
+The [reference](../tests/support/decimate.rs) computes the footprints
+from triangles. It rechecks every accepted edit for legality and cost
+in both forward and reverse order. Both orders must leave identical
+representatives and faces. The one-winner variant must reproduce
+greedy selection even when row compaction changes dense IDs.
+
+The simultaneous test adds three copies of a four-component surface,
+including an odd target with room for only one edit and a work limit
+of three edits. Each component has its own material and each vertex
+has a distinct scalar and UV. The test guards each temporary segment
+and checks both a zero cap and an allocation one word short on active
+jobs. The M1 Max run checked 968 directed offers on the
+initial meshes. The totals below count successful rounds summed over
+meshes. Each bid count includes the surviving orientations of eligible
+edges across those rounds. Winners include those deferred by a cap.
+
+| Per-round cap | Bids | Winners | Edits | Successful rounds | Widest round |
+|---|---:|---:|---:|---:|---:|
+| 1 | 1,353 | 95 | 52 | 52 | 1 |
+| 2 | 922 | 66 | 52 | 37 | 2 |
+| All winners | 814 | 56 | 52 | 33 | 4 |
+
+These counts establish progress on the fixtures. They do not measure
+GPU time or approximation error. In particular, a relatively costly
+local winner in another region can outrank a cheap bid that lost a
+claim. Compare the resulting surfaces at matched face counts.
+
 ## Next comparisons
 
 [CGAL](https://doc.cgal.org/latest/Surface_mesh_simplification/index.html)
 uses a priority queue and can filter proposed placements on demand.
 The control here rescans every edge each round. Measure those rescans
 before adding a cache. A [GPU study](https://pmc.ncbi.nlm.nih.gov/articles/PMC8341488/)
-limits each independent region to one edit at a time. With workgroup
-claims, measure how many local winners survive conflict checks and how
-many get deferred by the remaining budget.
-
-Cap accepted edits per round at the remaining need, rounded up. Compare
-bounded batches and all compatible winners with the single-winner control
-at matched face counts using independent shape and attribute errors.
+limits each independent region to one edit at a time. [Papageorgiou and Platis](https://users.uop.gr/~nplatis/files/PapageorgiouPlatisGPU.pdf#page=6)
+vary the share of independent regions admitted per iteration. If costly
+local winners hurt quality here, compare a fraction of winners with
+a fixed cap and with a cutoff on the rank among all bids. Compare bounded batches and all compatible winners
+with the single-winner control at matched face counts using independent
+shape and attribute errors.
 A low plane cost alone gives no surface error bound.
