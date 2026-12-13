@@ -5,7 +5,7 @@ use super::{
 };
 use mopmesh::workgroup::{
     Batch, BooleanForm as Form, BooleanOp as Op, BooleanReport, BooleanStatus as S, PairJob,
-    gpu::Preparation,
+    SplitPolicy, gpu::Preparation,
 };
 
 fn report(w: &[u32]) -> BooleanReport {
@@ -241,6 +241,17 @@ fn tex(face: u32, p: [f32; 3]) -> [f32; 2] {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn detailed_hole_provenance_growth_and_isolation() {
+    provenance(SplitPolicy::Compact);
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn wide_provenance_growth_and_isolation() {
+    provenance(SplitPolicy::Adaptive);
+    provenance(SplitPolicy::Wide);
+}
+
+fn provenance(policy: SplitPolicy) {
     let (d, q) = app::device();
     let block = Shape::default().block([-4.; 3], [4.; 3], false);
     let a = subdivide(block.clone());
@@ -264,7 +275,7 @@ fn detailed_hole_provenance_growth_and_isolation() {
         &jobs.map(|(a, b)| PairJob::new(a, b, 1, 1).words()),
     );
     let cuts = solid.intersections(&data, 4, 1024).unwrap();
-    let split = cuts.corefine(96).unwrap();
+    let split = cuts.corefine_with_policy(96, policy).unwrap();
     let pair = split.classify().unwrap();
     let mut e = d.create_command_encoder(&Default::default());
     positions.mark_written(&mut e);
@@ -317,7 +328,18 @@ fn detailed_hole_provenance_growth_and_isolation() {
     );
     let module = d.create_shader_module(mopmesh::wgpu::ShaderModuleDescriptor {
         label: Some("attribute transfer"),
-        source: mopmesh::wgpu::ShaderSource::Wgsl(app::shader("workgroup_boolean").into()),
+        source: mopmesh::wgpu::ShaderSource::Wgsl(
+            app::shader_features(
+                concat!(env!("CARGO_MANIFEST_DIR"), "/examples/shaders"),
+                "workgroup_boolean",
+                if policy == SplitPolicy::Compact {
+                    &[]
+                } else {
+                    &["wide_split"]
+                },
+            )
+            .into(),
+        ),
     });
     let mut e = d.create_command_encoder(&Default::default());
     let result = pair

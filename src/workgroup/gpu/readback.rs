@@ -6,7 +6,7 @@ use super::{
     VertexReport,
 };
 use futures_channel::oneshot;
-use std::{fmt, marker::PhantomData};
+use std::fmt;
 
 mod sealed {
     pub trait Sealed {}
@@ -162,7 +162,7 @@ pub struct ReportReadback<R> {
     source: wgpu::Buffer,
     staging: Option<wgpu::Buffer>,
     state: State,
-    marker: PhantomData<fn() -> R>,
+    decode: fn(&[u8]) -> Option<R>,
 }
 
 impl<R: GpuReport> ReportPass<R> {
@@ -191,12 +191,17 @@ impl<R: GpuReport> ReportPass<R> {
             source: source.clone(),
             staging,
             state: State::Idle,
-            marker: PhantomData,
+            decode: R::from_bytes,
         })
     }
 }
 
 impl<R: GpuReport> ReportReadback<R> {
+    pub(super) fn with_decoder(mut self, decode: fn(&[u8]) -> Option<R>) -> Self {
+        self.decode = decode;
+        self
+    }
+
     /// Copy the current reports and request a map on submission. No queue
     /// access, device polling or GPU allocation. A second call before
     /// consuming the result returns [ReadbackError::Busy] without recording.
@@ -267,7 +272,7 @@ impl<R: GpuReport> ReportReadback<R> {
             .chunks_exact(R::BYTES)
             .enumerate()
             .map(|(m, slot)| {
-                R::from_bytes(slot).ok_or(ReadbackError::InvalidReport { mesh: m as u32 })
+                (self.decode)(slot).ok_or(ReadbackError::InvalidReport { mesh: m as u32 })
             })
             .collect();
         // Release even on malformed data.

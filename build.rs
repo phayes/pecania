@@ -180,11 +180,26 @@ fn main() {
     });
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let mut shaders = String::from("&[\n");
-    let variants = [(
-        "verify_indexed",
-        "verify",
-        &["indexed_verify", "adaptive_verify"][..],
-    )];
+    let variants: &[(&str, &str, &[&str])] = &[
+        (
+            "verify_indexed",
+            "verify",
+            &["indexed_verify", "adaptive_verify"],
+        ),
+        (
+            "verify_indexed_wide",
+            "verify",
+            &["indexed_verify", "adaptive_verify", "wide_split"],
+        ),
+        ("corefine_first", "corefine", &["compact_first"]),
+        ("corefine_retry", "corefine", &["wide_split", "retry_dense"]),
+        ("corefine_wide", "corefine", &["wide_split"]),
+        ("verify_wide", "verify", &["wide_split"]),
+        ("classify_wide", "classify", &["wide_split"]),
+        ("select_wide", "select", &["wide_split"]),
+        ("index_wide", "index", &["wide_split"]),
+        ("cleanup_wide", "cleanup", &["wide_split"]),
+    ];
     let extra = variants
         .iter()
         .filter(|_| enabled("CARGO_FEATURE_WORKGROUP_GPU"))

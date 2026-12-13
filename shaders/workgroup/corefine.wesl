@@ -7,9 +7,11 @@ import super::prepared::{Prepared,FaceFeatures};
 import super::projection::Surface;
 import super::pair::{PairJob,PairReport,Reports,Candidates,pair_current,INTERSECTIONS};
 import super::cuts::Cuts;
+@if(bench_width_hint || compact_first)
+import super::arrangement::WIDE_VERTICES;
 import super::split_face::{FaceSplit,SPLIT_OK,split_face};
-@if(bench_width_hint)
-import super::split_face::TOO_DENSE;
+@if(bench_width_hint || compact_first || retry_dense)
+import super::split_face::{TOO_DENSE,BAD_CONSTRAINT};
 @if(!bench_linear_scan)
 import super::split_face::{block_stride,split_blocks};
 
@@ -79,10 +81,14 @@ fn start(index: u32, surfaces: Prepared, prior: Reports, rows: u32, slots: u32,
 // Only inspect a lane's first failed face. Count the same distinct
 // non-corner keys as include_cut, without recomputing rational points.
 // A veto saves a speculative retry. It never certifies a subdivision.
-@if(bench_width_hint && (bench_wide_split || bench_split_trace)) const_assert false;
-@if(bench_width_hint)
+@if((bench_width_hint || compact_first) && (wide_split || bench_split_trace)) const_assert false;
+@if(retry_dense && !wide_split) const_assert false;
+// Private between the two corefine dispatches. The first pass still
+// reports failure, so skipping the retry cannot publish a partial split.
+public const RETRY_DENSE = 1u;
+@if(bench_width_hint || compact_first)
 fn over_width(side:u32,face:u32,r:PairReport,ids:Candidates,cuts:Cuts)->bool {
-    var extra:array<vec2u,29>;
+    var extra:array<vec2u,WIDE_VERTICES - 3u>;
     var used=0u;
     for (var k=0u;k<r.count;k++) {
         let row=r.base+k;
@@ -97,7 +103,7 @@ fn over_width(side:u32,face:u32,r:PairReport,ids:Candidates,cuts:Cuts)->bool {
             var j=0u;
             while j<used && any(extra[j]!=v.key) {j++;}
             if j<used {continue;}
-            if used==29u {return true;}
+            if used==WIDE_VERTICES-3u {return true;}
             extra[used]=v.key;
             used++;
         }
@@ -127,13 +133,28 @@ public fn corefine(index: u32, surfaces: Prepared, triangles: Surface,
         workgroupBarrier();
     }
     var first = INVALID;
-    @if(bench_width_hint) var veto=0u;
+    @if(bench_width_hint || compact_first) var veto=0u;
+    @if(retry_dense) var prefix = true;
     if out.status == SPLIT {
         let r = (*prior)[index];
         let a = (*surfaces)[r.job.a].capture;
         let b = (*surfaces)[r.job.b].capture;
         for (var i = ctx.index; i < a.faces+b.faces; i += WORKGROUP_SIZE) {
             let side = u32(i >= a.faces);
+            // Both passes have the same lane count. Only rows before
+            // this lane's first failure are valid. Recompute the entire
+            // suffix, even when old bytes there look successful.
+            @if(retry_dense) if prefix {
+                let status = (*output)[out.base+i].status;
+                if status == SPLIT_OK {
+                    let count = (*output)[out.base+i].count;
+                    if side == 0u { out.pieces_a += count; }
+                    else { out.pieces_b += count; }
+                    continue;
+                }
+                if status != TOO_DENSE { first = 8u*i+BAD_CONSTRAINT; break; }
+                prefix = false;
+            }
             let face = select(i,i-a.faces,side != 0u);
             let row = select(a.base,b.base,side != 0u)+face;
             @if(bench_linear_scan)
@@ -147,7 +168,7 @@ public fn corefine(index: u32, surfaces: Prepared, triangles: Surface,
                 { first = min(first,8u*i+f.status); }
                 @if(!bench_split_trace)
                 {
-                    @if(bench_width_hint) {
+                    @if(bench_width_hint || compact_first) {
                         // Two 16-bit counters survive a workgroup sum.
                         // Non-width failures cannot be repaired by widening.
                         if f.status!=TOO_DENSE {veto=1u;}
@@ -161,7 +182,7 @@ public fn corefine(index: u32, surfaces: Prepared, triangles: Surface,
             else { out.pieces_b += f.count; }
         }
     }
-    @if(bench_width_hint) let vetoes=reduce_sum_u32(veto,ctx);
+    @if(bench_width_hint || compact_first) let vetoes=reduce_sum_u32(veto,ctx);
     let failed = reduce_min_u32(first,ctx);
     let na = reduce_sum_u32(out.pieces_a,ctx);
     let nb = reduce_sum_u32(out.pieces_b,ctx);
@@ -173,6 +194,9 @@ public fn corefine(index: u32, surfaces: Prepared, triangles: Surface,
         out.status = FAILED;
         out.first = failed/8u;
         out.reason = failed%8u;
+        @if(compact_first) if out.reason==TOO_DENSE && vetoes==0u {
+            out.reserved=RETRY_DENSE;
+        }
         // In this private experiment only, checks is free on a dense
         // failure before verification. No reserved bytes or ABI change.
         @if(bench_width_hint) if out.reason==TOO_DENSE {

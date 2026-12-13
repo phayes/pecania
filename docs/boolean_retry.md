@@ -4,8 +4,9 @@
 The GPU hint cut 24 retries to eight and kept all five additional
 valid differences. Across the full corpus it took 6.0% less time than
 always using wide faces and 9.0% less than retrying every vertex-limit
-failure. Keep this an experiment. It requires host routing and a
-singleton-only wide layout.
+failure. This historical experiment required host routing and a
+singleton-only wide layout. See [GPU routing and batches](boolean_width.md)
+for the production implementation and measurements.
 
 | Policy | Valid / 134 | Wide attempts | Wall sum | Final buffers, MiB | Split allocations, MiB |
 |---|---:|---:|---:|---:|---:|

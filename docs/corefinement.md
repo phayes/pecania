@@ -16,13 +16,14 @@ Use the same immutable captures, jobs and intersection results throughout.
 Recapturing either surface invalidates the pair. Recheck `pair_current` in WESL or
 `RefinementReport::matches` in Rust on the same descriptors before consuming it later. Use newly allocated
 handles to keep previous results. Re-encoding a handle overwrites its
-work buffers. Neither dispatch writes the inputs.
+work buffers. The dispatches leave both inputs unchanged.
 
 The [Rust handle](../src/workgroup/gpu/prepared/pair.rs) records
 [split](../shaders/kernels/prepared_corefine.wesl) then
 [verify](../shaders/kernels/prepared_verify.wesl), each one workgroup
-per job with one free scratch word per lane. The second pass reads
-the first pass's output verbatim. Only a final
+per job with one free scratch word per lane. The optional
+[adaptive policy](boolean_width.md) inserts a GPU retry before
+verification. Only a final
 `RefinementStatus::Verified` authorizes access. Bind `split.reports()`
 as 64-byte [RefinementReport](../shaders/workgroup/corefine.wesl) rows
 or use `split.prepare_readback()`. A failure exposes zero pieces, even
@@ -33,7 +34,9 @@ if individual work slots hold triangles.
 Each job reserves an equal number of source slots, at least one.
 Use the report's `base` plus a relative face number. A occupies
 `0..faces_a`, then B starts at `faces_a`. This also recovers the
-original face ID on each operand.
+original face ID on each operand. Sizes below use compact rows.
+For `SplitLayout::Wide`, compile consumers with `wide_split` and
+use 1,984 bytes per face and 944 bytes per neighbor row.
 
 - `split.faces()` contains one 1,472-byte [FaceSplit](../shaders/workgroup/split_face.wesl)
   per slot. Only the first `vertices` corners and `count` pieces are live.
@@ -119,8 +122,9 @@ but whose volume disappears after rounding at a large translation.
 | `Failed` | Read `failure` for a relative face and reason, and `second` for a comparison witness when present |
 | `Split` | Intermediate only, requires verification |
 
-The splitter allows 24 vertices including the three originals and at
-most 43 pieces on a source face. In the first pass the workgroup
+The default splitter allows 24 vertices including the three originals
+and at most 43 pieces on a source face. Wide rows support 32 and 59.
+In the first pass the workgroup
 reads the candidate IDs once to [index occupied ranges](boolean_lookup.md)
 in 4 KiB of shared memory, in addition to the reduction scratch.
 Each lane then scans at most 256 faces. The existing budget of

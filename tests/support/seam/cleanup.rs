@@ -264,12 +264,21 @@ fn operations() {
 #[test]
 #[ignore = "strict Metal"]
 fn reused_pair_and_batched_rows() {
+    use mopmesh::workgroup::SplitPolicy::*;
+    for policy in [Compact, Wide, Adaptive] {
+        cleanup_batch(policy);
+    }
+}
+
+fn cleanup_batch(policy: mopmesh::workgroup::SplitPolicy) {
     let x = Experiment::new();
     let lab = &x.lab;
     let s = make(4, 3, false);
     let src = lab.operands(&s, &[(0, 1), (1, 0)], 4096);
     let mut e = lab.d.create_command_encoder(&Default::default());
-    let set = lab.classify(&src, true, &mut e);
+    src.positions.mark_written(&mut e);
+    src.solid.encode(&mut e);
+    let set = lab.classify_with(&src, policy, &mut e);
     let p = &set.pair;
     let select = |options, attrs| p.select_with_cleanup(Op::Difference, 1400, options, attrs);
     let mut attrs = vec![BooleanAttributes::default(); 2 * src.slots as usize];
@@ -324,7 +333,11 @@ fn reused_pair_and_batched_rows() {
     for i in 0..2 {
         let slot = 16 * i;
         let report = |w: &[u32]| {
-            BooleanReport::from_bytes(bytemuck::cast_slice(&w[slot..slot + 16])).unwrap()
+            BooleanReport::from_bytes_with_layout(
+                bytemuck::cast_slice(&w[slot..slot + 16]),
+                policy.layout(),
+            )
+            .unwrap()
         };
         let r = report(first);
         let edit =

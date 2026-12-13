@@ -67,7 +67,13 @@ pub struct BooleanReport {
 
 impl BooleanReport {
     pub const BYTES: usize = 64;
+    /// Decode using the default compact split layout.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        Self::from_bytes_with_layout(bytes, super::SplitLayout::Compact)
+    }
+
+    /// Raw buffer consumers must supply the layout used by the GPU pass.
+    pub fn from_bytes_with_layout(bytes: &[u8], layout: super::SplitLayout) -> Option<Self> {
         let [
             a,
             b,
@@ -120,7 +126,7 @@ impl BooleanReport {
         if na > 65536
             || nb > 65536
             || capacity == 0
-            || faces > (na + nb) * 43
+            || faces > (na + nb) * layout.pieces()
             || vertices > faces * 3
             || (epoch != 0) != (status == Valid)
             || build > 10

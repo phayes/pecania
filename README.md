@@ -1077,6 +1077,9 @@ points, segments and coplanar areas before choosing a Boolean operation.
 [Split both meshes](docs/corefinement.md) along those cuts and check
 that the rounded pieces still fit together. [Classify the split pair](docs/classification.md)
 once to identify inside, outside and coincident regions.
+The [split policy](docs/boolean_width.md) lets dense faces grow from
+24 to 32 corners. The adaptive policy retries on the GPU using the
+original cuts. Compact remains the default for lower memory use.
 
 ### Combine two solid meshes
 

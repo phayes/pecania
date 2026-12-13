@@ -2,9 +2,9 @@
 
 **The 32-vertex experiment recovered five more differences, including
 the third Bunny minus Teapot placement.** All 51 compact successes
-kept identical triangle indices and position bits. The wider buffers
-are still experimental. Production uses the [local repair](boolean_diagonals.md)
-with 24 vertices per source face.
+kept identical triangle indices and position bits. This page records
+the original singleton experiment. [Production layouts and batches](boolean_width.md)
+now support both widths with the same [local repair](boolean_diagonals.md).
 
 ## Capacity
 

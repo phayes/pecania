@@ -9,6 +9,8 @@ import super::pair::{Candidates,PairReport};
 import super::intersection::{CUT_UNRESOLVED,CUT_AREA};
 import super::cuts::{Cuts,linked,EDGE_ID};
 import super::arrangement::{Patch,Graph,include_cut,arrange,repair,emit,VERTICES,PIECES};
+@if(compact_first)
+import super::arrangement::{WIDE_VERTICES,WIDE_PIECES};
 @if(bench_retile)
 import super::retile::retile;
 
@@ -28,7 +30,13 @@ public struct Corner {
 // Source face and operand are implicit in the slot. Piece w holds
 // one barrier bit per directed edge, starting at its first corner.
 public struct FaceSplit {
+    // Adaptive jobs first run the compact arithmetic in wide storage.
+    // A retry can keep each lane's successful prefix in place.
+    @if(compact_first) corners: array<Corner,WIDE_VERTICES>,
+    @if(compact_first) pieces: array<vec4u,WIDE_PIECES>,
+    @if(!compact_first)
     corners: array<Corner,VERTICES>,
+    @if(!compact_first)
     pieces: array<vec4u,PIECES>,
     vertices: u32,
     count: u32,

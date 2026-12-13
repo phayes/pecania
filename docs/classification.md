@@ -47,7 +47,9 @@ Use a separate handle to retain a prior result.
 
 The rows of `pair.faces()` are the same as `split.faces()`. For relative
 face i in the report and local piece k below that face's count, use
-index `43 * (base + i) + k` for both tables below. A comes before B.
+index `stride * (base + i) + k` for both tables below. A comes before B.
+Use `pair.layout().pieces()` for the stride. It is 43 for compact
+and 59 for [wide and adaptive splits](boolean_width.md).
 
 With [early matching](boolean_matching.md), a source row can have zero
 pieces after a contraction. Skip it and keep using the original face
@@ -58,7 +60,7 @@ removes it. Use the individual face counts to find retired rows even
 when new pieces balance the number retired.
 
 - `pair.labels()` holds a u32 representative of the connected patch.
-  It is the smallest **job-relative** value `43 * i + k`. Coincident
+  It is the smallest **job-relative** value `stride * i + k`. Coincident
   pieces label themselves. Ignore unused slots. These offsets use a
   different stride from the packed neighbor IDs. Use
   [classification::offset](../shaders/workgroup/classification.wesl)

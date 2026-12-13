@@ -44,7 +44,8 @@ pub(super) struct Defaults {
     pub(super) fixed_validation: bool,
     // Additional lazy 64/128 specializations of Contacts and Solid.
     pub(super) narrow_validation: [[Pipeline<super::ReportKernel>; 2]; 2],
-    pub(super) adaptive_verifier: Option<Pipeline<super::ReportKernel>>,
+    pub(super) adaptive_verifier: Option<[Pipeline<super::ReportKernel>; 2]>,
+    pub(super) split_variants: super::prepared::SplitKernels,
     pub(super) prepared: [Pipeline<super::ReportKernel>; super::prepared::STAGE_COUNT],
     pub(super) project_vertices: Pipeline<super::ReportKernel>,
     pub(super) publish_projection: Pipeline<super::ReportKernel>,
@@ -97,7 +98,8 @@ impl Runtime {
 
     fn configured(device: &wgpu::Device, adaptive: bool) -> Self {
         Self(Arc::new(Defaults {
-            adaptive_verifier: adaptive.then(OnceLock::new),
+            adaptive_verifier: adaptive.then(Default::default),
+            split_variants: Default::default(),
             device: device.clone(),
             validation: OnceLock::new(),
             simplicial: OnceLock::new(),

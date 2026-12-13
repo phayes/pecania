@@ -15,6 +15,8 @@ mod diagonals;
 mod retry;
 #[path = "corpus/trace.rs"]
 mod trace;
+#[path = "corpus/width.rs"]
+mod width;
 
 struct Model {
     name: &'static str,

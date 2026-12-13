@@ -6,6 +6,10 @@ import super::super::workgroup::pair::PairReport;
 import super::super::workgroup::intersection::TriangleCut;
 import super::super::workgroup::split_face::FaceSplit;
 import super::super::workgroup::corefine::{RefinementReport,corefine};
+@if(retry_dense)
+import super::super::workgroup::corefine::RETRY_DENSE;
+@if(retry_dense)
+import nibe_gpu::collectives::reduce::reduce_sum_u32;
 
 @group(0) @binding(0) var<storage,read> descs: array<PreparedDesc>;
 @group(0) @binding(1) var<storage,read> triangles: array<SourceTriangle>;
@@ -19,6 +23,14 @@ import super::super::workgroup::corefine::{RefinementReport,corefine};
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn prepared_corefine(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let m = group.x;
+    @if(retry_dense) {
+        // Only lane zero reads and replaces the transient report.
+        var retry = 0u;
+        if ctx.index == 0u && m < arrayLength(&reports) {
+            retry = u32(reports[m].reserved == RETRY_DENSE);
+        }
+        if reduce_sum_u32(retry,ctx) == 0u { return; }
+    }
     let r = corefine(m,&descs,&triangles,&features,&prior,&pairs,&cuts,&splits,ctx);
     if ctx.index == 0u && m < arrayLength(&reports) { reports[m] = r; }
 }

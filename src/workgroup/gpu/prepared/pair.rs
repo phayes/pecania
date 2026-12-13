@@ -2,7 +2,7 @@ use super::{
     Input, PreparedSolid, ReportPass, ReportReadback, SetupError, Stage, input, params, require,
     storage, storage_limit,
 };
-use crate::workgroup::{PairJob, PairReport};
+use crate::workgroup::{PairJob, PairReport, SplitLayout, SplitPolicy};
 mod seam;
 pub use seam::{SeamPair, SeamReport, SeamStatus};
 
@@ -300,6 +300,8 @@ use crate::workgroup::RefinementReport;
 #[derive(Debug)]
 #[must_use = "encode the subdivision before reading split faces"]
 pub struct Refinement {
+    layout: SplitLayout,
+    retry: Option<ReportPass<RefinementReport>>,
     defaults: std::sync::Arc<super::Defaults>,
     descriptors: wgpu::Buffer,
     split: ReportPass<RefinementReport>,
@@ -315,7 +317,18 @@ impl Intersections {
     /// Reserve the total original faces of both operands per job,
     /// with at least one physical row. No CPU readback is required.
     pub fn corefine(&self, face_capacity: u32) -> Result<Refinement, SetupError> {
-        self.corefine_with(face_capacity, &self.defaults)
+        self.corefine_with_policy(face_capacity, SplitPolicy::Compact)
+    }
+
+    /// All jobs share one storage layout. Adaptive reserves wide rows,
+    /// keeps compact successes, and retries eligible jobs in a second
+    /// GPU dispatch before the usual verification. No host decisions.
+    pub fn corefine_with_policy(
+        &self,
+        face_capacity: u32,
+        policy: SplitPolicy,
+    ) -> Result<Refinement, SetupError> {
+        self.corefine_with(face_capacity, &self.defaults, policy)
     }
 
     /// Reuse these exact cuts with the matched 32-corner benchmark
@@ -341,13 +354,14 @@ impl Intersections {
         // Cover both the 1984/1472 face stride and the 59/43 link and
         // label strides. The kernels infer logical capacity from bytes.
         let padded = u32::try_from((u64::from(faces.max(1)) * 59).div_ceil(43)).map_err(|_| bad)?;
-        self.corefine_with(padded, &wide.0)
+        self.corefine_with(padded, &wide.0, SplitPolicy::Compact)
     }
 
     fn indexed_verifier<'a>(
         &self,
         defaults: &'a super::Defaults,
         face_capacity: u32,
+        layout: SplitLayout,
     ) -> Result<Option<&'a super::ReportKernel>, SetupError> {
         let fits = |threshold: u32| {
             face_capacity >= threshold && self.triangles.size() / 64 >= u64::from(threshold)
@@ -364,16 +378,16 @@ impl Intersections {
         }
         let op = super::Operation::Prepared(Stage::Verify);
         let lanes = Stage::Verify.lanes(&defaults.device.limits());
-        cache
+        cache[layout as usize]
             .get_or_init(|| {
                 super::ReportKernel::with_layout(
                     &defaults.device,
                     op,
                     lanes,
-                    include_str!(concat!(
-                        env!("OUT_DIR"),
-                        "/flat_prepared_verify_indexed.wgsl"
-                    )),
+                    match layout {
+                        SplitLayout::Compact => split_source!("verify_indexed"),
+                        SplitLayout::Wide => split_source!("verify_indexed_wide"),
+                    },
                     &[],
                     7,
                     op.workgroup_bytes(lanes),
@@ -388,33 +402,54 @@ impl Intersections {
         &self,
         face_capacity: u32,
         defaults: &std::sync::Arc<super::Defaults>,
+        policy: SplitPolicy,
     ) -> Result<Refinement, SetupError> {
+        let layout = policy.layout();
+        // These benchmark verifiers install a compact-only row layout
+        // and extra bindings. Never pair either with wide face storage.
+        #[cfg(feature = "workgroup-bench")]
+        if layout == SplitLayout::Wide
+            && (defaults.indexed_experiment.is_some() || defaults.contact_experiment)
+        {
+            return Err(SetupError::IncompatibleBenchmarkLayout);
+        }
         let count = self.exact.len();
         let slots = u64::from(count.max(1)) * u64::from(face_capacity.max(1));
         let device = &defaults.device;
         require(
             "refinement slots",
             slots,
-            (storage_limit(&device.limits()) / Refinement::FACE_BYTES).min(u64::from(u32::MAX)),
+            (storage_limit(&device.limits()) / layout.face_bytes()).min(u64::from(u32::MAX)),
         )?;
-        let faces = storage(device, "split faces", slots * Refinement::FACE_BYTES);
-        let split = Stage::Corefine.kernel(defaults)?.bind_rows(
-            count,
-            count.into(),
-            [
-                input("descriptors", &self.descriptors),
-                input("triangles", &self.triangles),
-                input("features", &self.features),
-                input("pair reports", self.reports()),
-                input("face pairs", self.faces()),
-                input("triangle cuts", self.cuts()),
-                input("split faces", &faces),
-            ],
-            None,
-            None,
-        )?;
-        let links = storage(device, "piece neighbors", slots * Refinement::LINK_BYTES);
-        let scan = || Stage::Verify.kernel(defaults);
+        let faces = storage(device, "split faces", slots * layout.face_bytes());
+        let bindings = [
+            input("descriptors", &self.descriptors),
+            input("triangles", &self.triangles),
+            input("features", &self.features),
+            input("pair reports", self.reports()),
+            input("face pairs", self.faces()),
+            input("triangle cuts", self.cuts()),
+            input("split faces", &faces),
+        ];
+        let cache = &defaults.split_variants;
+        let first = if policy == SplitPolicy::Adaptive {
+            Stage::Corefine.specialize(defaults, &cache.first, split_source!("corefine_first"))?
+        } else {
+            Stage::Corefine.split_kernel(defaults, layout)?
+        };
+        let split = first.bind_rows(count, count.into(), bindings, None, None)?;
+        let retry = if policy == SplitPolicy::Adaptive {
+            let kernel = Stage::Corefine.specialize(
+                defaults,
+                &cache.retry,
+                split_source!("corefine_retry"),
+            )?;
+            Some(kernel.bind_rows(count, count.into(), bindings, Some(split.reports()), None)?)
+        } else {
+            None
+        };
+        let links = storage(device, "piece neighbors", slots * layout.link_bytes());
+        let scan = || Stage::Verify.split_kernel(defaults, layout);
         let inputs = [
             input("descriptors", &self.descriptors),
             input("split reports", split.reports()),
@@ -425,7 +460,7 @@ impl Intersections {
         let eligible_contacts = defaults
             .contact_experiment
             .then(|| storage(device, "eligible contacts", u64::from(count.max(1)) * 4));
-        let verify = if let Some(kernel) = self.indexed_verifier(defaults, face_capacity)? {
+        let verify = if let Some(kernel) = self.indexed_verifier(defaults, face_capacity, layout)? {
             let [a, b, c, d] = inputs;
             kernel.bind_rows(
                 count,
@@ -466,6 +501,8 @@ impl Intersections {
             scan()?.bind_rows(count, count.into(), inputs, None, None)?
         };
         Ok(Refinement {
+            layout,
+            retry,
             defaults: defaults.clone(),
             descriptors: self.descriptors.clone(),
             split,
@@ -478,15 +515,24 @@ impl Intersections {
     }
 }
 impl Refinement {
-    /// One WESL FaceSplit per source triangle.
-    pub const FACE_BYTES: u64 = 1472;
-    /// One WESL Neighbors row per original face.
-    pub const LINK_BYTES: u64 = 688;
+    /// Compact only. Use `split.layout().face_bytes()` for the active stride.
+    pub const FACE_BYTES: u64 = SplitLayout::Compact.face_bytes();
+    /// Compact only. Use `split.layout().link_bytes()` for the active stride.
+    pub const LINK_BYTES: u64 = SplitLayout::Compact.link_bytes();
+    pub fn layout(&self) -> SplitLayout {
+        self.layout
+    }
+    fn encode_split(&self, e: &mut wgpu::CommandEncoder) {
+        self.split.encode(e);
+        if let Some(retry) = &self.retry {
+            retry.encode(e);
+        }
+    }
     pub fn links(&self) -> &wgpu::Buffer {
         &self.links
     }
     pub fn encode(&self, e: &mut wgpu::CommandEncoder) {
-        self.split.encode(e);
+        self.encode_split(e);
         self.verify.encode(e);
     }
     #[cfg(feature = "workgroup-bench")]
@@ -497,9 +543,7 @@ impl Refinement {
             .as_ref()
             .map(|(_, kernel)| kernel)
             .or_else(|| {
-                self.defaults
-                    .adaptive_verifier
-                    .as_ref()?
+                self.defaults.adaptive_verifier.as_ref()?[self.layout as usize]
                     .get()?
                     .as_ref()
                     .ok()
@@ -515,11 +559,20 @@ impl Refinement {
         assert!(self.eligible_contacts.is_none());
         self.verify.encode(e);
     }
+    /// Replay just the adaptive gate on a disposable plan after auditing its result.
+    #[cfg(feature = "workgroup-bench")]
+    #[doc(hidden)]
+    pub fn benchmark_first_attempt(&self, e: &mut wgpu::CommandEncoder) -> &wgpu::Buffer {
+        assert!(self.retry.is_some());
+        self.split.encode(e);
+        self.split.reports()
+    }
+
     /// Benchmark alternate verifiers against the same subdivision.
     #[cfg(feature = "workgroup-bench")]
     #[doc(hidden)]
     pub fn benchmark_split(&self, e: &mut wgpu::CommandEncoder) -> &wgpu::Buffer {
-        self.split.encode(e);
+        self.encode_split(e);
         self.split.reports()
     }
     pub fn reports(&self) -> &wgpu::Buffer {
@@ -529,7 +582,13 @@ impl Refinement {
         &self.faces
     }
     pub fn prepare_readback(&self) -> Result<ReportReadback<RefinementReport>, SetupError> {
-        self.verify.prepare_readback()
+        let reader = self.verify.prepare_readback()?;
+        Ok(match self.layout {
+            SplitLayout::Compact => reader,
+            SplitLayout::Wide => reader.with_decoder(|slot| {
+                RefinementReport::from_bytes_with_layout(slot, SplitLayout::Wide)
+            }),
+        })
     }
 }
 
@@ -540,6 +599,7 @@ use crate::workgroup::ClassificationReport;
 #[derive(Debug)]
 #[must_use = "encode before reading the classification"]
 pub struct PreparedPair {
+    layout: SplitLayout,
     pub(super) defaults: std::sync::Arc<super::Defaults>,
     pub(super) descriptors: wgpu::Buffer,
     pub(super) links: wgpu::Buffer,
@@ -561,29 +621,32 @@ impl Refinement {
         let device = &self.defaults.device;
         // Smaller than the checked face allocation, including its dummy slot.
         let bytes =
-            (self.faces.size() / Self::FACE_BYTES) * u64::from(ClassificationReport::STRIDE) * 4;
+            (self.faces.size() / self.layout.face_bytes()) * u64::from(self.layout.pieces()) * 4;
         let labels = storage(device, "piece regions", bytes);
         let sides = storage(device, "piece membership", bytes);
-        let pass = Stage::Classify.kernel(&self.defaults)?.bind_rows(
-            count,
-            count.into(),
-            [
-                input("descriptors", &self.descriptors),
-                input("refinement reports", reports),
-                input("pieces", self.faces()),
-                input("piece neighbors", self.links()),
-                input("piece regions", &labels),
-                Input {
-                    name: "contraction scratch",
-                    buffer: None,
-                    bytes,
-                },
-                input("piece membership", &sides),
-            ],
-            None,
-            None,
-        )?;
+        let pass = Stage::Classify
+            .split_kernel(&self.defaults, self.layout)?
+            .bind_rows(
+                count,
+                count.into(),
+                [
+                    input("descriptors", &self.descriptors),
+                    input("refinement reports", reports),
+                    input("pieces", self.faces()),
+                    input("piece neighbors", self.links()),
+                    input("piece regions", &labels),
+                    Input {
+                        name: "contraction scratch",
+                        buffer: None,
+                        bytes,
+                    },
+                    input("piece membership", &sides),
+                ],
+                None,
+                None,
+            )?;
         Ok(PreparedPair {
+            layout: self.layout,
             defaults: self.defaults.clone(),
             descriptors: self.descriptors.clone(),
             links: self.links.clone(),
@@ -596,11 +659,20 @@ impl Refinement {
 }
 
 impl PreparedPair {
+    pub fn layout(&self) -> SplitLayout {
+        self.layout
+    }
     pub fn encode(&self, e: &mut wgpu::CommandEncoder) {
         self.pass.encode(e);
     }
     pub fn prepare_readback(&self) -> Result<ReportReadback<ClassificationReport>, SetupError> {
-        self.pass.prepare_readback()
+        let reader = self.pass.prepare_readback()?;
+        Ok(match self.layout {
+            SplitLayout::Compact => reader,
+            SplitLayout::Wide => reader.with_decoder(|slot| {
+                ClassificationReport::from_bytes_with_layout(slot, SplitLayout::Wide)
+            }),
+        })
     }
     pub fn reports(&self) -> &wgpu::Buffer {
         self.pass.reports()
@@ -613,7 +685,7 @@ impl PreparedPair {
     pub fn links(&self) -> &wgpu::Buffer {
         &self.links
     }
-    /// A u32 per piece. Index by absolute source face row times 43
+    /// A u32 per piece. Index by absolute source face row times `layout().pieces()`
     /// plus local piece. Roots are relative to the start of the job.
     pub fn labels(&self) -> &wgpu::Buffer {
         &self.labels

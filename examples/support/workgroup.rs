@@ -26,11 +26,19 @@ pub fn shader(name: &str) -> String {
 }
 
 pub fn shader_from(directory: &str, name: &str) -> String {
+    shader_features(directory, name, &[])
+}
+
+pub fn shader_features(directory: &str, name: &str, features: &[&str]) -> String {
+    let mut options = wesl::CompileOptions::default();
+    for feature in features {
+        options.features.set(*feature, true);
+    }
     let mut resolver = wesl::resolver::StandardResolver::new(directory);
     for package in mopmesh::shader_packages() {
         resolver.add_package(package);
     }
-    wesl::Compiler::default()
+    wesl::Compiler::new(options)
         .with_resolver(resolver)
         .compile_module(&format!("package::{name}").parse().unwrap())
         .unwrap_or_else(|e| panic!("link {name}: {e}"))

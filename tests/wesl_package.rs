@@ -136,7 +136,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
     // Guard against a dropped output hidden by an old include in OUT_DIR.
     let patch = if cfg!(feature = "patch-gpu") { 29 } else { 0 };
     let workgroup = if cfg!(feature = "workgroup-gpu") {
-        69
+        78
     } else {
         0
     };
@@ -183,6 +183,15 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
         "flat_prepared_classify.wgsl",
         "flat_prepared_verify.wgsl",
         "flat_prepared_verify_indexed.wgsl",
+        "flat_prepared_verify_indexed_wide.wgsl",
+        "flat_prepared_corefine_first.wgsl",
+        "flat_prepared_corefine_retry.wgsl",
+        "flat_prepared_corefine_wide.wgsl",
+        "flat_prepared_verify_wide.wgsl",
+        "flat_prepared_classify_wide.wgsl",
+        "flat_prepared_select_wide.wgsl",
+        "flat_prepared_index_wide.wgsl",
+        "flat_prepared_cleanup_wide.wgsl",
         "flat_prepared_corefine.wgsl",
         "flat_prepared_cuts.wgsl",
         "flat_prepared_candidates.wgsl",

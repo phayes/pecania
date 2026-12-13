@@ -925,11 +925,14 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
   - [x] [Retry only promising wide splits](docs/boolean_retry.md).
     Reusing exact cuts with a GPU veto reduced 24 retries to eight
     while retaining all five additional valid differences. Summed wall
-    time beat always-wide by 6.0%. Keep the singleton experiment out
-    of production pending a batch layout and GPU routing.
+    time beat always-wide by 6.0% in the original singleton study.
   - [x] [Gate indexed verification by observed traversal cost](docs/boolean_adaptive.md).
     Offer adaptive selection for spatially ordered pairs. Keep scans
     as the default for the mixed corpus.
+  - [x] [Support wide rows and GPU retries in direct Boolean batches](docs/boolean_width.md).
+    Both opt-in policies recovered five differences. Adaptive saved
+    1.35% in total against wide at the same memory cost, losing all
+    six batches with retries. Keep compact as the default.
 - [ ] **Checkpoint B, after 3.6m.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and

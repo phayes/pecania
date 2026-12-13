@@ -7,7 +7,6 @@ pub use compose::{BlendPass, ClosedFields, ClosingPass, ComposedFields, SampledF
 mod field;
 pub use boolean::{BooleanOutput, BooleanPass};
 pub use field::{FieldOutput, FieldPass};
-mod pair;
 mod solid;
 use super::{
     BatchLayout, DEFAULT_LANES, Defaults, GpuBatch, Input, Operation, Positions, ReferenceSurface,
@@ -56,7 +55,71 @@ pub(super) enum Stage {
 }
 pub(super) const STAGE_COUNT: usize = Stage::Rebase as usize + 1;
 
+use super::defaults::Pipeline;
+use crate::workgroup::SplitLayout;
+
+#[derive(Debug, Default)]
+pub(super) struct SplitKernels {
+    first: Pipeline<ReportKernel>,
+    retry: Pipeline<ReportKernel>,
+    corefine: Pipeline<ReportKernel>,
+    verify: Pipeline<ReportKernel>,
+    classify: Pipeline<ReportKernel>,
+    select: Pipeline<ReportKernel>,
+    index: Pipeline<ReportKernel>,
+    cleanup: Pipeline<ReportKernel>,
+}
+
+macro_rules! split_source {
+    ($name:literal) => {
+        include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_", $name, ".wgsl"))
+    };
+}
+
+mod pair;
+
 impl Stage {
+    fn split_kernel(
+        self,
+        defaults: &Defaults,
+        layout: SplitLayout,
+    ) -> Result<&ReportKernel, SetupError> {
+        if layout == SplitLayout::Compact {
+            return self.kernel(defaults);
+        }
+        let cache = &defaults.split_variants;
+        let (cell, source) = match self {
+            Self::Corefine => (&cache.corefine, split_source!("corefine_wide")),
+            Self::Verify => (&cache.verify, split_source!("verify_wide")),
+            Self::Classify => (&cache.classify, split_source!("classify_wide")),
+            Self::Select => (&cache.select, split_source!("select_wide")),
+            Self::Index => (&cache.index, split_source!("index_wide")),
+            Self::Cleanup => (&cache.cleanup, split_source!("cleanup_wide")),
+            _ => unreachable!("only split consumers vary with layout"),
+        };
+        self.specialize(defaults, cell, source)
+    }
+
+    fn specialize<'a>(
+        self,
+        defaults: &Defaults,
+        cell: &'a Pipeline<ReportKernel>,
+        source: &str,
+    ) -> Result<&'a ReportKernel, SetupError> {
+        cell.get_or_init(|| {
+            let device = &defaults.device;
+            ReportKernel::specialized(
+                device,
+                Operation::Prepared(self),
+                self.lanes(&device.limits()),
+                source,
+                &[],
+            )
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+    }
+
     pub(super) fn entry(self) -> &'static str {
         match self {
             Self::Begin => "prepared_begin",

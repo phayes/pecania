@@ -265,7 +265,7 @@ pub(super) fn wider(lab: &Lab) -> Runtime {
         variants(
             concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
             &format!("kernels::{kernel}"),
-            &["bench_wide_split"],
+            &["wide_split"],
         )
     })
     .unwrap()
@@ -443,11 +443,9 @@ fn batched_hybrid() {
     batched(true);
 }
 
-fn batched(hybrid: bool) {
-    if std::env::var_os("MOPMESH_CORPUS").is_none() {
-        return;
-    }
-    let mut lab = super::super::super::Experiment::new().lab;
+pub(super) type Case = (String, [Shape; 2], u32);
+
+pub(super) fn corpus_cases() -> Vec<Case> {
     let mut cases = Vec::new();
     placements(|shapes, tags| {
         if !tags[0].contains(",3,") || tags.len() != 3 {
@@ -469,6 +467,15 @@ fn batched(hybrid: bool) {
             }
         }
     });
+    cases
+}
+
+fn batched(hybrid: bool) {
+    if std::env::var_os("MOPMESH_CORPUS").is_none() {
+        return;
+    }
+    let mut lab = super::super::super::Experiment::new().lab;
+    let cases = corpus_cases();
     let timer = Timer::new(&lab.d);
     let (runs, modes) = if hybrid {
         (verification_runs(&lab), ["scan", "hybrid"])
@@ -483,16 +490,7 @@ fn batched(hybrid: bool) {
         "BATCH,batch,pairs,mode,repeat,wall,{}",
         if hybrid { "verify" } else { "split" }
     );
-    let a = Shape::default().block([0.; 3], [2.; 3], false);
-    let b = Shape::default().block([1., 0.5, 0.25], [3., 2.5, 2.25], false);
-    let (n, _, _) = sat::contacts(&a, &b);
-    let small = vec![(String::from("control,boxes,2,x"), [a, b], n); 32];
-    for (batch, chunk) in cases.chunks(8).chain([small.as_slice()]).enumerate() {
-        let boxes = chunk.len() == small.len();
-        let shapes: Vec<_> = chunk.iter().flat_map(|(_, ab, _)| ab.clone()).collect();
-        let jobs: Vec<_> = (0..chunk.len() as u32)
-            .map(|i| PairJob::new(2 * i, 2 * i + 1, 1, 1))
-            .collect();
+    for_batches(&cases, |batch, chunk, boxes, shapes, jobs| {
         let src = runs.each_ref().map(|rt| {
             lab.runtime = rt.clone();
             let mut src = prepare(&lab, &shapes, &jobs);
@@ -533,5 +531,23 @@ fn batched(hybrid: bool) {
                 );
             }
         }
+    });
+}
+
+pub(super) fn for_batches(
+    cases: &[Case],
+    mut run: impl FnMut(usize, &[Case], bool, Vec<Shape>, Vec<PairJob>),
+) {
+    let a = Shape::default().block([0.; 3], [2.; 3], false);
+    let b = Shape::default().block([1., 0.5, 0.25], [3., 2.5, 2.25], false);
+    let (n, _, _) = sat::contacts(&a, &b);
+    let small = vec![(String::from("control,boxes,2,x"), [a, b], n); 32];
+    for (batch, chunk) in cases.chunks(8).chain([small.as_slice()]).enumerate() {
+        let boxes = chunk.len() == small.len();
+        let shapes: Vec<_> = chunk.iter().flat_map(|(_, ab, _)| ab.clone()).collect();
+        let jobs: Vec<_> = (0..chunk.len() as u32)
+            .map(|i| PairJob::new(2 * i, 2 * i + 1, 1, 1))
+            .collect();
+        run(batch, chunk, boxes, shapes, jobs);
     }
 }

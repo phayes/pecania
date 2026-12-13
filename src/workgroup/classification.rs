@@ -56,14 +56,21 @@ pub struct ClassificationReport {
 
 impl ClassificationReport {
     pub const BYTES: usize = 64;
-    pub const STRIDE: u32 = 43;
+    /// Compact only. Use `pair.layout().pieces()` for other split policies.
+    pub const STRIDE: u32 = super::SplitLayout::Compact.pieces();
 
     /// Use the latest descriptors on this allocation.
     pub fn matches(self, slots: &[PreparedReport]) -> bool {
         self.status == ClassificationStatus::Classified && self.job.current(slots)
     }
 
+    /// Decode using the default compact split layout.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        Self::from_bytes_with_layout(bytes, super::SplitLayout::Compact)
+    }
+
+    /// Raw buffer consumers must supply the layout used by the GPU pass.
+    pub fn from_bytes_with_layout(bytes: &[u8], layout: super::SplitLayout) -> Option<Self> {
         use ClassificationStatus::*;
         let [
             a,
@@ -99,7 +106,7 @@ impl ClassificationReport {
         // edge. Keep the original source row numbers for provenance.
         let contracted = rounds >> 31 != 0;
         let rounds = rounds & 0x7fff_ffff;
-        let stride = Self::STRIDE;
+        let stride = layout.pieces();
         if matches!(status, Classified | Uncertain) {
             base.checked_add(na + nb)?.checked_mul(stride)?;
             if ea == 0

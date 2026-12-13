@@ -5,7 +5,7 @@ use super::{
     ReportReadback, SetupError, Stage, input, params, require, storage, storage_limit,
 };
 use crate::workgroup::{
-    BooleanOp, BooleanReport, Counts,
+    BooleanOp, BooleanReport, Counts, SplitLayout,
     gpu::{BatchScratch, BuildPass, GpuBatch, Positions, TriangleBuilder},
 };
 
@@ -26,6 +26,7 @@ pub struct BooleanPass {
 /// [BooleanReport] is valid. Failed slots have no live elements.
 #[derive(Debug)]
 pub struct BooleanOutput {
+    layout: SplitLayout,
     batch: GpuBatch,
     positions: Positions,
     triangles: wgpu::Buffer,
@@ -91,43 +92,47 @@ impl PreparedPair {
             BatchScratch::allocate(defaults.clone(), claims, edits).with_prefix(layout);
         let origins = storage(device, "source pieces", 4 * slots);
         let options = params(device, &[operation as u32, cap]);
-        let select = Stage::Select.kernel(defaults)?.bind_rows(
-            count,
-            outputs,
-            [
-                input("source captures", &self.descriptors),
-                input("classification", self.reports()),
-                input("split faces", self.faces()),
-                input("neighbors", &self.links),
-                input("membership", self.sides()),
-                input("Boolean operation", &options),
-                input("source pieces", &origins),
-            ],
-            None,
-            None,
-        )?;
+        let select = Stage::Select
+            .split_kernel(defaults, self.layout())?
+            .bind_rows(
+                count,
+                outputs,
+                [
+                    input("source captures", &self.descriptors),
+                    input("classification", self.reports()),
+                    input("split faces", self.faces()),
+                    input("neighbors", &self.links),
+                    input("membership", self.sides()),
+                    input("Boolean operation", &options),
+                    input("source pieces", &origins),
+                ],
+                None,
+                None,
+            )?;
         let points = storage(device, "Boolean positions", 48 * slots);
         let triangles = storage(device, "Boolean indices", 12 * slots);
         let sizes = storage(device, "Boolean mesh counts", 8 * outputs.max(1));
-        let index = Stage::Index.kernel(defaults)?.bind_rows(
-            count,
-            outputs,
-            [
-                input("selection", select.reports()),
-                input("split faces", self.faces()),
-                input("source pieces", &origins),
-                Input {
-                    name: "corner buckets",
-                    buffer: None,
-                    bytes: 16 * slots,
-                },
-                input("points", &points),
-                input("indices", &triangles),
-                input("counts", &sizes),
-            ],
-            None,
-            None,
-        )?;
+        let index = Stage::Index
+            .split_kernel(defaults, self.layout())?
+            .bind_rows(
+                count,
+                outputs,
+                [
+                    input("selection", select.reports()),
+                    input("split faces", self.faces()),
+                    input("source pieces", &origins),
+                    Input {
+                        name: "corner buckets",
+                        buffer: None,
+                        bytes: 16 * slots,
+                    },
+                    input("points", &points),
+                    input("indices", &triangles),
+                    input("counts", &sizes),
+                ],
+                None,
+                None,
+            )?;
         let (cleanup, edits) = if let Some((options, attributes)) = cleanup {
             let buffers = super::cleanup::Buffers {
                 indexed: index.reports(),
@@ -173,6 +178,7 @@ impl PreparedPair {
             build,
             check,
             output: BooleanOutput {
+                layout: self.layout(),
                 batch,
                 positions,
                 triangles,
@@ -206,6 +212,9 @@ impl BooleanPass {
 }
 
 impl BooleanOutput {
+    pub fn layout(&self) -> SplitLayout {
+        self.layout
+    }
     pub fn batch(&self) -> &GpuBatch {
         &self.batch
     }
@@ -230,6 +239,12 @@ impl BooleanOutput {
         self.finish.reports()
     }
     pub fn prepare_readback(&self) -> Result<ReportReadback<BooleanReport>, SetupError> {
-        self.finish.prepare_readback()
+        let reader = self.finish.prepare_readback()?;
+        Ok(match self.layout {
+            SplitLayout::Compact => reader,
+            SplitLayout::Wide => reader.with_decoder(|slot| {
+                BooleanReport::from_bytes_with_layout(slot, SplitLayout::Wide)
+            }),
+        })
     }
 }

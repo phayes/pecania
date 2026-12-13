@@ -67,7 +67,7 @@ pub use boundary::{BoundaryLink, BoundaryReport};
 pub use classification::{ClassificationReport, ClassificationStatus, Side};
 pub use components::{ComponentReport, Components, RegionReport};
 pub use constraints::Constraints;
-pub use corefine::{RefinementFault, RefinementReport, RefinementStatus};
+pub use corefine::{RefinementFault, RefinementReport, RefinementStatus, SplitLayout, SplitPolicy};
 pub use curvature::{CotangentWeight, CurvatureReport, VertexCurvature};
 pub use distance::{DistanceHit, DistanceJob, Region};
 pub use faces::{FaceGeometry, FaceReport};

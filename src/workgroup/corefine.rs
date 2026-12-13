@@ -1,6 +1,87 @@
 //! Shared subdivision before Boolean selection.
 use super::{INVALID, PairJob, report::decode_words};
 
+/// Choose local arithmetic and the shared physical layout for a batch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SplitPolicy {
+    /// Up to 24 corners per source triangle. Smallest working set.
+    #[default]
+    Compact,
+    /// Start every face with room for 32 corners.
+    Wide,
+    /// Try compact arithmetic first. Retry eligible jobs on the GPU
+    /// using the same exact cuts. Reserves wide storage for all jobs.
+    Adaptive,
+}
+
+impl SplitPolicy {
+    pub const fn layout(self) -> SplitLayout {
+        match self {
+            Self::Compact => SplitLayout::Compact,
+            Self::Adaptive | Self::Wide => SplitLayout::Wide,
+        }
+    }
+}
+
+/// Storage format shared by the split, links, classification and selection.
+/// Compile consumers of wide FaceSplit rows with the WESL `wide_split` feature.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SplitLayout {
+    #[default]
+    Compact,
+    Wide,
+}
+
+impl SplitLayout {
+    pub const fn corners(self) -> u32 {
+        match self {
+            Self::Compact => 24,
+            Self::Wide => 32,
+        }
+    }
+
+    /// Piece slots per source face. Also the stride of labels and sides.
+    pub const fn pieces(self) -> u32 {
+        2 * self.corners() - 5
+    }
+
+    pub const fn face_bytes(self) -> u64 {
+        32 * self.corners() as u64 + self.link_bytes() + 16
+    }
+
+    pub const fn link_bytes(self) -> u64 {
+        16 * self.pieces() as u64
+    }
+}
+
+#[test]
+fn report_limits_and_witnesses_follow_the_split_layout() {
+    use super::{BooleanReport, ClassificationReport};
+    use SplitLayout::{Compact, Wide};
+    let bytes = |w: [u32; 16]| w.map(u32::to_le_bytes).as_flattened().to_vec();
+    assert_eq!((Compact.face_bytes(), Compact.link_bytes()), (1472, 688));
+    assert_eq!((Wide.face_bytes(), Wide.link_bytes()), (1984, 944));
+    let mut r = [0, 1, 1, 1, 8, 2, 2, 1, 1, 59, 1, INVALID, 0, INVALID, 7, 0];
+    assert!(RefinementReport::from_bytes(&bytes(r)).is_none());
+    assert!(RefinementReport::from_bytes_with_layout(&bytes(r), Wide).is_some());
+    r[9] = 60;
+    assert!(RefinementReport::from_bytes_with_layout(&bytes(r), Wide).is_none());
+    r[9] = 1;
+    r[15] = 1;
+    assert!(RefinementReport::from_bytes_with_layout(&bytes(r), Wide).is_none());
+    let mut c = [0, 1, 1, 1, 5, 2, 1, 1, 60, 1, 2, 0, 1, 117, 0, 2];
+    assert!(ClassificationReport::from_bytes(&bytes(c)).is_none());
+    let report = ClassificationReport::from_bytes_with_layout(&bytes(c), Wide).unwrap();
+    assert_eq!(report.first, Some([1, 58]));
+    c[13] = 118;
+    assert!(ClassificationReport::from_bytes_with_layout(&bytes(c), Wide).is_none());
+    let mut b = [0, 1, 1, 1, 1, 1, 120, 118, 0, 2, 1, 1, 0, 0, 0, 1];
+    assert!(BooleanReport::from_bytes(&bytes(b)).is_none());
+    assert!(BooleanReport::from_bytes_with_layout(&bytes(b), Wide).is_some());
+    b[7] = 119;
+    assert!(BooleanReport::from_bytes_with_layout(&bytes(b), Wide).is_none());
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RefinementStatus {
@@ -56,7 +137,13 @@ impl RefinementReport {
         self.status == RefinementStatus::Verified && self.job.current(slots)
     }
 
+    /// Decode using the default compact split layout.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        Self::from_bytes_with_layout(bytes, super::SplitLayout::Compact)
+    }
+
+    /// Raw buffer consumers must supply the layout used by the GPU pass.
+    pub fn from_bytes_with_layout(bytes: &[u8], layout: super::SplitLayout) -> Option<Self> {
         use RefinementStatus::*;
         let [
             a,
@@ -101,7 +188,9 @@ impl RefinementReport {
             return None;
         }
         if matches!(status, Split | Verified) {
-            if !(na..=na * 43).contains(&pa) || !(nb..=nb * 43).contains(&pb) {
+            if !(na..=na * layout.pieces()).contains(&pa)
+                || !(nb..=nb * layout.pieces()).contains(&pb)
+            {
                 return None;
             }
         } else if pa != 0 || pb != 0 {

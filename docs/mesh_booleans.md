@@ -5,6 +5,9 @@ regularized union, intersection, difference or symmetric difference.
 All geometry stays in meshes. Intersection needs positive volume.
 A valid empty result succeeds. A non-manifold result fails explicitly.
 Each operation on the same prepared pair reuses its cuts and labels.
+For dense cuts, [choose a wider split or a GPU retry](boolean_width.md).
+For large spatially ordered pairs, [adaptive verification](boolean_adaptive.md)
+can reduce the cost of checking the split. These choices are independent.
 
 ## Record the passes
 

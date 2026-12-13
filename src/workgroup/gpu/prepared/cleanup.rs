@@ -1,7 +1,6 @@
 //! Edit controls shared by early matching and selected-boundary cleanup.
 use super::{
-    PreparedPair, Refinement, ReportPass, SetupError, Stage, input, params, require, storage,
-    storage_limit,
+    PreparedPair, ReportPass, SetupError, Stage, input, params, require, storage, storage_limit,
 };
 use crate::workgroup::{BooleanReport, report::decode_words};
 
@@ -265,7 +264,7 @@ impl CleanupPass {
             d,
             &options.words(
                 0.,
-                pair.faces().size() / Refinement::FACE_BYTES,
+                pair.faces().size() / pair.layout().face_bytes(),
                 attributes,
                 limit,
             )?,
@@ -273,21 +272,23 @@ impl CleanupPass {
         let work = storage(d, "Boolean edit workspace", 80 * n);
         let corners = storage(d, "Boolean corner donors", 32 * n);
         let groups = u64::from(pair.pass.len());
-        let plan = Stage::Cleanup.kernel(defaults)?.bind_rows(
-            count,
-            groups,
-            [
-                input("indexed", b.indexed),
-                input("split faces", pair.faces()),
-                input("origins", b.origins),
-                input("positions", b.points),
-                input("indices", b.triangles),
-                input("settings", &settings),
-                input("workspace", &work),
-            ],
-            None,
-            None,
-        )?;
+        let plan = Stage::Cleanup
+            .split_kernel(defaults, pair.layout())?
+            .bind_rows(
+                count,
+                groups,
+                [
+                    input("indexed", b.indexed),
+                    input("split faces", pair.faces()),
+                    input("origins", b.origins),
+                    input("positions", b.points),
+                    input("indices", b.triangles),
+                    input("settings", &settings),
+                    input("workspace", &work),
+                ],
+                None,
+                None,
+            )?;
         let repack = Stage::Repack.kernel(defaults)?.bind_rows(
             count,
             groups,

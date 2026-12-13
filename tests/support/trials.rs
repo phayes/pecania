@@ -5,7 +5,7 @@ use mopmesh::{
     wgpu,
     workgroup::{
         Batch, BooleanOp, BooleanReport, BooleanStatus, ClassificationReport, PairJob, PairReport,
-        RefinementReport,
+        RefinementReport, SplitPolicy,
         gpu::{
             BooleanOutput, Intersections, Positions, Preparation, PreparedPair, PreparedSolid,
             Refinement, Runtime,
@@ -172,7 +172,33 @@ impl Lab {
         slots: u32,
         e: &mut wgpu::CommandEncoder,
     ) -> Classified {
-        let split = cuts.corefine(slots).unwrap();
+        self.refine_with(cuts, jobs, slots, SplitPolicy::Compact, e)
+    }
+
+    #[cfg(feature = "workgroup-bench")]
+    pub fn classify_with(
+        &self,
+        src: &Operands,
+        policy: SplitPolicy,
+        e: &mut wgpu::CommandEncoder,
+    ) -> Classified {
+        let jobs = (src.jobs.size() / 16) as u32;
+        let cuts = src
+            .solid
+            .intersections(&src.jobs, jobs, src.candidates)
+            .unwrap();
+        self.refine_with(cuts, jobs, src.slots, policy, e)
+    }
+
+    fn refine_with(
+        &self,
+        cuts: Intersections,
+        jobs: u32,
+        slots: u32,
+        policy: SplitPolicy,
+        e: &mut wgpu::CommandEncoder,
+    ) -> Classified {
+        let split = cuts.corefine_with_policy(slots, policy).unwrap();
         let pair = split.classify().unwrap();
         cuts.encode(e);
         split.encode(e);
@@ -211,6 +237,9 @@ impl Lab {
         } = set;
         let jobs = *jobs;
         let out = pair.select(op, capacity).unwrap().encode(&mut e);
+        let format = split.layout();
+        assert_eq!(format, pair.layout());
+        assert_eq!(format, out.layout());
         let mut buffers = vec![
             cuts.reports(),
             split.reports(),
@@ -233,7 +262,7 @@ impl Lab {
                 let at = |stage: usize| {
                     bytemuck::cast_slice::<u32, u8>(&reports[stage * n + 16 * j..][..16])
                 };
-                let boolean = BooleanReport::from_bytes(at(3)).unwrap();
+                let boolean = BooleanReport::from_bytes_with_layout(at(3), format).unwrap();
                 let layout = batch.layout().meshes()[j];
                 let view = batch.mesh(j).unwrap();
                 let topology = view.surface_topology().unwrap();
@@ -265,12 +294,15 @@ impl Lab {
                     let n = layout.face_count as usize;
                     assert_eq!(&indices[3 * base..][..3 * n], shape.faces.as_flattened());
                     let faces = &indices[out.triangles().size() as usize / 4..];
-                    let row = |id: u32| &faces[368 * (boolean.source_base + id) as usize..][..368];
+                    let stride = format.face_bytes() as usize / 4;
+                    let pieces = 8 * format.corners() as usize;
+                    let row =
+                        |id: u32| &faces[stride * (boolean.source_base + id) as usize..][..stride];
                     if boolean.status == BooleanStatus::Valid {
                         for id in 0..boolean.source_faces.iter().sum() {
                             let r = row(id);
-                            split_faces += usize::from(r[365] > 1);
-                            for k in 3..r[364] as usize {
+                            split_faces += usize::from(r[stride - 3] > 1);
+                            for k in 3..r[stride - 4] as usize {
                                 added.insert([r[8 * k], r[8 * k + 1], r[8 * k + 2]]);
                             }
                         }
@@ -278,10 +310,10 @@ impl Lab {
                     for &o in &origins[base..][..n] {
                         let r = row((o & 0x7fffffff) >> 6);
                         let k = (o & 63) as usize;
-                        assert!(k < r[365] as usize);
+                        assert!(k < r[stride - 3] as usize);
                         weights.push([0, 1, 2].map(|j| {
                             let c = if o >> 31 != 0 && j != 0 { 3 - j } else { j };
-                            let v = r[192 + 4 * k + c] as usize;
+                            let v = r[pieces + 4 * k + c] as usize;
                             [0, 1, 2].map(|i| f64::from(f32::from_bits(r[8 * v + 4 + i])))
                         }));
                     }
@@ -296,8 +328,8 @@ impl Lab {
                     split_faces,
                     boolean,
                     pairs: PairReport::from_bytes(at(0)).unwrap(),
-                    split: RefinementReport::from_bytes(at(1)).unwrap(),
-                    labels: ClassificationReport::from_bytes(at(2)).unwrap(),
+                    split: RefinementReport::from_bytes_with_layout(at(1), format).unwrap(),
+                    labels: ClassificationReport::from_bytes_with_layout(at(2), format).unwrap(),
                     components: topology.components(),
                     genus: topology.total_genus(),
                     volume: volume(&shape),
