@@ -20,6 +20,8 @@ mod early;
 mod edit;
 #[path = "seam/fixture.rs"]
 mod fixture;
+#[path = "seam/fragment.rs"]
+mod fragment;
 #[path = "seam/rounds.rs"]
 mod rounds;
 #[path = "seam/trials.rs"]
@@ -160,7 +162,7 @@ impl Experiment {
             let other = src.solid.intersections(&jobs, 1, candidates).unwrap();
             split = other.corefine(src.slots).unwrap();
             let pair = early.benchmark_loops(&mut e, |e, buffers| {
-                loops.encode(e, buffers, &other, &split)
+                loops.encode(e, buffers, &other, &split);
             });
             mixed = Some((other.reports().clone(), split.reports().clone()));
             (pair, early.fallback_reports(), Some(early.reports()))

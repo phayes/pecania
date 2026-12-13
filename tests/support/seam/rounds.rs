@@ -9,7 +9,7 @@ use mopmesh::workgroup::gpu::{Intersections, Refinement};
 const SHADERS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/shaders");
 pub(super) const SNAP: f32 = 0.1;
 
-fn runtime(d: &wgpu::Device, rounds: Option<u32>) -> Runtime {
+pub(super) fn runtime(d: &wgpu::Device, rounds: Option<u32>) -> Runtime {
     with_widths(d, rounds, [64; 2])
 }
 
@@ -35,7 +35,7 @@ fn with_widths(d: &wgpu::Device, rounds: Option<u32>, widths: [u32; 2]) -> Runti
     )
     .unwrap()
 }
-fn policy() -> BooleanCleanup {
+pub(super) fn policy() -> BooleanCleanup {
     BooleanCleanup {
         max_normal_change_degrees: 0.,
         ..Default::default()
@@ -88,7 +88,7 @@ pub(super) struct Loops {
     commit: app::Kernel,
 }
 impl Loops {
-    fn new(d: &wgpu::Device) -> Self {
+    pub(super) fn new(d: &wgpu::Device) -> Self {
         let kernel = |name: &str| {
             let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(name),
@@ -111,13 +111,13 @@ impl Loops {
             commit: kernel("seam_commit"),
         }
     }
-    pub(super) fn encode(
+    pub(super) fn encode<'a>(
         &self,
         e: &mut wgpu::CommandEncoder,
         [header, pairs, plan, faces, links]: [&wgpu::Buffer; 5],
         cuts: &Intersections,
-        split: &Refinement,
-    ) {
+        split: &'a Refinement,
+    ) -> &'a wgpu::Buffer {
         // Both one-job plans come from one immutable capture and use the
         // same candidate and source capacities. All row bases are zero.
         assert_eq!(cuts.faces().size(), pairs.size());
@@ -153,9 +153,10 @@ impl Loops {
                 (6, split.links()),
             ])
             .dispatch(&mut benchmark::pass(e, "seam_commit"), 1);
+        prior
     }
 }
-fn two_loops(n: i32) -> [Shape; 2] {
+pub(super) fn two_loops(n: i32) -> [Shape; 2] {
     let [a, b] = make(n, 3, false);
     super::cleanup::shifted([a, b.block([1.125, -0.25, -0.25], [1.5, 0.25, 0.25], false)])
 }

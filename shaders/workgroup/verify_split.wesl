@@ -30,6 +30,17 @@ public const DUPLICATE = 11u;
 public const ORDER = 12u;
 const TOO_MUCH = 13u;
 
+// Replays of an already verified, immutable split. All three measurements
+// run in one compiled pipeline. Reduced passes must never certify a split.
+@if(bench_fragment_probe)
+var<private> probe_stage: u32;
+@if(bench_fragment_probe)
+var<private> probe_counts: vec4u;
+@if(bench_fragment_probe)
+public fn probe_begin(stage: u32) { probe_stage = stage; }
+@if(bench_fragment_probe)
+public fn probe_read() -> vec4u { return probe_counts; }
+
 // xyz identify the unique neighbor across each directed edge on
 // this operand. w names the coincident piece on the other operand
 // or INVALID. The top bit of a coincident ID marks opposite winding.
@@ -182,6 +193,11 @@ fn compare(a: Fragment, b: Fragment, other: u32, same: bool, faces: Splits, rows
         eligible++;
         if SKIP { return 0u; }
     }
+    @if(bench_fragment_probe)
+    {
+        if probe_stage < 2u { return 0u; }
+        probe_counts.z++;
+    }
     let relation = triangle_contact(a.t,b.t,vec3u(0u,1u,2u),ids,true);
     if relation == UNRESOLVED { return UNKNOWN; }
     if relation != select(DISJOINT,ADJACENT,matches_count != 0u) { return INTERSECTION; }
@@ -268,6 +284,17 @@ fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32, early: bool,
             if *budget == 0u { result.fault = TOO_MUCH; return result; }
             *budget -= 1u;
             if early && !box_overlaps_3d_f32(box,bounds(faces,row,(*faces)[row].pieces[l].xyz)) { continue; }
+            @if(bench_fragment_probe)
+            {
+                // The probe always uses early boxes. Stop before loading
+                // the partner's keys or constructing its local frame.
+                probe_counts.w += (piece_id(i,k)*2654435761u) ^ (piece_id(j,l)*2246822519u);
+                if probe_stage == 0u {
+                    if *tests >= min(32768u,INVALID/WORKGROUP_SIZE) { result.fault = TOO_MUCH; return result; }
+                    *tests += 1u;
+                    continue;
+                }
+            }
             let b = fragment(faces,row,l);
             if !early && !box_overlaps_3d_f32(box,triangle_bounds(b.t)) { continue; }
             if *tests >= min(32768u,INVALID/WORKGROUP_SIZE) { result.fault = TOO_MUCH; return result; }
@@ -280,6 +307,8 @@ fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32, early: bool,
             }
         }
     }
+    @if(bench_fragment_probe)
+    if probe_stage == 0u { return result; }
     if any(result.links.xyz == vec3u(INVALID)) { result.fault = BAD_EDGE; }
     // Only an interior diagonal of a coincident cell can be shared
     // across operands without being marked as a barrier.
@@ -436,6 +465,12 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
             r.reason = failed & 15u;
         } else if limit != 0u { r.status = LIMIT; }
         else { r.status = VERIFIED; }
+    }
+    @if(bench_fragment_probe)
+    {
+        probe_counts.x = 262144u - budget;
+        probe_counts.y = tests;
+        if r.status == VERIFIED && probe_stage < 2u { r.status = 0u; }
     }
     if r.status != VERIFIED {
         r.pieces_a = 0u;
