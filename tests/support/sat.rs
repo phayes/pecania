@@ -2,6 +2,9 @@
 //! chain fixtures. The common grid has at most 28 bits per axis.
 //! The largest expressions have degree four and fit in signed i128.
 use super::pairs::Shape;
+#[cfg(feature = "workgroup-bench")]
+#[path = "audit.rs"]
+pub mod audit;
 type Vec3 = [i128; 3];
 type Tri = [Vec3; 3];
 fn sub(a: Vec3, b: Vec3) -> Vec3 {
