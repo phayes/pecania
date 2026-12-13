@@ -148,6 +148,10 @@ name = "flat_boundaries"
 required-features = ["workgroup-gpu"]
 
 [[test]]
+name = "flat_surface"
+required-features = ["workgroup-gpu"]
+
+[[test]]
 name = "flat_relax"
 required-features = ["workgroup-gpu"]
 

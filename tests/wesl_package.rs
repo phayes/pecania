@@ -38,6 +38,7 @@ fn downstream_shader_can_link_packaged_library() {
         "workgroup_smooth",
         "workgroup_analysis",
         "workgroup_relax",
+        "workgroup_projection",
         "workgroup_simplification",
         "workgroup_curvature",
         "workgroup_inspection",
@@ -62,6 +63,7 @@ fn downstream_shader_can_link_packaged_library() {
                 | "workgroup_smooth"
                 | "workgroup_analysis"
                 | "workgroup_relax"
+                | "workgroup_projection"
                 | "workgroup_simplification"
                 | "workgroup_curvature"
                 | "workgroup_inspection"

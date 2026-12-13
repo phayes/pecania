@@ -1179,6 +1179,7 @@ fn flat_export_wgsl() {
         ("workgroup_smooth", true),
         ("workgroup_analysis", true),
         ("workgroup_relax", true),
+        ("workgroup_projection", true),
         ("workgroup_simplification", true),
         ("workgroup_curvature", true),
         ("workgroup_inspection", true),

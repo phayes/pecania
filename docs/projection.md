@@ -2,8 +2,8 @@
 
 Phase 3.5c starts with a [WESL point query](../shaders/workgroup/projection.wesl)
 and an [independent double-precision reference](../tests/support/closest.rs).
-The point query is available now. Publishing all projected vertex positions
-of a mesh together is the next step.
+The [workgroup pass](../shaders/workgroup/surface.wesl) applies the
+same query to all free vertices and publishes each mesh together.
 
 ## Keep an immutable reference
 
@@ -135,3 +135,83 @@ near 1/3600. These results apply to the fixtures only.
 |---|---:|---:|---:|
 | Ordinary | 3.41 × 10⁻⁷ | 8.85 × 10⁻⁷ | 5.93 × 10⁻⁷ |
 | Narrow | 7.46 × 10⁻⁸ | 1.33 × 10⁻⁷ | 1.58 × 10⁻⁴ |
+
+## Project a whole mesh in WESL
+
+The [application shader](../examples/shaders/workgroup_projection.wesl)
+chooses its own bindings and supplies a face limit per mesh. Link with
+`mesh_read_only`. Use validated topology, distinct buffers and one group
+per mesh in each dispatch. Reserve one ordinary scratch word per lane.
+Keep the same mesh order if you rebuild or grow the working batch.
+Only use dense live prefixes. Compact removed rows before projecting.
+An invalid face inside the live range fails capture. All vertices below
+the live count participate, including any isolated vertices.
+
+1. Call `capture_surface` once per group on the original batch, before
+   moving vertices or editing topology. The pass records one
+   `SurfaceReport` per mesh. Missing report slots leave the corresponding
+   triangle rows untouched. Keep each report with its prepared triangles. It
+   remembers the original face base, count, limit, number of usable
+   triangles and source version. Changing the original position buffer
+   later has no effect. Recapture only to replace the reference.
+2. Call `project_vertices` on the current mesh and published positions.
+   Each lane visits a share of live vertices using the current vertex
+   base. Each free vertex scans the captured face range. Nibe reductions
+   count free vertices and failures and find the maximum squared movement.
+   The staged hit rows and pending report are private to the pass.
+3. Call `publish_projection` once in the next dispatch for exactly the
+   groups you projected. Repeating publication without staging again
+   invalidates the destination. Keep the input mesh, positions, version
+   slots, hits and progress unchanged. Supply a distinct destination
+   field initialized with `position_slot`. The
+   group checks the current input version and destination generation
+   before copying any positions. On success it publishes the live prefix
+   and advances the generation once. A failed mesh keeps its destination
+   bytes and generation, with an invalidated position report. Other
+   meshes may succeed in the same dispatch. After a staging failure,
+   the report preserves that cause even if the inputs later changed.
+
+For a successful group, `projection_matches` checks the projection report
+against the destination's current stamp and topology and the original
+version in the current capture. Always read the latest slots paired
+with these hit rows. A different capture invalidates the face IDs and
+weights even if the destination has not moved. After a match, use
+`projected`, `max_distance_squared` and the per-vertex results. A free
+vertex gets a `HIT` with the original face and corner weights. A nonzero
+pin keeps its input point and gets `PINNED` with the invalid face ID.
+All rows retain the working position's fourth component. Pins need
+finite coordinates. Supply pins explicitly for boundaries and isolated
+vertices if they should stay fixed.
+
+An oversized or invalid reference refuses the mesh even when all
+vertices are pinned. An empty or entirely collinear reference is usable
+when no free vertex needs a hit. A missing hit refuses the whole mesh.
+Inspect `status` for the query outcome and `positions` for the field
+status, such as stale input, failed row count or generation exhaustion.
+`RESOURCE` also covers unavailable snapshots and publication failures.
+
+| Storage | Per element | Indexed by |
+|---|---:|---|
+| Prepared triangle | 64 bytes | Original face slot |
+| Surface report | 44 bytes | Original mesh |
+| Pin | 4 bytes | Working vertex slot |
+| Projection | 48 bytes | Working vertex slot |
+| Projection report | 52 bytes | Working mesh |
+
+The destination uses the usual position field. This pass enforces a
+complete set of hits. The remesher must also check the resulting face
+orientations and decide which moves to accept. [CGAL's remeshing
+API](https://doc.cgal.org/latest/PMP_Remeshing/group__PMP__local__remeshing__grp.html)
+separates fixed vertices from constrained edges that may be resampled.
+To preserve a road exactly, pin its vertices for this pass and protect
+its segments separately during topology edits.
+
+The [mixed-batch test](../tests/flat_surface.rs) erases the original
+positions after capture, projects a different working layout and feeds
+the new positions to a normals pass in the same submission. It also
+checks independent failures, replay, older mappings after recapture,
+short bindings, topology changes, scratch exhaustion and retry.
+
+```sh
+cargo test --locked --release --test flat_surface -- --include-ignored
+```

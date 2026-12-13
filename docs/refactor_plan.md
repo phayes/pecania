@@ -650,7 +650,9 @@ attribute error. A low quadric cost alone does not bound either.
 #### 3.5c. Remesh toward a target edge length
 
 The [bounded closest-point query](projection.md) now handles independent
-samples. Next apply it to a complete mesh in one workgroup. Keep an
+samples. The [WESL pass](projection.md#project-a-whole-mesh-in-wesl)
+applies it to a complete mesh in one workgroup. Next expose both
+capture and projection as reusable Rust passes. Keep an
 immutable copy of the original triangles on the GPU. For small fixtures,
 scan all source triangles per free vertex, skip zero-area triangles and
 break distance ties by source face ID. Set and report a triangle limit
@@ -665,7 +667,10 @@ tangential relaxation. [CGAL's remeshing sequence](https://doc.cgal.org/6.2/PMP_
 is a reference for the phases. State which edges can change, when to project back
 to the source surface and how to prevent opposite edits from oscillating.
 Bound the iteration count. Preserve seams, sharp features and caller locks
-through every round, including growth and retries.
+through every round, including growth and retries. Distinguish a fixed
+vertex from a segment that cannot be split, collapsed or flipped. Count
+oversized protected segments among the remaining violations. Check
+for face reversals after projection before accepting a new snapshot.
 
 Track edge-length distribution, poor triangles, distance to the input and
 remaining violations. Verify the result on a plane with a boundary, a

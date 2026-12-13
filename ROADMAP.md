@@ -56,8 +56,9 @@ reduced the number of rounds. [Matched face counts](docs/simplification_comparis
 show a speed gain and a local error tradeoff. A [WESL application](tests/shaders/flat_greedy.wesl)
 sets pins and budgets on the GPU. A [Rust application](examples/simplify_surface.rs)
 preserves a road and refreshes normals in the same submission. A [bounded point query](docs/projection.md)
-checks projection onto the original triangles. Next, project all free
-vertices and publish the positions for each mesh together. The [smoothing comparison](docs/smoothing_comparison.md)
+checks projection onto the original triangles. The [WESL mesh pass](docs/projection.md#project-a-whole-mesh-in-wesl)
+publishes only complete meshes. Next expose capture and projection to
+Rust callers. The [smoothing comparison](docs/smoothing_comparison.md)
 showed why a local quality check matters even when aggregate error improves.
 General device work is paused until Checkpoint B. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
@@ -641,8 +642,11 @@ describe the workloads in delivery order.
   length](docs/refactor_plan.md#35c-remesh-toward-a-target-edge-length).
   - [x] [Bounded closest points](docs/projection.md) on an immutable set of
     original triangles. Check points, IDs and weights against f64.
-  - [ ] Project free vertices in one workgroup. Keep pins fixed and refuse
-    the entire mesh if a required query fails. Test independent stops.
+  - [x] [Project free vertices in one workgroup](docs/projection.md#project-a-whole-mesh-in-wesl).
+    Keep pins fixed and refuse the entire mesh if a required query fails.
+    Test independent stops.
+  - [ ] Expose reusable reference surfaces and projection passes in Rust.
+    Reuse a captured surface across layout changes.
   - [ ] Combine splits, collapses, flips, tangential relaxation and
     projection with uniform lengths, bounded work and protected geometry.
   - [ ] Measure edge lengths, triangle quality, surface deviation, capacity
