@@ -446,7 +446,7 @@ ownership, inputs and failure behavior.
 | Weighted accumulation | [Area-weighted normals](../shaders/workgroup/smooth.wesl) and [cotangent weights](../shaders/workgroup/curvature.wesl) | Choose adaptive edge lengths from curvature |
 | Feature classification | [Creases and frozen motion locks](../tests/flat_analysis.rs) | Preserve classified features through topology edits |
 | Iterative relaxation | [Single steps](../tests/flat_smooth.rs) and [bounded Jacobi iteration](../tests/flat_relax.rs) | Reuse tangential motion in remeshing |
-| Candidate evaluation and ranking | [Heightfield quadrics](simplification.md) and [edit priority](edit_priority.md) | Rank legal 3D contractions under application policies |
+| Candidate evaluation and ranking | [Heightfield quadrics](simplification.md), [3D endpoint scores](surface_simplification.md#scoring-endpoints-in-wesl) and [edit priority](edit_priority.md) | Rank legal 3D contractions under application policies |
 | Conflict-free selection | [Fixed-endpoint contraction claims](collapse.md#selecting-concurrent-contractions) | Cover the full affected neighborhood when a retained vertex moves |
 | Incremental updates | [Dirty triangles in refinement](heightfield.md#one-submission) | Refresh geometry and candidate costs after local changes, checking against a full rebuild |
 | Surface projection | Planned for 3.5c | Project relaxed points onto the reference surface while respecting protected features |

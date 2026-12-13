@@ -2,7 +2,7 @@
 // topology. One group per mesh. Supply finite positions with finite
 // edge differences and use only rows covered by a matching report.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import nibe_gpu::geom::triangle::triangle_area_vector;
+import super::triangle::triangle_frame;
 import nibe_gpu::collectives::reduce::reduce_sum_count_u32;
 import nibe_gpu::math::integer::wide::{U64, add_u64, u64_from_u32, sub_u64};
 import super::layout::{MeshWords, MeshDesc, INVALID, attribute_rows_fit, edge_faces, face_edges};
@@ -61,35 +61,11 @@ public fn curvature_matches(d: MeshDesc, p: VertexReport, r: CurvatureReport) ->
 // are cotangents, the fourth is triangle area. Zero area means all
 // three corners are unusable. A valid right angle has zero cotangent.
 public fn triangle_cotangents(a: vec3f, b: vec3f, c: vec3f) -> vec4f {
-    let span = max(abs(b - a), max(abs(c - a), abs(c - b)));
-    let scale = max(span.x, max(span.y, span.z));
-    // Restrict the largest component to [2^-30, 2^30]. Normalize by
-    // a power of two before taking any products or squared lengths.
-    let bits = bitcast<u32>(scale);
-    if bits < 0x30800000u || bits > 0x4e800000u { return vec4f(); }
-    let unit = bitcast<f32>(bits & 0x7f800000u);
-    let inverse = bitcast<f32>(0x7f000000u - (bits & 0x7f800000u)); // 2^(-exponent)
-    let ab = (b - a) * inverse;
-    let ac = (c - a) * inverse;
-    let bc = (c - b) * inverse;
-    let squares = vec3f(dot(ab, ab), dot(ac, ac), dot(bc, bc));
-    let longest = max(squares.x, max(squares.y, squares.z));
-    // Cross the two shorter edges for a common denominator.
-    var area_vec: vec3f;
-    if longest == squares.x {
-        area_vec = triangle_area_vector(vec3f(), ac, bc);
-    } else if longest == squares.y {
-        area_vec = triangle_area_vector(vec3f(), ab, bc);
-    } else {
-        area_vec = triangle_area_vector(vec3f(), ab, ac);
-    }
-    // Decide before sqrt, which may round an exact tie upwards.
-    let squared = dot(area_vec, area_vec);
-    let threshold = longest * (1.0 / 4096.0);
-    if !(squared > threshold * threshold) { return vec4f(); }
-    let twice = sqrt(squared);
-    let dots = vec3f(dot(ab, ac), -dot(ab, bc), dot(ac, bc));
-    return vec4f(dots / twice, 0.5 * twice * unit * unit);
+    let t = triangle_frame(a, b, c);
+    if t.unit == 0.0 { return vec4f(); }
+    let twice = sqrt(dot(t.area, t.area));
+    let dots = vec3f(dot(t.ab, t.ac), -dot(t.ab, t.bc), dot(t.ac, t.bc));
+    return vec4f(dots / twice, 0.5 * twice * t.unit * t.unit);
 }
 
 // After measuring all faces, read the cotangent at the corner

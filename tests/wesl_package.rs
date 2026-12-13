@@ -6,6 +6,7 @@ fn downstream_shader_can_link_packaged_library() {
         "flat_collapse",
         "flat_select",
         "flat_qem",
+        "flat_endpoint",
         "flat_compact",
         "flat_retire",
         "flat_legalize_lanes",

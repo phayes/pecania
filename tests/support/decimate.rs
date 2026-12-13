@@ -135,7 +135,7 @@ impl Surface {
 
     // Use actual distances to the input planes, one term for every original
     // vertex-face incidence. Even faces erased earlier are still samples.
-    fn cost(&self, owner: &[u32], keep: u32, remove: u32, weight: f64) -> f64 {
+    pub fn cost(&self, owner: &[u32], keep: u32, remove: u32, weight: f64) -> f64 {
         let sample = |v: u32| [keep, remove].contains(&owner[v as usize]);
         let target = self.point(keep);
         let mut total = 0.;

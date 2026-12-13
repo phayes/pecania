@@ -1,8 +1,8 @@
 # General 3D simplification
 
 Phase 3.5b starts with a [serial reference](../tests/support/decimate.rs)
-for small surfaces. It lives in the test suite. The public Rust and WESL
-interfaces are still open. The [heightfield example](simplification.md)
+for small surfaces. It lives in the test suite. The WESL scoring
+functions are available now. The full simplifier API is still open. The [heightfield example](simplification.md)
 continues to use its own exact integer metric and projected placement.
 
 ```sh
@@ -83,9 +83,91 @@ a right-angle turn with positive area.
 protect individual seams separately from soft attribute costs. Keep these
 controls separate when trying a less restrictive seam policy.
 
+## Scoring endpoints in WESL
+
+The [endpoint module](../shaders/workgroup/endpoint.wesl) has no bindings
+or barriers. Its functions operate on values in one lane. Build one
+80-byte `Cluster` per original vertex. Store these alongside the topology
+and move them with the [dense vertex rows](collapse.md#dense-rows-and-long-lived-identity).
+Use only clusters returned by the module.
+
+```wesl
+import mopmesh::workgroup::endpoint::{
+    endpoint, add_incident_face, valid_cluster, endpoint_cost, merge_endpoints,
+    preserves_orientation,
+};
+
+var q = endpoint(position, scalar);
+// Repeat for each original triangle incident to this vertex.
+q = add_incident_face(q, other_b, other_c);
+// Check valid_cluster(q) before considering this mesh.
+// Use preserves_orientation on every surviving changed triangle.
+let score = endpoint_cost(keep, remove, weight);
+// Rank only valid scores. Merge a winning pair of distinct clusters.
+if score.valid && accepted {
+    let combined = merge_endpoints(keep, remove);
+    // Store combined at the survivor.
+}
+```
+
+A cluster stores the retained sample, two counts, two scalar moments
+and an upper triangular factor R. A plane contributes a row (n, 0),
+where n is a unit normal. For a displacement d from the stored position,
+the geometric error is the squared length of R (d, 1). Append a row
+using up to three [Givens rotations](https://www.cs.cmu.edu/~kaess/pub/Dellaert17fnt.pdf#page=70).
+Each rotation preserves the sum of squares of the two rows it mixes. Only the last coefficient of the fourth row
+can remain, so accumulate its square as a constant. This representation
+keeps every term of the final cost nonnegative.
+
+When merging, re-express the removed rows at the retained position by
+adding each row's directional dot product with the displacement to its
+last entry. Append those rows to the retained factor. Combine scalar
+means and sums of squared deviations using the [pairwise update](https://www.osti.gov/servlets/purl/1427275#page=6),
+measuring the mean relative to the retained scalar. The weight applies
+at query time. Rejected bids need only two evaluations.
+
+### Limits and tests
+
+- The absolute value of each position component and scalar must be at
+  most 2³⁰. Each cluster admits 65,536 original vertices and 65,536
+  original plane contributions, counting one per vertex-face incidence.
+  The nonnegative scalar weight is at most 2²⁰. An invalid construction or merge returns a zero cluster.
+  On refusal `endpoint_cost` returns the largest finite f32 and clears
+  `valid`. Check this flag before ranking.
+- Input planes and both sides of `preserves_orientation` must pass
+  the [same scale and altitude tests as curvature](curvature.md#numerical-limits-and-failures).
+  A failed input plane invalidates the cluster. A failed proposed face
+  vetoes the placement. The dot product and the costs are approximate.
+  Close calls can differ across adapters or with a change of merge order.
+- The displacement calculation explicitly flushes subnormal differences.
+  When the shader used a plain subtraction, the translated scalar tests
+  on Metal lost precision after merges. The explicit exponent check
+  keeps small offsets separate from large world coordinates there.
+  Use locally scaled data when possible. Do not depend on preservation
+  of subnormals or portable bitwise results.
+
+```sh
+cargo test --locked --release --test flat_decimate -- --include-ignored --nocapture
+niffer test flat_endpoint
+```
+
+The [shader test](../tests/shaders/flat_endpoint.wesl) replays merge
+sequences and evaluates every ordered pair of distinct survivors, even
+nonedges, at three weights. The [CPU comparison](../tests/flat_decimate.rs)
+checks the same costs before and after merging. It covers 102 snapshots
+with 109,476 directed scores, including translations, different
+scales and long sequences chosen just to stress the arithmetic. On the
+M1 Max, maximum relative error was under 6 × 10⁻⁷ for costs above
+10⁻⁵ times the squared coordinate span used by the test. The test uses
+a separate absolute tolerance near zero. These are observations on small
+fixtures. The [shader cases](../tests/niffer/flat_endpoint.test.wesl) also
+check a balanced merge at both count limits with large scalar and
+position offsets, and 4,096 consecutive plane additions. Neither test
+establishes a general error bound.
+
 ## Next comparisons
 
-Compare GPU costs and eligibility to individual reference offers, then
+Compare GPU eligibility to individual reference offers, then
 compare one GPU winner with greedy selection over successive edits.
 Exercise mixed batches and resource refusal. Cap accepted edits per
 round at the remaining need, rounded up. Compare bounded batches and

@@ -357,3 +357,160 @@ fn reject_invalid_inputs_even_when_already_at_target() {
     );
     assert_eq!(s.simplify(8, 0, 0.).unwrap_err(), "invalid topology");
 }
+
+#[path = "support/classify.rs"]
+mod classify;
+#[path = "support/device.rs"]
+mod device;
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn endpoint_factors_track_direct_distances_after_repeated_merges() {
+    let mut trials = vec![];
+    for mut s in [sphere(), asymmetric(), folded()] {
+        for (i, v) in s.vertices.iter_mut().enumerate() {
+            v.scalar += i as f32 * 0.25;
+        }
+        let r = s.simplify(0, 64, 0.5).unwrap();
+        for count in 0..=r.edits.len() {
+            let edits: Vec<_> = r.edits[..count]
+                .iter()
+                .map(|e| (e.remove, e.keep))
+                .collect();
+            let mut shifted = s.clone();
+            for v in &mut shifted.vertices {
+                v.position = v.position.map(|x| 262144. + x);
+                v.scalar += 262144.;
+            }
+            let mut large = s.clone();
+            for v in &mut large.vertices {
+                v.position = v.position.map(|x| 536870912. + x * 1024.);
+                v.scalar = 536870912. + v.scalar * 1024.;
+            }
+            trials.push((s.clone(), edits.clone()));
+            trials.push((shifted, edits.clone()));
+            trials.push((large, edits));
+        }
+    }
+    // Exercise numeric accumulation independently of edge legality.
+    // Each corner has arbitrary 3D incident planes. Include removal of
+    // an already merged cluster into another nontrivial cluster.
+    for seed in 0..12 {
+        let mut s = folded();
+        let scale = 2f32.powi(4 * (seed - 6));
+        for (i, v) in s.vertices.iter_mut().enumerate() {
+            let k = i as i32 + 7 * seed;
+            v.position[2] += ((k * k * 17 + 13 * k + 19) % 37) as f32 / 16.;
+            v.position = v.position.map(|x| x * scale);
+            v.scalar = (((k * 13 + 11) % 31) as f32 - 15.) * scale;
+        }
+        let mut pairs: Vec<_> = (0..30).map(|i| (i, i + 1)).collect();
+        pairs.extend([(31, 32), (32, 33)]);
+        trials.push((s.clone(), pairs.clone()));
+        // Merge the 31- and 3-member clusters in both directions, with
+        // different local origins. Vertex 34 stays live for a fresh score.
+        let shift = scale * 32768f32.min(268435456. / scale);
+        for v in &mut s.vertices {
+            v.position = v.position.map(|x| x + shift);
+            v.scalar -= shift;
+        }
+        for last in [(30, 33), (33, 30)] {
+            let mut joined = pairs.clone();
+            joined.push(last);
+            trials.push((s.clone(), joined));
+        }
+    }
+    let mut input = vec![[0; 4]; 2 * trials.len()];
+    let mut reference = vec![];
+    for (mesh, (s, edits)) in trials.iter().enumerate() {
+        let n = s.vertices.len() as u32;
+        assert!(n <= 64);
+        input[mesh * 2] = [
+            input.len() as u32,
+            n,
+            s.faces.len() as u32,
+            edits.len() as u32,
+        ];
+        input.extend(s.vertices.iter().map(|v| {
+            let [x, y, z] = v.position;
+            [x, y, z, v.scalar].map(f32::to_bits)
+        }));
+        input.extend(s.faces.values().map(|f| {
+            let [a, b, c] = f.tri;
+            [a, b, c, 0]
+        }));
+        let mut owner: Vec<_> = (0..n).collect();
+        for &(remove, keep) in edits {
+            input.push([remove, keep, 0, 0]);
+            for v in &mut owner {
+                if *v == remove {
+                    *v = keep;
+                }
+            }
+        }
+        let start = reference.len();
+        let live = || (0..n).filter(|&v| owner[v as usize] == v);
+        for remove in live() {
+            for keep in live().filter(|&v| v != remove) {
+                let member = |v: u32| [remove, keep].contains(&owner[v as usize]);
+                let vertices = (0..n).filter(|&v| member(v)).count() as u32;
+                let planes = s
+                    .faces
+                    .values()
+                    .flat_map(|f| f.tri)
+                    .filter(|&v| member(v))
+                    .count() as u32;
+                for weight in [0., 0.25, 64.0f32] {
+                    input.push([remove, keep, weight.to_bits(), 0]);
+                    let cost = s.cost(&owner, keep, remove, weight.into());
+                    reference.push((mesh, remove, keep, weight, cost, vertices, planes));
+                }
+            }
+        }
+        input[mesh * 2 + 1] = [start as u32, (reference.len() - start) as u32, 0, 0];
+    }
+    let result = classify::run_sized::<4>(
+        "flat_endpoint",
+        &input,
+        reference.len(),
+        trials.len() as u32,
+        false,
+    );
+    assert_eq!(reference.len(), result.len());
+    let mut worst = 0.0f64;
+    for (case, [before, after, vertices, planes]) in reference.iter().zip(result) {
+        let &(mesh, _, _, _, expected, nv, np) = case;
+        assert_eq!((vertices, planes), (nv, np), "{case:?}");
+        let span = trials[mesh]
+            .0
+            .vertices
+            .iter()
+            .flat_map(|v| {
+                v.position
+                    .iter()
+                    .zip(trials[mesh].0.vertices[0].position)
+                    .map(|(&x, y)| f64::from(x) - f64::from(y))
+            })
+            .map(f64::abs)
+            .fold(0., f64::max);
+        for bits in [before, after] {
+            let actual = f64::from(f32::from_bits(bits));
+            assert!(actual >= 0. && actual.is_finite(), "{case:?}: {actual}");
+            let error = (actual - expected).abs();
+            // Squaring near-zero residuals leaves an absolute noise floor.
+            let limit = 0.00001 * expected + 1e-10 * span * span * f64::from(np);
+            assert!(
+                error <= limit,
+                "{case:?}: actual {actual}, error {error} > {limit}"
+            );
+            if expected > 1e-5 * span * span {
+                worst = worst.max(error / expected);
+            }
+        }
+    }
+    eprintln!(
+        "{} directed scores in {} snapshots, max relative error above the floor {worst:e}",
+        reference.len(),
+        trials.len()
+    );
+}
