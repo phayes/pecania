@@ -9,8 +9,9 @@ The sketches are aspirational and will evolve during implementation.
 Phases 1–3 are implemented on Metal. A [second backend](#phase-0-foundations)
 remains open. The [implementation notes](workgroup_next.md) record the
 workgroup results and the Phase 4.0 experiments. With the [flip comparison](flip_comparison.md)
-complete on Metal, focus on [Phase 3.5](#phase-35-workgroup-algorithms-and-tools)
-before building a general partitioner. Phase numbers preserve the earlier
+complete on Metal, finish [Phase 3.5](#phase-35-workgroup-algorithms-and-tools)
+and [Phase 3.6](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
+before deciding whether to build a general partitioner. Phase numbers preserve the earlier
 experiments. The roadmap gives the execution order.
 
 ## Bottom line
@@ -449,7 +450,7 @@ ownership, inputs and failure behavior.
 | Candidate evaluation and ranking | [Heightfield quadrics](simplification.md), [3D endpoint scores](surface_simplification.md#scoring-endpoints-in-wesl) and [edit priority](edit_priority.md) | [One GPU winner](surface_simplification.md#one-gpu-winner-per-mesh) per round and [concurrent winners](surface_simplification.md#concurrent-edits-in-one-workgroup). [Equal-count error and GPU time](simplification_comparison.md). |
 | Conflict-free selection | [Fixed-endpoint contraction claims](collapse.md#selecting-concurrent-contractions) | Cover the full affected neighborhood when a retained vertex moves |
 | Incremental updates | [Dirty triangles in refinement](heightfield.md#one-submission) | Refresh geometry and candidate costs after local changes, checking against a full rebuild |
-| Surface projection | Planned for 3.5c | Project relaxed points onto the reference surface while respecting protected features |
+| Surface projection | [Immutable triangle capture and WESL projection](projection.md) | Project relaxed points in 3.5c and compare indexed queries against the scan in 3.6a |
 | GPU convergence | [Active tiles](heightfield.md#one-submission) and [per-mesh residuals](../shaders/workgroup/relax.wesl) | Stop meshes independently during simplification and remeshing |
 
 #### GPU-resident iteration
@@ -679,7 +680,40 @@ curved closed surface and a mesh with a protected crease. Compare uniform
 targets with an application-supplied length field after the uniform path
 has a reference result.
 
+### Phase 3.6 prepared geometry, direct mesh Booleans and SDFs
+
+Start after 3.5c. [Prepared geometry](prepared_geometry.md) extends its
+reference surface with optional acceleration, solid diagnostics and
+distance queries. Set the precision and construction rules in 3.6b
+before producing shared curves in 3.6c. In 3.6d, label face regions
+using caller-defined edge barriers and reuse a prepared pair across
+direct mesh Booleans. These must work without a sampled field.
+Establish the exact baseline first. Then [test bounded deviation and
+opt-in topology changes](roadmap_mopmesh_sdf.md#tolerance-aware-direct-booleans)
+with the same solid validation at output precision.
+Extraction and blending in 3.6e–f share the output
+builder and can evaluate a prepared solid at requested points alongside
+analytic functions or caller-supplied samples. No step requires baking
+the mesh into a persistent volume.
+See the [delivery checklist](../ROADMAP.md#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
+and [design and tests](roadmap_mopmesh_sdf.md).
+
+Allow independent reads and writes to disjoint sample or staging rows
+across workgroups. Keep one topology writer per output mesh. A scan over
+grid cells does not require patch ownership, ribbons or a device mesh API.
+
 #### Checkpoint B. Choose the first device workload
+
+After the [3.6h acceptance checks](roadmap_mopmesh_sdf.md#36h-repeated-operations-and-end-to-end-benchmarks),
+include both 3.5 and 3.6 in the comparison. Optional closing in 3.6g
+does not delay this decision. Separate one-time
+preparation from repeated queries. Measure intersection, splitting,
+classification and output construction separately. Compare first and
+subsequent operations on one prepared pair with successive cuts on
+recaptured outputs. Include the cost of bounding error, validating
+results and retrying uncertain cuts in the tolerance comparison. Record
+where the exact path wins. For the field path, isolate
+sampling and extraction costs from topology construction.
 
 For each pipeline, compare a single connected surface and batches with
 similar total work. Separate time spent in traversal, selection, updates,
@@ -760,6 +794,7 @@ domain checks and use wider integer arithmetic for exact comparisons.
 | Admission of row and ID requests | `collectives::allocate`, `collections::device::id_counter` | Ordered allocation follows lane order. Establish request order first. |
 | Flag and mask bits | `collections::bitset`, `collections::device::bitset` | The device functions take storage pointers |
 | Triangle area, normal, centroid | `geom::triangle` | |
+| Prepared geometry in 3.6a | `spatial::bvh_build`, `spatial::bvh` | Plan, refit and stackless queries. Requires a newer source than the locked registry package |
 | The Delaunay rule in the example | `geom::delaunay` (`delaunay_flip_needed`) | Takes the tangent of the tolerance and has numeric preconditions; not a robust predicate for constrained triangulation |
 | `normalize_or_zero` | `math::vector` | Returns zero below a squared length of 2^-102, where MOPMesh's checks for exactly zero |
 | Position checks in the builder | `bits::float` | |
@@ -791,7 +826,8 @@ device tier may need some of them.
 | Face-corner attributes and import | Transfer examples in 2.2 and 2.5, transfer contracts in the [API milestones](../ROADMAP.md#workgroup-api-milestones). General import is unscheduled |
 | GPU-side buffer allocation and recycling | 2.4 within a mesh; pools across meshes not scheduled |
 | Grid predicates, segment recovery, parent-to-child refinement, adaptive heightfield example | 2.7 |
-| General constrained triangulation, subdivision, general spatial queries | Candidates for later work. Bounded projection for remeshing is part of 3.5c |
+| Prepared spatial queries, direct Booleans and SDF extraction | 3.6 builds on bounded projection from 3.5c |
+| General constrained triangulation and subdivision | Candidates for later work |
 | Legacy phase 5 steps 5 and 6 (cross-patch cost, lock review) | Superseded by 4.0 |
 | GPU build follow-ups; static API review follow-ups | Frozen with the legacy code; revisited in Phase 4 |
 | Persistent scratch buffers | [Sizing, lifetime and ordered reuse](../README.md#share-scratch-between-ordered-batches) in 3.2 |

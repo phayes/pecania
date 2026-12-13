@@ -9,6 +9,7 @@ completion within the stated coverage. Production readiness has separate
 | [What I'd like to do next](#what-id-like-to-do-next) | Current work, two architecture checkpoints and when to resume Phase 4 |
 | [How workgroups process a mesh](docs/workgroup_parallelism.md) | What each lane does, when lanes cooperate and when to use more groups |
 | [Workgroup algorithms and tools](#phase-35-workgroup-algorithms-and-tools) | Geometry, analysis, smoothing, simplification and remeshing |
+| [Prepared geometry, direct mesh Booleans and SDFs](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs) | Spatial queries, triangle cuts and field extraction |
 | [Workgroup API milestones](#workgroup-api-milestones) | Completed steps and independent consumer tests |
 | [API design and consumer examples](docs/api_design.md) | Aspirational code that may change as we implement it |
 | [README](README.md) | Implemented APIs, runnable examples and buffer contracts |
@@ -63,7 +64,8 @@ measures shape loss in both directions. The [GPU selector](docs/uniform_remeshin
 chooses an edit per mesh. Next apply edits and carry the protected
 geometry through compaction. The [smoothing comparison](docs/smoothing_comparison.md)
 showed why a local quality check matters even when aggregate error improves.
-General device work is paused until Checkpoint B. The
+After 3.5c, complete [Phase 3.6](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
+before Checkpoint B decides whether to resume general device work. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
 still needs hardware.
 
@@ -74,8 +76,9 @@ still needs hardware.
 | 3 | [Phase 3.5a](#phase-35-workgroup-algorithms-and-tools) complete on Metal | Measured shape error, triangle quality and cost for three constrained smoothing rules with refreshed normals. |
 | 4 | Phase 3.5b complete on Metal | Compared greedy and concurrent [3D simplification](docs/surface_simplification.md) with hard constraints and scalar error. |
 | 5 | Phase 3.5c | Remesh toward a target edge length and measure shape and surface error. |
-| 6 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
-| 7 | [Resume Phase 4](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
+| 6 | [Phase 3.6](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs) | Deliver direct mesh Booleans and reuse their outputs in successive cuts. Compare SDF extractors and test blending separately. |
+| 7 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
+| 8 | [Resume Phase 4 if justified](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
 
 The numbers preserve the history of the experiments already done in
 Phase 4.0. The table gives the development order. The [first release](#release)
@@ -658,16 +661,69 @@ describe the workloads in delivery order.
     projection with uniform lengths, bounded work and protected geometry.
   - [ ] Measure edge lengths, triangle quality, surface deviation, capacity
     retries and remaining violations. Then try adaptive target lengths.
-- [ ] **Checkpoint B, after 3.5c.** Compare full pipelines on one large
+
+### Phase 3.6 prepared geometry, direct mesh Booleans and SDFs
+
+**BLUF.** After 3.5c, deliver direct mesh-to-mesh Booleans on the
+workgroup tier. Cut intersecting triangles, preserve retained triangles
+away from the cut and reuse one prepared pair across operations.
+Start with exact Boolean semantics. Test how much time controlled
+geometric drift can save while keeping every successful solid result
+manifold, free of self-intersections and usable as the next input. Signed
+distance fields (SDFs) provide a separate path for extraction, blending
+and optional draping. Mesh Booleans require no grid or cell size and
+never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_sdf.md#phase-36-delivery-and-acceptance).
+
+- [ ] **3.6a. [Prepared geometry](docs/prepared_geometry.md).** Extend
+  the 3.5c reference surface with reusable, optional query capabilities.
+  - [ ] Preserve source identities, face normals and areas. Track snapshot,
+    topology and position changes through reuse, refit and rebuild.
+    Compare expanded and indexed snapshots before fixing the public layout.
+  - [ ] Add mesh and triangle bounds and an optional [Nibe BVH](docs/prepared_geometry.md#reuse-nibes-bvh).
+    Check projection, distance, ray, overlap and intersection queries.
+  - [ ] Report components, watertightness, orientation, degeneracies
+    and self-intersections. Keep open surfaces usable for unsigned queries.
+  - [ ] Deliver containment and on-demand signed distance for solids.
+    Test closest-feature pseudonormals against independent references.
+    Leave persistent mesh-to-SDF baking unscheduled.
+- [ ] **3.6b. [Robust intersection predicates and constructions](docs/roadmap_mopmesh_sdf.md#36b-robust-intersection-predicates-and-constructions).**
+  Prove crossing, contact, identity and ordering decisions before
+  retriangulation. Test distinct cuts that round to the same `f32`.
+- [ ] **3.6c. [Intersection curves and corefinement](docs/roadmap_mopmesh_sdf.md#36c-intersection-curves-and-corefinement).**
+  Find candidate pairs with the BVH. Expose shared curves, resolve
+  coplanar overlap and split both surfaces using the same cut identities.
+- [ ] **3.6d. [Region classification and direct mesh Booleans](docs/roadmap_mopmesh_sdf.md#36d-region-classification-and-direct-mesh-booleans).**
+  Label connected faces with caller-defined edge barriers. Reuse one
+  prepared pair for union, intersection, both differences and XOR in
+  Rust and WESL. Preserve seams, attributes and untouched triangles.
+  - [ ] **[Tolerance experiment](docs/roadmap_mopmesh_sdf.md#tolerance-aware-direct-booleans).**
+    Vary surface deviation and permission to change small features
+    independently. Test adaptive cuts and optional coarser prepared
+    meshes against the exact baseline. Validate at output precision.
+- [ ] **3.6e. [SDF to mesh](docs/roadmap_mopmesh_sdf.md#36e-compare-surface-extractors).**
+  Compare Surface Nets and Topologically Correct Marching Cubes on
+  identical samples. Choose an extractor using topology, error and cost.
+- [ ] **3.6f. [Field composition and smooth blending](docs/roadmap_mopmesh_sdf.md#36f-field-composition-and-smooth-blending).**
+  Combine analytic shapes, caller-supplied samples and on-demand
+  distances from prepared solids. Blend a mesh with a sphere without
+  storing a distance volume. Vary blend width independently of cell size.
+- [ ] **3.6g. [Draped envelopes](docs/roadmap_mopmesh_sdf.md#36g-draped-envelopes-and-morphological-closing-optional) (optional).**
+  Compare smooth union with morphological closing on separated spheres.
+  Measure bridging, outer shape and detail loss. This experiment does
+  not block 3.6h.
+- [ ] **3.6h. [Repeated operations and end-to-end benchmarks](docs/roadmap_mopmesh_sdf.md#36h-repeated-operations-and-end-to-end-benchmarks).**
+  Chain cuts through published meshes. Check geometry, topology and
+  attributes after every step. Measure preparation, reuse and peak memory.
+  Plot end-to-end time against measured error and record which features
+  changed. Decide where a tolerance mode earns its cost before Checkpoint B.
+- [ ] **Checkpoint B, after 3.6h.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and
   costs the device tier must beat. Keep improving the workgroup tools
   if no measured workload warrants a general scheduler.
 
-Further candidates include general constrained Delaunay triangulation,
-Loop and midpoint subdivision, and general spatial queries such as accelerated
-closest points and ray intersections. Choose among them using application demand at the
-checkpoints. They have no assigned delivery phase.
+General constrained Delaunay triangulation, Loop subdivision and midpoint
+subdivision remain unscheduled.
 
 ### Refactor phase 4 — Device tier on the kernel: paused after G2
 

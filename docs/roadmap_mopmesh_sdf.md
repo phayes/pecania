@@ -1,169 +1,407 @@
-# MOPMesh: Spatial Queries and Mesh-to-SDF Roadmap
+# Phase 3.6. Prepared geometry, direct mesh Booleans and signed distance fields
 
-**Proposed extension to MOPMesh, informed by Gale**
+**BLUF.** Direct mesh Booleans are required for 3.6. Prepare each
+solid once, cut the original triangles along shared intersections and
+select the surfaces to keep. Preserve untouched geometry and source
+attributes. Use that baseline to [test how much work controlled geometric
+drift can save](#tolerance-aware-direct-booleans). Test that the published
+mesh survives another cut. SDF extraction, blending and optional
+closing have separate controls.
+[Delivery and acceptance](#phase-36-delivery-and-acceptance)
+follow 3.5c and precede [Checkpoint B](refactor_plan.md#checkpoint-b-choose-the-first-device-workload).
 
-## 1. Scope and rationale
+## Scope and rationale
 
-[MOPMesh](https://github.com/phayes/mopmesh) is a WESL/Rust GPU triangle-mesh processing library based on RXMesh's patch/ribbon architecture. Mesh-to-SDF conversion fits its scope because it is fundamentally a mesh-derived operation. Efficient closest-surface queries and reliable sign classification are useful for remeshing, projection, attribute transfer, containment, collision proxies and rendering as well as distance-volume construction.
-
-This is a companion proposal, not a replacement for MOPMesh's existing [implementation roadmap](https://github.com/phayes/mopmesh/blob/master/ROADMAP.md). It does not imply that these features are implemented or committed to a particular release. Gale is a separate GPU visual physics project depending on Nibe; it accepts environmental SDFs, not raw collision meshes. MOPMesh can optionally generate those SDFs. Neither project needs a mandatory dependency on the other.
+The [roadmap](../ROADMAP.md#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
+tracks delivery. This design uses the workgroup tier. Each input can stay
+immutable and each output has one topology writer. The two paths share
+indexed mesh construction and validation. The field path accepts analytic
+functions, caller-supplied grids or pointwise signed distance from a
+[prepared solid](prepared_geometry.md#on-demand-signed-distance).
+Only the last input needs mesh preparation. Persistent mesh-to-SDF
+baking remains unscheduled.
 
 ```mermaid
 flowchart TD
-    N[Nibe: general compute primitives] --> M[MOPMesh: mesh spatial queries and conversion]
-    N --> G[Gale: SDF-based visual physics]
-    M -. GPU distance field data .-> G
-    A[Other SDF producers / application] -. GPU distance field data .-> G
+    P[3.5c reference surface] --> Q[3.6a prepared geometry]
+    Q --> I[3.6b classify and construct intersections]
+    I --> D[3.6c shared curves and corefinement]
+    D --> R[3.6d classify regions and select fragments]
+    R --> M[Build and validate output mesh]
+    I --> T[3.6d experiment with adaptive cuts]
+    T --> M
+    Q -. optional signed distance queries .-> B[3.6f field composition]
+    A[Analytic shapes or caller grids] --> E[3.6e surface extraction]
+    A --> B
+    B --> E
+    B --> C[3.6g optional closing]
+    A --> C
+    C --> E
+    E --> M
+    M --> H[3.6h validate and benchmark]
+    H -. next cut .-> Q
 ```
 
-Solid arrows indicate upstream functionality consumed downstream; dashed arrows indicate data exchange, not package dependencies.
+## Sampled field interoperability contract
 
-## 2. Existing foundations and limitations
+For analytic and prepared inputs, request values at the points the
+extractor needs. For caller-owned 3D samples, specify
+dimensions, origin, sampling convention, spacing, units, sign (negative
+inside), valid domain, padding, offset, stride and source generation.
+Check finite values, clipping and resource limits before publication.
+Dense f32 input costs four bytes per sample before scratch and output.
+Nibe supplies scalar field operators. MOPMesh owns extraction and
+validation. Keep analytic and supplied-grid extraction usable on their own.
 
-Based on the inspected [README](https://github.com/phayes/mopmesh/blob/master/README.md) and roadmap (the latter labels its last review November 27, 2026), MOPMesh already describes GPU-resident meshes, canonical vertex/edge/face IDs, oriented manifold topology with boundaries, adjacency queries, normals and areas, patch/ribbon traversal, editable topology and caller-owned wgpu resources. GPU-built mesh input and GPU-resident query outputs are documented. These capabilities support mesh-aware queries and pseudonormal preprocessing.
+## Phase 3.6 delivery and acceptance
 
-The existing area-weighted vertex normals are not the angle-weighted pseudonormals needed for closest-feature sign classification. Current validation does not establish that a mesh is closed, outward oriented, non-self-intersecting or free of all geometrically degenerate triangles. Those properties must be required or checked separately for signed solid queries. Patch topology versions do not by themselves detect position changes. Current spatial acceleration performance is unverified; patch partitioning is primarily topological. The repository's existing cross-patch editing roadmap and experimental APIs should not be disrupted by this extension.
+Exercise the same direct cut from a Rust application and a downstream
+WESL shader with caller-owned buffers. Prepare a fixed mesh, try several
+cutters and transfer corner UVs with a custom policy. Separately, blend
+two analytic spheres and change the resolution. Keep data on the GPU
+with optional diagnostic readback. Before implementation, fix
+the supported coordinate range, numerical tolerances and error metrics
+for each fixture. Report sampling error separately from arithmetic error.
 
-## 3. Responsibility boundaries
+### 3.6a. Prepare once and query repeatedly
 
-| Nibe (upstream reusable primitives) | MOPMesh (mesh operations) | Gale (consumer) |
+Follow the [prepared geometry plan](prepared_geometry.md). Start from a
+captured surface and request only the data each operation uses. Projection
+and ray queries can operate on open meshes. Solid diagnostics support
+containment and signed distance. Mesh Booleans reuse the spatial queries
+and containment rules. They retain their own intersection and coplanar
+classification logic.
+
+**Pass when** the [3.6a acceptance checks](prepared_geometry.md#acceptance-checks)
+pass for both Rust and application-owned WESL, including stale data,
+failure isolation and a measured comparison with the scan.
+
+### 3.6b. Robust intersection predicates and constructions
+
+Set the numerical contract before building curves. A predicate decides
+whether features cross or touch. A construction identifies the shared
+point and lets us order it along an edge. Both must stay consistent
+across the two operands. [CGAL's kernel guidance](https://doc.cgal.org/6.2/PMP_Boolean_operations/index.html)
+explains how rounding alone can introduce self-intersections even with
+correct connectivity.
+
+1. Define the coordinate range, common frame, supported transformations
+   and error bounds under the [32-bit policy](../ROADMAP.md#initial-release-numeric-representation).
+   Compare WESL decisions with an independent CPU reference using exact
+   arithmetic on small fixtures. Test permutations, reversed edges,
+   shared vertices, tangencies, coplanar intervals and near-parallel planes.
+2. Keep the defining features of a cut, such as a source edge and
+   opposing face, until identity and order are settled. Handle original
+   vertices and coplanar crossings explicitly. Compare indirect predicates
+   from [Cherchi et al.](https://arxiv.org/abs/2205.14151) with bounded
+   integer constructions inspired by [EMBER](https://www.graphics.rwth-aachen.de/publication/03339/).
+   Nibe's `triangle_segment_crossing_grid` distinguishes crossings,
+   touches and misses for supported grid inputs. It does not construct
+   the point. Never silently quantize arbitrary floating-point inputs.
+3. Check arithmetic assumptions on the target GPU, including [WGSL
+   reassociation and fusion](https://www.w3.org/TR/WGSL/#reassociation-and-fusion).
+   Document how uncertain cases are resolved or refused. Keep any
+   operation-specific tie policy out of the shared geometry.
+
+**Regression.** Intersect the segment from (1, 0, 0) to (2, 0, 0) with
+two triangles having corners (1, −1, −1), (1, −1, 1) and (2, y, 0).
+Use y = 3 and y = 3 + 2⁻²². The exact x coordinates are 5/4 and
+20971521/16777217. Both round to 1.25 in `f32`. Retain their distinct
+order internally. If output precision cannot preserve the intended
+geometry, fail explicitly before publication.
+
+**Pass when** the supported cases match the reference across operand
+and vertex permutations. Record the chosen representation, storage,
+limits and refusal cases. A rounded coordinate alone cannot identify a cut.
+
+### 3.6c. Intersection curves and corefinement
+
+Accept two closed, oriented solid boundaries in a common coordinate
+frame. Query B's tree once per triangle box in A. Keep pairs even if
+both mesh-local face IDs are identical. The self-query duplicate filter
+would drop valid pairs here. Count, scan and emit bounded pair ranges.
+Evaluate [Nibe's prefix sums](https://github.com/phayes/nibe/blob/97f8c66/docs/tutorial/scan.md)
+with checked totals. Test each candidate using 3.6b. Expose the
+intersection curves independently of the Boolean operator.
+Handle crossing segments, shared edges, vertices and coplanar areas.
+For coplanar faces, overlay both sets of edges in a common projection
+and partition the overlap once, even if the two triangulations differ.
+
+Use the same deferred intersection records for both meshes and all
+adjacent faces. Order cuts along source edges before rounding positions.
+Retriangulate affected faces with the cut segments as constraints. This
+is corefinement. Retain operand and face IDs and corner interpolation
+weights. Never weld unrelated nearby sheets by proximity.
+
+At output precision check for collapsed edges, inverted triangles,
+changed order and new self-intersections. Report the failing pair and
+leave both inputs and the previous output intact on failure.
+
+**Pass when** the index misses no intersections found by an independent
+all-pairs reference on small cases. Check matching subdivisions on both
+sides, closed transverse loops, no cracks or T-junctions, and coverage
+of each original face. Include multiple loops, partial coplanar overlap,
+different diagonals on the same face and nearly coincident cuts.
+
+### 3.6d. Region classification and direct mesh Booleans
+
+Add a reusable face-region query alongside [connected components](../README.md#label-connected-components).
+Traverse adjacent faces only across edges the caller allows. Test no
+barriers, a closed cut loop, open cuts, material boundaries and UV seams.
+Faces sharing only a vertex must not connect across a barrier.
+
+Mark cut edges and coplanar boundaries as barriers. Classify one
+unambiguous interior sample per uniform region and propagate its label.
+Handle coincident regions separately. Retry ambiguous samples with a
+bounded policy or report uncertainty. Include disconnected and nested
+shells even without crossings. Check labels against an independent
+per-fragment reference and count classification queries saved. See
+[three-bvh-csg's connected traversal](https://github.com/gkjohnson/three-bvh-csg/blob/main/IMPLEMENTATION.md).
+
+Cache the split surfaces and region labels for the ordered pair of
+snapshots and relative transform. Changing either operand or its placement
+relative to the other invalidates the pair. Changing only the operation
+reuses it. Apply any operation-specific coincidence rules during selection.
+Compare [Manifold's tie handling](https://github.com/elalish/manifold/wiki/Manifold-Library)
+with the shared subdivision required by our pair API.
+
+For each fragment, evaluate the requested solid on both sides. Keep a
+boundary only where membership changes and orient it toward the exterior.
+Apply this rule once per coincident region to cancel internal sheets and
+avoid duplicates. For ordinary noncoincident fragments the rule gives
+the following selections.
+
+| Result | Faces from A | Faces from B |
 |---|---|---|
-| Triangle closest-point, ray intersection, AABB math | Mesh-level closest-point, ray and overlap queries | SDF-based contacts |
-| Morton keys, scans, sorts, generic BVH primitives | Mesh acceleration construction and lifetime management | Collider instance transforms and motion |
-| Angle and vector math | Edge/vertex pseudonormal attributes and mesh sign classification | Contact correction, friction and restitution |
-| Grid indexing, sampling, gradients, encoding | Mesh voxelization and signed/unsigned distance field generation | Sampling fields through a common SDF interface |
-| Generic distance transforms or propagation, if justified | Dense and narrow-band mesh-derived fields | Simulation, constraints and fields |
+| Union | Outside B | Outside A |
+| Intersection | Inside B | Inside A |
+| A minus B | Outside B | Inside A, reversed |
+| B minus A | Inside B, reversed | Outside A |
+| XOR | Outside B plus reversed inside B | Outside A plus reversed inside A |
 
-General-purpose volume editing, sparse volume storage frameworks, volume Boolean pipelines and fluid solvers are outside the initial scope. Consider a separate volumetric project only if a concrete requirement justifies it. Volume-to-mesh extraction may be a later complementary MOPMesh operation, but is not necessary for Gale.
+Stitch by shared cut IDs and build fresh indexed triangles. For XOR,
+return the two differences as separate meshes when joining them would
+create a four-face edge. Define regularized solid results so contact
+alone contributes no intersection volume. Report unrepresentable
+non-manifold results explicitly. A valid empty result is a success.
+Never route a direct operation through an SDF, including on failure.
 
-## 4. Spatial query architecture
+**Pass when** Rust and WESL produce closed, consistently oriented
+nonempty results or the expected empty result on the required fixtures.
+Check volumes and point membership against independent references.
 
-Start with general GPU-resident mesh queries, independently useful before baking volumes. Proposed APIs (illustrative, uncompiled):
+- Subtract a through-hole from a detailed block. Verify cut winding and
+  preserve the coordinates, triangulation, materials and per-corner UVs
+  of untouched retained triangles, allowing index renumbering. Check
+  interpolation on split faces and material selection on the cavity.
+- Require correct results for overlapping boxes, disjoint solids, a
+  nested cutter, identical meshes, shared faces and partial coplanar
+  overlap. Check a repeated operation on the same prepared pair.
+- Exercise edge-only and point-only contact, invalid solids, exhausted
+  capacity and unresolved precision. Verify explicit diagnostics,
+  isolation of other pairs and successful retry after growth.
 
-```wgsl
-struct MeshClosestPoint {
-    point: vec3f,
-    distance_squared: f32,
-    barycentric: vec3f,
-    face_id: u32,
-    feature: u32,
-    valid: u32,
-};
-```
+#### Tolerance-aware direct Booleans
 
-Provide closest-point, unsigned distance, ray hit, overlap-AABB, containment and signed-distance queries. Define empty-mesh results, tie breaking, feature classification, degeneracies, finite coordinate requirements, query limits and distance accuracy. Signed queries should have a separate validity contract. Barycentric coordinates and canonical face IDs allow downstream attribute queries. Ray and overlap queries should specify boundary and intersection semantics.
+**Research question.** Can we avoid constructing thousands of tiny
+fragments along a cut and still verify a valid solid within the caller's
+error budget for less than the cost of exact corefinement? Include the
+experiment in 3.6d and the decision in 3.6h. Keep the exact path available
+regardless of the outcome.
 
-### Acceleration alternatives
+Try two independent controls in common-frame length units in Rust and
+WESL. Both default to zero. These are proposed semantics to test.
 
-- Baseline: a flat triangle BVH with canonical face IDs and GPU-resident bounds.
-- Candidate: a top-level BVH over patch AABBs, with local triangle traversal or a second hierarchy per patch.
-- For each approach, compare build/refit time, query throughput, memory, divergence and locality. Evaluate coherent grid samples and incoherent point queries, with regular and irregular meshes. Count owned faces only when enumerating patches; avoid ribbon duplicates, especially for parity classification.
-
-Nibe currently exposes Morton/grid/LBVH node-search building blocks, not a complete generic BVH pipeline. Develop reusable missing stages upstream where their contracts can remain independent of MOPMesh; keep mesh-specific leaf mapping, versioning and scheduling in MOPMesh. Avoid mandatory device-wide dependencies for an initial brute-force reference implementation.
-
-## 5. Signed distance construction
-
-For a query point p and closest mesh point q, unsigned distance is length(p - q). Sign must be established independently or via a valid closest-feature pseudonormal.
-
-| Sign method | Use and limitations |
-|---|---|
-| Angle-weighted pseudonormals | Preferred candidate for closed, consistently outward-oriented, non-self-intersecting manifold surfaces; depends on correct closest-feature classification |
-| Ray parity | Alternative/reference for closed surfaces; needs robust shared-edge/vertex crossing and degeneracy rules |
-| Generalized winding number | Potential later method for imperfect surfaces; interpretation and approximation need an explicit contract |
-| Voxelization and exterior flood fill | Grid-based alternative; sensitive to discretization, thin features and leakage |
-
-For closest-feature pseudonormals, use the face unit normal for face interior, the sum of incident face unit normals for an edge, and the sum of incident face unit normals weighted by corner angle for a vertex. For a valid closed oriented surface, the sign of dot(p - q, pseudonormal) distinguishes inside and outside (negative inside). Handle on-surface values, zero normals, ties, cavities and orientation conventions explicitly. A surface with inward orientation produces the opposite convention; nested shells need a consistent solid-boundary orientation. Do not silently claim reliable signed distances for open or self-intersecting meshes. Unsigned distance is a useful separate operation.
-
-Precompute pseudonormals as canonical face/edge/vertex attributes using MOPMesh adjacency, or benchmark patch-local staging. Invalidate them on position or topology changes. Compare signed results against analytic solids and independent CPU references. Existing vertex normals should not be repurposed as pseudonormals without changing the weighting.
-
-## 6. Mesh-to-field pipeline
-
-1. Accept caller-owned positions, triangle topology and a valid mesh spatial-query representation. Validate the signed-solid preconditions or require an explicit trusted-input contract.
-2. Define the sampling domain in mesh-local space, including padding, sample-centre convention, dimensions and voxel spacing.
-3. Build/reuse acceleration and sign attributes.
-4. Dispatch one invocation per sample, query closest geometry, determine sign, encode the distance and write the caller-provided output.
-5. Publish a descriptor and status in the same GPU command stream; no routine CPU readback. Optional diagnostics may be read separately.
-
-The first dense implementation should use direct distance evaluation as a reference. Brute-force O(VT) work for V samples and T triangles is acceptable only for small fixtures. Accelerated queries are needed for practical sizes. A sampled SDF is not an exact continuous SDF after interpolation; measure errors, particularly at thin features, edges and corners. An unsigned field can serve open surfaces, but Gale's signed collision contract needs explicit thickness or another valid sign representation.
-
-### Sampled field interoperability contract
-
-Propose a resource-independent descriptor agreed with consumers. The actual buffer layout and texture formats remain to be designed and tested.
-
-| Field | Meaning |
-|---|---|
-| Dimensions / rank | 3D volume or explicitly defined 2D field |
-| Origin and spacing | Local-space sample coordinates and cell-centre convention |
-| Resource / offset / stride | Caller-owned texture or buffer reference and addressing |
-| Encoding | Initially f32; later quantized formats only after error and portability evaluation |
-| Distance units and sign | Local-space physical length; negative inside, positive outside |
-| Valid bounds and band | Where samples are valid; explicit outside-domain and truncation behavior |
-| Error / approximation metadata | Sampling resolution, known bounds where available, otherwise documented limitations |
-| Geometry revision | Producer generation and invalidation information |
-
-Rigid transforms and uniform scale can be handled by consumers without regenerating local-space fields. Nonuniform scale needs a distinct distance contract. A planar cross-section of a 3D SDF is not generally the exact 2D SDF of the cross-sectional shape; define 2D conversion separately if needed. MOPMesh's immediate target is 3D closed triangle meshes. Analytical 2D/3D SDFs and application-generated 2D fields are supported by Gale without MOPMesh conversion.
-
-Gale should receive the descriptor and resource through an application adapter, not a MOPMesh-specific mesh handle. Optional runtime adapters may wrap caller-owned resources; the core WESL packages should remain independently usable.
-
-## 7. Memory and scaling
-
-Dense f32 fields cost 4 bytes per sample before metadata and intermediates: 64^3 = 1 MiB, 128^3 = 8 MiB, 256^3 = 64 MiB, 512^3 = 512 MiB. Device resource limits and total scratch/acceleration memory must be checked before allocation. These are arithmetic storage costs, not measured performance.
-
-Start with dense output. Later investigate narrow-band generation (possibly dense truncated fields before sparse storage), conservative voxelization and distance propagation. Jump flooding is approximate and should not be assumed to yield exact triangle distances or correct signs. For collision use, refine distances near surfaces and document out-of-band behavior; a narrow band must not silently turn deep penetration into a valid exterior result. Sparse bricks, quantization and compression should be driven by measured demand rather than initial requirements. Respect MOPMesh's existing initial-release 32-bit numeric representation constraint.
-
-## 8. Dynamic mesh updates
-
-Track both topology and geometry revisions. A vertex displacement can invalidate bounds, pseudonormals and fields without changing connectivity. Start with full refit/rebuild and field regeneration. Later evaluate dirty patches, conservative old/new bounds, incremental pseudonormal updates and partial volume regeneration. Dirty regions must account for changed nearest features, sign and narrow-band extent; an edit's local bounding box alone is insufficient for globally correct distances. Compare incremental results against full rebuilds before claiming correctness. Rigid instance motion requires no local-space rebake.
-
-## 9. Potential upstream additions to Nibe
-
-Audit current implementations and roadmap first; these are candidate extensions rather than a confirmed missing-feature list.
-
-| Area | Candidate capability | Priority |
+| Control | Zero | Positive |
 |---|---|---|
-| Geometry | Closest-point feature classification, robust ray/triangle and AABB queries, conservative bounds | Early |
-| Spatial | BVH construction, traversal/refit and lower-bound distance pruning | Early / scaling |
-| Math | Robust angle, normal and degeneracy helpers | Early |
-| Collectives | Device-wide scan, sort, compaction and segmented reductions | Scaling; already on roadmap |
-| Grid and sampling | Volume coordinate mapping, trilinear sampling, boundary policies and gradients | Field generation |
-| Geometry / grid | Conservative triangle-voxel overlap and rasterization primitives | Later |
-| Numerics / grid | Generic Euclidean distance transforms or approximate propagation with accuracy contracts | Later |
+| `max_deviation` | Exact Boolean target under the 3.6b representation rules | Limit drift in retained surfaces and changes in solid membership to this distance |
+| `feature_tolerance` | Preserve the reference solid's topology | Allow specified topology changes to features up to this full width, subject to the drift budget |
 
-Use explicit caller-owned memory and synchronization contracts. Nibe's workgroup primitives and existing storage-pointer portability limitations should guide implementation; do not require nonportable features for the reference path unnecessarily. Keep mesh topology and full conversion orchestration downstream.
+With zero deviation, ignore any permission to remove features.
+Start with closing a gap in a union. Then try removing a thin wall or
+filling a narrow hole. Define how to measure each width and identify
+the affected patch before enabling that edit. Report the feature, its
+width and the change made. Permission to merge never obliges a merge.
+Keep robust contact predicates at all settings. Neither control is a
+floating-point epsilon, blend width, closing radius or grid spacing.
 
-## 10. Proposed implementation phases and acceptance gates
+**Unit gap.** Union two aligned boxes one unit apart. With 0.4 movement
+per facing surface, at least 0.2 of clearance remains. At 0.5 the faces
+could meet. With feature tolerance below 1, keep the solids separate.
+With both budgets sufficient, accept a clean join that removes the
+interior faces. Never leave coincident sheets or a non-manifold contact.
+Sweep just below, at and above both thresholds. Repeat at other scales,
+including a 0.01 gap with both controls set to 0.1.
 
-| Phase | Deliverable | Acceptance evidence |
-|---|---|---|
-| 0 | Contracts and brute-force reference queries | Analytic test solids; feature and boundary cases; GPU vs CPU reference |
-| 1 | Mesh bounds, flat BVH and closest-point/overlap/ray queries | Compare with brute force; memory/build/query benchmarks |
-| 2 | Pseudonormal attributes and signed distance / containment | Convex, concave and disconnected closed solids; edge/vertex ties; reject or flag unsupported inputs |
-| 3 | Dense f32 3D SDF generation | Known analytic fields, error measurements, resource limits, GPU-only downstream sampling |
-| 4 | Optional Gale demonstration | MOPMesh field consumed by Gale alongside analytic capsules; no routine readback or hard package dependency |
-| 5 | Narrow-band output and spatial optimization | Explicit truncation semantics; flat vs patch hierarchy comparison; measured memory and speed |
-| 6 | Dynamic refits and regeneration | Geometry/topology revision tests and full-rebuild comparisons |
+**How to bound drift.** Compare to the exact Boolean of the original
+operands. Near tangency, a tiny operand shift can move a cut a long way.
+An input simplification bound alone cannot certify the result.
 
-Tests should include cubes, tetrahedra, curved tessellated solids, concave meshes, thin features, disconnected components, cavities, boundaries and intentionally invalid inputs. Test rotated and uniformly scaled instances and compare multiple grid resolutions. Check storage bounds, empty inputs, finite values, invalid normal fallbacks, capacity errors, stale resources and cross-backend portability. Use Niffer where appropriate for shader primitives. No benchmark results or cross-vendor guarantees are claimed here.
+- For topology-preserving cuts, bound surface distance in both directions
+  and verify topology separately. Protect seams and unchanged faces.
+- For an allowed merge, the old facing surfaces can disappear deep
+  inside the joined solid. Test a bound on **changed solid membership**.
+  Every point added or removed must lie within `max_deviation` of the
+  reference boundary. Retain the two-way surface bound outside declared
+  edits. An empty reference must stay empty. A narrow gap cannot justify
+  unrelated changes elsewhere.
+- Use independent exact reference cases offline. Test conservative local
+  bounds in production so verification can avoid a second full Boolean.
+  Label sampled distances as measurements. Require a proven bound before
+  advertising a maximum error guarantee.
 
-## 11. Proposed package organization
+**Compare implementations.**
 
-```text
-shaders/
-  spatial/       # bounds, acceleration, closest point, ray and overlap
-  distance/      # pseudonormals, unsigned/signed queries, containment
-  conversion/    # voxelize, mesh_to_sdf
-runtime_shaders/ # concrete dispatches and resource bindings
-examples/        # downstream query and field generation demonstrations
-```
+1. Time exact corefinement alone and with subsequent simplification.
+   The latter measures savings on later cuts after paying for the first.
+2. Try coarser shared cut curves and local retriangulation before emitting
+   fragments. Refine ambiguous regions down to the original triangles.
+   Compare with [Adaptive Mesh Booleans](https://damassets.autodesk.net/content/dam/autodesk/www/autodesk-reasearch/Publications/pdf/adaptive-mesh-booleans.pdf)
+   and test near-coincident features like those in [Open CASCADE's fuzzy
+   operations](https://github.com/Open-Cascade-SAS/OCCT/wiki/boolean_operations#fuzzy-boolean-operation).
+3. Repeat with [optional prepared levels](prepared_geometry.md#optional-preparation-for-tolerant-cuts).
+   Test [simplification envelopes](https://www.cs.umd.edu/~varshney/papers/simp_env.pdf)
+   for bounding coarser patches and [feature separation before rounding](https://www.cs.purdue.edu/cgvlab/www/resources/papers/Milenkovic-CAD-2019-Geometric_rounding_feature_separation_meshes.pdf)
+   for nearby cuts that would otherwise collapse in `f32`.
 
-Follow MOPMesh's existing distinction between importable WESL functions and optional Rust/wgpu runtime orchestration. This layout is illustrative; align it with ongoing MOPMesh architectural changes rather than introducing duplicate subsystems.
+**Publication rule.** Check the actual stored triangles for closure,
+consistent orientation, manifold edges and vertex fans, degeneracies
+and self-intersections, including overlaps beyond shared edges or
+vertices. Verify the requested error and topology policy. On uncertainty
+refine locally, retry the exact path or refuse with a diagnostic. Keep
+the last valid output intact. Never publish a failed trial or use a field
+fallback.
 
-## References and status
+### 3.6e. Compare surface extractors
 
-- [MOPMesh README](https://github.com/phayes/mopmesh/blob/master/README.md)
-- [MOPMesh implementation roadmap](https://github.com/phayes/mopmesh/blob/master/ROADMAP.md)
-- [Nibe](https://github.com/phayes/nibe)
-- [Nibe roadmap](https://github.com/phayes/nibe/blob/master/docs/dev/roadmap.md)
-- Companion document: `roadmap_gale_physics.md`
+Agree on the [grid descriptor](#sampled-field-interoperability-contract)
+first. This step can proceed independently of 3.6a. Use local distance
+units for cell size and a default isovalue of zero. A smaller cell gives
+finer sampling. A finer output grid cannot restore detail missing from
+the input samples.
 
-Repository observations are based on inspection of the README and roadmap on December 9, 2026, and prior inspection of relevant Nibe modules. Proposed APIs, phases and acceleration choices have not been implemented or benchmarked for this extension. This document does not modify the MOPMesh repository or its maintained roadmap.
+Compare Surface Nets with [Topologically Correct Marching Cubes](https://doc.cgal.org/latest/Isosurfacing_3/index.html)
+on identical samples. Test where a single vertex per active cell cannot
+represent distinct surface sheets. Include interior tunnels, ambiguous
+shared faces, samples exactly on the isovalue and clipped surfaces.
+Compare connectivity with the trilinear interpolant separately from
+distance to the original analytic shape. Specify exact-zero and diagonal
+tie rules. Refuse unresolved cases before publication.
+Use the [indexed triangle builder](../README.md#build-small-meshes-from-gpu-triangle-buffers)
+and inspect the result. Measure optional 3.5c remeshing separately.
+
+**Pass when** a sphere produces one closed genus-zero surface and its
+measured surface error decreases under grid refinement. Check a torus,
+two components, empty output and deliberate clipping. Compare shifts of
+half a cell and record triangles, distance in both directions and peak
+storage. Test coarse grids that lose a thin feature. Select a default
+only after comparing manifoldness, component count, genus, refusal rate,
+surface error, GPU time and memory at matched resolutions.
+
+### 3.6f. Field composition and smooth blending
+
+Evaluate both operands at the same points in a common frame and units.
+Align sample spacing and padding when using grids. For negative-inside fields use `min(a,b)` for union,
+`max(a,b)` for intersection and `max(a,-b)` for A minus B. Swap the
+inputs for B minus A. Union the differences for XOR. Define coincident
+boundaries and empty results explicitly. Flag non-manifold contacts or
+unresolved samples. A composed field can have the right zero surface
+while its magnitude differs from true distance.
+
+Use Nibe's smooth union, intersection and subtraction for positive blend
+widths. Route width zero to the hard operation. Blend width changes
+the intended shape independently of cell size. Report the resolution
+and any loss of thin features, sharp edges or source attributes.
+
+**Pass when** disjoint, nested, overlapping, identical and tangent pairs
+give the documented result or refusal. Compare volumes, component counts
+and surface distances against independent references. Reuse one pair for
+all operations and include an analytic shape combined with a supplied grid.
+Also blend a prepared solid with an analytic sphere using
+[on-demand queries](prepared_geometry.md#on-demand-signed-distance).
+Measure query count, scratch and surface error. Propagate unresolved
+signs before extraction and verify that no separate mesh distance volume
+is allocated.
+
+**Two-sphere regression.** For equal spheres with gap `g`, Nibe 0.2's
+smooth union at the midpoint is `g/2 - width/4`. With radius 1 and gap
+0.2, test width 0, 0.2, 0.4, 0.5 and 1.9 at several cell sizes including
+0.2. Expect two pieces below 0.4 and a bridge above it on sufficiently
+fine grids. Treat 0.4 as a singular contact. Record the resolution and
+grid alignment needed to capture the bridge, especially at 0.5.
+
+### 3.6g. Draped envelopes and morphological closing (optional)
+
+Smooth union needs two input values at each sample. For a single combined
+solid, test morphological closing with a separate radius in local units.
+Use a grid-space dilation followed by erosion with the same spherical
+structuring element. Validate against an independent binary grid
+reference. Adding and subtracting the radius from the same distance
+samples would cancel. Pad the domain for the full dilation.
+
+**Pass when** radius zero preserves the input, an isolated sphere stays
+within the measured sampling tolerance, and the separated spheres bridge
+at a sufficiently large radius. Compare neck thickness, outer-surface
+drift and filled recesses against smooth union at fixed resolution.
+
+### 3.6h. Repeated operations and end-to-end benchmarks
+
+**Required before Checkpoint B.** Compare repeated selections on a
+fixed prepared pair with a chain where each published result becomes
+the next operand. Recapture the actual output coordinates and indices.
+The chain must work without hidden higher-precision state. Keep unchanged
+cutters prepared. The optional 3.6g experiment does not block this gate.
+
+- Check self-union, self-intersection, self-subtraction and subtracting
+  the same cutter twice. Verify empty results and idempotence by geometry
+  and membership, allowing harmless index or triangulation changes.
+- Run successive cuts with distinct tools. Include a nine-subtraction
+  case modeled on the [iterated CSG benchmark](https://solidean.com/blog/2026/first-benchmark-results-iterated-csg/).
+  Add thin walls, coplanar faces, cuts through existing vertices and
+  edges, translations, rotations and uniform scale changes.
+- After **each** operation, check closure, orientation, self-intersections,
+  components, volume, point membership and surviving attributes against
+  independent references. Track triangle growth, cumulative surface
+  error and the first failed step. Required valid cases must finish.
+  Score deliberate precision and capacity refusals separately.
+
+Bound all passes and budget samples, scratch and output before writes.
+Use independent per-mesh reports. Test short capacity, growth and retry
+with intact sources, no partial publication and unaffected neighbors.
+Compare one connected output against batches at similar total work.
+Require the direct operation tests to pass independently of the field
+tests. Report candidate counts, split faces and pair reuse savings.
+Report cold and repeated cost, peak bytes, accuracy and the largest
+successful workgroup build. Distinguish grid memory limits from topology
+construction time. Large distributed construction remains Phase 4.2.
+
+#### Tolerance benchmark and decision
+
+Run the [3.6d experiment](#tolerance-aware-direct-booleans) on identical
+fixtures across settings, including zero, drift alone and permitted
+feature changes. Add dense curved cuts, near tangencies, almost coplanar
+slivers and the unit gap. Vary source tessellation independently. Compare
+each step to an exact cut on its current inputs and the entire chain to
+an exact chain from the original inputs. A per-cut budget does not bound
+cumulative error.
+
+Plot median and p95 end-to-end time against measured error for cold
+and reused operands. Include preparation, refinement, validation and
+retries. Record cut vertices, emitted triangles, peak bytes, changes in
+components and genus, volume of changed material, worst drift, exact
+fallbacks and refusals. Publish fixtures, settings, hardware and repeat
+counts. Keep failed cases visible alongside timings.
+
+**Decision.** Require zero invalid publications. Recommend a tolerance
+mode only for workloads where it meets its bounds and shows a repeatable
+end-to-end gain over the exact baseline at comparable completion rates.
+Record the break-even reuse count. If verification consumes the savings,
+document that result and retain the exact implementation alone.
+
+## Deferred work
+
+Defer sparse grids, sharp-feature extraction and attribute reconstruction
+from fields until measurements or consumer needs justify them.
+
+Phase 3.6 is planned. The acceptance tests above describe future work.
+See the [README](../README.md) for implemented operations.
