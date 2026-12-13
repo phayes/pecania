@@ -356,6 +356,8 @@ drift and filled recesses against smooth union at fixed resolution.
 
 ### 3.6h. Repeated operations and end-to-end benchmarks
 
+[Chaining results and keeping cutters prepared](repeated_booleans.md)
+
 **Required before Checkpoint B.** Compare repeated selections on a
 fixed prepared pair with a chain where each published result becomes
 the next operand. Recapture the actual output coordinates and indices.

@@ -36,7 +36,9 @@ solid, [candidate rows per job](intersection_curves.md), [combined
 source faces per job](corefinement.md), and selected triangles per
 output. Keep the [classified pair](classification.md) and its inputs
 immutable through all selections and attribute transfers. Rebuild the
-pair if either capture or its placement changes.
+pair if either capture or its placement changes. To reuse unchanged
+cutters across [successive cuts](repeated_booleans.md), capture the
+published mesh and call `pack_with`.
 
 ## Use the result
 

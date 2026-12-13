@@ -5,6 +5,8 @@
 mod app;
 #[path = "support/booleans.rs"]
 mod booleans;
+#[path = "support/chain.rs"]
+mod chain;
 #[path = "support/classification.rs"]
 mod classification;
 #[path = "support/corefinement.rs"]
@@ -13,6 +15,8 @@ mod corefine;
 mod oracle;
 #[path = "support/prepared_pairs.rs"]
 mod pairs;
+#[path = "support/sat.rs"]
+mod sat;
 #[path = "support/tolerance.rs"]
 mod tolerance;
 #[path = "support/trials.rs"]

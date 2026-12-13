@@ -164,7 +164,7 @@ fn dot(a: Point, b: Point) -> f64 {
 fn cross(a: Point, b: Point) -> Point {
     [0, 1, 2].map(|i| a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3])
 }
-fn winding(triangles: &[Tri], p: Point) -> f64 {
+pub(super) fn winding(triangles: &[Tri], p: Point) -> f64 {
     triangles
         .iter()
         .map(|t| {

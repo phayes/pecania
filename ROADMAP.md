@@ -751,8 +751,9 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
   [Compared closing with smooth union](docs/closing.md) on two separated
   spheres and a grooved block. Verified each node against a CPU ball test.
 - [ ] **3.6h. [Repeated operations and end-to-end benchmarks](docs/roadmap_mopmesh_sdf.md#36h-repeated-operations-and-end-to-end-benchmarks).**
-  Chain cuts through published meshes. Check geometry, topology and
-  attributes after every step. Measure preparation, reuse and peak memory.
+  [Two nine-cut sequences](docs/repeated_booleans.md) verify published
+  geometry, topology and attributes at every step. Measure preparation,
+  reuse and peak memory.
   Plot end-to-end time against measured error and record which features
   changed. Decide where a tolerance mode earns its cost before Checkpoint B.
 - [ ] **Checkpoint B, after 3.6h.** Compare full 3.5 and 3.6 pipelines on one large

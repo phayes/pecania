@@ -20,7 +20,112 @@ pub struct Intersections {
     cuts: wgpu::Buffer,
 }
 
+/// A read-only pair-query snapshot of two prepared batches. Each slot
+/// keeps its original epoch and local face, edge and vertex identities.
+/// A later recapture of either input does not update this snapshot.
+#[derive(Debug)]
+pub struct PackedSolids {
+    defaults: std::sync::Arc<super::Defaults>,
+    descriptors: wgpu::Buffer,
+    triangles: wgpu::Buffer,
+    features: wgpu::Buffer,
+    nodes: wgpu::Buffer,
+    reports: wgpu::Buffer,
+}
+
 impl PreparedSolid {
+    fn pair_buffers(&self) -> Result<PackedSolids, SetupError> {
+        let s = self.surface();
+        Ok(PackedSolids {
+            defaults: s.defaults.clone(),
+            descriptors: s.descriptors().clone(),
+            triangles: s.triangles().clone(),
+            features: s
+                .features()
+                .ok_or(SetupError::MissingPreparedCapabilities)?
+                .clone(),
+            nodes: s.nodes().clone(),
+            reports: self.reports().clone(),
+        })
+    }
+
+    /// Copy two nonempty batches into one immutable snapshot on the
+    /// same device. The second batch starts after all slots in the first.
+    /// Encode after both captures and before any use of the new snapshot.
+    /// No geometry readback, BVH reconstruction or solid inspection.
+    pub fn pack_with(
+        &self,
+        other: &Self,
+        e: &mut wgpu::CommandEncoder,
+    ) -> Result<PackedSolids, SetupError> {
+        let a = self.pair_buffers()?;
+        let b = other.pair_buffers()?;
+        let device = &a.defaults.device;
+        if device != &b.defaults.device {
+            return Err(SetupError::WrongBatch);
+        }
+        let first = self.surface().begin.len();
+        let second = other.surface().begin.len();
+        if first == 0 || second == 0 {
+            return Err(SetupError::InvalidMeshRange);
+        }
+        // Rebase copies whole bindings. Check the row correspondence
+        // before converting byte lengths to row offsets.
+        for (s, n) in [(&a, first), (&b, second)] {
+            let n = u64::from(n);
+            if !s.triangles.size().is_multiple_of(64)
+                || !s.nodes.size().is_multiple_of(64)
+                || s.features.size() * 2 != s.triangles.size()
+                || s.descriptors.size() != n * crate::workgroup::PreparedReport::BYTES as u64
+                || s.reports.size() != n * crate::workgroup::SolidReport::BYTES as u64
+            {
+                return Err(SetupError::MissingPreparedCapabilities);
+            }
+        }
+        let limit = storage_limit(&device.limits());
+        let plan = |label: &'static str, x: &wgpu::Buffer, y: &wgpu::Buffer| {
+            let size = x.size() + y.size();
+            require(label, size, limit)?;
+            Ok::<_, SetupError>(storage(device, label, size))
+        };
+        let packed = PackedSolids {
+            defaults: a.defaults.clone(),
+            descriptors: plan("packed descriptors", &a.descriptors, &b.descriptors)?,
+            triangles: plan("packed triangles", &a.triangles, &b.triangles)?,
+            features: plan("packed features", &a.features, &b.features)?,
+            nodes: plan("packed nodes", &a.nodes, &b.nodes)?,
+            reports: plan("packed solid reports", &a.reports, &b.reports)?,
+        };
+        let offsets = params(
+            device,
+            &[
+                first,
+                (a.triangles.size() / 64) as u32,
+                (a.nodes.size() / 64) as u32,
+            ],
+        );
+        let count = first + second;
+        let pass: ReportPass<crate::workgroup::PreparedReport> =
+            Stage::Rebase.kernel(&a.defaults)?.bind_rows(
+                count,
+                u64::from(count.div_ceil(super::DEFAULT_LANES)),
+                [input("prepared offsets", &offsets)],
+                Some(&packed.descriptors),
+                None,
+            )?;
+        for (x, y, z) in [
+            (&a.descriptors, &b.descriptors, &packed.descriptors),
+            (&a.triangles, &b.triangles, &packed.triangles),
+            (&a.features, &b.features, &packed.features),
+            (&a.nodes, &b.nodes, &packed.nodes),
+            (&a.reports, &b.reports, &packed.reports),
+        ] {
+            e.copy_buffer_to_buffer(x, 0, z, 0, x.size());
+            e.copy_buffer_to_buffer(y, 0, z, x.size(), y.size());
+        }
+        pass.encode(e);
+        Ok(packed)
+    }
     /// Compare pairs of slots in this batch in their common frame.
     /// Capacity counts box candidates per job. Use zero to size a retry.
     pub fn intersections(
@@ -41,8 +146,41 @@ impl PreparedSolid {
         capacity: u32,
         visits: u32,
     ) -> Result<Intersections, SetupError> {
-        let s = self.surface();
-        let defaults = &s.defaults;
+        self.pair_buffers()?
+            .intersections_with_budget(jobs, count, capacity, visits)
+    }
+}
+
+impl PackedSolids {
+    /// Bytes in the five retained GPU buffers, excluding the temporary offsets.
+    pub fn storage_bytes(&self) -> u64 {
+        self.descriptors.size()
+            + self.triangles.size()
+            + self.features.size()
+            + self.nodes.size()
+            + self.reports.size()
+    }
+    /// Compare pairs of slots in this batch in their common frame.
+    /// Capacity counts box candidates per job. Use zero to size a retry.
+    pub fn intersections(
+        &self,
+        jobs: &wgpu::Buffer,
+        count: u32,
+        capacity: u32,
+    ) -> Result<Intersections, SetupError> {
+        self.intersections_with_budget(jobs, count, capacity, 262144)
+    }
+
+    /// Allow this many BVH visits per lane in each of count and replay.
+    /// The effective limit is also bounded by u32::MAX / workgroup size.
+    pub fn intersections_with_budget(
+        &self,
+        jobs: &wgpu::Buffer,
+        count: u32,
+        capacity: u32,
+        visits: u32,
+    ) -> Result<Intersections, SetupError> {
+        let defaults = &self.defaults;
         let device = &defaults.device;
         let limits = device.limits();
         let limit = storage_limit(&limits);
@@ -68,16 +206,16 @@ impl PreparedSolid {
             slots.max(1) * Intersections::CUT_BYTES,
         );
         let budget = params(device, &[capacity, visits]);
-        let descs = input("descriptors", s.descriptors());
-        let triangles = input("triangles", s.triangles());
+        let descs = input("descriptors", &self.descriptors);
+        let triangles = input("triangles", &self.triangles);
         let candidates = Stage::Candidates.kernel(defaults)?.bind_rows(
             count,
             n,
             [
                 descs,
                 triangles,
-                input("BVH nodes", s.nodes()),
-                input("solid reports", self.reports()),
+                input("BVH nodes", &self.nodes),
+                input("solid reports", &self.reports),
                 Input::bound("pair jobs", jobs, bytes),
                 input("pair limits", &budget),
                 input("face pairs", &pairs),
@@ -94,11 +232,7 @@ impl PreparedSolid {
                 input("candidate reports", candidates.reports()),
                 input("face pairs", &pairs),
                 input("pair limits", &budget),
-                input(
-                    "source features",
-                    s.features()
-                        .ok_or(SetupError::MissingPreparedCapabilities)?,
-                ),
+                input("source features", &self.features),
                 input("triangle cuts", &cuts),
             ],
             None,
@@ -106,12 +240,9 @@ impl PreparedSolid {
         )?;
         Ok(Intersections {
             defaults: defaults.clone(),
-            descriptors: s.descriptors().clone(),
-            triangles: s.triangles().clone(),
-            features: s
-                .features()
-                .ok_or(SetupError::MissingPreparedCapabilities)?
-                .clone(),
+            descriptors: self.descriptors.clone(),
+            triangles: self.triangles.clone(),
+            features: self.features.clone(),
             candidates,
             exact,
             pairs,

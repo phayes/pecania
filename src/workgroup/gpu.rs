@@ -43,7 +43,7 @@ mod growth;
 mod legalize;
 mod prepared;
 pub use prepared::{
-    BlendPass, ClosedFields, ClosingPass, ComposedFields, OverlapPass, Preparation,
+    BlendPass, ClosedFields, ClosingPass, ComposedFields, OverlapPass, PackedSolids, Preparation,
     PreparedStorage, PreparedSurface, SampledFields,
 };
 pub use prepared::{
@@ -1183,6 +1183,7 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Prepared(prepared::Stage::Raycast),
         Operation::Prepared(prepared::Stage::Overlaps),
         Operation::Prepared(prepared::Stage::Contacts),
+        Operation::Prepared(prepared::Stage::Rebase),
         Operation::Prepared(prepared::Stage::Close),
         Operation::Prepared(prepared::Stage::Compose),
         Operation::Prepared(prepared::Stage::CheckField),

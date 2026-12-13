@@ -90,6 +90,7 @@ fn main() {
         "prepared_raycast",
         "prepared_overlaps",
         "prepared_contacts",
+        "prepared_rebase",
         "prepared_close",
         "prepared_compose",
         "prepared_check_field",

@@ -7,7 +7,8 @@ use mopmesh::{
         Batch, BooleanOp, BooleanReport, BooleanStatus, ClassificationReport, PairJob, PairReport,
         RefinementReport,
         gpu::{
-            Intersections, Positions, Preparation, PreparedPair, PreparedSolid, Refinement, Runtime,
+            BooleanOutput, Intersections, Positions, Preparation, PreparedPair, PreparedSolid,
+            Refinement, Runtime,
         },
     },
 };
@@ -18,8 +19,8 @@ pub struct Lab {
     pub runtime: Runtime,
 }
 pub struct Operands {
-    positions: Positions,
-    solid: PreparedSolid,
+    pub positions: Positions,
+    pub solid: PreparedSolid,
     candidates: u32,
     pub slots: u32,
     jobs: wgpu::Buffer,
@@ -36,6 +37,10 @@ pub struct Output {
     pub split: RefinementReport,
     pub labels: ClassificationReport,
     pub shape: Shape,
+    pub origins: Vec<u32>,
+    pub weights: Vec<[[f64; 3]; 3]>,
+    pub cut_vertices: usize,
+    pub split_faces: usize,
     pub components: u32,
     pub genus: u32,
     pub volume: f64,
@@ -128,7 +133,17 @@ impl Lab {
             .solid
             .intersections(&src.jobs, jobs, src.candidates)
             .unwrap();
-        let split = cuts.corefine(src.slots).unwrap();
+        self.refine(cuts, jobs, src.slots, e)
+    }
+
+    pub fn refine(
+        &self,
+        cuts: Intersections,
+        jobs: u32,
+        slots: u32,
+        e: &mut wgpu::CommandEncoder,
+    ) -> Classified {
+        let split = cuts.corefine(slots).unwrap();
         let pair = split.classify().unwrap();
         cuts.encode(e);
         split.encode(e);
@@ -146,8 +161,18 @@ impl Lab {
         set: &Classified,
         op: BooleanOp,
         capacity: u32,
-        mut e: wgpu::CommandEncoder,
+        e: wgpu::CommandEncoder,
     ) -> Vec<Output> {
+        self.publish(set, op, capacity, e, false).0
+    }
+    pub fn publish(
+        &self,
+        set: &Classified,
+        op: BooleanOp,
+        capacity: u32,
+        mut e: wgpu::CommandEncoder,
+        with_origins: bool,
+    ) -> (Vec<Output>, BooleanOutput) {
         assert_ne!(op, BooleanOp::Xor);
         let Classified {
             jobs,
@@ -157,24 +182,24 @@ impl Lab {
         } = set;
         let jobs = *jobs;
         let out = pair.select(op, capacity).unwrap().encode(&mut e);
-        let raw = app::finish(
-            &self.d,
-            &self.q,
-            e,
-            &[
-                cuts.reports(),
-                split.reports(),
-                pair.reports(),
-                out.reports(),
-                out.positions().values(),
-                out.batch().mesh(),
-            ],
-        );
+        let mut buffers = vec![
+            cuts.reports(),
+            split.reports(),
+            pair.reports(),
+            out.reports(),
+            out.positions().values(),
+            out.batch().mesh(),
+        ];
+        if with_origins {
+            buffers.extend([out.origins(), out.triangles(), split.faces()]);
+        }
+        let raw = app::finish(&self.d, &self.q, e, &buffers);
         let n = 16 * jobs as usize;
         let (reports, raw) = raw.split_at(4 * n);
-        let (points, words) = raw.split_at(out.positions().values().size() as usize / 4);
+        let (points, raw) = raw.split_at(out.positions().values().size() as usize / 4);
+        let (words, extra) = raw.split_at(out.batch().mesh().size() as usize / 4);
         let batch = Batch::from_words(words.to_vec()).unwrap();
-        (0..jobs as usize)
+        let results = (0..jobs as usize)
             .map(|j| {
                 let at = |stage: usize| {
                     bytemuck::cast_slice::<u32, u8>(&reports[stage * n + 16 * j..][..16])
@@ -202,7 +227,44 @@ impl Lab {
                         })
                         .collect(),
                 };
+                let mut added = std::collections::BTreeSet::new();
+                let mut split_faces = 0;
+                let mut weights = Vec::new();
+                let origins = if with_origins {
+                    let (origins, indices) = extra.split_at(out.origins().size() as usize / 4);
+                    let base = layout.face_base as usize;
+                    let n = layout.face_count as usize;
+                    assert_eq!(&indices[3 * base..][..3 * n], shape.faces.as_flattened());
+                    let faces = &indices[out.triangles().size() as usize / 4..];
+                    let row = |id: u32| &faces[368 * (boolean.source_base + id) as usize..][..368];
+                    if boolean.status == BooleanStatus::Valid {
+                        for id in 0..boolean.source_faces.iter().sum() {
+                            let r = row(id);
+                            split_faces += usize::from(r[365] > 1);
+                            for k in 3..r[364] as usize {
+                                added.insert([r[8 * k], r[8 * k + 1], r[8 * k + 2]]);
+                            }
+                        }
+                    }
+                    for &o in &origins[base..][..n] {
+                        let r = row((o & 0x7fffffff) >> 6);
+                        let k = (o & 63) as usize;
+                        assert!(k < r[365] as usize);
+                        weights.push([0, 1, 2].map(|j| {
+                            let c = if o >> 31 != 0 && j != 0 { 3 - j } else { j };
+                            let v = r[192 + 4 * k + c] as usize;
+                            [0, 1, 2].map(|i| f64::from(f32::from_bits(r[8 * v + 4 + i])))
+                        }));
+                    }
+                    origins[base..][..n].to_vec()
+                } else {
+                    vec![]
+                };
                 Output {
+                    origins,
+                    weights,
+                    cut_vertices: added.len(),
+                    split_faces,
                     boolean,
                     pairs: PairReport::from_bytes(at(0)).unwrap(),
                     split: RefinementReport::from_bytes(at(1)).unwrap(),
@@ -227,7 +289,8 @@ impl Lab {
                     shape,
                 }
             })
-            .collect()
+            .collect();
+        (results, out)
     }
 }
 pub fn volume(shape: &Shape) -> f64 {

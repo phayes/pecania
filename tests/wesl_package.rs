@@ -136,7 +136,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
     // Guard against a dropped output hidden by an old include in OUT_DIR.
     let patch = if cfg!(feature = "patch-gpu") { 29 } else { 0 };
     let workgroup = if cfg!(feature = "workgroup-gpu") {
-        62
+        63
     } else {
         0
     };
@@ -167,6 +167,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
         "flat_prepared_raycast.wgsl",
         "flat_prepared_overlaps.wgsl",
         "flat_prepared_contacts.wgsl",
+        "flat_prepared_rebase.wgsl",
         "flat_prepared_close.wgsl",
         "flat_prepared_compose.wgsl",
         "flat_prepared_check_field.wgsl",
@@ -263,6 +264,7 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
         ("prepared_raycast", "prepared_raycast"),
         ("prepared_overlaps", "prepared_overlaps"),
         ("prepared_contacts", "prepared_contacts"),
+        ("prepared_rebase", "prepared_rebase"),
         ("prepared_close", "prepared_close"),
         ("prepared_compose", "prepared_compose"),
         ("prepared_check_field", "prepared_check_field"),
