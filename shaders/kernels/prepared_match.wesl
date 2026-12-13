@@ -1,5 +1,6 @@
 // Only box candidates have been generated. Search their incident
-// features for a correspondence, without constructing intersection points.
+// features for a correspondence. Only the curve experiment constructs
+// intersection points in this kernel.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_max_missing;
@@ -10,6 +11,7 @@ import super::super::workgroup::prepared::{PreparedDesc,FaceFeatures};
 import super::super::workgroup::projection::{SourceTriangle,HIT,source_triangle};
 import super::super::workgroup::triangle::point_supported;
 import super::super::workgroup::cuts::feature_id;
+import super::super::workgroup::seam_boundary::{begin_boundary,observe,propose,bracket};
 import super::super::workgroup::contact::{triangle_contact,DISJOINT,CONTACT};
 import super::super::workgroup::pair::{PairReport,CANDIDATES,pair_current};
 import super::super::workgroup::cleanup::{following,previous};
@@ -25,6 +27,10 @@ import super::super::workgroup::seam::{Slot,SeamReport,PAIRED,SHORT,SIMPLIFY,INS
 @group(0) @binding(5) var<storage,read> options: Options;
 @group(0) @binding(6) var<storage,read_write> work: array<Slot>;
 @group(0) @binding(7) var<storage,read_write> reports: array<SeamReport>;
+
+// Boundary proposals use the chain workspace initialization, packed
+// children and bidirectional synthetic links as a single layout.
+@if(bench_boundary && !bench_chains) const_assert false;
 
 var<private> base: u32;
 var<private> na: u32;
@@ -189,7 +195,10 @@ fn discover(i:u32,j:u32)->u32 {
     if relation!=CONTACT {return 2u;}
     atomicStore(&work[base+i].touched,1u);
     atomicStore(&work[base+j].touched,1u);
-    let radius=options.snap*options.snap;
+    // Search-only control. Both vertices can travel snap. Keep the
+    // unchanged individual budgets in project_pair and final staging.
+    @if(bench_wide_search) let radius=4.*options.snap*options.snap;
+    @if(!bench_wide_search) let radius=options.snap*options.snap;
     for (var k=0u;k<3u;k++) {
         let v=id(3u*i+k);
         let p=work[base+3u*i+k].original;
@@ -399,6 +408,117 @@ fn stage_triangle(i:u32,row:u32,ids:vec3u,flat:bool)->bool {
            aligned(old,updated,options.turn) && (!flat || aligned(old,updated,options.flat));
 }
 
+// Convert a whole-boundary proposal into the same guarded source edits
+// as the interval experiment. The moving points are search hints only.
+// Fit the final real pairs to both original stars before interpolating.
+@if(bench_boundary)
+fn whole(n:u32,out:ptr<function,SeamReport>,ctx:WorkgroupContext)->u32 {
+    let failure=propose(&work,options.snap,options.short_limit,out,ctx);
+    if scratch_max_missing(ctx)!=0u {return LIMIT;}
+    var error=PENDING;
+    var paired=0u;
+    var vetoes=0u;
+    var short=0u;
+    var inserted=0u;
+    for (var v=ctx.index;v<3u*n;v+=WORKGROUP_SIZE) {
+        let s=base+v;
+        let u=work[s].peer;
+        if work[s].keep!=v {short++; continue;}
+        // On a stalled round also count any virtual splits which never
+        // acquired reciprocal partners. Spare slots belong to samples
+        // only after extraction and parameterization have succeeded.
+        if failure!=PENDING && (*out).reserved!=0u && work[s].live!=0u && work[s+3u*n].live!=0u {
+            inserted++;
+            continue;
+        }
+        if u==INVALID {continue;}
+        if u>=3u*n {inserted++; continue;}
+        if v>=3u*na {continue;}
+        paired++;
+        if failure!=PENDING {continue;}
+        let z=project_pair(v,u);
+        if !point_supported(z) {error=max(error,DISTORTION); continue;}
+        if (any(pos(v)!=z) && locked(v,v)) || (any(pos(u)!=z) && locked(u,u)) {
+            vetoes++;
+            error=PROTECTED;
+            continue;
+        }
+        work[s].point=z;
+        work[base+u].point=z;
+        work[s].kind=PAIRED;
+        work[base+u].kind=PAIRED;
+    }
+    (*out).paired=reduce_sum_u32(paired,ctx);
+    (*out).short=reduce_sum_u32(short,ctx);
+    (*out).inserted=reduce_sum_u32(inserted,ctx);
+    storageBarrier();
+    if failure!=PENDING {return failure;}
+    for (var v=ctx.index;v<3u*n;v+=WORKGROUP_SIZE) {
+        let s=base+v;
+        let u=work[s].keep;
+        if u!=v {
+            if !contractible(v,u) || !seam_smooth(v,options.turn) || work[base+u].keep!=u {
+                error=max(error,INCOMPLETE);
+            }
+            if locked(v,v) || locked(v,u) || locked(u,u) {vetoes++; error=PROTECTED;}
+            work[s].kind=SHORT;
+            continue;
+        }
+        let peer=work[s].peer;
+        if peer==INVALID || peer<3u*n {continue;}
+        let j=base+peer;
+        let x=work[j].next;
+        let y=work[j].mapped;
+        let forward=directed(x,y);
+        let backward=directed(y,x);
+        if peer!=3u*n+v || work[j].peer!=v || forward==INVALID || backward==INVALID ||
+                work[base+x].keep!=x || work[base+y].keep!=y {
+            error=max(error,INCOMPLETE);
+            continue;
+        }
+        // A zipper split must still lie between retained real pairs.
+        // Both projected endpoints are immutable during interpolation.
+        @if(!bench_curve) if work[base+x].peer>=3u*n || work[base+y].peer>=3u*n {
+            error=max(error,INCOMPLETE);
+            continue;
+        }
+        let f=source(forward/3u);
+        let edge=feature_id(features[f],f,7u^(1u<<(previous(forward)%3u)));
+        let ends=bracket(&work,v);
+        if ends.y==LIMIT {error=LIMIT;continue;}
+        if edge==INVALID || ends.x==INVALID {error=max(error,INCOMPLETE);continue;}
+        if ends.x!=0u && atomicExchange(&work[base+3u*n+forward].best,peer)!=INVALID {
+            error=max(error,INCOMPLETE);
+        }
+        if ends.y!=0u && atomicExchange(&work[base+3u*n+backward].best,peer)!=INVALID {
+            error=max(error,INCOMPLETE);
+        }
+        work[j].id=edge;
+        work[s].kind=INSERT;
+    }
+    storageBarrier();
+    for (var v=ctx.index;v<3u*n;v+=WORKGROUP_SIZE) {
+        let s=base+v;
+        if work[s].kind!=INSERT {continue;}
+        let j=s+3u*n;
+        @if(bench_curve) let z=work[s].point;
+        @if(!bench_curve) let a=work[base+work[j].next].point;
+        @if(!bench_curve) let b=work[base+work[j].mapped].point;
+        @if(!bench_curve) let z=a+work[j].original.y*(b-a);
+        if !point_supported(z) {error=max(error,DISTORTION);continue;}
+        if any(pos(v)!=z) && locked(v,v) {vetoes++; error=PROTECTED;}
+        let d=z-work[j].low;
+        work[j].original.z=dot(d,d);
+        work[j].point=z;
+        work[s].point=z;
+    }
+    (*out).vetoes=reduce_sum_u32(vetoes,ctx);
+    let verdict=reduce_max_u32(error,ctx);
+    storageBarrier();
+    if scratch_max_missing(ctx)!=0u {return LIMIT;}
+    return verdict;
+}
+
 fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     let r=prior[m];
     var out:SeamReport;
@@ -419,6 +539,10 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     out.faces_b=b.faces;
     if n>min(cap,MAX_ROWS) || r.count>262144u ||
             a.source.vertices>3u*na || b.source.vertices>3u*b.faces {out.status=LIMIT;return out;}
+    @if(bench_boundary) {
+        begin_boundary(base,na,n);
+        @if(bench_curve) if r.count>3u*n {out.status=LIMIT;return out;}
+    }
     for (var v=ctx.index;v<3u*n;v+=WORKGROUP_SIZE) {
         let slot=base+v;
         // The second half holds one possible split per incident face
@@ -453,6 +577,7 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     storageBarrier();
     let invalid=reduce_max_u32(error,ctx);
     if scratch_max_missing(ctx)!=0u || invalid!=0u {out.status=LIMIT;return out;}
+    @if(!bench_boundary)
     // Cache the tie break per source vertex, outside the candidate loop.
     for (var v=ctx.index;v<3u*n;v+=WORKGROUP_SIZE) {
         if head(v)==INVALID {continue;}
@@ -469,7 +594,10 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     var hits=0u;
     for (var p=ctx.index;p<r.count;p+=WORKGROUP_SIZE) {
         let ids=pairs[r.base+p];
-        let hit=discover(ids.x,na+ids.y);
+        @if(!bench_boundary) let hit=discover(ids.x,na+ids.y);
+        @if(bench_boundary) let hit=observe(&work,p,ids,
+            triangles[source(ids.x)],triangles[start_b+ids.y],
+            features[source(ids.x)],features[start_b+ids.y],r.units);
         if hit==2u {error=INCOMPLETE;}
         hits+=u32(hit==1u);
     }
@@ -478,6 +606,11 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     storageBarrier();
     if scratch_max_missing(ctx)!=0u {out.status=LIMIT;return out;}
     if failed!=0u || out.contacts==0u {out.status=INCOMPLETE;return out;}
+    @if(bench_boundary) {
+        let decision=whole(n,&out,ctx);
+        if decision!=PENDING {out.status=decision;return out;}
+    }
+    @if(!bench_boundary) {
     var count=0u;
     var vetoes=0u;
     // Charge the nested incident-face loops to the lane doing them.
@@ -571,6 +704,7 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     storageBarrier();
     if scratch_max_missing(ctx)!=0u {out.status=LIMIT;return out;}
     if incomplete!=0u {out.status=incomplete;return out;}
+    }
     var travel=0.;
     var dropped=vec2u();
     var added=vec2u();

@@ -279,17 +279,11 @@ also includes filter, merge and commit. `Resource` in the residual
 cut column signals a masked attempt on these fixtures. Counters for
 seam, combined and ordinary exact verification are disjoint.
 
-## What to test next
+## Whole-boundary results
 
-The [3.6m follow-up](../ROADMAP.md#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
-will test two different ways to find correspondences beyond these
-known brackets.
-
-- [Biermann, Kristjansson and Zorin](https://cims.nyu.edu/gcl/papers/biermann2001abo.pdf#page=6)
-  use the intersection curve to relate points on two boundaries. Refine
-  either side where it lacks a counterpart. Measure the cost of obtaining
-  that curve, including any exact work it requires.
-- [Schmidt and Brochu, §3.2](https://damassets.autodesk.net/content/dam/autodesk/research/publications-assets/pdf/adaptive-mesh-booleans.pdf#page=3)
-  repeatedly move both boundaries toward their current nearest neighbors
-  and remesh near the loops. This can change the candidate set. Recompute
-  bounds after motion and charge the total drift to original donors.
+The [3.6m follow-up](boolean_whole.md) tested ordered curve refinement
+and adaptive zippering against these same interval and loop strategies.
+A wider candidate search recovered the sparse and missing anchors
+without changing the donor budgets. Consistent ring selection also
+handled the offset cutter. Independent residual cutting still helped
+on the separated two-loop job.

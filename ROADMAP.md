@@ -834,24 +834,28 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     against the one-sided scan. A MopMesh capacity check plus a live
     fragment count saved up to 19% on dense pockets. Keep it experimental
     pending more hardware and workloads. No change to Nibe.
-- [ ] **3.6m. Whole-boundary matching after 3.6l.** Run both experiments
+- [x] **3.6m. [Whole-boundary matching after 3.6l](docs/boolean_whole.md).** Ran both experiments
   on direct mesh Booleans with one workgroup per pair per stage.
-  - [ ] Adapt [Biermann, Kristjansson and Zorin’s boundary refinement](https://cims.nyu.edu/gcl/papers/biermann2001abo.pdf#page=6).
+  - [x] Adapt [Biermann, Kristjansson and Zorin’s boundary refinement](https://cims.nyu.edu/gcl/papers/biermann2001abo.pdf#page=6).
     Establish a common ordering along the crossing curve. Snap close
     counterparts and split either side wherever a counterpart is missing.
     Charge discovery of that curve, including any cuts needed to find it.
-  - [ ] Adapt [Schmidt and Brochu’s adaptive zippering, §3.2](https://damassets.autodesk.net/content/dam/autodesk/research/publications-assets/pdf/adaptive-mesh-booleans.pdf#page=3).
+  - [x] Adapt [Schmidt and Brochu’s adaptive zippering, §3.2](https://damassets.autodesk.net/content/dam/autodesk/research/publications-assets/pdf/adaptive-mesh-booleans.pdf#page=3).
     Move both loops simultaneously toward their nearest counterparts.
     Split stretched edges, collapse short edges and search again.
     Weld when each vertex has a unique, reciprocal partner and the
     loops agree in order. Stop on stalled progress or a spent budget.
-  - [ ] Compare each with 3.6l and exact cutting on uneven, offset and
+  - [x] Compare each with 3.6l and exact cutting on uneven, offset and
     curved loops, sparse or missing anchors, and nearby competing loops.
     Track successful welds, drift from original donors, rounds, edits,
     triangle quality, failed attempts and total time through validation.
     Refresh bounds after motion. Protect attributes, verify the combined
     geometry and retry from immutable inputs on refusal. Use strict Metal
     math with fast math disabled.
+  - Both whole-loop trials welded 11 of 13 pairs. Wider discovery with
+    3.6l direct insertion got 10 without increasing permissible travel.
+    Consistent ring selection worked on the offset cutter. These are
+    benchmark controls pending evaluation on more meshes.
 - [ ] **Checkpoint B, after 3.6m.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and

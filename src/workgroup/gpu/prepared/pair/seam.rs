@@ -247,6 +247,13 @@ impl SeamPair {
         self.pair.encode(e);
         &self.pair
     }
+    /// Raw proposal counters before verification. Only the final
+    /// reports() buffer contains a verdict that can be consumed.
+    #[cfg(feature = "workgroup-bench")]
+    #[doc(hidden)]
+    pub fn benchmark_proposal(&self) -> &wgpu::Buffer {
+        self.plan.reports()
+    }
     pub fn reports(&self) -> &wgpu::Buffer {
         self.zip.reports()
     }

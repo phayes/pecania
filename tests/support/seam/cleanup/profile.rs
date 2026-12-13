@@ -22,37 +22,6 @@ fn attributes(s: &[Shape; 2]) -> Vec<BooleanAttributes> {
     rows
 }
 
-// Count each undirected edge once on these closed meshes. Quality is
-// 4 sqrt(3) area / sum(edge^2), equal to one for an equilateral triangle.
-// These diagnostics run after stopping the timer.
-fn quality(m: &Shape, n: i32) -> (usize, f64, f64) {
-    let mut small = 0;
-    let mut shortest = f64::INFINITY;
-    let mut worst = f64::INFINITY;
-    for f in &m.faces {
-        let delta: [[_; 3]; 3] = std::array::from_fn(|i| {
-            let a = m.xyz[f[i] as usize];
-            let b = m.xyz[f[(i + 1) % 3] as usize];
-            std::array::from_fn(|j| f64::from(b[j]) - f64::from(a[j]))
-        });
-        let square = |v: [f64; 3]| v.into_iter().map(|x| x * x).sum::<f64>();
-        let d2 = delta.map(square);
-        for i in 0..3 {
-            if f[i] < f[(i + 1) % 3] {
-                small += usize::from(d2[i] <= (0.5 / f64::from(n)).powi(2));
-            }
-            shortest = shortest.min(d2[i]);
-        }
-        let [a, b, _] = delta;
-        let cross = std::array::from_fn(|i| {
-            let (j, k) = ((i + 1) % 3, (i + 2) % 3);
-            a[j] * b[k] - a[k] * b[j]
-        });
-        worst = worst.min((12. * square(cross)).sqrt() / d2.iter().sum::<f64>());
-    }
-    (small, shortest.sqrt(), worst)
-}
-
 #[test]
 #[ignore = "strict Metal, set MOPMESH_CLEANUP to timed rounds"]
 fn profile_cleanup() {
@@ -176,7 +145,7 @@ fn profile_cleanup() {
                 let pieces = out.split.pieces.iter().sum::<u32>();
                 let checks = out.split.checks;
                 let vol = out.volumes[0];
-                let (small, shortest, worst) = quality(m, n);
+                let (small, shortest, worst) = audit::quality(m, n);
                 eprintln!(
                     "CLEAN,{case},{k},{name},{a},{b},{pieces},{checks},{faces},{post},{attempts},{shorts},{simple},{geo},{attrs},{conflicts},{locked},{rim},{small},{shortest},{worst},{minimum},{travel},{vol},{:.4},{cpu_ms:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4}",
                     s.wall,

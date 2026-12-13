@@ -26,6 +26,8 @@ mod fragment;
 mod rounds;
 #[path = "seam/trials.rs"]
 mod trials;
+#[path = "seam/whole.rs"]
+mod whole;
 pub(super) use fixture::make;
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shaders");
@@ -44,10 +46,12 @@ enum Mode<'a> {
     Indexed,
     Matched(&'a [u32]),
     Early(f32, BooleanCleanup, Option<&'a [BooleanAttributes]>),
+    Whole(f32, BooleanCleanup, Option<&'a [BooleanAttributes]>),
     Clean(BooleanCleanup, Option<&'a [BooleanAttributes]>),
 }
 
 struct ResultMesh {
+    rounds: u32,
     seam: Option<SeamReport>,
     residual: Option<(mopmesh::workgroup::PairReport, RefinementReport)>,
     split: RefinementReport,
@@ -163,6 +167,7 @@ impl Experiment {
         let split;
         let classified;
         let mut mixed = None;
+        let mut proposal = None;
         let (pair, refinement, diagnostics) = if let Mode::Loops(loops, policy) = mode {
             early = cuts
                 .match_seams(src.slots, rounds::SNAP, policy, None)
@@ -174,10 +179,15 @@ impl Experiment {
             });
             mixed = Some((other.reports().clone(), split.reports().clone()));
             (pair, early.fallback_reports(), Some(early.reports()))
-        } else if let Mode::Early(distance, options, data) = mode {
+        } else if let Mode::Early(distance, options, data) | Mode::Whole(distance, options, data) =
+            mode
+        {
             early = cuts
                 .match_seams(src.slots, distance, options, data)
                 .unwrap();
+            if matches!(mode, Mode::Whole(..)) {
+                proposal = Some(early.benchmark_proposal());
+            }
             (
                 early.encode(&mut e),
                 early.fallback_reports(),
@@ -247,7 +257,9 @@ impl Experiment {
         if let Some((a, b)) = &mixed {
             buffers.extend([a, b]);
         }
+        buffers.extend(proposal);
         let raw = app::finish(&lab.d, &lab.q, e, &buffers);
+        let (raw, proposal) = raw.split_at(raw.len() - 16 * usize::from(proposal.is_some()));
         let (reports, raw) = raw.split_at(16 * (2 + op.slots() as usize));
         let (points, words) = raw.split_at(out.positions().values().size() as usize / 4);
         let (words, changes) = words.split_at(out.batch().mesh().size() as usize / 4);
@@ -278,6 +290,7 @@ impl Experiment {
             (None, changes)
         };
         let mut result = ResultMesh {
+            rounds: proposal.last().copied().unwrap_or_default(),
             residual,
             seam,
             split: RefinementReport::from_bytes(at(0)).unwrap(),

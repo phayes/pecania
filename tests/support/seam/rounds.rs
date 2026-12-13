@@ -205,7 +205,7 @@ fn bent() -> [Shape; 2] {
 
 // Map each square ring to a polygonal circle. Quantize the direction
 // before scaling so corresponding cap and wall rays stay identical.
-fn curved() -> [Shape; 2] {
+pub(super) fn curved() -> [Shape; 2] {
     let mut s = make(8, 5, false);
     for shape in &mut s {
         for p in &mut shape.xyz {
