@@ -61,7 +61,7 @@ fn early_meshes() {
 
 // Inspect the actual pair table and donors. Every live adjacency must
 // have a unique reverse. Interpolated coordinates stay within budget.
-fn correspondence(o: &ResultMesh, s: &[Shape; 2]) {
+pub(super) fn correspondence(o: &ResultMesh, s: &[Shape; 2]) {
     let report = o.seam.unwrap();
     let n = s[0].faces.len() + s[1].faces.len();
     let (faces, rest) = o.auxiliary.split_at(n * 368);
@@ -74,7 +74,7 @@ fn correspondence(o: &ResultMesh, s: &[Shape; 2]) {
     for i in 0..n {
         let r = row(i);
         let count = r[365] as usize;
-        assert!(count <= 2);
+        assert!(count <= 8);
         if count == 0 {
             retired += 1;
             continue;
@@ -462,7 +462,7 @@ fn drift_and_crease() {
 
 // An internal void separates the old and proposed wall locations.
 // Neither the original contact pairs nor local normals reveal it.
-fn cavity() -> [Shape; 2] {
+pub(super) fn cavity() -> [Shape; 2] {
     let mut s = tapered();
     let count = s[0].faces.len();
     let gap = 7. / 2048.;

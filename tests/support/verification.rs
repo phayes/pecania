@@ -54,7 +54,11 @@ impl Timer {
         let t = benchmark::PASS_TIMESTAMPS.take().unwrap();
         assert!((1..=PASSES).contains(&t.passes));
         for label in ["prepared_verify", "prepared_classify"] {
-            assert_eq!(t.labels.iter().filter(|s| *s == label).count(), attempts);
+            let mixed = label == "prepared_verify" && t.labels.iter().any(|s| s == "seam_commit");
+            assert_eq!(
+                t.labels.iter().filter(|s| *s == label).count(),
+                attempts + usize::from(mixed)
+            );
         }
         let mut e = lab.d.create_command_encoder(&Default::default());
         e.resolve_query_set(&self.set, 0..2 * t.passes, &self.resolve, 0);
@@ -75,7 +79,9 @@ impl Timer {
             match label.as_str() {
                 "prepared_match" => sample.seam += ms,
                 "prepared_zip" => sample.zip += ms,
-                "prepared_resolve" => sample.resolve += ms,
+                "prepared_resolve" | "seam_filter" | "seam_merge" | "seam_commit" => {
+                    sample.resolve += ms
+                }
                 "prepared_rebase" => sample.rebase += ms,
                 "prepared_candidates" => sample.search += ms,
                 "prepared_cuts" => sample.cuts += ms,
@@ -95,6 +101,13 @@ impl Timer {
                 | "prepared_certify" => {
                     if output {
                         sample.check += ms;
+                        let i = match label.as_str() {
+                            "inspect" => 0,
+                            "prepared_contacts" => 1,
+                            "prepared_solid" => 2,
+                            _ => 3,
+                        };
+                        sample.output_stages[i] += ms;
                     } else {
                         sample.prepare += ms;
                     }
@@ -129,6 +142,8 @@ struct Sample {
     index: f64,
     build: f64,
     check: f64,
+    // Inspection, self-contacts, solid orientation, capture and publication.
+    output_stages: [f64; 4],
 }
 
 impl Sample {

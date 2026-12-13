@@ -209,9 +209,38 @@ impl SeamPair {
     /// One group per pair at each stage. Masked exact dispatches on a
     /// matched job see an inactive report and cannot overwrite its rows.
     pub fn encode(&self, e: &mut wgpu::CommandEncoder) -> &PreparedPair {
+        self.propose(e);
+        self.finish(e)
+    }
+    fn propose(&self, e: &mut wgpu::CommandEncoder) {
         self.intersections.candidates.encode(e);
         self.plan.encode(e);
         self.zip.encode(e);
+    }
+    /// Interpose a single-pair residual cutter before masking full fallback.
+    #[cfg(feature = "workgroup-bench")]
+    #[doc(hidden)]
+    pub fn benchmark_loops(
+        &self,
+        e: &mut wgpu::CommandEncoder,
+        residual: impl FnOnce(&mut wgpu::CommandEncoder, [&wgpu::Buffer; 5]),
+    ) -> &PreparedPair {
+        assert_eq!(self.intersections.candidates.len(), 1);
+        assert!(self.fallback.eligible_contacts.is_none());
+        self.propose(e);
+        residual(
+            e,
+            [
+                self.intersections.candidates.reports(),
+                self.intersections.faces(),
+                self.reports(),
+                self.fallback.faces(),
+                self.fallback.links(),
+            ],
+        );
+        self.finish(e)
+    }
+    fn finish(&self, e: &mut wgpu::CommandEncoder) -> &PreparedPair {
         self.intersections.exact.encode(e);
         self.fallback.encode(e);
         self.resolve.encode(e);

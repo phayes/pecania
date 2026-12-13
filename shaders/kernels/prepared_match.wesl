@@ -3,6 +3,7 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_max_missing;
+import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_max_f32,reduce_max_u32};
 import super::super::workgroup::layout::INVALID;
 import super::super::workgroup::prepared::{PreparedDesc,FaceFeatures};
@@ -251,11 +252,134 @@ fn insert_sample(v:u32,ends:vec2u,n:u32)->u32 {
     work[slot].next=x;
     work[slot].original=vec3f(weights,squared);
     work[slot].point=z;
-    work[slot].keep=other;
+    @if(!bench_chains) work[slot].keep=other;
+    @if(bench_chains) {
+        work[slot].kind=INVALID;
+        work[slot].keep=INVALID;
+    }
     let a0=atomicExchange(&work[base+3u*n+forward].best,other);
     let b0=atomicExchange(&work[base+3u*n+backward].best,other);
     if a0!=INVALID || b0!=INVALID {return INCOMPLETE;}
     return PENDING;
+}
+
+// Long intervals are a benchmark-only alternative to the single-sample
+// rule. The lane owning x->y follows one unambiguous monotone strip on
+// the other surface. Unrelated or branching walks cannot publish a weld.
+@if(bench_chains) @id(1005) override ROUNDS:u32=0u;
+@if(bench_chains)
+fn chain(forward:u32,n:u32,budget:ptr<function,u32>)->vec2u {
+    let x=id(forward);
+    let y=id(following(forward));
+    if x>=y || !reciprocal(x) || !reciprocal(y) {return vec2u();}
+    let a=partner(x);
+    let b=partner(y);
+    if neighbor(a,b) {return vec2u();}
+    var path:array<u32,9>;
+    var params:array<f32,9>;
+    path[0]=a;
+    let axis=pos(b)-pos(a);
+    let length2=dot(axis,axis);
+    var last=0u;
+    var progress=0.;
+    while last<8u {
+        let v=path[last];
+        let cost=degree(v);
+        if cost>*budget {return vec2u(LIMIT,0u);}
+        *budget-=cost;
+        var found=INVALID;
+        var at=0.;
+        for (var c=head(v);c!=INVALID;c=next(c)) {
+            let u=id(following(c));
+            if u!=b && reciprocal(u) {continue;}
+            let t=select(dot(pos(u)-pos(a),axis)/length2,1.,u==b);
+            if !(t>progress && (t<1. || u==b)) {continue;}
+            if !(dot(normalize(pos(u)-pos(v)),normalize(axis))>=0.98) {continue;}
+            // Even the terminal hop must be unique. Incident-list order
+            // follows atomic insertion order, which can vary across runs.
+            if found!=INVALID {return vec2u();}
+            found=u;
+            at=t;
+        }
+        if found==INVALID {return vec2u();}
+        last++;
+        path[last]=found;
+        progress=at;
+        if found==b {break;}
+    }
+    if last<3u || path[last]!=b {return vec2u();}
+    let backward=directed(y,x);
+    let f=source(forward/3u);
+    let edge=feature_id(features[f],f,7u^(1u<<(previous(forward)%3u)));
+    if backward==INVALID || edge==INVALID {return vec2u(INCOMPLETE,0u);}
+
+    // Direct transfer uses the original bracket for every point. With
+    // rounds, each open bracket splits at its median. Only the following
+    // round can use that new anchor. Never project from a moved donor.
+    params[last]=1.;
+    var open=last-1u;
+    for (var round=0u;round<max(1u,ROUNDS) && open!=0u;round++) {
+        var lo=0u;
+        while lo<last {
+            var hi=lo+1u;
+            while hi<last && params[hi]==0. {hi++;}
+            for (var j=lo+1u;j<hi;j++) {
+                if ROUNDS!=0u && j!=(lo+hi)/2u {continue;}
+                let start=pos(path[lo]);
+                let d=pos(path[hi])-start;
+                let local=dot(pos(path[j])-start,d)/dot(d,d);
+                let t=params[lo]+local*(params[hi]-params[lo]);
+                if !(t>params[lo] && t<params[hi]) {return vec2u(INCOMPLETE,0u);}
+                params[j]=t;
+                open--;
+            }
+            lo=hi;
+        }
+    }
+    if open!=0u {return vec2u(INCOMPLETE,0u);}
+    let p=work[base+a].point;
+    let q=work[base+b].point;
+    for (var j=1u;j<last;j++) {
+        let v=path[j];
+        if atomicExchange(&work[base+v].start,1u)!=0u {return vec2u(INCOMPLETE,0u);}
+        let t=params[j];
+        if t<=params[j-1u] {return vec2u(INCOMPLETE,0u);}
+        let z=p+t*(q-p);
+        let travel=z-pos(v);
+        let weights=vec2f(1.-t,t);
+        let delta=z-(weights.x*pos(x)+weights.y*pos(y));
+        let squared=dot(delta,delta);
+        if !point_supported(z) || max(squared,dot(travel,travel))>options.snap*options.snap {
+            return vec2u(DISTORTION,0u);
+        }
+        let cost=degree(v)*degree(v);
+        if cost>*budget {return vec2u(LIMIT,0u);}
+        *budget-=cost;
+        if any(z!=pos(v)) && locked(v,v) {return vec2u(PROTECTED,0u);}
+        let other=3u*n+v;
+        let slot=base+other;
+        work[base+v].kind=INSERT;
+        work[base+v].peer=other;
+        work[base+v].point=z;
+        work[slot].peer=v;
+        work[slot].id=edge;
+        work[slot].next=x;
+        work[slot].original=vec3f(weights,squared);
+        work[slot].point=z;
+        // Synthetic slots reuse kind/keep for next/previous. The
+        // opposite uses of the edge share all positions and weights.
+        work[slot].kind=select(3u*n+path[j+1u],INVALID,j+1u==last);
+        work[slot].keep=select(3u*n+path[j-1u],INVALID,j==1u);
+    }
+    atomicStore(&work[base+3u*n+forward].best,3u*n+path[1]);
+    atomicStore(&work[base+3u*n+backward].best,3u*n+path[last-1u]);
+    return vec2u(PENDING,last-1u);
+}
+
+@if(bench_chains)
+fn advance(mid:u32,x:u32)->u32 {
+    let s=base+mid;
+    return select(work[s].keep,work[s].kind,x==work[s].next);
 }
 
 fn stage_triangle(i:u32,row:u32,ids:vec3u,flat:bool)->bool {
@@ -306,6 +430,7 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
         atomicStore(&work[slot].degree,0u);
         atomicStore(&work[slot].touched,0u);
         work[slot].peer=INVALID;
+        @if(bench_chains) atomicStore(&work[slot].start,0u);
         work[slot].keep=v;
         work[slot].kind=0u;
     }
@@ -392,10 +517,22 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
         return out;
     }
     var inserted=0u;
+    @if(bench_chains) {
+        for (var c=ctx.index;c<3u*n;c+=WORKGROUP_SIZE) {
+            let outcome=chain(c,n,&budget);
+            error=max(error,outcome.x);
+            inserted+=outcome.y;
+        }
+        let aborted=reduce_max_u32(error,ctx);
+        storageBarrier();
+        if scratch_max_missing(ctx)!=0u {out.status=LIMIT;return out;}
+        if aborted!=0u {out.status=aborted;return out;}
+    }
     var short=0u;
     var simplified=0u;
     for (var v=ctx.index;v<3u*n;v+=WORKGROUP_SIZE) {
         if head(v)==INVALID || reciprocal(v) {continue;}
+        @if(bench_chains) if work[base+v].kind==INSERT {continue;}
         work[base+v].point=pos(v);
         let ends=interval(v);
         if ends.x==INVALID {continue;}
@@ -438,6 +575,36 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     var dropped=vec2u();
     var added=vec2u();
     var changed=0u;
+    @if(bench_chains) var extra=n;
+    @if(bench_chains) {
+        // Allocate all children in the existing spare half. Charge each
+        // directed split separately. Refuse if two edges need the same face.
+        var needed=0u;
+        for (var i=ctx.index;i<n;i+=WORKGROUP_SIZE) {
+            work[base+i+n].live=0u;
+            work[base+i+n].changed=0u;
+            var splits=0u;
+            for (var k=0u;k<3u;k++) {
+                let c=3u*i+k;
+                var mid=atomicLoad(&work[base+3u*n+c].best);
+                if mid==INVALID {continue;}
+                if splits!=0u {error=INCOMPLETE;break;}
+                while mid!=INVALID && splits<7u {
+                    splits++;
+                    mid=advance(mid,id(c));
+                }
+                if mid!=INVALID {error=LIMIT;}
+            }
+            needed+=splits;
+        }
+        let allocation=inclusive_scan_sum_total(needed,ctx);
+        let refused=reduce_max_u32(error,ctx);
+        storageBarrier();
+        if scratch_max_missing(ctx)!=0u || allocation.total>n {out.status=LIMIT;return out;}
+        if refused!=0u {out.status=refused;return out;}
+        extra+=allocation.through-needed;
+    }
+    @if(bench_loops) var uncovered=0u;
     for (var i=ctx.index;i<n;i+=WORKGROUP_SIZE) {
         var t:array<vec3f,3>;
         var incident=false;
@@ -457,8 +624,10 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
             travel=max(travel,dot(d,d));
         }
         let slot=base+i;
-        work[slot+n].live=0u;
-        work[slot+n].changed=0u;
+        @if(!bench_chains) {
+            work[slot+n].live=0u;
+            work[slot+n].changed=0u;
+        }
         var mid=INVALID;
         var edge=INVALID;
         for (var k=0u;k<3u;k++) {
@@ -471,7 +640,10 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
         atomicStore(&work[base+3u*n+i].touched,edge);
         // Every original contact must be in the changed set. A missed
         // loop or a partial match falls back on the untouched candidates.
-        if !incident && atomicLoad(&work[slot].touched)!=0u {error=max(error,INCOMPLETE);}
+        if !incident && atomicLoad(&work[slot].touched)!=0u {
+            @if(!bench_loops) error=max(error,INCOMPLETE);
+            @if(bench_loops) uncovered++;
+        }
         work[slot].changed=u32(incident);
         let alive=ids.x!=ids.y && ids.y!=ids.z && ids.x!=ids.z;
         work[slot].live=u32(alive);
@@ -487,21 +659,69 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
         }
         changed++;
         if edge!=INVALID {
-            travel=max(travel,work[base+mid].original.z);
-            let w=ids[(edge+2u)%3u];
-            let first=vec3u(ids[edge],mid,w);
-            let second=vec3u(mid,ids[(edge+1u)%3u],w);
-            if !stage_triangle(i,i,first,flat) || !stage_triangle(i,i+n,second,flat) {
-                error=max(error,DISTORTION);
+            @if(bench_chains) {
+                let x=id(3u*i+edge);
+                let w=ids[(edge+2u)%3u];
+                var left=ids[edge];
+                var part=0u;
+                loop {
+                    let right=select(mid,ids[(edge+1u)%3u],mid==INVALID);
+                    var child=i;
+                    if part!=0u {
+                        child=extra;
+                        extra++;
+                        work[base+child].live=1u+((i<<6u)|part);
+                        work[base+child].changed=1u;
+                        added[u32(i>=na)]++;
+                        changed++;
+                    }
+                    if !stage_triangle(i,child,vec3u(left,right,w),flat) {error=max(error,DISTORTION);}
+                    if mid==INVALID {break;}
+                    travel=max(travel,work[base+mid].original.z);
+                    left=mid;
+                    mid=advance(mid,x);
+                    part++;
+                }
+                atomicStore(&work[base+3u*n+i].touched,edge|(part<<2u));
             }
-            added[u32(i>=na)]++;
-            changed++;
-            work[slot+n].live=1u;
-            work[slot+n].changed=1u;
+            @if(!bench_chains) {
+                travel=max(travel,work[base+mid].original.z);
+                let w=ids[(edge+2u)%3u];
+                let first=vec3u(ids[edge],mid,w);
+                let second=vec3u(mid,ids[(edge+1u)%3u],w);
+                if !stage_triangle(i,i,first,flat) || !stage_triangle(i,i+n,second,flat) {
+                    error=max(error,DISTORTION);
+                }
+                added[u32(i>=na)]++;
+                changed++;
+                work[slot+n].live=1u;
+                work[slot+n].changed=1u;
+            }
         } else if !stage_triangle(i,i,ids,flat) {error=max(error,DISTORTION);}
+    }
+    @if(bench_loops) {
+        let missing=reduce_sum_u32(uncovered,ctx);
+        storageBarrier();
+        if missing!=0u {
+            // Partial plans only support whole matched stars with no
+            // retriangulation. A contact spanning the two sets is unsafe.
+            if out.inserted+out.short+out.simplified!=0u {error=max(error,INCOMPLETE);}
+            for (var p=ctx.index;p<r.count;p+=WORKGROUP_SIZE) {
+                let pair=pairs[r.base+p];
+                let i=pair.x;
+                let j=na+pair.y;
+                if work[base+i].changed!=work[base+j].changed &&
+                        triangle_contact(triangles[source(i)],triangles[source(j)],vec3u(),vec3u(),false)!=DISJOINT {
+                    error=max(error,INCOMPLETE);
+                }
+            }
+            out.reserved=missing;
+        }
     }
     let added_a=reduce_sum_u32(added.x,ctx);
     let added_b=reduce_sum_u32(added.y,ctx);
+    // Keep the per-operand row bound of the public report as well.
+    @if(bench_chains) if added_a>na || added_b>b.faces {out.status=LIMIT;return out;}
     out.live_a=na+added_a-reduce_sum_u32(dropped.x,ctx);
     out.live_b=b.faces+added_b-reduce_sum_u32(dropped.y,ctx);
     out.changed=reduce_sum_u32(changed,ctx);

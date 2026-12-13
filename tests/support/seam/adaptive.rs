@@ -311,3 +311,24 @@ pub(super) fn cleanup(s: &mut Shape, max_len: f64) -> Option<usize> {
     ring(s, 1., 0.)?;
     Some(count)
 }
+
+// Put 2..7 extra samples in every fourth interval on A. The surface
+// stays planar, so the analytic difference volume is unchanged.
+pub(super) fn chains(mut shapes: [Shape; 2], extra: i32) -> [Shape; 2] {
+    let r = 15. / 16.;
+    let row = ring(&shapes[0], r, 0.).unwrap();
+    for ((&t, &a), (&u, &b)) in row.iter().zip(row.iter().cycle().skip(1)).step_by(4) {
+        let step = (u - t).rem_euclid(4 * SIDE);
+        let mut prev = a;
+        for j in 1..=extra {
+            prev = edit::split(
+                &mut shapes[0],
+                prev,
+                b,
+                position(t + step * j / (extra + 1), r, 0.),
+            )
+            .unwrap();
+        }
+    }
+    shapes
+}

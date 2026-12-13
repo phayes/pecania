@@ -20,6 +20,8 @@ mod early;
 mod edit;
 #[path = "seam/fixture.rs"]
 mod fixture;
+#[path = "seam/rounds.rs"]
+mod rounds;
 #[path = "seam/trials.rs"]
 mod trials;
 use fixture::make;
@@ -36,6 +38,7 @@ struct Experiment {
 #[derive(Clone, Copy)]
 enum Mode<'a> {
     Exact,
+    Loops(&'a rounds::Loops, BooleanCleanup),
     Indexed,
     Matched(&'a [u32]),
     Early(f32, BooleanCleanup, Option<&'a [BooleanAttributes]>),
@@ -44,6 +47,7 @@ enum Mode<'a> {
 
 struct ResultMesh {
     seam: Option<SeamReport>,
+    residual: Option<(mopmesh::workgroup::PairReport, RefinementReport)>,
     split: RefinementReport,
     labels: ClassificationReport,
     reports: Vec<BooleanReport>,
@@ -148,7 +152,19 @@ impl Experiment {
         let early;
         let split;
         let classified;
-        let (pair, refinement, diagnostics) = if let Mode::Early(distance, options, data) = mode {
+        let mut mixed = None;
+        let (pair, refinement, diagnostics) = if let Mode::Loops(loops, policy) = mode {
+            early = cuts
+                .match_seams(src.slots, rounds::SNAP, policy, None)
+                .unwrap();
+            let other = src.solid.intersections(&jobs, 1, candidates).unwrap();
+            split = other.corefine(src.slots).unwrap();
+            let pair = early.benchmark_loops(&mut e, |e, buffers| {
+                loops.encode(e, buffers, &other, &split)
+            });
+            mixed = Some((other.reports().clone(), split.reports().clone()));
+            (pair, early.fallback_reports(), Some(early.reports()))
+        } else if let Mode::Early(distance, options, data) = mode {
             early = cuts
                 .match_seams(src.slots, distance, options, data)
                 .unwrap();
@@ -217,12 +233,28 @@ impl Experiment {
         if let Some(d) = diagnostics {
             buffers.push(d);
         }
+        if let Some((a, b)) = &mixed {
+            buffers.extend([a, b]);
+        }
         let raw = app::finish(&lab.d, &lab.q, e, &buffers);
         let (reports, raw) = raw.split_at(16 * (2 + op.slots() as usize));
         let (points, words) = raw.split_at(out.positions().values().size() as usize / 4);
         let (words, changes) = words.split_at(out.batch().mesh().size() as usize / 4);
         let batch = Batch::from_words(words.to_vec()).unwrap();
         let at = |i: usize| bytemuck::cast_slice::<u32, u8>(&reports[16 * i..][..16]);
+        let (residual, changes) = if mixed.is_some() {
+            let (changes, extra) = changes.split_at(16);
+            (
+                Some((
+                    mopmesh::workgroup::PairReport::from_bytes(bytemuck::cast_slice(&extra[..16]))
+                        .unwrap(),
+                    RefinementReport::from_bytes(bytemuck::cast_slice(&extra[16..])).unwrap(),
+                )),
+                changes,
+            )
+        } else {
+            (None, changes)
+        };
         let (seam, changes) = if diagnostics.is_some() {
             (
                 Some(
@@ -235,6 +267,7 @@ impl Experiment {
             (None, changes)
         };
         let mut result = ResultMesh {
+            residual,
             seam,
             split: RefinementReport::from_bytes(at(0)).unwrap(),
             labels: ClassificationReport::from_bytes(at(1)).unwrap(),

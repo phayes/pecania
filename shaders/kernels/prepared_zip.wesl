@@ -15,7 +15,7 @@ import super::super::workgroup::projection::{SourceTriangle,source_triangle};
 import super::super::workgroup::dyadic::{grid_units,grid_point,span_fits};
 import super::super::workgroup::contact::{triangle_contact,ADJACENT,DISJOINT,grid_face,face_units,lower,upper};
 import super::super::workgroup::seam::{Slot,SeamReport,MAX_FAN,
-    PENDING,MATCHED,TOPOLOGY,CONTACT,LIMIT};
+    PENDING,MATCHED,TOPOLOGY,CONTACT,LIMIT,NEEDS_RESIDUAL};
 import super::super::workgroup::split_face::{FaceSplit,Corner,SPLIT_OK};
 import super::super::workgroup::verify_split::{Neighbors,piece_id};
 
@@ -95,9 +95,15 @@ fn corner(v:u32,w:vec3f)->Corner {
     let pair=key(v);
     return Corner(point(v),pair.x,w,pair.y);
 }
-fn emit(i:u32)->bool {
-    let f=i%rows;
-    let part=i/rows;
+fn identifier(i:u32)->u32 {
+    @if(bench_chains) return select(piece_id(i,0u),work[base+i].live-1u,i>=rows);
+    @if(!bench_chains) return piece_id(i%rows,i/rows);
+}
+fn emit(i:u32,m:u32)->bool {
+    if i>=rows && work[base+i].live==0u {return true;}
+    let address=identifier(i);
+    let f=address>>6u;
+    let part=address&63u;
     let row=base/6u+f;
     if work[base+i].live==0u {
         if part==0u {
@@ -116,7 +122,7 @@ fn emit(i:u32)->bool {
         let u=id(following(c));
         let twin=find(u,v);
         if twin==INVALID {return false;}
-        adj[k]=piece_id((twin/3u)%rows,(twin/3u)/rows);
+        adj[k]=identifier(twin/3u);
         if seam(v,u) {
             let a=find(peer(v),peer(u));
             let b=find(peer(u),peer(v));
@@ -126,11 +132,17 @@ fn emit(i:u32)->bool {
             flags|=1u<<k;
         }
     }
-    let edge=atomicLoad(&work[base+3u*rows+f].touched);
+    var edge=atomicLoad(&work[base+3u*rows+f].touched);
+    var splits=u32(edge!=INVALID);
+    @if(bench_chains) if edge!=INVALID {
+        splits=edge>>2u;
+        edge=edge&3u;
+    }
     var pieces=vec3u(0u,1u,2u);
     if edge!=INVALID {
         let opp=(edge+2u)%3u;
-        pieces=select(vec3u(edge,3u,opp),vec3u(3u,(edge+1u)%3u,opp),part==1u);
+        pieces=vec3u(select(2u+part,edge,part==0u),
+                     select(3u+part,(edge+1u)%3u,part==splits),opp);
     }
     if part==0u {
         // Source corner order remains intact even when an incident
@@ -142,20 +154,27 @@ fn emit(i:u32)->bool {
             faces[row].corners[k]=corner(work[base+v].keep,w);
         }
         if edge!=INVALID {
-            let mid=id(3u*i+1u);
-            // Swap the same two weights on the reverse use. Recomputing
-            // 1-(1-t) here could create a discontinuity on a smooth edge.
-            let pair=work[base+mid].original.xy;
-            let weights=select(pair.yx,pair,work[base+mid].next==id(3u*i));
-            var w=vec3f();
-            w[edge]=weights.x;
-            w[(edge+1u)%3u]=weights.y;
-            faces[row].corners[3]=corner(mid,w);
+            var mid=id(3u*i+1u);
+            for (var j=0u;j<splits;j++) {
+                // Swap the same two weights on the reverse use. Recomputing
+                // 1-(1-t) here could create a discontinuity on a smooth edge.
+                let pair=work[base+mid].original.xy;
+                let weights=select(pair.yx,pair,work[base+mid].next==id(3u*i));
+                var w=vec3f();
+                w[edge]=weights.x;
+                w[(edge+1u)%3u]=weights.y;
+                faces[row].corners[3u+j]=corner(mid,w);
+                @if(bench_chains) mid=select(work[base+mid].keep,work[base+mid].kind,
+                                            work[base+mid].next==id(3u*i));
+            }
         }
-        faces[row].vertices=3u+u32(edge!=INVALID);
-        faces[row].count=1u+u32(edge!=INVALID);
+        faces[row].vertices=3u+splits;
+        faces[row].count=1u+splits;
         faces[row].status=SPLIT_OK;
         faces[row].reserved=0u;
+        @if(bench_loops) if prior[m].reserved!=0u {
+            faces[row].reserved=work[base+i].changed;
+        }
     }
     faces[row].pieces[part]=vec4u(pieces,flags);
     links[row].links[part]=adj;
@@ -183,14 +202,18 @@ fn check(m:u32,ctx:WorkgroupContext)->SeamReport {
     base=6u*m*cap;
     na=r.faces_a;
     rows=na+r.faces_b;
-    let n=select(rows,2u*rows,r.inserted!=0u);
+    let slots=select(rows,2u*rows,r.inserted!=0u);
+    // Child faces are packed in the chain experiment. Vertex IDs still
+    // span the original sparse range, including synthetic counterparts.
+    @if(bench_chains) let n=rows+2u*r.inserted;
+    @if(!bench_chains) let n=slots;
     if original.status!=CANDIDATES || !pair_current(original.job,&descs) ||
-            rows>cap || cap*arrayLength(&reports)>arrayLength(&links) ||
+            rows>cap || n>slots || cap*arrayLength(&reports)>arrayLength(&links) ||
             arrayLength(&work)/6u<arrayLength(&faces) {
         r.status=LIMIT;
         return r;
     }
-    for (var v=ctx.index;v<3u*n;v+=WORKGROUP_SIZE) {
+    for (var v=ctx.index;v<3u*slots;v+=WORKGROUP_SIZE) {
         atomicStore(&work[base+v].start,INVALID);
         atomicStore(&work[base+v].valence,0u);
     }
@@ -223,9 +246,9 @@ fn check(m:u32,ctx:WorkgroupContext)->SeamReport {
             work[base+dst].queue=i;
             dst++;
         }
-        if !emit(i) {fault=TOPOLOGY;}
+        if !emit(i,m) {fault=TOPOLOGY;}
     }
-    for (var v=ctx.index;v<3u*n;v+=WORKGROUP_SIZE) {
+    for (var v=ctx.index;v<3u*slots;v+=WORKGROUP_SIZE) {
         let s=base+v;
         let valence=atomicLoad(&work[s].valence);
         if v<3u*rows {
@@ -242,6 +265,10 @@ fn check(m:u32,ctx:WorkgroupContext)->SeamReport {
     let bad=reduce_max_u32(fault,ctx);
     storageBarrier();
     if bad!=0u {r.status=bad;return r;}
+
+    // Mixed plans go through the full verifier after residual cutting.
+    // They may not mask fallback at this stage.
+    @if(bench_loops) if r.reserved!=0u {r.status=NEEDS_RESIDUAL;return r;}
 
     // The old BVHs bound only the old triangles. Check the edited set
     // against actual new boxes on BOTH operands, including edited pairs.
@@ -280,5 +307,6 @@ fn prepared_zip(ctx:WorkgroupContext,@builtin(workgroup_id) group:vec3u) {
         // header. They do no cuts, subdivision or verification on a match.
         if r.status==MATCHED {candidates[m].status=RESOURCE;}
         reports[m]=r;
+        @if(bench_loops) reports[m].reserved=0u;
     }
 }

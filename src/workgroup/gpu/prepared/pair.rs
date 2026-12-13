@@ -258,6 +258,17 @@ impl PackedSolids {
 }
 
 impl Intersections {
+    #[cfg(feature = "workgroup-bench")]
+    #[doc(hidden)]
+    pub fn benchmark_residual(
+        &self,
+        e: &mut wgpu::CommandEncoder,
+        filter: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::Buffer, &wgpu::Buffer),
+    ) {
+        assert_eq!(self.candidates.len(), 1);
+        filter(e, self.candidates.reports(), self.faces());
+        self.exact.encode(e);
+    }
     /// Storage stride of a WESL TriangleCut.
     pub const CUT_BYTES: u64 = 496;
     pub fn encode(&self, e: &mut wgpu::CommandEncoder) {
@@ -385,6 +396,15 @@ impl Refinement {
     }
     pub fn encode(&self, e: &mut wgpu::CommandEncoder) {
         self.split.encode(e);
+        self.verify.encode(e);
+    }
+    #[cfg(feature = "workgroup-bench")]
+    #[doc(hidden)]
+    pub fn benchmark_verify(&self, e: &mut wgpu::CommandEncoder) {
+        // A mixed subdivision has moved corners. Never reuse original
+        // contact stamps for those rows. Its only job starts at row zero.
+        assert_eq!(self.split.len(), 1);
+        assert!(self.eligible_contacts.is_none());
         self.verify.encode(e);
     }
     /// Benchmark alternate verifiers against the same subdivision.
