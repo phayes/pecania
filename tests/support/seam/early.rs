@@ -483,7 +483,7 @@ pub(super) fn cavity() -> [Shape; 2] {
 #[test]
 #[ignore = "strict Metal"]
 fn exact_work_limit() {
-    let x = Experiment::new();
+    let mut x = Experiment::new();
     let s = make(16, 11, false);
     assert_eq!(s.each_ref().map(|m| m.faces.len()), [3840, 3840]);
     let cap = 8448;
@@ -524,4 +524,13 @@ fn exact_work_limit() {
     assert_eq!(matched.volumes, indexed.volumes);
     assert_eq!(audit::boundary(&matched.output[0], 1.).0, 64);
     correspondence(&matched, &s);
+
+    // The new schedules all retain exhaustive admission, unlike 3.6j.
+    for schedule in ["bvh", "once", "bvh_once"] {
+        x.lab.runtime = super::super::schedule(super::Runtime::new(&x.lab.d), schedule);
+        let limited = x.run(&s, Op::Difference, cap, Mode::Exact, false);
+        assert_eq!(limited.split, exact.split);
+        assert_eq!(limited.reports, exact.reports);
+        assert!(!limited.valid() && limited.output[0].faces.is_empty());
+    }
 }

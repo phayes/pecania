@@ -102,13 +102,13 @@ jobs complete. This historical comparison pins the widths. The
 [follow-up](boolean_validation.md) tested a size-aware policy on eleven
 workloads and promoted it on the strength of those results.
 
-For a subsequent verification experiment, first measure the cost of
-visiting boxes separately from the cost of exact comparisons. The
+The [verification experiment](fragment_verification.md) measured the
+cost of visiting boxes separately from exact comparisons. The
 [previous indexed schedule](boolean_seams.md#separate-verification-from-alignment)
-pruned work on unmodified inputs. For a mixed seam, use bounds that
-include every moved triangle and compare the complete candidate set
-to exhaustive verification. Retain both directions of the link and
-barrier checks even if sharing a symmetric predicate becomes possible.
+pruned work on unmodified inputs. For a mixed seam, the new benchmark
+expands queries to include moved triangles and compares the complete
+candidate stream to exhaustive verification. It keeps link and barrier
+checks in both directions when sharing the contact predicate.
 
 ```sh
 MOPMESH_WIDTHS=4 cargo test --locked --release --features workgroup-bench   --test flat_cuts rounds::validation_widths -- --include-ignored   --nocapture --test-threads=1 > widths.log 2>&1

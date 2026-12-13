@@ -411,44 +411,57 @@ fn profile() {
 fn mixed_collision_retries_originals() {
     let mut x = Experiment::new();
     let passes = Loops::new(&x.lab.d);
-    for schedule in ["default", "bvh"] {
-        x.lab.runtime = super::super::schedule(runtime(&x.lab.d, None), schedule);
-        collision_retry(&x, &passes);
-    }
-}
-
-fn collision_retry(x: &Experiment, passes: &Loops) {
+    let timer = super::super::Timer::new(&x.lab.d);
+    let repeats: usize = std::env::var("MOPMESH_RETRY").map_or(0, |v| v.parse().unwrap());
+    let mut schedules = ["default", "bvh", "once", "bvh_once"]
+        .map(|mode| (mode, super::super::schedule(runtime(&x.lab.d, None), mode)));
     let [a, b] = early::cavity();
     let shapes = [a, b.block([9.125, 7.75, 7.75], [9.5, 8.25, 8.25], false)];
-    let exact = x.run(&shapes, Op::Difference, 4200, Mode::Exact, true);
+    x.lab.runtime = schedules[0].1.clone();
+    let mut exact = x.run(&shapes, Op::Difference, 4200, Mode::Exact, true);
     let policy = BooleanCleanup {
         max_normal_change_degrees: 10.,
         ..policy()
     };
-    let out = x.run(
-        &shapes,
-        Op::Difference,
-        4200,
-        Mode::Loops(passes, policy),
-        true,
-    );
-    let (cuts, split) = out.residual.unwrap();
-    let m = out.seam.unwrap();
-    assert!(
-        cuts.count > 0 && cuts.count < m.candidates,
-        "{cuts:?} {m:?}"
-    );
-    assert_eq!(split.status, R::Failed, "{m:?} {split:?}");
-    assert_eq!(m.status, SeamStatus::Incomplete);
-    assert_eq!(out.split.status, R::Verified);
-    assert_eq!(out.split, exact.split);
-    assert_eq!(out.labels, exact.labels);
-    assert_eq!(out.reports, exact.reports);
-    assert!(
-        out.valid()
-            && out.output[0].faces == exact.output[0].faces
-            && out.output[0].xyz == exact.output[0].xyz
-    );
+    let mut witness = None;
+    for round in 0..=repeats {
+        if round == 1 {
+            exact.auxiliary.clear();
+        }
+        for (mode, schedule) in &schedules {
+            x.lab.runtime = schedule.clone();
+            let start = timer.start();
+            let out = x.run(
+                &shapes,
+                Op::Difference,
+                4200,
+                Mode::Loops(&passes, policy),
+                round == 0,
+            );
+            let t = timer.stop(&x.lab, start, false);
+            let (cuts, split) = out.residual.unwrap();
+            let m = out.seam.unwrap();
+            assert!(
+                cuts.count > 0 && cuts.count < m.candidates,
+                "{cuts:?} {m:?}"
+            );
+            assert_eq!(split.status, R::Failed, "{m:?} {split:?}");
+            let fault = (cuts, split.failure, split.second, m);
+            assert_eq!(*witness.get_or_insert(fault), fault);
+            assert_eq!(m.status, SeamStatus::Incomplete);
+            assert_eq!(out.split.status, R::Verified);
+            exact.same(&out);
+            eprintln!(
+                "RETRY,{round},{mode},{},{},{:.5},{:.5}",
+                split.checks, out.split.checks, t.verify, t.wall
+            );
+        }
+        if round > 0 {
+            schedules.rotate_left(1);
+        } else if std::env::var_os("MOPMESH_REVERSE").is_some() {
+            schedules.reverse();
+        }
+    }
 }
 
 #[test]

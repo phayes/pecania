@@ -89,8 +89,11 @@ saved 41% of total time on one dense mixed job by widening self-contact
 and orientation checks from 64 to 256 lanes within one workgroup.
 The [production default](docs/boolean_validation.md) now chooses 64,
 128 or 256 lanes based on face capacity, mesh count and device limits.
-[Fragment verification](docs/fragment_verification.md) spends about
-60–64% of its time on contact predicates on the dense pocket.
+In the [fragment verification experiments](docs/fragment_verification.md),
+testing each fragment pair for contact once and querying the prepared
+BVHs reduced total time on the dense mixed seam by 30%. Smaller cuts
+often ran fastest with a scan and one contact test per fragment pair.
+The public verifier still scans and tests both directions.
 **3.6m** will revisit correspondence across whole boundaries, including
 regions with no reliable anchors, before Checkpoint B.
 Include recapture and output checks when comparing the remaining
@@ -815,13 +818,16 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
   - [x] [Choose validation widths](docs/boolean_validation.md) across
     small, dense, sparse, batched and reused geometry. Keep one workgroup
     per mesh and all final checks.
-- [ ] **[Fragment verification before 3.6m](docs/fragment_verification.md).**
+- [x] **[Fragment verification before 3.6m](docs/fragment_verification.md).**
   - [x] 2a. Time traversal, link construction and exact contact separately.
   - [x] 2b. Compare the exhaustive scan with prepared BVHs for unchanged
     bounds and conservative current bounds after snapping. Check the full
     candidate set, directed links, barriers, winding and refusals.
-  - [ ] 2c. Test whether a symmetric predicate can be shared safely.
+  - [x] 2c. Test whether a symmetric predicate can be shared safely.
     Measure total time including index updates, memory and any retries.
+    The one-sided scan saved 5–22% on the exact workloads. Keep these
+    modes experimental pending a decision on work-limit diagnostics
+    and a measurement of when tree traversal pays for itself.
 - [ ] **3.6m. Whole-boundary matching after 3.6l.** Run both experiments
   on direct mesh Booleans with one workgroup per pair per stage.
   - [ ] Adapt [Biermann, Kristjansson and Zorin’s boundary refinement](https://cims.nyu.edu/gcl/papers/biermann2001abo.pdf#page=6).

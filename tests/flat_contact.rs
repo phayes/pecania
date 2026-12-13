@@ -105,21 +105,36 @@ fn contact_matches_integer_sat_and_shared_feature_rules() {
                    same: u32,
                    scale: [f32; 3],
                    refuse: bool| {
-        for (t, vs) in [(a, ids), (b, other)] {
-            for (p, id) in t.into_iter().zip(vs) {
-                let mut row = [0; 4];
-                for j in 0..3 {
-                    row[j] = (p[j] as f32 * scale[j]).to_bits();
-                }
-                row[3] = id;
-                rows.push(row);
-            }
-        }
-        expected.push(if refuse {
+        // Exercise the original labels and the verifier's relabeling
+        // in both directions, including the inverse shared-key map.
+        let local = [0, 1, 2];
+        let remap = |left: [u32; 3], right: [u32; 3]| {
+            std::array::from_fn(|j| {
+                left.iter().position(|&id| id == right[j]).unwrap_or(3 + j) as u32
+            })
+        };
+        let answer = if refuse {
             [5, 5]
         } else {
             [independent(a, b), same]
-        });
+        };
+        for pair in [
+            [(a, ids), (b, other)],
+            [(a, local), (b, remap(ids, other))],
+            [(b, local), (a, remap(other, ids))],
+        ] {
+            for (t, vs) in pair {
+                for (p, id) in t.into_iter().zip(vs) {
+                    let mut row = [0; 4];
+                    for j in 0..3 {
+                        row[j] = (p[j] as f32 * scale[j]).to_bits();
+                    }
+                    row[3] = id;
+                    rows.push(row);
+                }
+            }
+            expected.push(answer);
+        }
     };
     let mut seed = 512;
     for i in 0..1500 {
@@ -163,6 +178,27 @@ fn contact_matches_integer_sat_and_shared_feature_rules() {
             }
         }
     }
+    // Degeneracy, conflicting common IDs and a translated unit grid.
+    add(a, [a[0]; 3], [0, 1, 2], [3, 4, 5], 5, [1.; 3], true);
+    add(
+        a,
+        [a[1], a[0], a[2]],
+        [0, 1, 2],
+        [0, 1, 2],
+        5,
+        [1.; 3],
+        false,
+    );
+    let shift = |t: Tri| t.map(|p| p.map(|x| x + 8_388_640));
+    add(
+        shift(a),
+        shift([a[1], a[0], [0, -1, 0]]),
+        [0, 1, 2],
+        [1, 0, 3],
+        2,
+        [1.; 3],
+        false,
+    );
     // Use the whole signed positive range. The 32-bit case must
     // refuse without rounding the point onto the plane.
     for (k, refused) in [(29, false), (30, false), (31, true)] {

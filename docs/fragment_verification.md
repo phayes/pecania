@@ -155,3 +155,163 @@ MOPMESH_BENCH=1 MOPMESH_CASES=blocks1,blocks64,Pocket,bore8_32,bore32_32,bore64_
 MOPMESH_MIXED=6 cargo test --locked --release --features workgroup-bench --test flat_cuts fragment::mixed_schedules -- --ignored --nocapture --test-threads=1
 cargo test --locked --release --features workgroup-bench --test flat_cuts fragment::check -- --ignored --nocapture --test-threads=1
 ```
+
+## 2c. One exact contact evaluation per unordered pair
+
+**Both changes together saved 30% of the dense mixed Boolean.** On
+5,756 fragments, verification fell from 336 / 343 ms to 140 / 141 ms.
+Wall time fell from 668 / 678 ms to 471 / 475 ms. On 2,404 fragments
+the combined change saved 28%. The bore benefited from sharing the
+contact test while keeping the scan.
+
+The [four schedules](../tests/support/verification.rs) are benchmark
+options. The public runtime still runs the exhaustive directed verifier.
+
+| Mode | Traversal | Exact contact for a pair of distinct, non-twin pieces |
+|---|---|---|
+| `default` | Scan | Both directions |
+| `once` | Scan | Lower piece ID |
+| `bvh` | Guarded source trees | Both directions |
+| `bvh_once` | Guarded source trees | Lower piece ID |
+
+### End-to-end results
+
+Wall milliseconds on an M1 Max. Each cell shows the forward and reverse
+medians. These runs include output checks. See the [exact jobs and
+chains](fragment_sharing_timings.csv) and the [mixed seams and
+retry](fragment_seam_timings.csv) for all measurements.
+
+| Workload | Scan | Scan once | BVH | BVH once |
+|---|---:|---:|---:|---:|
+| Batch of 64 small cuts | 25.5 / 25.6 | 23.6 / 23.6 | 34.3 / 34.6 | 29.9 / 30.4 |
+| Local cut | 78.3 / 78.3 | 70.5 / 70.2 | 84.3 / 84.5 | 74.6 / 74.3 |
+| 64-sided bore | 184.8 / 184.6 | 145.2 / 144.8 | 225.3 / 225.6 | 184.8 / 184.8 |
+| Nine holes | 1,023.4 / 1,043.3 | 915.7 / 923.8 | 1,339.8 / 1,352.3 | 1,160.8 / 1,164.8 |
+| Nine carving cuts | 814.5 / 815.1 | 711.5 / 711.8 | 904.8 / 907.4 | 800.8 / 805.7 |
+| Dense pocket | 715.2 / 716.9 | 627.3 / 626.9 | 570.8 / 575.6 | 508.8 / 508.0 |
+| Mixed seam, 2,404 fragments | 232.4 / 233.9 | 191.8 / 192.4 | 191.4 / 192.4 | 168.1 / 168.3 |
+| Mixed seam, 5,756 fragments | 668.0 / 677.8 | 568.6 / 580.8 | 529.4 / 532.6 | 470.6 / 474.8 |
+| Rejected seam and exact retry | 630.5 / 618.0 | 536.9 / 528.4 | 556.4 / 540.5 | 497.0 / 491.6 |
+
+The one-sided scan saved **5–22%** on all 14 exact workloads that ran
+verification. The selection-only control reused a classified result
+and spent zero GPU time in verification. The dense pocket saved **29%**
+with both changes. Indexing hurt the bore and both chains compared
+with the one-sided scan. The bore has 288 source rows for 1,312 pieces.
+The pocket has 5,632 rows for 6,400 pieces. A large number of fragments
+alone is a poor reason to traverse the trees. The next scheduling test
+should vary source rows, pieces per row and spatial overlap independently.
+
+Reserved bytes were identical across all four modes for each exact
+workload, including 23,325,788 bytes for the pocket. This is the
+harness estimate of buffer space. It excludes shader registers and
+compiler-managed spills. The mixed tests reuse the original allocation
+for the BVH and add no verifier buffer.
+
+The retry test injects a collision into the proposed weld. All four
+schedules identified the same fault and retried the original operands.
+The one-sided variants reached 49,032 directed checks on the rejected
+proposal versus 44,754 for both directed controls. The successful retry
+needed 63,076 checks in every case. The published result matched an
+ordinary exact cut, including position bits, triangle indices and
+reports. Combined verification across the rejected proposal and retry
+fell from 285 / 279 ms to 155 / 152 ms. The whole operation saved
+20–21%. Retry validation is pinned to 64 lanes, as in the original
+collision test. Successful mixed seams use 256 validation lanes.
+All four modes use the same width for each case.
+
+### What can be shared
+
+An accepted result still needs **107,164 directed checks** on the
+dense mixed seam. Each fragment has its own three edge links and
+coincident twin slot. Both lanes compare construction keys and positions,
+match barrier flags, check winding, handle twins and verify crossing
+order. Both pay the directed visit and comparison charges. Only after
+all that does the higher piece ID skip the [contact call](../shaders/workgroup/verify_split.wesl).
+No lane writes its partner's data. The final group reduction collects
+any fault. A successful result requires every owner to finish.
+
+The [contact predicate](../shaders/workgroup/contact.wesl) uses a common
+integer grid chosen symmetrically, including the range check. Each
+triangle needs three different construction keys so that the two maps
+of shared vertices are inverses. For a shared edge, swapping triangles
+preserves coplanarity and whether their opposite vertices lie on the
+same side. With zero or one shared vertex, either plane can separate
+the triangles and both sets of relevant edges are tested. Swapping
+arguments only changes the order of those tests. Coincident triangles
+take the directed twin path without calling the predicate.
+
+The [Metal contact test](../tests/flat_contact.rs) runs each input with
+its original IDs and both orders of the verifier's local ID mapping.
+Cases include all shared counts, winding permutations, 1,500 random
+pairs, a translated grid near 8,388,640, degeneracies and signed grid
+overflow. The trace flags every actual contact call. An independent
+CPU pass compares each ordered ID and flag and checks per-lane totals.
+
+| Verified split | Directed checks | Original calls | Shared calls |
+|---|---:|---:|---:|
+| Coincident boxes | 456 | 432 | 216 |
+| 64-sided bore | 75,692 | 75,692 | 37,846 |
+| Dense pocket | 128,206 | 128,206 | 64,103 |
+| Dense mixed seam | 107,164 | 107,164 | 53,582 |
+
+[Parallel self-collision culling](https://min-tang.github.io/home/PSCC/files/pscc.pdf#page=5)
+removes duplicate candidate pairs earlier. Doing that here would lose
+the other side's link checks. [Al-Kharusi and Walker](https://orca.cardiff.ac.uk/id/eprint/123194/1/main3.pdf#page=12)
+report worse GPU lane utilization with half neighbor lists in a different
+application. Our measurements also show why it is important to time the
+full operation. Halving contact calls gave a smaller reduction in time.
+
+### Refusals and resource costs
+
+- An incoming piece with two equal construction keys is malformed.
+  The one-sided modes reject it as `Resource` in preflight. The ordinary
+  verifier continues into the directed checks.
+- With enough budget, the earliest failing contact must be owned by
+  the lower ID. A higher piece may now run farther before the group
+  rejects the result, so the count of checks on failure may increase.
+- When an owner exhausts its budget, the reverse lane could have
+  reported the intersection first. The one-sided path can instead
+  report `WorkLimit` or another fault. Neither result permits selection.
+  A test caps the trace at eight comparisons per lane to exercise the
+  same exhaustion path on touching cubes. This is a deliberate stress
+  test of error reporting. The normal directed cap remains 32,768.
+- The timed shaders use one 256-lane workgroup per pair for verification.
+  Sharing a predicate needs no extra buffer, atomic operation, group
+  barrier or dispatch. The guarded traversal reads two additional
+  existing buffers and reduces its expansion using the existing workgroup
+  scratch. The trace buffer is exclusive to the correctness tests.
+
+Before changing the public verifier, decide whether the same diagnostic
+is required on exhausted jobs. If it is, measure a directed replay of
+the refused job, including the cost of reaching the limit twice. This
+would be a separate experiment. [Belgrod et al.](https://www.dbelgrod.com/publication/ccd-parallel-architectures/ccd-parallel-architectures.pdf#page=10)
+discard and retry overflowing collision work in smaller batches. Our
+one-workgroup limit and requirement to preserve the first witness
+make the replay a different scheduling problem.
+
+### Reproducing the four-way comparison
+
+Use a release build with strict Metal math and fast math off. These runs
+were made on an M1 Max on AC power. The first sample per mode is a
+warmup for compilation and detailed correctness comparisons. Each run
+then rotates the mode order for eight rounds. The second run reverses
+the starting order. The exact harness also reverses the case order every
+two rounds. Chain times sum the nine operations in a round before taking
+the median. The mixed and retry timings include **both** proposal and
+fallback verification, even when fallback is masked.
+
+```sh
+unset MOPMESH_REVERSE
+export MOPMESH_MODES=default,bvh,once,bvh_once
+export MOPMESH_CASES=blocks1,blocks64,Pocket,bore8_32,bore32_32,bore64_32,bore64_128,Local,Disjoint,Batch,Mixed,Reuse,Select,Chains
+for direction in forward reverse
+do
+    if [ "$direction" = reverse ]; then export MOPMESH_REVERSE=1; fi
+    MOPMESH_BENCH=1 MOPMESH_REPEATS=8 cargo test --locked --release --features workgroup-bench --test flat_cuts verification::profile -- --ignored --nocapture --test-threads=1 > "exact-$direction.log" 2>&1
+    MOPMESH_MIXED=8 cargo test --locked --release --features workgroup-bench --test flat_cuts fragment::mixed_schedules -- --ignored --nocapture --test-threads=1 > "loops-$direction.log" 2>&1
+    MOPMESH_RETRY=8 cargo test --locked --release --features workgroup-bench --test flat_cuts mixed_collision_retries_originals -- --ignored --nocapture --test-threads=1 > "retry-$direction.log" 2>&1
+done
+python3 -B tools/boolean_verification.py exact-forward.log exact-reverse.log
+python3 -B tools/boolean_verification.py --seams loops-forward.log loops-reverse.log retry-forward.log retry-reverse.log
+```

@@ -134,7 +134,7 @@ fn unchanged(faces: Splits, row: u32) -> bool {
 
 // Treat common features as shared only if the exact construction
 // key agrees. A rounded coincidence of unrelated points is a fault.
-fn compare(a: Fragment, b: Fragment, other: u32, same: bool, faces: Splits, rows: vec2u, state: ptr<function,Check>) -> u32 {
+fn compare(a: Fragment, b: Fragment, owner: u32, other: u32, same: bool, faces: Splits, rows: vec2u, state: ptr<function,Check>) -> u32 {
     let p = array(a.t.a,a.t.b,a.t.c);
     let q = array(b.t.a,b.t.b,b.t.c);
     var ids = vec3u(3u,4u,5u);
@@ -187,7 +187,11 @@ fn compare(a: Fragment, b: Fragment, other: u32, same: bool, faces: Splits, rows
             }
         }
     }
-    // Keep link, key, barrier, winding and budget checks in both modes.
+    // Keep both directions for all topology, crossing and budget checks.
+    // With distinct local keys the two shared-ID maps are inverses.
+    // Only the smaller piece ID needs to evaluate symmetric contact.
+    @if(bench_one_contact)
+    if owner > other { return 0u; }
     @if(bench_contact_reuse)
     if same && rows.x != rows.y && unchanged(faces,rows.x) && unchanged(faces,rows.y) {
         eligible++;
@@ -199,7 +203,10 @@ fn compare(a: Fragment, b: Fragment, other: u32, same: bool, faces: Splits, rows
         probe_counts.z++;
     }
     @if(bench_fragment_trace)
-    { contact_calls++; }
+    {
+        contact_calls++;
+        trace[trace_slot].y |= 0x80000000u;
+    }
     let relation = triangle_contact(a.t,b.t,vec3u(0u,1u,2u),ids,true);
     if relation == UNRESOLVED { return UNKNOWN; }
     if relation != select(DISJOINT,ADJACENT,matches_count != 0u) { return INTERSECTION; }
@@ -261,6 +268,8 @@ fn guard_radius(src: SourceTriangle, box: Box_3d_f32) -> u32 {
 var<private> lane: u32;
 @if(bench_fragment_trace)
 var<private> contact_calls: u32;
+@if(bench_fragment_trace)
+var<private> trace_slot: u32;
 @if(bench_fragment_trace)
 @id(1008) override TRACE_STEPS: u32 = 262144u;
 
@@ -354,10 +363,11 @@ fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32, early: bool,
             {
                 let slot = 2u*WORKGROUP_SIZE + *tests*WORKGROUP_SIZE + lane;
                 if slot >= arrayLength(&trace) { result.fault = TOO_MUCH; return result; }
+                trace_slot = slot;
                 trace[slot] = vec2u(piece_id(i,k),piece_id(j,l));
             }
             *tests += 1u;
-            let f = compare(a,b,piece_id(j,l),same,faces,vec2u(r.base+i,row),&result);
+            let f = compare(a,b,piece_id(i,k),piece_id(j,l),same,faces,vec2u(r.base+i,row),&result);
             if f != 0u {
                 result.fault = f;
                 result.other = j;
@@ -433,6 +443,13 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
                 for (var k = 0u; k < m; k++) {
                     let t = (*faces)[row].pieces[k];
                     if any(t.xyz >= vec3u(n)) || t.w > 7u { fault = 1u; break; }
+                    @if(bench_one_contact)
+                    {
+                        let x = corner_key((*faces)[row].corners[t.x]);
+                        let y = corner_key((*faces)[row].corners[t.y]);
+                        let z = corner_key((*faces)[row].corners[t.z]);
+                        if all(x == y) || all(x == z) || all(y == z) { fault = 1u; break; }
+                    }
                 }
             }
         }

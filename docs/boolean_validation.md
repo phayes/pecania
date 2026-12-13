@@ -104,23 +104,18 @@ Reserving at most 64 faces for a known small mesh selects 64 lanes.
 The [field benchmark](../tests/flat_field.rs) checks every
 report, vertex and index across all modes, including timed rounds.
 
-## What to measure next
+## Follow-up on fragment verification
 
-First isolate the time spent visiting boxes from the time spent
-checking actual triangle pairs, following the breakdown in
+The [single-workgroup experiment](fragment_verification.md) separated
+box traversal from contact tests, following the breakdown in
 [gProximity](https://gamma-web.iacs.umd.edu/GPUCOL/gProximity.pdf).
-The [indexed experiment](boolean_seams.md#separate-verification-from-alignment)
-already demonstrated a saving on unmodified operands. Compare the
-candidate set against the exhaustive scan. Reuse a source BVH only
-when its boxes provably contain the current fragments. For snapped
-seams, compare [incremental updates to the bounds](https://fileadmin.cs.lth.se/graphics/research/papers/dbvh2005/dbvh_cg06.pdf)
-with indexing moved rows separately.
-
-Then try [ordering queries by leaf and eliminating duplicate work](https://developer.nvidia.com/blog/thinking-parallel-part-ii-tree-traversal-gpu/).
-Only share a symmetric geometric decision after testing both argument
-orders, including unresolved cases. Each fragment still needs directed
-links, seam flags, winding checks and deterministic failure reporting.
-Include scratch, synchronization and retries in the comparison.
+It extended the [indexed experiment](boolean_seams.md#separate-verification-from-alignment)
+to moved seams by conservatively expanding queries. It also tested
+[eliminating duplicate work](https://developer.nvidia.com/blog/thinking-parallel-part-ii-tree-traversal-gpu/)
+while retaining directed topology checks. The remaining issues include
+fault reporting at the work limit and choosing an index when it pays.
+For large, isolated moves, [incremental updates to the bounds](https://fileadmin.cs.lth.se/graphics/research/papers/dbvh2005/dbvh_cg06.pdf)
+or indexing moved rows separately could reduce unnecessary visits.
 
 ## Reproduce
 

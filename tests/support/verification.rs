@@ -297,19 +297,40 @@ fn variants(root: &str, name: &str, features: &[&str]) -> String {
         .to_string()
 }
 
+fn verifier_shader(indexed: bool, once: bool, trace: bool) -> String {
+    let mut features = Vec::new();
+    if trace {
+        features.push("bench_fragment_trace");
+    }
+    if once {
+        features.push("bench_one_contact");
+    }
+    if indexed {
+        features.push("bench_indexed_verify");
+        variants(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shaders"),
+            "seam_verify",
+            &features,
+        )
+    } else {
+        variants(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
+            "kernels::prepared_verify",
+            &features,
+        )
+    }
+}
+
 fn schedule(
     runtime: mopmesh::workgroup::gpu::Runtime,
     mode: &str,
 ) -> mopmesh::workgroup::gpu::Runtime {
     match mode {
         "default" => runtime,
-        "bvh" => {
-            let code = variant_shader(
-                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shaders"),
-                "seam_verify",
-                "bench_indexed_verify",
-            );
-            benchmark::fragment_verifier(runtime, &code, true).unwrap()
+        "bvh" | "once" | "bvh_once" => {
+            let indexed = mode.starts_with("bvh");
+            let code = verifier_shader(indexed, mode.ends_with("once"), false);
+            benchmark::fragment_verifier(runtime, &code, indexed).unwrap()
         }
         _ => panic!("unknown schedule {mode}"),
     }
@@ -633,7 +654,7 @@ fn profile() {
                     },
                 );
             }
-            if mode == "bvh" {
+            if matches!(mode, "bvh" | "once" | "bvh_once") {
                 return (
                     mode.to_owned(),
                     Lab {
