@@ -2,8 +2,10 @@
 // Dispatch one invocation per point after the prepared surface is built.
 import mopmesh::workgroup::prepared::{
     PreparedDesc, FaceFeatures, PointJob, FEATURES, INDEX,
-    nearest, feature_mask, normal_area, prepared_status,
+    nearest, feature_mask, normal_area, prepared_status, snapshot_matches,
 };
+import mopmesh::workgroup::layout::mesh_desc;
+import mopmesh::workgroup::smooth::VertexReport;
 import mopmesh::workgroup::projection::{HIT, EMPTY, SourceTriangle, RESOURCE};
 import mopmesh::workgroup::spatial::surface_bounds;
 import nibe_gpu::spatial::bvh::BvhNode;
@@ -72,4 +74,23 @@ fn bounds(@builtin(global_invocation_id) pos: vec3u) {
         b.high = root.high;
     }
     boxes[i] = b;
+}
+
+@if(mesh_read_only)
+@group(0) @binding(7) var<storage, read> mesh: array<u32>;
+@else
+@group(0) @binding(7) var<storage, read_write> mesh: array<u32>;
+@group(0) @binding(8) var<storage, read> positions: array<VertexReport>;
+@group(0) @binding(9) var<storage, read_write> current: array<u32>;
+
+// Check the indexed path. Supply one complete row of each binding
+// per validated mesh and consume only those current[] entries.
+@compute @workgroup_size(64)
+fn check_current(@builtin(global_invocation_id) pos: vec3u) {
+    let i = pos.x;
+    if i >= arrayLength(&surfaces) || i >= arrayLength(&current) || i >= arrayLength(&positions) { return; }
+    let d = surfaces[i];
+    let status = prepared_status(d,d.epoch,INDEX,arrayLength(&triangles),arrayLength(&nodes));
+    current[i] = u32((status == HIT || status == EMPTY)
+                  && snapshot_matches(mesh_desc(&mesh,i),positions[i],d));
 }

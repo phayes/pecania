@@ -70,6 +70,7 @@ pub struct Preparation {
     face_limit: u32,
     features: bool,
     indexed: bool,
+    refit: bool,
 }
 
 /// Bytes in each binding, including a dummy row where necessary.
@@ -99,6 +100,7 @@ impl Preparation {
             face_limit,
             features: false,
             indexed: false,
+            refit: false,
         }
     }
 
@@ -113,6 +115,16 @@ impl Preparation {
     #[must_use]
     pub fn with_index(mut self) -> Self {
         self.indexed = true;
+        self
+    }
+
+    /// Build an index and reuse its branch plan on later captures
+    /// when topology and the usable face sequence still match.
+    /// Otherwise rebuild automatically, independently per mesh.
+    #[must_use]
+    pub fn with_refit(mut self) -> Self {
+        self.indexed = true;
+        self.refit = true;
         self
     }
 
@@ -210,7 +222,9 @@ impl GpuBatch {
             ranges.push([
                 offset,
                 capacity,
-                (2 * u32::from(options.features)) | (4 * u32::from(options.indexed)),
+                (2 * u32::from(options.features))
+                    | (4 * u32::from(options.indexed))
+                    | (8 * u32::from(options.refit)),
             ]);
             // Disjoint face capacities together fit the layout's row count.
             offset += capacity;

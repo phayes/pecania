@@ -57,9 +57,42 @@ shows how to use the buffers without reading back. Compile with
 The [GPU checks](../tests/flat_prepared.rs) compare the BVH with a
 scan and a double-precision reference. They cover skipped faces, ties,
 an exact limit, nonzero offsets, stale jobs and a failed recapture.
-The first index uses equal keys and rebuilds on each capture.
-Solid queries, refit across captures, other build orders
-and the layout comparison below remain planned.
+The first index uses equal keys in face order. Solid queries, other
+build orders and the layout comparison below remain planned.
+
+### Refresh after moving vertices
+
+`Preparation::with_index()` rebuilds every time. Use `with_refit()`
+to build the same index and let each mesh reuse its branch plan.
+Publish the updated positions and call `prepared.encode` again. The
+GPU refreshes all triangles, features, leaf boxes and internal bounds.
+The planning dispatch skips branch construction for an eligible mesh.
+Both options reserve the same bytes and record the same dispatches.
+
+The GPU checks for a successful nonempty index with matching
+position field ID, topology revision, live vertex and face counts,
+face base and leaf range. The revision covers edge changes.
+A sparse tree also checks each compacted face ID against
+the previous slot before overwriting it. This catches one triangle
+collapsing while another becomes usable. Compare the restrictions
+on active primitives in [Vulkan updates](https://docs.vulkan.org/spec/latest/chapters/accelstructures.html).
+With a different mapping,
+after a failed capture or when any other check fails, build a new
+plan. `PreparedReport::refitted` records the decision. WESL callers
+request `INDEX | REFIT` and can check `ready & REFIT` after success.
+
+The Rust handle keeps the allocations together. **WESL callers must
+retain the same descriptor, item and branch buffers across captures**
+and prevent external writes. Shaders cannot check buffer identity
+or detect a substituted plan of the correct size.
+
+For current geometry, compare `report.matches(&live_desc, positions)`
+or WESL `snapshot_matches` using the latest position report and live
+descriptor **for the same mesh and allocation**. An old generation
+fails even if the topology revision is unchanged. Check the requested
+epoch separately. [The GPU test](../tests/support/prepared_refit.rs)
+compares node words with a full rebuild across ten captures and checks
+that unrelated meshes in the batch can still refit.
 
 ### Pick a face or list box candidates
 

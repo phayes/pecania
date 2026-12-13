@@ -702,9 +702,9 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     [independent CPU reference on Metal](tests/flat_prepared.rs).
   - [x] [Pick a face and list overlapping triangle boxes](docs/prepared_geometry.md#pick-a-face-or-list-box-candidates).
     Test endpoint ties, touching boxes, counting and capacity retry.
-  - [ ] Preserve source identities, face normals and areas. Track snapshot,
-    topology and position changes through reuse, refit and rebuild.
-    Compare expanded and indexed snapshots before fixing the public layout.
+  - [x] Preserve source identities, face normals and areas. Track snapshot,
+    topology and position changes through [reuse, refit and rebuild](docs/prepared_geometry.md#refresh-after-moving-vertices).
+  - [ ] Compare expanded and indexed snapshots before fixing the public layout.
   - [ ] Benchmark [Nibe BVH](docs/prepared_geometry.md#reuse-nibes-bvh)
     build and query ordering. Confirm triangle intersections among
     overlapping boxes.

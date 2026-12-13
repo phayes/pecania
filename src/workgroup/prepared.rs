@@ -1,5 +1,8 @@
 //! Prepared surface descriptors and query rows shared with WESL.
-use super::{INVALID, ProjectedVertex, ProjectionStatus, SurfaceReport, report::decode_words};
+use super::{
+    INVALID, MeshDesc, ProjectedVertex, ProjectionStatus, SurfaceReport, VertexReport,
+    report::decode_words,
+};
 
 /// State of a prepared slot or a spatial query.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,17 +52,38 @@ pub struct PreparedReport {
     /// Offset and leaf count in the node binding, when indexed.
     pub tree: Option<(u32, u32)>,
     pub has_features: bool,
+    /// The branch plan was reused and all boxes recomputed.
+    pub refitted: bool,
 }
 
 impl PreparedReport {
     pub const BYTES: usize = 64;
+
+    /// Compare the latest reports for one mesh in one allocation.
+    /// This checks whether the captured source is still current.
+    /// Check the capture epoch separately for retained query results.
+    pub fn matches(self, mesh: &MeshDesc, positions: VertexReport) -> bool {
+        let (Some(capture), VertexReport::Positions(p)) = (self.capture, positions) else {
+            return false;
+        };
+        matches!(self.status, QueryStatus::Hit | QueryStatus::Empty)
+            && self.epoch != 0
+            && capture.face_base == mesh.face_base
+            && capture.faces == mesh.face_count
+            && p.revision == mesh.revision
+            && p.vertices == mesh.vertex_count
+            && positions == capture.source
+    }
 
     /// Decode a completed slot. Refuse uninitialized or pending rows.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let words = decode_words::<16>(bytes)?;
         let [offset, leaves, epoch, ready, state] = words[11..].try_into().ok()?;
         let status = QueryStatus::decode(state)?;
-        if epoch == 0 || ready & !7 != 0 {
+        if epoch == 0
+            || ready & !15 != 0
+            || (ready & 8 != 0 && (ready & 4 == 0 || status != QueryStatus::Hit || epoch == 1))
+        {
             return None;
         }
         let capture = if words[..13].iter().all(|&w| w == 0) {
@@ -101,6 +125,7 @@ impl PreparedReport {
             capture,
             tree: (ready & 4 != 0).then_some((offset, leaves)),
             has_features: ready & 2 != 0,
+            refitted: ready & 8 != 0,
         })
     }
 }

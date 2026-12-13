@@ -2,7 +2,8 @@
 // with its triangle, feature and node buffers. See docs/prepared_geometry.md.
 import nibe_gpu::spatial::bvh::{Bvh, BvhNode, bvh_node_count, bvh_nearest, bvh_nearest_step, bvh_nearest_accept};
 import nibe_gpu::geom::box::Box_3d_f32;
-import super::layout::{INVALID, attribute_rows_fit};
+import super::layout::{INVALID, MeshDesc, attribute_rows_fit};
+import super::smooth::{VertexReport, positions_ready};
 import super::triangle::point_supported;
 import super::surface::{SurfaceReport, surface_status};
 import super::projection::{
@@ -13,6 +14,8 @@ import super::projection::{
 public const SNAPSHOT = 1u;
 public const FEATURES = 2u;
 public const INDEX = 4u;
+// Requested to allow plan reuse. Set on output only for an actual refit.
+public const REFIT = 8u;
 public const STALE = 6u;
 public const EXHAUSTED = 7u;
 
@@ -26,6 +29,18 @@ public struct PreparedDesc {
 
 public alias Prepared = ptr<storage, array<PreparedDesc>, read>;
 public alias Nodes = ptr<storage, array<BvhNode>, read>;
+
+// Compare live reports for the same mesh in the same allocation. A
+// snapshot may still answer original-surface queries after this fails.
+// Call prepared_status first to check the epoch and required bindings.
+public fn snapshot_matches(mesh: MeshDesc, p: VertexReport, d: PreparedDesc) -> bool {
+    let r = d.capture;
+    return (d.status == HIT || d.status == EMPTY) && d.status == r.status
+        && (d.ready & SNAPSHOT) != 0u && d.epoch != 0u
+        && r.base == mesh.face_base && r.faces == mesh.face_count
+        && positions_ready(mesh,r.source) && positions_ready(mesh,p)
+        && p.id == r.source.id && p.generation == r.source.generation;
+}
 
 // Local source vertex IDs in corner order and packed directed edges.
 // Entry i starts at vertices[i]. The two scalar words are reserved.

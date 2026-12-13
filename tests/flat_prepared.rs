@@ -4,6 +4,8 @@
 mod app;
 #[path = "support/closest.rs"]
 mod closest;
+#[path = "support/prepared_refit.rs"]
+mod refit;
 #[path = "support/prepared_spatial.rs"]
 mod spatial;
 

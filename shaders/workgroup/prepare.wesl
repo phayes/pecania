@@ -1,6 +1,9 @@
 // One linear workgroup per mesh, all lanes. Order these dispatches
 // around capture_surface. All bound arrays are disjoint. The matching
 // validated topology must stay fixed through gather_surface.
+// REFIT callers retain the same descriptors, items and branch plan
+// across captures without external writes. Shaders can check ranges
+// and revisions but cannot detect a substituted buffer.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
@@ -11,10 +14,10 @@ import nibe_gpu::spatial::bvh_build::{BvhItem, BvhBranch, bvh_build_plan, bvh_re
 import super::layout::{INVALID, MeshWords, mesh_desc_checked_rows, attribute_rows_fit, face_edges};
 import super::query::face_corners;
 import super::projection::{Surface, SourceTriangle, HIT, EMPTY, RESOURCE};
-import super::surface::{SurfaceReports, surface_status};
+import super::surface::{SurfaceReport, SurfaceReports, surface_status};
 import super::smooth::positions_ready;
 import super::prepared::{
-    PreparedDesc, FaceFeatures, SNAPSHOT, FEATURES, INDEX, EXHAUSTED, projection_bounds,
+    PreparedDesc, FaceFeatures, SNAPSHOT, FEATURES, INDEX, REFIT, EXHAUSTED, projection_bounds,
 };
 
 public alias DescriptorsOut = ptr<storage, array<PreparedDesc>, read_write>;
@@ -37,12 +40,19 @@ const FITTING = 0x80000002u;
 public fn begin_snapshot(m: u32, out: DescriptorsOut, ctx: WorkgroupContext) {
     if ctx.index != 0u || m >= arrayLength(out) { return; }
     var d: PreparedDesc;
-    d.epoch = (*out)[m].epoch;
+    let previous = (*out)[m];
+    d.epoch = previous.epoch;
     if d.epoch == INVALID {
         d.status = EXHAUSTED;
     } else {
         d.epoch++;
         d.status = CAPTURING;
+        // Keep only a completed index as a refit candidate. No ready
+        // bits survive. Queries cannot observe the old capture as live.
+        if previous.status == HIT && (previous.ready & INDEX) != 0u {
+            d.capture = previous.capture;
+            d.tree = previous.tree;
+        }
     }
     (*out)[m] = d;
 }
@@ -61,6 +71,10 @@ public fn gather_surface(mesh: MeshWords, m: u32, reports: SurfaceReports, trian
     let ids = (reserve.requested & FEATURES) != 0u;
     let checked = mesh_desc_checked_rows(mesh,m);
     let desc = checked.desc;
+    let previous = d;
+    d.capture = SurfaceReport();
+    d.tree = bvh_view(0u,0u);
+    var refit = false;
     var count = 0u;
     if d.status == CAPTURING && m < arrayLength(reports) {
         d.capture = (*reports)[m];
@@ -69,13 +83,19 @@ public fn gather_surface(mesh: MeshWords, m: u32, reports: SurfaceReports, trian
         if m >= arrayLength(reservations) { d.status = RESOURCE; }
         if d.status == HIT || d.status == EMPTY {
             if !checked.ok || !positions_ready(desc,r.source) || desc.face_base != r.base
-                || desc.face_count != r.faces || (reserve.requested & ~(SNAPSHOT|FEATURES|INDEX)) != 0u
+                || desc.face_count != r.faces || (reserve.requested & ~(SNAPSHOT|FEATURES|INDEX|REFIT)) != 0u
+                || (!indexed && (reserve.requested & REFIT) != 0u)
                 || (ids && !attribute_rows_fit(r.base,r.faces,arrayLength(features)))
                 || (indexed && (r.usable > reserve.capacity
                     || !attribute_rows_fit(reserve.offset,r.usable,arrayLength(items)))) {
                 d.status = RESOURCE;
             } else {
                 count = r.faces;
+                let old = previous.capture;
+                refit = (reserve.requested & REFIT) != 0u && d.status == HIT
+                    && old.status == HIT && positions_ready(desc,old.source)
+                    && old.source.id == r.source.id && old.base == r.base && old.faces == r.faces
+                    && previous.tree.offset == reserve.offset && previous.tree.count == r.usable;
             }
         }
     } else if d.status != EXHAUSTED {
@@ -86,6 +106,7 @@ public fn gather_surface(mesh: MeshWords, m: u32, reports: SurfaceReports, trian
     let compact = broadcast_u32(u32(indexed && faces != d.capture.usable),0u,ctx) != 0u;
     var emitted = 0u;
     var usable = 0u;
+    var changed = 0u;
     for (var first = 0u; first < faces; first += WORKGROUP_SIZE) {
         let f = first + ctx.index;
         var t: SourceTriangle;
@@ -106,10 +127,15 @@ public fn gather_surface(mesh: MeshWords, m: u32, reports: SurfaceReports, trian
         }
         if indexed && live != 0u && dst < d.capture.usable {
             let b = projection_bounds(t);
+            // Compact ranks are unique. Each writer checks its own
+            // previous slot before replacing it. With all faces live
+            // and equal counts the ordering is necessarily unchanged.
+            if compact && refit && (*items)[reserve.offset + dst].id != f { changed = 1u; }
             (*items)[reserve.offset + dst] = BvhItem(b.low,f,b.high,0u);
         }
     }
     let total = reduce_sum_u32(usable,ctx);
+    if compact { changed = reduce_sum_u32(changed,ctx); }
     let missing = scratch_max_missing(ctx);
     storageBarrier();
     if ctx.index == 0u && m < arrayLength(out) {
@@ -122,6 +148,9 @@ public fn gather_surface(mesh: MeshWords, m: u32, reports: SurfaceReports, trian
                     d.tree = bvh_view(reserve.offset,d.capture.usable);
                     if d.tree.count == 0u {
                         d.ready |= INDEX;
+                    } else if refit && changed == 0u {
+                        d.ready |= REFIT;
+                        d.status = FITTING;
                     } else {
                         d.status = PLANNING;
                     }
