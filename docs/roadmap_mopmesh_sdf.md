@@ -306,6 +306,8 @@ surface error, GPU time and memory at matched resolutions.
 
 ### 3.6f. Field composition and smooth blending
 
+[Implementation and measurements](field_composition.md)
+
 Evaluate both operands at the same points in a common frame and units.
 Align sample spacing and padding when using grids. For negative-inside fields use `min(a,b)` for union,
 `max(a,b)` for intersection and `max(a,-b)` for A minus B. Swap the

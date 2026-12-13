@@ -743,10 +743,10 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
   [Compared both extractors](docs/field_extraction.md) on identical
   grids. Default to checked Marching Cubes. Offer Surface Nets for
   lower cost. Refuse unproved trilinear configurations.
-- [ ] **3.6f. [Field composition and smooth blending](docs/roadmap_mopmesh_sdf.md#36f-field-composition-and-smooth-blending).**
-  Combine analytic shapes, caller-supplied samples and on-demand
-  distances from prepared solids. Blend a mesh with a sphere without
-  storing a distance volume. Vary blend width independently of cell size.
+- [x] **3.6f. [Field composition and smooth blending](docs/roadmap_mopmesh_sdf.md#36f-field-composition-and-smooth-blending).**
+  [Blend fields](docs/field_composition.md) from analytic shapes, grids
+  and on-demand prepared distances. Tested bridge formation, singular
+  contacts and sampling failures across widths and cell sizes.
 - [ ] **3.6g. [Draped envelopes](docs/roadmap_mopmesh_sdf.md#36g-draped-envelopes-and-morphological-closing-optional) (optional).**
   Compare smooth union with morphological closing on separated spheres.
   Measure bridging, outer shape and detail loss. This experiment does

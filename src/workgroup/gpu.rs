@@ -43,10 +43,12 @@ mod growth;
 mod legalize;
 mod prepared;
 pub use prepared::{
+    BlendPass, ComposedFields, OverlapPass, Preparation, PreparedStorage, PreparedSurface,
+};
+pub use prepared::{
     BooleanOutput, BooleanPass, FieldOutput, FieldPass, Intersections, PreparedPair, PreparedSolid,
     Refinement,
 };
-pub use prepared::{OverlapPass, Preparation, PreparedStorage, PreparedSurface};
 mod readback;
 mod relax;
 mod remesh;
@@ -637,6 +639,7 @@ impl Operation {
             Self::Prepared(prepared::Stage::Certify) => super::BooleanReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Extract) => super::FieldReport::BYTES / 4,
             Self::Prepared(prepared::Stage::CheckField) => super::FieldReport::BYTES / 4,
+            Self::Prepared(prepared::Stage::Compose) => super::BlendReport::BYTES / 4,
             Self::Prepared(_) => super::PreparedReport::BYTES / 4,
             Self::CaptureSurface => SurfaceReport::WORDS,
             Self::ProjectVertices => ProjectionReport::WORDS,
@@ -680,7 +683,8 @@ impl Operation {
                 | prepared::Stage::Verify
                 | prepared::Stage::Select
                 | prepared::Stage::Index
-                | prepared::Stage::Extract,
+                | prepared::Stage::Extract
+                | prepared::Stage::Compose,
             ) => 32 + (4 * u64::from(lanes)).next_multiple_of(16),
             Self::Prepared(_) => 0,
             Self::Simplify(Stage::Prepare | Stage::Finish) | Self::PublishProjection => 0,
@@ -717,7 +721,8 @@ impl Operation {
                 | prepared::Stage::Verify
                 | prepared::Stage::Select
                 | prepared::Stage::Index
-                | prepared::Stage::Extract,
+                | prepared::Stage::Extract
+                | prepared::Stage::Compose,
             ) => config.with_scratch_words(lanes),
             Self::Prepared(_) => config,
             Self::Remesh(stage) => {
@@ -1174,6 +1179,7 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Prepared(prepared::Stage::Raycast),
         Operation::Prepared(prepared::Stage::Overlaps),
         Operation::Prepared(prepared::Stage::Contacts),
+        Operation::Prepared(prepared::Stage::Compose),
         Operation::Prepared(prepared::Stage::CheckField),
         Operation::Prepared(prepared::Stage::Extract),
         Operation::Prepared(prepared::Stage::Certify),

@@ -172,13 +172,18 @@ public fn extract(m: u32,jobs: Grids,values: Values,offsets: Offsets,
         r.first=bad>>4u;
         n=0u;
     }
+    // Keep neighboring cells together in the emitted face order.
+    // The certification BVH groups consecutive faces in this order.
+    let chunk=(n+WORKGROUP_SIZE-1u)/WORKGROUP_SIZE;
+    let begin=chunk*ctx.index;
+    let stop=begin+chunk;
     var nv=0u;
     var nf=0u;
     var active_cells=0u;
     var sheets=0u;
     var tunnels=0u;
     failure=EMPTY;
-    for (var i=ctx.index;i<n;i+=WORKGROUP_SIZE) {
+    for (var i=begin;i<min(stop,n);i++) {
         let p=coordinates(g,i);
         if any(p+vec3u(1u)>=g.size) { continue; }
         let c=contours(cell(g,p,values),g.method);
@@ -220,11 +225,11 @@ public fn extract(m: u32,jobs: Grids,values: Values,offsets: Offsets,
     if ctx.index==0u && m<arrayLength(sizes) { (*sizes)[m]=count; }
     if r.status!=INDEXED { n=0u; }
     let prefix=vec2u(vertices.through-nv,faces.through-nf);
-    for (var i=ctx.index;i<n;i+=WORKGROUP_SIZE) {
+    for (var i=begin;i<min(stop,n);i++) {
         (*offsets)[start+i]+=prefix;
     }
     storageBarrier();
-    for (var i=ctx.index;i<n;i+=WORKGROUP_SIZE) {
+    for (var i=begin;i<min(stop,n);i++) {
         let p=coordinates(g,i);
         if any(p+vec3u(1u)>=g.size) { continue; }
         let c=contours(cell(g,p,values),g.method);

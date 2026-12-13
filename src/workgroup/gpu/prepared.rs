@@ -1,5 +1,7 @@
 //! Immutable snapshot, optional source identities and a Nibe index.
 mod boolean;
+mod compose;
+pub use compose::{BlendPass, ComposedFields};
 mod field;
 pub use boolean::{BooleanOutput, BooleanPass};
 pub use field::{FieldOutput, FieldPass};
@@ -39,8 +41,9 @@ pub(super) enum Stage {
     Certify,
     Extract,
     CheckField,
+    Compose,
 }
-pub(super) const STAGE_COUNT: usize = Stage::CheckField as usize + 1;
+pub(super) const STAGE_COUNT: usize = Stage::Compose as usize + 1;
 
 impl Stage {
     pub(super) fn entry(self) -> &'static str {
@@ -53,6 +56,7 @@ impl Stage {
             Self::Raycast => "prepared_raycast",
             Self::Overlaps => "prepared_overlaps",
             Self::Contacts => "prepared_contacts",
+            Self::Compose => "prepared_compose",
             Self::CheckField => "prepared_check_field",
             Self::Extract => "prepared_extract",
             Self::Certify => "prepared_certify",
@@ -91,6 +95,7 @@ impl Stage {
             Self::CheckField => {
                 include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_check_field.wgsl"))
             }
+            Self::Compose => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_compose.wgsl")),
             Self::Begin => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_begin.wgsl")),
             Self::Gather => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_gather.wgsl")),
             Self::Plan => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_plan.wgsl")),
@@ -108,6 +113,7 @@ impl Stage {
     pub(super) fn slots(self) -> u64 {
         match self {
             Self::Begin => 1,
+            Self::Compose => 8,
             Self::CheckField => 6,
             Self::Extract => 7,
             Self::Certify => 6,

@@ -58,7 +58,7 @@ public fn location(g: Grid, p: vec3u) -> vec3f {
 
 public fn valid_grid(g: Grid, available: u32) -> bool {
     if g.generation==0u || g.padding==0u || !supported(g.iso) ||
-        !supported(g.step) || g.step<0x1p-30 || any(g.size>vec3u(262144u)) ||
+        !supported(g.step) || g.step<(1.0/1073741824.0) || any(g.size>vec3u(262144u)) ||
         g.offset>=available || g.row<g.size.x || g.layer==0u ||
         any(g.size<vec3u(3u)) { return false; }
     for (var i=0u;i<3u;i++) {

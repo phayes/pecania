@@ -1093,6 +1093,14 @@ Check for `FieldStatus::Valid` before using a slot. The
 [field extraction guide](docs/field_extraction.md) covers sample
 strides, refusals, the GPU checks and when to choose Surface Nets.
 
+### Blend fields at a chosen width
+
+The [two-sphere example](examples/field_blend.rs) varies cell size and blend
+width independently. [Field composition](docs/field_composition.md)
+accepts spheres, values already in a storage buffer and on-demand queries
+on prepared solids. Only the combined samples are stored. Check both the
+composition and extraction reports before using the result.
+
 ### Remesh toward a target edge length
 
 Keep a road or a chart seam intact while improving nearby triangles.

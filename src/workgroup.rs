@@ -35,6 +35,8 @@ mod boundary;
 mod build;
 mod classification;
 mod components;
+mod compose;
+pub use compose::{BlendJob, BlendReport, BlendStatus, FieldSource, SampleFailure};
 mod constraints;
 mod corefine;
 mod curvature;

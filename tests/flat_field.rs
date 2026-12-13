@@ -12,6 +12,9 @@ use mopmesh::{
     },
 };
 
+#[path = "support/blending.rs"]
+mod blending;
+
 struct Lab {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -42,22 +45,31 @@ impl Lab {
             .extract(&input, jobs, capacity)
             .unwrap()
             .encode(&mut encoder);
-        let data = app::finish(
-            &self.device,
-            &self.queue,
-            encoder,
-            &[
-                out.reports(),
-                out.positions().values(),
-                out.batch().mesh(),
-                out.triangles(),
-            ],
-        );
+        self.read(encoder, &out, jobs, &[]).0
+    }
+    fn read(
+        &self,
+        encoder: wgpu::CommandEncoder,
+        out: &mopmesh::workgroup::gpu::FieldOutput,
+        jobs: &[FieldJob],
+        extra: &[&wgpu::Buffer],
+    ) -> (Vec<Surface>, Vec<u32>) {
+        let mut buffers = extra.to_vec();
+        buffers.extend([
+            out.reports(),
+            out.positions().values(),
+            out.batch().mesh(),
+            out.triangles(),
+        ]);
+        let raw = app::finish(&self.device, &self.queue, encoder, &buffers);
+        let cut = extra.iter().map(|b| b.size() as usize / 4).sum();
+        let (extra, data) = raw.split_at(cut);
         let (reports, tail) = data.split_at(jobs.len() * 16);
         let (points, tail) = tail.split_at(out.positions().values().size() as usize / 4);
         let (mesh, indices) = tail.split_at(out.batch().mesh().size() as usize / 4);
         let batch = Batch::from_words(mesh.to_vec()).unwrap();
-        jobs.iter()
+        let surfaces = jobs
+            .iter()
             .enumerate()
             .map(|(i, job)| {
                 let raw = &reports[16 * i..][..16];
@@ -100,11 +112,12 @@ impl Lab {
                     genus: topo.total_genus(),
                 }
             })
-            .collect()
+            .collect();
+        (surfaces, extra.to_vec())
     }
 }
 
-fn values(g: SampleGrid, f: impl Fn([f32; 3]) -> f32) -> Vec<f32> {
+fn values(g: SampleGrid, mut f: impl FnMut([f32; 3]) -> f32) -> Vec<f32> {
     let mut values = vec![f32::NAN; g.required_values().unwrap() as usize];
     for z in 0..g.size[2] {
         for y in 0..g.size[1] {
@@ -1024,4 +1037,16 @@ fn all_body_diagonals_and_cavity_tunnels() {
             .status,
         S::BadSample
     );
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn lower_step_limit_at_origin() {
+    let lab = Lab::new();
+    let lower = 2f32.powi(-30);
+    let jobs = [lower.next_down(), lower, lower.next_up()]
+        .map(|step| FieldJob::new(SampleGrid::dense([3; 3], [0.; 3], step), MC));
+    let result = lab.run(&[1.; 27], &jobs, 8);
+    assert_eq!(result[0].report.status, S::InvalidGrid);
+    assert!(result[1..].iter().all(|s| s.report.status == S::Valid));
 }

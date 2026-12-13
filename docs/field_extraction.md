@@ -185,29 +185,33 @@ alignment, pipeline storage and timing instrumentation.
 
 | Cells per radius | Shift | Method | Faces | Mesh → sphere | Sphere → mesh | Bytes | GPU extract | Full job |
 |---:|---:|---|---:|---:|---:|---:|---:|---:|
-| 3 | 0 | Nets | 300 | 0.07184 | 0.07195 | 147276 | 0.60 / 0.77 | 17.1 / 17.5 |
-| 3 | 0 | Cubes | 484 | 0.03794 | 0.03750 | 220900 | 0.66 / 0.75 | 35.4 / 36.0 |
-| 5 | 0 | Nets | 852 | 0.02403 | 0.02286 | 452916 | 2.09 / 2.19 | 57.3 / 58.1 |
-| 5 | 0 | Cubes | 1544 | 0.01449 | 0.01443 | 729808 | 2.29 / 2.50 | 134.2 / 136.3 |
-| 8 | 0 | Nets | 2316 | 0.00942 | 0.00913 | 1358820 | 7.37 / 7.55 | 153.4 / 154.6 |
-| 8 | 0 | Cubes | 4008 | 0.00554 | 0.00554 | 2035832 | 7.84 / 8.20 | 341.0 / 345.6 |
-| 3 | ½ | Nets | 384 | 0.07189 | 0.06687 | 180884 | 0.69 / 0.71 | 22.1 / 22.4 |
-| 3 | ½ | Cubes | 608 | 0.04105 | 0.04093 | 270516 | 0.77 / 0.78 | 45.8 / 46.3 |
-| 5 | ½ | Nets | 960 | 0.02484 | 0.02472 | 496128 | 2.17 / 2.41 | 62.9 / 64.1 |
-| 5 | ½ | Cubes | 1728 | 0.01361 | 0.01377 | 803428 | 2.38 / 2.61 | 156.2 / 159.4 |
-| 8 | ½ | Nets | 2496 | 0.00969 | 0.00949 | 1430840 | 7.70 / 8.02 | 160.6 / 162.6 |
-| 8 | ½ | Cubes | 4160 | 0.00524 | 0.00534 | 2096652 | 8.34 / 8.65 | 351.5 / 354.8 |
+| 3 | 0 | Nets | 300 | 0.07184 | 0.07195 | 147276 | 1.28 / 1.28 | 14.4 / 14.9 |
+| 3 | 0 | Cubes | 484 | 0.03794 | 0.03750 | 220900 | 1.48 / 1.75 | 24.2 / 28.1 |
+| 5 | 0 | Nets | 852 | 0.02403 | 0.02286 | 452916 | 4.44 / 4.72 | 38.3 / 38.9 |
+| 5 | 0 | Cubes | 1544 | 0.01449 | 0.01443 | 729808 | 5.01 / 5.33 | 75.6 / 78.2 |
+| 8 | 0 | Nets | 2316 | 0.00942 | 0.00913 | 1358820 | 13.78 / 14.03 | 103.3 / 104.6 |
+| 8 | 0 | Cubes | 4008 | 0.00554 | 0.00554 | 2035832 | 15.50 / 15.92 | 198.5 / 203.3 |
+| 3 | ½ | Nets | 384 | 0.07189 | 0.06687 | 180884 | 1.33 / 1.53 | 15.8 / 16.5 |
+| 3 | ½ | Cubes | 608 | 0.04105 | 0.04093 | 270516 | 1.55 / 1.82 | 27.4 / 28.3 |
+| 5 | ½ | Nets | 960 | 0.02484 | 0.02472 | 496128 | 4.61 / 4.89 | 38.4 / 39.0 |
+| 5 | ½ | Cubes | 1728 | 0.01361 | 0.01377 | 803428 | 5.23 / 5.25 | 82.9 / 83.2 |
+| 8 | ½ | Nets | 2496 | 0.00969 | 0.00949 | 1430840 | 14.75 / 15.10 | 106.6 / 111.4 |
+| 8 | ½ | Cubes | 4160 | 0.00524 | 0.00534 | 2096652 | 16.50 / 16.82 | 205.6 / 209.0 |
 
 The fine grid uses 143,748 bytes for samples and 287,496 for node
 offsets in either method. Most of the full job time comes after or
-outside the extraction kernel. Increasing cell count affects node
+outside the extraction kernel. Assigning each lane a consecutive range of
+cells costs more in extraction alone but preserves locality in the
+validation BVH. The 4008-face sphere fell from 341 to 199 ms end to
+end. This change also avoided a work-budget refusal on a 12,888-face
+pair of spheres without raising any validation limit. Increasing cell count affects node
 storage cubically, while the builder and solid checks scale with
 the actual surface and reserved capacity.
 
 The [optional remeshing test](../tests/flat_field.rs) uses step 0.25,
 15³ shifted samples, target length 0.25 and one round. Median additional
-time over five runs after one warmup was 43.8 ms for Nets (624 faces
-before and after) and 97.8 ms for Cubes (1040 to 1038). Both stopped
+time over five runs after one warmup was 32.3 ms for Nets (624 faces
+before and after) and 69.8 ms for Cubes (1040 to 1038). Both stopped
 at the round budget with valid solids. This includes reference capture
 and a new solid check. Remeshing remains a separate operation.
 
