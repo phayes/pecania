@@ -1195,6 +1195,7 @@ fn flat_export_wgsl() {
         ("workgroup_relax", true),
         ("workgroup_projection", true),
         ("workgroup_prepared", false),
+        ("workgroup_sign_comparison", false),
         ("workgroup_remeshing", true),
         ("workgroup_simplification", true),
         ("workgroup_curvature", true),

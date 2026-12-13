@@ -1,4 +1,5 @@
 //! Immutable snapshot, optional source identities and a Nibe index.
+mod solid;
 use super::{
     BatchLayout, DEFAULT_LANES, Defaults, GpuBatch, Input, Operation, Positions, ReferenceSurface,
     ReportKernel, ReportPass, ReportReadback, SetupError, require, smooth::params, storage,
@@ -7,6 +8,7 @@ use super::{
 use crate::workgroup::{
     BoxJob, BoxReport, ContactReport, PointJob, PreparedReport, QueryHit, RayHit, RayJob,
 };
+pub use solid::PreparedSolid;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug)]
@@ -19,8 +21,10 @@ pub(super) enum Stage {
     Raycast,
     Overlaps,
     Contacts,
+    Solid,
+    Distance,
 }
-pub(super) const STAGE_COUNT: usize = Stage::Contacts as usize + 1;
+pub(super) const STAGE_COUNT: usize = Stage::Distance as usize + 1;
 
 impl Stage {
     pub(super) fn entry(self) -> &'static str {
@@ -33,10 +37,16 @@ impl Stage {
             Self::Raycast => "prepared_raycast",
             Self::Overlaps => "prepared_overlaps",
             Self::Contacts => "prepared_contacts",
+            Self::Distance => "prepared_distance",
+            Self::Solid => "prepared_solid",
         }
     }
     pub(super) fn source(self) -> &'static str {
         match self {
+            Self::Solid => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_solid.wgsl")),
+            Self::Distance => {
+                include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_distance.wgsl"))
+            }
             Self::Begin => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_begin.wgsl")),
             Self::Gather => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_gather.wgsl")),
             Self::Plan => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_plan.wgsl")),
@@ -54,6 +64,8 @@ impl Stage {
     pub(super) fn slots(self) -> u64 {
         match self {
             Self::Begin => 1,
+            Self::Distance => 7,
+            Self::Solid => 7,
             Self::Gather => 7,
             Self::Plan => 3,
             Self::Fit => 5,

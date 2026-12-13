@@ -46,6 +46,7 @@ fn downstream_shader_can_link_packaged_library() {
         "workgroup_relax",
         "workgroup_projection",
         "workgroup_prepared",
+        "workgroup_sign_comparison",
         "workgroup_remeshing",
         "workgroup_simplification",
         "workgroup_curvature",
@@ -129,7 +130,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
     // Guard against a dropped output hidden by an old include in OUT_DIR.
     let patch = if cfg!(feature = "patch-gpu") { 29 } else { 0 };
     let workgroup = if cfg!(feature = "workgroup-gpu") {
-        47
+        49
     } else {
         0
     };
@@ -160,6 +161,8 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
         "flat_prepared_raycast.wgsl",
         "flat_prepared_overlaps.wgsl",
         "flat_prepared_contacts.wgsl",
+        "flat_prepared_distance.wgsl",
+        "flat_prepared_solid.wgsl",
         "flat_remesh_start.wgsl",
         "flat_remesh_seed.wgsl",
         "flat_remesh_tags.wgsl",
@@ -241,6 +244,8 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
         ("prepared_raycast", "prepared_raycast"),
         ("prepared_overlaps", "prepared_overlaps"),
         ("prepared_contacts", "prepared_contacts"),
+        ("prepared_distance", "prepared_distance"),
+        ("prepared_solid", "prepared_solid"),
         ("surface_project", "project"),
         ("surface_publish", "publish"),
         ("relax_finish", "finish"),

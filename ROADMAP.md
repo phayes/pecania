@@ -709,10 +709,12 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     build and query ordering.
   - [x] [Confirm triangle contacts and detect self-intersections](docs/triangle_contact.md).
     Check adjacent faces for overlap beyond their shared edge or vertex.
-  - [ ] Report components, watertightness, orientation, degeneracies
+  - [x] Report components, watertightness, orientation, degeneracies
     and contact checks together. Keep open surfaces usable for unsigned queries.
-  - [ ] Deliver containment and on-demand signed distance for solids.
-    Test closest-feature pseudonormals against independent references.
+  - [x] Deliver [containment and on-demand signed distance](docs/solid_queries.md)
+    for checked solids. Refuse unresolved crossings.
+  - [x] Test [closest-feature pseudonormals](docs/solid_queries.md#compare-nearest-feature-signs)
+    against independent references.
     Leave persistent mesh-to-SDF baking unscheduled.
 - [ ] **3.6b. [Robust intersection predicates and constructions](docs/roadmap_mopmesh_sdf.md#36b-robust-intersection-predicates-and-constructions).**
   Prove crossing, contact, identity and ordering decisions before

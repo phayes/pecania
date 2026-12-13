@@ -90,6 +90,8 @@ fn main() {
         "prepared_raycast",
         "prepared_overlaps",
         "prepared_contacts",
+        "prepared_distance",
+        "prepared_solid",
         "surface_project",
         "surface_publish",
         "relax_finish",

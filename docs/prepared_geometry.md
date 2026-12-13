@@ -444,11 +444,9 @@ version lacks the BVH modules.
 
 ## Solid diagnostics
 
-The [triangle contact pass](triangle_contact.md#check-a-whole-capture)
-now covers geometric self-intersections on prepared surfaces. Use
-the existing inspection and component passes on the same topology.
-Checking nested shell orientation and certifying the combined result
-remain separate steps.
+The [solid preparation pass](solid_queries.md) combines topology
+inspection, [triangle contacts](triangle_contact.md#check-a-whole-capture)
+and per-face orientation checks in the context of all nested shells.
 
 1. Reuse [topology inspection](../README.md#inspect-surface-topology)
    and [component labels](../README.md#label-connected-components).
@@ -471,6 +469,11 @@ The GPU diagnostics need only contact decisions. Phase 3.6b adds
 construction and ordering, then 3.6c builds the curves and splits faces.
 
 ## On-demand signed distance
+
+The [current classifier](solid_queries.md#crossing-rule) uses exact
+projected edge signs and symbolic tie breaking. Use the same call
+for containment and signed distance. See the [pseudonormal
+comparison](solid_queries.md#compare-nearest-feature-signs).
 
 For a point, find the closest surface feature and distance. Return zero
 on the boundary, negative inside and positive outside. Specify the
