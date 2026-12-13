@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="504" viewBox="0 0 920 504" role="img" aria-label="Median and p95 wall time against measured drift. Shortening the two bore profiles saves time. Merging a unit gap costs more.">
+<rect width="920" height="504" rx="14" fill="#f5f7fa"/>
+<g font-family="system-ui,sans-serif" font-size="13" fill="#18283c">
+<text x="34" y="36" font-size="21" font-weight="660">When does relaxing geometry save time?</text>
+<text x="34" y="61" fill="#44566e">M1 Max · Strict Metal · 21 trials per setting · Bars show median milliseconds and ticks mark p95</text>
+<g transform="translate(36,0)">
+<rect x="-12" y="82" width="428" height="398" rx="9" fill="white"/>
+<text x="10" y="113" font-size="17" font-weight="640">Two successive bores</text>
+<rect x="10" y="130" width="13" height="13" rx="1" fill="#145c9e"/><text x="31" y="141">Fresh</text>
+<rect x="100" y="130" width="13" height="13" rx="1" fill="#108270"/><text x="121" y="141">Prepared cutters</text>
+<text x="40" y="168" text-anchor="end" fill="#577086">ms</text>
+<path d="M50 386h350" stroke="#d9e0e8"/><text x="40" y="390" text-anchor="end" fill="#44566e">0</text>
+<path d="M50 337.82h350" stroke="#d9e0e8"/><text x="40" y="341.82" text-anchor="end" fill="#44566e">250</text>
+<path d="M50 289.64h350" stroke="#d9e0e8"/><text x="40" y="293.64" text-anchor="end" fill="#44566e">500</text>
+<path d="M50 241.45h350" stroke="#d9e0e8"/><text x="40" y="245.45" text-anchor="end" fill="#44566e">750</text>
+<path d="M50 193.27h350" stroke="#d9e0e8"/><text x="40" y="197.27" text-anchor="end" fill="#44566e">1000</text>
+<rect x="66" y="192.5" width="30" height="193.5" fill="#145c9e" rx="2"/>
+<path d="M64 188.57h34" stroke="#18283c" stroke-width="2.1"/><text x="81" y="181.57" font-weight="570" text-anchor="middle" font-size="11">1004</text>
+<rect x="104" y="194.2" width="30" height="191.8" fill="#108270" rx="2"/>
+<path d="M102 191.84h34" stroke="#18283c" stroke-width="2.1"/><text x="119" y="184.84" font-weight="570" text-anchor="middle" font-size="11">995</text>
+<rect x="182" y="310.94" width="30" height="75.06" fill="#145c9e" rx="2"/>
+<path d="M180 310.14h34" stroke="#18283c" stroke-width="2.1"/><text x="197" y="303.14" font-weight="570" text-anchor="middle" font-size="11">389</text>
+<rect x="220" y="311.51" width="30" height="74.49" fill="#108270" rx="2"/>
+<path d="M218 310.02h34" stroke="#18283c" stroke-width="2.1"/><text x="235" y="303.02" font-weight="570" text-anchor="middle" font-size="11">386</text>
+<rect x="298" y="348.08" width="30" height="37.92" fill="#145c9e" rx="2"/>
+<path d="M296 346.87h34" stroke="#18283c" stroke-width="2.1"/><text x="313" y="339.87" font-weight="570" text-anchor="middle" font-size="11">197</text>
+<rect x="336" y="348.55" width="30" height="37.45" fill="#108270" rx="2"/>
+<path d="M334 347.65h34" stroke="#18283c" stroke-width="2.1"/><text x="351" y="340.65" font-weight="570" text-anchor="middle" font-size="11">194</text>
+<text x="100" y="408" text-anchor="middle" font-weight="650">0</text><text x="100" y="427" text-anchor="middle" fill="#44566e">32 sides</text>
+<text x="216" y="408" text-anchor="middle" font-weight="650">0.0769</text><text x="216" y="427" text-anchor="middle" fill="#44566e">16 sides</text>
+<text x="332" y="408" text-anchor="middle" font-weight="650">0.3047</text><text x="332" y="427" text-anchor="middle" fill="#44566e">8 sides</text>
+<text x="213" y="459" text-anchor="middle" fill="#44566e">Maximum measured rim error</text>
+</g>
+<g transform="translate(480,0)">
+<rect x="-12" y="82" width="428" height="398" rx="9" fill="white"/>
+<text x="10" y="113" font-size="17" font-weight="640">Union across a unit gap</text>
+<rect x="10" y="130" width="13" height="13" rx="1" fill="#145c9e"/><text x="31" y="141">Fresh</text>
+<rect x="100" y="130" width="13" height="13" rx="1" fill="#108270"/><text x="121" y="141">Prepared inputs</text>
+<text x="40" y="168" text-anchor="end" fill="#577086">ms</text>
+<path d="M50 386h350" stroke="#d9e0e8"/><text x="40" y="390" text-anchor="end" fill="#44566e">0</text>
+<path d="M50 338.89h350" stroke="#d9e0e8"/><text x="40" y="342.89" text-anchor="end" fill="#44566e">2</text>
+<path d="M50 291.78h350" stroke="#d9e0e8"/><text x="40" y="295.78" text-anchor="end" fill="#44566e">4</text>
+<path d="M50 244.67h350" stroke="#d9e0e8"/><text x="40" y="248.67" text-anchor="end" fill="#44566e">6</text>
+<path d="M50 197.56h350" stroke="#d9e0e8"/><text x="40" y="201.56" text-anchor="end" fill="#44566e">8</text>
+<rect x="66" y="262.68" width="30" height="123.32" fill="#145c9e" rx="2"/>
+<path d="M64 253.65h34" stroke="#18283c" stroke-width="2.1"/><text x="81" y="246.65" font-weight="570" text-anchor="middle" font-size="11">5.24</text>
+<rect x="104" y="291.3" width="30" height="94.7" fill="#108270" rx="2"/>
+<path d="M102 276.42h34" stroke="#18283c" stroke-width="2.1"/><text x="119" y="269.42" font-weight="570" text-anchor="middle" font-size="11">4.02</text>
+<rect x="182" y="260.61" width="30" height="125.39" fill="#145c9e" rx="2"/>
+<path d="M180 249.94h34" stroke="#18283c" stroke-width="2.1"/><text x="197" y="242.94" font-weight="570" text-anchor="middle" font-size="11">5.32</text>
+<rect x="220" y="290.4" width="30" height="95.6" fill="#108270" rx="2"/>
+<path d="M218 268.93h34" stroke="#18283c" stroke-width="2.1"/><text x="235" y="261.93" font-weight="570" text-anchor="middle" font-size="11">4.06</text>
+<rect x="298" y="221.01" width="30" height="164.99" fill="#145c9e" rx="2"/>
+<path d="M296 206.62h34" stroke="#18283c" stroke-width="2.1"/><text x="313" y="199.62" font-weight="570" text-anchor="middle" font-size="11">7.00</text>
+<rect x="336" y="249.48" width="30" height="136.52" fill="#108270" rx="2"/>
+<path d="M334 242.47h34" stroke="#18283c" stroke-width="2.1"/><text x="351" y="235.47" font-weight="570" text-anchor="middle" font-size="11">5.80</text>
+<text x="100" y="408" text-anchor="middle" font-weight="650">0</text><text x="100" y="427" text-anchor="middle" fill="#44566e">Exact</text>
+<text x="216" y="408" text-anchor="middle" font-weight="650">0</text><text x="216" y="427" text-anchor="middle" fill="#44566e">Drift only</text>
+<text x="332" y="408" text-anchor="middle" font-weight="650">0.5</text><text x="332" y="427" text-anchor="middle" fill="#44566e">Merge</text>
+<text x="213" y="459" text-anchor="middle" fill="#44566e">Maximum changed membership distance</text>
+</g>
+</g>
+</svg>

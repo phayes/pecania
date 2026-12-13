@@ -15,6 +15,17 @@ and 2³⁰ and coordinates in the geometry domain ±2³⁰. Refuse lost
 steps, invalid samples and unresolved signs. Limit each job to
 262,144 nodes and 65,536 output triangles.
 
+If `report.validation_budget_exhausted()` is true, the final solid check
+ran out of work. Retry the same grid with
+`runtime.extract_with_budget(&values, &jobs, capacity, tests, visits)`.
+The last two arguments are per-lane limits for each of the two checks.
+Each accepts zero through `u32::MAX`. Zero permits no work of that kind.
+Start with a bounded increase to limit the cost of each dispatch.
+The default `extract` uses 8,192 triangle tests and 262,144 BVH visits.
+The [size probe](boolean_benchmarks.md#grid-and-topology-limits)
+shows a successful retry. Raising the limits cannot repair invalid
+geometry. Require a new `Valid` report before using the retry.
+
 Inside means negative. To resolve exact node ties, take the limit as a
 common positive infinitesimal is added to all residuals. This defines
 a regularized target at a zero node. An exactly singular bilinear

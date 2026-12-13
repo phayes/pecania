@@ -143,6 +143,13 @@ pub struct FieldReport {
 }
 impl FieldReport {
     pub const BYTES: usize = 64;
+    /// Whether the final solid check ran out of tests or node visits.
+    /// Retry with higher budgets and require a new valid report.
+    pub fn validation_budget_exhausted(self) -> bool {
+        self.status == FieldStatus::NotSolid
+            && super::SolidStatus::from_code(self.solid) == Some(super::SolidStatus::Budget)
+    }
+
     /// Minimum shared vertex/face allocation for a capacity retry.
     pub fn required_capacity(self) -> Option<u32> {
         (self.status == FieldStatus::Capacity).then_some(self.vertices.max(self.faces))

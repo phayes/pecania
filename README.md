@@ -13,6 +13,10 @@ per mesh. The application owns positions, attributes and scheduling.
   face queries, edge collapses and adaptive terrain refinement.
 - [Run a query from Rust](#run-a-query-from-rust) with the default wgpu runtime.
 - [Write a WESL kernel](#import-and-compile-wesl) with the same topology buffers.
+- [Prepare geometry](docs/prepared_geometry.md), [cut meshes directly](docs/mesh_booleans.md)
+  and [reuse cutters](docs/repeated_booleans.md) across operations.
+- [Extract a mesh from a grid](docs/field_extraction.md), [blend two fields](docs/field_composition.md)
+  or [close recesses](docs/closing.md) in one sampled shape.
 - [Refine a heightfield](docs/heightfield.md) with exact projected predicates,
   constrained edges, incremental updates and nested levels.
 - [Use the original patch API](docs/patch_runtime.md) for a mesh distributed

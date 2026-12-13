@@ -18,6 +18,28 @@ pub enum SolidStatus {
     Unavailable,
 }
 
+impl SolidStatus {
+    /// Decode a WESL solid-check result, including the codes embedded
+    /// in Boolean and field reports. Zero means the check did not run.
+    pub fn from_code(state: u32) -> Option<Self> {
+        use SolidStatus::*;
+        Some(match state {
+            1 => Solid,
+            2 => InvalidTopology,
+            3 => Open,
+            4 => CaptureFailed,
+            5 => Empty,
+            6 => MissingContactCheck,
+            7 => GeometryDefects,
+            8 => Reversed,
+            9 => Unresolved,
+            10 => Budget,
+            11 => Unavailable,
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SolidReport {
     pub status: SolidStatus,
@@ -51,20 +73,7 @@ impl SolidReport {
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         use SolidStatus::*;
         let [state, epoch, faces, components, reversed, ambiguous, a, b] = decode_words(bytes)?;
-        let status = match state {
-            1 => Solid,
-            2 => InvalidTopology,
-            3 => Open,
-            4 => CaptureFailed,
-            5 => Empty,
-            6 => MissingContactCheck,
-            7 => GeometryDefects,
-            8 => Reversed,
-            9 => Unresolved,
-            10 => Budget,
-            11 => Unavailable,
-            _ => return None,
-        };
+        let status = SolidStatus::from_code(state)?;
         if matches!(status, Solid | Reversed | Unresolved) {
             if epoch == 0
                 || faces == 0

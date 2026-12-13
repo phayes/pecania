@@ -141,7 +141,7 @@ pipelines, including the triangle builder.
   job and tolerance. It repeats selection of the profile from the cached
   bounds and uses the matching separate GPU captures. Every mode
   recomputes intersections, splits and classification. Reusing one
-  operand while changing the other needs a separate benchmark in 3.6h.
+  operand while changing the other is measured [in 3.6h](boolean_benchmarks.md#two-successive-bores).
 * Post pays for the exact difference, reads it back, rebuilds a smaller
   mesh on the CPU, uploads it and runs a second solid check. Time the
   extra certification separately. That implementation illustrates the
@@ -184,4 +184,5 @@ source triangles warrants separate profiling. These results support
 **early, certified shortcuts for this family**. They leave open
 the cost of finding eligible patches in arbitrary meshes, tracking
 attributes, and checking cumulative drift over successive operations.
-Keep the controls out of the public API pending the 3.6h decision.
+The [3.6h decision](boolean_benchmarks.md) keeps both controls
+experimental. Bound each shortcut and continue checking every publication.

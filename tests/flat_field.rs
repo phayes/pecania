@@ -1095,3 +1095,167 @@ fn lower_step_limit_at_origin() {
     assert_eq!(result[0].report.status, S::InvalidGrid);
     assert!(result[1..].iter().all(|s| s.report.status == S::Valid));
 }
+
+#[test]
+#[ignore = "size probe, requires a GPU adapter and MOPMESH_BENCH=1"]
+fn workgroup_build_limits() {
+    use mopmesh::workgroup::{BuildReport, Counts, MeshInput, gpu::TriangleBuilder};
+    use std::time::Instant;
+    if std::env::var_os("MOPMESH_BENCH").is_none() {
+        return;
+    }
+    let lab = Lab::new();
+    let (d, q) = (&lab.device, &lab.queue);
+    let builder = TriangleBuilder::new(d, 64).unwrap();
+    // Periodic, consistently oriented connectivity. No geometry or
+    // field generation in this control for the cost of the builder.
+    for n in [32u32, 64, 128, 256] {
+        let m = n / 2;
+        let mut faces = Vec::new();
+        let v = |x: u32, y: u32| x % n + n * (y % m);
+        for y in 0..m {
+            for x in 0..n {
+                let (a, b, c, d) = (v(x, y), v(x + 1, y), v(x, y + 1), v(x + 1, y + 1));
+                faces.extend([[a, b, c], [c, b, d]]);
+            }
+        }
+        let counts = Counts {
+            vertices: n * m,
+            edges: 3 * n * m,
+            faces: 2 * n * m,
+        };
+        let empty = Batch::build(&[MeshInput::new(0, &[]).with_spare(counts)]).unwrap();
+        let sizes = app::storage(d, "torus counts", &[counts.vertices, counts.faces]);
+        let triangles = app::storage(d, "torus indices", &faces);
+        let mut times = vec![];
+        for run in 0..=21 {
+            let gpu = lab.runtime.upload(&empty).unwrap();
+            let build = builder.for_batch(&gpu, &sizes, &triangles).unwrap();
+            let mut e = d.create_command_encoder(&Default::default());
+            let start = Instant::now();
+            build.encode(&mut e);
+            let words = app::finish(d, q, e, &[build.reports()]);
+            let ms = start.elapsed().as_secs_f64() * 1000.;
+            assert!(
+                matches!(BuildReport::from_words(&words),Some(BuildReport::Built{counts:c,..})if c==counts)
+            );
+            if run > 0 {
+                times.push(ms);
+            } else {
+                let e = d.create_command_encoder(&Default::default());
+                let batch = Batch::from_words(app::finish(d, q, e, &[gpu.mesh()])).unwrap();
+                let view = batch.mesh(0).unwrap();
+                let t = view.surface_topology().unwrap();
+                assert_eq!(
+                    (t.components(), t.total_genus(), t.boundary_loops()),
+                    (1, 1, 0)
+                );
+                for (i, &f) in faces.iter().enumerate() {
+                    assert_eq!(view.face_vertices(i as u32).unwrap(), f);
+                }
+            }
+        }
+        times.sort_by(f64::total_cmp);
+        eprintln!("builder {} {:.4} {:.4}", counts.faces, times[10], times[19]);
+    }
+    // Hold grid memory constant and increase the surface within it.
+    let g = SampleGrid::dense([64; 3], [1.; 3], 0.125);
+    let n = g.samples().unwrap();
+    assert_eq!(n, SampleGrid::MAX_SAMPLES);
+    let mut largest = 0;
+    for method in [SN, MC] {
+        for radius in [8., 16., 24., 30.] {
+            let samples = values(g, |p| distance(p, [4.9375; 3]) - radius * g.step);
+            let job = FieldJob::new(g, method);
+            let input = app::storage(d, "full grid", &samples);
+            let mut e = d.create_command_encoder(&Default::default());
+            let size = lab
+                .runtime
+                .extract(&input, &[job], 1)
+                .unwrap()
+                .encode(&mut e);
+            let raw = app::finish(d, q, e, &[size.reports()]);
+            let requested = FieldReport::from_bytes(bytemuck::cast_slice(&raw)).unwrap();
+            assert_eq!(requested.status, S::Capacity, "{requested:?}");
+            let cap = requested.required_capacity().unwrap();
+            if cap > FieldJob::MAX_FACES {
+                eprintln!("grid {method:?} {radius} requested {cap} beyond face limit");
+                continue;
+            }
+            for retry in [false, true] {
+                let mut e = d.create_command_encoder(&Default::default());
+                let start = Instant::now();
+                let pass = if retry {
+                    lab.runtime
+                        .extract_with_budget(&input, &[job], cap, 32768, 1048576)
+                } else {
+                    lab.runtime.extract(&input, &[job], cap)
+                };
+                let out = pass.unwrap().encode(&mut e);
+                let raw = app::finish(d, q, e, &[out.reports()]);
+                let ms = start.elapsed().as_secs_f64() * 1000.;
+                let r = FieldReport::from_bytes(bytemuck::cast_slice(&raw)).unwrap();
+                let size = peak_bytes(out.batch().layout(), n, cap);
+                eprintln!(
+                    "grid {method:?} {radius} faces={} peak={size} full_ms={ms:.3} status={:?} build={} solid={}",
+                    r.faces, r.status, r.build, r.solid
+                );
+                let e = d.create_command_encoder(&Default::default());
+                let batch = Batch::from_words(app::finish(d, q, e, &[out.batch().mesh()])).unwrap();
+                let layout = batch.layout().meshes()[0];
+                if r.status == S::Valid {
+                    assert_eq!(layout.face_count, cap);
+                    let view = batch.mesh(0).unwrap();
+                    let t = view.surface_topology().unwrap();
+                    assert_eq!(
+                        (t.components(), t.total_genus(), t.boundary_loops()),
+                        (1, 0, 0)
+                    );
+                    largest = largest.max(r.faces);
+                    break;
+                } else {
+                    assert_eq!((layout.face_count, layout.vertex_count), (0, 0));
+                    assert!(r.validation_budget_exhausted(), "{r:?}");
+                    assert_eq!(r.build, 1);
+                    assert!(!retry);
+                }
+            }
+        }
+    }
+    assert!(largest >= 10_000);
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn retry_exhausted_field_validation() {
+    let lab = Lab::new();
+    let g = SampleGrid::dense([9; 3], [2.; 3], 0.5);
+    let values = values(g, |p| distance(p, [4.; 3]) - 1.25);
+    let buffer = app::storage(&lab.device, "immutable samples", &values);
+    let jobs = [FieldJob::new(g, MC)];
+    let mut e = lab.device.create_command_encoder(&Default::default());
+    let first = lab
+        .runtime
+        .extract_with_budget(&buffer, &jobs, 768, 0, 0)
+        .unwrap()
+        .encode(&mut e);
+    let second = lab
+        .runtime
+        .extract_with_budget(&buffer, &jobs, 768, 8192, 262144)
+        .unwrap()
+        .encode(&mut e);
+    let (meshes, raw) = lab.read(
+        e,
+        &second,
+        &jobs,
+        &[first.reports(), first.batch().mesh(), &buffer],
+    );
+    let failed = FieldReport::from_bytes(bytemuck::cast_slice(&raw[..16])).unwrap();
+    assert!(failed.validation_budget_exhausted());
+    assert_eq!(failed.build, 1);
+    let (old, input) = raw[16..].split_at(first.batch().mesh().size() as usize / 4);
+    let batch = Batch::from_words(old.to_vec()).unwrap();
+    assert_eq!(batch.layout().meshes()[0].face_count, 0);
+    assert_eq!(input, bytemuck::cast_slice::<f32, u32>(&values));
+    assert_eq!(meshes[0].report.status, S::Valid);
+}

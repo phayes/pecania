@@ -72,8 +72,11 @@ adds [prepared point queries](docs/prepared_geometry.md#query-a-snapshot)
 using that same capture. A broader verification sweep remains open.
 The [smoothing comparison](docs/smoothing_comparison.md)
 showed why a local quality check matters even when aggregate error improves.
-After 3.5c, complete [Phase 3.6](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
-before Checkpoint B decides whether to resume general device work. The
+[Phase 3.6](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
+is complete on Metal. [Two nine-cut tests](docs/repeated_booleans.md)
+use the published boundary at each step. [Measurements](docs/boolean_benchmarks.md)
+show the cost of single-part cuts, independent batches and validation.
+Checkpoint B will use that evidence to decide whether to resume general device work. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
 still needs hardware.
 
@@ -84,7 +87,7 @@ still needs hardware.
 | 3 | [Phase 3.5a](#phase-35-workgroup-algorithms-and-tools) complete on Metal | Measured shape error, triangle quality and cost for three constrained smoothing rules with refreshed normals. |
 | 4 | Phase 3.5b complete on Metal | Compared greedy and concurrent [3D simplification](docs/surface_simplification.md) with hard constraints and scalar error. |
 | 5 | Phase 3.5c | Remesh toward a target edge length and measure shape and surface error. |
-| 6 | [Phase 3.6](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs) | Deliver direct mesh Booleans and reuse their outputs in successive cuts. Compare SDF extractors and test blending separately. |
+| 6 | [Phase 3.6](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs) complete on Metal | Verified direct mesh Booleans, repeated cuts and preparation reuse. Compared extraction, smooth blending and closing. |
 | 7 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
 | 8 | [Resume Phase 4 if justified](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
 
@@ -685,13 +688,12 @@ describe the workloads in delivery order.
 
 ### Phase 3.6 prepared geometry, direct mesh Booleans and SDFs
 
-**BLUF.** After 3.5c, deliver direct mesh-to-mesh Booleans on the
-workgroup tier. Cut intersecting triangles, preserve retained triangles
-away from the cut and reuse one prepared pair across operations.
-Start with exact Boolean semantics. Test how much time controlled
-geometric drift can save while keeping every successful solid result
-manifold, free of self-intersections and usable as the next input. Signed
-distance fields (SDFs) provide a separate path for extraction, blending
+**BLUF.** Phase 3.6 delivers [direct mesh-to-mesh Booleans](docs/mesh_booleans.md)
+on the workgroup tier. Cut intersecting triangles, preserve retained
+triangles away from the cut and reuse one prepared pair across operations.
+Keep exact Boolean semantics and check the stored boundary before use.
+The [measured shortcuts](docs/boolean_benchmarks.md) remain experimental.
+Signed distance fields (SDFs) provide a separate path for extraction, blending
 and optional draping. Mesh Booleans require no grid or cell size and
 never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_sdf.md#phase-36-delivery-and-acceptance).
 
@@ -738,7 +740,8 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
   - [x] **[Tolerance experiment](docs/tolerance_experiment.md).**
     Swept closing gaps and filling holes under two independent limits.
     Bounded shortcuts cut a convex bore faster in the measured fixtures.
-    Keep them experimental pending the repeated-cut tests in 3.6h.
+    The [repeated-cut results](docs/boolean_benchmarks.md) support keeping
+    the controls experimental.
 - [x] **3.6e. [SDF to mesh](docs/roadmap_mopmesh_sdf.md#36e-compare-surface-extractors).**
   [Compared both extractors](docs/field_extraction.md) on identical
   grids. Default to checked Marching Cubes. Offer Surface Nets for
@@ -750,12 +753,11 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
 - [x] **3.6g. [Draped envelopes](docs/roadmap_mopmesh_sdf.md#36g-draped-envelopes-and-morphological-closing-optional) (optional).**
   [Compared closing with smooth union](docs/closing.md) on two separated
   spheres and a grooved block. Verified each node against a CPU ball test.
-- [ ] **3.6h. [Repeated operations and end-to-end benchmarks](docs/roadmap_mopmesh_sdf.md#36h-repeated-operations-and-end-to-end-benchmarks).**
+- [x] **3.6h. [Repeated operations and end-to-end benchmarks](docs/roadmap_mopmesh_sdf.md#36h-repeated-operations-and-end-to-end-benchmarks).**
   [Two nine-cut sequences](docs/repeated_booleans.md) verify published
-  geometry, topology and attributes at every step. Measure preparation,
-  reuse and peak memory.
-  Plot end-to-end time against measured error and record which features
-  changed. Decide where a tolerance mode earns its cost before Checkpoint B.
+  geometry, topology and attributes at every step. [Timing, memory and
+  measured drift](docs/boolean_benchmarks.md) cover reuse, retries,
+  batch size and validation limits. Keep the public direct path exact.
 - [ ] **Checkpoint B, after 3.6h.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and

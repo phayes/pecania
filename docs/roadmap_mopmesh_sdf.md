@@ -1,6 +1,6 @@
 # Phase 3.6. Prepared geometry, direct mesh Booleans and signed distance fields
 
-**BLUF.** Direct mesh Booleans are required for 3.6. Prepare each
+**BLUF.** Phase 3.6 delivers [direct mesh Booleans](mesh_booleans.md). Prepare each
 solid once, cut the original triangles along shared intersections and
 select the surfaces to keep. Preserve untouched geometry and source
 attributes. Use that baseline to [test how much work controlled geometric
@@ -357,6 +357,7 @@ drift and filled recesses against smooth union at fixed resolution.
 ### 3.6h. Repeated operations and end-to-end benchmarks
 
 [Chaining results and keeping cutters prepared](repeated_booleans.md)
+and [benchmarks with the tolerance decision](boolean_benchmarks.md)
 
 **Required before Checkpoint B.** Compare repeated selections on a
 fixed prepared pair with a chain where each published result becomes

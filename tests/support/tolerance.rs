@@ -794,3 +794,6 @@ fn time_bores() {
         );
     }
 }
+
+#[path = "boolean_bench.rs"]
+mod comparison;

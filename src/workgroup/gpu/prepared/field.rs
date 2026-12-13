@@ -38,6 +38,21 @@ impl Runtime {
         jobs: &[FieldJob],
         capacity: u32,
     ) -> Result<FieldPass, SetupError> {
+        self.extract_with_budget(values, jobs, capacity, 8192, 262144)
+    }
+    /// Override the per-lane triangle-test and BVH-visit budgets on
+    /// each final solid check. Use a new pass to retry exhausted work.
+    /// Each limit is finite, in 0..=u32::MAX. Zero allows no work of
+    /// that kind. Budget checks happen before counting another step.
+    /// Does not alter the sampling, construction or acceptance tests.
+    pub fn extract_with_budget(
+        &self,
+        values: &wgpu::Buffer,
+        jobs: &[FieldJob],
+        capacity: u32,
+        tests: u32,
+        visits: u32,
+    ) -> Result<FieldPass, SetupError> {
         let defaults = &self.0;
         let device = &defaults.device;
         let limits = device.limits();
@@ -110,7 +125,8 @@ impl Runtime {
             .map_err(Clone::clone)?
             .for_batch(&batch, &counts, &triangles)?;
         let positions = batch.positions(&points)?;
-        let check = batch.prepare_solid(&positions, Preparation::new(cap))?;
+        let check =
+            batch.prepare_solid_with_budget(&positions, Preparation::new(cap), tests, visits)?;
         let finish = Stage::CheckField.kernel(defaults)?.bind_rows(
             n as u32,
             n,
