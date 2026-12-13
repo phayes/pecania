@@ -5,6 +5,123 @@ use mopmesh::workgroup::{
 };
 
 #[test]
+#[ignore = "requires a GPU adapter"]
+fn retry_after_relocation_keeps_the_original_neighbor_queryable() {
+    use mopmesh::{
+        ElementKind,
+        workgroup::{Counts, PointJob, QueryHit, gpu::AttributeCopy},
+    };
+    let (device, queue) = app::device();
+    let faces = [[0, 1, 2], [2, 1, 3]];
+    let batch = Batch::build(&[MeshInput::new(4, &faces), MeshInput::new(3, &faces[..1])]).unwrap();
+    let gpu = batch.upload(&device).unwrap();
+    let values = storage(
+        &device,
+        "two tiles",
+        &[
+            [0f32, 0., 0., 1.],
+            [1., 0., 0., 1.],
+            [0., 1., 0., 1.],
+            [1., 1., 0., 1.],
+            [0., 0., 2., 1.],
+            [1., 0., 2., 1.],
+            [0., 1., 2., 1.],
+        ],
+    );
+    let p = gpu.positions(&values).unwrap();
+    let plan = |limit| Preparation::new(limit).with_refit().with_features();
+    let initial = gpu.prepare_surface(&p, plan(1)).unwrap();
+    let jobs = storage(
+        &device,
+        "queries",
+        &[
+            PointJob::new(0, 1, [0.75, 0.75, 1.]).words(),
+            PointJob::new(1, 1, [0.25, 0.25, 1.]).words(),
+        ],
+    );
+    let first = initial.nearest(&jobs, 2).unwrap();
+    let mut e = device.create_command_encoder(&Default::default());
+    p.mark_written(&mut e);
+    initial.encode(&mut e);
+    first.encode(&mut e);
+    let before = finish(&device, &queue, e, &[first.reports()]);
+    let hits = |w: &[u32]| decode(w, QueryHit::BYTES, QueryHit::from_bytes);
+    let old = hits(&before);
+    assert_eq!((old[0].status, old[1].status), (S::Limit, S::Hit));
+    assert_eq!(old[1].point, [0.25, 0.25, 2.]);
+
+    let capacities = [
+        Counts {
+            vertices: 6,
+            edges: 9,
+            faces: 4,
+        },
+        Counts {
+            vertices: 3,
+            edges: 3,
+            faces: 1,
+        },
+    ];
+    let dest = storage(&device, "grown positions", &[[f32::NAN; 4]; 9]);
+    let growth = gpu
+        .prepare_growth(
+            &capacities,
+            &[AttributeCopy {
+                kind: ElementKind::Vertex,
+                row_bytes: 16,
+                source: &values,
+                destination: &dest,
+            }],
+        )
+        .unwrap();
+    let mut e = device.create_command_encoder(&Default::default());
+    let grown = growth.encode(&mut e);
+    let p2 = grown.positions(&dest).unwrap();
+    let fresh = grown.prepare_surface(&p2, plan(2)).unwrap();
+    let retry = fresh.nearest(&jobs, 2).unwrap();
+    let module = device.create_shader_module(mopmesh::wgpu::ShaderModuleDescriptor {
+        label: Some("grown pick"),
+        source: mopmesh::wgpu::ShaderSource::Wgsl(app::shader("workgroup_prepared").into()),
+    });
+    let kernel = app::Kernel::new(&device, &module, "pick", None);
+    let out = storage(&device, "picks", &[[0u32; 12]; 2]);
+    let consumer = kernel.bind(&[
+        (0, fresh.descriptors()),
+        (1, fresh.triangles()),
+        (2, fresh.nodes()),
+        (3, fresh.features().unwrap()),
+        (4, &jobs),
+        (5, &out),
+    ]);
+    p2.mark_written(&mut e);
+    fresh.encode(&mut e);
+    retry.encode(&mut e);
+    consumer.encode(&mut e, 1);
+    first.encode(&mut e);
+    let w = finish(
+        &device,
+        &queue,
+        e,
+        &[first.reports(), retry.reports(), &out, fresh.descriptors()],
+    );
+    assert_eq!(&w[..24], before);
+    let got = hits(&w[24..48]);
+    assert_eq!(
+        (got[0].status, got[0].face, got[0].point),
+        (S::Hit, 1, [0.75, 0.75, 0.])
+    );
+    assert_eq!(&w[36..48], &before[12..]);
+    for (i, corners) in [faces[1], faces[0]].into_iter().enumerate() {
+        let row = &w[48 + 12 * i..];
+        assert_eq!(row[7], 1); // WESL HIT
+        assert_eq!(row[4..7], corners);
+    }
+    let reports = decode(&w[72..], PreparedReport::BYTES, PreparedReport::from_bytes);
+    assert_eq!(reports[1].capture.unwrap().face_base, 4);
+    assert!(!reports.iter().any(|r| r.refitted));
+}
+
+#[test]
 fn reject_inconsistent_refit_indicators() {
     let mut row = [1, 0, 1, 1, 1, 1, 0, 3, 11, 2, 0, 0, 1, 2, 13, 1u32];
     let read = |words: &[u32; 16]| PreparedReport::from_bytes(bytemuck::cast_slice(words));

@@ -695,7 +695,7 @@ distance fields (SDFs) provide a separate path for extraction, blending
 and optional draping. Mesh Booleans require no grid or cell size and
 never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_sdf.md#phase-36-delivery-and-acceptance).
 
-- [ ] **3.6a. [Prepared geometry](docs/prepared_geometry.md).** Extend
+- [x] **3.6a. [Prepared geometry](docs/prepared_geometry.md).** Extend
   the 3.5c reference surface with reusable, optional query capabilities.
   - [x] Capture optional vertex and directed edge IDs and build a
     face-order Nibe BVH. Compare nearest points with a full scan and
@@ -704,9 +704,10 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     Test endpoint ties, touching boxes, counting and capacity retry.
   - [x] Preserve source identities, face normals and areas. Track snapshot,
     topology and position changes through [reuse, refit and rebuild](docs/prepared_geometry.md#refresh-after-moving-vertices).
-  - [ ] Compare expanded and indexed snapshots before fixing the public layout.
-  - [ ] Benchmark [Nibe BVH](docs/prepared_geometry.md#reuse-nibes-bvh)
-    build and query ordering.
+  - [x] [Compare snapshot layouts](docs/prepared_benchmark.md#isolate-the-representation).
+    Retain expanded triangles for repeated queries.
+  - [x] [Measure BVH build, refit and query ordering](docs/prepared_benchmark.md).
+    Test capture cost, reuse and peak buffer sizes on Metal.
   - [x] [Confirm triangle contacts and detect self-intersections](docs/triangle_contact.md).
     Check adjacent faces for overlap beyond their shared edge or vertex.
   - [x] Report components, watertightness, orientation, degeneracies

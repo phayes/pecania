@@ -6,8 +6,9 @@ cutter needs solid classification. A smooth blend can ask for signed
 distance at individual points. All three can reuse the same triangle
 data and spatial index.
 
-This is the design for [3.6a](../ROADMAP.md#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs).
-The [3.5c projection guide](projection.md) describes what works today.
+This guide covers [3.6a](../ROADMAP.md#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
+and the [3.5c reference surface](projection.md). See the
+[Metal measurements](prepared_benchmark.md) for when to add an index.
 The [phase plan](roadmap_mopmesh_sdf.md) covers cutting and extraction.
 
 ## Query a snapshot
@@ -57,8 +58,9 @@ shows how to use the buffers without reading back. Compile with
 The [GPU checks](../tests/flat_prepared.rs) compare the BVH with a
 scan and a double-precision reference. They cover skipped faces, ties,
 an exact limit, nonzero offsets, stale jobs and a failed recapture.
-The first index uses equal keys in face order. Solid queries, other
-build orders and the layout comparison below remain planned.
+The index uses equal keys in face order. See [solid queries](solid_queries.md)
+for containment and signing, and the [benchmark](prepared_benchmark.md)
+for experimental build orders and snapshot layouts.
 
 ### Refresh after moving vertices
 
@@ -150,10 +152,11 @@ and its WESL capture. Keep the 64-byte `SourceTriangle` rows and
 scan. Put optional data in separate buffers. Plan and report their
 storage costs before recording the work.
 
-Expose separate preparation requests in Rust and WESL for the capabilities
-below. Report dependencies and per-capability readiness. Let an existing
-snapshot acquire an index or sign data without rebuilding unrelated
-buffers. Keep hierarchical winding data a future option. Compare
+Choose the index and feature storage at capture time. Add contact
+checks to an indexed snapshot with features, or prepare a checked
+solid from the outset. Changing storage capabilities calls for a new
+capture. Attaching an index later, hierarchical winding data and
+persistent pseudonormal buffers remain possible extensions. Compare
 [Warp's optional winding support and refit](https://nvidia.github.io/warp/latest/api_reference/_generated/warp.Mesh.html).
 
 | Capability | Data to retain | Consumers |
@@ -172,19 +175,15 @@ face ID in a newly compacted mesh.
 
 ## Compare snapshot layouts
 
-Start with expanded triangles. Compare an indexed snapshot with a
-16-byte row per face (three vertex IDs and flags) and shared 16-byte
-position rows. Preserve snapshot semantics by copying positions or
-retaining immutable storage. Use accessors so a downstream query need
-not depend on the winning layout. See the [three-mesh-bvh WebGPU accessors](https://github.com/gkjohnson/three-mesh-bvh/blob/master/WEBGPU_API.md).
+The public layout keeps expanded triangles. The [indexed trial](prepared_benchmark.md#isolate-the-representation)
+uses a 16-byte row per face (three vertex IDs and flags) and shared
+16-byte position rows copied at capture time. It saves space at
+the cost of slower nearest queries. See the [three-mesh-bvh WebGPU accessors](https://github.com/gkjohnson/three-mesh-bvh/blob/master/WEBGPU_API.md).
 
 At one million triangles and half a million vertices, expanded geometry
 uses 64 MB and indexed geometry uses 24 MB before the BVH, optional
-features or scratch. Measure whether extra gathers and recomputation
-offset the savings. Compare the same closest points, ray hits and
-Boolean candidates with identical IDs and arithmetic requirements.
-Report capture time, peak bytes and repeated query cost. Keep one
-public representation until measurements justify exposing another.
+features or scratch. The benchmark compares closest queries, ray
+hits and box candidates on smaller meshes.
 
 ## WESL storage and generation
 
@@ -328,9 +327,9 @@ linked and passed Naga validation. The storage strides above match the
 compiled layouts. A five-binding Metal smoke test generated triangles,
 built and fitted a two-leaf tree, then selected face IDs. It checked
 both faces, a tie, a stale epoch, a radius miss and an inclusive endpoint.
-The host supplied the descriptor and leaf boxes. Full GPU publication,
-diagnostics and batch scheduling remain planned. This small case does
-not clear Nibe's endpoint issue.
+The host supplied the descriptor and leaf boxes. The current
+implementation publishes them on the GPU. The small case left
+Nibe's endpoint issue open.
 
 ### Query contract
 
@@ -392,7 +391,8 @@ version lacks the BVH modules.
   Make a conservative box for each usable source triangle. Preserve the
   mesh-local face ID in each `BvhItem` even when sorting. Use separate
   item and node ranges and a `bvh_view` per mesh.
-- Start with equal keys in face order. Compare with sorting on unsigned
+- Use equal keys in face order. The [benchmark](prepared_benchmark.md#separate-tree-construction-from-job-order)
+  compares sorting on unsigned
   Morton keys from `bvh_item` using one scene box per mesh. MOPMesh
   supplies ordering, storage, dispatches and the mapping back to faces.
   Separately compare input, Morton and BVH leaf order for query dispatch.
@@ -531,7 +531,9 @@ Associate every optional buffer and result with a capture generation.
 - **Consumers.** Run a Rust batch and a downstream WESL consumer. Repeat
   after edits, growth and recapture. Compare refit with rebuild. Force a
   short buffer in one mesh and verify its neighbors and the retry.
-- **Cost.** Report preparation time and retained bytes by capability,
+  [The growth test](../tests/support/prepared_refit.rs) queries the
+  original neighbor again after a reallocation and a larger face limit.
+- **Cost.** [Measure preparation time](prepared_benchmark.md) and retained bytes by capability,
   peak scratch, cold and repeated query time, and the number of queries
   needed to recover the cost of indexing. Include Metal endpoint cases
   and the observed limits of each tested backend.

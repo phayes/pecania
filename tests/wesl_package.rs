@@ -27,6 +27,7 @@ fn downstream_shader_can_link_packaged_library() {
         validate(&compile_consumer(name, false));
     }
     validate(&compile_consumer("flat_remesh", true));
+    validate(&compile_consumer("flat_prepared_bench", true));
     validate(&compile_consumer("flat_remesh_motion", true));
     for name in [
         "generated",

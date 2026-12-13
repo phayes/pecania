@@ -1029,6 +1029,14 @@ These queries provide unsigned distances.
 Use [ray and box queries](docs/prepared_geometry.md#pick-a-face-or-list-box-candidates)
 on the same snapshot to pick a face or list overlapping triangle
 boxes. The box query reports the required capacity on overflow.
+See the [Metal measurements](docs/prepared_benchmark.md) for the cost
+of capture, indexing and refitting.
+
+For closed meshes, use [`prepare_solid`](docs/solid_queries.md)
+to check topology, [self-intersections](docs/triangle_contact.md) and
+orientation, including cavities. Query containment and signed distance
+at individual points with `solid.signed_distance(&jobs, count)?`.
+Check each result for unresolved cases.
 
 ### Remesh toward a target edge length
 

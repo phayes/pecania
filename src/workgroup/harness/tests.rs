@@ -1165,6 +1165,10 @@ fn flat_export_wgsl() {
     write("flat_endpoint.wgsl", &link_test_shader("flat_endpoint"));
     write("flat_projection.wgsl", &link_test_shader("flat_projection"));
     write("flat_contact.wgsl", &link_test_shader("flat_contact"));
+    write(
+        "flat_prepared_bench.wgsl",
+        &link_test_shader("flat_prepared_bench"),
+    );
     write("flat_remesh.wgsl", &link_test_shader("flat_remesh"));
     write(
         "flat_remesh_motion.wgsl",
@@ -1237,7 +1241,10 @@ pub(crate) fn link_test_shader(name: &str) -> String {
         resolver.add_package(package);
     }
     let mut compiler = wesl::Compiler::default();
-    if matches!(name, "flat_normal_jobs" | "flat_fan_cache") {
+    if matches!(
+        name,
+        "flat_normal_jobs" | "flat_fan_cache" | "flat_prepared_bench"
+    ) {
         compiler.options.features.set("mesh_read_only", true);
     }
     compiler

@@ -14,6 +14,7 @@ pub(crate) mod spike_mesh;
 pub(crate) mod timing;
 pub(crate) use crate::workgroup::packed;
 mod packed_tests;
+mod prepared;
 pub mod query;
 mod query_tests;
 mod tests;

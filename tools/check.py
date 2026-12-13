@@ -32,6 +32,7 @@ MANUAL = (
     "workgroup::harness::bench::flat_paired_flip_benchmark",
     "workgroup::harness::bench::flat_validation_reductions_benchmark",
     "workgroup::harness::face_rows::flat_face_rows_benchmark",
+    "workgroup::harness::prepared::prepared_benchmark",
     "workgroup::harness::smoothing::flat_smoothing_benchmark",
     "workgroup::harness::smoothing::comparison::motion_comparison_benchmark",
     "workgroup::harness::smoothing::normal_jobs::split_normal_benchmark",

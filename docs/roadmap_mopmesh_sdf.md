@@ -403,5 +403,7 @@ document that result and retain the exact implementation alone.
 Defer sparse grids, sharp-feature extraction and attribute reconstruction
 from fields until measurements or consumer needs justify them.
 
-Phase 3.6 is planned. The acceptance tests above describe future work.
-See the [README](../README.md) for implemented operations.
+[Prepared geometry](prepared_geometry.md) is available in Rust and WESL.
+See the [3.6a measurements](prepared_benchmark.md) and the
+[roadmap](../ROADMAP.md#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
+for current progress on the remaining acceptance tests.
