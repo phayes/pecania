@@ -7,6 +7,8 @@ use super::{
 use mopmesh::workgroup::{SolidReport, SolidStatus};
 use std::path::Path;
 
+#[path = "corpus/boundary.rs"]
+mod boundary;
 #[path = "corpus/diagonals.rs"]
 mod diagonals;
 #[path = "corpus/trace.rs"]

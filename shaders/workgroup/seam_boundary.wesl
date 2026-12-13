@@ -8,6 +8,8 @@ import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_max_u32};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import super::layout::INVALID;
+@if(bench_band)
+import super::seam_band::selected_band;
 import super::prepared::FaceFeatures;
 import super::projection::SourceTriangle;
 import super::contact::{triangle_contact,DISJOINT,CONTACT};
@@ -519,11 +521,17 @@ public fn select_rings(w:Work,side:vec2u,ctx:WorkgroupContext)->vec2u {
 
 public fn propose(w:Work,snap:f32,short_limit:f32,out:ptr<function,SeamReport>,
                   ctx:WorkgroupContext)->u32 {
-    let rings=select_rings(w,vec2u(),ctx);
+    @if(!bench_band) let rings=select_rings(w,vec2u(),ctx);
+    @if(bench_band) let rings=selected_band();
     let local=rings.y;
     let scan=inclusive_scan_sum_total(local,ctx);
     count=scan.total;
     let broken=reduce_max_u32(rings.x,ctx);
+    @if(bench_ring_probe) {
+        let stage=select(select(0u,11u,count>256u),3u,count<6u);
+        (*out).checks=16u*count+select(stage,2u,broken!=0u);
+        @if(bench_band) {(*out).checks|=rings.z<<20u;}
+    }
     if broken!=0u || count<6u {return INCOMPLETE;}
     if count>256u {return LIMIT;}
     var rank=scan.through-local;

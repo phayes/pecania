@@ -911,6 +911,11 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     A 4 KiB workgroup index preserved the raw split bytes on all 134
     placements. On the 51 valid differences it saved a median 11.3%
     in splitting and 2.1% overall. Verification still takes the most time.
+  - [x] [Repair the masked contact band before matching](docs/boolean_boundary.md).
+    One-ring growth cleared 63 pinched boundaries. Neither matcher
+    welded any of the 134 real placements. Even choosing separate
+    rims per operation left gaps above the two-sided movement budget
+    wherever both rims existed. Keep growth experimental.
 - [ ] **Checkpoint B, after 3.6m.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and

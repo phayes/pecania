@@ -228,6 +228,13 @@ impl SeamPair {
         self.plan.encode(e);
         self.zip.encode(e);
     }
+    /// Isolate discovery, matching and certification for timing. Produces
+    /// diagnostic reports only. A Boolean still requires a full encode.
+    #[cfg(feature = "workgroup-bench")]
+    #[doc(hidden)]
+    pub fn benchmark_try_seam(&self, e: &mut wgpu::CommandEncoder) {
+        self.propose(e);
+    }
     /// Interpose a per-pair residual cutter before masking full fallback.
     #[cfg(feature = "workgroup-bench")]
     #[doc(hidden)]

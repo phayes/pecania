@@ -197,6 +197,8 @@ fn clean(a:SourceTriangle,av:vec3u,j:u32)->bool {
 
 fn check(m:u32,ctx:WorkgroupContext)->SeamReport {
     var r=prior[m];
+    @if(bench_ring_probe) {r.checks=0u;}
+    @if(bench_reach) {r.max_move=0.;}
     if r.status!=PENDING {return r;}
     let original=candidates[m];
     let cap=arrayLength(&faces)/arrayLength(&reports);
@@ -320,6 +322,6 @@ fn prepared_zip(ctx:WorkgroupContext,@builtin(workgroup_id) group:vec3u) {
         if r.status==MATCHED {candidates[m].status=RESOURCE;}
         reports[m]=r;
         @if(bench_loops) reports[m].reserved=0u;
-        @if(bench_boundary || bench_strip_trace) reports[m].reserved=0u;
+        @if(bench_boundary || bench_strip_trace || bench_ring_probe) reports[m].reserved=0u;
     }
 }

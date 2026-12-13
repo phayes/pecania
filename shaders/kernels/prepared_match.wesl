@@ -13,6 +13,10 @@ import super::super::workgroup::triangle::point_supported;
 import super::super::workgroup::cuts::feature_id;
 import super::super::workgroup::seam_boundary::{begin_boundary,observe,select_rings,propose,bracket};
 import super::super::workgroup::seam_strips::{elect,strip_passes};
+@if(bench_band)
+import super::super::workgroup::seam_band::{build_band,selected_band};
+@if(bench_reach)
+import super::super::workgroup::seam_band::distances;
 import super::super::workgroup::contact::{triangle_contact,DISJOINT,CONTACT};
 import super::super::workgroup::pair::{PairReport,CANDIDATES,pair_current};
 import super::super::workgroup::cleanup::{following,previous};
@@ -40,6 +44,9 @@ import super::super::workgroup::seam::{Slot,SeamReport,PAIRED,SHORT,SIMPLIFY,INS
 // The zip pass ignores failed proposals and clears their reserved
 // word. Pending proposals keep the ordinary residual contact count.
 @if(bench_match_trace && (!bench_loops || bench_no_ring || bench_single)) const_assert false;
+@if(bench_ring_probe && (bench_loops || bench_single || bench_curve)) const_assert false;
+@if((bench_reach || bench_static_band) && !bench_band) const_assert false;
+@if(bench_band && (!bench_ring_probe || bench_global || bench_inner)) const_assert false;
 
 var<private> base: u32;
 var<private> na: u32;
@@ -714,25 +721,49 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     storageBarrier();
     if scratch_max_missing(ctx)!=0u {out.status=LIMIT;return out;}
     if failed!=0u || out.contacts==0u {
-        @if(bench_match_trace) {out.reserved=1u;}
+        @if(bench_match_trace || bench_ring_probe) {out.reserved=1u;}
         out.status=INCOMPLETE;return out;
+    }
+    @if(bench_band) {
+        build_band(&work,base,na,n,&triangles,vec2u(start_a,start_b),ctx);
+        @if(bench_reach) if out.contacts!=0u {
+            // The reach probe always refuses and emits no geometry.
+            out.status=INCOMPLETE;
+            let band=selected_band();
+            if band.x!=PENDING || scratch_max_missing(ctx)!=0u {return out;}
+            let gap=distances(&work,na,n,ctx);
+            if scratch_max_missing(ctx)!=0u {return out;}
+            // Quantize downward for readback only. Missing and oversize
+            // rims have separate sentinels.
+            let q=select(vec4u(clamp(10000.*gap,vec4f(),vec4f(65533.))),
+                         select(vec4u(65535u),vec4u(65534u),gap<vec4f(-1.)),gap<vec4f());
+            out.checks=q.x|(q.y<<16u);
+            out.reserved=q.z|(q.w<<16u);
+            out.max_move=f32(band.z+1u);
+            return out;
+        }
     }
     @if(!bench_no_ring) {
         // Finish all incident plane votes before ranking. Replay only
         // the original contacting pairs, without another contact test.
-        @if(!bench_global) {
+        @if(!bench_global && !bench_band) {
             let decision=elect(&work,&pairs,r,base,na,n,ctx);
             @if(bench_strip_trace) out.reserved=strip_passes();
             if scratch_max_missing(ctx)!=0u || decision!=PENDING {out.status=LIMIT;return out;}
         }
         @if(!bench_inner && bench_global) let sides=chosen_sides(ctx);
         @if(bench_inner || !bench_global) let sides=vec2u();
-        let rings=select_rings(&work,sides,ctx);
+        @if(!bench_band) let rings=select_rings(&work,sides,ctx);
+        @if(bench_band) let rings=selected_band();
+        @if(bench_ring_probe) {
+            out.checks=16u*reduce_sum_u32(rings.y,ctx);
+            @if(bench_band) {out.checks|=rings.z<<20u;}
+        }
         let broken=reduce_max_u32(rings.x,ctx);
         storageBarrier();
         if scratch_max_missing(ctx)!=0u {out.status=LIMIT;return out;}
         if broken!=0u {
-            @if(bench_match_trace) {out.reserved=2u;}
+            @if(bench_match_trace || bench_ring_probe) {out.reserved=2u;}
             out.status=broken;return out;
         }
         // Exterior marks are dead. The chain pass uses start for
@@ -752,7 +783,7 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
         for (var p=ctx.index;p<r.count;p+=WORKGROUP_SIZE) {
             if (atomicLoad(&work[base+p/32u].valence)&(1u<<(p%32u)))==0u {continue;}
             let ids=pairs[r.base+p];
-            @if(!bench_global) if work[base+3u*n+ids.x].mapped>1u {continue;}
+            @if(!bench_global && !bench_band) if work[base+3u*n+ids.x].mapped>1u {continue;}
             vote(ids.x,na+ids.y,true);
         }
         storageBarrier();
@@ -773,7 +804,16 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     }
     @if(bench_boundary) {
         let decision=whole(n,&out,ctx);
-        if decision!=PENDING {out.status=decision;return out;}
+        if decision!=PENDING {
+            @if(bench_ring_probe) {
+                // Only after whole() finishes reading its round counter.
+                out.reserved=select(9u,10u,out.reserved!=0u);
+                if out.checks%16u==2u {out.reserved=2u;}
+                if out.checks%16u==3u {out.reserved=3u;}
+                if out.checks%16u==11u {out.reserved=11u;}
+            }
+            out.status=decision;return out;
+        }
     }
     @if(!bench_boundary) {
     var count=0u;
@@ -810,7 +850,7 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     storageBarrier();
     if scratch_max_missing(ctx)!=0u {out.status=LIMIT;return out;}
     if rejected!=0u || out.paired<3u {
-        @if(bench_match_trace) {out.reserved=select(3u,4u,rejected!=0u);}
+        @if(bench_match_trace || bench_ring_probe) {out.reserved=select(3u,4u,rejected!=0u);}
         out.status=max(INCOMPLETE,rejected);
         out.vetoes=locked_pairs;
         return out;
@@ -826,7 +866,7 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
         storageBarrier();
         if scratch_max_missing(ctx)!=0u {out.status=LIMIT;return out;}
         if aborted!=0u {
-            @if(bench_match_trace) {out.reserved=5u;}
+            @if(bench_match_trace || bench_ring_probe) {out.reserved=5u;}
             out.status=aborted;return out;
         }
     }
@@ -877,7 +917,7 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     storageBarrier();
     if scratch_max_missing(ctx)!=0u {out.status=LIMIT;return out;}
     if incomplete!=0u {
-        @if(bench_match_trace) {out.reserved=6u;}
+        @if(bench_match_trace || bench_ring_probe) {out.reserved=6u;}
         out.status=incomplete;return out;
     }
     }
@@ -912,7 +952,7 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
         storageBarrier();
         if scratch_max_missing(ctx)!=0u || allocation.total>n {out.status=LIMIT;return out;}
         if refused!=0u {
-            @if(bench_match_trace) {out.reserved=7u;}
+            @if(bench_match_trace || bench_ring_probe) {out.reserved=7u;}
             out.status=refused;return out;
         }
         extra+=allocation.through-needed;
@@ -1035,7 +1075,7 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     let added_b=reduce_sum_u32(added.y,ctx);
     // Keep the per-operand row bound of the public report as well.
     @if(!bench_single) if added_a>na || added_b>b.faces {
-        @if(bench_match_trace) {out.reserved=8u;}
+        @if(bench_match_trace || bench_ring_probe) {out.reserved=8u;}
         out.status=LIMIT;return out;
     }
     out.live_a=na+added_a-reduce_sum_u32(dropped.x,ctx);
@@ -1049,7 +1089,7 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
             added_a+added_b!=2u*out.inserted || n+added_a+added_b-out.live_a-out.live_b!=2u*(out.short+out.simplified)) {
         out.status=INCOMPLETE;
     }
-    @if(bench_match_trace) if out.status!=PENDING {out.reserved=8u;}
+    @if(bench_match_trace || bench_ring_probe) if out.status!=PENDING {out.reserved=8u;}
     return out;
 }
 
