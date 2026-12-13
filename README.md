@@ -74,6 +74,7 @@ workgroup size.
 | [insert](examples/insert.rs) | Add interior vertices with bounded capacity |
 | [split](examples/split.rs) | Split interior and boundary edges and preserve seams |
 | [contract](examples/contract.rs) | Contract one or more disjoint edges per mesh and preserve surviving handles and labels |
+| [remesh_surface](examples/remesh_surface.rs) | [Remesh toward a target edge length](#remesh-toward-a-target-edge-length), preserve a road and retry a split after growth |
 | [simplify_surface](examples/simplify_surface.rs) | [Simplify a surface](#simplify-a-surface) with a protected road and refresh normals in the same submission |
 | [simplify](examples/simplify.rs) | Coarsen integer heightfields with [quadric costs](docs/simplification.md) and protected feature edges |
 | [recover](examples/recover.rs) | Recover a missing constraint between existing vertices |
@@ -86,8 +87,8 @@ Use the same command with the desired example name.
 ## Rust host setup
 
 For a sibling checkout use the dependencies below. The native examples
-use `pollster` to wait for the adapter and device. The legalization and
-simplification examples also use `bytemuck` for application-owned buffers. Use current
+use `pollster` to wait for the adapter and device. The legalization,
+remeshing and simplification examples also use `bytemuck` for application-owned buffers. Use current
 stable Rust.
 
 ```toml
@@ -102,7 +103,7 @@ Choose the Cargo features for the part that uses wgpu.
 
 | Features | Rust GPU API |
 | --- | --- |
-| Default (`workgroup-gpu`) | `mopmesh::workgroup::gpu` upload, construction, validation, queries, smoothing, simplification, projection, legalization and growth |
+| Default (`workgroup-gpu`) | `mopmesh::workgroup::gpu` upload, construction, validation, queries, smoothing, simplification, projection, remeshing, legalization and growth |
 | `--no-default-features` | No GPU runtime |
 | `--no-default-features --features patch-gpu` | `mopmesh::gpu` patch queries and edits |
 | `--features patch-gpu` with defaults | Both runtimes |
@@ -327,7 +328,7 @@ chooses which to upload and bind. Each operation gives the flags meaning.
 | Mask | Use |
 |---|---|
 | `marks.pinned_vertices().as_slice()` | [Smoothing](#smooth-a-surface-and-refresh-vertex-normals) takes the uploaded buffer with `.lock(&pins)`. The [3D WESL simplifier](docs/surface_simplification.md#use-the-wesl-simplifier) reads the same buffer when initializing its clusters. |
-| `marks.protected_edges().as_slice()` | [Legalization](#legalize-projected-diagonals) takes `GridAttributes::new(&points).protected_edges(&edges)` and skips those diagonals. |
+| `marks.protected_edges().as_slice()` | [Legalization](#legalize-projected-diagonals) takes `GridAttributes::new(&points).protected_edges(&edges)` and skips those diagonals. [Remeshing](#remesh-toward-a-target-edge-length) takes `.protect(&edges)` and fixes the segments and endpoints. |
 | `marks.protected_faces().as_slice()` | A [custom flip policy](#attributes-and-protected-edits) can veto changes to either incident face. |
 
 In WESL read each mask by its own descriptor base plus the local ID,
@@ -1012,6 +1013,38 @@ covers numerical limits, face IDs, interpolation weights and the
 [WESL version](examples/shaders/workgroup_projection.wesl).
 Applications must check the resulting shape for flipped triangles
 and unwanted jumps between nearby sheets.
+
+### Remesh toward a target edge length
+
+Keep a road or a chart seam intact while improving nearby triangles.
+Use one target for the batch or supply one length per mesh.
+Here `source` is a published position field, `pins` holds vertex locks and
+`edges` holds protected edge marks. Boundaries are always protected.
+
+```rust
+use mopmesh::workgroup::gpu::Remeshing;
+
+let original = gpu.capture_surface(&source, 4096)?;
+let plan = Remeshing::uniform(&original, 1.0, 12)
+    .lock(&pins)
+    .protect(&edges)
+    .check_distance(0.25, 256);
+let pass = gpu.remesh(&source, plan)?;
+let normals = pass.output().vertex_normals(pass.positions())?;
+
+original.encode(&mut encoder);
+pass.encode(&mut encoder);
+normals.encode(&mut encoder);
+```
+
+The pass preserves the input. Each mesh keeps its last accepted round
+if a split needs space or a shape check fails. Check the
+[terminal report](docs/uniform_remeshing.md#run-from-rust) before consuming
+the result. `geometry.protected_violations` counts protected edges outside
+the target band. Sampling measures distances in both directions and
+can miss larger errors between samples. The [Rust example](examples/remesh_surface.rs)
+grows and retries. The [WESL example](examples/shaders/workgroup_remeshing.wesl)
+counts unprotected violations using the current position stamp.
 
 ### Classify features and measure triangle quality
 

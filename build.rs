@@ -90,6 +90,18 @@ fn main() {
         "simplify_one",
         "simplify_batch",
         "simplify_finish",
+        "remesh_start",
+        "remesh_seed",
+        "remesh_tags",
+        "remesh_prepare",
+        "remesh_choose",
+        "remesh_edit",
+        "remesh_begin",
+        "remesh_relax",
+        "remesh_assess",
+        "remesh_decide",
+        "remesh_save",
+        "remesh_finish",
         "boundaries",
         "components",
         "inspection",
@@ -119,6 +131,15 @@ fn main() {
                     | "relax_finish"
                     | "simplify_prepare"
                     | "simplify_finish"
+                    | "remesh_seed"
+                    | "remesh_tags"
+                    | "remesh_prepare"
+                    | "remesh_choose"
+                    | "remesh_begin"
+                    | "remesh_relax"
+                    | "remesh_assess"
+                    | "remesh_decide"
+                    | "remesh_finish"
                     | "boundaries"
                     | "components"
                     | "inspection"

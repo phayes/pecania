@@ -47,7 +47,7 @@ writing a shader. Both paths use the same public WESL functions. The
 
 ## What I'd like to do next
 
-**Phases 3.5a and 3.5b are complete on Metal. Phase 3.5c is underway.**
+**Phases 3.5a and 3.5b are complete on Metal. Phase 3.5c has a working uniform remesher.**
 The [serial 3D simplification reference](docs/surface_simplification.md)
 covers an odd face target, a folded strip with a seam and fully
 protected meshes. The [GPU cost comparison](docs/surface_simplification.md#scoring-endpoints-in-wesl)
@@ -65,8 +65,10 @@ chooses an edit per mesh. A [topology trial](docs/uniform_remeshing.md#apply-a-t
 carries protected geometry through compaction. The [motion pass](docs/uniform_remeshing.md#evaluate-projected-motion-in-wesl)
 relaxes and projects a trial and checks both directions of surface error.
 The [numerical contract](docs/numerical_contract.md) now covers the Metal
-compiler settings and predicate limits. Next publish accepted remeshing
-rounds and expose the bounded loop to Rust and WESL.
+compiler settings and predicate limits. The [bounded loop](docs/uniform_remeshing.md#run-from-rust)
+publishes the last accepted round, reports remaining violations and
+supports [growth and retry](examples/remesh_surface.rs). Phase 3.6a can
+start from this baseline. A broader verification sweep remains open.
 The [smoothing comparison](docs/smoothing_comparison.md)
 showed why a local quality check matters even when aggregate error improves.
 After 3.5c, complete [Phase 3.6](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
@@ -649,7 +651,7 @@ describe the workloads in delivery order.
   - [x] Exercise [Rust defaults](tests/support/simplify.rs) from outside the
     library, including protected geometry, explicit stop reasons and reuse
     in a larger pipeline.
-- [ ] **3.5c. Isotropic remeshing.** [Remesh toward a target edge
+- [x] **3.5c. Uniform isotropic remeshing.** [Remesh toward a target edge
   length](docs/refactor_plan.md#35c-remesh-toward-a-target-edge-length).
   - [x] [Bounded closest points](docs/projection.md) on an immutable set of
     original triangles. Check points, IDs and weights against f64.
@@ -669,12 +671,16 @@ describe the workloads in delivery order.
   - [x] **Numerical correctness milestone.** [Require safe Metal arithmetic](docs/numerical_contract.md)
     in the runtime, expose the same setup to WESL consumers and audit
     which predicates are exact, filtered or approximate.
-  - [ ] Combine splits, collapses, flips, tangential relaxation and
-    projection with uniform lengths, bounded work and protected geometry.
-  - [ ] Measure edge lengths, triangle quality, surface deviation, capacity
-    retries and remaining violations. Then try adaptive target lengths.
-  - [ ] After feature completion, [compare compiler modes](docs/numerical_contract.md#verification-sweep),
-    check geometry against independent references and measure cost.
+  - [x] [Publish bounded rounds](docs/uniform_remeshing.md#drive-the-rounds-in-wesl)
+    with split, collapse, flip, tangential relaxation and projection.
+    Expose pins, protected edges, chart labels and surviving IDs.
+  - [x] [Report final quality and remaining violations](tests/support/remeshing.rs)
+    with sampled deviation in both directions. [Grow and retry](examples/remesh_surface.rs)
+    against the same original surface.
+- [ ] **3.5 verification and follow-up.** [Compare compiler modes](docs/numerical_contract.md#verification-sweep),
+  check geometry against independent references and measure cost on
+  larger sets of open, closed and creased meshes. Compare an adaptive
+  length field with the uniform baseline after those measurements.
 
 ### Phase 3.6 prepared geometry, direct mesh Booleans and SDFs
 
@@ -1397,8 +1403,8 @@ builds on those operations and the contractions from 2.8.
   [integer heightfield example](examples/simplify.rs) keeps its own metric.
 - [ ] Evaluate alternative placements and additional rendering attributes
   for geometry reduction and the Bevy meshlet LOD experiment below.
-- [ ] **Isotropic remeshing (3.5c).** Reuse the validated edits and
-  constrained motion from 3.5a. Bound projection error and report any
+- [x] **Uniform isotropic remeshing (3.5c).** Reuse the validated edits and
+  constrained motion from 3.5a. Check sampled deviation and report
   unresolved edges, exhausted capacity or exhausted iteration budget.
 - [ ] For both pipelines, measure topology preservation, geometry quality
   and throughput, including constrained meshes and repeated edits.

@@ -1,13 +1,130 @@
-# Uniform remeshing reference
+# Uniform remeshing
 
-Phase 3.5c uses this small [serial reference](../tests/support/remesh.rs)
-to settle the edit policy and measure what [projection](projection.md)
-alone can guarantee. It runs on the CPU in double precision. The full
-GPU remesher and its public Rust and WESL interfaces are still in progress.
+Choose one target edge length per mesh. The [Rust pass](../src/workgroup/gpu/remesh.rs)
+runs bounded rounds on the GPU. The [WESL functions](../shaders/workgroup/remeshing.wesl)
+let an application use its own bindings and control the same sequence.
+Each mesh stops independently and retains its last accepted state.
+The [serial reference](../tests/support/remesh.rs) runs in double precision
+and measures what [projection](projection.md) alone can guarantee.
 
 ```sh
+cargo run --locked --release --example remesh_surface
 cargo test --locked --release --no-default-features --test flat_remesh -- --nocapture --test-threads=1
 ```
+
+## Run from Rust
+
+This snippet starts with a batch uploaded to `gpu` and a storage buffer
+of `vec4f` points. Upload [the constraint arrays](../README.md#mark-vertices-edges-and-faces)
+for the current mesh. Omit optional methods for zero masks, one chart or
+projection without sampled distance checks.
+
+```rust
+use mopmesh::workgroup::gpu::Remeshing;
+
+let source = gpu.positions(&points)?;
+let original = gpu.capture_surface(&source, 4096)?;
+let plan = Remeshing::uniform(&original, 1.0, 12)
+    .lock(&pins)
+    .protect(&road_edges)
+    .charts(&face_charts)
+    .check_distance(0.25, 256);
+let pass = gpu.remesh(&source, plan)?;
+let normals = pass.output().vertex_normals(pass.positions())?;
+
+source.mark_written(&mut encoder);
+original.encode(&mut encoder);
+pass.encode(&mut encoder);
+normals.encode(&mut encoder);
+```
+
+Use `Remeshing::per_mesh(&original, &targets, max_rounds)` to vary the
+target between meshes. Each target is finite and in [2⁻³⁰, 2³⁰].
+The capture limit bounds the original face count. The optional sampling
+limit bounds the original and trial face counts independently. A capture
+must contain at least one triangle and no degenerate faces. Keep the same
+mesh order across capture, work and retries.
+
+Give each attribute its own storage buffer covering the entire allocation,
+including spare slots. Pins, protected edges and charts are each one u32 per
+slot in their respective domains. Use `pass.pins()`, `pass.protected_edges()`
+and `pass.charts()` for the remapped output arrays. Read only live rows of
+usable meshes. Check a [live position stamp in WESL](../examples/shaders/workgroup_remeshing.wesl)
+or use `pass.prepare_readback()?` to copy the [reports](../src/workgroup/remeshing.rs).
+The output layout retains its initial allocation metadata. Use the terminal
+counts or the live GPU descriptor after editing.
+
+| Stop | Action |
+|---|---|
+| `Stationary`, `Budget` | Use the last accepted mesh. The zero-round budget copies the validated input with its derived constraints. |
+| `NeedCapacity` | Use the last accepted mesh or [grow and retry](../examples/remesh_surface.rs). `required_capacity()` includes the blocked split. Preserve any larger existing capacities. |
+| `Unsafe`, `Deviation`, `SampleLimit` | The trial failed a motion, distance or size check. The previous accepted mesh remains usable, including the input when no trial succeeded. |
+| `BadInput`, `BadReference`, `Stale`, `Resource`, `Exhausted` | Discard the output of this mesh. Check geometry, capture, versions, storage and counters. |
+
+Read `report.geometry` for minimum, mean and maximum edge length,
+worst triangle quality, short and long edge counts and how many of
+those violations are protected. `rounds` counts accepted rounds including
+a stationary one. Motion and both sampled distances describe the last
+accepted round only. Zero distances carry no accuracy claim when sampling
+was disabled or no round succeeded. A tolerance is checked on trial
+meshes. The fallback input need not satisfy it if the reference differs.
+
+The [example](../examples/remesh_surface.rs) grows one tile and reruns
+from the unchanged inputs with the same capture. To continue from a
+usable result instead, move all live attributes with the topology,
+publish the relocated positions and bind the new pins, edges and charts.
+Each new pass starts its own counters and vertex ID scope. `vertex_ids()`
+maps survivors to input rows and gives births increasing IDs above that
+range. Keep a separate mapping if identity must span executions. Encoding
+the same pass again replaces its entire output, including any later edits.
+
+## Drive the rounds in WESL
+
+Use [safe Metal arithmetic](numerical_contract.md). Supply one workgroup
+per mesh, one scratch word per lane, full-capacity distinct arrays,
+nonoverlapping layout ranges and exclusive access. The [packaged
+kernels](../shaders/kernels/remesh_start.wesl) show the bindings. Keep
+one zero-initialized 60-byte `Job` per mesh across executions, one
+56-byte `Trial`, one 64-byte `Evaluation` and one 96-byte
+`RemeshingReport`. Initialize position slots once with `position_slot`.
+Use different storage for source, working and output topology. Keep
+the original capture immutable.
+
+1. Copy source topology to working storage and validate with all
+   simplicial rules. In one lane call `start_remeshing` with the source
+   stamp, validation, capture, request and greatest prior output revision
+   (including the previous job). Set the working revision to the returned
+   revision. Copy that packed buffer to the output.
+2. Call `seed_vertices`, then `copy_constraints` from source to working
+   arrays. Call `prepare_round` once. It requests a save of the starting
+   mesh and prepares the first trial. Save as in step 5.
+3. For each budgeted round after the first, call `prepare_round` again.
+   In every round run the three [select and apply pairs](#apply-a-topology-trial-in-wesl).
+4. In one lane call `begin_motion`, then run the three [motion attempts](#evaluate-projected-motion-in-wesl).
+   Call `assess_trial` after each relaxation when sampling. In one lane
+   replace the job with `decide_round(job, trial, evaluation)`.
+5. Call `copy_constraints` from working to output arrays and then
+   [`save_round`](../shaders/kernels/remesh_save.wesl). Only pending saves
+   write the output. This also advances working positions for another round.
+6. Call [`finish_remeshing`](../shaders/kernels/remesh_finish.wesl) on the
+   output once. Synchronize storage before lane zero replaces the position
+   stamp and writes the terminal report.
+
+Use separate ordered dispatches for each operation. A WESL caller may
+supply different round budgets per mesh. Schedule the maximum. A zero
+budget derives locks and skips selection even in a mixed batch. Steps 3–5 repeat
+without any CPU decision. A projection-only round needs 13 dispatches
+plus preparation after the first round. Sampling adds three dispatches.
+Keep budgets small. In addition to the packed topology copies, the
+pass keeps the working, projected and output positions, IDs, tags and
+per-mesh state. Sampling adds 64 bytes per working face slot.
+
+The [mixed Metal example in the integration test](../tests/support/remeshing.rs)
+includes a refused split, a successful split, explicit and chart-derived
+protected diagonals, and a stretched octahedron. With target 1 and sampled
+limit 0.25 the octahedron retained three rounds, three splits and one flip.
+The two sampled distances were 0.234 and 0.245, with five long edges and
+worst quality 0.807. These match the rounded serial measurements below.
 
 ## One trial per mesh
 
@@ -154,6 +271,13 @@ storage reads with a barrier. WGSL may still treat the result as
 nonuniform. Keep subsequent barriers outside branches on the returned
 status, or use a uniform broadcast before branching. Publication, growth,
 movement and projection are separate operations.
+
+[Geometry Central](https://geometry-central.net/surface/algorithms/remeshing/)
+distinguishes fixed, tangential and free boundary motion. This pass
+chooses fixed boundaries to preserve roads, tile borders and seams.
+Count violations on those segments separately before deciding to
+spend more iterations. When all remaining violations are protected,
+another round cannot fix their lengths under this policy.
 
 [CGAL's protected constraints](https://doc.cgal.org/latest/PMP_Remeshing/group__PMP__local__remeshing__grp.html)
 have an initial length condition. Here a protected segment can exceed

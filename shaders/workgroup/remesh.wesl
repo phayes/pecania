@@ -99,7 +99,8 @@ fn can_split(a: vec3f, b: vec3f, c: vec3f, d: vec3f, parent: f32, step: Step) ->
         && split_side(a,b,c,p,parent) && split_side(b,a,d,p,parent);
 }
 
-fn quality(t: TriangleFrame) -> f32 {
+// Supply a supported, nondegenerate frame from triangle_frame.
+public fn quality(t: TriangleFrame) -> f32 {
     let sides = vec3f(dot(t.ab,t.ab),dot(t.ac,t.ac),dot(t.bc,t.bc));
     return sqrt(12.0 * dot(t.area,t.area)) / (sides.x + sides.y + sides.z);
 }
@@ -202,7 +203,8 @@ fn better(a: vec4u, b: vec4u) -> bool {
     return a.w < b.w;
 }
 
-fn valid_geometry(mesh: MeshWords, d: MeshDesc, points: Positions, ids: Ids, lane: u32) -> bool {
+// One lane's share. The caller checks topology and attribute capacities first.
+public fn valid_geometry(mesh: MeshWords, d: MeshDesc, points: Positions, ids: Ids, lane: u32) -> bool {
     for (var v = lane; v < d.vertex_count; v += WORKGROUP_SIZE) {
         let row = d.vertex_base + v;
         if (*ids)[row] == INVALID || !point_supported((*points)[row].xyz) { return false; }

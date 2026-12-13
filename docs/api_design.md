@@ -671,7 +671,8 @@ and reuse with the same application bindings. A host may order multiple
 dispatches. The shader author should need neither private imports nor a
 copy of the library's synchronization code.
 
-In 3.5c, try a variation that assigns shorter target lengths in regions
+The [3.5c uniform pass](uniform_remeshing.md) accepts a target per mesh.
+After its verification sweep, try a variation that assigns shorter target lengths in regions
 of high curvature. The application supplies the length field. The public
 split, collapse, flip and relaxation operations should still handle the
 edits, constraints and reporting.

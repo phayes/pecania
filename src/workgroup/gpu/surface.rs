@@ -19,6 +19,14 @@ pub struct ReferenceSurface {
 }
 
 impl ReferenceSurface {
+    pub(super) fn check_count(&self, expected: usize) -> Result<(), SetupError> {
+        let supplied = self.capture.len() as usize;
+        if supplied != expected {
+            return Err(SetupError::SurfaceCount { expected, supplied });
+        }
+        Ok(())
+    }
+
     /// Capture the current published source. One dispatch. An unavailable
     /// or oversized source invalidates the snapshot for that mesh.
     pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
@@ -188,10 +196,7 @@ impl GpuBatch {
         destination.check(self)?;
         let original = plan.original;
         let expected = self.layout.meshes().len();
-        let supplied = original.capture.len() as usize;
-        if expected != supplied {
-            return Err(SetupError::SurfaceCount { expected, supplied });
-        }
+        original.check_count(expected)?;
         let defaults = &self.scratch.defaults;
         let device = &defaults.device;
         let limits = device.limits();

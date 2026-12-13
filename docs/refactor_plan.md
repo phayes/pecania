@@ -670,9 +670,10 @@ selects and applies each split, collapse and flip in turn. The
 checks orientation and optional surface samples after tangential relaxation
 and projection. The [numerical contract](numerical_contract.md) applies
 safe arithmetic to Metal geometry kernels and separates exact grid tests
-from filtered 3D decisions. Next publish accepted rounds and repeat within
-the budget. Keep compiler comparisons and performance measurements for
-the verification sweep. [CGAL's remeshing sequence](https://doc.cgal.org/6.2/PMP_Remeshing/group__PMP__local__remeshing__grp.html)
+from filtered 3D decisions. The [bounded GPU loop](uniform_remeshing.md#run-from-rust)
+publishes accepted rounds, tracks remaining violations and [retries a
+blocked split after growth](../examples/remesh_surface.rs). Keep compiler
+comparisons and performance measurements for the verification sweep. [CGAL's remeshing sequence](https://doc.cgal.org/6.2/PMP_Remeshing/group__PMP__local__remeshing__grp.html)
 is a reference for the phases. State which edges can change, when to project back
 to the source surface and how to prevent opposite edits from oscillating.
 Bound the iteration count. Preserve seams, sharp features and caller locks

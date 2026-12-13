@@ -43,7 +43,9 @@ mod growth;
 mod legalize;
 mod readback;
 mod relax;
+mod remesh;
 mod simplify;
+pub use remesh::{Remeshing, RemeshingPass};
 use simplify::Stage;
 pub use simplify::{Simplification, SimplificationPass};
 mod smooth;
@@ -58,8 +60,8 @@ pub use surface::{Projection, ProjectionPass, ReferenceSurface};
 use super::{
     AnalysisReport, Batch, BatchLayout, BoundaryReport, BuildReport, ComponentReport, Counts,
     CurvatureReport, FaceReport, InspectionReport, LayoutError, LegalizationReport,
-    ProjectionReport, RelaxationReport, SimplificationReport, SummaryReport, SurfaceReport,
-    ValidationReport, VertexReport,
+    ProjectionReport, RelaxationReport, RemeshingReport, SimplificationReport, SummaryReport,
+    SurfaceReport, ValidationReport, VertexReport,
 };
 use std::fmt;
 use std::sync::Arc;
@@ -104,7 +106,11 @@ pub enum SetupError {
     InvalidTolerance,
     /// A simplification weight must be finite and within the shader's range.
     InvalidScalarWeight,
-    /// A batch requires exactly one simplification target per mesh.
+    /// A remeshing length must be in [2⁻³⁰, 2³⁰].
+    InvalidTargetLength,
+    /// A sampled distance threshold must be positive, finite and normal.
+    InvalidDistance,
+    /// A batch requires exactly one target per mesh.
     TargetCount { expected: usize, supplied: usize },
     /// A crease threshold must be finite and between 0 and 180 degrees.
     InvalidAngle,
@@ -143,6 +149,8 @@ impl fmt::Display for SetupError {
             }
             Self::WrongBatch => f.write_str("position field belongs to another batch"),
             Self::InvalidScalarWeight => f.write_str("scalar weight must be in [0, 1048576]"),
+            Self::InvalidTargetLength => f.write_str("target length must be in [2^-30, 2^30]"),
+            Self::InvalidDistance => f.write_str("sampled distance must be a positive normal f32"),
             Self::TargetCount { expected, supplied } => {
                 write!(f, "expected {expected} mesh targets, got {supplied}")
             }
@@ -511,11 +519,13 @@ enum Operation {
     Summarize,
     Legalize(u32),
     Simplify(Stage),
+    Remesh(remesh::Stage),
 }
 
 impl Operation {
     fn entry(self) -> &'static str {
         match self {
+            Self::Remesh(stage) => stage.entry(),
             Self::Simplify(stage) => stage.entry(),
             Self::Publish => "publish",
             Self::Boundaries => "boundaries",
@@ -542,6 +552,7 @@ impl Operation {
     }
     fn source(self) -> &'static str {
         match self {
+            Self::Remesh(stage) => stage.source(),
             Self::Simplify(stage) => stage.source(),
             Self::Curvature => include_str!(concat!(env!("OUT_DIR"), "/flat_curvature.wgsl")),
             Self::Components => include_str!(concat!(env!("OUT_DIR"), "/flat_components.wgsl")),
@@ -578,6 +589,7 @@ impl Operation {
             Self::Simplify(Stage::One) | Self::CaptureSurface => 6,
             Self::Simplify(Stage::Prepare | Stage::Batch | Stage::Finish) => 7,
             Self::Simplify(Stage::Start) => 8,
+            Self::Remesh(stage) => stage.slots(),
             Self::Validate(_) => 3,
             Self::Smooth | Self::Inspect(_) | Self::PublishProjection => 7,
             Self::Analyze
@@ -596,6 +608,7 @@ impl Operation {
             Self::PublishProjection => VertexReport::WORDS,
             Self::Simplify(Stage::Finish) => SimplificationReport::WORDS,
             Self::Simplify(_) => simplify::JOB_WORDS,
+            Self::Remesh(stage) => stage.words(),
             Self::Analyze => AnalysisReport::WORDS,
             Self::Boundaries => BoundaryReport::WORDS,
             Self::Components => ComponentReport::WORDS,
@@ -618,6 +631,7 @@ impl Operation {
             Self::Faces | Self::FaceJobs | Self::Publish | Self::RelaxStart | Self::RelaxFinish => {
                 0
             }
+            Self::Remesh(stage) => stage.workgroup_bytes(lanes),
             Self::Simplify(Stage::Prepare | Stage::Finish) | Self::PublishProjection => 0,
             Self::Simplify(_) | Self::Boundaries | Self::Components | Self::RelaxStep => {
                 16 + 32 + (4 * u64::from(lanes)).next_multiple_of(16)
@@ -639,6 +653,13 @@ impl Operation {
     fn config(self, lanes: u32) -> WorkgroupConfig {
         let config = WorkgroupConfig::linear(lanes);
         match self {
+            Self::Remesh(stage) => {
+                if stage.scratch() {
+                    config.with_scratch_words(lanes)
+                } else {
+                    config
+                }
+            }
             Self::Simplify(Stage::Prepare | Stage::Finish)
             | Self::Faces
             | Self::FaceJobs
@@ -1070,6 +1091,18 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Simplify(Stage::One),
         Operation::Simplify(Stage::Batch),
         Operation::Simplify(Stage::Finish),
+        Operation::Remesh(remesh::Stage::Start),
+        Operation::Remesh(remesh::Stage::Seed),
+        Operation::Remesh(remesh::Stage::Tags),
+        Operation::Remesh(remesh::Stage::Prepare),
+        Operation::Remesh(remesh::Stage::Choose),
+        Operation::Remesh(remesh::Stage::Edit),
+        Operation::Remesh(remesh::Stage::Begin),
+        Operation::Remesh(remesh::Stage::Relax),
+        Operation::Remesh(remesh::Stage::Assess),
+        Operation::Remesh(remesh::Stage::Decide),
+        Operation::Remesh(remesh::Stage::Save),
+        Operation::Remesh(remesh::Stage::Finish),
     ] {
         let module = naga::front::wgsl::parse_str(op.source()).unwrap();
         let info = naga::valid::Validator::new(

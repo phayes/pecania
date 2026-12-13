@@ -448,3 +448,6 @@ mod trial;
 
 #[path = "remesh_motion.rs"]
 mod motion;
+
+#[path = "remeshing.rs"]
+mod publication;
