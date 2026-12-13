@@ -317,16 +317,50 @@ impl Intersections {
     /// Reserve the total original faces of both operands per job,
     /// with at least one physical row. No CPU readback is required.
     pub fn corefine(&self, face_capacity: u32) -> Result<Refinement, SetupError> {
+        self.corefine_with(face_capacity, &self.defaults)
+    }
+
+    /// Reuse these exact cuts with the matched 32-corner benchmark
+    /// kernels. Only singleton jobs have base zero in both layouts.
+    /// Keep the original intersection handle and its runtime unchanged.
+    #[cfg(feature = "workgroup-bench")]
+    #[doc(hidden)]
+    pub fn benchmark_wide_singleton(
+        &self,
+        wide: &super::super::Runtime,
+        faces: u32,
+    ) -> Result<Refinement, SetupError> {
+        let bad = SetupError::IncompatibleBenchmarkLayout;
+        if self.exact.len() != 1
+            || self.defaults.device != wide.0.device
+            || !matches!(
+                wide.0.prepared[Stage::Zip as usize].get(),
+                Some(Err(SetupError::IncompatibleBenchmarkLayout))
+            )
+        {
+            return Err(bad);
+        }
+        // Cover both the 1984/1472 face stride and the 59/43 link and
+        // label strides. The kernels infer logical capacity from bytes.
+        let padded = u32::try_from((u64::from(faces.max(1)) * 59).div_ceil(43)).map_err(|_| bad)?;
+        self.corefine_with(padded, &wide.0)
+    }
+
+    fn corefine_with(
+        &self,
+        face_capacity: u32,
+        defaults: &std::sync::Arc<super::Defaults>,
+    ) -> Result<Refinement, SetupError> {
         let count = self.exact.len();
         let slots = u64::from(count.max(1)) * u64::from(face_capacity.max(1));
-        let device = &self.defaults.device;
+        let device = &defaults.device;
         require(
             "refinement slots",
             slots,
             (storage_limit(&device.limits()) / Refinement::FACE_BYTES).min(u64::from(u32::MAX)),
         )?;
         let faces = storage(device, "split faces", slots * Refinement::FACE_BYTES);
-        let split = Stage::Corefine.kernel(&self.defaults)?.bind_rows(
+        let split = Stage::Corefine.kernel(defaults)?.bind_rows(
             count,
             count.into(),
             [
@@ -342,7 +376,7 @@ impl Intersections {
             None,
         )?;
         let links = storage(device, "piece neighbors", slots * Refinement::LINK_BYTES);
-        let scan = || Stage::Verify.kernel(&self.defaults);
+        let scan = || Stage::Verify.kernel(defaults);
         let inputs = [
             input("descriptors", &self.descriptors),
             input("split reports", split.reports()),
@@ -350,14 +384,13 @@ impl Intersections {
             input("piece neighbors", &links),
         ];
         #[cfg(feature = "workgroup-bench")]
-        let eligible_contacts = self
-            .defaults
+        let eligible_contacts = defaults
             .contact_experiment
             .then(|| storage(device, "eligible contacts", u64::from(count.max(1)) * 4));
         let verify = {
             #[cfg(feature = "workgroup-bench")]
             if let Some((_, kernel)) =
-                self.defaults
+                defaults
                     .indexed_experiment
                     .as_ref()
                     .filter(|(threshold, _)| {
@@ -403,7 +436,7 @@ impl Intersections {
             scan()?.bind_rows(count, count.into(), inputs, None, None)?
         };
         Ok(Refinement {
-            defaults: self.defaults.clone(),
+            defaults: defaults.clone(),
             descriptors: self.descriptors.clone(),
             split,
             faces,

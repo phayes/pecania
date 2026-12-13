@@ -31,6 +31,32 @@ pub struct Classified {
     pub split: Refinement,
     pub pair: PreparedPair,
 }
+#[cfg(feature = "workgroup-bench")]
+impl Classified {
+    /// Drop compact face storage before allocating the retry. Only
+    /// the original intersection buffers need to survive the readback.
+    pub fn retry_wide(self, runtime: &Runtime, slots: u32, e: &mut wgpu::CommandEncoder) -> Self {
+        let Self {
+            jobs,
+            cuts,
+            split,
+            pair,
+        } = self;
+        assert_eq!(jobs, 1);
+        drop((split, pair));
+        let split = cuts.benchmark_wide_singleton(runtime, slots).unwrap();
+        let pair = split.classify().unwrap();
+        split.encode(e);
+        pair.encode(e);
+        Self {
+            jobs,
+            cuts,
+            split,
+            pair,
+        }
+    }
+}
+
 pub struct Output {
     pub boolean: BooleanReport,
     pub pairs: PairReport,

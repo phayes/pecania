@@ -921,6 +921,11 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     placement still contained another face with no acceptable triangle
     on a required edge. Keep the existing local flips. Further gains
     require changing points, constraints or arithmetic on those faces.
+  - [x] [Retry only promising wide splits](docs/boolean_retry.md).
+    Reusing exact cuts with a GPU veto reduced 24 retries to eight
+    while retaining all five additional valid differences. Summed wall
+    time beat always-wide by 6.0%. Keep the singleton experiment out
+    of production pending a batch layout and GPU routing.
 - [ ] **Checkpoint B, after 3.6m.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and
