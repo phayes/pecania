@@ -9,7 +9,8 @@ use mopmesh::workgroup::{
     BooleanReport, ClassificationReport, PairReport, RefinementReport, gpu::benchmark,
 };
 
-const PASSES: u32 = 64;
+// Reserve room for a second capture and an exact retry on a stale seam.
+const PASSES: u32 = 160;
 #[path = "seam.rs"]
 mod seam;
 struct Timer {
@@ -45,14 +46,15 @@ impl Timer {
     }
 
     fn stop(&self, lab: &Lab, start: Instant, selection_only: bool) -> Sample {
+        self.stop_attempts(lab, start, usize::from(!selection_only))
+    }
+
+    fn stop_attempts(&self, lab: &Lab, start: Instant, attempts: usize) -> Sample {
         let wall = start.elapsed().as_secs_f64() * 1000.;
         let t = benchmark::PASS_TIMESTAMPS.take().unwrap();
         assert!((1..=PASSES).contains(&t.passes));
         for label in ["prepared_verify", "prepared_classify"] {
-            assert_eq!(
-                t.labels.iter().filter(|s| *s == label).count(),
-                usize::from(!selection_only)
-            );
+            assert_eq!(t.labels.iter().filter(|s| *s == label).count(), attempts);
         }
         let mut e = lab.d.create_command_encoder(&Default::default());
         e.resolve_query_set(&self.set, 0..2 * t.passes, &self.resolve, 0);
@@ -67,6 +69,7 @@ impl Timer {
             ..Default::default()
         };
         let mut output = false;
+        let mut remaining = attempts;
         for (i, label) in t.labels.iter().enumerate() {
             let ms = millis(2 * i, 2 * i + 1);
             match label.as_str() {
@@ -89,6 +92,10 @@ impl Timer {
                         sample.check += ms;
                     } else {
                         sample.prepare += ms;
+                    }
+                    if label == "prepared_certify" && remaining > 1 {
+                        remaining -= 1;
+                        output = false;
                     }
                 }
                 _ => panic!("unaccounted Boolean stage {label}"),

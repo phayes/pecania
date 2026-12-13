@@ -8,8 +8,16 @@ use mopmesh::workgroup::{
 };
 use workgroup::config::WorkgroupConfig;
 
+#[path = "seam/adaptive.rs"]
+mod adaptive;
+#[path = "seam/audit.rs"]
+mod audit;
+#[path = "seam/edit.rs"]
+mod edit;
 #[path = "seam/fixture.rs"]
 mod fixture;
+#[path = "seam/trials.rs"]
+mod trials;
 use fixture::make;
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shaders");
@@ -371,6 +379,9 @@ fn profile_seams() {
                     continue;
                 }
                 assert_eq!(o.volumes, [11.537109375]);
+                if k == 0 {
+                    audit::boundary(&o.output[0], 1.);
+                }
                 assert_eq!(
                     o.split.pieces.iter().sum::<u32>(),
                     if idx < 2 { cap } else { 2 * f as u32 }

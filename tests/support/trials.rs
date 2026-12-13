@@ -55,13 +55,16 @@ impl Lab {
         Self { d, q, runtime }
     }
     pub fn certify(&self, shape: &Shape) {
+        self.certify_genus(shape, 1);
+    }
+    pub fn certify_genus(&self, shape: &Shape, genus: u32) {
         use mopmesh::workgroup::{SolidReport, SolidStatus};
         let batch = Batch::build(&[shape.input()]).unwrap();
         let view = batch.mesh(0).unwrap();
         let topo = view.surface_topology().unwrap();
         assert_eq!(
             (topo.components(), topo.total_genus(), topo.boundary_loops()),
-            (1, 1, 0)
+            (1, genus, 0)
         );
         let gpu = self.runtime.upload(&batch).unwrap();
         let positions = gpu
