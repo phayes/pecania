@@ -49,6 +49,14 @@ The rows of `pair.faces()` are the same as `split.faces()`. For relative
 face i in the report and local piece k below that face's count, use
 index `43 * (base + i) + k` for both tables below. A comes before B.
 
+With [early matching](boolean_matching.md), a source row can have zero
+pieces after a contraction. Skip it and keep using the original face
+numbers. A split edge can leave two pieces on each incident face.
+`pair.links()` uses the same row numbers. Bit 31 of the raw round count
+marks a total piece count below the source face count. The Rust decoder
+removes it. Use the individual face counts to find retired rows even
+when new pieces balance the number retired.
+
 - `pair.labels()` holds a u32 representative of the connected patch.
   It is the smallest **job-relative** value `43 * i + k`. Coincident
   pieces label themselves. Ignore unused slots. These offsets use a

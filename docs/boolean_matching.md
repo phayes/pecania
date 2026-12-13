@@ -6,6 +6,17 @@ intersections, general subdivision and the full fragment verifier. It
 still finds actual contacts and checks the proposed changes. A failed
 match pays for the attempt and the ordinary [direct Boolean](mesh_booleans.md).
 
+**Early matching cut end-to-end time by 34% on the dense pocket
+and 40% on the uneven one** in [two Metal runs](#measured-results).
+Comparing dense medians, wall time fell by 412–416 ms and the stages
+before classification saved 314–316 ms. Pairing samples by round gave
+median wall savings of 405 and 414 ms. Classification processed 768
+fewer pieces. The output
+had 3,200 faces instead of 3,584 and its final checks saved 81–84 ms.
+Late cleanup left the dense time close to the original or higher.
+Keep the exact path as the default. Try early matching when local drift
+is acceptable and the crossing appears close to complete edge loops.
+
 ## Record one reusable pair
 
 ```rust
@@ -136,8 +147,10 @@ simplification and attribute guards. Its public API describes operations
 on cuts. Moving the matching attempt ahead of cutting is our experiment.
 [Unity ProBuilder](https://docs.unity3d.com/ja/Packages/com.unity.probuilder%405.0/api/UnityEngine.ProBuilder.MeshOperations.VertexEditing.html)
 offers radius welding and a choice between averaging and keeping an
-endpoint when merging. These are mesh editing operations. They do not
-establish how Unity implements Booleans.
+endpoint when merging. Those are mesh editing operations. Its separate
+[experimental Boolean tool](https://github.com/Unity-Technologies/com.unity.probuilder/blob/master/Documentation~/boolean.md)
+documents union, subtraction and intersection. We found no documented
+early seam-matching contract there.
 [Adaptive Mesh Booleans](https://damassets.autodesk.net/content/dam/autodesk/research/publications-assets/pdf/adaptive-mesh-booleans.pdf#page=3)
 motivates splitting or collapsing to align samples.
 [CGAL's border stitching](https://doc.cgal.org/6.1.2/Polygon_mesh_processing/index.html)
@@ -146,3 +159,178 @@ establish when welding those edges is appropriate for two closed solids.
 CGAL also describes [checking whole triangles against an envelope](https://doc.cgal.org/6.2/Surface_mesh_simplification/index.html).
 Our travel check measures individual sample displacements. Applications
 requiring an envelope guarantee should keep the exact path.
+
+## Measured results
+
+The [full measurements](boolean_matching_timings.csv) cover two
+opposite schedules on an Apple M1 Max with strict Metal math. Times
+are medians in milliseconds for a fresh difference. Each cell shows
+the two runs. “Before labels” includes the matching attempt, its
+verification, resolution and all ordinary cut, split and verification
+dispatches. It starts after the BVH candidate search. “Final check”
+covers validation and publication after the output build.
+
+| Pair | Strategy | Wall | Before labels | Final check | Output faces |
+|---|---|---:|---:|---:|---:|
+| regular | exact | 422 / 416 | 149 / 146 | 194 / 193 | 1,664 |
+| regular | late | 417 / 415 | 147 / 147 | 190 / 189 | 1,636 |
+| regular | early | 267 / 267 | 24 / 24 | 171 / 171 | 1,472 |
+| regular | tight | 418 / 416 | 148 / 147 | 193 / 193 | 1,664 |
+| dense | exact | 1,222 / 1,216 | 384 / 386 | 636 / 631 | 3,584 |
+| dense | late | 1,226 / 1,247 | 384 / 387 | 640 / 647 | 3,552 |
+| dense | early | 811 / 800 | 70 / 70 | 556 / 547 | 3,200 |
+| dense | tight | 1,215 / 1,212 | 387 / 387 | 631 / 632 | 3,584 |
+| uneven | exact | 1,377 / 1,389 | 458 / 464 | 696 / 696 | 3,712 |
+| uneven | early | 828 / 834 | 71 / 71 | 547 / 549 | 3,200 |
+| uneven | insert | 962 / 962 | 143 / 143 | 598 / 598 | 3,328 |
+| uneven | simplify | 832 / 827 | 71 / 72 | 549 / 548 | 3,200 |
+| tapered | exact | 411 / 419 | 145 / 147 | 190 / 191 | 1,664 |
+| tapered | strict | 413 / 418 | 147 / 147 | 190 / 191 | 1,664 |
+| tapered | loose | 265 / 269 | 22 / 22 | 171 / 172 | 1,472 |
+| tapered | guarded | 416 / 417 | 146 / 147 | 190 / 191 | 1,664 |
+| cavity | exact | 447 / 444 | 161 / 160 | 208 / 206 | 1,664 |
+| cavity | collision | 466 / 470 | 181 / 183 | 208 / 209 | 1,664 |
+
+**What the shortcut replaces.** On the uneven mesh the matcher tested
+904 BVH candidate pairs and found 384 contacts. It matched 64 pairs
+of original vertices. Short-edge removal retired 128 faces. The
+changed set covered 512 live triangles and required 8,840 narrow
+contact checks after filtering the new boxes. Ordinary refinement
+produced 6,784 pieces and ran 148,292 directed triangle comparisons.
+On a match those stages produced zero pieces and did zero checks.
+Classification consumed 5,632 pieces from the matched table.
+Those counts describe different loops. They exclude box visits and
+the independent tests inside output certification.
+
+Keeping the extra samples instead split 64 opposite edges. The longer
+rim required 768 changed triangles and 14,836 narrow checks. The two
+policies that removed the extra samples both produced a rim with 64
+edges. Insertion produced 128, ordinary cutting 256. Every planar
+variant reproduced the analytic pocket with volume 11.537109375.
+
+**What tolerance changes.** Requiring exact support planes rejected
+the tapered proposal. Allowing 10° of turn accepted it. The maximum
+sample travel was 0.0828641 and volume changed from 11.539913 to
+11.539548. Assigning distinct protected groups to each face vetoed
+all 32 proposed pairs even at 10°. Those vetoes and the too-tight
+radius cases recovered the ordinary results.
+
+**Cost of missing a match.** The four configurations rejected in the
+first matching pass took at most 1.5 ms of median GPU time in that
+pass. Median paired wall deltas ranged from −1.0 to +4.1 ms. Differences
+that small can be hard to distinguish from run-to-run variation.
+
+The cavity case failed later. The matcher proposed 32 pairs. Checking
+the edited faces found an unexpected contact and the original cut ran
+in the same submission. The median paired wall penalty was 17.7 / 24.8
+ms. The entire `prepared_zip` pass took about 20 ms of GPU time,
+including topology checks, emitting pieces and the changed-face scan.
+The penalty varied by about 7 ms between runs. Compare this separate
+two-mode experiment only with its own exact control.
+A later failure on a larger mesh could cost much more. Successful
+checks on dense and uneven inputs took 67–139 ms. These fixtures give
+no estimate of match or rejection rates on arbitrary surfaces.
+
+**Size limit probe.** On the [3.6j pocket](boolean_seams.md) with
+3,840 triangles per operand, ordinary verification reached its work
+limit. The [regression test](../tests/support/seam/early.rs) reproduced
+that refusal on fallback with a radius of 1/128. Both failures left
+zero live output faces. The experimental indexed verifier accepted all
+8,448 pieces from the same ordinary splitter.
+
+At radius 0.1 the matcher found 64 pairs, retained all 7,680 input
+triangles for classification and produced a certified difference.
+The independent contact, donor, boundary and volume checks passed.
+Volume agreed with the indexed result. This probe measures capacity
+only. There is no successful ordinary result to time at this size.
+
+**Where time goes next.** On the dense pair the initial match took
+about 3 ms and checking the proposal took 67 ms. The old full
+verification alone took roughly 350 ms. The final builder's solid
+checks still consumed 547–556 ms, about 68% of the matched wall time.
+The regular and uneven pockets show the same shift. Retain that
+publication gate in any further experiments.
+
+## Reproducing the timings
+
+The [Metal benchmark](../tests/support/seam/early/profile.rs) performs
+a fresh A minus B. Only the original meshes are supplied, with no seam
+hints. It uses the same [pockets](boolean_cleanup.md#how-to-reproduce-the-measurements)
+and capacities as the earlier cleanup measurements. One pair per
+submission, one workgroup per pair stage, 4,096 candidate slots and
+one source row per original triangle. Output capacity is the sum of
+both input triangle counts plus 64n. Here n is the number of intervals
+per side of the original square column.
+
+| Case | A | B | n | Input |
+|---|---:|---:|---:|---|
+| regular | 1,280 | 1,280 | 8 | Square blind pocket |
+| dense | 2,816 | 2,816 | 16 | Denser slab and column |
+| uneven | 2,944 | 2,816 | 16 | One surplus sample 1/16 along every nearby slab interval |
+| tapered | 1,280 | 1,280 | 8 | Scale x and y at z = −1/32 on the column by 255/256, then translate both meshes by eight on each axis |
+| cavity | 1,292 | 1,280 | 8 | Add a narrow sealed void to the tapered case, in the path of the moving wall |
+
+| Mode | Settings |
+|---|---|
+| exact | Ordinary selection without edits |
+| late | Previous combined cleanup after selection. Snap 1/128, short 0.5/n, simplify 1/n at 5°, allow 30° face turns |
+| early | Match within 0.1, remove short edges up to 1/64, require exact support-plane slides |
+| tight | As early with radius 1/128, too small to close these loops |
+| insert | As early with contraction disabled, split the opposite edges |
+| simplify | As insert with planar simplification up to 1/32 |
+| strict | Early settings on the tapered column |
+| loose | As strict with a 10° face-turn allowance |
+| guarded | As loose with a distinct protected group on every face |
+| collision | Loose settings on the cavity pair |
+
+The late comparison repeats the earlier policy. Its lengths apply to
+different features from those used by early matching. This compares
+two usable strategies, with different edit budgets. Only the exact
+control keeps all original geometry and cutting decisions fixed.
+
+```sh
+MOPMESH_MATCH=8 cargo test --locked --release --features workgroup-bench \
+  --test flat_cuts early::profile -- --include-ignored --nocapture \
+  --test-threads=1 > forward.log 2>&1
+MOPMESH_MATCH=8 MOPMESH_REVERSE=1 cargo test --locked --release \
+  --features workgroup-bench --test flat_cuts early::profile -- \
+  --include-ignored --nocapture --test-threads=1 > reverse.log 2>&1
+MOPMESH_MATCH=8 MOPMESH_MATCH_CONTACT=1 cargo test --locked --release \
+  --features workgroup-bench --test flat_cuts early::profile -- \
+  --include-ignored --nocapture --test-threads=1 > cavity.log 2>&1
+MOPMESH_MATCH=8 MOPMESH_MATCH_CONTACT=1 MOPMESH_REVERSE=1 cargo test \
+  --locked --release --features workgroup-bench --test flat_cuts \
+  early::profile -- --include-ignored --nocapture --test-threads=1 \
+  > cavity-reverse.log 2>&1
+python3 tools/boolean_matching.py forward.log reverse.log cavity.log cavity-reverse.log
+```
+
+Use strict Metal math with fast math off. Each case starts with one
+untimed warmup per mode, then eight rounds rotating the starting mode.
+Reverse the cycle in the second run. Time the cavity separately with
+two modes per round. The other cases have four. Wall time includes allocation,
+upload, input certification, all pair stages, selection, build, output
+certification, readback of geometry and reports, CPU adoption and
+volume. Fixture generation, source attribute generation, timestamp
+resolution and independent audits are outside timing. Guarded attribute
+packing and upload occur inside timing.
+
+Check all warmups with the independent [contact oracle](../tests/support/sat.rs).
+Also check matched corners, weights, reverse edges and donors. For every
+planar result, verify the [analytic boundary](../tests/support/seam/audit.rs)
+including winding, areas and volume. On tapered and cavity record volume
+and travel separately. Every timed result must pass solid validation
+and reproduce its warmup geometry and reports. On an automatic fallback
+compare the exact refinement, classification, final report, coordinates
+and triangles with the ordinary run.
+
+The [summary script](../tools/boolean_matching.py) checks order, counters
+and geometry statistics across both runs. It sums the GPU times for
+match, zip, cuts, split, verify and resolve within each sample before
+taking the median (`producer_median_ms`). This includes the cost of
+masked dispatches. Stage medians need not add to the wall median.
+The last three columns give quartiles of wall time minus the exact
+wall time in the same round. Negative values mean faster. A zero in a
+matcher counter with status `Off` means the pass was absent. The exact
+control still searches the BVHs. `rim_edges` is unused for tapered
+and cavity.

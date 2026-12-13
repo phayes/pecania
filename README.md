@@ -1078,6 +1078,12 @@ trial builds fresh indexed triangles and checks the stored output on
 the GPU. The [WESL consumer](examples/shaders/workgroup_boolean.wesl)
 shows how to keep face materials and per-corner texture coordinates.
 
+If both meshes have edges near the crossing, try
+[`match_seams`](docs/boolean_matching.md) on the unencoded intersection
+plan. It can move vertices within a tolerance, match unequal loops and
+skip general cutting. A rejected match uses the ordinary exact path.
+For optional edits after selection, see [Boolean cleanup](docs/boolean_cleanup.md).
+
 ### Extract a solid from scalar samples
 
 Use a smaller cell size for finer sampling. Supply a positive border

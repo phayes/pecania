@@ -2,7 +2,9 @@
 
 The experiment asks how much work a complete matching loop can save.
 It lives in [flat_cuts](../tests/support/seam.rs) behind
-`workgroup-bench`. The public path still uses exact corefinement.
+`workgroup-bench`. Exact corefinement remains the default.
+[3.6k](boolean_matching.md) adds an opt-in GPU matcher that discovers
+the loop itself before cutting and falls back on a rejected proposal.
 All pair stages use one workgroup per pair, including verification.
 Preparation and output checks retain their usual group per mesh.
 

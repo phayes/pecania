@@ -1,6 +1,6 @@
 # Direct mesh Boolean benchmarks
 
-**Keep the public Boolean operation on the exact path.** For a known
+**Keep the default Boolean operation on the exact path.** For a known
 convex extrusion, a certified shortcut paid off on the first use, including
 planning and result validation. Merging a unit gap cost more. A general
 tolerance control would need a way to recognize safe shortcuts, protect
@@ -18,7 +18,9 @@ observed zero invalid publications. Neither a larger
 deviation allowance nor a faster path waives the validity checks.
 
 See the [3.6i measurements](boolean_verification.md) for the faster
-single-workgroup verifier. The results below use the 3.6h schedule.
+single-workgroup verifier and the [3.6k matcher](boolean_matching.md)
+for an opt-in shortcut on complete crossing loops. The results below
+use the 3.6h schedule.
 
 ![Wall time against geometric error](boolean_timings.svg)
 

@@ -1,3 +1,5 @@
+#[path = "early/profile.rs"]
+mod profile;
 use super::{
     BooleanAttributes, BooleanCleanup as Policy, BooleanReport, Experiment, Mode, Op, PairJob, R,
     RefinementReport, ResultMesh, S, SeamReport, SeamStatus, Shape, adaptive, app, audit, make,
@@ -411,7 +413,7 @@ fn loosened() -> Policy {
 #[ignore = "strict Metal"]
 fn drift_and_crease() {
     let x = Experiment::new();
-    let mut s = tapered();
+    let s = tapered();
     let a = x.run(&s, Op::Difference, 3200, Mode::Early(policy(), None), true);
     let b = x.run(
         &s,
@@ -427,18 +429,7 @@ fn drift_and_crease() {
     correspondence(&b, &s);
     assert_ne!(a.volumes, b.volumes);
 
-    // An internal void separates the old and proposed wall locations.
-    // Neither the original contact pairs nor local normals reveal it.
-    let count = s[0].faces.len();
-    let gap = 7. / 2048.;
-    s[0] = s[0].clone().block(
-        [7. + gap, 7. + gap, 8. - 1. / 256.],
-        [9. - gap, 9. - gap, 8. - 1. / 1024.],
-        false,
-    );
-    for f in &mut s[0].faces[count..] {
-        f.swap(0, 1);
-    }
+    let s = cavity();
     let o = x.run(
         &s,
         Op::Difference,
@@ -458,4 +449,62 @@ fn drift_and_crease() {
     assert_eq!(o.volumes, exact.volumes);
     assert_eq!(o.output[0].xyz, exact.output[0].xyz);
     assert_eq!(o.output[0].faces, exact.output[0].faces);
+}
+
+// An internal void separates the old and proposed wall locations.
+// Neither the original contact pairs nor local normals reveal it.
+fn cavity() -> [Shape; 2] {
+    let mut s = tapered();
+    let count = s[0].faces.len();
+    let gap = 7. / 2048.;
+    s[0] = s[0].clone().block(
+        [7. + gap, 7. + gap, 8. - 1. / 256.],
+        [9. - gap, 9. - gap, 8. - 1. / 1024.],
+        false,
+    );
+    for f in &mut s[0].faces[count..] {
+        f.swap(0, 1);
+    }
+    s
+}
+
+// Repeat the 3.6j size limit without giving the matcher any hints.
+// This is a reachability check, not a timing sample. Refused jobs cannot
+// be counted as fast answers even when a different policy succeeds.
+#[test]
+#[ignore = "strict Metal"]
+fn exact_work_limit() {
+    let x = Experiment::new();
+    let s = make(16, 11, false);
+    assert_eq!(s.each_ref().map(|m| m.faces.len()), [3840, 3840]);
+    let cap = 8448;
+    // WorkLimit clears piece counts. Use the 3.6j indexed verifier
+    // on the very same splitter to check that subdivision itself fits.
+    let indexed = x.run(&s, Op::Difference, cap, Mode::Indexed, true);
+    assert!(indexed.valid());
+    assert_eq!(indexed.split.pieces.iter().sum::<u32>(), cap);
+    audit::boundary(&indexed.output[0], 1.);
+    let exact = x.run(&s, Op::Difference, cap, Mode::Exact, false);
+    assert_eq!(exact.split.status, R::WorkLimit);
+    assert!(!exact.valid() && exact.output[0].faces.is_empty());
+
+    let tight = Policy {
+        snap_distance: 1. / 128.,
+        ..policy()
+    };
+    let refused = x.run(&s, Op::Difference, cap, Mode::Early(tight, None), false);
+    assert_eq!(refused.seam.unwrap().status, SeamStatus::Incomplete);
+    assert_eq!(refused.split, exact.split);
+    assert_eq!(refused.reports, exact.reports);
+    assert!(!refused.valid() && refused.output[0].faces.is_empty());
+
+    let matched = x.run(&s, Op::Difference, cap, Mode::Early(policy(), None), true);
+    let r = matched.seam.unwrap();
+    assert!(matched.valid() && r.status == SeamStatus::Matched, "{r:?}");
+    assert_eq!(r.paired, 64);
+    assert_eq!(r.retained, [3840, 3840]);
+    assert_eq!(matched.volumes, [11.537109375]);
+    assert_eq!(matched.volumes, indexed.volumes);
+    assert_eq!(audit::boundary(&matched.output[0], 1.).0, 64);
+    correspondence(&matched, &s);
 }
