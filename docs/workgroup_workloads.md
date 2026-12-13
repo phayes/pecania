@@ -157,6 +157,11 @@ API can change as we implement them.
   in WESL. Compare the sequential greedy reference, one GPU winner, a
   small batch and all compatible winners using [matched counts and
   independent error samples](refactor_plan.md#quality-and-parallelism).
+- **Measured on Metal.** [Matched counts](simplification_comparison.md)
+  showed why concurrency should be optional. The [Rust pass](surface_simplification.md#use-the-rust-pass)
+  preserves the source and publishes new positions and topology. The
+  [WESL pass](surface_simplification.md#use-the-wesl-simplifier) lets
+  applications control the bindings and edit the mesh in place.
 
 ### 3.5c. Remesh an uneven surface
 

@@ -74,6 +74,7 @@ workgroup size.
 | [insert](examples/insert.rs) | Add interior vertices with bounded capacity |
 | [split](examples/split.rs) | Split interior and boundary edges and preserve seams |
 | [contract](examples/contract.rs) | Contract one or more disjoint edges per mesh and preserve surviving handles and labels |
+| [simplify_surface](examples/simplify_surface.rs) | [Simplify a surface](#simplify-a-surface) with a protected road and refresh normals in the same submission |
 | [simplify](examples/simplify.rs) | Coarsen integer heightfields with [quadric costs](docs/simplification.md) and protected feature edges |
 | [recover](examples/recover.rs) | Recover a missing constraint between existing vertices |
 | [heightfield](examples/heightfield.rs) | Refine samples to a vertical error tolerance and preserve a coarser level |
@@ -85,8 +86,8 @@ Use the same command with the desired example name.
 ## Rust host setup
 
 For a sibling checkout use the dependencies below. The native examples
-use `pollster` to wait for the adapter and device. The legalization
-example also uses `bytemuck` for application-owned buffers. Use current
+use `pollster` to wait for the adapter and device. The legalization and
+simplification examples also use `bytemuck` for application-owned buffers. Use current
 stable Rust.
 
 ```toml
@@ -101,7 +102,7 @@ Choose the Cargo features for the part that uses wgpu.
 
 | Features | Rust GPU API |
 | --- | --- |
-| Default (`workgroup-gpu`) | `mopmesh::workgroup::gpu` upload, construction, validation, queries, legalization and growth |
+| Default (`workgroup-gpu`) | `mopmesh::workgroup::gpu` upload, construction, validation, queries, smoothing, simplification, legalization and growth |
 | `--no-default-features` | No GPU runtime |
 | `--no-default-features --features patch-gpu` | `mopmesh::gpu` patch queries and edits |
 | `--features patch-gpu` with defaults | Both runtimes |
@@ -917,6 +918,52 @@ On the rippled torus, four Taubin pairs reduced RMS distance to the
 clean surface while keeping volume change below 1%. On the clean
 torus, a single pin made the worst triangle much thinner for both
 tangential and Laplacian steps. Check local quality as well as overall shape.
+
+### Simplify a surface
+
+Use a face target and a maximum number of edits per mesh. In this example
+`points` contains one `vec4f` per vertex slot and `locks` contains the
+uploaded [pin mask](#mark-vertices-edges-and-faces). Both match the source
+topology. Set `w` to zero for geometry alone.
+
+```rust
+use mopmesh::workgroup::gpu::Simplification;
+
+let source = gpu.positions(&points)?;
+let plan = Simplification::to_faces(100, 32).lock(&locks);
+let pass = gpu.simplify(&source, plan)?;
+let normals = pass.output().vertex_normals(pass.positions())?;
+
+source.mark_written(&mut encoder);
+pass.encode(&mut encoder);
+normals.encode(&mut encoder);
+```
+
+The [complete example](examples/simplify_surface.rs) checks each road
+segment after compaction. Use `Simplification::per_mesh(&targets, 32)`
+for distinct targets. Every contraction keeps one endpoint and removes
+two faces. A mesh can go one below an odd target. Check
+`pass.prepare_readback()?` or use `pass.reports()` in a
+[shader that checks the current output](examples/shaders/workgroup_simplification.wesl).
+`Reached`, `Constrained` and `Budget` all have usable results.
+Discard a failed mesh's outputs. The position report blocks stale reads
+by the normal pass.
+
+- `.lock(&pins)` keeps marked vertices fixed. Boundaries stay fixed
+  automatically. Omit it to supply no extra pins.
+- `.faces(&attributes)` takes one `SimplificationFace::to_words()` row
+  per face slot. Material boundaries and discontinuous corner UVs freeze
+  both endpoints. `.scalar_weight(0.125)` adds a cost for changing `w`.
+- `.concurrent()` trades additional scratch and potentially greater
+  surface error for fewer active rounds. See the [measurements](docs/simplification_comparison.md).
+- `pass.output()` has its own topology. `pass.vertex_origins()` maps
+  live rows to input vertex IDs. `pass.faces()` carries surviving tags
+  and updated corners. Each execution restarts from the source. After
+  changing source topology, update its position rows, masks and faces
+  and publish the positions again.
+
+See [limits, stopping and WESL examples](docs/surface_simplification.md)
+for the full contract.
 
 ### Classify features and measure triangle quality
 

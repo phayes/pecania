@@ -16,6 +16,7 @@ EDIT_PROGRAMS = {
     "split": ("split", "retry"),
 }
 READ_PROGRAMS = {
+    "workgroup_simplification": ("ready_counts",),
     "workgroup_curvature": ("curvature", "lock_bends", "check_current"),
     "workgroup_inspection": ("inspect", "select_spheres", "read_genus", "check_current"),
     "workgroup_components": ("label", "count_faces", "check_labels"),
@@ -237,7 +238,7 @@ def check_host(library, readme, app, gpu):
     project(app, block(readme, "## Rust host setup", "toml"))
     # These native programs use only the public Rust API. Keep their
     # dependencies separate from the library's own dev-dependencies.
-    programs = ("summary", "legalize")
+    programs = ("summary", "legalize", "simplify_surface")
     binaries = app / "src/bin"
     (binaries / "support").mkdir(parents=True)
     for name in programs:
@@ -258,6 +259,7 @@ def check_host(library, readme, app, gpu):
         "### Compute face geometry",
         "### Smooth a surface and refresh vertex normals",
         "### Stop each mesh independently",
+        "### Simplify a surface",
         "### Classify features and measure triangle quality",
         "### Measure cotangent weights and curvature",
         "### Legalize projected diagonals",

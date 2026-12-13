@@ -33,6 +33,8 @@ pub(super) fn packaged(name: &str) -> String {
             | "relax_start"
             | "relax_step"
             | "relax_finish"
+            | "simplify_prepare"
+            | "simplify_finish"
             | "boundaries"
             | "components"
             | "inspection"

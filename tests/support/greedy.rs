@@ -749,3 +749,6 @@ impl Readback<'_> {
 
 #[path = "comparison.rs"]
 mod comparison;
+
+#[path = "simplify.rs"]
+mod simplify;

@@ -30,6 +30,7 @@ import super::contract::{
     finish_collapses, apply_collapses, publish_collapses,
 };
 import super::retire::source_row;
+import super::smooth::{VertexReport, positions_ready};
 import super::endpoint::{
     Cluster, endpoint, add_incident_face, valid_cluster, preserves_orientation,
     merge_endpoints, endpoint_cost, MAX_SAMPLES, MAX_WEIGHT,
@@ -83,6 +84,7 @@ public const BUDGET = 4u;
 public const BAD_INPUT = 5u;
 public const RESOURCE = 6u;
 public const STALE = 7u;
+public const EXHAUSTED = 8u;
 public const PINNED = 1u;
 public const SEAM = 2u;
 
@@ -118,8 +120,30 @@ public fn concurrent(job: Job, base: u32, words: u32, cap: u32) -> Job {
     return out;
 }
 
+fn usable(status: u32) -> bool {
+    return status == REACHED || status == CONSTRAINED || status == BUDGET;
+}
+
 public fn simplified(job: Job) -> bool {
-    return job.status == REACHED || job.status == CONSTRAINED || job.status == BUDGET;
+    return usable(job.status);
+}
+
+// Terminal slot published by the Rust pass. Use jobs directly for
+// custom schedules that manage their own position publication.
+public struct SimplificationReport {
+    stop: u32,
+    faces: u32,
+    edits: u32,
+    positions: VertexReport,
+}
+
+// Check the live output descriptor and position stamp for this mesh.
+public fn simplification_matches(d: MeshDesc, p: VertexReport, r: SimplificationReport) -> bool {
+    return usable(r.stop) && r.faces == d.face_count
+        && d.vertex_count <= MAX_SAMPLES && r.edits <= MAX_SAMPLES - d.vertex_count
+        && r.faces <= MAX_SAMPLES / 3u && r.edits <= (MAX_SAMPLES / 3u - r.faces) / 2u
+        && positions_ready(d, p) && positions_ready(d, r.positions)
+        && r.positions.id == p.id && r.positions.generation == p.generation;
 }
 
 // Preserve even a one-ended discontinuity. Compare the corresponding

@@ -37,6 +37,7 @@ fn downstream_shader_can_link_packaged_library() {
         "workgroup_smooth",
         "workgroup_analysis",
         "workgroup_relax",
+        "workgroup_simplification",
         "workgroup_curvature",
         "workgroup_inspection",
         "workgroup_components",
@@ -60,6 +61,7 @@ fn downstream_shader_can_link_packaged_library() {
                 | "workgroup_smooth"
                 | "workgroup_analysis"
                 | "workgroup_relax"
+                | "workgroup_simplification"
                 | "workgroup_curvature"
                 | "workgroup_inspection"
                 | "workgroup_components"
@@ -111,7 +113,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
     // Guard against a dropped output hidden by an old include in OUT_DIR.
     let patch = if cfg!(feature = "patch-gpu") { 29 } else { 0 };
     let workgroup = if cfg!(feature = "workgroup-gpu") {
-        19
+        24
     } else {
         0
     };
@@ -134,6 +136,11 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
         "flat_relax_start.wgsl",
         "flat_relax_step.wgsl",
         "flat_relax_finish.wgsl",
+        "flat_simplify_prepare.wgsl",
+        "flat_simplify_start.wgsl",
+        "flat_simplify_one.wgsl",
+        "flat_simplify_batch.wgsl",
+        "flat_simplify_finish.wgsl",
         "flat_boundaries.wgsl",
         "flat_components.wgsl",
         "flat_inspection.wgsl",
@@ -187,6 +194,11 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
         ("relax_start", "start"),
         ("relax_step", "advance"),
         ("relax_finish", "finish"),
+        ("simplify_prepare", "prepare"),
+        ("simplify_start", "initialize"),
+        ("simplify_one", "advance"),
+        ("simplify_batch", "advance"),
+        ("simplify_finish", "finish"),
         ("curvature", "curvature"),
         ("inspection", "inspect"),
         ("components", "components"),
@@ -206,6 +218,8 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
                 | "relax_start"
                 | "relax_step"
                 | "relax_finish"
+                | "simplify_prepare"
+                | "simplify_finish"
                 | "boundaries"
                 | "components"
                 | "inspection"

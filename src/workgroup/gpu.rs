@@ -43,6 +43,9 @@ mod growth;
 mod legalize;
 mod readback;
 mod relax;
+mod simplify;
+use simplify::Stage;
+pub use simplify::{Simplification, SimplificationPass};
 mod smooth;
 pub use growth::{AttributeCopy, Growth, GrowthError};
 pub use legalize::{GridAttributes, GridBuffers, GridConfig, GridLegalizer, LegalizationPass};
@@ -53,7 +56,7 @@ pub use smooth::{NormalsPass, PositionPass, Positions, Smoothing};
 use super::{
     AnalysisReport, Batch, BatchLayout, BoundaryReport, BuildReport, ComponentReport, Counts,
     CurvatureReport, FaceReport, InspectionReport, LayoutError, LegalizationReport,
-    RelaxationReport, SummaryReport, ValidationReport, VertexReport,
+    RelaxationReport, SimplificationReport, SummaryReport, ValidationReport, VertexReport,
 };
 use std::fmt;
 use std::sync::Arc;
@@ -94,6 +97,10 @@ pub enum SetupError {
     InvalidFactor,
     /// A relaxation tolerance must be finite and nonnegative.
     InvalidTolerance,
+    /// A simplification weight must be finite and within the shader's range.
+    InvalidScalarWeight,
+    /// A batch requires exactly one simplification target per mesh.
+    TargetCount { expected: usize, supplied: usize },
     /// A crease threshold must be finite and between 0 and 180 degrees.
     InvalidAngle,
     /// A publication range is reversed or extends beyond the batch.
@@ -127,6 +134,10 @@ impl fmt::Display for SetupError {
             Self::AliasedBuffers => f.write_str("incompatible roles must use distinct buffers"),
             Self::InvalidMeshRange => f.write_str("invalid mesh range"),
             Self::WrongBatch => f.write_str("position field belongs to another batch"),
+            Self::InvalidScalarWeight => f.write_str("scalar weight must be in [0, 1048576]"),
+            Self::TargetCount { expected, supplied } => {
+                write!(f, "expected {expected} mesh targets, got {supplied}")
+            }
             Self::InvalidAngle => f.write_str("crease angle must be in [0, 180] degrees"),
             Self::InvalidTolerance => {
                 f.write_str("relaxation tolerance must be finite and nonnegative")
@@ -488,11 +499,13 @@ enum Operation {
     Inspect(super::ValidationRules),
     Summarize,
     Legalize(u32),
+    Simplify(Stage),
 }
 
 impl Operation {
     fn entry(self) -> &'static str {
         match self {
+            Self::Simplify(stage) => stage.entry(),
             Self::Publish => "publish",
             Self::Boundaries => "boundaries",
             Self::Components => "components",
@@ -515,6 +528,7 @@ impl Operation {
     }
     fn source(self) -> &'static str {
         match self {
+            Self::Simplify(stage) => stage.source(),
             Self::Curvature => include_str!(concat!(env!("OUT_DIR"), "/flat_curvature.wgsl")),
             Self::Components => include_str!(concat!(env!("OUT_DIR"), "/flat_components.wgsl")),
             Self::Boundaries => include_str!(concat!(env!("OUT_DIR"), "/flat_boundaries.wgsl")),
@@ -538,6 +552,9 @@ impl Operation {
         match self {
             Self::Faces | Self::Publish | Self::Boundaries | Self::Components => 4,
             Self::FaceJobs | Self::RelaxFinish => 5,
+            Self::Simplify(Stage::One) => 6,
+            Self::Simplify(Stage::Prepare | Stage::Batch | Stage::Finish) => 7,
+            Self::Simplify(Stage::Start) => 8,
             Self::Validate(_) => 3,
             Self::Smooth | Self::Inspect(_) => 7,
             Self::Analyze | Self::Frozen | Self::RelaxStart | Self::Curvature => 8,
@@ -547,6 +564,8 @@ impl Operation {
     }
     fn report_words(self) -> usize {
         match self {
+            Self::Simplify(Stage::Finish) => SimplificationReport::WORDS,
+            Self::Simplify(_) => simplify::JOB_WORDS,
             Self::Analyze => AnalysisReport::WORDS,
             Self::Boundaries => BoundaryReport::WORDS,
             Self::Components => ComponentReport::WORDS,
@@ -569,7 +588,8 @@ impl Operation {
             Self::Faces | Self::FaceJobs | Self::Publish | Self::RelaxStart | Self::RelaxFinish => {
                 0
             }
-            Self::Boundaries | Self::Components | Self::RelaxStep => {
+            Self::Simplify(Stage::Prepare | Stage::Finish) => 0,
+            Self::Simplify(_) | Self::Boundaries | Self::Components | Self::RelaxStep => {
                 16 + 32 + (4 * u64::from(lanes)).next_multiple_of(16)
             }
             Self::Smooth | Self::Normals | Self::Analyze | Self::Frozen => {
@@ -586,14 +606,16 @@ impl Operation {
     fn config(self, lanes: u32) -> WorkgroupConfig {
         let config = WorkgroupConfig::linear(lanes);
         match self {
-            Self::Faces
+            Self::Simplify(Stage::Prepare | Stage::Finish)
+            | Self::Faces
             | Self::FaceJobs
             | Self::Publish
             | Self::RelaxStart
             | Self::RelaxFinish
             | Self::Validate(_)
             | Self::Legalize(_) => config,
-            Self::Build
+            Self::Simplify(_)
+            | Self::Build
             | Self::Boundaries
             | Self::Components
             | Self::RelaxStep
@@ -1007,6 +1029,11 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::RelaxStart,
         Operation::RelaxStep,
         Operation::RelaxFinish,
+        Operation::Simplify(Stage::Prepare),
+        Operation::Simplify(Stage::Start),
+        Operation::Simplify(Stage::One),
+        Operation::Simplify(Stage::Batch),
+        Operation::Simplify(Stage::Finish),
     ] {
         let module = naga::front::wgsl::parse_str(op.source()).unwrap();
         let info = naga::valid::Validator::new(
@@ -1062,6 +1089,29 @@ fn workgroup_limits_match_specialized_linked_shaders() {
                 panic!("expected report array")
             };
             assert_eq!(stride as usize, op.report_words() * 4);
+            if let Operation::Simplify(stage) = op {
+                let expected: &[(u32, u64)] = match stage {
+                    Stage::Prepare => &[(5, 24)],
+                    Stage::Start => &[
+                        (3, crate::workgroup::SimplificationFace::BYTES as u64),
+                        (4, simplify::VERTEX_BYTES),
+                        (6, 16),
+                    ],
+                    _ => &[],
+                };
+                for &(binding, bytes) in expected {
+                    let (_, v) = specialized
+                        .global_variables
+                        .iter()
+                        .find(|(_, v)| v.binding.as_ref().is_some_and(|b| b.binding == binding))
+                        .unwrap();
+                    let naga::TypeInner::Array { stride, .. } = specialized.types[v.ty].inner
+                    else {
+                        panic!("expected storage array")
+                    };
+                    assert_eq!(u64::from(stride), bytes, "{stage:?} binding {binding}");
+                }
+            }
             let mut layouts = naga::proc::Layouter::default();
             layouts.update(specialized.to_ctx()).unwrap();
             let bytes: u64 = specialized

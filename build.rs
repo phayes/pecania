@@ -82,6 +82,11 @@ fn main() {
         "relax_start",
         "relax_step",
         "relax_finish",
+        "simplify_prepare",
+        "simplify_start",
+        "simplify_one",
+        "simplify_batch",
+        "simplify_finish",
         "boundaries",
         "components",
         "inspection",
@@ -106,6 +111,8 @@ fn main() {
                     | "relax_start"
                     | "relax_step"
                     | "relax_finish"
+                    | "simplify_prepare"
+                    | "simplify_finish"
                     | "boundaries"
                     | "components"
                     | "inspection"

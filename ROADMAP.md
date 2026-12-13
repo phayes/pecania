@@ -46,16 +46,18 @@ writing a shader. Both paths use the same public WESL functions. The
 
 ## What I'd like to do next
 
-**Phase 3.5a is complete on Metal. Phase 3.5b is underway.**
+**Phases 3.5a and 3.5b are complete on Metal. Phase 3.5c is next.**
 The [serial 3D simplification reference](docs/surface_simplification.md)
 covers an odd face target, a folded strip with a seam and fully
 protected meshes. The [GPU cost comparison](docs/surface_simplification.md#scoring-endpoints-in-wesl)
 checks repeated merges. The [single-winner GPU control](docs/surface_simplification.md#one-gpu-winner-per-mesh)
-now matches greedy selection on the test meshes. [Compatible edits](docs/surface_simplification.md#concurrent-edits-in-one-workgroup)
+checks greedy selection, including [near ties](docs/surface_simplification.md#use-the-rust-pass). [Compatible edits](docs/surface_simplification.md#concurrent-edits-in-one-workgroup)
 reduced the number of rounds. [Matched face counts](docs/simplification_comparison.md)
 show a speed gain and a local error tradeoff. A [WESL application](tests/shaders/flat_greedy.wesl)
-now sets pins and budgets on the GPU. Next build the Rust simplification
-API and exercise it from downstream code. The [smoothing comparison](docs/smoothing_comparison.md)
+sets pins and budgets on the GPU. A [Rust application](examples/simplify_surface.rs)
+preserves a road and refreshes normals in the same submission. Next
+check bounded projection onto the original triangles before combining
+the remeshing steps. The [smoothing comparison](docs/smoothing_comparison.md)
 showed why a local quality check matters even when aggregate error improves.
 General device work is paused until Checkpoint B. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
@@ -66,7 +68,7 @@ still needs hardware.
 | 1 | [Phase 4.0 G](docs/workgroup_next.md#g-compare-the-two-runtimes) complete on Metal | G1 measured read-only face geometry. G2 compared flips on fresh, shared inputs and checked every result. |
 | 2 | [Checkpoint A](docs/workgroup_workloads.md) complete | Measured work on Metal and estimated storage. Selected the first applications and test cases. |
 | 3 | [Phase 3.5a](#phase-35-workgroup-algorithms-and-tools) complete on Metal | Measured shape error, triangle quality and cost for three constrained smoothing rules with refreshed normals. |
-| 4 | Phase 3.5b | Simplify general 3D meshes to a target budget with explicit feature and attribute policies. |
+| 4 | Phase 3.5b complete on Metal | Compared greedy and concurrent [3D simplification](docs/surface_simplification.md) with hard constraints and scalar error. |
 | 5 | Phase 3.5c | Remesh toward a target edge length and measure shape and surface error. |
 | 6 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
 | 7 | [Resume Phase 4](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
@@ -612,7 +614,7 @@ describe the workloads in delivery order.
     with the same constraints. [Rust and WESL tests](tests/flat_relax.rs)
     cover the motion rules. The Metal study checks every result against
     an independent reference and includes a control without the pin.
-- [ ] **3.5b. General 3D simplification.** Extend [contractions](docs/collapse.md)
+- [x] **3.5b. General 3D simplification.** Extend [contractions](docs/collapse.md)
   beyond the [heightfield example](docs/simplification.md). Use quadric
   error metrics (QEM), target face counts and attribute-aware costs.
   Verify protected geometry, per-corner seams and the actual approximation
@@ -632,8 +634,9 @@ describe the workloads in delivery order.
     at matched face counts on an open terrain and a closed ring.
   - [x] Exercise the [public WESL module](shaders/workgroup/simplify.wesl)
     from a downstream shader with host pins and a GPU contour policy.
-  - [ ] Exercise Rust defaults from outside the library, including protected
-    geometry, explicit stop reasons and reuse in a larger pipeline.
+  - [x] Exercise [Rust defaults](tests/support/simplify.rs) from outside the
+    library, including protected geometry, explicit stop reasons and reuse
+    in a larger pipeline.
 - [ ] **3.5c. Isotropic remeshing.** First test [bounded projection onto
   the original triangles](docs/refactor_plan.md#35c-remesh-toward-a-target-edge-length).
   Combine splits, collapses, flips and tangential relaxation with
@@ -1303,13 +1306,12 @@ builds on those operations and the contractions from 2.8.
   The pipeline is functional when repeated refinement, constraint preservation,
   capacity growth and convergence run without mandatory CPU readback, including
   parent-to-child refinement and explicit capacity/failure reporting.
-- [ ] **GPU mesh simplification (3.5b).** Implement parallel edge-collapse
-  decimation using quadric error metrics (QEM) and attribute-aware error
-  costs. The [integer heightfield example](examples/simplify.rs) now uses
-  [bounded endpoint costs](docs/simplification.md), one optional scalar
-  and a protected material break. Generalize the policies to other surfaces,
-  rendering attributes and constraints. Support remeshing, geometry reduction and the
-  Bevy meshlet LOD experiment below; preserve seams and locked features.
+- [x] **GPU mesh simplification (3.5b).** [3D endpoint collapses](docs/surface_simplification.md)
+  use quadric error metrics, an optional scalar and hard constraints for
+  pins, boundaries, material changes and corner UV seams. The
+  [integer heightfield example](examples/simplify.rs) keeps its own metric.
+- [ ] Evaluate alternative placements and additional rendering attributes
+  for geometry reduction and the Bevy meshlet LOD experiment below.
 - [ ] **Isotropic remeshing (3.5c).** Reuse the validated edits and
   constrained motion from 3.5a. Bound projection error and report any
   unresolved edges, exhausted capacity or exhausted iteration budget.

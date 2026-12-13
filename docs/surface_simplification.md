@@ -2,7 +2,8 @@
 
 Phase 3.5b starts with a [serial reference](../tests/support/decimate.rs)
 for small surfaces. The [WESL simplifier](#use-the-wesl-simplifier) supports
-greedy and concurrent edits. The Rust wrapper is next. The [heightfield example](simplification.md)
+greedy and concurrent edits. The [Rust pass](#use-the-rust-pass)
+prepares both variants. The [heightfield example](simplification.md)
 continues to use its own exact integer metric and projected placement.
 
 ```sh
@@ -196,6 +197,104 @@ fixtures. The [shader cases](../tests/niffer/flat_endpoint.test.wesl) also
 check a balanced merge at both count limits with large scalar and
 position offsets, and 4,096 consecutive plane additions. Neither test
 establishes a general error bound.
+
+## Use the Rust pass
+
+See the [short version in the README](../README.md#simplify-a-surface)
+or run the [road example](../examples/simplify_surface.rs).
+
+```sh
+cargo run --locked --release --example simplify_surface
+```
+
+Specify a target per mesh or use one for the whole batch. The maximum
+edit count bounds work on **each** mesh. The default takes one best
+edge per mesh per round. Use `.concurrent()` for all compatible winners
+within both budgets. Both modes follow the same protection, scoring,
+placement and compaction rules.
+
+```rust
+use mopmesh::workgroup::gpu::Simplification;
+
+// Two meshes, different targets, at most 32 collapses on each.
+let source = gpu.positions(&points)?;
+let options = Simplification::per_mesh(&[80, 50], 32)
+    .lock(&pins)
+    .faces(&corners)
+    .scalar_weight(0.125);
+let pass = gpu.simplify(&source, options)?;
+let normals = pass.output().vertex_normals(pass.positions())?;
+
+source.mark_written(&mut encoder);
+pass.encode(&mut encoder);
+normals.encode(&mut encoder);
+```
+
+- The `points` buffer holds four f32 values per vertex slot. Supply
+  positions in xyz and an optional scalar in w. All components must be
+  finite and at most 2³⁰ in magnitude. Use zero for an unused scalar.
+  Weights range from zero to 2²⁰. Pin masks are one u32 per vertex slot.
+- For `corners` upload one [`SimplificationFace`](../src/workgroup/simplify.rs)
+  per face slot using `to_words()`. Give each row three UV pairs, a material
+  and a tag. Omitting the buffer uses zero UVs, material zero and
+  mesh-local input face IDs. Omitting the pins leaves automatic
+  protection in force. Include padding up to the specified capacities.
+- Use the [report](../src/workgroup/simplify.rs) for this execution.
+  `Reached`, `Constrained` and `Budget` publish usable geometry.
+  `BadInput`, `Resource`, `Stale` and `Exhausted` invalidate the output
+  position field. Discard **all** output rows for that mesh, including
+  topology. A later operation using position stamps will refuse those
+  positions. A topology-only shader needs an explicit success check.
+  Bind `pass.reports()` as an array of `simplify::SimplificationReport`.
+  Call `simplification_matches(d, p, r)` with the live output descriptor,
+  output position stamp and simplification report for that mesh.
+- The output batch has the source allocation layout. Its live counts
+  and revisions are on the device. `vertex_origins()` and `faces()`
+  map live rows back to the input IDs and face tags. Use `history()`
+  for the ordered contractions. These mappings describe the published
+  output and cease to be current after further edits.
+- Reuse the pass to simplify the current source again. After a source
+  topology change, update position, pin and corner rows and republish
+  the positions. Raw masks and face rows carry no stamps. The pass
+  checks the position stamp, copies the topology, validates the copy
+  with simplicial rules and gives it a fresh output revision. The copy
+  prevents replay from applying old attributes to compacted rows. Versions
+  of the destination increase across runs. Create a new pass on exhaustion.
+- The [Rust pass](../src/workgroup/gpu/simplify.rs) shares the batch's
+  claim scratch in queue order. It owns a second topology buffer, 96
+  state bytes, 16 history bytes, 16 position bytes and four origin bytes
+  per vertex slot, 32 bytes per face slot, and per-mesh requests and
+  reports, including validation and output position stamps. Absent
+  pins need four zero bytes per vertex slot. Absent faces use one dummy
+  32-byte input row. Concurrent
+  selection additionally reserves 3V + 8E + 2F words per mesh from the
+  capacities capped at supported live counts. The original
+  [timing study](simplification_comparison.md) excludes the topology
+  copy, validation and output pass.
+
+The [Open3D decimation API](https://www.open3d.org/docs/latest/python_api/open3d.geometry.TriangleMesh.html#open3d.geometry.TriangleMesh.simplify_quadric_decimation)
+also accepts a triangle target that can remain unmet. Here an application
+can distinguish an exhausted edit budget from a constraint stop before
+deciding whether more work would help. [CGAL's policy guide](https://doc.cgal.org/latest/Surface_mesh_simplification/index.html)
+distinguishes the local edit cost from accumulated surface error. The
+Rust report gives the achieved count. A future distance tolerance would
+need independent checks on the changed geometry.
+
+The [Rust consumer tests](../tests/support/simplify.rs) check both modes,
+including stale input, repeated runs with new data, empty batches, an
+invalid mesh beside valid ones, limited work, revision exhaustion and
+normals in the same submission. A [downstream shader](../examples/shaders/workgroup_simplification.wesl)
+checks the live counts before and after normals refresh. A second
+simplification can consume the first result in the same submission.
+In a batch with 65,537 isolated vertices in one mesh and unpublished
+positions in another, only the valid neighbor proceeds through both stages.
+
+The tilted planar case illustrates a
+tie near zero. On the M1 Max, the move from 8 to 0 scored about 3 × 10⁻¹⁵
+and the move from 8 to 1 scored zero. Both were zero in the f64 reference.
+The GPU chooses by the actual f32 score before comparing IDs. Tests
+check all offers, the winning key and the surviving seam. The weighted
+fixture separates these scores and checks the exact contraction sequence.
 
 ## Use the WESL simplifier
 

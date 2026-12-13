@@ -625,6 +625,12 @@ local quality and orientation check alongside projection.
 
 #### 3.5b. Simplify a general 3D surface
 
+The [fixed-endpoint implementation](surface_simplification.md) covers
+the following baseline on Metal. The [Rust pass](../examples/simplify_surface.rs)
+starts from an unchanged source and the [WESL consumer](../tests/shaders/flat_greedy.wesl)
+manages its own buffers. Use the [matched-count comparison](simplification_comparison.md)
+when considering other placement or selection policies.
+
 Reuse the [contraction checks and identity rules](collapse.md) and the
 [heightfield cost experiment](simplification.md). Begin with endpoint
 placement on open and closed 3D triangle meshes. Test other placements

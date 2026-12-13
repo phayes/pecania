@@ -16,6 +16,8 @@ pub(super) type Pipeline<T> = OnceLock<Result<T, SetupError>>;
 pub(super) struct Defaults {
     pub(super) device: wgpu::Device,
     validation: Pipeline<Validator>,
+    pub(super) simplicial: Pipeline<Validator>,
+    pub(super) simplify: [Pipeline<super::ReportKernel>; 5],
     summary: Pipeline<Summarizer>,
     legalization: Pipeline<GridLegalizer>,
     pub(super) fields: std::sync::Mutex<Vec<std::sync::Weak<wgpu::Buffer>>>,
@@ -67,6 +69,8 @@ impl Runtime {
         Self(Arc::new(Defaults {
             device: device.clone(),
             validation: OnceLock::new(),
+            simplicial: OnceLock::new(),
+            simplify: Default::default(),
             summary: OnceLock::new(),
             legalization: OnceLock::new(),
             fields: Default::default(),

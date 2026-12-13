@@ -1,5 +1,7 @@
 import mopmesh::workgroup::layout::{MeshDesc, INVALID};
+import mopmesh::workgroup::smooth::{VertexReport, POSITIONS_READY};
 import mopmesh::workgroup::simplify::{
+    SimplificationReport, simplification_matches,
     simplification, concurrent, simplified, simplification_words,
     ACTIVE, REACHED, CONSTRAINED, BUDGET, BAD_INPUT, RESOURCE, STALE,
 };
@@ -125,4 +127,28 @@ fn test_simplification_request() -> u32 {
         if simplified(q) != (s == REACHED || s == CONSTRAINED || s == BUDGET) { return 0u; }
     }
     return 1u;
+}
+
+@expects(1u)
+fn test_rust_simplification_output_freshness() -> u32 {
+    var d: MeshDesc;
+    d.vertex_count = 5u;
+    d.face_count = 6u;
+    d.revision = 8u;
+    var p = VertexReport(POSITIONS_READY, 8u, 5u, 4u, 2u, 0u);
+    var r = SimplificationReport(CONSTRAINED, 6u, 2u, p);
+    if !simplification_matches(d, p, r) { return 0u; }
+    r.edits = INVALID;
+    if simplification_matches(d, p, r) { return 0u; }
+    r.edits = 2u;
+    r.stop = RESOURCE;
+    if simplification_matches(d, p, r) { return 0u; }
+    r.stop = REACHED;
+    p.generation++;
+    if simplification_matches(d, p, r) { return 0u; }
+    p = r.positions;
+    p.id++;
+    if simplification_matches(d, p, r) { return 0u; }
+    d.revision++;
+    return u32(!simplification_matches(d, r.positions, r));
 }

@@ -41,6 +41,7 @@ mod flip;
 pub(crate) mod harness;
 mod inspection;
 mod relax;
+mod simplify;
 mod smooth;
 pub use access::{AccessError, CornerValues, ElementValues, MeshView};
 pub use analysis::{AnalysisReport, FaceQuality, VertexFeatures};
@@ -52,6 +53,7 @@ pub use faces::{FaceGeometry, FaceReport};
 pub use flip::{FlipProgress, FlipReport};
 pub use inspection::{InspectionReport, InspectionStage, SurfaceTopology};
 pub use relax::{RelaxationReport, RelaxationStop};
+pub use simplify::{SimplificationFace, SimplificationReport, SimplificationStop};
 pub use smooth::{PositionStamp, VertexReport};
 #[cfg(feature = "workgroup-gpu")]
 pub mod gpu;
