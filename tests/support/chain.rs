@@ -516,10 +516,10 @@ fn carved_sphere() {
 
 #[test]
 #[ignore = "requires a GPU adapter"]
-fn carved_precision_refusal() {
-    carve([6.5625, 2.8125, 2.5], Some(5));
-    carve([6.5, 3., 2.5], Some(4));
-    carve([6.640625, 2.765625, 2.3125], Some(4));
+fn carved_difficult_cuts() {
+    carve([6.5625, 2.8125, 2.5], Some(7));
+    carve([6.5, 3., 2.5], None);
+    carve([6.640625, 2.765625, 2.3125], None);
 }
 
 fn carve(center: [f32; 3], refused: Option<usize>) {
@@ -574,6 +574,7 @@ fn transformed_thin_wall() {
     // boundary edges, then trim opposite faces to a 1/32 wall.
     // Also try a wall too thin for the triangle frame bound.
     for (scale, turn, width) in [
+        (1., false, 1. / 8192.),
         (1., false, 1. / 256.),
         (1., false, 1. / 32.),
         (0.5, true, 1. / 32.),
@@ -613,7 +614,7 @@ fn transformed_thin_wall() {
             );
             let (mut results, published) = lab.publish(&set, Op::Difference, 256, e, true);
             let out = results.remove(0);
-            if (width == 1. / 256. || (turn && width == 1. / 32.)) && i == 1 {
+            if width == 1. / 8192. && i == 1 {
                 assert_eq!(out.boolean.status, S::NoPair);
                 assert_eq!(
                     out.split.failure.unwrap().1,

@@ -119,19 +119,19 @@ normal displacement was below 0.00000058 across all nine cuts.
 
 ## Precision refusals
 
-The successful small tools lie at local heights ±5.5. Moving the
-first center to (6.5625, 2.8125, −2.5) and rotating the following
-tools accordingly refused step five. Starting at (6.5, 3, −2.5)
-or (6.640625, 2.765625, −2.3125) refused step four. Keep these cases
-in the suite. They expose the sensitivity of a second cut on a surface
-already split by an earlier one.
+The small tools above lie at local heights ±5.5. Moving the first
+center to (6.5625, 2.8125, −2.5) and rotating the following tools
+accordingly now reaches step seven before a precision refusal. Before
+[diagonal repair](boolean_diagonals.md) it refused step five. Starting
+at (6.5, 3, −2.5) or (6.640625, 2.765625, −2.3125) now completes all
+nine steps. Both previously refused step four.
 
 A separate pair of cuts with coincident faces leaves a 1/16-unit
 wall in an eight-unit box. It passed at the original placement and
 under quarter-turn rotation, translation and scales 0.5 and 2.
-A 1/32 wall passed at the original placement and refused at the
-rotated half scale. A 1/256 wall refused at the original placement.
-These failures report `RefinementFault::Precision` and publish no
+A 1/32 wall now passes at the original placement and the rotated
+half scale. A 1/256 wall passes at the original placement. A 1/8192
+wall reports `RefinementFault::Precision` and publishes no
 triangles. They are fixture observations. There is no universal
 minimum wall thickness. The [triangle frame check](numerical_contract.md)
 and the rounded construction tests apply to *all* fragments.

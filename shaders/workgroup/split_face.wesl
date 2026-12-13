@@ -6,9 +6,9 @@ import super::prepared::FaceFeatures;
 import super::contact::{grid_face,face_units,planar,GridFace};
 import super::rational::{grid_corner,rounded_point};
 import super::pair::{Candidates,PairReport};
-import super::intersection::CUT_UNRESOLVED;
+import super::intersection::{CUT_UNRESOLVED,CUT_AREA};
 import super::cuts::{Cuts,linked,EDGE_ID};
-import super::arrangement::{Patch,include_cut,triangulate,VERTICES,PIECES};
+import super::arrangement::{Patch,Graph,include_cut,arrange,repair,emit,VERTICES,PIECES};
 
 public const SPLIT_OK = 1u;
 public const TOO_DENSE = 2u;
@@ -46,13 +46,23 @@ fn failed(reason: u32) -> FaceSplit {
     return out;
 }
 
+// The profiling kernel reads the first failing check on each face.
+// Normal jobs retain the public reason and a zero reserved word.
+fn precision_failure(check: u32) -> FaceSplit {
+    var out = failed(PRECISION);
+    @if(bench_split_trace)
+    { out.reserved = check; }
+    return out;
+}
+
 fn collect(p: ptr<function,Patch>, side: u32, face: u32, r: PairReport,
-           ids: Candidates, cuts: Cuts) -> u32 {
+           ids: Candidates, cuts: Cuts, shared_cell: ptr<function,bool>) -> u32 {
     for (var k = 0u; k < r.count; k++) {
         let row = r.base+k;
         if (*ids)[row][side] != face { continue; }
         let c = (*cuts)[row];
         if c.count > 6u || c.kind == CUT_UNRESOLVED { return BAD_CONSTRAINT; }
+        if c.kind == CUT_AREA { *shared_cell = true; }
         var indices: array<u32,6>;
         for (var i = 0u; i < c.count; i++) {
             let v = c.vertices[i];
@@ -92,7 +102,11 @@ fn materialize(out: ptr<function,FaceSplit>, p: ptr<function,Patch>, units: vec3
         let rounded = rounded_point((*p).exact[i],units);
         if !rounded.ok { return PRECISION; }
         for (var j = 0u; j < i; j++) {
-            if all((*out).corners[j].position == rounded.xyz) { return PRECISION; }
+            if all((*out).corners[j].position == rounded.xyz) {
+                @if(bench_split_trace)
+                { (*out).reserved = 1u; }
+                return PRECISION;
+            }
         }
         let h = project_triangle(original,rounded.xyz);
         if h.status != HIT { return WEIGHTS; }
@@ -119,10 +133,13 @@ public fn split_face(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         p.exact[k] = grid_corner(grid.p[k]);
         p.masks[k] = 1u << k;
     }
-    let gathered = collect(&p,side,face,r,ids,cuts);
+    var shared_cell = false;
+    let gathered = collect(&p,side,face,r,ids,cuts,&shared_cell);
     if gathered != SPLIT_OK { return failed(gathered); }
     var out: FaceSplit;
     let status = materialize(&out,&p,r.units,t);
+    @if(bench_split_trace)
+    if status == PRECISION { return precision_failure(1u+out.reserved); }
     if status != SPLIT_OK { return failed(status); }
     out.vertices = p.n;
     out.status = SPLIT_OK;
@@ -154,20 +171,70 @@ public fn split_face(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     var axis = select(0u,1u,area.y > area.x);
     if area.z > area[axis] { axis = 2u; }
     let sign = orientation(grid,axis);
-    if sign == 0i { return failed(PRECISION); }
-    let pieces = triangulate(&p,axis);
-    if pieces.count == 0u { return failed(BAD_CONSTRAINT); }
-    for (var i = 0u; i < pieces.count; i++) {
-        let v = pieces.triangles[i];
-        let a = out.corners[v.x].position;
-        let b = out.corners[v.y].position;
-        let c = out.corners[v.z].position;
-        let child = source_triangle(a,b,c);
-        if child.kind != HIT || orientation(grid_face(child,face_units(child)),axis) != sign {
-            return failed(PRECISION);
+    if sign == 0i { return precision_failure(3u); }
+    // Try a different set of unconstrained diagonals only when the
+    // initial patch fails. Coplanar cells must agree across operands.
+    var g: Graph;
+    let expected = arrange(&p,axis,&g);
+    for (var attempt = 0u; attempt < 2u; attempt++) {
+        let pieces = emit(&g,p.n,expected);
+        if pieces.count == 0u { return failed(BAD_CONSTRAINT); }
+        var fault = 0u;
+        @if(bench_split_trace)
+        var fixed = 0u;
+        @if(bench_split_trace)
+        var free = 0u;
+        for (var i = 0u; i < pieces.count; i++) {
+            let v = pieces.triangles[i];
+            let a = out.corners[v.x].position;
+            let b = out.corners[v.y].position;
+            let c = out.corners[v.z].position;
+            let child = source_triangle(a,b,c);
+            var reason = 0u;
+            if child.kind != HIT {
+                reason = 4u;
+                @if(bench_split_trace)
+                {
+                    // Test the stored coordinates without projecting onto this row.
+                    let raw = SourceTriangle(a,0.0,b,HIT,c,vec3f());
+                    let turn = orientation(grid_face(raw,face_units(raw)),axis);
+                    if turn != sign { reason = select(6u,5u,turn == 0i); }
+                }
+            } else if orientation(grid_face(child,face_units(child)),axis) != sign {
+                reason = 7u;
+            }
+            if reason != 0u {
+                if fault == 0u { fault = reason; }
+                @if(bench_split_trace)
+                {
+                    var mandatory = v.w;
+                    for (var e = 0u; e < 3u; e++) {
+                        if (p.masks[v[e]] | p.masks[v[(e+1u)%3u]]) != 7u {
+                            mandatory |= 1u << e;
+                        }
+                    }
+                    if mandatory == 7u { fixed++; } else { free++; }
+                }
+                @if(!bench_split_trace)
+                { break; }
+            }
+            out.pieces[i] = v;
         }
-        out.pieces[i] = v;
+        if fault == 0u {
+            out.count = pieces.count;
+            return out;
+        }
+        @if(!bench_lex_split)
+        if attempt == 0u && !shared_cell && p.n >= 5u {
+            var xyz: array<vec3f,VERTICES>;
+            for (var i = 0u; i < p.n; i++) { xyz[i] = out.corners[i].position; }
+            repair(&g,p.n,&xyz);
+            continue;
+        }
+        var rejected = precision_failure(fault);
+        @if(bench_split_trace)
+        { rejected.reserved |= (fixed << 8u) | (free << 16u); }
+        return rejected;
     }
-    out.count = pieces.count;
-    return out;
+    return failed(PRECISION);
 }

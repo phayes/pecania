@@ -76,6 +76,17 @@ for the shared subdivision problem.
 
 Round the exact positions [once](cut_constructions.md). Reject collapsed
 positions, degenerate pieces and changes of projected orientation.
+If a child fails the triangle frame or orientation check, a face with
+at least five vertices and no coplanar area overlap can try a different
+triangulation. The same lane reuses the exact turn table. It can flip
+only an unconstrained interior diagonal in a strictly convex quadrilateral.
+Use the rounded positions to score each triangle by its squared ratio of
+shortest altitude to longest side. A failed frame scores zero. A flip
+must strictly improve the lower of the two scores. Stop after four
+sweeps or one unchanged sweep. Re-emit and check every child again.
+The [repair](boolean_diagonals.md) adds no vertices and moves none.
+Coplanar cells keep the original common ordering on both meshes.
+
 Project back for attribute weights, restoring exact source-edge zeros.
 The weights are for interpolation only. Shared positions come from the
 construction. Recheck contacts on the actual stored triangles. Require

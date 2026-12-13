@@ -7,6 +7,11 @@ use super::{
 use mopmesh::workgroup::{SolidReport, SolidStatus};
 use std::path::Path;
 
+#[path = "corpus/diagonals.rs"]
+mod diagonals;
+#[path = "corpus/trace.rs"]
+mod trace;
+
 struct Model {
     name: &'static str,
     xyz: Vec<[f64; 3]>,

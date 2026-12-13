@@ -84,8 +84,13 @@ public fn corefine(index: u32, surfaces: Prepared, triangles: Surface,
             let f = split_face(side,face,(*triangles)[row],(*features)[row],r,ids,cuts);
             (*output)[out.base+i] = f;
             if f.status != SPLIT_OK {
-                first = 8u*i+f.status;
-                break;
+                @if(bench_split_trace)
+                { first = min(first,8u*i+f.status); }
+                @if(!bench_split_trace)
+                {
+                    first = 8u*i+f.status;
+                    break;
+                }
             }
             if side == 0u { out.pieces_a += f.count; }
             else { out.pieces_b += f.count; }

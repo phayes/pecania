@@ -1,6 +1,9 @@
 # Real meshes for workgroup Booleans
 
-**20 of 134 intersecting placements produced a validated difference.**
+**The original splitter produced 20 validated differences in 134
+intersecting placements.** [Local diagonal repair](boolean_diagonals.md)
+raised that to 51. This page and its CSV record the baseline at
+`8369d57`.
 The direct Boolean and [shared verification](boolean_shared.md) agreed.
 None of the real pairs produced a provisional partial weld, so the
 conditional retry rate remains unknown. Keep partial welding experimental.
@@ -68,12 +71,9 @@ from the tables. Count retries among attempts sent to residual cutting
 and use `first_fault` to distinguish collision witnesses from other
 reasons for retry.
 
-**Next investigation.** Instrument the [splitter](../shaders/workgroup/split_face.wesl)
-to separate rounding failure, coincident rounded points, unusable
-child triangles and orientation failures. Each can surface as
-`Precision`. The table counts the reported fault per job. A job may
-have more than one problematic face. Investigate the [24-vertex cap](corefinement.md)
-per source triangle separately. Keep all acceptance checks in place.
+**Follow-up.** The [per-face study](boolean_diagonals.md) separates
+the checks behind `Precision` and measures how often the [24-vertex
+cap](corefinement.md) affects another face in the same job.
 To measure partial-weld rejection, look for real components designed
 to mate along one boundary and cut across another.
 

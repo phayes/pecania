@@ -896,7 +896,11 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     No real placement reached partial verification. In the main set,
     20 of 134 intersecting placements produced a validated difference.
     The splitter refused 102 for precision and 12 for its vertex limit.
-    Diagnose those refusals before optimizing retries.
+  - [x] [Diagnose the refusals and retry failed faces with local
+    diagonal flips](docs/boolean_diagonals.md). The same 134 placements
+    now yield 51 validated differences, 59 precision refusals and 24
+    vertex-limit refusals. Keep intersection points, shared coplanar
+    triangulations, triangle quality limits and all publication checks.
 - [ ] **Checkpoint B, after 3.6m.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and

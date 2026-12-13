@@ -74,6 +74,18 @@ pub fn prefix256(device: &wgpu::Device, source: &str) -> Result<Runtime, SetupEr
     Ok(runtime)
 }
 
+/// Compare alternative face triangulations with the normal verifier,
+/// classifier and output checks. The split layout must be unchanged.
+pub fn split_experiment(device: &wgpu::Device, source: &str) -> Result<Runtime, SetupError> {
+    let runtime = Runtime::new(device);
+    let stage = Stage::Corefine;
+    let kernel = ReportKernel::specialized(device, Operation::Prepared(stage), 64, source, &[])?;
+    runtime.0.prepared[stage as usize]
+        .set(Ok(kernel))
+        .expect("fresh runtime");
+    Ok(runtime)
+}
+
 /// Install a matched producer and verifier, both built with bench_contact_reuse.
 /// The ordinary pipeline neither produces nor consumes identity stamps.
 pub fn contact_experiment(

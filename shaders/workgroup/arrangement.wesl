@@ -3,6 +3,7 @@
 // See docs/corefinement.md for the exact predicates and capacity.
 import super::rational::{RationalPoint,compare_points,projected_turn};
 import super::layout::INVALID;
+import super::triangle::triangle_frame;
 
 public const VERTICES = 24u;
 public const PIECES = 43u;
@@ -44,7 +45,7 @@ public fn include_cut(p: ptr<function,Patch>, key: vec2u, mask: u32, point: Rati
 
 // One bit per vertex. left[VERTICES*i+j] contains those strictly to the
 // left of i -> j. Adjacency and barrier masks are symmetric.
-struct Graph {
+public struct Graph {
     left: array<u32,VERTICES*VERTICES>,
     edges: array<u32,VERTICES>,
     barriers: array<u32,VERTICES>,
@@ -148,62 +149,125 @@ public struct Pieces {
     count: u32,
 }
 
-public fn triangulate(p: ptr<function,Patch>, axis: u32) -> Pieces {
+// Find the empty triangle to the left of edge i -> j.
+fn opposite(g: ptr<function,Graph>, i: u32, j: u32) -> u32 {
+    let left = (*g).left[i*VERTICES+j];
+    var possible = (*g).edges[i] & (*g).edges[j] & left;
+    while possible != 0u {
+        let k = firstTrailingBit(possible);
+        possible &= possible-1u;
+        if (left & (*g).left[j*VERTICES+k] & (*g).left[k*VERTICES+i]) == 0u { return k; }
+    }
+    return INVALID;
+}
+
+// A permutation-independent score for this triple. It only ranks
+// diagonals. All children still have to pass the original predicates.
+fn quality(p: ptr<function,array<vec3f,VERTICES>>, i: u32, j: u32, k: u32) -> f32 {
+    let a = min(i,min(j,k));
+    let c = max(i,max(j,k));
+    let frame = triangle_frame((*p)[a],(*p)[i+j+k-a-c],(*p)[c]);
+    if frame.unit == 0.0 { return 0.0; }
+    let longest = max(dot(frame.ab,frame.ab),max(dot(frame.ac,frame.ac),dot(frame.bc,frame.bc)));
+    return dot(frame.area,frame.area)/(longest*longest);
+}
+
+// Only flip unconstrained interior edges of strictly convex quads
+// with a strict increase in the worse squared altitude / side ratio.
+// Ignore ties, and stop after at most four sweeps in exact rank order.
+public fn repair(g: ptr<function,Graph>, n: u32, p: ptr<function,array<vec3f,VERTICES>>) {
+    for (var sweep = 0u; sweep < 4u; sweep++) {
+        var changed = false;
+        for (var u = 0u; u < n; u++) {
+            let i = (*g).order[u];
+            for (var v = u+1u; v < n; v++) {
+                let j = (*g).order[v];
+                if ((*g).edges[i] & ~(*g).barriers[i] & (1u << j)) == 0u { continue; }
+                let k = opposite(g,i,j);
+                let l = opposite(g,j,i);
+                if k == INVALID || l == INVALID { continue; }
+                if ((*g).left[k*VERTICES+l] & (1u << j)) == 0u ||
+                   ((*g).left[l*VERTICES+k] & (1u << i)) == 0u { continue; }
+                let prior = min(quality(p,i,j,k),quality(p,j,i,l));
+                if min(quality(p,k,l,j),quality(p,l,k,i)) <= prior { continue; }
+                (*g).edges[i] &= ~(1u << j);
+                (*g).edges[j] &= ~(1u << i);
+                connect(g,k,l,false);
+                changed = true;
+            }
+        }
+        if !changed { break; }
+    }
+}
+
+// Keep the exact turns and constraints for a possible second emission.
+// Supply a zero-initialized graph. Zero expected pieces means failure.
+public fn arrange(p: ptr<function,Patch>, axis: u32, g: ptr<function,Graph>) -> u32 {
     let n = (*p).n;
-    var g: Graph;
-    var out: Pieces;
-    if n < 3u || n > VERTICES || axis > 2u { return out; }
-    if !prepare(p,&g,axis) { return out; }
+    if n < 3u || n > VERTICES || axis > 2u { return 0u; }
+    if !prepare(p,g,axis) { return 0u; }
     var boundary = 0u;
     for (var i = 0u; i < n; i++) {
         boundary += u32((*p).masks[i] != 7u);
         for (var j = i+1u; j < n; j++) {
-            if (((*p).masks[i] | (*p).masks[j]) != 7u) && between(&g,i,j) == 0u {
-                connect(&g,i,j,false);
+            if (((*p).masks[i] | (*p).masks[j]) != 7u) && between(g,i,j) == 0u {
+                connect(g,i,j,false);
             }
         }
     }
     for (var i = 0u; i < n; i++) {
         for (var j = i+1u; j < n; j++) {
             if ((*p).required[i] & (1u << j)) != 0u {
-                if !chain(&g,i,j) { return Pieces(); }
+                if !chain(g,i,j) { return 0u; }
             }
         }
     }
     // Complete the graph to a maximal noncrossing straight-line graph.
     for (var u = 0u; u < n; u++) {
-        let i = g.order[u];
+        let i = (*g).order[u];
         for (var v = u+1u; v < n; v++) {
-            let j = g.order[v];
-            if (g.edges[i] & (1u << j)) != 0u || between(&g,i,j) != 0u { continue; }
-            if !crosses(&g,i,j) { connect(&g,i,j,false); }
+            let j = (*g).order[v];
+            if ((*g).edges[i] & (1u << j)) != 0u || between(g,i,j) != 0u { continue; }
+            if !crosses(g,i,j) { connect(g,i,j,false); }
         }
     }
+    return 2u*n-2u-boundary;
+}
+
+public fn emit(g: ptr<function,Graph>, n: u32, expected: u32) -> Pieces {
+    var out: Pieces;
+    if expected == 0u { return out; }
     // Emit empty three-cycles, rejecting enclosing cycles even when
     // the enclosed vertices are not neighbors of all three corners.
-    let ccw = (g.left[1] & 4u) != 0u;
+    let ccw = ((*g).left[1] & 4u) != 0u;
     for (var i = 0u; i < n; i++) {
         for (var j = i+1u; j < n; j++) {
-            if (g.edges[i] & (1u << j)) == 0u { continue; }
-            var others = (g.edges[i] & g.edges[j]) & (0xffffffffu << (j+1u));
+            if ((*g).edges[i] & (1u << j)) == 0u { continue; }
+            var others = ((*g).edges[i] & (*g).edges[j]) & (0xfffffffeu << j);
             while others != 0u {
                 let k = firstTrailingBit(others);
                 others &= others-1u;
-                let positive = (g.left[VERTICES*i+j] & (1u << k)) != 0u;
+                let positive = ((*g).left[VERTICES*i+j] & (1u << k)) != 0u;
                 let x = select(k,j,positive);
                 let y = select(j,k,positive);
-                if (g.left[VERTICES*i+x] & g.left[VERTICES*x+y] & g.left[VERTICES*y+i]) != 0u { continue; }
+                if ((*g).left[VERTICES*i+x] & (*g).left[VERTICES*x+y] & (*g).left[VERTICES*y+i]) != 0u { continue; }
                 let b = select(y,x,ccw);
                 let c = select(x,y,ccw);
-                let flags = ((g.barriers[i] >> b) & 1u)
-                          | (((g.barriers[b] >> c) & 1u) << 1u)
-                          | (((g.barriers[c] >> i) & 1u) << 2u);
+                let flags = (((*g).barriers[i] >> b) & 1u)
+                          | ((((*g).barriers[b] >> c) & 1u) << 1u)
+                          | ((((*g).barriers[c] >> i) & 1u) << 2u);
                 if out.count >= PIECES { return Pieces(); }
                 out.triangles[out.count] = vec4u(i,b,c,flags);
                 out.count++;
             }
         }
     }
-    if out.count != 2u*n-2u-boundary { return Pieces(); }
+    if out.count != expected { return Pieces(); }
     return out;
+}
+
+public fn triangulate(p: ptr<function,Patch>, axis: u32) -> Pieces {
+    var g: Graph;
+    let expected = arrange(p,axis,&g);
+    return emit(&g,(*p).n,expected);
 }
