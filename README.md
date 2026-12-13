@@ -3,6 +3,10 @@
 > **Private exploration project.** MOPMesh is not ready for external use.
 > APIs and buffer layouts can change.
 
+<p align="center">
+  <img src="misc/logo/pecania.svg" width="320" alt="Pecania logo depicting the Ojiig fisher constellation as a triangular mesh">
+</p>
+
 MOPMesh is an experimental WESL library for GPU triangle meshes. Pack
 independent meshes together and dispatch **one workgroup per mesh** for
 topology edits. Its lanes walk connectivity, choose compatible edits and
