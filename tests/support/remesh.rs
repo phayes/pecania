@@ -26,7 +26,7 @@ pub struct Face {
 pub struct Mesh {
     pub points: BTreeMap<u32, Point>,
     pub faces: Vec<Face>,
-    next_id: u32,
+    pub next_id: u32,
 }
 
 // The directed side and opposite vertex in the incident triangle.
@@ -581,6 +581,54 @@ impl Reference {
         ]
     }
 
+    #[cfg(feature = "workgroup-gpu")]
+    pub fn split_only(&self, h: f64, capacity: Counts) -> Mesh {
+        let mut mesh = self.original.clone();
+        assert!(
+            self.split(&mut mesh, Band::new(h).unwrap(), capacity)
+                .unwrap()
+                .is_some()
+        );
+        mesh
+    }
+
+    #[cfg(feature = "workgroup-gpu")]
+    pub fn trial(&self, h: f64, capacity: Counts) -> Result<(Mesh, Edits), Stop> {
+        self.apply_edits(&self.original, Band::new(h).unwrap(), capacity)
+    }
+
+    #[cfg(feature = "workgroup-gpu")]
+    pub fn pinned(&self, v: u32) -> bool {
+        self.fixed.contains(&v)
+    }
+
+    #[cfg(feature = "workgroup-gpu")]
+    pub fn marked(&self, e: Edge) -> bool {
+        self.protected.contains_key(&e)
+    }
+
+    fn apply_edits(
+        &self,
+        current: &Mesh,
+        band: Band,
+        capacity: Counts,
+    ) -> Result<(Mesh, Edits), Stop> {
+        let mut trial = current.clone();
+        let split = self.split(&mut trial, band, capacity)?.is_some();
+        let collapse = self
+            .collapse(&mut trial, band, split.then_some(current.next_id))
+            .is_some();
+        let flip = self.flip(&mut trial, band).is_some();
+        Ok((
+            trial,
+            Edits {
+                splits: u32::from(split),
+                collapses: u32::from(collapse),
+                flips: u32::from(flip),
+            },
+        ))
+    }
+
     pub fn run(&self, target: f64, capacity: Counts, budget: u32) -> Option<Outcome> {
         self.run_checked(target, capacity, budget, None)
     }
@@ -605,18 +653,13 @@ impl Reference {
         let mut steps = 0;
         let mut stop = Stop::Budget;
         for _ in 0..budget {
-            let mut trial = mesh.clone();
-            let split = match self.split(&mut trial, band, capacity) {
-                Ok(s) => s.is_some(),
+            let (mut trial, changes) = match self.apply_edits(&mesh, band, capacity) {
+                Ok(result) => result,
                 Err(why) => {
                     stop = why;
                     break;
                 }
             };
-            let collapse = self
-                .collapse(&mut trial, band, split.then_some(mesh.next_id))
-                .is_some();
-            let flip = self.flip(&mut trial, band).is_some();
             let (moved, reduced) = match self.relax(&mut trial, tolerance) {
                 Ok(d) => d,
                 Err(why) => {
@@ -624,7 +667,7 @@ impl Reference {
                     break;
                 }
             };
-            let quiet = !split && !collapse && !flip && moved <= 1e-6 * target;
+            let quiet = changes == Edits::default() && moved <= 1e-6 * target;
             if quiet && let Some(why) = reduced {
                 // A rejected displacement cannot certify convergence.
                 stop = why;
@@ -635,9 +678,9 @@ impl Reference {
             assert!(fits(trial.counts(), capacity));
             mesh = trial;
             steps += 1;
-            edits.splits += u32::from(split);
-            edits.collapses += u32::from(collapse);
-            edits.flips += u32::from(flip);
+            edits.splits += changes.splits;
+            edits.collapses += changes.collapses;
+            edits.flips += changes.flips;
             if quiet {
                 stop = Stop::Stationary;
                 break;

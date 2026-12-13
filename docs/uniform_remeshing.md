@@ -177,3 +177,80 @@ It checks equal scores, bounds on both sides of each threshold, a
 near-neutral diagonal, a midpoint representable only in f64 and a
 retired ID inside the live prefix. A short mark array refuses just
 the affected mesh, even if only spare capacity is missing.
+
+## Apply a topology trial in WESL
+
+Run the [topology trial](../shaders/workgroup/remesh_trial.wesl) on a
+private copy of a validated, oriented simplicial mesh. Keep the accepted
+mesh for rollback and keep the immutable original for projection. This
+pass handles topology and attribute rows. The application still needs to
+relax and project the resulting vertices, check the new faces and decide
+whether to publish the trial.
+
+Use the [consumer shader](../tests/shaders/flat_remesh_trial.wesl) and
+[Metal test](../tests/support/remesh_trial.rs) as a pair. Use one
+workgroup per mesh with at least one scratch word per lane. Submit the
+following dispatches in order, keeping the same buffers and exclusive
+access to each working mesh. No CPU decisions or readbacks are needed
+between them.
+
+1. In one lane initialize the mesh's 56-byte slot with
+   `topology_trial(h, revision, next_id)`. After a storage barrier call
+   `prepare_trial` in every lane. Supply the current topology revision
+   and the next unused stable vertex ID, greater than all IDs ever
+   issued for this mesh. Reserve `INVALID` for exhaustion. Pass the
+   current points and tags only in the dispatches that need them.
+2. Run `select_trial` then `apply_trial` for the split.
+3. Repeat the pair for collapse, then for flip. Each selection uses a
+   fresh snapshot of the preceding edit. A phase with no eligible
+   edge advances without a revision change. A completed or refused
+   slot ignores further select and apply calls.
+
+Use the selector's point, ID, pin and segment buffers. Add one `u32`
+chart label per face slot. Use zeroes for a single chart. Preparation
+marks boundaries and chart separators, pins their endpoints and those
+of caller-marked segments, and pins isolates. Only nonzero marks are
+significant. Preparation sets bit zero on derived marks and pins. They
+persist in an accepted copy. If you change charts or remove protections,
+rebuild the masks from the caller’s constraints before preparing again.
+Bind the attributes for reading during selection and
+writing during application. The largest entry point uses eight storage
+buffers including the packed mesh, trial slots and atomic claims.
+
+A split copies the chart on each side, initializes all new marks and
+pins to zero and uses zero for the new point's fourth component.
+Surviving points keep all four components. A collapse fills holes with
+surviving tail rows and remaps every associated attribute, including
+the inserted vertex's row. A flip keeps both incident chart labels.
+[Geometry Central's mutation guide](https://geometry-central.net/surface/surface_mesh/mutation/)
+describes how compaction invalidates element references and updates
+attached data. Keep stable IDs with the vertices here. Other application
+arrays need their own transfer policy before these edits are usable
+with them.
+
+| Final status | What the caller can use |
+|---|---|
+| `COMPLETE` | Trial topology and attributes, current revision and live counts. `changed` has the `SPLIT`, `COLLAPSE` and `FLIP` bits. `inserted` is the final local row or `INVALID`. |
+| `NEED_CAPACITY` | Required vertex, edge and face counts for a full split. Grow from the accepted mesh and retry. |
+| `STALE` | The expected revision or chosen site no longer matches. Discard the trial. |
+| `SHORTAGE` | Check the layout, attribute capacities, workgroup scratch and claim buffer. |
+| `EXHAUSTED` | A revision or stable ID would overflow. Start a new identity scope. |
+| `INVALID_INPUT` | Check the target, supported geometry, nonempty surface and ID sequence. |
+
+Use only slots created by the constructor and advanced by these
+collectives. The revision does not detect writes to external attributes.
+A refusal can follow earlier successful edits on the private copy.
+The maximum u32 revision is usable once, and a subsequent edit stops
+before wrapping. Claim space is needed only for an actual collapse.
+With no changed bits, a refused trial has written no topology, points,
+IDs or chart labels. It may still have set pins and edge marks.
+Discard the entire copy on refusal. In particular, never use its old
+position report for the newly packed rows.
+
+The Metal test compares 85 trial meshes at 3 and 64 lanes against the
+serial reference. It matches oriented faces by stable ID, checks chart
+labels and compares every live point and mark. Seven meshes accept all
+three edits. The test also forces an intervening revision change, a
+short claim binding after a split, a split at the last usable revision
+and a sparse ID counter. It reads back the accepted topology separately
+and verifies that failed trials leave it unchanged.

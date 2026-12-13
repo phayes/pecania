@@ -9,6 +9,7 @@ fn downstream_shader_can_link_packaged_library() {
         "flat_endpoint",
         "flat_projection",
         "flat_remesh",
+        "flat_remesh_trial",
         "flat_greedy",
         "flat_compact",
         "flat_retire",
