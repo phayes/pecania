@@ -16,6 +16,7 @@ EDIT_PROGRAMS = {
     "split": ("split", "retry"),
 }
 READ_PROGRAMS = {
+    "workgroup_components": ("label", "count_faces", "check_labels"),
     "workgroup_boundaries": ("extract", "count_edges", "check_loops"),
     "workgroup_relax": ("start", "half_step", "per_mesh", "finish", "check_draw"),
     "workgroup_analysis": ("classify", "protect_thin", "check_surface"),
@@ -249,6 +250,7 @@ def check_host(library, readme, app, gpu):
         "### Build small meshes from GPU triangle buffers",
         "### Record a live summary",
         "### Follow boundary loops",
+        "### Label connected components",
         "### Compute face geometry",
         "### Smooth a surface and refresh vertex normals",
         "### Stop each mesh independently",

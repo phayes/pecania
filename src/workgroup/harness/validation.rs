@@ -34,6 +34,7 @@ pub(super) fn packaged(name: &str) -> String {
             | "relax_step"
             | "relax_finish"
             | "boundaries"
+            | "components"
     ) {
         compiler.options.features.set("mesh_read_only", true);
     }

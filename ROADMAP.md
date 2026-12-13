@@ -590,8 +590,10 @@ describe the workloads in delivery order.
     Leave the public defaults unchanged pending broader workloads.
   - [x] [Oriented boundary loops](README.md#follow-boundary-loops) with
     constant-time successors and a WESL example that counts edges per loop.
-  - [ ] Extend traversal to connected components and manifold diagnostics,
-    then add cotangent weights and curvature estimates.
+  - [x] [Connected components](README.md#label-connected-components)
+    label live vertices and [count faces per region](examples/shaders/workgroup_components.wesl)
+    in one dispatch. Include isolated vertices and test long strips.
+  - [ ] Add manifold diagnostics, then cotangent weights and curvature estimates.
   - [ ] Evaluate Taubin and tangential smoothing with the same fixed
     vertices, feature constraints and quality checks.
 - [ ] **3.5b. General 3D simplification.** Extend [contractions](docs/collapse.md)

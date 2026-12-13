@@ -182,6 +182,12 @@ impl<'a> MeshView<'a> {
         Ok(loops)
     }
 
+    /// Label vertices connected by paths of edges. An isolated vertex is
+    /// a component of one. Each label is the component's smallest vertex ID.
+    pub fn connected_components(&self) -> Result<super::Components, AccessError> {
+        super::Components::from_edges(self.desc.vertex_count, self.edges())
+    }
+
     /// The three local vertex IDs in face winding order, starting at corner zero.
     pub fn face_vertices(&self, face: u32) -> Result<[u32; 3], AccessError> {
         let d = self.desc;

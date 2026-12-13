@@ -35,6 +35,7 @@ fn downstream_shader_can_link_packaged_library() {
         "workgroup_smooth",
         "workgroup_analysis",
         "workgroup_relax",
+        "workgroup_components",
         "workgroup_boundaries",
         "workgroup_legalize",
         "workgroup",
@@ -55,6 +56,7 @@ fn downstream_shader_can_link_packaged_library() {
                 | "workgroup_smooth"
                 | "workgroup_analysis"
                 | "workgroup_relax"
+                | "workgroup_components"
                 | "workgroup_boundaries"
         ) {
             compiler.options.features.set("mesh_read_only", true);
@@ -103,7 +105,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
     // Guard against a dropped output hidden by an old include in OUT_DIR.
     let patch = if cfg!(feature = "patch-gpu") { 29 } else { 0 };
     let workgroup = if cfg!(feature = "workgroup-gpu") {
-        16
+        17
     } else {
         0
     };
@@ -127,6 +129,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
         "flat_relax_step.wgsl",
         "flat_relax_finish.wgsl",
         "flat_boundaries.wgsl",
+        "flat_components.wgsl",
     ] {
         assert_eq!(
             names.contains(name),
@@ -176,6 +179,7 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
         ("relax_start", "start"),
         ("relax_step", "advance"),
         ("relax_finish", "finish"),
+        ("components", "components"),
         ("boundaries", "boundaries"),
     ] {
         let mut compiler = wesl::Compiler::default();
@@ -193,6 +197,7 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
                 | "relax_step"
                 | "relax_finish"
                 | "boundaries"
+                | "components"
         ) {
             compiler.options.features.set("mesh_read_only", true);
         }

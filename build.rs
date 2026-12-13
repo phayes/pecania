@@ -83,6 +83,7 @@ fn main() {
         "relax_step",
         "relax_finish",
         "boundaries",
+        "components",
     ]
     .into_iter()
     .filter(|_| enabled("CARGO_FEATURE_WORKGROUP_GPU"))
@@ -104,6 +105,7 @@ fn main() {
                     | "relax_step"
                     | "relax_finish"
                     | "boundaries"
+                    | "components"
             ),
         )
     });

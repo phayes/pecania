@@ -10,7 +10,7 @@ pub const DEFAULT_LANES: u32 = 64;
 
 // Only immutable device-limit checks can fail here. Attribute and output
 // binding errors belong to the individual pass and must never be cached.
-type Pipeline<T> = OnceLock<Result<T, SetupError>>;
+pub(super) type Pipeline<T> = OnceLock<Result<T, SetupError>>;
 
 #[derive(Debug)]
 pub(super) struct Defaults {
@@ -21,6 +21,7 @@ pub(super) struct Defaults {
     pub(super) fields: std::sync::Mutex<Vec<std::sync::Weak<wgpu::Buffer>>>,
     pub(super) publish: Pipeline<super::ReportKernel>,
     pub(super) boundaries: Pipeline<super::ReportKernel>,
+    pub(super) components: Pipeline<super::ReportKernel>,
     pub(super) analyze: Pipeline<super::ReportKernel>,
     pub(super) frozen: Pipeline<super::ReportKernel>,
     pub(super) smooth: Pipeline<super::ReportKernel>,
@@ -69,6 +70,7 @@ impl Runtime {
             fields: Default::default(),
             publish: OnceLock::new(),
             boundaries: OnceLock::new(),
+            components: OnceLock::new(),
             analyze: OnceLock::new(),
             frozen: OnceLock::new(),
             smooth: OnceLock::new(),

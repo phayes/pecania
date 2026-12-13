@@ -441,6 +441,7 @@ ownership, inputs and failure behavior.
 |---|---|---|
 | Neighborhood traversal | [Vertex fan walks](../shaders/workgroup/query.wesl) for [smoothing](../tests/flat_smooth.rs) | Gather neighbors for curvature |
 | Boundary traversal | [Face-oriented successors](../shaders/workgroup/query.wesl) and [loop labels](../shaders/workgroup/boundary.wesl) for [edge counts](../tests/flat_boundaries.rs) | Preserve boundary loops through edits |
+| Connected components | [Vertex component labels](../shaders/workgroup/components.wesl) and [face counts](../tests/flat_components.rs) | Combine with boundary loops and Euler counts for surface diagnostics |
 | Weighted accumulation | [Area-weighted vertex normals](../shaders/workgroup/smooth.wesl) | Cotangent operators |
 | Feature classification | [Creases and frozen motion locks](../tests/flat_analysis.rs) | Preserve classified features through topology edits |
 | Iterative relaxation | [Single steps](../tests/flat_smooth.rs) and [bounded Jacobi iteration](../tests/flat_relax.rs) | Reuse tangential motion in remeshing |
@@ -548,8 +549,29 @@ takes O(V log(B + 2)) total work and at most 32 doubling rounds.
 One lane can already follow a single loop using `boundary_next`. The
 collective is useful when every vertex needs its loop's label.
 
-Next extend traversal to connected components. Use the validators for
-diagnostics on untrusted input. Define cotangent and curvature conventions
+[Connected components](../README.md#label-connected-components)
+use two words per vertex. Each representative chooses the lowest ID
+among neighboring sets, even if that ID is higher than its own. In a
+cycle of three or more, the predecessor of the largest ID would instead
+choose a smaller neighbor. Breaking mutual choices at the smaller ID
+therefore leaves a forest. Each unfinished connected region has at most
+half as many sets after each round, so V vertices need at most
+floor(log₂ V) rounds for V > 0. Empty meshes need none.
+
+Each round counts how many representatives became children. This bounds
+the longest path to a root. Double the distance covered at each jump,
+reading from a fixed snapshot as in [Liu and Tarjan's discussion of
+shortcutting](https://arxiv.org/pdf/1812.06177#page=4). The smallest ID
+in a connected region survives every round. Its chosen neighbor must
+choose it back, so it wins their tie. This gives stable labels without
+a final pass to find minima. The worst case scans the edges
+O(log V) times and does O(V log² V) vertex work for V ≥ 2.
+[Tests](../tests/flat_components.rs) check a serial contraction model on
+every simple graph with up to six vertices. They compare the GPU's
+round counts with that model and the labels with independent flood fills.
+
+Next combine labels, loops and summaries for manifold diagnostics.
+Use the validators for diagnostics on untrusted input. Define cotangent and curvature conventions
 before exposing those operators. Compare Taubin and tangential smoothing
 against the first step for shape change, feature drift and cost.
 

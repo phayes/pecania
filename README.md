@@ -580,6 +580,37 @@ the entire mesh. The [application shader](examples/shaders/workgroup_boundaries.
 also counts edges per loop in the same dispatch. The [consumer tests](tests/flat_boundaries.rs)
 check Rust, standalone WESL and the custom count.
 
+### Label connected components
+
+Two vertices are in the same component when a path of edges connects
+them. Each isolated vertex counts as one component. On the CPU,
+`batch.mesh(0)?.connected_components()?` gives you `labels()` and
+`count()`. A label is the smallest local vertex ID in the component.
+A triangle on vertices 1, 3 and 4 with two isolated vertices has
+labels `[0, 1, 2, 1, 1]` and count 3.
+
+```rust
+let parts = gpu.connected_components()?;
+parts.encode(&mut encoder);
+// Read parts.labels() and parts.reports() in the next pass.
+```
+
+Read one u32 at `vertex_base + v` for each live vertex. Labels can have
+gaps. To visit one vertex per component, select `label == v`. The
+[report](src/workgroup/components.rs) gives the number of components
+and contraction rounds. The query uses 4 bytes per vertex slot for
+labels, another 4 for temporary storage and 24 bytes per mesh. It needs
+no positions. Rerun after topology edits, check the revision and live
+count against the same mesh and rebuild the pass after relocation.
+
+In WESL, call [`components::connected_components`](shaders/workgroup/components.wesl)
+from all lanes of a single group per mesh. A successful report makes
+the labels available to the same group immediately. For example,
+[count faces per component](examples/shaders/workgroup_components.wesl)
+by taking the label of any one corner of each face. Isolated vertices
+then have zero faces. In a later pass, check `components_current`
+before using labels. See the [consumer tests](tests/flat_components.rs).
+
 ### Compute face geometry
 
 ```rust
@@ -827,6 +858,7 @@ let wgsl = compiler.with_resolver(resolver)
 | `mopmesh::kernels::validate` | `validate` | mesh (read), claims, reports | 22 |
 | `mopmesh::kernels::summary` | `summarize` | mesh (read), reports | 8 |
 | `mopmesh::kernels::boundaries` | `boundaries` | mesh (read), links, temporary links, reports | 6 |
+| `mopmesh::kernels::components` | `components` | mesh (read), labels, temporary atomic words, reports | 6 |
 | `mopmesh::kernels::faces` | `by_mesh` or `by_job` | mesh (read), positions (read), geometry, reports, jobs (read, by_job only) | 4 |
 | `mopmesh::kernels::positions` | `publish` | mesh (read), positions (read), half-open mesh range (read, vec2u), reports | 6 |
 | `mopmesh::kernels::smooth` | `relax` | mesh (read), source (read), source reports (read), destination, factor and walk limit (read), locks (read), destination reports | 6 |
@@ -840,7 +872,7 @@ let wgsl = compiler.with_resolver(resolver)
 | `mopmesh::kernels::legalize` | `legalize` | mesh (write), claims, edits, points (read), protected edges (read), reports | 6 |
 
 Use `mesh_read_only` for every kernel except build and legalize.
-Build, boundaries, smooth, normals, analysis, frozen and `relax_step` each need one ordinary workgroup scratch
+Build, boundaries, components, smooth, normals, analysis, frozen and `relax_step` each need one ordinary workgroup scratch
 word per lane and zero-initialized workgroup memory. Publish needs no
 scratch. Supply a u32 walk limit in edges, preceded by an f32 factor
 for relaxation or an f32 cosine for analysis. Legalize takes an optional u32 override at ID

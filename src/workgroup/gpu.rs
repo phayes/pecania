@@ -26,8 +26,10 @@
 //! ```
 mod analysis;
 mod boundary;
+mod components;
 pub use analysis::{Analysis, AnalysisPass};
 pub use boundary::BoundaryPass;
+pub use components::ComponentPass;
 mod build;
 mod defaults;
 pub use build::{BuildPass, TriangleBuffers, TriangleBuilder};
@@ -47,8 +49,8 @@ pub use relax::{Relaxation, RelaxationPass};
 pub use smooth::{NormalsPass, PositionPass, Positions, Smoothing};
 
 use super::{
-    AnalysisReport, Batch, BatchLayout, BoundaryReport, BuildReport, Counts, FaceReport,
-    LayoutError, LegalizationReport, RelaxationReport, SummaryReport, ValidationReport,
+    AnalysisReport, Batch, BatchLayout, BoundaryReport, BuildReport, ComponentReport, Counts,
+    FaceReport, LayoutError, LegalizationReport, RelaxationReport, SummaryReport, ValidationReport,
     VertexReport,
 };
 use std::fmt;
@@ -414,6 +416,46 @@ impl GpuBatch {
     pub fn mesh(&self) -> &wgpu::Buffer {
         &self.mesh
     }
+    // Topology queries with one output and one equal-sized temporary
+    // per vertex. Neither buffer aliases the shared edit scratch.
+    fn vertex_query<R: GpuReport>(
+        &self,
+        op: Operation,
+        cache: &defaults::Pipeline<ReportKernel>,
+        name: &'static str,
+        stride: usize,
+    ) -> Result<(ReportPass<R>, wgpu::Buffer), SetupError> {
+        debug_assert_eq!(op.report_words() * 4, R::BYTES);
+        let device = &self.scratch.defaults.device;
+        let limit = storage_limit(&device.limits());
+        let size = u64::from(self.layout.sizes().rows.vertices.max(1)) * stride as u64;
+        require(name, size, limit)?;
+        require(
+            "report bytes",
+            self.layout.meshes().len().max(1) as u64 * R::BYTES as u64,
+            limit,
+        )?;
+        let kernel = cache
+            .get_or_init(|| ReportKernel::new(device, op, DEFAULT_LANES))
+            .as_ref()
+            .map_err(Clone::clone)?;
+        let output = storage(device, name, size);
+        let pass = kernel.bind_reports(
+            self.layout(),
+            [
+                self.topology(),
+                Input::bound(name, &output, size),
+                Input {
+                    name: "vertex query scratch",
+                    buffer: None,
+                    bytes: size,
+                },
+            ],
+            None,
+        )?;
+        Ok((pass, output))
+    }
+
     /// Atomic scratch shared by sequential validation and edit passes.
     pub fn claims(&self) -> &wgpu::Buffer {
         &self.scratch.claims
@@ -429,6 +471,7 @@ enum Operation {
     Faces,
     FaceJobs,
     Boundaries,
+    Components,
     Publish,
     Analyze,
     Frozen,
@@ -448,6 +491,7 @@ impl Operation {
         match self {
             Self::Publish => "publish",
             Self::Boundaries => "boundaries",
+            Self::Components => "components",
             Self::Analyze => "analyze",
             Self::Frozen => "relax_frozen",
             Self::Smooth => "relax",
@@ -465,6 +509,7 @@ impl Operation {
     }
     fn source(self) -> &'static str {
         match self {
+            Self::Components => include_str!(concat!(env!("OUT_DIR"), "/flat_components.wgsl")),
             Self::Boundaries => include_str!(concat!(env!("OUT_DIR"), "/flat_boundaries.wgsl")),
             Self::Publish => include_str!(concat!(env!("OUT_DIR"), "/flat_positions.wgsl")),
             Self::Analyze => include_str!(concat!(env!("OUT_DIR"), "/flat_analysis.wgsl")),
@@ -483,7 +528,7 @@ impl Operation {
     }
     fn slots(self) -> u64 {
         match self {
-            Self::Faces | Self::Publish | Self::Boundaries => 4,
+            Self::Faces | Self::Publish | Self::Boundaries | Self::Components => 4,
             Self::FaceJobs | Self::RelaxFinish => 5,
             Self::Validate(_) => 3,
             Self::Smooth => 7,
@@ -496,6 +541,7 @@ impl Operation {
         match self {
             Self::Analyze => AnalysisReport::WORDS,
             Self::Boundaries => BoundaryReport::WORDS,
+            Self::Components => ComponentReport::WORDS,
             Self::RelaxStart | Self::RelaxStep => RelaxationReport::WORDS,
             Self::Publish | Self::Smooth | Self::Normals | Self::Frozen | Self::RelaxFinish => {
                 VertexReport::WORDS
@@ -513,7 +559,7 @@ impl Operation {
             Self::Faces | Self::FaceJobs | Self::Publish | Self::RelaxStart | Self::RelaxFinish => {
                 0
             }
-            Self::Boundaries | Self::RelaxStep => {
+            Self::Boundaries | Self::Components | Self::RelaxStep => {
                 16 + 32 + (4 * u64::from(lanes)).next_multiple_of(16)
             }
             Self::Smooth | Self::Normals | Self::Analyze | Self::Frozen => {
@@ -537,6 +583,7 @@ impl Operation {
             | Self::Legalize(_) => config,
             Self::Build
             | Self::Boundaries
+            | Self::Components
             | Self::RelaxStep
             | Self::Smooth
             | Self::Normals
@@ -934,6 +981,7 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::FaceJobs,
         Operation::Publish,
         Operation::Boundaries,
+        Operation::Components,
         Operation::Smooth,
         Operation::Normals,
         Operation::Analyze,

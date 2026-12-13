@@ -1,8 +1,5 @@
 //! Oriented links on every boundary of each mesh.
-use super::{
-    BoundaryReport, DEFAULT_LANES, GpuBatch, Input, Operation, ReportKernel, ReportPass,
-    ReportReadback, SetupError, require, storage, storage_limit,
-};
+use super::{BoundaryReport, GpuBatch, Operation, ReportPass, ReportReadback, SetupError};
 use crate::workgroup::BoundaryLink;
 
 /// Prepared query over validated topology. No geometry is required.
@@ -44,34 +41,11 @@ impl GpuBatch {
     /// per vertex of capacity, one for output and one for temporary storage.
     /// Reuse after edits to the same allocation. Discard after relocation.
     pub fn boundary_loops(&self) -> Result<BoundaryPass, SetupError> {
-        let defaults = &self.scratch.defaults;
-        let device = &defaults.device;
-        let limit = storage_limit(&device.limits());
-        let size = u64::from(self.layout.sizes().rows.vertices.max(1)) * BoundaryLink::BYTES as u64;
-        require("boundary links", size, limit)?;
-        require(
-            "report bytes",
-            self.layout.meshes().len().max(1) as u64 * BoundaryReport::BYTES as u64,
-            limit,
-        )?;
-        let kernel = defaults
-            .boundaries
-            .get_or_init(|| ReportKernel::new(device, Operation::Boundaries, DEFAULT_LANES))
-            .as_ref()
-            .map_err(Clone::clone)?;
-        let links = storage(device, "boundary links", size);
-        let pass = kernel.bind_reports(
-            self.layout(),
-            [
-                self.topology(),
-                Input::bound("boundary links", &links, size),
-                Input {
-                    name: "boundary scratch",
-                    buffer: None,
-                    bytes: size,
-                },
-            ],
-            None,
+        let (pass, links) = self.vertex_query(
+            Operation::Boundaries,
+            &self.scratch.defaults.boundaries,
+            "boundary links",
+            BoundaryLink::BYTES,
         )?;
         Ok(BoundaryPass { pass, links })
     }

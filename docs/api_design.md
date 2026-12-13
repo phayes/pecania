@@ -506,6 +506,16 @@ counts edges at each loop's first vertex. When comparing to a library
 that walks [exterior halfedges](https://geometry-central.net/surface/surface_mesh/boundaries/),
 reverse the traversal direction to follow our incident triangles.
 
+**Implemented component example.** [Vertex labels](../README.md#label-connected-components)
+describe paths along mesh edges. When a shader needs triangle counts,
+it can use the common label of any triangle's three vertices. The
+[custom consumer](../examples/shaders/workgroup_components.wesl)
+counts triangles at that label. To split a surface at a marked crease,
+a different operation would label faces across unconstrained edges, as
+in [CGAL's face components](https://doc.cgal.org/latest/Polygon_mesh_processing/group__PMP__keep__connected__components__grp.html).
+The two sides can share vertices, so a single label per vertex cannot
+represent that split.
+
 **Aspirational WESL.** Group related queries where a shader author can
 find them. These two local queries operate on a validated mesh without
 workgroup state.
