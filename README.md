@@ -306,7 +306,7 @@ marks.protect_face(0, 2)?;
 
 A face mark protects all three edges. Each marked edge pins both ends.
 Pinning two vertices alone leaves the edge mask unchanged. The fixed-endpoint
-simplification prototype uses only the pins, so it also keeps any other
+simplifier uses only the pins, so it also keeps any other
 edges between pinned vertices. A path
 requires at least two vertices and must follow existing edges in either
 direction. Repeat the first vertex to close it. An invalid ID, a spare
@@ -318,7 +318,7 @@ chooses which to upload and bind. Each operation gives the flags meaning.
 
 | Mask | Use |
 |---|---|
-| `marks.pinned_vertices().as_slice()` | [Smoothing](#smooth-a-surface-and-refresh-vertex-normals) takes the uploaded buffer with `.lock(&pins)`. The [3D simplification prototype](docs/surface_simplification.md#protect-a-road) packs these pins into its input rows. |
+| `marks.pinned_vertices().as_slice()` | [Smoothing](#smooth-a-surface-and-refresh-vertex-normals) takes the uploaded buffer with `.lock(&pins)`. The [3D WESL simplifier](docs/surface_simplification.md#use-the-wesl-simplifier) reads the same buffer when initializing its clusters. |
 | `marks.protected_edges().as_slice()` | [Legalization](#legalize-projected-diagonals) takes `GridAttributes::new(&points).protected_edges(&edges)` and skips those diagonals. |
 | `marks.protected_faces().as_slice()` | A [custom flip policy](#attributes-and-protected-edits) can veto changes to either incident face. |
 

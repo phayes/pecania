@@ -134,6 +134,12 @@ fn run(parallel: bool) {
             ],
         );
     }
+    // The first mesh gets its request and pins from the WESL consumer.
+    let mut contour = road_surface(false);
+    for v in &mut contour.vertices {
+        v.pinned = v.position[1] == 2.;
+    }
+    cases.insert(0, Case::new(contour, 24, 12, 0.));
     let control = cases.len() - 1;
     let road = control + 1;
     cases.insert(control, Case::new(road_surface(false), 0, 20, 0.));
@@ -174,15 +180,20 @@ fn run(parallel: bool) {
     let sizes = batch.layout().sizes();
     let n = sizes.rows.vertices as usize;
     let Packed {
-        mut points,
+        points,
+        pins: _,
         faces,
         mut controls,
         mut temporary_words,
     } = pack(&batch, &cases);
-    for m in [control, road] {
-        let d = &batch.layout().meshes()[m];
-        for v in 0..d.vertex_count {
-            points[(d.vertex_base + v) as usize][4] = *marks.pinned_vertices().get(m, v).unwrap();
+    for (m, c) in cases.iter().enumerate().skip(1) {
+        if m == road {
+            continue;
+        }
+        for (v, p) in c.s.vertices.iter().enumerate() {
+            if p.pinned {
+                marks.pin_vertex(m, v as u32).unwrap();
+            }
         }
     }
     if let Some(m) = short_maps {
@@ -234,7 +245,12 @@ fn run(parallel: bool) {
         let check = strict.for_batch(&gpu).unwrap();
         let attrs = storage(&device, "material and corners", &faces);
         let state = storage(&device, "clusters", &vec![[PAD; 24]; n]);
-        let jobs = storage(&device, "jobs", &controls);
+        let pins = storage(&device, "pins", marks.pinned_vertices().as_slice());
+        let mut requests = controls.clone();
+        requests[0][..7].fill(PAD);
+        requests[0][4] = 0;
+        requests[0][11] = PAD;
+        let jobs = storage(&device, "jobs", &requests);
         let history = storage(&device, "history", &vec![[PAD; 4]; n - 1]);
         let proposals = storage(&device, "offers", &vec![[PAD; 4]; ne]);
         let kernel = |name| {
@@ -245,9 +261,11 @@ fn run(parallel: bool) {
                 Some(WorkgroupConfig::linear(lanes).with_scratch_words(scratch)),
             )
         };
+        let policy =
+            kernel("mark_contour").bind(&[(0, gpu.mesh()), (2, &input), (5, &jobs), (10, &pins)]);
         let init = kernel("initialize").bind(&[
             (0, gpu.mesh()),
-            (1, gpu.claims()),
+            (9, &pins),
             (2, &input),
             (3, &attrs),
             (4, &state),
@@ -283,6 +301,7 @@ fn run(parallel: bool) {
         });
         let mut encoder = device.create_command_encoder(&Default::default());
         check.encode(&mut encoder);
+        policy.encode(&mut encoder, 1);
         init.encode(&mut encoder, groups);
         inspect.encode(&mut encoder, groups);
         for round in 0..limit {
@@ -440,7 +459,11 @@ fn run(parallel: bool) {
             }
             .verify(m, &c.s, &expected, &revisions);
             let live = &states[vb..vb + d.vertex_count as usize];
-            if m == road {
+            if m == 0 && !late_short {
+                // Without the contour the free grid can reach 24 faces.
+                assert_eq!(d.face_count, 28);
+                assert!((14..21).all(|v| ids.contains(&v)));
+            } else if m == road {
                 assert!(d.face_count < initial.face_count);
                 // Dense rows can change. Match the actual surviving edges
                 // by original vertex ID and the positions checked above.
@@ -455,6 +478,101 @@ fn run(parallel: bool) {
                 assert!(ROAD.iter().all(|v| !ids.contains(v)));
             }
         }
+        if lanes == 1 {
+            // A previously completed request now holds the latest revision.
+            // Repeating initialization must still refuse its stale inputs.
+            let mut encoder = device.create_command_encoder(&Default::default());
+            check.encode(&mut encoder);
+            policy.encode(&mut encoder, 1);
+            init.encode(&mut encoder, groups);
+            step.encode(&mut encoder, groups);
+            let replay = app::finish(
+                &device,
+                &queue,
+                encoder,
+                &[gpu.mesh(), &attrs, &state, &jobs, &history],
+            );
+            let mut replay = replay.as_slice();
+            assert_eq!(take::<u32>(&mut replay, out.words().len()), out.words());
+            assert_eq!(take::<[u32; 8]>(&mut replay, rows.len()), rows);
+            assert_eq!(take::<[u32; 24]>(&mut replay, n), states);
+            let retried = take::<[u32; 12]>(&mut replay, cases.len());
+            for (before, after) in reports.iter().zip(retried) {
+                if (2..=4).contains(&before[4]) {
+                    assert_eq!(after[4], STALE);
+                    assert_eq!(after[5..], before[5..]);
+                }
+            }
+            assert_eq!(take::<[u32; 4]>(&mut replay, n - 1), log);
+
+            // Restart the contour job on its compacted geometry, without
+            // touching the other meshes. Refresh all the live point rows.
+            let d = &out.layout().meshes()[0];
+            let live = d.vertex_count as usize;
+            let current: Vec<[u32; 4]> = states[..live]
+                .iter()
+                .map(|s| s[..4].try_into().unwrap())
+                .collect();
+            queue.write_buffer(&input, 0, bytemuck::cast_slice(&current));
+            queue.write_buffer(&jobs, 0, bytemuck::bytes_of(&requests[0]));
+            let mut encoder = device.create_command_encoder(&Default::default());
+            policy.encode(&mut encoder, 1);
+            init.encode(&mut encoder, 1);
+            step.encode(&mut encoder, 1);
+            let fresh = app::finish(&device, &queue, encoder, &[&jobs, &state]);
+            let mut fresh = fresh.as_slice();
+            let job = take::<[u32; 12]>(&mut fresh, cases.len())[0];
+            assert_eq!(&job[3..7], &[d.revision, 3, 0, d.face_count]);
+            for (v, row) in take::<[u32; 24]>(&mut fresh, live).iter().enumerate() {
+                assert_eq!(row[..4], current[v]);
+                assert_eq!(row[20], v as u32);
+                assert_eq!(row[21] & 1, u32::from(f32::from_bits(row[1]) == 2.));
+            }
+
+            // Start again just below revision exhaustion. The last legal
+            // round must commit, then a second round must not wrap.
+            let mut source = batch.words().to_vec();
+            source[mopmesh::workgroup::HEADER_WORDS + 12] = u32::MAX - 1;
+            queue.write_buffer(gpu.mesh(), 0, bytemuck::cast_slice(&source));
+            queue.write_buffer(&input, 0, bytemuck::cast_slice(&points));
+            queue.write_buffer(&attrs, 0, bytemuck::cast_slice(&faces));
+            queue.write_buffer(&jobs, 0, bytemuck::bytes_of(&requests[0]));
+            let mut encoder = device.create_command_encoder(&Default::default());
+            check.encode(&mut encoder);
+            policy.encode(&mut encoder, 1);
+            init.encode(&mut encoder, 1);
+            // Give the step a short claims buffer after a healthy init.
+            let mut short_inputs = edit_buffers.clone();
+            let short = storage(&device, "one claim", &[PAD]);
+            short_inputs[1].1 = &short;
+            kernel(operation)
+                .bind(&short_inputs)
+                .encode(&mut encoder, 1);
+            let denied = app::finish(&device, &queue, encoder, &[gpu.mesh(), &jobs, &history]);
+            let mut denied = denied.as_slice();
+            assert_eq!(take::<u32>(&mut denied, source.len()), source);
+            assert_eq!(
+                take::<[u32; 12]>(&mut denied, cases.len())[0][4..6],
+                [RESOURCE, 0]
+            );
+            assert_eq!(take::<[u32; 4]>(&mut denied, n - 1), log);
+
+            queue.write_buffer(&jobs, 0, bytemuck::bytes_of(&requests[0]));
+            let mut encoder = device.create_command_encoder(&Default::default());
+            policy.encode(&mut encoder, 1);
+            init.encode(&mut encoder, 1);
+            step.encode(&mut encoder, 1);
+            let buffers = [&jobs, gpu.mesh(), &attrs, &state, &history];
+            let last = app::finish(&device, &queue, encoder, &buffers);
+            assert_eq!(&last[3..5], &[u32::MAX, 1]);
+            assert!(last[5] > 0);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            step.encode(&mut encoder, 1);
+            let refused = app::finish(&device, &queue, encoder, &buffers);
+            assert_eq!(refused[4], STALE);
+            assert_eq!(refused[..4], last[..4]);
+            assert_eq!(refused[5..], last[5..]);
+        }
         if parallel {
             assert_eq!(widest, if scratch < lanes { 0 } else { cap.min(4) });
             assert!(totals[0] >= totals[1] && totals[1] >= edits);
@@ -466,7 +584,8 @@ fn run(parallel: bool) {
 }
 
 struct Packed {
-    points: Vec<[u32; 8]>,
+    points: Vec<[u32; 4]>,
+    pins: Vec<u32>,
     faces: Vec<[u32; 8]>,
     controls: Vec<[u32; 12]>,
     temporary_words: u32,
@@ -475,7 +594,8 @@ struct Packed {
 fn pack<'a>(batch: &Batch, cases: impl IntoIterator<Item = &'a Case>) -> Packed {
     let sizes = batch.layout().sizes();
     let n = sizes.rows.vertices as usize;
-    let mut points = vec![[PAD; 8]; n];
+    let mut points = vec![[PAD; 4]; n];
+    let mut pins = vec![PAD; n];
     let mut faces = vec![[PAD; 8]; sizes.rows.faces as usize];
     let mut controls = vec![];
     let mut temporary_words = 1u32;
@@ -484,7 +604,7 @@ fn pack<'a>(batch: &Batch, cases: impl IntoIterator<Item = &'a Case>) -> Packed 
             let row = &mut points[d.vertex_base as usize + v];
             row[..3].copy_from_slice(&p.position.map(f32::to_bits));
             row[3] = p.scalar.to_bits();
-            row[4] = u32::from(p.pinned);
+            pins[d.vertex_base as usize + v] = u32::from(p.pinned);
         }
         for (&id, f) in &c.s.faces {
             let row = &mut faces[(d.face_base + id) as usize];
@@ -500,7 +620,7 @@ fn pack<'a>(batch: &Batch, cases: impl IntoIterator<Item = &'a Case>) -> Packed 
             c.limit,
             c.weight.to_bits(),
             u32::from(c.refusal == Some(STALE)),
-            PAD,
+            0,
             PAD,
             PAD,
             0,
@@ -516,6 +636,7 @@ fn pack<'a>(batch: &Batch, cases: impl IntoIterator<Item = &'a Case>) -> Packed 
     assert_eq!(controls.len(), batch.layout().meshes().len());
     Packed {
         points,
+        pins,
         faces,
         controls,
         temporary_words,

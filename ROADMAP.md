@@ -53,8 +53,9 @@ protected meshes. The [GPU cost comparison](docs/surface_simplification.md#scori
 checks repeated merges. The [single-winner GPU control](docs/surface_simplification.md#one-gpu-winner-per-mesh)
 now matches greedy selection on the test meshes. [Compatible edits](docs/surface_simplification.md#concurrent-edits-in-one-workgroup)
 reduced the number of rounds. [Matched face counts](docs/simplification_comparison.md)
-show a speed gain and a local error tradeoff. Next exercise the Rust
-and WESL simplification APIs from downstream code. The [smoothing comparison](docs/smoothing_comparison.md)
+show a speed gain and a local error tradeoff. A [WESL application](tests/shaders/flat_greedy.wesl)
+now sets pins and budgets on the GPU. Next build the Rust simplification
+API and exercise it from downstream code. The [smoothing comparison](docs/smoothing_comparison.md)
 showed why a local quality check matters even when aggregate error improves.
 General device work is paused until Checkpoint B. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
@@ -629,8 +630,10 @@ describe the workloads in delivery order.
     compaction against an identical mesh with no explicit pins.
   - [x] [Measure throughput, surface distance and scalar error](docs/simplification_comparison.md)
     at matched face counts on an open terrain and a closed ring.
-  - [ ] Exercise Rust and WESL defaults and a shader variation from outside
-    the library, including protected geometry and explicit stop reasons.
+  - [x] Exercise the [public WESL module](shaders/workgroup/simplify.wesl)
+    from a downstream shader with host pins and a GPU contour policy.
+  - [ ] Exercise Rust defaults from outside the library, including protected
+    geometry, explicit stop reasons and reuse in a larger pipeline.
 - [ ] **3.5c. Isotropic remeshing.** First test [bounded projection onto
   the original triangles](docs/refactor_plan.md#35c-remesh-toward-a-target-edge-length).
   Combine splits, collapses, flips and tangential relaxation with

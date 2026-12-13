@@ -1,8 +1,8 @@
 # General 3D simplification
 
 Phase 3.5b starts with a [serial reference](../tests/support/decimate.rs)
-for small surfaces. It lives in the test suite. The WESL scoring
-functions are available now. The full simplifier API is still open. The [heightfield example](simplification.md)
+for small surfaces. The [WESL simplifier](#use-the-wesl-simplifier) supports
+greedy and concurrent edits. The Rust wrapper is next. The [heightfield example](simplification.md)
 continues to use its own exact integer metric and projected placement.
 
 ```sh
@@ -49,7 +49,7 @@ representatives, including after repeated contractions.
 ## Protect a road
 
 The [Rust helper](../README.md#mark-vertices-edges-and-faces) marks a
-polyline of existing edges. The prototype reads only the vertex pins
+polyline of existing edges. The simplifier reads only the vertex pins
 for explicit protection. It cannot remove vertices along the road,
 even on a straight section. Each survivor stays in place. Every edge
 between pinned vertices remains, including the unmarked diagonal
@@ -197,6 +197,69 @@ check a balanced merge at both count limits with large scalar and
 position offsets, and 4,096 consecutive plane additions. Neither test
 establishes a general error bound.
 
+## Use the WESL simplifier
+
+Import [`mopmesh::workgroup::simplify`](../shaders/workgroup/simplify.wesl).
+The library declares no bindings. The [application shader](../tests/shaders/flat_greedy.wesl)
+shows entry points for initialization, diagnostics and edits.
+Its optional `mark_contour` pass sets pins directly from the terrain's
+coordinates and chooses a budget. The CPU tests independently compute
+the expected survivors. A shader can create a request like this in one
+lane of a preparation dispatch.
+
+```wesl
+let request = simplification(d.face_count / 2u, 12u, 0.0, d.revision);
+jobs[m] = request; // for simplify_one
+// For simplify_batch use the following assignment instead.
+// jobs[m] = concurrent(request, base, simplification_words(d), INVALID);
+```
+
+1. Start with a checked layout and a fresh simplicial validation report
+   for this topology. Provide one `Job` per mesh. Arguments to
+   `simplification` are the face target, edit limit, scalar weight and
+   current revision. For concurrent edits allocate disjoint ranges of
+   temporary words. `INVALID` as a cap admits all compatible winners.
+2. Call `start_simplification` once per workgroup. Bind positions as
+   `vec4f` with the scalar in `w`, and a separate `u32` pin mask.
+   Nonzero pins stay fixed. In each `Face` supply three UVs in triangle
+   order, a material and an application tag. Use zero for unused
+   attributes. Initialize tags to mesh-local face IDs to track survivors.
+   Reserve a `Vertex` and a `vec4u` history entry per vertex slot.
+3. Dispatch `simplify_one` or `simplify_batch` once per round on the
+   same mesh, faces, vertices and jobs. Use the same claims and history
+   across rounds. Pass the bound history length in rows to initialization.
+   Keep all bindings disjoint across meshes. Do not edit the inputs during
+   the run. At most `limit` rounds suffice. Each active round makes
+   progress or finishes the job.
+4. Consume `job.faces`, `job.steps` and `job.revision` after the final
+   dispatch. `simplified(job)` accepts `REACHED` (at or below the target),
+   `CONSTRAINED` (no legal edit) and `BUDGET` (out of edits). `ACTIVE`
+   needs another round. `BAD_INPUT`, `RESOURCE` and `STALE` signal failure.
+   Claims and temporary storage are checked in active rounds. A zero
+   concurrent cap fails on the first active round. Earlier rounds may
+   already have committed on failure.
+5. A live vertex's `q.sample` contains its position and scalar.
+   `original` identifies its input vertex. Read faces and vertex states
+   at the current descriptor bases plus local IDs. The first `steps`
+   history rows at the vertex base give removed ID, retained ID, f32
+   cost bits and revision per edit, in order. Before another run, build
+   new position and pin arrays for the current rows and a fresh request.
+   Reinitializing the same completed job returns `STALE` even if its
+   revision matches. Progress counters survive the refusal.
+   A new request asserts that the input rows have
+   been refreshed. The library cannot infer this from the buffers.
+   An active job at revision `u32::MAX` stops with `STALE` before the
+   next edit to prevent wraparound. Earlier edits remain committed.
+
+For a custom vertex field, gather the surviving values by original ID.
+This works for unchanged endpoint samples, like the original vertex
+attributes reused in [meshoptimizer](https://meshoptimizer.org/#simplification).
+For a field that combines removed samples, replay the history in order.
+For example, add the removed cluster's mass to the retained cluster
+before gathering by surviving ID. The [CGAL visitor](https://doc.cgal.org/latest/Surface_mesh_simplification/index.html)
+observes individual edits through callbacks. Here the history allows
+that work in a later GPU pass without a host decision per edit.
+
 ## One GPU winner per mesh
 
 The [WESL control](../tests/shaders/flat_greedy.wesl) is a test consumer.
@@ -228,7 +291,7 @@ skip later rounds. There is no readback between edits.
    original ID. The application owns the mesh and its associated buffers
    throughout this schedule.
 
-The test binds one scratch word per lane, 32 input bytes, 96 bytes of
+The test binds one scratch word per lane, 20 input bytes, 96 bytes of
 cluster and identity state and 16 log bytes per vertex slot, 32 bytes
 per face slot and 48 job bytes per mesh, in addition to topology and
 validation. The diagnostics use a separate 16 bytes per edge slot.
@@ -241,7 +304,7 @@ cargo test --locked --release --test flat_decimate greedy_winners -- --ignored -
 ```
 
 On the M1 Max, 1, 3 and 64 lanes each agreed with the reference on
-844 directed offers from the initial meshes and the same 50 edits.
+1,008 directed offers from the initial meshes and the same 60 edits.
 The comparison checks the edit log, costs, stopping reasons, surviving
 IDs, positions, cluster membership and plane counts, scalar values,
 materials and corner UVs. The batch
@@ -249,7 +312,7 @@ includes an odd target, exact planar ties, material and UV seams,
 pins, work limits, a bad plane, a bad UV, a negative weight, a stale
 revision and a short history binding. A separate run with insufficient
 workgroup scratch made no edits. Shortening the scratch allocation for
-only the second round preserved all nine first-round edits. Restoring
+only the second round preserved all ten first-round edits. Restoring
 scratch in later dispatches did not restart those jobs.
 
 ## Concurrent edits in one workgroup
@@ -295,16 +358,16 @@ including an odd target with room for only one edit and a work limit
 of three edits. Each component has its own material and each vertex
 has a distinct scalar and UV. The test guards each temporary segment
 and checks both a zero cap and an allocation one word short on active
-jobs. The M1 Max run checked 1,132 directed offers on the
+jobs. The M1 Max run checked 1,296 directed offers on the
 initial meshes. The totals below count successful rounds summed over
 meshes. Each bid count includes the surviving orientations of eligible
 edges across those rounds. Winners include those deferred by a cap.
 
 | Per-round cap | Bids | Winners | Edits | Successful rounds | Widest round |
 |---|---:|---:|---:|---:|---:|
-| 1 | 1,612 | 112 | 62 | 62 | 1 |
-| 2 | 1,064 | 76 | 62 | 43 | 2 |
-| All winners | 956 | 66 | 62 | 39 | 4 |
+| 1 | 1,886 | 126 | 72 | 72 | 1 |
+| 2 | 1,234 | 86 | 72 | 49 | 2 |
+| All winners | 1,126 | 76 | 72 | 45 | 4 |
 
 These counts establish progress on the fixtures. They do not measure
 GPU time or approximation error. In particular, a relatively costly

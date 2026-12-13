@@ -200,6 +200,7 @@ impl Engine {
         let check = self.check.for_batch(&gpu).unwrap();
         let n = packed.points.len();
         let input = storage(device, "points", &packed.points);
+        let pins = storage(device, "pins", &packed.pins);
         let attrs = storage(device, "corners", &packed.faces);
         let state = storage(device, "clusters", &vec![[PAD; 24]; n]);
         let jobs = storage(device, "jobs", &packed.controls);
@@ -213,7 +214,7 @@ impl Engine {
         let workspace = storage(device, "order and compaction", &initial);
         let init = self.init.bind(&[
             (0, gpu.mesh()),
-            (1, gpu.claims()),
+            (9, &pins),
             (2, &input),
             (3, &attrs),
             (4, &state),

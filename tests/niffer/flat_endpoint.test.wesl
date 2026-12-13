@@ -1,3 +1,8 @@
+import mopmesh::workgroup::layout::{MeshDesc, INVALID};
+import mopmesh::workgroup::simplify::{
+    simplification, concurrent, simplified, simplification_words,
+    ACTIVE, REACHED, CONSTRAINED, BUDGET, BAD_INPUT, RESOURCE, STALE,
+};
 import mopmesh::workgroup::endpoint::{
     Cluster, endpoint, add_incident_face, merge_endpoints, endpoint_cost, valid_cluster,
     preserves_orientation, MAX_WEIGHT, MAX_SAMPLES,
@@ -98,4 +103,26 @@ fn test_singleton_updates_of_a_long_flat_fan() -> u32 {
     }
     let cost = endpoint_cost(endpoint(vec3f(0, 0, 1), 0.0), q, 0.0);
     return u32(cost.valid && abs(cost.value / 4096.0 - 1.0) < 0.0001);
+}
+
+@expects(1u)
+fn test_simplification_request() -> u32 {
+    let job = simplification(32u, 3u, 0.5, 9u);
+    if job.status != 0u || job.cap != INVALID || simplified(job) { return 0u; }
+    var d: MeshDesc;
+    d.vertex_count = MAX_SAMPLES;
+    d.face_count = MAX_SAMPLES / 3u;
+    d.edge_count = 3u * d.face_count;
+    let words = simplification_words(d);
+    if words != 3u * MAX_SAMPLES + 26u * d.face_count { return 0u; }
+    d.face_count++;
+    if simplification_words(d) != INVALID { return 0u; }
+    var q = concurrent(job, 7u, words, 2u);
+    if q.cap != 2u || q.words != words || q.base != 7u || q.goal != 32u
+        || q.limit != 3u || q.weight != 0.5 || q.revision != 9u { return 0u; }
+    for (var s = ACTIVE; s <= STALE; s++) {
+        q.status = s;
+        if simplified(q) != (s == REACHED || s == CONSTRAINED || s == BUDGET) { return 0u; }
+    }
+    return 1u;
 }

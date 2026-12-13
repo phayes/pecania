@@ -131,6 +131,16 @@ would also need a check from the original surface to the result.
 
 ## Reproduce
 
+For the exact driver and shaders used for the tables, use commit
+`6ff8979`. The [public WESL version](surface_simplification.md#use-the-wesl-simplifier)
+separates pins from positions (20 bytes per vertex instead of 32)
+and checks binding sizes each round. The same command exercises that
+version on newer checkouts. A rerun reproduced the decisions, counts
+and quality measurements for every row. The light terrain case switched
+to a small speedup. CPU verification ran during part of the rerun, so
+we retain the original timing table. Remeasure near ties on the target
+hardware.
+
 ```sh
 MOPMESH_BENCH=1 cargo test --locked --release --test flat_decimate \
   greedy::comparison::simplification_benchmark -- --ignored --exact --nocapture
