@@ -30,6 +30,7 @@
 //! by default. Use [`ValidationRules::simplicial`] to reject them.
 mod access;
 mod analysis;
+mod boolean;
 mod boundary;
 mod build;
 mod classification;
@@ -55,6 +56,7 @@ mod spatial;
 mod surface;
 pub use access::{AccessError, CornerValues, ElementValues, MeshView};
 pub use analysis::{AnalysisReport, FaceQuality, VertexFeatures};
+pub use boolean::{BooleanForm, BooleanOp, BooleanReport, BooleanStatus};
 pub use boundary::{BoundaryLink, BoundaryReport};
 pub use classification::{ClassificationReport, ClassificationStatus, Side};
 pub use components::{ComponentReport, Components, RegionReport};

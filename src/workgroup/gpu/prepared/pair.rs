@@ -238,7 +238,10 @@ use crate::workgroup::ClassificationReport;
 #[derive(Debug)]
 #[must_use = "encode before reading the classification"]
 pub struct PreparedPair {
-    pass: ReportPass<ClassificationReport>,
+    pub(super) defaults: std::sync::Arc<super::Defaults>,
+    pub(super) descriptors: wgpu::Buffer,
+    pub(super) links: wgpu::Buffer,
+    pub(super) pass: ReportPass<ClassificationReport>,
     labels: wgpu::Buffer,
     sides: wgpu::Buffer,
     faces: wgpu::Buffer,
@@ -275,6 +278,9 @@ impl Refinement {
             None,
         )?;
         Ok(PreparedPair {
+            defaults: self.defaults.clone(),
+            descriptors: self.descriptors.clone(),
+            links: self.links.clone(),
             pass,
             labels,
             sides,

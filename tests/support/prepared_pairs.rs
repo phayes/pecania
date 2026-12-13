@@ -449,7 +449,11 @@ pub fn kernel_with(d: &mopmesh::wgpu::Device, name: &str, lanes: u32, words: u32
         d,
         &module,
         name,
-        Some(WorkgroupConfig::linear(lanes).with_scratch_words(words)),
+        Some(if words == 0 {
+            WorkgroupConfig::linear(lanes)
+        } else {
+            WorkgroupConfig::linear(lanes).with_scratch_words(words)
+        }),
     )
 }
 

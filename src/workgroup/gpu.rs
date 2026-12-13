@@ -42,7 +42,9 @@ pub use faces::{FacePass, FaceQuery};
 mod growth;
 mod legalize;
 mod prepared;
-pub use prepared::{Intersections, PreparedPair, PreparedSolid, Refinement};
+pub use prepared::{
+    BooleanOutput, BooleanPass, Intersections, PreparedPair, PreparedSolid, Refinement,
+};
 pub use prepared::{OverlapPass, Preparation, PreparedStorage, PreparedSurface};
 mod readback;
 mod relax;
@@ -629,6 +631,9 @@ impl Operation {
             Self::Prepared(prepared::Stage::Corefine) => super::RefinementReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Verify) => super::RefinementReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Classify) => super::ClassificationReport::BYTES / 4,
+            Self::Prepared(prepared::Stage::Select) => super::BooleanReport::BYTES / 4,
+            Self::Prepared(prepared::Stage::Index) => super::BooleanReport::BYTES / 4,
+            Self::Prepared(prepared::Stage::Certify) => super::BooleanReport::BYTES / 4,
             Self::Prepared(_) => super::PreparedReport::BYTES / 4,
             Self::CaptureSurface => SurfaceReport::WORDS,
             Self::ProjectVertices => ProjectionReport::WORDS,
@@ -669,7 +674,9 @@ impl Operation {
                 | prepared::Stage::Candidates
                 | prepared::Stage::Cuts
                 | prepared::Stage::Corefine
-                | prepared::Stage::Verify,
+                | prepared::Stage::Verify
+                | prepared::Stage::Select
+                | prepared::Stage::Index,
             ) => 32 + (4 * u64::from(lanes)).next_multiple_of(16),
             Self::Prepared(_) => 0,
             Self::Simplify(Stage::Prepare | Stage::Finish) | Self::PublishProjection => 0,
@@ -703,7 +710,9 @@ impl Operation {
                 | prepared::Stage::Candidates
                 | prepared::Stage::Cuts
                 | prepared::Stage::Corefine
-                | prepared::Stage::Verify,
+                | prepared::Stage::Verify
+                | prepared::Stage::Select
+                | prepared::Stage::Index,
             ) => config.with_scratch_words(lanes),
             Self::Prepared(_) => config,
             Self::Remesh(stage) => {
@@ -1160,6 +1169,9 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Prepared(prepared::Stage::Raycast),
         Operation::Prepared(prepared::Stage::Overlaps),
         Operation::Prepared(prepared::Stage::Contacts),
+        Operation::Prepared(prepared::Stage::Certify),
+        Operation::Prepared(prepared::Stage::Index),
+        Operation::Prepared(prepared::Stage::Select),
         Operation::Prepared(prepared::Stage::Classify),
         Operation::Prepared(prepared::Stage::Verify),
         Operation::Prepared(prepared::Stage::Corefine),

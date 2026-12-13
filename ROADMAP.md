@@ -733,6 +733,8 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
   - [x] [Label face regions](README.md#label-face-regions) and
     [classify the split pair](docs/classification.md) with one probe
     per noncoincident region.
+  - [x] [Select and validate the direct Boolean](docs/mesh_booleans.md).
+    Keep face and corner provenance, including the reversed cavity.
   - [ ] **[Tolerance experiment](docs/roadmap_mopmesh_sdf.md#tolerance-aware-direct-booleans).**
     Vary surface deviation and permission to change small features
     independently. Test adaptive cuts and optional coarser prepared

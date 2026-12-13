@@ -166,7 +166,7 @@ reuses it. Apply any operation-specific coincidence rules during selection.
 Compare [Manifold's tie handling](https://github.com/elalish/manifold/wiki/Manifold-Library)
 with the shared subdivision required by our pair API.
 
-For each fragment, evaluate the requested solid on both sides. Keep a
+[For each fragment](mesh_booleans.md), evaluate the requested solid on both sides. Keep a
 boundary only where membership changes and orient it toward the exterior.
 Apply this rule once per coincident region to cancel internal sheets and
 avoid duplicates. For ordinary noncoincident fragments the rule gives

@@ -1066,6 +1066,14 @@ points, segments and coplanar areas before choosing a Boolean operation.
 that the rounded pieces still fit together. [Classify the split pair](docs/classification.md)
 once to identify inside, outside and coincident regions.
 
+### Combine two solid meshes
+
+Use [direct mesh Booleans](docs/mesh_booleans.md) to compute union,
+intersection, either difference or XOR from a classified pair. Each
+trial builds fresh indexed triangles and checks the stored output on
+the GPU. The [WESL consumer](examples/shaders/workgroup_boolean.wesl)
+shows how to keep face materials and per-corner texture coordinates.
+
 ### Remesh toward a target edge length
 
 Keep a road or a chart seam intact while improving nearby triangles.

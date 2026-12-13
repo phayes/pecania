@@ -1,4 +1,6 @@
 //! Immutable snapshot, optional source identities and a Nibe index.
+mod boolean;
+pub use boolean::{BooleanOutput, BooleanPass};
 mod pair;
 mod solid;
 use super::{
@@ -30,8 +32,11 @@ pub(super) enum Stage {
     Corefine,
     Verify,
     Classify,
+    Select,
+    Index,
+    Certify,
 }
-pub(super) const STAGE_COUNT: usize = Stage::Classify as usize + 1;
+pub(super) const STAGE_COUNT: usize = Stage::Certify as usize + 1;
 
 impl Stage {
     pub(super) fn entry(self) -> &'static str {
@@ -44,6 +49,9 @@ impl Stage {
             Self::Raycast => "prepared_raycast",
             Self::Overlaps => "prepared_overlaps",
             Self::Contacts => "prepared_contacts",
+            Self::Certify => "prepared_certify",
+            Self::Index => "prepared_index",
+            Self::Select => "prepared_select",
             Self::Classify => "prepared_classify",
             Self::Verify => "prepared_verify",
             Self::Corefine => "prepared_corefine",
@@ -70,6 +78,9 @@ impl Stage {
             Self::Classify => {
                 include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_classify.wgsl"))
             }
+            Self::Select => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_select.wgsl")),
+            Self::Index => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_index.wgsl")),
+            Self::Certify => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_certify.wgsl")),
             Self::Begin => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_begin.wgsl")),
             Self::Gather => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_gather.wgsl")),
             Self::Plan => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_plan.wgsl")),
@@ -87,6 +98,9 @@ impl Stage {
     pub(super) fn slots(self) -> u64 {
         match self {
             Self::Begin => 1,
+            Self::Certify => 6,
+            Self::Index => 8,
+            Self::Select => 8,
             Self::Classify => 8,
             Self::Verify => 5,
             Self::Corefine => 8,

@@ -1,0 +1,147 @@
+// Dispatch once per output mesh. XOR has two slots for each job.
+// Both workgroups make the same whole-job decision about joining.
+import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
+import workgroup::scratch::scratch_max_missing;
+import nibe_gpu::collectives::reduce::reduce_sum_u32;
+import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
+import super::layout::{INVALID,attribute_rows_fit};
+import super::prepared::Prepared;
+import super::pair::pair_current;
+import super::classification::{ClassificationReport,Classifications,Sides,CLASSIFIED};
+import super::arrangement::PIECES;
+import super::split_face::{Splits,corner_key};
+import super::verify_split::{Links,piece_face,piece_local,piece_id};
+import super::boolean::{BooleanReport,orientation,UNION,DIFFERENCE,REVERSE_DIFFERENCE,XOR,
+    SELECTED,NO_PAIR,STALE,CAPACITY,RESOURCE,WORK_LIMIT};
+
+public const JOINED = 1u;
+public const SPLIT = 2u;
+
+public struct Selection {
+    operation: u32,
+    capacity: u32,
+}
+
+alias Output = ptr<storage,array<u32>,read_write>;
+
+fn twin(links: Links, base: u32, id: u32) -> bool {
+    return (*links)[base+piece_face(id)].links[piece_local(id)].w != INVALID;
+}
+
+// Walk A's oriented fan at a shared corner. A joined XOR drops both
+// copies of each coincident cell. Keep one connected arc on each
+// operand at its border. A pure point contact has no such border.
+fn arc(faces: Splits, links: Links, base: u32, first: u32, index: u32,
+       key: vec2u, visits: ptr<function,u32>) -> bool {
+    var id = first;
+    var corner = index;
+    var transitions = 0u;
+    var previous = false;
+    loop {
+        *visits += 1u;
+        if *visits > 262144u { return false; }
+        id = (*links)[base+piece_face(id)].links[piece_local(id)][corner];
+        let same = twin(links,base,id);
+        transitions += u32(previous != same);
+        if id == first { break; }
+        previous = same;
+        let row = base+piece_face(id);
+        let piece = (*faces)[row].pieces[piece_local(id)];
+        corner = 3u;
+        for (var j = 0u; j < 3u; j++) {
+            if all(corner_key((*faces)[row].corners[piece[j]]) == key) { corner = j; break; }
+        }
+        if corner == 3u { return false; }
+    }
+    return transitions == 2u;
+}
+
+fn needs_split(r: ClassificationReport, faces: Splits, links: Links, lane: u32,
+               visits: ptr<function,u32>) -> bool {
+    for (var i = lane; i < r.faces_a; i += WORKGROUP_SIZE) {
+        let row = r.base+i;
+        for (var k = 0u; k < (*faces)[row].count; k++) {
+            let edge = (*links)[row].links[k];
+            if edge.w != INVALID { continue; }
+            let t = (*faces)[row].pieces[k];
+            for (var l = 0u; l < 3u; l++) {
+                // With neither A triangle cancelled on a cut, all
+                // four incident pieces survive around this edge.
+                if (t.w & (1u<<l)) != 0u && !twin(links,r.base,edge[l]) { return true; }
+                let key = corner_key((*faces)[row].corners[t[l]]);
+                if key.y != INVALID && !arc(faces,links,r.base,piece_id(i,k),l,key,visits) { return true; }
+            }
+        }
+    }
+    return false;
+}
+
+fn choose(r: ClassificationReport, faces: Splits, sides: Sides, op: u32, lane: u32,
+          ids: Output, emit: bool, start: u32) -> u32 {
+    var n = 0u;
+    for (var i = lane; i < r.faces_a+r.faces_b; i += WORKGROUP_SIZE) {
+        let row = r.base+i;
+        for (var k = 0u; k < (*faces)[row].count; k++) {
+            let s = (*sides)[row*PIECES+k];
+            let flip = orientation(op,i >= r.faces_a,s);
+            if flip == INVALID { continue; }
+            if emit { (*ids)[start+n] = piece_id(i,k) | flip; }
+            n++;
+        }
+    }
+    return n;
+}
+
+public fn select_faces(index: u32, surfaces: Prepared, prior: Classifications, faces: Splits,
+    links: Links, sides: Sides, params: Selection, ids: Output, ctx: WorkgroupContext) -> BooleanReport {
+    var out: BooleanReport;
+    out.status = RESOURCE;
+    out.capacity = params.capacity;
+    out.operation = params.operation;
+    let both = params.operation == XOR;
+    let job = select(index,index/2u,both);
+    let second = both && (index & 1u) != 0u;
+    var r: ClassificationReport;
+    var split = 0u;
+    var visits = 0u;
+    let cap = params.capacity;
+    let first = index*cap;
+    if job < arrayLength(prior) && params.operation >= UNION && params.operation <= XOR &&
+        cap != 0u && index <= INVALID/cap && attribute_rows_fit(first,cap,arrayLength(ids)) {
+        r = (*prior)[job];
+        out.job = r.job;
+        let rows = min(arrayLength(faces),min(arrayLength(links),arrayLength(sides)/PIECES));
+        if r.status != CLASSIFIED { out.status = NO_PAIR; }
+        else if !pair_current(r.job,surfaces) { out.status = STALE; }
+        else if attribute_rows_fit(r.base,r.faces_a+r.faces_b,rows) {
+            out.status = SELECTED;
+            out.source_base = r.base;
+            out.faces_a = r.faces_a;
+            out.faces_b = r.faces_b;
+            if both { split = u32(needs_split(r,faces,links,ctx.index,&visits)); }
+        }
+    }
+    let divide = reduce_sum_u32(split,ctx);
+    let over = reduce_sum_u32(u32(visits > 262144u),ctx);
+    var op = params.operation;
+    if both && divide != 0u { op = select(DIFFERENCE,REVERSE_DIFFERENCE,second); }
+    let active_slot = !second || divide != 0u;
+    var n = 0u;
+    if out.status == SELECTED && active_slot && over == 0u {
+        n = choose(r,faces,sides,op,ctx.index,ids,false,0u);
+    }
+    let plan = inclusive_scan_sum_total(n,ctx);
+    let missing = scratch_max_missing(ctx);
+    if missing != 0u { out.status = RESOURCE; }
+    else if over != 0u { out.status = WORK_LIMIT; }
+    else if out.status == SELECTED {
+        out.form = select(JOINED,SPLIT,divide != 0u);
+        out.faces = plan.total;
+        if plan.total > cap { out.status = CAPACITY; }
+        else if active_slot {
+            let emitted = choose(r,faces,sides,op,ctx.index,ids,true,first+plan.through-n);
+            if emitted != n { out.status = RESOURCE; }
+        }
+    }
+    return out;
+}
