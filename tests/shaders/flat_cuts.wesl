@@ -1,4 +1,5 @@
 import mopmesh::workgroup::projection::source_triangle;
+import mopmesh::workgroup::orientation::crosses_probe;
 import mopmesh::workgroup::intersection::triangle_cut;
 import mopmesh::workgroup::rational::{RationalPoint,rounded_point,ordered_output,projected_turn};
 
@@ -70,4 +71,17 @@ fn turn(@builtin(global_invocation_id) pos: vec3u) {
     for (var k = 0u; k < 3u; k++) {
         turns[i][k] = projected_turn(t.p[0],t.p[1],t.p[2],k);
     }
+}
+
+@group(0) @binding(6) var<storage,read> probes: array<Job>;
+@group(0) @binding(7) var<storage,read_write> crossings: array<i32>;
+
+@compute @workgroup_size(64)
+fn probe(@builtin(global_invocation_id) pos: vec3u) {
+    let i = pos.x;
+    if i >= arrayLength(&probes) { return; }
+    let job = probes[i];
+    let a = source_triangle(job.a[0].xyz,job.a[1].xyz,job.a[2].xyz);
+    let b = source_triangle(job.b[0].xyz,job.b[1].xyz,job.b[2].xyz);
+    crossings[i] = crosses_probe(a,b,job.units.x);
 }

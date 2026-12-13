@@ -29,9 +29,26 @@ public fn turn(a: GridFace, axis: u32) -> i32 {
 // axis < 3 and a nonzero projected turn of a along that axis.
 // 1 above the probe, 0 no crossing, -1 cannot decide.
 public fn crosses_probe(a: SourceTriangle, b: SourceTriangle, axis: u32) -> i32 {
-    let units = min(face_units(a),face_units(b));
-    let probe = grid_face(a,units);
-    let face = grid_face(b,units);
+    let ua = face_units(a);
+    let ub = face_units(b);
+    var units_a = min(ua,ub);
+    var units_b = units_a;
+    // A strictly positive gap from the limiting corner also separates
+    // the infinitesimally perturbed probe. Only compare projected
+    // coordinates here. Both individual grids still have to be exact.
+    let ahead = min(b.a[axis],min(b.b[axis],b.c[axis])) > a.a[axis];
+    if ahead {
+        units_a[axis] = ua[axis];
+        units_b[axis] = ub[axis];
+    }
+    var probe = grid_face(a,units_a);
+    var face = grid_face(b,units_b);
+    if ahead {
+        for (var j = 0u; j < 3u; j++) {
+            probe.p[j][axis] = 0i;
+            face.p[j][axis] = 0i;
+        }
+    }
     if !compatible(probe,face) { return -1i; }
     let sign = turn(face,axis);
     if sign == 0i { return 0i; }
@@ -46,6 +63,7 @@ public fn crosses_probe(a: SourceTriangle, b: SourceTriangle, axis: u32) -> i32 
         if edge == 0i { return -1i; }
         if edge != sign { return 0i; }
     }
+    if ahead { return 1i; }
     for (var i = 0u; i < 3u; i++) {
         let side = orient3d_grid(face.p[0],face.p[1],face.p[2],probe.p[i]);
         if side != 0i { return i32(side != sign); }

@@ -43,6 +43,7 @@ fn run(shader: &str, data: &[u32], rows: usize, width: usize) -> Vec<u32> {
         "check" => 0,
         "order" => 2,
         "turn" => 4,
+        "probe" => 6,
         _ => unreachable!(),
     };
     let pass = kernel.bind(&[(base, &args), (base + 1, &result)]);
@@ -529,4 +530,31 @@ fn tilted_pairs_near_the_grid_bound() {
             assert_eq!(v[20..23], p.rounded(units));
         }
     }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn projection_counts_a_single_crossing_only_with_a_strict_gap() {
+    let a = [[0., 0., 0.], [1., 0., 2f32.powi(-28)], [0., 1., 0.]];
+    let mut input = vec![];
+    let mut expected = vec![];
+    for axis in 0..3 {
+        for (b, answer) in [
+            ([[-2., -2., 16.], [2., -2., 16.], [0., 2., 16.]], 1),
+            ([[0., 2., 16.], [2., -2., 16.], [-2., -2., 16.]], 1),
+            ([[0., 1., 16.], [1., 1., 16.], [1., 0., 16.]], 0),
+            // With equality at the limiting corner we still need
+            // the full plane test, whose common grid is too wide.
+            ([[-2., -2., 0.], [2., -2., 16.], [0., 2., 16.]], u32::MAX),
+        ] {
+            for mut p in a.into_iter().chain(b) {
+                p.swap(2, axis);
+                input.extend(p.map(f32::to_bits));
+                input.push(0);
+            }
+            input.extend([axis as u32, 0, 0, 0]);
+            expected.push(answer);
+        }
+    }
+    assert_eq!(run("probe", &input, expected.len(), 1), expected);
 }

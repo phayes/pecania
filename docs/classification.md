@@ -88,16 +88,18 @@ Storage costs three words per reserved piece, including temporary
 storage, plus the report. The fixed slots trade memory for simple
 indexing. A reduction in rays alone does not establish a speedup.
 
-[Eighteen Metal cases](../tests/support/classification.rs) used 54
-probes for 720 noncoincident pieces and no probes for 104 coincident
+[Nineteen Metal cases](../tests/support/classification.rs) used 56
+probes for 744 noncoincident pieces and no probes for 104 coincident
 ones. The test independently evaluated both sides at the center of
 every triangle using analytic box membership, including a tilted
 box with rounded intersections. A separate flood fill reconstructs
 each region from its edge keys. It includes a reversed
 cavity, disconnected blocks, coplanar patches, edge and point contact,
 empty operands, a short allocation and invalidation on recapture.
-A nineteenth job checks a refusal. Two disjoint boxes individually
-fit the common grid but a probe spanning them would exceed the signed
-difference range. Classification reports `Uncertain` at face 0,
+If a triangle is strictly ahead of the starting corner, projection
+alone suffices. A long separation on the ray axis can therefore succeed.
+A twentieth job checks a refusal. Two disjoint boxes individually
+fit the common grid but their combined span in the projection plane
+exceeds the signed difference range. Classification reports `Uncertain` at face 0,
 piece 0. No neighboring pair loses its result. The test also compares
 7, 32 and 64 lanes and checks short buffers and scratch.

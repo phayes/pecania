@@ -123,8 +123,11 @@ Refuse that inconsistency.
 Walk the BVH with an inclusive axis-aligned box from A to the positive
 coordinate limit. Any closed triangle covering the infinitesimal ray
 has a box containing its limiting ray at A. This can admit extra
-candidates. Reject a candidate outside the exact predicate range
-as unresolved. Reversal and unresolved faces are reported separately.
+candidates. When every corner of the candidate lies strictly ahead of
+A, projection alone decides the crossing. The finite gap persists under
+the infinitesimal motion, so the two faces can use independent units
+along the ray. Check the shared projected grid in either case. Reject
+a candidate outside the required exact predicate range as unresolved. Reversal and unresolved faces are reported separately.
 
 The approach uses [symbolic perturbation](https://arxiv.org/abs/2212.08226).
 Compare [CGAL's volume orientation tests](https://doc.cgal.org/6.1.1/Polygon_mesh_processing/group__PMP__orientation__grp.html).

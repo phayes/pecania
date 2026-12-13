@@ -112,11 +112,14 @@ fn classify_uniform_regions_once() {
     shapes.push(Shape::default().block([-32., -32., 0.], [32., 32., 16.], false));
     shapes.push(tilted);
     jobs.push((15, 16));
-    // Both solids fit the exact grid separately. The long ray between
-    // them needs a wider combined span than a signed grid difference.
+    // A large separation along the ray is irrelevant to the projection.
     shapes.push(Shape::default().block([-128., -128., -192.], [128., 128., -96.], false));
     shapes.push(Shape::default().block([-128., -128., f32::EPSILON], [128., 128., 192.], false));
     jobs.push((17, 18));
+    // A large projected span still needs a wider signed difference.
+    shapes.push(Shape::default().block([-32., -128., -192.], [192., 128., -96.], false));
+    shapes.push(Shape::default().block([-192., -128., 96.], [f32::EPSILON, 128., 192.], false));
+    jobs.push((19, 20));
     let batch = Batch::build(&shapes.iter().map(Shape::input).collect::<Vec<_>>()).unwrap();
     let gpu = batch.upload(&d).unwrap();
     let points = app::storage(
@@ -265,7 +268,7 @@ fn classify_uniform_regions_once() {
         totals[1] += r.queries;
         totals[2] += r.coincident;
     }
-    assert_eq!(totals, [720, 54, 104]);
+    assert_eq!(totals, [744, 56, 104]);
     // Rebind the same verified job with different lane counts and
     // deliberately short bindings. Never write neighboring jobs.
     for (lanes, words, short) in [

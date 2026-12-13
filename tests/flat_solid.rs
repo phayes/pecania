@@ -300,6 +300,21 @@ fn sign_boundary_and_distance_agree_with_analytic_solids() {
         .cube([0., 0., 2f32.powi(22)], 8., false);
     shapes.push(distant.clone());
     shapes.push(distant.cube([2f32.powi(22), 0., 0.], 8., false));
+    // This span is too large in the projection itself.
+    let mut lateral = Shape::default()
+        .cube([0.; 3], 1., false)
+        .cube([0.; 3], 1., false);
+    for (i, p) in lateral.xyz.iter_mut().enumerate() {
+        let (lo, hi) = if i < 8 {
+            ([-32., -128., -192.], [192., 128., -96.])
+        } else {
+            ([-192., -128., 96.], [f32::EPSILON, 128., 192.])
+        };
+        for k in 0..3 {
+            p[k] = if i & (1 << k) == 0 { lo[k] } else { hi[k] };
+        }
+    }
+    shapes.push(lateral);
     let batch = Batch::build(&shapes.iter().map(Shape::input).collect::<Vec<_>>()).unwrap();
     let gpu = batch.upload(&device).unwrap();
     let xyz = shapes
@@ -452,9 +467,11 @@ fn sign_boundary_and_distance_agree_with_analytic_solids() {
     let (output, reports) = data.split_at((count as usize + 1) * 8);
     let shapes = read::<_, 32>(reports, SolidReport::from_bytes);
     assert_eq!(shapes[12].status, S::Solid, "{:?}", shapes[12]);
-    assert_eq!(shapes[14].status, S::Unresolved, "{:?}", shapes[14]);
-    assert_eq!(shapes[14].ambiguous, 4);
-    assert_eq!(shapes[14].first_ambiguous, Some(0));
+    assert_eq!(shapes[14].status, S::Solid);
+    assert_eq!(shapes[14].components, 2);
+    assert_eq!(shapes[21].status, S::Unresolved, "{:?}", shapes[21]);
+    assert_eq!(shapes[21].ambiguous, 2);
+    assert_eq!(shapes[21].first_ambiguous, Some(0));
     for i in [11, 13, 15, 17, 18, 19, 20] {
         assert_eq!(shapes[i].status, S::Solid, "mesh {i}");
     }
