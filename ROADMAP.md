@@ -46,10 +46,11 @@ writing a shader. Both paths use the same public WESL functions. The
 
 ## What I'd like to do next
 
-**Phase 3.5a is complete on Metal. Next is 3.5b, general 3D simplification.**
-Start with [fixed endpoint contractions](docs/refactor_plan.md#35b-simplify-a-general-3d-surface)
-and a sequential reference. Test an odd face target, a folded strip
-with a seam and a fully protected mesh. The [smoothing comparison](docs/smoothing_comparison.md)
+**Phase 3.5a is complete on Metal. Phase 3.5b is underway.**
+The [serial 3D simplification reference](docs/surface_simplification.md)
+covers an odd face target, a folded strip with a seam and fully
+protected meshes. Next compare GPU eligibility and costs with the
+reference before selecting parallel edits. The [smoothing comparison](docs/smoothing_comparison.md)
 showed why a local quality check matters even when aggregate error improves.
 General device work is paused until Checkpoint B. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
@@ -611,6 +612,13 @@ describe the workloads in delivery order.
   error metrics (QEM), target face counts and attribute-aware costs.
   Verify protected geometry, per-corner seams and the actual approximation
   error. Report why a target could not be reached.
+  - [x] [Serial fixed-endpoint reference](docs/surface_simplification.md)
+    rebuilds topology and rescores original plane and scalar samples.
+  - [ ] Check 3D costs, admissibility and a single GPU winner per round.
+  - [ ] Compare bounded batches with all compatible winners, including
+    mixed mesh targets, constraints, work limits and resource failures.
+  - [ ] Exercise Rust and WESL consumers and compare throughput, surface
+    distance and attribute error at matched face counts.
 - [ ] **3.5c. Isotropic remeshing.** First test [bounded projection onto
   the original triangles](docs/refactor_plan.md#35c-remesh-toward-a-target-edge-length).
   Combine splits, collapses, flips and tangential relaxation with
