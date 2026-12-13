@@ -39,7 +39,7 @@ pub(super) struct Defaults {
     #[cfg(feature = "workgroup-bench")]
     pub(super) contact_experiment: bool,
     #[cfg(feature = "workgroup-bench")]
-    pub(super) indexed_experiment: bool,
+    pub(super) indexed_experiment: Option<(u32, super::ReportKernel)>,
     #[cfg(feature = "workgroup-bench")]
     pub(super) fixed_validation: bool,
     // Additional lazy 64/128 specializations of Contacts and Solid.
@@ -107,7 +107,7 @@ impl Runtime {
             #[cfg(feature = "workgroup-bench")]
             contact_experiment: false,
             #[cfg(feature = "workgroup-bench")]
-            indexed_experiment: false,
+            indexed_experiment: None,
             #[cfg(feature = "workgroup-bench")]
             fixed_validation: false,
             narrow_validation: Default::default(),

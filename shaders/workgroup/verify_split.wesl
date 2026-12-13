@@ -421,7 +421,12 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
                 let d = (*surfaces)[select(r.job.a,r.job.b,side == 1u)];
                 trees[side] = d.tree;
                 if prepared_status(d,d.epoch,INDEX,arrayLength(&verify_sources),arrayLength(&verify_nodes)) != HIT
-                        || d.tree.count != d.capture.faces { fault = 1u; }
+                        || d.tree.count != d.capture.faces {
+                    // A sparse or unavailable index is only a reason
+                    // to scan. The job and split checks still apply.
+                    @if(bench_adaptive_verify) { radius_bits = INVALID; }
+                    @if(!bench_adaptive_verify) { fault = 1u; }
+                }
             }
             for (var i = ctx.index; i < r.faces_a+r.faces_b; i += WORKGROUP_SIZE) {
                 let row = r.base+i;
@@ -438,7 +443,10 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
                     if attribute_rows_fit(d.capture.base,d.capture.faces,arrayLength(&verify_sources)) {
                         let src = verify_sources[d.capture.base+f];
                         radius_bits = max(radius_bits,guard_radius(src,bounds(faces,row,vec3u(0u,1u,2u))));
-                    } else { fault = 1u; }
+                    } else {
+                        @if(bench_adaptive_verify) { radius_bits = INVALID; }
+                        @if(!bench_adaptive_verify) { fault = 1u; }
+                    }
                 }
                 for (var k = 0u; k < m; k++) {
                     let t = (*faces)[row].pieces[k];
@@ -469,6 +477,10 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
     {
         radius_bits = reduce_max_u32(radius_bits,ctx);
         node_budget = 262144u;
+        // One tree leaf per source row. Short scans and heavily split
+        // rows tend to cost less than walking both trees per fragment.
+        @if(bench_adaptive_verify)
+        if r.faces_a+r.faces_b < 1024u || total > 2u*(r.faces_a+r.faces_b) { radius_bits = INVALID; }
     }
     @if(bench_fragment_trace)
     {

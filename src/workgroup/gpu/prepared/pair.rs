@@ -342,7 +342,7 @@ impl Intersections {
             None,
         )?;
         let links = storage(device, "piece neighbors", slots * Refinement::LINK_BYTES);
-        let kernel = Stage::Verify.kernel(&self.defaults)?;
+        let scan = || Stage::Verify.kernel(&self.defaults);
         let inputs = [
             input("descriptors", &self.descriptors),
             input("split reports", split.reports()),
@@ -356,7 +356,15 @@ impl Intersections {
             .then(|| storage(device, "eligible contacts", u64::from(count.max(1)) * 4));
         let verify = {
             #[cfg(feature = "workgroup-bench")]
-            if self.defaults.indexed_experiment {
+            if let Some((_, kernel)) =
+                self.defaults
+                    .indexed_experiment
+                    .as_ref()
+                    .filter(|(threshold, _)| {
+                        face_capacity >= *threshold
+                            && self.triangles.size() / 64 >= u64::from(*threshold)
+                    })
+            {
                 let [a, b, c, d] = inputs;
                 kernel.bind_rows(
                     count,
@@ -374,7 +382,7 @@ impl Intersections {
                 )?
             } else if let Some(eligible) = &eligible_contacts {
                 let [a, b, c, d] = inputs;
-                kernel.bind_rows(
+                scan()?.bind_rows(
                     count,
                     count.into(),
                     [
@@ -389,10 +397,10 @@ impl Intersections {
                     None,
                 )?
             } else {
-                kernel.bind_rows(count, count.into(), inputs, None, None)?
+                scan()?.bind_rows(count, count.into(), inputs, None, None)?
             }
             #[cfg(not(feature = "workgroup-bench"))]
-            kernel.bind_rows(count, count.into(), inputs, None, None)?
+            scan()?.bind_rows(count, count.into(), inputs, None, None)?
         };
         Ok(Refinement {
             defaults: self.defaults.clone(),
@@ -417,6 +425,14 @@ impl Refinement {
     pub fn encode(&self, e: &mut wgpu::CommandEncoder) {
         self.split.encode(e);
         self.verify.encode(e);
+    }
+    #[cfg(feature = "workgroup-bench")]
+    #[doc(hidden)]
+    pub fn benchmark_index_bound(&self) -> bool {
+        self.defaults
+            .indexed_experiment
+            .as_ref()
+            .is_some_and(|(_, kernel)| self.verify.pipeline == kernel.pipeline)
     }
     #[cfg(feature = "workgroup-bench")]
     #[doc(hidden)]

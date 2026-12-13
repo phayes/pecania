@@ -1,6 +1,6 @@
 //! Compare every post-filter candidate in encounter order. A checksum
 //! cannot distinguish all omissions, duplicate visits or witness changes.
-use super::super::super::verifier_shader;
+use super::super::super::{Traversal, verifier_shader};
 use super::{
     Case, LANES, Lab, R, RefinementReport, Replay, Runtime, Shape, WorkgroupConfig, app, capture,
     device, rounds, wgpu,
@@ -51,13 +51,14 @@ fn candidates(rows: &[u32], count: u32) -> Vec<Vec<[u32; 2]>> {
 
 struct Schedule {
     kernel: app::Kernel,
-    indexed: bool,
+    path: Traversal,
     once: bool,
     limit: u32,
 }
 
-fn compile(d: &wgpu::Device, indexed: bool, once: bool, limit: u32) -> Schedule {
-    let code = verifier_shader(indexed, once, true);
+fn compile(d: &wgpu::Device, path: Traversal, once: bool, limit: u32) -> Schedule {
+    let code = verifier_shader(path, once, true);
+    let indexed = path != Traversal::Scan;
     let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("candidate audit"),
         source: wgpu::ShaderSource::Wgsl(code.into()),
@@ -72,15 +73,22 @@ fn compile(d: &wgpu::Device, indexed: bool, once: bool, limit: u32) -> Schedule 
     );
     Schedule {
         kernel,
-        indexed,
+        path,
         once,
         limit,
     }
 }
 
-fn schedules(d: &wgpu::Device) -> [Schedule; 4] {
-    [(false, false), (true, false), (false, true), (true, true)]
-        .map(|(i, o)| compile(d, i, o, 262144))
+fn schedules(d: &wgpu::Device) -> [Schedule; 5] {
+    use Traversal::*;
+    [
+        (Scan, false),
+        (Tree, false),
+        (Scan, true),
+        (Tree, true),
+        (Adaptive, true),
+    ]
+    .map(|(path, once)| compile(d, path, once, 262144))
 }
 
 struct Audit {
@@ -102,7 +110,25 @@ fn run_with_limit(
     rows: &[u32],
     per_lane: usize,
 ) -> Audit {
-    let indexed = mode.indexed;
+    run_bound(
+        lab,
+        mode,
+        data,
+        rows,
+        per_lane,
+        data.solid.surface().nodes(),
+    )
+}
+
+fn run_bound(
+    lab: &Lab,
+    mode: &Schedule,
+    data: &Replay,
+    rows: &[u32],
+    per_lane: usize,
+    nodes: &wgpu::Buffer,
+) -> Audit {
+    let indexed = mode.path != Traversal::Scan;
     let d = &lab.d;
     let s = data.solid.surface();
     let rows = app::storage(d, "detached split", rows);
@@ -118,7 +144,7 @@ fn run_with_limit(
         (3, &scratch),
     ];
     if indexed {
-        bindings.extend([(4, s.nodes()), (5, s.triangles()), (6, &report)]);
+        bindings.extend([(4, nodes), (5, s.triangles()), (6, &report)]);
     } else {
         bindings.push((4, &report));
     }
@@ -154,9 +180,34 @@ fn check(lab: &Lab, modes: &[Schedule], data: &Replay, name: &str) {
         let audit = run(lab, mode, data, &rows);
         assert_eq!(audit.report, data.report);
         assert!(audit.links == data.links, "link mismatch on {name}");
-        assert!(audit.radius.is_finite());
-        assert_eq!(audit.steps > 0, mode.indexed && mode.limit != 0);
-        assert_eq!(audit.radius > 0., mode.indexed && name == "MixedLoop");
+        let n = data.report.faces.iter().sum::<u32>();
+        let by_scan = mode.path == Traversal::Adaptive
+            && (n < 1024 || data.report.pieces.iter().sum::<u32>() > 2 * n);
+        let uses_tree = mode.path != Traversal::Scan && !by_scan;
+        if mode.path == Traversal::Adaptive {
+            match name {
+                "Pocket" | "MixedLoop" | "tile4_3" => assert!(audit.steps > 0),
+                "ManyBores" | "bore64_32" | "Padded" | "tile4_1" => assert_eq!(audit.steps, 0),
+                _ => {}
+            }
+            if name == "tile4_3" {
+                // Too few nodes for either tree. The same kernel must
+                // now run the scan, retaining the identical link table.
+                let missing = app::storage(&lab.d, "short index", &[0u32; 16]);
+                let fallback = run_bound(lab, mode, data, &rows, 1024, &missing);
+                assert_eq!(fallback.steps, 0);
+                assert_eq!(fallback.report, audit.report);
+                assert!(fallback.links == audit.links);
+                assert!(fallback.trace[2 * LANES..] == audit.trace[2 * LANES..]);
+            }
+        }
+        assert_eq!(audit.steps > 0, uses_tree && mode.limit != 0);
+        if by_scan {
+            assert_eq!(audit.radius.to_bits(), u32::MAX);
+        } else {
+            assert!(audit.radius.is_finite());
+            assert_eq!(audit.radius > 0., uses_tree && name == "MixedLoop");
+        }
         let mut calls = 0;
         for (lane, pairs) in expected.iter().enumerate() {
             let [n, c] = audit.trace[lane];
@@ -177,8 +228,41 @@ fn check(lab: &Lab, modes: &[Schedule], data: &Replay, name: &str) {
             assert_eq!(c, expected_calls);
         }
         eprintln!(
-            "STREAM,{name},{},{},{},{calls},{},{}",
-            mode.indexed, mode.once, data.report.checks, audit.steps, audit.radius
+            "STREAM,{name},{:?},{},{},{calls},{},{}",
+            mode.path, mode.once, data.report.checks, audit.steps, audit.radius
+        );
+    }
+}
+
+#[test]
+#[ignore = "strict Metal"]
+fn index_binding_uses_both_capacity_bounds() {
+    let (d, q) = device();
+    let lab = Lab {
+        runtime: super::super::super::schedule(Runtime::new(&d), "hybrid"),
+        d,
+        q,
+    };
+    for (case, capacity, expected) in [
+        (Case::Blocks(1), 2048, false),
+        (Case::Padded, 1023, false),
+        (Case::Padded, 1024, true),
+        (Case::Tiled(4, 1), 1024, false),
+        (Case::Tiled(4, 3), 1024, true),
+    ] {
+        let f = case.fixture();
+        let src = lab.operands(&f.shapes, &f.jobs, f.candidates);
+        let jobs = app::storage(
+            &lab.d,
+            "jobs",
+            &mopmesh::workgroup::PairJob::new(0, 1, 1, 1).words(),
+        );
+        let cut = src.solid.intersections(&jobs, 1, f.candidates).unwrap();
+        let plan = cut.corefine(capacity).unwrap();
+        assert_eq!(
+            plan.benchmark_index_bound(),
+            expected,
+            "{case:?} {capacity}"
         );
     }
 }
@@ -198,6 +282,10 @@ fn ordered_candidates() {
         Case::Bore(8, false),
         Case::Bore(64, false),
         Case::Local,
+        Case::Padded,
+        Case::Tiled(4, 1),
+        Case::Tiled(4, 3),
+        Case::ManyBores,
         Case::Disjoint,
         Case::Pocket,
     ] {
@@ -210,7 +298,7 @@ fn ordered_candidates() {
     check(&lab, &modes, &twins, "coincident");
     // Interrupt traversal partway through an operand and resume scanning.
     for limit in [9, 0] {
-        let interrupted = [false, true].map(|once| compile(&lab.d, true, once, limit));
+        let interrupted = [false, true].map(|once| compile(&lab.d, Traversal::Tree, once, limit));
         check(&lab, &interrupted, &twins, "resume");
     }
     lab.runtime = rounds::runtime(&lab.d, None);
@@ -294,7 +382,7 @@ fn moved_outside_original_leaf() {
             }
             for mode in &modes[1..] {
                 let actual = run(&lab, mode, &data, &rows);
-                if mode.indexed {
+                if mode.path == Traversal::Tree {
                     assert!(actual.radius >= 11. - x && actual.steps > 0);
                 }
                 let mut report = actual.report;

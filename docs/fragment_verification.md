@@ -320,3 +320,111 @@ done
 python3 -B tools/boolean_verification.py exact-forward.log exact-reverse.log
 python3 -B tools/boolean_verification.py --seams loops-forward.log loops-reverse.log retry-forward.log retry-reverse.log
 ```
+
+## Adaptive BVH selection
+
+**Use the number of live source faces and the amount of splitting.**
+The host can rule out small reservations. Only the workgroup knows the
+live counts for a specific pair. All of these choices live in MopMesh.
+Nibe supplies the same overlap query and step iterator. No change to the
+tree, its ordering or the Nibe API was needed.
+
+The [benchmark runtime](../src/workgroup/gpu/benchmark.rs) offers four
+alternatives to the one-sided scan. All keep one workgroup per pair for
+verification. Every schedule runs the same exact predicate and directed
+topology checks.
+
+| Mode | Decision |
+|---|---|
+| `default` | Use the production scan. |
+| `bvh_once` | Always bind the guarded tree verifier. |
+| `capacity` | Bind the tree variant if **both** the reservation per pair and the combined source allocation contain at least 1,024 face slots. Otherwise bind the production scan. |
+| `adaptive` | Bind the tree variant. Traverse only when a pair has at least 1,024 source rows and at most two fragments per row on average. |
+| `hybrid` | Apply the capacity test at binding, then let each pair admitted to the heavier shader make the live decision. |
+
+The capacity test is a heuristic. Two slots can reference the same
+mesh. Conversely a packed capture can include unrelated meshes.
+The live decision uses the counts already reduced during preflight.
+No CPU readback, new buffer or extra pass is needed. A switch to the
+scan inside the shader still incurs the cost of the index guard.
+If index coverage is missing, the adaptive kernel uses the scan.
+Stale jobs and invalid split rows still fail. The scalar thresholds
+are empirical, measured on an M1 Max. As in [BVH cost models](https://meistdan.github.io/publications/bvh_star/paper.pdf#page=3),
+the relative cost of traversing a node and examining its contents
+matters. This heuristic does not evaluate the surface area heuristic.
+
+### Two pairs with the same source count
+
+A sweep of tessellated pockets put the crossover between 896 and
+1,024 rows for this family. To test that observation, pack 16 separate
+eight-sided bores in a single pair of meshes. This also gives 1,024
+source rows. Each tree leaf now represents more fragments and pruning
+does much less to help. A second control puts 24 live source faces in a
+2,048-row reservation and captures a third unused mesh.
+
+Wall milliseconds, medians of four measured rounds in each order.
+These are the [seven follow-up comparisons](fragment_threshold_timings.csv).
+The [initial sweep](fragment_selection_timings.csv) compared the
+capacity and per-pair rules separately. These two runs preceded the
+additional missing-index fallback. All supplied complete indexes.
+
+| Case | Scan | BVH | Host capacity | Hybrid |
+|---|---:|---:|---:|---:|
+| Padded | 30.8 / 31.1 | 33.0 / 33.0 | 33.0 / 33.1 | 30.9 / 30.9 |
+| Pocket, 1,024 rows and 1,216 pieces | 88.9 / 88.7 | 86.3 / 86.0 | 86.4 / 86.6 | 86.3 / 86.1 |
+| Sixteen bores, 1,024 rows and 3,072 pieces | 231.2 / 230.9 | 279.5 / 279.6 | 279.5 / 279.7 | 234.9 / 234.5 |
+| Dense pocket | 624.5 / 622.4 | 506.0 / 506.4 | 507.0 / 507.6 | 507.7 / 507.3 |
+
+The [binding and ordered-stream tests](../tests/support/seam/fragment/check.rs)
+check pipeline identity, actual node visits, every candidate ID,
+predicate ownership, links and refusal reports. A truncated node binding
+on the 1,024-row pocket forces a complete scan and must reproduce the
+same candidate stream.
+
+### Final comparison
+
+The [23-case repeat](fragment_hybrid_timings.csv) includes the fallback.
+Both orders ran on AC power with strict Metal math and fast math disabled.
+Four timed samples per order, one warm-up. Milliseconds through readback.
+
+| Case | Scan | Hybrid |
+|---|---:|---:|
+| 64-sided bore | 149.4 / 148.6 | 149.0 / 149.4 |
+| Sixteen separate eight-sided bores | 238.1 / 235.3 | 240.7 / 237.1 |
+| Large local edit | 277.5 / 277.9 | 276.3 / 276.3 |
+| Large disjoint | 209.8 / 210.3 | 203.0 / 203.1 |
+| Tiled pocket, 8 × 11 | 284.7 / 283.6 | 229.7 / 229.9 |
+| Dense pocket | 638.8 / 638.0 | 520.9 / 519.6 |
+
+The dense pocket spent 270 ms verifying with a scan and 151 ms with
+the hybrid. The same heuristic also helped the 3.6l mixed experiment
+with fresh bounds on moved faces. Before the missing-index fallback,
+the two-loop case at size 8 fell from 192.3 / 191.0 to 166.5 / 166.5 ms.
+At size 16 it fell from 570.2 / 572.0 to 461.7 / 462.6 ms. Each run
+checked identical outputs, residual and seam reports.
+
+Keep the one-sided scan as the production default. The hybrid is a
+promising MopMesh policy for dense work. Its cutoffs need independent
+workloads and other GPUs before general use. The thresholds describe
+fragment verification and the cost of binding a different pipeline.
+Nibe's traversal primitive needs no new policy or API.
+
+### Reproduction
+
+Run each command once with `MOPMESH_REVERSE` unset, then with
+`MOPMESH_REVERSE=1` exported. Capture both output streams. Use
+`python3 -B tools/boolean_verification.py forward.log reverse.log`
+for each of the first three pairs of logs. For the last pair take
+the median of the last two columns of `LOOPS` rows for each size,
+mode and order, skipping repetition zero.
+
+```sh
+MOPMESH_BENCH=1 MOPMESH_MODES=default,bvh_once,adaptive,capacity MOPMESH_CASES=blocks1,blocks64,Padded,bore8_32,bore64_32,bore64_128,Local,Disjoint,Batch,Mixed,Reuse,tile2_1,tile2_11,tile4_1,tile4_3,tile4_7,tile4_11,tile8_1,tile8_11,LargeLocal,LargeDisjoint,Pocket MOPMESH_REPEATS=4 \
+  cargo test --locked --release --features workgroup-bench --test flat_cuts verification::profile -- --ignored --nocapture --test-threads=1
+MOPMESH_BENCH=1 MOPMESH_MODES=default,bvh_once,capacity,hybrid MOPMESH_CASES=ManyBores,blocks64,Padded,tile4_1,tile4_3,bore64_32,Pocket MOPMESH_REPEATS=4 \
+  cargo test --locked --release --features workgroup-bench --test flat_cuts verification::profile -- --ignored --nocapture --test-threads=1
+MOPMESH_BENCH=1 MOPMESH_MODES=default,hybrid MOPMESH_CASES=blocks1,blocks64,Padded,ManyBores,bore8_32,bore64_32,bore64_128,Local,Disjoint,Batch,Mixed,Reuse,tile2_1,tile2_11,tile4_1,tile4_3,tile4_7,tile4_11,tile8_1,tile8_11,LargeLocal,LargeDisjoint,Pocket MOPMESH_REPEATS=4 \
+  cargo test --locked --release --features workgroup-bench --test flat_cuts verification::profile -- --ignored --nocapture --test-threads=1
+MOPMESH_MIXED=4 MOPMESH_MODES=default,hybrid \
+  cargo test --locked --release --features workgroup-bench --test flat_cuts fragment::mixed_schedules -- --ignored --nocapture --test-threads=1
+```

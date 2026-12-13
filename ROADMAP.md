@@ -830,7 +830,10 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     Preserve both directed link checks, the work cap and the first
     observed fault. An exhausted owner can leave a collision unobserved.
     Either refusal blocks selection.
-  - [ ] Measure adaptive BVH selection against the one-sided scan.
+  - [x] [Measure adaptive BVH selection](docs/fragment_verification.md#adaptive-bvh-selection)
+    against the one-sided scan. A MopMesh capacity check plus a live
+    fragment count saved up to 19% on dense pockets. Keep it experimental
+    pending more hardware and workloads. No change to Nibe.
 - [ ] **3.6m. Whole-boundary matching after 3.6l.** Run both experiments
   on direct mesh Booleans with one workgroup per pair per stage.
   - [ ] Adapt [Biermann, Kristjansson and Zorin’s boundary refinement](https://cims.nyu.edu/gcl/papers/biermann2001abo.pdf#page=6).

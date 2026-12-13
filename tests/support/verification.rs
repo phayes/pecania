@@ -303,15 +303,26 @@ fn variants(root: &str, name: &str, features: &[&str]) -> String {
         .to_string()
 }
 
-fn verifier_shader(indexed: bool, once: bool, trace: bool) -> String {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Traversal {
+    Scan,
+    Tree,
+    Adaptive,
+}
+
+fn verifier_shader(path: Traversal, once: bool, trace: bool) -> String {
     let mut features = Vec::new();
+    if path == Traversal::Adaptive {
+        assert!(once);
+        features.push("bench_adaptive_verify");
+    }
     if trace {
         features.push("bench_fragment_trace");
     }
     if !once {
         features.push("bench_directed_contact");
     }
-    if indexed {
+    if path != Traversal::Scan {
         features.push("bench_indexed_verify");
         variants(
             concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shaders"),
@@ -331,14 +342,20 @@ fn schedule(
     runtime: mopmesh::workgroup::gpu::Runtime,
     mode: &str,
 ) -> mopmesh::workgroup::gpu::Runtime {
-    match mode {
-        "default" => runtime,
-        "directed" | "bvh" | "bvh_once" => {
-            let indexed = mode.starts_with("bvh");
-            let code = verifier_shader(indexed, mode.ends_with("once"), false);
-            benchmark::fragment_verifier(runtime, &code, indexed).unwrap()
-        }
+    use Traversal::*;
+    let (path, once) = match mode {
+        "default" => return runtime,
+        "directed" => (Scan, false),
+        "bvh" => (Tree, false),
+        "bvh_once" | "capacity" => (Tree, true),
+        "adaptive" | "hybrid" => (Adaptive, true),
         _ => panic!("unknown schedule {mode}"),
+    };
+    let code = verifier_shader(path, once, false);
+    if matches!(mode, "capacity" | "hybrid") {
+        benchmark::adaptive_fragment_verifier(runtime, &code, 1024).unwrap()
+    } else {
+        benchmark::fragment_verifier(runtime, &code, path != Scan).unwrap()
     }
 }
 
@@ -395,6 +412,10 @@ fn snapshot(lab: &Lab, set: &Classified, out: &[Output], id: &str) -> Snapshot {
 #[derive(Clone, Copy, Debug)]
 enum Case {
     Blocks(u32),
+    Tiled(i32, i32),
+    Sparse(bool),
+    Padded,
+    ManyBores,
     Pocket,
     Bore(usize, bool),
     Local,
@@ -435,6 +456,44 @@ impl Case {
                     })
                     .collect()
             }
+            Self::ManyBores => {
+                // A single pair of solids with 16 disconnected components.
+                // The row count equals tile4_3 but subdivision is much denser.
+                let repeat = |shape: Shape| {
+                    let mut result = Shape::default();
+                    for i in 0..16 {
+                        let base = result.xyz.len() as u32;
+                        result.xyz.extend(shape.xyz.iter().map(|&[x, y, z, w]| {
+                            [
+                                x - 52. + 24. * (i % 4) as f32,
+                                y - 52. + 24. * (i / 4) as f32,
+                                z,
+                                w,
+                            ]
+                        }));
+                        result
+                            .faces
+                            .extend(shape.faces.iter().map(|f| f.map(|v| v + base)));
+                    }
+                    result
+                };
+                f.candidates = 8192;
+                f.capacity = 2048;
+                vec![repeat(slab), repeat(tool(8))]
+            }
+            Self::Padded => {
+                let mut fixture = Self::Blocks(1).fixture();
+                // A packed but unreferenced third mesh and spare rows
+                // leave both allocation bounds above the real pair.
+                fixture.shapes.push(seam::make(8, 5, false)[0].clone());
+                return fixture;
+            }
+            Self::Tiled(n, w) => {
+                f.candidates = 4096;
+                let pair = seam::make(n, w, false);
+                f.capacity = pair.iter().map(|m| m.faces.len() as u32).sum::<u32>() + 768;
+                pair.into()
+            }
             Self::Pocket => {
                 f.candidates = 4096;
                 f.capacity = 7032;
@@ -447,15 +506,22 @@ impl Case {
             }
             Self::Bore(n, false) => vec![slab, tool(n)],
             Self::Reuse | Self::Select => vec![slab, tool(16)],
-            Self::Local | Self::Disjoint => {
-                let x = if matches!(self, Self::Local) {
+            Self::Local | Self::Disjoint | Self::Sparse(_) => {
+                let x = if matches!(self, Self::Local | Self::Sparse(true)) {
                     10.
                 } else {
                     26.
                 };
                 let cutter = Shape::default().block([x, 10., 10.], [x + 1., 11., 22.], false);
-                f.capacity = 768;
-                vec![subdivide(subdivide(slab)), cutter]
+                let base = subdivide(subdivide(slab));
+                if matches!(self, Self::Sparse(_)) {
+                    f.capacity = 3000;
+                    f.candidates = 4096;
+                    vec![subdivide(base), cutter]
+                } else {
+                    f.capacity = 768;
+                    vec![base, cutter]
+                }
             }
             Self::Batch | Self::Mixed => {
                 f.jobs = vec![(0, 1); 8];
@@ -472,6 +538,14 @@ impl Case {
     fn name(self) -> String {
         match self {
             Self::Blocks(n) => format!("blocks{n}"),
+            Self::Tiled(n, w) => format!("tile{n}_{w}"),
+            Self::Sparse(cut) => {
+                if cut {
+                    "LargeLocal".into()
+                } else {
+                    "LargeDisjoint".into()
+                }
+            }
             Self::Bore(n, dense) => format!("bore{n}_{}", if dense { 128 } else { 32 }),
             _ => format!("{self:?}"),
         }
@@ -479,7 +553,13 @@ impl Case {
 
     fn run(self, lab: &Lab, timer: &Timer, id: &str, warm: bool) -> Option<Snapshot> {
         let f = self.fixture();
-        let source = || lab.operands(&f.shapes, &f.jobs, f.candidates);
+        let source = || {
+            let mut data = lab.operands(&f.shapes, &f.jobs, f.candidates);
+            if matches!(self, Self::Padded) {
+                data.slots = 2048;
+            }
+            data
+        };
         let select_only = matches!(self, Self::Select);
         let reused = matches!(self, Self::Reuse | Self::Select);
         let staged = reused.then(|| {
@@ -508,17 +588,28 @@ impl Case {
                 o.boolean
             );
             match self {
-                Self::Blocks(_) | Self::Pocket => {
+                Self::Blocks(_) | Self::Padded | Self::Pocket | Self::Tiled(..) => {
                     assert_eq!((o.components, o.genus), (1, 0));
-                    let expected = if matches!(self, Self::Pocket) {
+                    let expected = if matches!(self, Self::Pocket | Self::Tiled(..)) {
                         11.537109375
                     } else {
                         56.
                     };
                     assert!((o.volume - expected).abs() < 1e-6, "{id}: {}", o.volume);
                 }
-                Self::Disjoint | Self::Local => {
-                    let hole = matches!(self, Self::Local);
+                Self::ManyBores => {
+                    use super::super::{UNIT, area2};
+                    assert_eq!((o.components, o.genus), (16, 16));
+                    let expected =
+                        64. * f64::from(UNIT).powi(2) * (area2(&SQUARE) - area2(&ring(8))) as f64;
+                    assert!(
+                        (o.volume - expected).abs() < 1e-6,
+                        "{} {expected}",
+                        o.volume
+                    );
+                }
+                Self::Disjoint | Self::Local | Self::Sparse(_) => {
+                    let hole = matches!(self, Self::Local | Self::Sparse(true));
                     assert_eq!((o.components, o.genus), (1, u32::from(hole)));
                     assert!((o.volume - if hole { 2040. } else { 2048. }).abs() < 1e-6);
                 }
@@ -660,7 +751,10 @@ fn profile() {
                     },
                 );
             }
-            if matches!(mode, "directed" | "bvh" | "bvh_once") {
+            if matches!(
+                mode,
+                "directed" | "bvh" | "bvh_once" | "adaptive" | "capacity" | "hybrid"
+            ) {
                 return (
                     mode.to_owned(),
                     Lab {
@@ -719,6 +813,18 @@ fn profile() {
     let mut cases = [
         Some(Blocks(1)),
         Some(Blocks(64)),
+        Some(Padded),
+        Some(ManyBores),
+        Some(Tiled(2, 1)),
+        Some(Tiled(2, 11)),
+        Some(Tiled(4, 1)),
+        Some(Tiled(4, 3)),
+        Some(Tiled(4, 7)),
+        Some(Tiled(4, 11)),
+        Some(Tiled(8, 1)),
+        Some(Tiled(8, 11)),
+        Some(Sparse(true)),
+        Some(Sparse(false)),
         Some(Pocket),
         Some(Bore(8, false)),
         Some(Bore(16, false)),
@@ -750,7 +856,12 @@ fn profile() {
         for case in cases {
             // Keep the original verification sweep stable. These validation
             // fixtures are opt-in through MOPMESH_CASES.
-            if selected.is_none() && matches!(case, Some(Blocks(_) | Pocket)) {
+            if selected.is_none()
+                && matches!(
+                    case,
+                    Some(Blocks(_) | Padded | ManyBores | Pocket | Tiled(..) | Sparse(_))
+                )
+            {
                 continue;
             }
             let name = case.map_or_else(|| "Chains".to_owned(), Case::name);

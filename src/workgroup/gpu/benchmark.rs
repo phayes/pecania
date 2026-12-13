@@ -116,13 +116,31 @@ pub fn contact_experiment(
 /// Install a verifier on an unused benchmark runtime. The indexed
 /// variant gets the original nodes and triangles of this very capture.
 pub fn fragment_verifier(
-    mut runtime: Runtime,
+    runtime: Runtime,
     source: &str,
     indexed: bool,
 ) -> Result<Runtime, SetupError> {
+    install_verifier(runtime, source, indexed.then_some(0))
+}
+
+/// Benchmark a bind-time choice. The host only knows the allocation
+/// bounds, so the selected pipeline serves every pair in the dispatch.
+pub fn adaptive_fragment_verifier(
+    runtime: Runtime,
+    source: &str,
+    min_rows: u32,
+) -> Result<Runtime, SetupError> {
+    install_verifier(runtime, source, Some(min_rows))
+}
+
+fn install_verifier(
+    mut runtime: Runtime,
+    source: &str,
+    min_rows: Option<u32>,
+) -> Result<Runtime, SetupError> {
     let defaults = std::sync::Arc::get_mut(&mut runtime.0).expect("private runtime");
     assert!(!defaults.contact_experiment);
-    defaults.indexed_experiment = indexed;
+    assert!(defaults.indexed_experiment.is_none());
     let op = Operation::Prepared(Stage::Verify);
     let kernel = ReportKernel::with_layout(
         &defaults.device,
@@ -130,12 +148,16 @@ pub fn fragment_verifier(
         256,
         source,
         &[],
-        if indexed { 7 } else { 5 },
+        if min_rows.is_some() { 7 } else { 5 },
         op.workgroup_bytes(256),
     )?;
-    defaults.prepared[Stage::Verify as usize]
-        .set(Ok(kernel))
-        .expect("fresh runtime");
+    if let Some(threshold) = min_rows {
+        defaults.indexed_experiment = Some((threshold, kernel));
+    } else {
+        defaults.prepared[Stage::Verify as usize]
+            .set(Ok(kernel))
+            .expect("fresh runtime");
+    }
     Ok(runtime)
 }
 
