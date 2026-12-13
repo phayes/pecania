@@ -120,8 +120,12 @@ but whose volume disappears after rounding at a large translation.
 | `Split` | Intermediate only, requires verification |
 
 The splitter allows 24 vertices including the three originals and at
-most 43 pieces on a source face. Each lane scans at most 256 faces
-and budgets 262,144 candidate rows in the first pass.
+most 43 pieces on a source face. In the first pass the workgroup
+reads the candidate IDs once to [index occupied ranges](boolean_lookup.md)
+in 4 KiB of shared memory, in addition to the reduction scratch.
+Each lane then scans at most 256 faces. The existing budget of
+262,144 candidate rows per lane for these scans still charges every
+range, including those the index lets the lane skip.
 
 Verification assigns consecutive live fragments cyclically to the
 lanes of one group. The Rust verifier prefers 256 lanes, falling back

@@ -907,6 +907,10 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     Of 134 placements, 79 stopped at boundary selection and none
     reached weld validation. Investigate closed boundaries and selective
     wider retries before expanding the default allocation.
+  - [x] [Skip empty candidate ranges during splitting](docs/boolean_lookup.md).
+    A 4 KiB workgroup index preserved the raw split bytes on all 134
+    placements. On the 51 valid differences it saved a median 11.3%
+    in splitting and 2.1% overall. Verification still takes the most time.
 - [ ] **Checkpoint B, after 3.6m.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and

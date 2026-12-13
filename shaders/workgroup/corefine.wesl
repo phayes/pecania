@@ -8,6 +8,15 @@ import super::projection::Surface;
 import super::pair::{PairJob,PairReport,Reports,Candidates,pair_current,INTERSECTIONS};
 import super::cuts::Cuts;
 import super::split_face::{FaceSplit,SPLIT_OK,split_face};
+@if(!bench_linear_scan)
+import super::split_face::{block_stride,split_blocks};
+
+// Each bit covers a contiguous range of candidate rows. Aliasing
+// between source faces adds false positives only. Workgroup storage
+// starts at zero. Even if the caller reuses the group, OR only adds
+// extra scans. Keep the existing worst-case work bound in start().
+@if(!bench_linear_scan)
+var<workgroup> buckets: array<atomic<u32>,1024>;
 
 public const SPLIT = 1u;
 public const NO_PAIR = 2u;
@@ -72,6 +81,20 @@ public fn corefine(index: u32, surfaces: Prepared, triangles: Surface,
     let capacity = arrayLength(output)/max(1u,arrayLength(prior));
     let rows = min(arrayLength(triangles),arrayLength(features));
     var out = start(index,surfaces,prior,rows,min(arrayLength(ids),arrayLength(cuts)),capacity);
+    @if(!bench_linear_scan) {
+        if out.status == SPLIT {
+            let job = (*prior)[index];
+            // start bounded count by 262144. The bit index is <32.
+            let stride = block_stride(job.count);
+            for (var k = ctx.index; k < job.count; k += WORKGROUP_SIZE) {
+                let pair = (*ids)[job.base+k];
+                let bit = 1u << (k/stride);
+                atomicOr(&buckets[pair.x%1024u],bit);
+                atomicOr(&buckets[(out.faces_a+pair.y)%1024u],bit);
+            }
+        }
+        workgroupBarrier();
+    }
     var first = INVALID;
     if out.status == SPLIT {
         let r = (*prior)[index];
@@ -81,7 +104,11 @@ public fn corefine(index: u32, surfaces: Prepared, triangles: Surface,
             let side = u32(i >= a.faces);
             let face = select(i,i-a.faces,side != 0u);
             let row = select(a.base,b.base,side != 0u)+face;
+            @if(bench_linear_scan)
             let f = split_face(side,face,(*triangles)[row],(*features)[row],r,ids,cuts);
+            @if(!bench_linear_scan)
+            let f = split_blocks(side,face,(*triangles)[row],(*features)[row],r,ids,cuts,
+                                 atomicLoad(&buckets[i%1024u]));
             (*output)[out.base+i] = f;
             if f.status != SPLIT_OK {
                 @if(bench_split_trace)

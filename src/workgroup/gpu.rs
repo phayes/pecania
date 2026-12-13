@@ -693,12 +693,15 @@ impl Operation {
             Self::Prepared(prepared::Stage::Gather | prepared::Stage::Classify) => {
                 48 + (4 * u64::from(lanes)).next_multiple_of(16)
             }
+            Self::Prepared(prepared::Stage::Corefine) => {
+                // 1024 candidate block masks in addition to the reductions.
+                4096 + 32 + (4 * u64::from(lanes)).next_multiple_of(16)
+            }
             Self::Prepared(
                 prepared::Stage::Contacts
                 | prepared::Stage::Solid
                 | prepared::Stage::Candidates
                 | prepared::Stage::Cuts
-                | prepared::Stage::Corefine
                 | prepared::Stage::Verify
                 | prepared::Stage::Select
                 | prepared::Stage::Match

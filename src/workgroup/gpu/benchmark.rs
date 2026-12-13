@@ -74,8 +74,10 @@ pub fn prefix256(device: &wgpu::Device, source: &str) -> Result<Runtime, SetupEr
     Ok(runtime)
 }
 
-/// Compare alternative face triangulations with the normal verifier,
+/// Compare face triangulations and candidate scans with the normal verifier,
 /// classifier and output checks. The split layout must be unchanged.
+/// Both variants use the production device-limit check. This reserves
+/// headroom for the index even when a linear control omits it.
 pub fn split_experiment(device: &wgpu::Device, source: &str) -> Result<Runtime, SetupError> {
     let runtime = Runtime::new(device);
     let stage = Stage::Corefine;

@@ -60,7 +60,8 @@ after a verified split. None occurred here.
 This is 35.9% more space for those arrays before allocation padding.
 Candidate, intersection and output storage are separate.
 
-Timed separately from the [diagonal comparison](boolean_diagonals.md),
+Timed before the [candidate index](boolean_lookup.md) and separately
+from the [diagonal comparison](boolean_diagonals.md),
 on AC power on the same M1 Max, with the same four alternating runs
 per placement and median of per-placement medians, in milliseconds.
 Wall time includes the direct Boolean and report readback from prepared

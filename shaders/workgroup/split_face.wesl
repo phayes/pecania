@@ -55,9 +55,27 @@ fn precision_failure(check: u32) -> FaceSplit {
     return out;
 }
 
+// The marker and the scanner must partition the same candidate rows.
+fn block_stride(count: u32) -> u32 {
+    return max(1u,(count+31u)/32u);
+}
+
 fn collect(p: ptr<function,Patch>, side: u32, face: u32, r: PairReport,
-           ids: Candidates, cuts: Cuts, shared_cell: ptr<function,bool>) -> u32 {
+           ids: Candidates, cuts: Cuts, shared_cell: ptr<function,bool>, blocks: u32) -> u32 {
+    // Visit occupied blocks and rows in ascending order, retaining
+    // the corner insertion order and first failure of a full scan.
+    @if(!bench_linear_scan) var bits = blocks;
+    @if(!bench_linear_scan) var end = 0u;
     for (var k = 0u; k < r.count; k++) {
+        @if(!bench_linear_scan)
+        if k == end {
+            if bits == 0u { break; }
+            let stride = block_stride(r.count);
+            k = firstTrailingBit(bits)*stride;
+            if k >= r.count { break; }
+            end = k+stride;
+            bits &= bits-1u;
+        }
         let row = r.base+k;
         if (*ids)[row][side] != face { continue; }
         let c = (*cuts)[row];
@@ -123,6 +141,14 @@ fn materialize(out: ptr<function,FaceSplit>, p: ptr<function,Patch>, units: vec3
 
 public fn split_face(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
                      r: PairReport, ids: Candidates, cuts: Cuts) -> FaceSplit {
+    return split_blocks(side,face,t,f,r,ids,cuts,0xffffffffu);
+}
+
+// Internal to corefinement. All candidates for this face must have
+// their blocks marked by corefine() before using the indexed scan.
+// Use split_face() for an independent call without that index.
+fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
+                r: PairReport, ids: Candidates, cuts: Cuts, blocks: u32) -> FaceSplit {
     let grid = grid_face(t,r.units);
     if !grid.ok || any(f.vertices >= vec3u(EDGE_ID)) { return failed(BAD_CONSTRAINT); }
     var p: Patch;
@@ -134,7 +160,7 @@ public fn split_face(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         p.masks[k] = 1u << k;
     }
     var shared_cell = false;
-    let gathered = collect(&p,side,face,r,ids,cuts,&shared_cell);
+    let gathered = collect(&p,side,face,r,ids,cuts,&shared_cell,blocks);
     if gathered != SPLIT_OK { return failed(gathered); }
     var out: FaceSplit;
     let status = materialize(&out,&p,r.units,t);

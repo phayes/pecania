@@ -95,6 +95,8 @@ verification. The 20 unaffected successes also cost more, even though
 no face needed repair. The 4.3% increase in their median wall time
 motivates measuring separate specialization of the uncommon work.
 These are single-pair latency measurements, with no throughput claim.
+These timings predate the [candidate index](boolean_lookup.md),
+which recovers part of the cost on the same successful differences.
 
 ## Reproduction
 

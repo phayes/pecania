@@ -29,22 +29,11 @@ fn sizes(pair: PairReport, n: usize, a: usize, ids: &[u32], cuts: &[u32]) -> Vec
     sets.iter().map(|s| 3 + s.len()).collect()
 }
 
-#[test]
-#[ignore = "opt-in real meshes and strict Metal"]
-fn split_faults() {
-    if std::env::var_os("MOPMESH_CORPUS").is_none() {
-        return;
-    }
-    let lab = super::super::super::Experiment::new().lab;
-    assert!(mopmesh::geometry_pipeline_options(&[]).metal_strict_math);
-    let mut flags = vec!["bench_split_trace"];
-    if std::env::var_os("MOPMESH_LEX").is_some() {
-        flags.push("bench_lex_split");
-    }
+fn split_kernel(lab: &super::Lab, flags: &[&str]) -> app::Kernel {
     let code = super::super::super::super::variants(
         concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
         "kernels::prepared_corefine",
-        &flags,
+        flags,
     );
     let ir = naga::front::wgsl::parse_str(&code)
         .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
@@ -58,12 +47,46 @@ fn split_faults() {
         label: Some("diagnose splits"),
         source: wgpu::ShaderSource::Wgsl(code.into()),
     });
-    let kernel = app::Kernel::new(
+    app::Kernel::new(
         &lab.d,
         &module,
         "prepared_corefine",
         Some(WorkgroupConfig::linear(64).with_scratch_words(64)),
-    );
+    )
+}
+
+fn bind(
+    kernel: &app::Kernel,
+    src: &crate::trials::Operands,
+    cuts: &Intersections,
+    split: &Refinement,
+) -> app::Pass {
+    let s = src.solid.surface();
+    kernel.bind(&[
+        (0, s.descriptors()),
+        (1, s.triangles()),
+        (2, s.features().unwrap()),
+        (3, cuts.reports()),
+        (4, cuts.faces()),
+        (5, cuts.cuts()),
+        (6, split.faces()),
+        (7, split.reports()),
+    ])
+}
+
+#[test]
+#[ignore = "opt-in real meshes and strict Metal"]
+fn split_faults() {
+    if std::env::var_os("MOPMESH_CORPUS").is_none() {
+        return;
+    }
+    let lab = super::super::super::Experiment::new().lab;
+    assert!(mopmesh::geometry_pipeline_options(&[]).metal_strict_math);
+    let mut flags = vec!["bench_split_trace"];
+    if std::env::var_os("MOPMESH_LEX").is_some() {
+        flags.push("bench_lex_split");
+    }
+    let kernel = split_kernel(&lab, &flags);
     assert_eq!(Refinement::FACE_BYTES, 368 * 4);
     assert_eq!(Intersections::CUT_BYTES, 124 * 4);
     println!(
@@ -91,21 +114,9 @@ fn split_faults() {
         let count = jobs.len() as u32;
         let cuts = src.solid.intersections(&rows, count, cap).unwrap();
         let split = cuts.corefine(src.slots).unwrap();
-        let s = src.solid.surface();
         let mut e = lab.d.create_command_encoder(&Default::default());
         cuts.encode(&mut e);
-        kernel
-            .bind(&[
-                (0, s.descriptors()),
-                (1, s.triangles()),
-                (2, s.features().unwrap()),
-                (3, cuts.reports()),
-                (4, cuts.faces()),
-                (5, cuts.cuts()),
-                (6, split.faces()),
-                (7, split.reports()),
-            ])
-            .encode(&mut e, count);
+        bind(&kernel, &src, &cuts, &split).encode(&mut e, count);
         let raw = app::finish(
             &lab.d,
             &lab.q,
@@ -183,6 +194,81 @@ fn split_faults() {
                 "TRACE,{tag},{:?},{:?},{first},{largest},{counts}",
                 pair.status, r.status
             );
+        }
+    });
+}
+
+// Isolate candidate lookup from the later passes. Read both complete
+// buffers once per job before timing. Neither path publishes geometry.
+#[test]
+#[ignore = "opt-in real meshes and strict Metal"]
+fn candidate_blocks() {
+    use super::super::super::super::Timer;
+    use mopmesh::workgroup::gpu::benchmark;
+    if std::env::var_os("MOPMESH_CORPUS").is_none() {
+        return;
+    }
+    let lab = super::super::super::Experiment::new().lab;
+    let timer = Timer::new(&lab.d);
+    let kernels = [
+        split_kernel(&lab, &["bench_linear_scan"]),
+        split_kernel(&lab, &[]),
+    ];
+    let repeats = std::env::var("MOPMESH_BLOCKS").map_or(0, |x| x.parse::<usize>().unwrap());
+    println!("BLOCKS,a,b,extent,axis,candidates,faces,split,round,mode,ms");
+    placements(|shapes, tags| {
+        if !tags[0].contains(",3,") || tags.len() != 3 {
+            return;
+        }
+        for (tag, b) in tags.iter().zip(&shapes[1..]) {
+            let a = &shapes[0];
+            let (n, contacts, _) = sat::contacts(a, b);
+            if contacts == 0 {
+                continue;
+            }
+            let job = PairJob::new(0, 1, 1, 1);
+            let src = prepare(&lab, &[a.clone(), b.clone()], &[job]);
+            let jobs = app::storage(&lab.d, "job", &job.words());
+            let cuts = src.solid.intersections(&jobs, 1, n).unwrap();
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            cuts.encode(&mut e);
+            let pair = app::finish(&lab.d, &lab.q, e, &[cuts.reports()]);
+            let pair = PairReport::from_bytes(bytemuck::cast_slice(&pair)).unwrap();
+            if pair.status != PairStatus::Intersections {
+                continue;
+            }
+            assert_eq!(pair.count, n);
+            let passes = kernels.each_ref().map(|kernel| {
+                let split = cuts.corefine(src.slots).unwrap();
+                let pass = bind(kernel, &src, &cuts, &split);
+                (pass, split)
+            });
+            let data = passes.each_ref().map(|(pass, split)| {
+                let mut e = lab.d.create_command_encoder(&Default::default());
+                pass.encode(&mut e, 1u32);
+                app::finish(&lab.d, &lab.q, e, &[split.reports(), split.faces()])
+            });
+            assert!(data[0] == data[1], "different split bytes at {tag}");
+            let report =
+                RefinementReport::from_bytes(bytemuck::cast_slice(&data[0][..16])).unwrap();
+            assert!(matches!(report.status, R::Split | R::Failed));
+            println!("IDENTICAL,{tag},{n},{},{:?}", src.slots, report.status);
+            for round in 0..repeats {
+                for j in 0..2 {
+                    let mode = (round % 2) ^ j;
+                    let (pass, split) = &passes[mode];
+                    let start = timer.start();
+                    let mut e = lab.d.create_command_encoder(&Default::default());
+                    pass.dispatch(&mut benchmark::pass(&mut e, "prepared_corefine"), 1u32);
+                    let raw = app::finish(&lab.d, &lab.q, e, &[split.reports()]);
+                    let sample = timer.stop(&lab, start, true);
+                    assert_eq!(raw, &data[0][..16]);
+                    println!(
+                        "BLOCKS,{tag},{n},{},{:?},{round},{mode},{:.6}",
+                        src.slots, report.status, sample.split
+                    );
+                }
+            }
         }
     });
 }
