@@ -5,8 +5,9 @@ an entire pair, directly inserting missing samples reduced end-to-end
 time by 35–36% on three-sample intervals and 23–24% on the larger
 seven-sample fixture. Bounded rounds reached the same cases. Allowing
 an independent closed loop to survive an exact cut elsewhere saved
-about 11–13% on two pocket pairs. Keep the experiments separate from the
-public path until tested on more meshes.
+about 11–13% on two pocket pairs. [The current matcher](boolean_matching.md)
+includes direct insertion and independent side selection. Partial
+welding remains a benchmark control.
 
 **Wider validation groups are now in the [default runtime](boolean_validation.md).** A separate
 [width experiment](#is-reducing-that-count-the-first-priority) saved
@@ -128,10 +129,10 @@ available only in the benchmark.
 | Mode | Work attempted before full exact fallback |
 |---|---|
 | `exact` | Use original direct intersections, subdivision and verification. |
-| `single` | Try the public matcher. Require the entire seam. Allow one surplus sample per interval. |
+| `single` | Try the former public matcher. Require the entire seam. Allow one surplus sample per interval. |
 | `direct` | Also walk up to seven surplus samples on one side. Transfer them to the other edge in one pass. |
 | `rounds` | Discover the same chain. Split the interval at a middle sample, then reproject each remaining interval against its new endpoint donors. Allow three rounds. |
-| `loops` | Start with the public single-sample rule. Keep a closed loop separated from the remaining contacts. Cut those contacts exactly. Verify the combined subdivision. |
+| `loops` | Start with the former single-sample rule. Keep a closed loop separated from the remaining contacts. Cut those contacts exactly. Verify the combined subdivision. |
 
 Each pair stage uses one workgroup. The exact fragment
 verifier uses 256 lanes on this device. The new stages each use 64.

@@ -27,9 +27,9 @@ fn experiment(device: &wgpu::Device, flags: &[&str]) -> Runtime {
 
 fn runtime(device: &wgpu::Device, curve: bool) -> Runtime {
     if curve {
-        experiment(device, &["bench_chains", "bench_boundary", "bench_curve"])
+        experiment(device, &["bench_no_ring", "bench_boundary", "bench_curve"])
     } else {
-        experiment(device, &["bench_chains", "bench_boundary"])
+        experiment(device, &["bench_no_ring", "bench_boundary"])
     }
 }
 
@@ -44,23 +44,23 @@ enum Ring {
 }
 
 fn ring_matcher(device: &wgpu::Device, mode: Ring) -> Runtime {
-    let mut flags = vec!["bench_chains", "bench_ring"];
-    if !matches!(mode, Ring::Narrow) {
-        flags.push("bench_wide_search");
+    let mut flags = vec!["bench_global", "bench_keep_fraction"];
+    if matches!(mode, Ring::Narrow) {
+        flags.push("bench_narrow");
     }
-    if !matches!(mode, Ring::Inner) {
-        flags.push("bench_side");
+    if matches!(mode, Ring::Inner) {
+        flags.push("bench_inner");
     }
-    if matches!(mode, Ring::Corners | Ring::Narrow | Ring::Combined) {
-        flags.push("bench_turn");
+    if !matches!(mode, Ring::Corners | Ring::Narrow | Ring::Combined) {
+        flags.push("bench_no_turn");
     }
-    if matches!(mode, Ring::Gaps | Ring::Narrow | Ring::Combined) {
-        flags.push("bench_bridge");
+    if !matches!(mode, Ring::Gaps | Ring::Narrow | Ring::Combined) {
+        flags.push("bench_no_bridge");
     }
     experiment(device, &flags)
 }
 
-fn policy() -> BooleanCleanup {
+pub(super) fn policy() -> BooleanCleanup {
     BooleanCleanup {
         short_edge: 1. / 64.,
         ..rounds::policy()
@@ -130,7 +130,7 @@ fn capacity(s: &[Shape; 2]) -> u32 {
     s.iter().map(|m| m.faces.len() as u32).sum::<u32>() + 1400
 }
 
-fn combined_cases() -> Vec<(&'static str, [Shape; 2])> {
+pub(super) fn combined_cases() -> Vec<(&'static str, [Shape; 2])> {
     let mut pairs = cases();
     let offset = |mut s: [Shape; 2], gap: bool| {
         for p in &mut s[1].xyz {
@@ -259,10 +259,7 @@ fn guards() {
         ("zipper", runtime(&x.lab.d, false)),
         ("curve", runtime(&x.lab.d, true)),
         ("combined", ring_matcher(&x.lab.d, Ring::Combined)),
-        (
-            "local",
-            strips::matcher(&x.lab.d, &["bench_spacing", "bench_strips"]),
-        ),
+        ("local", benchmark::validation(&x.lab.d, [256; 2]).unwrap()),
     ] {
         // Whole uses the same encode path as Early and reads one extra
         // proposal report. All variants can use it in this untimed test.
@@ -332,7 +329,7 @@ fn combined_welds_and_retries() {
     let mut x = Experiment::new();
     let d = &x.lab.d;
     let combined = ring_matcher(d, Ring::Combined);
-    let wide = experiment(d, &["bench_chains", "bench_wide_search"]);
+    let wide = experiment(d, &["bench_no_ring"]);
     let narrow = ring_matcher(d, Ring::Narrow);
     let inner = ring_matcher(d, Ring::Inner);
     let gaps = ring_matcher(d, Ring::Gaps);
@@ -441,27 +438,21 @@ fn compare(variable: &str, matrix: Matrix) {
     let passes = rounds::Loops::new(d);
     let standard = benchmark::validation(d, [256; 2]).unwrap();
     let mut modes = vec![
-        ("exact", standard.clone()),
-        ("single", standard),
+        ("exact", standard),
+        ("single", rounds::single(d, [256; 2])),
         ("direct", rounds::with_widths(d, Some(0), [256; 2])),
     ];
     if !matches!(matrix, Matrix::Strips) {
-        modes.push((
-            "wide",
-            experiment(d, &["bench_chains", "bench_wide_search"]),
-        ));
+        modes.push(("wide", experiment(d, &["bench_no_ring"])));
     }
     let inputs = match matrix {
         Matrix::Strips => {
             modes.extend([
                 ("loops", rounds::with_widths(d, None, [256; 2])),
                 ("combined", ring_matcher(d, Ring::Combined)),
-                ("spaced", strips::matcher(d, &["bench_spacing"])),
-                (
-                    "local",
-                    strips::matcher(d, &["bench_spacing", "bench_strips"]),
-                ),
-                ("mixed", strips::matcher(d, strips::MIXED)),
+                ("spaced", experiment(d, &["bench_global"])),
+                ("local", benchmark::validation(d, [256; 2]).unwrap()),
+                ("mixed", experiment(d, &["bench_loops"])),
             ]);
             strips::cases()
         }
@@ -480,7 +471,7 @@ fn compare(variable: &str, matrix: Matrix) {
             modes.push(("loops", rounds::with_widths(d, None, [256; 2])));
             modes.push((
                 "strip",
-                experiment(d, &["bench_chains", "bench_boundary", "bench_strip"]),
+                experiment(d, &["bench_no_ring", "bench_boundary", "bench_strip"]),
             ));
             modes.push(("curve", runtime(d, true)));
             modes.push(("zipper", runtime(d, false)));

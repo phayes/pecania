@@ -103,8 +103,8 @@ The [new module](../shaders/workgroup/seam_boundary.wesl) generates
 candidate correspondences. The [matcher](../shaders/kernels/prepared_match.wesl)
 fits them to the two original surfaces. Only the
 [existing certifier](../shaders/kernels/prepared_zip.wesl) can authorize
-skipping the exact cutter. These are benchmark shaders. Public callers
-still get the original early matcher and the
+skipping the exact cutter. Curve and zipper remain benchmark controls.
+Public callers now get [independent selection](boolean_strips.md) and the
 [one-sided fragment verifier](fragment_verification.md).
 
 Every stage uses one workgroup per pair or per output. A group of 64
@@ -123,7 +123,7 @@ host. All tests use triangle meshes on both sides.
 | Mode | How it finds a common boundary |
 |---|---|
 | exact | Cut, split and verify the original operands. |
-| single | Production early matching, at most one missing sample per interval. |
+| single | Former public matcher, at most one missing sample per interval. |
 | direct | [3.6l](boolean_rounds.md) direct insertion, up to seven missing samples in a run. |
 | wide | Same as direct, with twice the search distance and unchanged motion limits. |
 | loops | [3.6l](boolean_rounds.md) independent loops plus exact residual cutting. |

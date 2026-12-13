@@ -29,14 +29,13 @@ import super::super::workgroup::seam::{Slot,SeamReport,PAIRED,SHORT,SIMPLIFY,INS
 @group(0) @binding(6) var<storage,read_write> work: array<Slot>;
 @group(0) @binding(7) var<storage,read_write> reports: array<SeamReport>;
 
-// Boundary proposals use the chain workspace initialization, packed
-// children and bidirectional synthetic links as a single layout.
-@if(bench_boundary && !bench_chains) const_assert false;
-@if(bench_ring && (!bench_chains || bench_boundary || bench_curve)) const_assert false;
-@if((bench_side || bench_turn || bench_bridge) && !bench_ring) const_assert false;
-@if(bench_spacing && !bench_ring) const_assert false;
-@if(bench_strips && !bench_side) const_assert false;
-@if(bench_strip_trace && (!bench_strips || bench_loops)) const_assert false;
+// With no benchmark switches this is the complete-weld path. Both
+// shaders use packed children, and each contact strip elects its sides.
+// The former single-sample layout is a measurement control only.
+@if(bench_single && (!bench_no_ring || bench_boundary || bench_rounds)) const_assert false;
+@if((bench_boundary || bench_curve) && !bench_no_ring) const_assert false;
+@if(bench_inner && !bench_global) const_assert false;
+@if(bench_strip_trace && (bench_no_ring || bench_global || bench_loops)) const_assert false;
 @if(bench_strip_one && !bench_strip_trace) const_assert false;
 
 var<private> base: u32;
@@ -171,7 +170,7 @@ fn priority(v:u32,d2:f32,radius:f32)->u32 {
     return (u32(spare)<<31u) | (u32(min(1.,d2/radius)*16382.)<<17u) | (u32(flat)<<16u) | v;
 }
 
-@if(bench_ring)
+@if(!bench_no_ring)
 fn ring_edge(v:u32,u:u32)->bool {
     return work[base+v].live!=0u &&
         (work[base+v].mapped==u || work[base+v].successor==u);
@@ -184,14 +183,14 @@ fn interval(v:u32)->vec2u {
     var b=INVALID;
     for (var c=head(v);c!=INVALID;c=next(c)) {
         let u=id(following(c));
-        @if(bench_ring) if !ring_edge(v,u) {continue;}
+        @if(!bench_no_ring) if !ring_edge(v,u) {continue;}
         if !reciprocal(u) {continue;}
         if b!=INVALID {return vec2u(INVALID);}
         b=a;
         a=u;
     }
     if b==INVALID || neighbor(a,b) || !neighbor(partner(a),partner(b)) {return vec2u(INVALID);}
-    @if(bench_ring) if !ring_edge(partner(a),partner(b)) {return vec2u(INVALID);}
+    @if(!bench_no_ring) if !ring_edge(partner(a),partner(b)) {return vec2u(INVALID);}
     let x=pos(v)-pos(a);
     let y=pos(v)-pos(b);
     // The triangle on either side of the interval can also supply a
@@ -214,31 +213,31 @@ fn discover(i:u32,j:u32)->u32 {
     return 1u;
 }
 
-// Search-only control. Both vertices can travel snap. Keep the
+// Both vertices can travel snap. Keep the
 // unchanged individual budgets in project_pair and final staging.
 fn radius_squared()->f32 {
-    @if(bench_wide_search) return 4.*options.snap*options.snap;
-    @if(!bench_wide_search) return options.snap*options.snap;
+    @if(!bench_narrow) return 4.*options.snap*options.snap;
+    @if(bench_narrow) return options.snap*options.snap;
 }
 
 fn vote(i:u32,j:u32,filtered:bool) {
     let radius=radius_squared();
     for (var k=0u;k<3u;k++) {
         let v=id(3u*i+k);
-        @if(bench_ring) if filtered && work[base+v].live==0u {continue;}
+        @if(!bench_no_ring) if filtered && work[base+v].live==0u {continue;}
         let p=work[base+3u*i+k].original;
         for (var l=0u;l<3u;l++) {
             let u=id(3u*j+l);
-            @if(bench_ring) if filtered && work[base+u].live==0u {continue;}
+            @if(!bench_no_ring) if filtered && work[base+u].live==0u {continue;}
             let d=p-work[base+3u*j+l].original;
             let d2=dot(d,d);
             if d2>radius {continue;}
             // Quantization only orders proposals. Recheck true travel.
             // A corner can be closer to a sample just around the bend
             // than to its mate. Rank unlike turns as spare candidates.
-            @if(bench_turn) let penalty=u32(filtered && d2>0. &&
+            @if(!bench_no_ring && !bench_no_turn) let penalty=u32(filtered && d2>0. &&
                 work[base+v].changed!=work[base+u].changed)<<31u;
-            @if(!bench_turn) let penalty=0u;
+            @if(bench_no_ring || bench_no_turn) let penalty=0u;
             atomicMin(&work[base+v].best,priority(u,d2,radius)|penalty);
             atomicMin(&work[base+u].best,priority(v,d2,radius)|penalty);
         }
@@ -248,7 +247,7 @@ fn vote(i:u32,j:u32,filtered:bool) {
 // The initial unrestricted reciprocal pairs vote for one side per
 // operand. A split decision along a loop can alternate between two
 // rings and break its connectivity. Prefer the inner side on a tie.
-@if(bench_side)
+@if(bench_global && !bench_inner)
 fn chosen_sides(ctx:WorkgroupContext)->vec2u {
     var outside=vec2u();
     var pairs_found=0u;
@@ -267,7 +266,7 @@ fn chosen_sides(ctx:WorkgroupContext)->vec2u {
 // If both sides are missing a single partner between the same two
 // anchors, ring adjacency can supply a unique candidate even when
 // its own incident triangles did not meet. Require a two-way choice.
-@if(bench_bridge)
+@if(!bench_no_ring && !bench_no_bridge)
 fn between_anchors(v:u32)->u32 {
     if reciprocal(v) {return INVALID;}
     let a=work[base+v].mapped;
@@ -310,7 +309,7 @@ fn insert_sample(v:u32,ends:vec2u,n:u32)->u32 {
     if !(t>0. && t<1.) {return INCOMPLETE;}
     let p=work[base+a].point;
     let q=work[base+b].point;
-    @if(bench_spacing) {
+    @if(!bench_no_ring && !bench_keep_fraction) {
         // A short edge may be too far from its fitted anchor to retire.
         // Give its two children more even spacing where both donors
         // can reach. Keep the original fraction on protected inputs.
@@ -351,8 +350,8 @@ fn insert_sample(v:u32,ends:vec2u,n:u32)->u32 {
     work[slot].next=x;
     work[slot].original=vec3f(weights,squared);
     work[slot].point=z;
-    @if(!bench_chains) work[slot].keep=other;
-    @if(bench_chains) {
+    @if(bench_single) work[slot].keep=other;
+    @if(!bench_single) {
         work[slot].kind=INVALID;
         work[slot].keep=INVALID;
     }
@@ -362,16 +361,17 @@ fn insert_sample(v:u32,ends:vec2u,n:u32)->u32 {
     return PENDING;
 }
 
-// Long intervals are a benchmark-only alternative to the single-sample
-// rule. The lane owning x->y follows one unambiguous monotone strip on
+// Match up to seven surplus samples along one edge. The historical
+// rounds control only changes placement. The owner of x->y walks
 // the other surface. Unrelated or branching walks cannot publish a weld.
-@if(bench_chains) @id(1005) override ROUNDS:u32=0u;
-@if(bench_chains)
+@if(bench_rounds) @id(1005) override ROUNDS:u32=0u;
+@if(!bench_rounds) const ROUNDS:u32=0u;
+@if(!bench_single)
 fn chain(forward:u32,n:u32,budget:ptr<function,u32>)->vec2u {
     let x=id(forward);
     let y=id(following(forward));
     if x>=y || !reciprocal(x) || !reciprocal(y) {return vec2u();}
-    @if(bench_ring) if !ring_edge(x,y) {return vec2u();}
+    @if(!bench_no_ring) if !ring_edge(x,y) {return vec2u();}
     let a=partner(x);
     let b=partner(y);
     if neighbor(a,b) {return vec2u();}
@@ -391,7 +391,7 @@ fn chain(forward:u32,n:u32,budget:ptr<function,u32>)->vec2u {
         var at=0.;
         for (var c=head(v);c!=INVALID;c=next(c)) {
             let u=id(following(c));
-            @if(bench_ring) if !ring_edge(v,u) {continue;}
+            @if(!bench_no_ring) if !ring_edge(v,u) {continue;}
             if u!=b && reciprocal(u) {continue;}
             let t=select(dot(pos(u)-pos(a),axis)/length2,1.,u==b);
             if !(t>progress && (t<1. || u==b)) {continue;}
@@ -477,7 +477,7 @@ fn chain(forward:u32,n:u32,budget:ptr<function,u32>)->vec2u {
     return vec2u(PENDING,last-1u);
 }
 
-@if(bench_chains)
+@if(!bench_single)
 fn advance(mid:u32,x:u32)->u32 {
     let s=base+mid;
     return select(work[s].keep,work[s].kind,x==work[s].next);
@@ -631,11 +631,11 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     out.faces_b=b.faces;
     if n>min(cap,MAX_ROWS) || r.count>262144u ||
             a.source.vertices>3u*na || b.source.vertices>3u*b.faces {out.status=LIMIT;return out;}
-    @if(bench_boundary || bench_ring) {
+    @if(bench_boundary || !bench_no_ring) {
         begin_boundary(base,na,n);
         @if(bench_curve) if r.count>3u*n {out.status=LIMIT;return out;}
     }
-    @if(bench_ring) {
+    @if(!bench_no_ring) {
         // One bit per box candidate in the unused zip valence field.
         // The certifier initializes its own valences after matching.
         let words=(r.count+31u)/32u;
@@ -655,7 +655,7 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
         atomicStore(&work[slot].degree,0u);
         atomicStore(&work[slot].touched,0u);
         work[slot].peer=INVALID;
-        @if(bench_chains) atomicStore(&work[slot].start,0u);
+        @if(!bench_single) atomicStore(&work[slot].start,0u);
         work[slot].keep=v;
         work[slot].kind=0u;
     }
@@ -695,12 +695,12 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     var hits=0u;
     for (var p=ctx.index;p<r.count;p+=WORKGROUP_SIZE) {
         let ids=pairs[r.base+p];
-        @if(!bench_boundary && !bench_ring) let hit=discover(ids.x,na+ids.y);
-        @if(bench_boundary || bench_ring) let hit=observe(&work,p,ids,
+        @if(!bench_boundary && bench_no_ring) let hit=discover(ids.x,na+ids.y);
+        @if(bench_boundary || !bench_no_ring) let hit=observe(&work,p,ids,
             triangles[source(ids.x)],triangles[start_b+ids.y],
             features[source(ids.x)],features[start_b+ids.y],r.units);
-        @if(bench_ring) if hit==1u {
-            @if(bench_side) vote(ids.x,na+ids.y,false);
+        @if(!bench_no_ring) if hit==1u {
+            @if(!bench_inner) vote(ids.x,na+ids.y,false);
             atomicOr(&work[base+p/32u].valence,1u<<(p%32u));
         }
         if hit==2u {error=INCOMPLETE;}
@@ -711,16 +711,16 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     storageBarrier();
     if scratch_max_missing(ctx)!=0u {out.status=LIMIT;return out;}
     if failed!=0u || out.contacts==0u {out.status=INCOMPLETE;return out;}
-    @if(bench_ring) {
+    @if(!bench_no_ring) {
         // Finish all incident plane votes before ranking. Replay only
         // the original contacting pairs, without another contact test.
-        @if(bench_strips) {
+        @if(!bench_global) {
             let decision=elect(&work,&pairs,r,base,na,n,ctx);
             @if(bench_strip_trace) out.reserved=strip_passes();
             if scratch_max_missing(ctx)!=0u || decision!=PENDING {out.status=LIMIT;return out;}
         }
-        @if(bench_side && !bench_strips) let sides=chosen_sides(ctx);
-        @if(!bench_side || bench_strips) let sides=vec2u();
+        @if(!bench_inner && bench_global) let sides=chosen_sides(ctx);
+        @if(bench_inner || !bench_global) let sides=vec2u();
         let rings=select_rings(&work,sides,ctx);
         let broken=reduce_max_u32(rings.x,ctx);
         storageBarrier();
@@ -730,10 +730,10 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
         // exclusive claims, including on an elected outer ring.
         for (var v=ctx.index;v<3u*n;v+=WORKGROUP_SIZE) {
             let s=base+v;
-            @if(bench_side) atomicStore(&work[s].best,INVALID);
+            @if(!bench_inner) atomicStore(&work[s].best,INVALID);
             if work[s].live==0u {continue;}
             atomicStore(&work[s].start,0u);
-            @if(bench_turn) {
+            @if(!bench_no_turn) {
                 let incoming=pos(v)-pos(work[s].mapped);
                 let outgoing=pos(work[s].successor)-pos(v);
                 work[s].changed=u32(dot(normalize(incoming),normalize(outgoing))<0.5);
@@ -743,11 +743,11 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
         for (var p=ctx.index;p<r.count;p+=WORKGROUP_SIZE) {
             if (atomicLoad(&work[base+p/32u].valence)&(1u<<(p%32u)))==0u {continue;}
             let ids=pairs[r.base+p];
-            @if(bench_strips) if work[base+3u*n+ids.x].mapped>1u {continue;}
+            @if(!bench_global) if work[base+3u*n+ids.x].mapped>1u {continue;}
             vote(ids.x,na+ids.y,true);
         }
         storageBarrier();
-        @if(bench_bridge) {
+        @if(!bench_no_bridge) {
             // All votes are now fixed. Reuse the turn flag for one
             // parallel proposal per vertex, then publish mutual pairs.
             for (var v=ctx.index;v<3u*n;v+=WORKGROUP_SIZE) {
@@ -806,7 +806,7 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
         return out;
     }
     var inserted=0u;
-    @if(bench_chains) {
+    @if(!bench_single) {
         for (var c=ctx.index;c<3u*n;c+=WORKGROUP_SIZE) {
             let outcome=chain(c,n,&budget);
             error=max(error,outcome.x);
@@ -821,12 +821,12 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     var simplified=0u;
     for (var v=ctx.index;v<3u*n;v+=WORKGROUP_SIZE) {
         if head(v)==INVALID || reciprocal(v) {continue;}
-        @if(bench_chains) if work[base+v].kind==INSERT {continue;}
+        @if(!bench_single) if work[base+v].kind==INSERT {continue;}
         work[base+v].point=pos(v);
-        @if(bench_ring) if work[base+v].live==0u {continue;}
+        @if(!bench_no_ring) if work[base+v].live==0u {continue;}
         let ends=interval(v);
         if ends.x==INVALID {
-            @if(bench_ring) error=max(error,INCOMPLETE);
+            @if(!bench_no_ring) error=max(error,INCOMPLETE);
             continue;
         }
         let u=ends.x;
@@ -869,8 +869,8 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     var dropped=vec2u();
     var added=vec2u();
     var changed=0u;
-    @if(bench_chains) var extra=n;
-    @if(bench_chains) {
+    @if(!bench_single) var extra=n;
+    @if(!bench_single) {
         // Allocate all children in the existing spare half. Charge each
         // directed split separately. Refuse if two edges need the same face.
         var needed=0u;
@@ -918,7 +918,7 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
             travel=max(travel,dot(d,d));
         }
         let slot=base+i;
-        @if(!bench_chains) {
+        @if(bench_single) {
             work[slot+n].live=0u;
             work[slot+n].changed=0u;
         }
@@ -953,7 +953,7 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
         }
         changed++;
         if edge!=INVALID {
-            @if(bench_chains) {
+            @if(!bench_single) {
                 let x=id(3u*i+edge);
                 let w=ids[(edge+2u)%3u];
                 var left=ids[edge];
@@ -978,7 +978,7 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
                 }
                 atomicStore(&work[base+3u*n+i].touched,edge|(part<<2u));
             }
-            @if(!bench_chains) {
+            @if(bench_single) {
                 travel=max(travel,work[base+mid].original.z);
                 let w=ids[(edge+2u)%3u];
                 let first=vec3u(ids[edge],mid,w);
@@ -1015,7 +1015,7 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     let added_a=reduce_sum_u32(added.x,ctx);
     let added_b=reduce_sum_u32(added.y,ctx);
     // Keep the per-operand row bound of the public report as well.
-    @if(bench_chains) if added_a>na || added_b>b.faces {out.status=LIMIT;return out;}
+    @if(!bench_single) if added_a>na || added_b>b.faces {out.status=LIMIT;return out;}
     out.live_a=na+added_a-reduce_sum_u32(dropped.x,ctx);
     out.live_b=b.faces+added_b-reduce_sum_u32(dropped.y,ctx);
     out.changed=reduce_sum_u32(changed,ctx);

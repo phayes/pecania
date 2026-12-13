@@ -872,6 +872,11 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     inserts raised minimum triangle quality from 0.036 to 0.279
     within the same 0.1 motion limit. The mixed path remains a
     single-pair benchmark with additional scratch and verification.
+  - [x] Promote [independent boundary selection and short split spacing](docs/boolean_matching.md)
+    to `match_seams`. Keep a fixed label snapshot per pass and the
+    original travel limit per donor. Support up to seven inserts on one
+    edge per face. Require complete coverage for the public shortcut.
+    Rejected pairs retry the original exact cut independently.
 - [ ] **Checkpoint B, after 3.6m.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and

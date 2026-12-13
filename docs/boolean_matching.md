@@ -6,7 +6,13 @@ intersections, general subdivision and the full fragment verifier. It
 still finds actual contacts and checks the proposed changes. A failed
 match pays for the attempt and the ordinary [direct Boolean](mesh_booleans.md).
 
-**Early matching cut end-to-end time by 34% on the dense pocket
+**The public matcher now chooses a boundary independently in each
+connected region of contacting faces.** It uses [3.6m Local](boolean_strips.md),
+including wider discovery, direct insertion and spacing of short splits.
+Partial matches still take the complete exact path. The ordinary Boolean
+passes without `match_seams` still request exact subdivision.
+
+**The original 3.6k matcher cut end-to-end time by 34% on the dense pocket
 and 40% on the uneven one** in [two Metal runs](#measured-results).
 Comparing dense medians, wall time fell by 412–416 ms and the stages
 before classification saved 314–316 ms. Pairing samples by round gave
@@ -56,21 +62,27 @@ and can change the output again if explicitly requested.
 
 1. Search the prepared BVHs for overlapping triangle boxes. The
    [matcher](../shaders/kernels/prepared_match.wesl) tests these pairs
-   for actual contact without computing cut coordinates. Only vertices
-   on contacting triangles compete within `snap_distance`. Require
-   reciprocal proposals. Prefer reliable anchors over likely redundant
-   samples, then rank by quantized distance, crease and source ID.
+   for actual contact without computing cut coordinates. Vertices on
+   contacting triangles compete within twice `snap_distance` because
+   both donors can move. Reciprocal pairs vote for a consistent side
+   on each mesh within each [contact region](../shaders/workgroup/seam_strips.wesl).
+   Reuse the contact bits to rank partners along the selected rings.
+   Prefer anchors and compatible turns. Fill an isolated gap only if
+   both sides choose each other uniquely between paired neighbors.
 2. Choose one position for both vertices by projecting each onto
    opposite incident planes. Minimize the largest normal displacement
    over both fans, then movement from the projected endpoint and
    source corner ID. Check actual travel from both originals.
-3. Reconcile differing sample counts. A surplus vertex must lie between
-   two matches whose partners share an edge. Try contracting a short
-   edge first, then simplifying a near-planar interval. Require the link
-   condition, angle and travel limits. Otherwise keep the sample and
-   split the opposite edge and both of its triangles at the corresponding
-   fraction. One extra sample per interval and one split per face are
-   supported. Longer or ambiguous chains can force a retry.
+3. Reconcile differing sample counts between two matches whose
+   partners share an edge. Transfer up to seven ordered extra samples
+   directly. For one surplus sample, try contracting a short edge or
+   simplifying a near-planar interval first. Require the link
+   condition, angle and travel limits. Otherwise split the opposite
+   edge and both incident triangles. Without attributes a short split
+   can move toward the interval midpoint if both original donors stay
+   in budget. Attribute-bearing inputs keep the original weights.
+   Subdivide at most one edge per source face. Longer or ambiguous
+   chains can force a retry.
 4. [Verify the proposal](../shaders/kernels/prepared_zip.wesl). Require
    one closed fan at each live vertex, unique reversed edges and exactly
    two seam neighbors per match. At every matched edge, each incident
@@ -127,7 +139,11 @@ reported normally. To retry without edits, record a fresh
   reports, settings and optional attributes. It retains exact fallback
   capacity. Limits include 16,384 combined source triangles, 262,144
   candidates, local vertex IDs below three times the respective face
-  count, and 48 incident faces per vertex. A per-lane budget of 262,144
+  count, and 48 incident faces per vertex. One bit per box candidate
+  must fit in six workspace words per face. Region labeling reads a
+  frozen set of labels per pass and must converge within 16 passes.
+  Ambiguous rings may cause a retry even if an older matcher could
+  weld the pair. A per-lane budget of 262,144
   bounds the nested fan comparisons for projections, link checks and
   protected attributes. The direct scan allows up to
   262,144 box visits and 32,768 narrow checks per lane. Partial matches,

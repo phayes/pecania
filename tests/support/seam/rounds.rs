@@ -1,7 +1,7 @@
 //! Single-pair comparison of bounded correspondence proposals.
 use super::{
     BooleanCleanup, Experiment, Mode, Op, R, ROOT, Runtime, SeamStatus, Shape, WorkgroupConfig,
-    adaptive, app, audit, benchmark, early, make, variant_shader, wgpu,
+    adaptive, app, audit, benchmark, early, make, wgpu,
 };
 
 use mopmesh::workgroup::gpu::{Intersections, Refinement};
@@ -13,15 +13,41 @@ pub(super) fn runtime(d: &wgpu::Device, rounds: Option<u32>) -> Runtime {
     with_widths(d, rounds, [64; 2])
 }
 
+// Keep comparisons with the original public single-sample matcher
+// reproducible after promotion of independent boundary selection.
+pub(super) fn single(d: &wgpu::Device, widths: [u32; 2]) -> Runtime {
+    let shader = |name| {
+        super::super::variants(
+            SHADERS,
+            name,
+            &["bench_no_ring", "bench_narrow", "bench_single"],
+        )
+    };
+    benchmark::seam_experiment(
+        d,
+        &shader("kernels::prepared_match"),
+        &shader("kernels::prepared_zip"),
+        None,
+        None,
+        widths,
+    )
+    .unwrap()
+}
+
 pub(super) fn with_widths(d: &wgpu::Device, rounds: Option<u32>, widths: [u32; 2]) -> Runtime {
     // device() also checks this for the ordinary control pipelines.
     assert!(mopmesh::geometry_pipeline_options(&[]).metal_strict_math);
-    let feature = if rounds.is_some() {
-        "bench_chains"
+    let features: &[&str] = if rounds.is_some() {
+        &["bench_no_ring", "bench_narrow", "bench_rounds"]
     } else {
-        "bench_loops"
+        &[
+            "bench_no_ring",
+            "bench_narrow",
+            "bench_single",
+            "bench_loops",
+        ]
     };
-    let shader = |name| variant_shader(SHADERS, name, feature);
+    let shader = |name| super::super::variants(SHADERS, name, features);
     benchmark::seam_experiment(
         d,
         &shader("kernels::prepared_match"),
@@ -238,8 +264,8 @@ fn profile() {
     // Match the historical 64-lane validation controls of all variants.
     let standard = benchmark::validation(d, [64; 2]).unwrap();
     let modes = [
-        ("exact", standard.clone()),
-        ("single", standard),
+        ("exact", standard),
+        ("single", single(d, [64; 2])),
         ("direct", runtime(d, Some(0))),
         ("rounds", runtime(d, Some(3))),
         ("loops", runtime(d, None)),

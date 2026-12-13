@@ -1,4 +1,4 @@
-// Benchmark only. A strip is a connected component of the bipartite
+// A strip is a connected component of the bipartite
 // graph of faces in contact. Adjoining strips may share an unmoved
 // vertex. The mixed verifier still requires disjoint edited stars.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
@@ -50,15 +50,24 @@ public fn elect(w:Work,pairs:Candidates,r:PairReport,start:u32,na:u32,n:u32,
         atomicStore(&(*w)[spare+i].touched,0u);
     }
     storageBarrier();
-    // Labels decrease monotonically. Require a complete pass with both
-    // ends equal on every positive contact before using the labels.
+    // Freeze the shortcut labels before any hooks are published. A
+    // live atomic read during hooking could make the pass count (and
+    // the decision at the limit) depend on the interleaving of lanes.
     for (var step=0u;step<16u;step++) {
+        for (var i=ctx.index;i<n;i+=WORKGROUP_SIZE) {
+            (*w)[spare+i].mapped=parent(w,parent(w,i));
+        }
+        storageBarrier();
+        for (var i=ctx.index;i<n;i+=WORKGROUP_SIZE) {
+            let root=(*w)[spare+i].mapped;
+            if i!=root {atomicMin(&(*w)[spare+i].head,root);}
+        }
         var dirty=0u;
         for (var p=ctx.index;p<r.count;p+=WORKGROUP_SIZE) {
             if (atomicLoad(&(*w)[base+p/32u].valence)&(1u<<(p%32u)))==0u {continue;}
             let ij=(*pairs)[r.base+p];
-            let a=parent(w,ij.x);
-            let b=parent(w,na+ij.y);
+            let a=(*w)[spare+ij.x].mapped;
+            let b=(*w)[spare+na+ij.y].mapped;
             if a!=b {
                 atomicMin(&(*w)[spare+max(a,b)].head,min(a,b));
                 dirty=1u;
@@ -70,11 +79,6 @@ public fn elect(w:Work,pairs:Candidates,r:PairReport,start:u32,na:u32,n:u32,
         if unsettled==0u {break;}
         @if(bench_strip_one) if step==0u {return LIMIT;}
         if step==15u {return LIMIT;}
-        for (var i=ctx.index;i<n;i+=WORKGROUP_SIZE) {
-            let j=parent(w,i);
-            if i!=j {atomicMin(&(*w)[spare+i].head,parent(w,j));}
-        }
-        storageBarrier();
     }
     for (var v=ctx.index;v<3u*na;v+=WORKGROUP_SIZE) {
         let best=atomicLoad(&(*w)[base+v].best);

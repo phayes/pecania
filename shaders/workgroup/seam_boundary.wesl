@@ -1,4 +1,4 @@
-// Benchmark only. Two proposals for the same certify-or-retry path.
+// Shared contact-ring extraction and two benchmark-only proposals.
 // Slot numbers are pair-local. In the original half, queue compacts the
 // two boundaries, mapped/successor are their directed edges, low is the
 // fixed donor, point is the current sample and high is phase scratch.
@@ -43,8 +43,8 @@ fn mark(w:Work,i:u32,a:SourceTriangle,b:SourceTriangle) {
 }
 fn selected(w:Work,c:u32,side:vec2u)->bool {
     let v=(*w)[base+c].id;
-    @if(bench_strips) let choice=(*w)[base+spare+c/3u].mapped;
-    @if(!bench_strips) let choice=side[u32(v>=border)];
+    @if(!bench_no_ring && !bench_global) let choice=(*w)[base+spare+c/3u].mapped;
+    @if(bench_no_ring || bench_global) let choice=side[u32(v>=border)];
     return atomicLoad(&(*w)[base+v].start)==choice;
 }
 

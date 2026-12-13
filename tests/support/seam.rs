@@ -1,6 +1,6 @@
 //! Compare exact subdivision with a known, complete crossing loop.
 //! Compare producer and traversal separately on identical inputs.
-use super::{Lab, Op, S, Shape, app, benchmark, device, sat, variant_shader, wgpu};
+use super::{Lab, Op, S, Shape, app, benchmark, device, sat, wgpu};
 use crate::trials::volume;
 use mopmesh::workgroup::{
     Batch, BooleanReport, ClassificationReport, PairJob, RefinementReport, RefinementStatus as R,
@@ -12,6 +12,8 @@ use workgroup::config::WorkgroupConfig;
 mod adaptive;
 #[path = "seam/audit.rs"]
 mod audit;
+#[path = "seam/batch.rs"]
+mod batch;
 #[path = "seam/cleanup.rs"]
 mod cleanup;
 #[path = "seam/early.rs"]

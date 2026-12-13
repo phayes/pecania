@@ -129,7 +129,14 @@ impl Intersections {
     /// to the ordinary split and verifier on the original prepared inputs.
     /// Use the same candidate and source face capacities as for exact cuts.
     /// Attributes use source slot order including padding between jobs.
-    /// snap_distance caps original-to-final travel, including contractions.
+    /// Each connected region of contacting faces independently chooses
+    /// a boundary on each mesh. All regions must weld or the whole pair
+    /// takes the ordinary exact path. Up to seven missing samples per
+    /// edge and one subdivided edge per source triangle are supported.
+    /// Discovery searches up to twice `snap_distance`. The original
+    /// limit still caps each donor's travel, including contractions.
+    /// Without attributes, a short edge that cannot be collapsed may
+    /// get a more evenly spaced counterpart along the opposite edge.
     /// Use max_normal_change_degrees = 0 for exact support-plane slides.
     /// If classification or final validation later fails on a matched job,
     /// retry by creating fresh intersections on the original captures and

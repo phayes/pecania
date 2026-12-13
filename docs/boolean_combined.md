@@ -10,7 +10,7 @@ The gains come from avoiding retries on offset meshes. A single choice
 of side for an entire operand can conflict across multiple loops, and
 one successful weld produced thin triangles. The [follow-up study](boolean_strips.md)
 tests independent side votes and better spacing of short inserts.
-The public matcher and Nibe are unchanged.
+The follow-up's local matcher has since been promoted. Nibe is unchanged.
 
 ## Results
 
@@ -114,7 +114,7 @@ cutter by 1/128 along x. The gap also lowers its nearest ring from
 | Mode | Proposal | Original 13 welded | All 18 welded |
 |---|---|---:|---:|
 | exact | Always cut and verify | — | — |
-| single | Public early matcher, one missing sample per interval | 7 | 8 |
+| single | Former public matcher, one missing sample per interval | 7 | 8 |
 | direct | Direct insertion for up to seven missing samples | 8 | 9 |
 | wide | Direct with search radius 2s | 10 | 11 |
 | ring | Full combined algorithm with search radius s | 9 | 11 |

@@ -1,23 +1,8 @@
 //! Independent contact strips and spacing of unavoidable short splits.
 use super::{
-    Experiment, Mode, Op, Ring, Runtime, SeamStatus, Shape, adaptive, capacity, cleanup, early,
-    experiment, make, policy, ring_matcher, rounds, wgpu,
+    Experiment, Mode, Op, Ring, SeamStatus, Shape, adaptive, capacity, cleanup, early, experiment,
+    make, policy, ring_matcher, rounds,
 };
-
-pub(super) const MIXED: &[&str] = &["bench_strips", "bench_loops", "bench_spacing"];
-
-pub(super) fn matcher(d: &wgpu::Device, extra: &[&str]) -> Runtime {
-    let mut flags = vec![
-        "bench_chains",
-        "bench_ring",
-        "bench_wide_search",
-        "bench_side",
-        "bench_turn",
-        "bench_bridge",
-    ];
-    flags.extend_from_slice(extra);
-    experiment(d, &flags)
-}
 
 fn uneven(shift: [f32; 2]) -> [Shape; 2] {
     let mut s = adaptive::uneven(make(8, 5, false));
@@ -60,7 +45,7 @@ fn unreachable(a: &Shape, rows: &[u32]) -> u32 {
 fn spacing() {
     let mut x = Experiment::new();
     let combined = ring_matcher(&x.lab.d, Ring::Combined);
-    let spaced = matcher(&x.lab.d, &["bench_spacing"]);
+    let spaced = x.lab.runtime.clone();
     for shift in [[1., 0.], [-1., 0.], [0., 1.], [0., -1.], [1., 1.], [2., 0.]] {
         let s = uneven(shift);
         let cap = capacity(&s);
@@ -196,8 +181,8 @@ pub(super) fn cases() -> Vec<(&'static str, [Shape; 2])> {
 fn independent() {
     let mut x = Experiment::new();
     let passes = rounds::Loops::new(&x.lab.d);
-    let mixed = matcher(&x.lab.d, MIXED);
-    let local = matcher(&x.lab.d, &["bench_spacing", "bench_strips"]);
+    let mixed = experiment(&x.lab.d, &["bench_loops"]);
+    let local = super::benchmark::validation(&x.lab.d, [256; 2]).unwrap();
     let combined = ring_matcher(&x.lab.d, Ring::Combined);
     for (name, mut s) in cases() {
         if !matches!(
@@ -269,7 +254,7 @@ fn independent() {
 fn collision() {
     let mut x = Experiment::new();
     let passes = rounds::Loops::new(&x.lab.d);
-    x.lab.runtime = matcher(&x.lab.d, MIXED);
+    x.lab.runtime = experiment(&x.lab.d, &["bench_loops"]);
     let [a, b] = early::cavity();
     let s = [a, b.block([9.125, 7.75, 7.75], [9.5, 8.25, 8.25], false)];
     let exact = x.run(&s, Op::Difference, capacity(&s), Mode::Exact, true);
@@ -297,19 +282,8 @@ fn collision() {
 #[ignore = "strict Metal"]
 fn label_passes() {
     let mut x = Experiment::new();
-    let trace = matcher(
-        &x.lab.d,
-        &["bench_spacing", "bench_strips", "bench_strip_trace"],
-    );
-    let limited = matcher(
-        &x.lab.d,
-        &[
-            "bench_spacing",
-            "bench_strips",
-            "bench_strip_trace",
-            "bench_strip_one",
-        ],
-    );
+    let trace = experiment(&x.lab.d, &["bench_strip_trace"]);
+    let limited = experiment(&x.lab.d, &["bench_strip_trace", "bench_strip_one"]);
     let mode = Mode::Whole(rounds::SNAP, policy(), None);
     let mut inputs = cases();
     inputs.push(("large", cleanup::shifted(make(32, 3, false))));
@@ -359,11 +333,12 @@ fn protected_weights() {
     // Compatible attributes still opt out of changing the fraction.
     let rows = vec![super::super::BooleanAttributes::default(); (cap - 1400) as usize];
     let mode = Mode::Early(rounds::SNAP, policy(), Some(&rows));
+    let production = x.lab.runtime.clone();
     x.lab.runtime = ring_matcher(&x.lab.d, Ring::Combined);
     let original = x.run(&s, Op::Difference, cap, mode, true);
     assert_eq!(original.seam.unwrap().status, SeamStatus::Matched);
     assert_eq!(original.seam.unwrap().inserted, 2);
-    x.lab.runtime = matcher(&x.lab.d, &["bench_spacing"]);
+    x.lab.runtime = production;
     let spaced = x.run(&s, Op::Difference, cap, mode, true);
     original.same(&spaced);
     assert_eq!(original.seam, spaced.seam);

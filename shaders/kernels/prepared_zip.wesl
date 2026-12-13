@@ -30,7 +30,7 @@ import super::super::workgroup::verify_split::{Neighbors,piece_id};
 var<private> base:u32;
 var<private> na:u32;
 var<private> rows:u32;
-@if(bench_chains) var<private> emitted_end:u32;
+@if(!bench_single) var<private> emitted_end:u32;
 fn head(v:u32)->u32 {return atomicLoad(&work[base+v].start);}
 fn next(c:u32)->u32 {return work[base+c].successor;}
 fn id(c:u32)->u32 {return work[base+c].mapped;}
@@ -97,8 +97,8 @@ fn corner(v:u32,w:vec3f)->Corner {
     return Corner(point(v),pair.x,w,pair.y);
 }
 fn identifier(i:u32)->u32 {
-    @if(bench_chains) return select(piece_id(i,0u),work[base+i].live-1u,i>=rows);
-    @if(!bench_chains) return piece_id(i%rows,i/rows);
+    @if(!bench_single) return select(piece_id(i,0u),work[base+i].live-1u,i>=rows);
+    @if(bench_single) return piece_id(i%rows,i/rows);
 }
 fn emit(i:u32,m:u32)->bool {
     if i>=rows && work[base+i].live==0u {return true;}
@@ -135,7 +135,7 @@ fn emit(i:u32,m:u32)->bool {
     }
     var edge=atomicLoad(&work[base+3u*rows+f].touched);
     var splits=u32(edge!=INVALID);
-    @if(bench_chains) if edge!=INVALID {
+    @if(!bench_single) if edge!=INVALID {
         splits=edge>>2u;
         edge=edge&3u;
     }
@@ -165,7 +165,7 @@ fn emit(i:u32,m:u32)->bool {
                 w[edge]=weights.x;
                 w[(edge+1u)%3u]=weights.y;
                 faces[row].corners[3u+j]=corner(mid,w);
-                @if(bench_chains) mid=select(work[base+mid].keep,work[base+mid].kind,
+                @if(!bench_single) mid=select(work[base+mid].keep,work[base+mid].kind,
                                             work[base+mid].next==id(3u*i));
             }
         }
@@ -206,8 +206,8 @@ fn check(m:u32,ctx:WorkgroupContext)->SeamReport {
     let slots=select(rows,2u*rows,r.inserted!=0u);
     // Child faces are packed in the chain experiment. Vertex IDs still
     // span the original sparse range, including synthetic counterparts.
-    @if(bench_chains) let n=rows+2u*r.inserted;
-    @if(!bench_chains) let n=slots;
+    @if(!bench_single) let n=rows+2u*r.inserted;
+    @if(bench_single) let n=slots;
     if original.status!=CANDIDATES || !pair_current(original.job,&descs) ||
             rows>cap || n>slots || cap*arrayLength(&reports)>arrayLength(&links) ||
             arrayLength(&work)/6u<arrayLength(&faces) {
@@ -241,7 +241,7 @@ fn check(m:u32,ctx:WorkgroupContext)->SeamReport {
         r.status=LIMIT;
         return r;
     }
-    @if(bench_chains) emitted_end=n;
+    @if(!bench_single) emitted_end=n;
     var dst=queue.through-moved;
     for (var i=ctx.index;i<n;i+=WORKGROUP_SIZE) {
         if work[base+i].live!=0u && work[base+i].changed!=0u {
@@ -304,7 +304,7 @@ fn prepared_zip(ctx:WorkgroupContext,@builtin(workgroup_id) group:vec3u) {
     let m=group.x;
     let r=check(m,ctx);
     storageBarrier();
-    @if(bench_chains) if r.status!=MATCHED {
+    @if(!bench_single) if r.status!=MATCHED {
         // Retry replaces all face rows, but writes only the links for
         // live exact pieces. Erase the extra links a failed chain may
         // have published beyond that range. Each packed child owns one.

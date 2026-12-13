@@ -6,9 +6,12 @@ uses the outer ring on the same mesh. Better spacing raised minimum
 triangle quality from 0.036 to 0.279 on the offset uneven pair at the
 same maximum travel. Both changes happen during early seam matching.
 
-The public matcher and Nibe are unchanged. These are single-workgroup
-experiments on direct mesh Booleans. The speed measurements below are
-for difference on synthetic pairs.
+**Promotion.** [`match_seams`](boolean_matching.md) now uses Local,
+including spacing and independent selection. On promotion we froze
+the input labels for each pass to remove scheduling dependence at
+the pass limit. These timings predate the change. Mixed remains an
+experiment. Nibe is unchanged. All measurements below are for
+direct mesh difference on synthetic pairs.
 
 ## Results
 
@@ -22,7 +25,7 @@ geometry metrics describe the exact retry.
 | Mode | How it treats a seam |
 |---|---|
 | Exact | Ordinary cutting and fragment verification. |
-| Single | Current public early matcher, up to one missing sample per interval. |
+| Single | Former public matcher, up to one missing sample per interval. |
 | Direct | 3.6l interval insertion, up to seven samples. In the CSV only. |
 | Loops | 3.6l single-sample matcher with residual cutting. |
 | Combined | Previous wide search, one vote per mesh, turn preference and isolated-gap repair. |
@@ -182,9 +185,11 @@ orders gave the same counts in this run.
 | Dual dense | 712 | 7 |
 | Large, 15,360 input faces | 1,320 | 7 |
 
-The largest measured count was eight of 16. This leaves room on
-these inputs only. Atomic scheduling and different graphs can change
-convergence. The large pair was a separate 128-sample test and
+The original maximum was eight of 16. After promotion, the frozen
+labels took 6, 8, 9, 6, 8 and 9 passes respectively in both orders.
+The new maximum was nine of 16. This margin applies only to these
+inputs. Different contact graphs can change the pass count.
+The large pair was a separate 128-sample test and
 welded completely. Dual dense finished labeling but still required
 residual cutting. A forced one-pass limit on regular returned
 `Limit` and reproduced the full exact result. The diagnostic reuses
