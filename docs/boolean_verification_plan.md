@@ -1,5 +1,9 @@
 # 3.6i. Faster direct mesh Booleans in one workgroup
 
+**Complete on Metal.** See the [implementation, measured results and
+remaining limits](boolean_verification.md). The rest of this document
+records the original proposal and pilot.
+
 **Try more lanes in the same workgroup, balance the split triangles
 across lanes and reject distant pairs earlier.** Together these changes
 cut median time for one 64-sided bore from 1,259 to 321 ms in a pilot

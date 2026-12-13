@@ -713,7 +713,7 @@ grid cells does not require patch ownership, ribbons or a device mesh API.
 #### Checkpoint B. Choose the first device workload
 
 After the [3.6h acceptance checks](roadmap_mopmesh_sdf.md#36h-repeated-operations-and-end-to-end-benchmarks)
-and [3.6i single-workgroup measurements](boolean_verification_plan.md#decision-before-checkpoint-b),
+and [3.6i single-workgroup measurements](boolean_verification.md#what-to-do-next),
 include both 3.5 and 3.6 in the comparison. Optional closing in 3.6g
 does not delay this decision. Separate one-time
 preparation from repeated queries. Measure intersection, splitting,

@@ -49,3 +49,61 @@ pub fn runtime(
         .expect("fresh runtime");
     Ok(runtime)
 }
+
+/// The shared 1,024-entry row offset table is additional workgroup storage.
+pub fn prefix256(device: &wgpu::Device, source: &str) -> Result<Runtime, SetupError> {
+    let runtime = Runtime::new(device);
+    let op = Operation::Prepared(Stage::Verify);
+    let kernel = ReportKernel::with_layout(
+        device,
+        op,
+        256,
+        source,
+        &[("1002", 1.), ("1003", 1.)],
+        op.slots(),
+        op.workgroup_bytes(256) + 4096,
+    )?;
+    runtime.0.prepared[Stage::Verify as usize]
+        .set(Ok(kernel))
+        .expect("fresh runtime");
+    Ok(runtime)
+}
+
+/// Install a matched producer and verifier, both built with bench_contact_reuse.
+/// The ordinary pipeline neither produces nor consumes identity stamps.
+pub fn contact_experiment(
+    device: &wgpu::Device,
+    split: &str,
+    verify: &str,
+    skip: bool,
+) -> Result<Runtime, SetupError> {
+    let mut runtime = Runtime::new(device);
+    std::sync::Arc::get_mut(&mut runtime.0)
+        .unwrap()
+        .contact_experiment = true;
+    let mode = [("1004", u32::from(skip) as f64)];
+    for (stage, lanes, source, options) in [
+        (Stage::Corefine, 64, split, &[][..]),
+        (Stage::Verify, 256, verify, mode.as_slice()),
+    ] {
+        let op = Operation::Prepared(stage);
+        let bindings = if matches!(stage, Stage::Verify) {
+            7
+        } else {
+            op.slots()
+        };
+        let kernel = ReportKernel::with_layout(
+            device,
+            op,
+            lanes,
+            source,
+            options,
+            bindings,
+            op.workgroup_bytes(lanes),
+        )?;
+        runtime.0.prepared[stage as usize]
+            .set(Ok(kernel))
+            .expect("fresh runtime");
+    }
+    Ok(runtime)
+}

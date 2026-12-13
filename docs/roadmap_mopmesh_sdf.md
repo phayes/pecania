@@ -414,12 +414,12 @@ document that result and retain the exact implementation alone.
 
 ### 3.6i. Faster direct mesh Booleans in one workgroup
 
-The [verification plan and pilot measurements](boolean_verification_plan.md)
-cover the next step before Checkpoint B. First distribute fragments evenly
-and reject distant pairs earlier with exact predicates. Measure which
-checks a prepared solid can safely supply on the next cut. Evaluate
-certified arithmetic filters and private repair separately. Both paths
-must preserve the publication checks and the tolerance contract above.
+The [implementation and measurements](boolean_verification.md) complete
+the [plan](boolean_verification_plan.md) on Metal. One workgroup per pair
+distributes live fragments across lanes, rejects distant boxes early and
+checks the remaining contacts exactly. Classification distributes region
+representatives separately. See the [decisions for Checkpoint B](boolean_verification.md#what-to-do-next)
+on prepared contacts, traversal, repeated validation and arithmetic.
 
 ## Deferred work
 

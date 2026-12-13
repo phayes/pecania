@@ -4,6 +4,7 @@ import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_min_u32,reduce_sum_u32};
 import nibe_gpu::geom::box::{Box_3d_f32,box_overlaps_3d_f32};
+import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import super::triangle::point_supported;
 import nibe_gpu::math::integer::wide::{I64,mul_wide_i64,cmp_i128};
 import super::rational::determinant;
@@ -86,6 +87,38 @@ fn original(faces: Splits, row: u32) -> SourceTriangle {
                            (*faces)[row].corners[2].position);
 }
 
+// The benchmark kernel alone sets these per-invocation values. An epoch
+// stamp proves identity only with the original row and owning allocation.
+@if(bench_contact_reuse)
+var<private> epochs: vec2u;
+@if(bench_contact_reuse)
+var<private> split_b: u32;
+@if(bench_contact_reuse)
+var<private> eligible: u32;
+@if(bench_contact_reuse)
+@id(1004) override SKIP: bool = false;
+
+@if(bench_contact_reuse)
+public fn enable_reuse(r: RefinementReport) {
+    epochs = vec2u(r.job.epoch_a,r.job.epoch_b);
+    split_b = r.base+r.faces_a;
+}
+
+@if(bench_contact_reuse)
+public fn eligible_contacts() -> u32 { return eligible; }
+
+@if(bench_contact_reuse)
+fn unchanged(faces: Splits, row: u32) -> bool {
+    let side = u32(row >= split_b);
+    if epochs[side] == 0u || (*faces)[row].reserved != epochs[side]
+            || (*faces)[row].vertices != 3u || (*faces)[row].count != 1u
+            || any((*faces)[row].pieces[0] != vec4u(0u,1u,2u,0u)) { return false; }
+    for (var k = 0u; k < 3u; k++) {
+        if corner_key((*faces)[row].corners[k])[1u-side] != INVALID { return false; }
+    }
+    return true;
+}
+
 // Treat common features as shared only if the exact construction
 // key agrees. A rounded coincidence of unrelated points is a fault.
 fn compare(a: Fragment, b: Fragment, other: u32, same: bool, faces: Splits, rows: vec2u, state: ptr<function,Check>) -> u32 {
@@ -140,6 +173,12 @@ fn compare(a: Fragment, b: Fragment, other: u32, same: bool, faces: Splits, rows
                 (*state).along |= 1u << i;
             }
         }
+    }
+    // Keep link, key, barrier, winding and budget checks in both modes.
+    @if(bench_contact_reuse)
+    if same && rows.x != rows.y && unchanged(faces,rows.x) && unchanged(faces,rows.y) {
+        eligible++;
+        if SKIP { return 0u; }
     }
     let relation = triangle_contact(a.t,b.t,vec3u(0u,1u,2u),ids,true);
     if relation == UNRESOLVED { return UNKNOWN; }
@@ -208,6 +247,11 @@ fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32, early: bool,
     return result;
 }
 
+// Test a shared row offset table on the measured inputs only. Larger
+// jobs fall back to the cursor without changing their acceptance limits.
+@if(bench_piece_prefix)
+var<workgroup> ends: array<u32,1024>;
+
 public fn verify(index: u32, surfaces: Prepared, prior: Refinements, faces: Splits,
         output: ptr<storage,array<Neighbors>,read_write>, ctx: WorkgroupContext) -> RefinementReport {
     return verify_scheduled(index,surfaces,prior,faces,output,true,true,ctx);
@@ -266,6 +310,23 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
     var first = INVALID;
     var second = INVALID;
     var tests = 0u;
+    @if(bench_piece_prefix)
+    var ordinal = ctx.index;
+    @if(bench_piece_prefix)
+    let indexed = striped && r.status == SPLIT && r.faces_a+r.faces_b <= 1024u;
+    @if(bench_piece_prefix)
+    {
+        var offset = 0u;
+        for (var block = 0u; block < 1024u; block += WORKGROUP_SIZE) {
+            let row = block+ctx.index;
+            var value = 0u;
+            if indexed && row < r.faces_a+r.faces_b { value = (*faces)[r.base+row].count; }
+            let scan = inclusive_scan_sum_total(value,ctx);
+            if row < 1024u { ends[row] = offset+scan.through; }
+            offset += scan.total;
+        }
+        workgroupBarrier();
+    }
     var budget = 262144u;
     var exhausted = 0u;
     if r.status == SPLIT && crack != INVALID {
@@ -278,6 +339,19 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
         var i = select(ctx.index,0u,striped);
         var k = select(0u,ctx.index,striped);
         loop {
+            @if(bench_piece_prefix)
+            if indexed {
+                if ordinal >= total { break; }
+                i = 0u;
+                var hi = end;
+                while i < hi {
+                    let mid = (i+hi)/2u;
+                    if ends[mid] <= ordinal { i = mid+1u; } else { hi = mid; }
+                }
+                k = ordinal;
+                if i > 0u { k -= ends[i-1u]; }
+                ordinal += WORKGROUP_SIZE;
+            }
             while i < end {
                 let count = (*faces)[r.base+i].count;
                 if k < count { break; }

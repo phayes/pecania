@@ -35,6 +35,8 @@ pub(super) struct Defaults {
     pub(super) smooth: Pipeline<super::ReportKernel>,
     pub(super) normals: Pipeline<super::ReportKernel>,
     pub(super) capture_surface: Pipeline<super::ReportKernel>,
+    #[cfg(feature = "workgroup-bench")]
+    pub(super) contact_experiment: bool,
     pub(super) prepared: [Pipeline<super::ReportKernel>; super::prepared::STAGE_COUNT],
     pub(super) project_vertices: Pipeline<super::ReportKernel>,
     pub(super) publish_projection: Pipeline<super::ReportKernel>,
@@ -95,6 +97,8 @@ impl Runtime {
             smooth: OnceLock::new(),
             normals: OnceLock::new(),
             capture_surface: OnceLock::new(),
+            #[cfg(feature = "workgroup-bench")]
+            contact_experiment: false,
             prepared: Default::default(),
             project_vertices: OnceLock::new(),
             publish_projection: OnceLock::new(),

@@ -72,13 +72,14 @@ adds [prepared point queries](docs/prepared_geometry.md#query-a-snapshot)
 using that same capture. A broader verification sweep remains open.
 The [smoothing comparison](docs/smoothing_comparison.md)
 showed why a local quality check matters even when aggregate error improves.
-[Phases 3.6a–h](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
+[Phases 3.6a–i](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
 are complete on Metal. [Two nine-cut tests](docs/repeated_booleans.md)
 use the published boundary at each step. [Measurements](docs/boolean_benchmarks.md)
 show the cost of single-part cuts, independent batches and validation.
-Next, [3.6i](docs/boolean_verification_plan.md) targets the cost of
-verifying Boolean cuts within a single workgroup. Checkpoint B will use
-the remaining bottlenecks to decide whether to resume general device work. The
+[3.6i](docs/boolean_verification.md) cut the 64-sided bore from about
+1.27 s to 0.24 s on an M1 Max with one workgroup per pair and exact
+predicates. **Checkpoint B is next.** Include recapture and output
+checks when comparing the remaining bottlenecks with device workloads. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
 still needs hardware.
 
@@ -90,7 +91,7 @@ still needs hardware.
 | 4 | Phase 3.5b complete on Metal | Compared greedy and concurrent [3D simplification](docs/surface_simplification.md) with hard constraints and scalar error. |
 | 5 | Phase 3.5c | Remesh toward a target edge length and measure shape and surface error. |
 | 6 | [Phases 3.6a–h](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs) complete on Metal | Verified direct mesh Booleans, repeated cuts and preparation reuse. Compared extraction, smooth blending and closing. |
-| 7 | [3.6i. Faster direct mesh Booleans](docs/boolean_verification_plan.md) | Balance verification within one workgroup, reject distant pairs early and measure reuse of prepared solid checks. |
+| 7 | [3.6i. Faster direct mesh Booleans](docs/boolean_verification.md) complete on Metal | Balanced fragments in one workgroup, culled distant boxes and measured reuse of prepared solid checks. |
 | 8 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
 | 9 | [Resume Phase 4 if justified](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
 
@@ -761,14 +762,14 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
   geometry, topology and attributes at every step. [Timing, memory and
   measured drift](docs/boolean_benchmarks.md) cover reuse, retries,
   batch size and validation limits. Keep the public direct path exact.
-- [ ] **3.6i. [Faster direct mesh Booleans in one workgroup](docs/boolean_verification_plan.md).**
-  - [ ] Reproduce the pilot and time each stage on fresh, reused and
-    repeated cuts. Compare both successful results and refusals.
-  - [ ] Balance fragments across lanes, reject disjoint boxes earlier
-    and check work limits in both verification and classification.
-  - [ ] Measure safe reuse of same-input contact checks. Decide whether
-    BVH traversal, output reuse, certified `f32` filters or bounded repair
-    merit further work. Require valid geometry for every published result.
+- [x] **3.6i. [Faster direct mesh Booleans in one workgroup](docs/boolean_verification.md).**
+  - [x] Compared fresh, reused and repeated cuts with the original
+    shaders in two 21-round runs. Checked successes and refusals.
+  - [x] Balanced fragments across lanes, rejected disjoint boxes earlier
+    and bounded verification and classification separately.
+  - [x] Measured contact reuse on unchanged input faces. Recorded
+    [decisions for Checkpoint B](docs/boolean_verification.md#what-to-do-next)
+    on traversal, repeated checks, filters, repair and tolerance.
 - [ ] **Checkpoint B, after 3.6i.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and

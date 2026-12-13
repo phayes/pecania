@@ -74,16 +74,27 @@ impl Kernel {
         name: &str,
         config: Option<WorkgroupConfig>,
     ) -> Self {
+        Self::specialized(device, module, name, config, &[])
+    }
+
+    pub fn specialized(
+        device: &wgpu::Device,
+        module: &wgpu::ShaderModule,
+        name: &str,
+        config: Option<WorkgroupConfig>,
+        overrides: &[(&str, f64)],
+    ) -> Self {
         let names = config
             .map(|cfg| {
                 cfg.pipeline_constants(&wesl::mangler::EscapeMangler)
                     .unwrap()
             })
             .unwrap_or_default();
-        let constants: Vec<_> = names
+        let mut constants: Vec<_> = names
             .iter()
             .map(|(name, value)| (name.as_str(), *value))
             .collect();
+        constants.extend_from_slice(overrides);
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some(name),
             module,

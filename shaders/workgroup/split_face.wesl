@@ -134,6 +134,20 @@ public fn split_face(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         }
         out.pieces[0] = vec4u(0u,1u,2u,flags);
         out.count = 1u;
+        // Experiment only. The stamp records identity in this immutable
+        // allocation and row. The verifier must also bind the certificate.
+        @if(bench_contact_reuse)
+        {
+            let source = array(t.a,t.b,t.c);
+            var same = flags == 0u;
+            for (var k = 0u; k < 3u; k++) {
+                let c = out.corners[k];
+                same = same && corner_key(c)[side] == f.vertices[k]
+                    && corner_key(c)[1u-side] == INVALID
+                    && all(bitcast<vec3u>(c.position) == bitcast<vec3u>(source[k]));
+            }
+            out.reserved = select(0u,select(r.job.epoch_a,r.job.epoch_b,side != 0u),same);
+        }
         return out;
     }
     let area = abs(t.area);

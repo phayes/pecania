@@ -812,6 +812,28 @@ impl ReportKernel {
         source: &str,
         overrides: &[(&str, f64)],
     ) -> Result<Self, SetupError> {
+        Self::with_layout(
+            device,
+            op,
+            lanes,
+            source,
+            overrides,
+            op.slots(),
+            op.workgroup_bytes(lanes),
+        )
+    }
+
+    // The opt-in experiments can have extra storage bindings or a
+    // shared prefix table even though their report layout is unchanged.
+    fn with_layout(
+        device: &wgpu::Device,
+        op: Operation,
+        lanes: u32,
+        source: &str,
+        overrides: &[(&str, f64)],
+        bindings: u64,
+        shared_bytes: u64,
+    ) -> Result<Self, SetupError> {
         let limits = device.limits();
         if lanes == 0 {
             return Err(SetupError::ZeroLanes);
@@ -827,23 +849,23 @@ impl ReportKernel {
         )?;
         require(
             "workgroup bytes",
-            op.workgroup_bytes(lanes),
+            shared_bytes,
             u64::from(limits.max_compute_workgroup_storage_size),
         )?;
         require(
             "storage bindings",
-            op.slots(),
+            bindings,
             u64::from(limits.max_storage_buffers_per_shader_stage),
         )?;
         require("bind groups", 1, u64::from(limits.max_bind_groups))?;
         require(
             "bindings per group",
-            op.slots(),
+            bindings,
             u64::from(limits.max_bindings_per_bind_group),
         )?;
         require(
             "non-sampler bindings",
-            op.slots(),
+            bindings,
             u64::from(limits.max_non_sampler_bindings),
         )?;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {

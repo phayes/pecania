@@ -17,9 +17,8 @@ They published no live output at the failed step. Across these tests we
 observed zero invalid publications. Neither a larger
 deviation allowance nor a faster path waives the validity checks.
 
-The [3.6i plan](boolean_verification_plan.md) investigates the cost of
-verifying the split in one workgroup. Its pilot uses a separate timing
-protocol and leaves the results below unchanged.
+See the [3.6i measurements](boolean_verification.md) for the faster
+single-workgroup verifier. The results below use the 3.6h schedule.
 
 ![Wall time against geometric error](boolean_timings.svg)
 

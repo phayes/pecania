@@ -14,6 +14,8 @@ pub struct Intersections {
     descriptors: wgpu::Buffer,
     triangles: wgpu::Buffer,
     features: wgpu::Buffer,
+    #[cfg(feature = "workgroup-bench")]
+    solid_reports: wgpu::Buffer,
     candidates: ReportPass<PairReport>,
     exact: ReportPass<PairReport>,
     pairs: wgpu::Buffer,
@@ -243,6 +245,8 @@ impl PackedSolids {
             descriptors: self.descriptors.clone(),
             triangles: self.triangles.clone(),
             features: self.features.clone(),
+            #[cfg(feature = "workgroup-bench")]
+            solid_reports: self.reports.clone(),
             candidates,
             exact,
             pairs,
@@ -285,6 +289,10 @@ pub struct Refinement {
     descriptors: wgpu::Buffer,
     split: ReportPass<RefinementReport>,
     verify: ReportPass<RefinementReport>,
+    /// Directed contact predicates eligible for reuse, per pair.
+    #[cfg(feature = "workgroup-bench")]
+    #[doc(hidden)]
+    pub eligible_contacts: Option<wgpu::Buffer>,
     links: wgpu::Buffer,
     faces: wgpu::Buffer,
 }
@@ -317,24 +325,50 @@ impl Intersections {
             None,
         )?;
         let links = storage(device, "piece neighbors", slots * Refinement::LINK_BYTES);
-        let verify = Stage::Verify.kernel(&self.defaults)?.bind_rows(
-            count,
-            count.into(),
-            [
-                input("descriptors", &self.descriptors),
-                input("split reports", split.reports()),
-                input("split faces", &faces),
-                input("piece neighbors", &links),
-            ],
-            None,
-            None,
-        )?;
+        let kernel = Stage::Verify.kernel(&self.defaults)?;
+        let inputs = [
+            input("descriptors", &self.descriptors),
+            input("split reports", split.reports()),
+            input("split faces", &faces),
+            input("piece neighbors", &links),
+        ];
+        #[cfg(feature = "workgroup-bench")]
+        let eligible_contacts = self
+            .defaults
+            .contact_experiment
+            .then(|| storage(device, "eligible contacts", u64::from(count.max(1)) * 4));
+        let verify = {
+            #[cfg(feature = "workgroup-bench")]
+            if let Some(eligible) = &eligible_contacts {
+                let [a, b, c, d] = inputs;
+                kernel.bind_rows(
+                    count,
+                    count.into(),
+                    [
+                        a,
+                        b,
+                        c,
+                        d,
+                        input("solid reports", &self.solid_reports),
+                        input("eligible contacts", eligible),
+                    ],
+                    None,
+                    None,
+                )?
+            } else {
+                kernel.bind_rows(count, count.into(), inputs, None, None)?
+            }
+            #[cfg(not(feature = "workgroup-bench"))]
+            kernel.bind_rows(count, count.into(), inputs, None, None)?
+        };
         Ok(Refinement {
             defaults: self.defaults.clone(),
             descriptors: self.descriptors.clone(),
             split,
             faces,
             verify,
+            #[cfg(feature = "workgroup-bench")]
+            eligible_contacts,
             links,
         })
     }

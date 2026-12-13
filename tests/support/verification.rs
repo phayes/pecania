@@ -166,7 +166,111 @@ struct Snapshot {
         BooleanReport,
     )>,
 }
-fn snapshot(lab: &Lab, set: &Classified, out: &[Output]) -> Snapshot {
+// Reconstruct directed work from live stored coordinates outside timing.
+// Each box belongs to one original row and to one fragment ordinal.
+fn audit(id: &str, job: usize, words: &mut [u32], r: RefinementReport, count: Option<u32>) {
+    let mut pieces = Vec::new();
+    let mut untouched = 0;
+    let rows = r.faces[0] + r.faces[1];
+    for i in 0..rows {
+        let row = &mut words[(r.base + i) as usize * 368..][..368];
+        let side = usize::from(i >= r.faces[0]);
+        let identity = row[364] == 3
+            && row[365] == 1
+            && row[192..196] == [0, 1, 2, 0]
+            && (0..3).all(|k| row[8 * k + 7 - 4 * side] == u32::MAX);
+        // Only the experimental producer sets the reserved epoch stamp.
+        let epoch = [r.job.epoch_a, r.job.epoch_b][side];
+        assert_eq!(
+            row[367],
+            if count.is_some() && identity {
+                epoch
+            } else {
+                0
+            }
+        );
+        row[367] = 0;
+        untouched += u32::from(identity);
+        for k in 0..row[365] as usize {
+            let mut low = [f32::INFINITY; 3];
+            let mut high = [f32::NEG_INFINITY; 3];
+            let mut keys = [[0; 2]; 3];
+            for (j, key) in keys.iter_mut().enumerate() {
+                let c = 8 * row[192 + 4 * k + j] as usize;
+                *key = [row[c + 3], row[c + 7]];
+                for axis in 0..3 {
+                    let v = f32::from_bits(row[c + axis]);
+                    low[axis] = low[axis].min(v);
+                    high[axis] = high[axis].max(v);
+                }
+            }
+            keys.sort_unstable();
+            pieces.push((i as usize, side, identity, low, high, keys));
+        }
+    }
+    let mut visits = [0; 64];
+    let mut old = [0; 64];
+    let mut new = [0; 256];
+    let mut eligible = 0;
+    let mut contacts = 0;
+    for (i, (row, side, original, lo, hi, keys)) in pieces.iter().enumerate() {
+        visits[row % 64] += pieces.len() - 1;
+        for (j, (_, other, intact, min, max, ids)) in pieces.iter().enumerate() {
+            if i == j || (0..3).any(|k| hi[k] < min[k] || max[k] < lo[k]) {
+                continue;
+            }
+            old[row % 64] += 1;
+            new[i % 256] += 1;
+            contacts += u32::from(keys != ids);
+            eligible += u32::from(side == other && *original && *intact);
+        }
+    }
+    assert_eq!(new.iter().sum::<u32>(), r.checks);
+    if let Some(count) = count {
+        assert_eq!(count, eligible, "{id} job {job}");
+    }
+    let n = pieces.len();
+    eprintln!(
+        "WORK,{id},{job},{rows},{untouched},{n},{},{},{contacts},{eligible},{},{},{},{}",
+        n * n - n,
+        r.checks,
+        visits.iter().max().unwrap(),
+        n.div_ceil(256) * n.saturating_sub(1),
+        old.iter().max().unwrap(),
+        new.iter().max().unwrap()
+    );
+}
+
+fn contact_shader(root: &str, name: &str) -> String {
+    variant_shader(root, name, "bench_contact_reuse")
+}
+fn variant_shader(root: &str, name: &str, feature: &str) -> String {
+    let mut resolver = wesl::resolver::StandardResolver::new(root);
+    for package in mopmesh::shader_packages() {
+        resolver.add_package(package);
+    }
+    let mut compiler = wesl::Compiler::default();
+    compiler.options.features.set(feature, true);
+    compiler
+        .with_resolver(resolver)
+        .compile_module(&format!("package::{name}").parse().unwrap())
+        .unwrap_or_else(|e| panic!("link {name}: {e}"))
+        .to_string()
+}
+
+fn experiment(d: &wgpu::Device, skip: bool) -> mopmesh::workgroup::gpu::Runtime {
+    let split = contact_shader(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
+        "kernels::prepared_corefine",
+    );
+    let verify = contact_shader(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shaders"),
+        "verify_reuse",
+    );
+    benchmark::contact_experiment(d, &split, &verify, skip).unwrap()
+}
+
+fn snapshot(lab: &Lab, set: &Classified, out: &[Output], id: &str) -> Snapshot {
     let e = lab.d.create_command_encoder(&Default::default());
     let mut words = app::finish(
         &lab.d,
@@ -179,6 +283,19 @@ fn snapshot(lab: &Lab, set: &Classified, out: &[Output]) -> Snapshot {
             set.pair.sides(),
         ],
     );
+    let counts = set.split.eligible_contacts.as_ref().map(|buffer| {
+        let e = lab.d.create_command_encoder(&Default::default());
+        app::finish(&lab.d, &lab.q, e, &[buffer])
+    });
+    for (job, o) in out.iter().enumerate() {
+        audit(
+            id,
+            job,
+            &mut words,
+            o.split,
+            counts.as_ref().map(|v| v[job]),
+        );
+    }
     let reports = out
         .iter()
         .map(|o| {
@@ -305,7 +422,7 @@ impl Case {
             let peak = input_bytes(&f.shapes)
                 + operation(out.len() as u32, f.candidates, src.slots, f.capacity, false);
             eprintln!("ALLOCATION,{id},{peak}");
-            snapshot(lab, &set, &out)
+            snapshot(lab, &set, &out, id)
         })
     }
 }
@@ -320,6 +437,8 @@ fn nine(lab: &Lab, timer: &Timer, id: &str, carved: bool, warm: bool) -> Vec<Sna
     let mut previous = None;
     let mut cutters = None;
     let mut snapshots = vec![];
+    let mut peak = 0;
+    let capacity = if carved { 2048 } else { 1024 };
     let mut n = slab.faces.len() as u32;
     for (step, tool) in tools.iter().enumerate() {
         let start = timer.start();
@@ -329,7 +448,7 @@ fn nine(lab: &Lab, timer: &Timer, id: &str, carved: bool, warm: bool) -> Vec<Sna
             None => source(lab, std::slice::from_ref(&slab), &mut e).solid,
             Some(previous) => recapture(previous, n, &mut e),
         };
-        let (set, _) = chain::pair(
+        let (set, packed) = chain::pair(
             lab,
             &current,
             &cutters.solid,
@@ -337,13 +456,7 @@ fn nine(lab: &Lab, timer: &Timer, id: &str, carved: bool, warm: bool) -> Vec<Sna
             n + tool.faces.len() as u32,
             &mut e,
         );
-        let (out, published) = lab.publish(
-            &set,
-            Op::Difference,
-            if carved { 2048 } else { 1024 },
-            e,
-            true,
-        );
+        let (out, published) = lab.publish(&set, Op::Difference, capacity, e, true);
         timer
             .stop(lab, start, false)
             .report(&format!("{id}_{}", step + 1), &out);
@@ -362,10 +475,23 @@ fn nine(lab: &Lab, timer: &Timer, id: &str, carved: bool, warm: bool) -> Vec<Sna
             assert!((o.volume - (2304. - 16. * (step + 1) as f64)).abs() < 1e-4);
         }
         if warm {
-            snapshots.push(snapshot(lab, &set, &out));
+            let slots = n + tool.faces.len() as u32;
+            let prior = if previous.is_some() {
+                let old = super::destination(1, capacity);
+                super::published(&old) + super::prepare_bytes(&old, n)
+            } else {
+                0
+            };
+            peak = peak.max(prior + packed + operation(1, 8 * slots, slots, capacity, true));
+            snapshots.push(snapshot(lab, &set, &out, &format!("{id}_{}", step + 1)));
         }
         n = o.boolean.faces;
         previous = Some(published);
+    }
+    if warm {
+        // Use the same conservative input and published-buffer charges as 3.6h.
+        peak += input_bytes(std::slice::from_ref(&slab)) + input_bytes(&tools) + 32;
+        eprintln!("ALLOCATION,{id},{peak}");
     }
     snapshots
 }
@@ -390,6 +516,21 @@ fn profile() {
     let mut variants = modes
         .split(',')
         .map(|mode| {
+            if mode == "prefix256" {
+                let verify = variant_shader(
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
+                    "kernels::prepared_verify",
+                    "bench_piece_prefix",
+                );
+                return (
+                    mode.to_owned(),
+                    Lab {
+                        runtime: benchmark::prefix256(&d, &verify).unwrap(),
+                        d: d.clone(),
+                        q: q.clone(),
+                    },
+                );
+            }
             if mode == "original" {
                 let root =
                     std::env::var("MOPMESH_BASELINE").expect("set the baseline shader directory");
@@ -404,11 +545,15 @@ fn profile() {
                     },
                 );
             }
-            if mode == "default" {
+            if matches!(mode, "default" | "count" | "skip") {
                 return (
                     mode.to_owned(),
                     Lab {
-                        runtime: mopmesh::workgroup::gpu::Runtime::new(&d),
+                        runtime: if mode == "default" {
+                            mopmesh::workgroup::gpu::Runtime::new(&d)
+                        } else {
+                            experiment(&d, mode == "skip")
+                        },
                         d: d.clone(),
                         q: q.clone(),
                     },
@@ -540,7 +685,7 @@ fn lane_ownership_and_refusals() {
         let set = lab.classify(&src, true, &mut e);
         let out = lab.select(&set, Op::Difference, f.capacity, e);
         super::super::check_bore(&out[0], &ring(8));
-        let got = snapshot(&lab, &set, &out);
+        let got = snapshot(&lab, &set, &out, "width");
         if let Some(old) = &reference {
             assert!(old == &got);
         } else {
@@ -615,5 +760,81 @@ fn lane_ownership_and_refusals() {
             assert_eq!(o.boolean.status, S::Valid);
             assert_eq!(o.components, 182);
         }
+    }
+}
+
+// Replay on a detached copy with no certificate, stale stamps and a stale
+// pair. Exercise both the count-only and actual skip pipelines.
+#[test]
+#[ignore = "requires Metal"]
+fn contact_reuse_needs_the_current_certificate_and_identity() {
+    use mopmesh::workgroup::RefinementStatus as R;
+    use workgroup::config::WorkgroupConfig;
+    let (d, q) = device();
+    let lab = Lab {
+        runtime: experiment(&d, false),
+        d,
+        q,
+    };
+    let f = Case::Disjoint.fixture();
+    let src = lab.operands(&f.shapes, &f.jobs, f.candidates);
+    let mut e = lab.d.create_command_encoder(&Default::default());
+    let set = lab.classify(&src, true, &mut e);
+    let input = app::finish(&lab.d, &lab.q, e, &[set.split.reports(), set.split.faces()]);
+    let (report, rows) = input.split_at(16);
+    let valid = RefinementReport::from_bytes(bytemuck::cast_slice(report)).unwrap();
+    assert_eq!(valid.status, R::Verified);
+    let mut prior = report.to_vec();
+    prior[4] = 1; // successful SPLIT
+    prior[14] = 0;
+    let code = contact_shader(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shaders"),
+        "verify_reuse",
+    );
+    let module = lab.d.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("contact reuse audit"),
+        source: wgpu::ShaderSource::Wgsl(code.into()),
+    });
+    for skip in [false, true] {
+        let mut prior = prior.clone();
+        let kernel = app::Kernel::specialized(
+            &lab.d,
+            &module,
+            "prepared_verify",
+            Some(WorkgroupConfig::linear(256).with_scratch_words(256)),
+            &[("1004", u32::from(skip) as f64)],
+        );
+        let counts = set.split.eligible_contacts.as_ref().unwrap();
+        let run = |prior: &[u32], rows: &[u32], cert: &wgpu::Buffer| {
+            let pass = kernel.bind(&[
+                (0, src.solid.surface().descriptors()),
+                (1, &app::storage(&lab.d, "prior", prior)),
+                (2, &app::storage(&lab.d, "rows", rows)),
+                (3, set.split.links()),
+                (4, cert),
+                (5, counts),
+                (6, set.split.reports()),
+            ]);
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            pass.encode(&mut e, 1u32);
+            let words = app::finish(&lab.d, &lab.q, e, &[set.split.reports(), counts]);
+            (
+                RefinementReport::from_bytes(bytemuck::cast_slice(&words[..16])).unwrap(),
+                words[16],
+            )
+        };
+        let cert = src.solid.reports();
+        assert!(valid.checks > 0);
+        assert_eq!(run(&prior, rows, cert), (valid, valid.checks));
+        let absent = app::storage(&lab.d, "uncertified", &[0u32; 16]);
+        assert_eq!(run(&prior, rows, &absent), (valid, 0));
+        let mut stale = rows.to_vec();
+        for row in stale.as_chunks_mut::<368>().0 {
+            row[367] = row[367].wrapping_add(1);
+        }
+        assert_eq!(run(&prior, &stale, cert), (valid, 0));
+        prior[2] += 1;
+        let (invalid, n) = run(&prior, rows, cert);
+        assert_eq!((invalid.status, invalid.pieces, n), (R::Stale, [0, 0], 0));
     }
 }
