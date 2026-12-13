@@ -180,7 +180,22 @@ fn main() {
     });
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let mut shaders = String::from("&[\n");
-    for (name, path, read_only) in runtime.chain(kernels) {
+    let variants = [(
+        "verify_indexed",
+        "verify",
+        &["indexed_verify", "adaptive_verify"][..],
+    )];
+    let extra = variants
+        .iter()
+        .filter(|_| enabled("CARGO_FEATURE_WORKGROUP_GPU"))
+        .map(|(name, kernel, _)| {
+            (
+                format!("flat_prepared_{name}"),
+                format!("package::shaders::kernels::prepared_{kernel}"),
+                false,
+            )
+        });
+    for (name, path, read_only) in runtime.chain(kernels).chain(extra) {
         let mut resolver = wesl::resolver::StandardResolver::new(".");
         for package in [&nibe_gpu::nibe_gpu::PACKAGE, &workgroup::workgroup::PACKAGE] {
             resolver.add_package(package);
@@ -188,6 +203,14 @@ fn main() {
         let mut options = wesl::CompileOptions::default();
         if read_only {
             options.features.set("mesh_read_only", true);
+        }
+        for (_, _, features) in variants
+            .iter()
+            .filter(|(suffix, _, _)| name == format!("flat_prepared_{suffix}"))
+        {
+            for feature in *features {
+                options.features.set(*feature, true);
+            }
         }
         let compiled = wesl::Compiler::new(options)
             .with_resolver(resolver)

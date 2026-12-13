@@ -191,7 +191,27 @@ fn compare_lookup() {
     compare(Trial::Blocks);
 }
 
+#[test]
+#[ignore = "opt-in real meshes and strict Metal"]
+fn compare_hybrid() {
+    compare(Trial::Hybrid);
+}
+
+fn verification_runs(lab: &Lab) -> [Runtime; 2] {
+    let counts = std::env::var_os("MOPMESH_COUNTS").is_some();
+    println!("POLICY,{}", if counts { "counts" } else { "guarded" });
+    [
+        lab.runtime.clone(),
+        if counts {
+            super::super::super::super::schedule(Runtime::new(&lab.d), "counts")
+        } else {
+            Runtime::with_adaptive_verification(&lab.d)
+        },
+    ]
+}
+
 enum Trial {
+    Hybrid,
     Repair,
     Wide,
     Blocks,
@@ -261,7 +281,10 @@ fn compare(trial: Trial) {
     let timer = Timer::new(&lab.d);
     let wide = matches!(trial, Trial::Wide);
     let blocks = matches!(trial, Trial::Blocks);
-    let (runs, modes, series) = if wide {
+    let hybrid = matches!(trial, Trial::Hybrid);
+    let (runs, modes, series) = if hybrid {
+        (verification_runs(&lab), ["scan", "hybrid"], "HYBRID")
+    } else if wide {
         let expanded = wider(&lab);
         ([lab.runtime.clone(), expanded], ["24", "32"], "WIDE")
     } else if matches!(trial, Trial::Retile) {
@@ -316,7 +339,7 @@ fn compare(trial: Trial) {
                 .each_ref()
                 .map(|s| lab.run(s, Op::Difference, cap, false).pop().unwrap());
             let [old, new] = &warm;
-            if blocks {
+            if blocks || hybrid {
                 same_lookup(old, new, tag);
             }
             if old.pairs.status != super::PairStatus::Intersections {
@@ -324,6 +347,14 @@ fn compare(trial: Trial) {
                 continue;
             }
             assert_eq!(old.pairs.count, new.pairs.count);
+            if hybrid {
+                println!(
+                    "ROWS,{tag},{},{},{}",
+                    src[0].slots,
+                    old.split.pieces.iter().sum::<u32>(),
+                    old.split.checks
+                );
+            }
             if matches!(trial, Trial::Retile) {
                 println!(
                     "RETRIED,{tag},{:?},{:?},{},{}",
@@ -403,6 +434,16 @@ fn compare(trial: Trial) {
 #[test]
 #[ignore = "opt-in real meshes and strict Metal"]
 fn batched_lookup() {
+    batched(false);
+}
+
+#[test]
+#[ignore = "opt-in real meshes and strict Metal"]
+fn batched_hybrid() {
+    batched(true);
+}
+
+fn batched(hybrid: bool) {
     if std::env::var_os("MOPMESH_CORPUS").is_none() {
         return;
     }
@@ -429,9 +470,19 @@ fn batched_lookup() {
         }
     });
     let timer = Timer::new(&lab.d);
-    let runs = [splitter(&lab, "bench_linear_scan"), lab.runtime.clone()];
+    let (runs, modes) = if hybrid {
+        (verification_runs(&lab), ["scan", "hybrid"])
+    } else {
+        (
+            [splitter(&lab, "bench_linear_scan"), lab.runtime.clone()],
+            ["linear", "blocks"],
+        )
+    };
     let repeats = std::env::var("MOPMESH_DIAGONALS").map_or(0, |x| x.parse::<usize>().unwrap());
-    println!("BATCH,batch,pairs,mode,repeat,wall,split");
+    println!(
+        "BATCH,batch,pairs,mode,repeat,wall,{}",
+        if hybrid { "verify" } else { "split" }
+    );
     let a = Shape::default().block([0.; 3], [2.; 3], false);
     let b = Shape::default().block([1., 0.5, 0.25], [3., 2.5, 2.25], false);
     let (n, _, _) = sat::contacts(&a, &b);
@@ -476,9 +527,9 @@ fn batched_lookup() {
                 println!(
                     "BATCH,{batch},{},{},{round},{:.6},{:.6}",
                     chunk.len(),
-                    ["linear", "blocks"][m],
+                    modes[m],
                     sample.wall,
-                    sample.split
+                    if hybrid { sample.verify } else { sample.split }
                 );
             }
         }

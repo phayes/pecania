@@ -3,8 +3,10 @@
 **Current default.** The verifier scans all rows and shares exact
 contact by fragment ID. The production shader and the benchmark's
 `default` now use the schedule called `once` in the original measurements.
-Use `directed` for the two-sided reference. Indexed variants remain
-experiments. See the [failure contract](corefinement.md) for behavior
+Use `directed` for the two-sided reference. For spatially ordered
+inputs, [guarded BVH selection](boolean_adaptive.md) is now available
+through `Runtime::with_adaptive_verification`. The count-only policies
+below are experimental. See the [failure contract](corefinement.md) for behavior
 at a limit. The historical CSV files retain their original labels.
 
 ## 2a. Where the time goes

@@ -119,7 +119,7 @@ impl Experiment {
                 ROOT,
                 "seam_verify",
                 &[
-                    "bench_indexed_verify",
+                    "indexed_verify",
                     "bench_legacy_index_budget",
                     "bench_directed_contact",
                 ],

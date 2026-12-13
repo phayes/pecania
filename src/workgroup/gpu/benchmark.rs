@@ -27,6 +27,13 @@ pub fn reference(
     Ok(runtime)
 }
 
+pub fn guarded(mut runtime: Runtime) -> Runtime {
+    let defaults = std::sync::Arc::get_mut(&mut runtime.0).expect("private runtime");
+    assert!(defaults.indexed_experiment.is_none() && !defaults.contact_experiment);
+    defaults.adaptive_verifier = Some(Default::default());
+    runtime
+}
+
 pub fn runtime(
     device: &wgpu::Device,
     lanes: u32,

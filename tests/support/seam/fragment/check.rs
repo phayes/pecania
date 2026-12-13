@@ -182,15 +182,17 @@ fn check(lab: &Lab, modes: &[Schedule], data: &Replay, name: &str) {
         assert!(audit.links == data.links, "link mismatch on {name}");
         let n = data.report.faces.iter().sum::<u32>();
         let by_scan = mode.path == Traversal::Adaptive
-            && (n < 1024 || data.report.pieces.iter().sum::<u32>() > 2 * n);
+            && (n < 1024
+                || data.report.pieces.iter().sum::<u32>() > 2 * n
+                || matches!(name, "tile4_3" | "shuffled"));
         let uses_tree = mode.path != Traversal::Scan && !by_scan;
         if mode.path == Traversal::Adaptive {
             match name {
-                "Pocket" | "MixedLoop" | "tile4_3" => assert!(audit.steps > 0),
+                "Pocket" | "MixedLoop" | "tile8_11" => assert!(audit.steps > 0),
                 "ManyBores" | "bore64_32" | "Padded" | "tile4_1" => assert_eq!(audit.steps, 0),
                 _ => {}
             }
-            if name == "tile4_3" {
+            if name == "tile8_11" {
                 // Too few nodes for either tree. The same kernel must
                 // now run the scan, retaining the identical link table.
                 let missing = app::storage(&lab.d, "short index", &[0u32; 16]);
@@ -239,7 +241,7 @@ fn check(lab: &Lab, modes: &[Schedule], data: &Replay, name: &str) {
 fn index_binding_uses_both_capacity_bounds() {
     let (d, q) = device();
     let lab = Lab {
-        runtime: super::super::super::schedule(Runtime::new(&d), "hybrid"),
+        runtime: Runtime::with_adaptive_verification(&d),
         d,
         q,
     };
@@ -269,9 +271,40 @@ fn index_binding_uses_both_capacity_bounds() {
 
 #[test]
 #[ignore = "strict Metal"]
+fn indexed_verification_rejects_recapture() {
+    let (d, q) = device();
+    let lab = Lab {
+        runtime: Runtime::with_adaptive_verification(&d),
+        d,
+        q,
+    };
+    let f = Case::Tiled(8, 11).fixture();
+    let data = capture(&lab, &f.shapes, f.candidates, false);
+    assert!(data.split.benchmark_index_bound());
+    let mut e = lab.d.create_command_encoder(&Default::default());
+    data.solid.surface().encode(&mut e);
+    data.split.benchmark_verify(&mut e);
+    let words = app::finish(&lab.d, &lab.q, e, &[data.split.reports()]);
+    let stale = RefinementReport::from_bytes(bytemuck::cast_slice(&words)).unwrap();
+    assert_eq!(stale.status, R::Stale);
+    assert_eq!(stale.pieces, [0; 2]);
+}
+
+#[test]
+#[ignore = "strict Metal"]
 fn ordered_candidates() {
     let (d, q) = device();
     let modes = schedules(&d);
+    let guarded = Lab {
+        runtime: Runtime::with_adaptive_verification(&d),
+        d: d.clone(),
+        q: q.clone(),
+    };
+    let compare_shipped = |shapes: &[Shape], candidates, scan: &Replay| {
+        let actual = capture(&guarded, shapes, candidates, false);
+        assert_eq!(actual.report, scan.report);
+        assert_eq!(actual.links, scan.links);
+    };
     let mut lab = Lab {
         runtime: Runtime::new(&d),
         d,
@@ -285,6 +318,7 @@ fn ordered_candidates() {
         Case::Padded,
         Case::Tiled(4, 1),
         Case::Tiled(4, 3),
+        Case::Tiled(8, 11),
         Case::ManyBores,
         Case::Disjoint,
         Case::Pocket,
@@ -292,6 +326,25 @@ fn ordered_candidates() {
         let f = case.fixture();
         let data = capture(&lab, &f.shapes, f.candidates, false);
         check(&lab, &modes, &data, &case.name());
+        if matches!(case, Case::Tiled(8, 11) | Case::Padded) {
+            compare_shipped(&f.shapes, f.candidates, &data);
+        }
+        if matches!(case, Case::Tiled(8, 11)) {
+            // Same geometry and fragment counts, different BVH locality.
+            let mut shuffled = f.shapes;
+            for shape in &mut shuffled {
+                let n = shape.faces.len();
+                let faces = shape.faces.clone();
+                assert_ne!(n % 101, 0); // prime stride makes a permutation
+                for (i, face) in shape.faces.iter_mut().enumerate() {
+                    *face = faces[i * 101 % n];
+                }
+            }
+            let reordered = capture(&lab, &shuffled, f.candidates, false);
+            assert_eq!(reordered.report.pieces, data.report.pieces);
+            check(&lab, &modes, &reordered, "shuffled");
+            compare_shipped(&shuffled, f.candidates, &reordered);
+        }
     }
     let block = Shape::default().block([8.; 3], [10.; 3], false);
     let twins = capture(&lab, &[block.clone(), block], 144, false);

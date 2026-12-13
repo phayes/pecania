@@ -31,6 +31,10 @@ def batches(log, names, cases):
         raise ValueError("Different batch fixtures")
     members = [row[1:] for row in csv.reader(Path(log).read_text().splitlines())
                if row and row[0] == "MEMBER"]
+    yield from batch_rows(samples, members, cases, ("linear", "blocks"), ("wall", "split"))
+
+
+def batch_rows(samples, members, cases, modes, fields):
     groups = [cases[i:i + 8] for i in range(0, len(cases), 8)]
     if len(members) != len(cases) + 32:
         raise ValueError("Missing batch members")
@@ -49,11 +53,11 @@ def batches(log, names, cases):
         data[slot] = sample
     for i, size in enumerate(sizes):
         row = dict(batch=i, pairs=size, source="boxes" if i == len(groups) else "models")
-        for mode in ("linear", "blocks"):
+        for mode in modes:
             runs = [data.pop((i, mode, r)) for r in range(4)]
             if any(int(run["pairs"]) != size for run in runs):
                 raise ValueError(f"Wrong batch size for {i}")
-            for field in ("wall", "split"):
+            for field in fields:
                 row[f"{field}_{mode}_ms"] = timing(runs, field)
         yield row
     if data:

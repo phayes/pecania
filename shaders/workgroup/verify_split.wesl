@@ -238,18 +238,18 @@ fn contained(faces: Splits, row: u32, count: u32) -> bool {
 // or adding E to each current row extremum reaches the source box, using
 // the same expressions as the query. Monotonicity then covers every query
 // touching that row, including rounded endpoints. Fall back on failure.
-@if(bench_indexed_verify)
+@if(indexed_verify)
 @group(0) @binding(4) var<storage,read> verify_nodes: array<BvhNode>;
-@if(bench_indexed_verify)
+@if(indexed_verify)
 @group(0) @binding(5) var<storage,read> verify_sources: array<SourceTriangle>;
-@if(bench_indexed_verify)
+@if(indexed_verify)
 var<private> trees: array<Bvh,2>;
-@if(bench_indexed_verify)
+@if(indexed_verify)
 var<private> radius_bits: u32;
-@if(bench_indexed_verify)
+@if(indexed_verify)
 var<private> node_budget: u32;
 
-@if(bench_indexed_verify)
+@if(indexed_verify)
 fn guard_radius(src: SourceTriangle, box: Box_3d_f32) -> u32 {
     if src.kind != HIT { return INVALID; }
     let old = triangle_bounds(src);
@@ -262,6 +262,29 @@ fn guard_radius(src: SourceTriangle, box: Box_3d_f32) -> u32 {
     return INVALID;
 }
 
+// Cost probe only. Original leaf order can be unrelated to spatial
+// locality. Sample one source box per lane and give each sample a
+// bounded walk of both trees. The ordinary check always starts fresh.
+@if(adaptive_verify && !bench_counts_only)
+fn costly_walk(r:RefinementReport,faces:Splits,lane_id:u32)->u32 {
+    let rows=r.faces_a+r.faces_b;
+    let i=lane_id*rows/WORKGROUP_SIZE;
+    let box=bounds(faces,r.base+i,vec3u(0u,1u,2u));
+    let e=bitcast<f32>(radius_bits);
+    let region=Box_3d_f32(box.low-e,box.high+e);
+    var remaining=clamp(rows/8u,128u,256u);
+    for (var side=0u;side<2u;side++) {
+        let tree=trees[side];
+        var q=bvh_overlap(tree,region);
+        while !q.cursor.done {
+            if remaining==0u || q.cursor.index-tree.offset>=bvh_node_count(tree.count) {return 1u;}
+            remaining--;
+            _=bvh_overlap_step(&q,verify_nodes[q.cursor.index]);
+        }
+    }
+    return 0u;
+}
+
 @if(bench_fragment_trace)
 @group(0) @binding(7) var<storage,read_write> trace: array<vec2u>;
 @if(bench_fragment_trace)
@@ -272,6 +295,8 @@ var<private> contact_calls: u32;
 var<private> trace_slot: u32;
 @if(bench_fragment_trace)
 @id(1008) override TRACE_STEPS: u32 = 262144u;
+@if(bench_fragment_trace && indexed_verify)
+var<private> trace_start: u32;
 
 fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32, early: bool,
                budget: ptr<function,u32>, tests: ptr<function,u32>) -> Check {
@@ -281,19 +306,19 @@ fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32, early: bool,
     let box = triangle_bounds(a.t);
     var next = 0u;
     var indexed = false;
-    @if(bench_indexed_verify)
+    @if(indexed_verify)
     var side = 0u;
-    @if(bench_indexed_verify)
+    @if(indexed_verify)
     let e = bitcast<f32>(select(radius_bits,0u,radius_bits == INVALID));
-    @if(bench_indexed_verify)
+    @if(indexed_verify)
     let region = Box_3d_f32(box.low-e,box.high+e);
-    @if(bench_indexed_verify)
+    @if(indexed_verify)
     var q = bvh_overlap(trees[0],region);
-    @if(bench_indexed_verify)
+    @if(indexed_verify)
     { indexed = radius_bits != INVALID; }
     loop {
         var j: u32;
-        @if(bench_indexed_verify)
+        @if(indexed_verify)
         if indexed {
             if q.cursor.done {
                 if side == 1u { break; }
@@ -416,7 +441,7 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
             r.faces_b != (*surfaces)[r.job.b].capture.faces ||
             !attribute_rows_fit(r.base,r.faces_a+r.faces_b,arrayLength(output)) { r.status = RESOURCE; }
         else {
-            @if(bench_indexed_verify)
+            @if(indexed_verify)
             for (var side = 0u; side < 2u; side++) {
                 let d = (*surfaces)[select(r.job.a,r.job.b,side == 1u)];
                 trees[side] = d.tree;
@@ -424,8 +449,8 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
                         || d.tree.count != d.capture.faces {
                     // A sparse or unavailable index is only a reason
                     // to scan. The job and split checks still apply.
-                    @if(bench_adaptive_verify) { radius_bits = INVALID; }
-                    @if(!bench_adaptive_verify) { fault = 1u; }
+                    @if(adaptive_verify) { radius_bits = INVALID; }
+                    @if(!adaptive_verify) { fault = 1u; }
                 }
             }
             for (var i = ctx.index; i < r.faces_a+r.faces_b; i += WORKGROUP_SIZE) {
@@ -436,7 +461,7 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
                     m == 0u || m > PIECES { fault = 1u; break; }
                 if i < r.faces_a { na += m; } else { nb += m; }
                 if !contained(faces,row,n) { escaped = min(escaped,i); }
-                @if(bench_indexed_verify)
+                @if(indexed_verify)
                 {
                     let d = (*surfaces)[select(r.job.a,r.job.b,i >= r.faces_a)];
                     let f = i-select(0u,r.faces_a,i >= r.faces_a);
@@ -444,8 +469,8 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
                         let src = verify_sources[d.capture.base+f];
                         radius_bits = max(radius_bits,guard_radius(src,bounds(faces,row,vec3u(0u,1u,2u))));
                     } else {
-                        @if(bench_adaptive_verify) { radius_bits = INVALID; }
-                        @if(!bench_adaptive_verify) { fault = 1u; }
+                        @if(adaptive_verify) { radius_bits = INVALID; }
+                        @if(!adaptive_verify) { fault = 1u; }
                     }
                 }
                 for (var k = 0u; k < m; k++) {
@@ -473,20 +498,33 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
     let over = reduce_sum_u32(u32(owned > cap),ctx);
     let crack = reduce_min_u32(escaped,ctx);
     // Keep the exhaustive admission limit even with a spatial index.
-    @if(bench_indexed_verify)
+    @if(indexed_verify)
     {
         radius_bits = reduce_max_u32(radius_bits,ctx);
         node_budget = 262144u;
         // One tree leaf per source row. Short scans and heavily split
         // rows tend to cost less than walking both trees per fragment.
-        @if(bench_adaptive_verify)
+        @if(adaptive_verify)
         if r.faces_a+r.faces_b < 1024u || total > 2u*(r.faces_a+r.faces_b) { radius_bits = INVALID; }
+        @if(adaptive_verify && !bench_counts_only) {
+            var expensive=0u;
+            if r.status==SPLIT && bad==0u && over==0u && crack==INVALID && radius_bits!=INVALID {
+                expensive=costly_walk(r,faces,ctx.index);
+            }
+            // Avoid a divergent tail when even a quarter of sampled
+            // queries exceed the limit. Include probe steps in the cap.
+            if reduce_sum_u32(expensive,ctx)*4u>=WORKGROUP_SIZE {radius_bits=INVALID;}
+            node_budget-=256u;
+        }
     }
     @if(bench_fragment_trace)
     {
         lane = ctx.index;
-        @if(bench_indexed_verify)
-        { node_budget = TRACE_STEPS; }
+        @if(indexed_verify)
+        {
+            node_budget = min(node_budget,TRACE_STEPS);
+            trace_start = node_budget;
+        }
     }
     @if(!bench_legacy_index_budget)
     if r.status == SPLIT && over != 0u { r.status = LIMIT; }
@@ -560,8 +598,8 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
     @if(bench_fragment_trace)
     {
         trace[ctx.index] = vec2u(tests,contact_calls);
-        @if(bench_indexed_verify)
-        { trace[WORKGROUP_SIZE+ctx.index] = vec2u(radius_bits,TRACE_STEPS-node_budget); }
+        @if(indexed_verify)
+        { trace[WORKGROUP_SIZE+ctx.index] = vec2u(radius_bits,trace_start-node_budget); }
     }
     let failed = reduce_min_u32(first,ctx);
     let other = reduce_min_u32(select(INVALID,second,failed == first),ctx);

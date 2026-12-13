@@ -44,6 +44,7 @@ pub(super) struct Defaults {
     pub(super) fixed_validation: bool,
     // Additional lazy 64/128 specializations of Contacts and Solid.
     pub(super) narrow_validation: [[Pipeline<super::ReportKernel>; 2]; 2],
+    pub(super) adaptive_verifier: Option<Pipeline<super::ReportKernel>>,
     pub(super) prepared: [Pipeline<super::ReportKernel>; super::prepared::STAGE_COUNT],
     pub(super) project_vertices: Pipeline<super::ReportKernel>,
     pub(super) publish_projection: Pipeline<super::ReportKernel>,
@@ -83,7 +84,20 @@ pub struct Runtime(pub(super) Arc<Defaults>);
 impl Runtime {
     /// Retain the device. No GPU allocations or compilation until first use.
     pub fn new(device: &wgpu::Device) -> Self {
+        Self::configured(device, false)
+    }
+
+    /// Opt into adaptive fragment verification for prepared Booleans.
+    /// The GPU can use both source BVHs on large, spatially ordered
+    /// inputs. It keeps the ordinary admission rules and may scan
+    /// instead. The extra cost probe can slow down scattered meshes.
+    pub fn with_adaptive_verification(device: &wgpu::Device) -> Self {
+        Self::configured(device, true)
+    }
+
+    fn configured(device: &wgpu::Device, adaptive: bool) -> Self {
         Self(Arc::new(Defaults {
+            adaptive_verifier: adaptive.then(OnceLock::new),
             device: device.clone(),
             validation: OnceLock::new(),
             simplicial: OnceLock::new(),

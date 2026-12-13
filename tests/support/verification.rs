@@ -334,7 +334,7 @@ fn verifier_shader(path: Traversal, once: bool, trace: bool) -> String {
     let mut features = Vec::new();
     if path == Traversal::Adaptive {
         assert!(once);
-        features.push("bench_adaptive_verify");
+        features.push("adaptive_verify");
     }
     if trace {
         features.push("bench_fragment_trace");
@@ -343,7 +343,7 @@ fn verifier_shader(path: Traversal, once: bool, trace: bool) -> String {
         features.push("bench_directed_contact");
     }
     if path != Traversal::Scan {
-        features.push("bench_indexed_verify");
+        features.push("indexed_verify");
         variants(
             concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shaders"),
             "seam_verify",
@@ -365,6 +365,15 @@ fn schedule(
     use Traversal::*;
     let (path, once) = match mode {
         "default" => return runtime,
+        "guarded" => return benchmark::guarded(runtime),
+        "counts" => {
+            let code = variants(
+                concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
+                "kernels::prepared_verify",
+                &["indexed_verify", "adaptive_verify", "bench_counts_only"],
+            );
+            return benchmark::adaptive_fragment_verifier(runtime, &code, 1024).unwrap();
+        }
         "directed" => (Scan, false),
         "bvh" => (Tree, false),
         "bvh_once" | "capacity" => (Tree, true),
@@ -773,7 +782,14 @@ fn profile() {
             }
             if matches!(
                 mode,
-                "directed" | "bvh" | "bvh_once" | "adaptive" | "capacity" | "hybrid"
+                "directed"
+                    | "bvh"
+                    | "bvh_once"
+                    | "adaptive"
+                    | "capacity"
+                    | "hybrid"
+                    | "guarded"
+                    | "counts"
             ) {
                 return (
                     mode.to_owned(),

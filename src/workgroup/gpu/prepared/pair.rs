@@ -18,7 +18,6 @@ pub struct Intersections {
     features: wgpu::Buffer,
     #[cfg(feature = "workgroup-bench")]
     solid_reports: wgpu::Buffer,
-    #[cfg(feature = "workgroup-bench")]
     nodes: wgpu::Buffer,
     candidates: ReportPass<PairReport>,
     exact: ReportPass<PairReport>,
@@ -251,7 +250,6 @@ impl PackedSolids {
             features: self.features.clone(),
             #[cfg(feature = "workgroup-bench")]
             solid_reports: self.reports.clone(),
-            #[cfg(feature = "workgroup-bench")]
             nodes: self.nodes.clone(),
             candidates,
             exact,
@@ -346,6 +344,46 @@ impl Intersections {
         self.corefine_with(padded, &wide.0)
     }
 
+    fn indexed_verifier<'a>(
+        &self,
+        defaults: &'a super::Defaults,
+        face_capacity: u32,
+    ) -> Result<Option<&'a super::ReportKernel>, SetupError> {
+        let fits = |threshold: u32| {
+            face_capacity >= threshold && self.triangles.size() / 64 >= u64::from(threshold)
+        };
+        #[cfg(feature = "workgroup-bench")]
+        if let Some((threshold, kernel)) = &defaults.indexed_experiment {
+            return Ok(fits(*threshold).then_some(kernel));
+        }
+        let Some(cache) = &defaults.adaptive_verifier else {
+            return Ok(None);
+        };
+        if !fits(1024) {
+            return Ok(None);
+        }
+        let op = super::Operation::Prepared(Stage::Verify);
+        let lanes = Stage::Verify.lanes(&defaults.device.limits());
+        cache
+            .get_or_init(|| {
+                super::ReportKernel::with_layout(
+                    &defaults.device,
+                    op,
+                    lanes,
+                    include_str!(concat!(
+                        env!("OUT_DIR"),
+                        "/flat_prepared_verify_indexed.wgsl"
+                    )),
+                    &[],
+                    7,
+                    op.workgroup_bytes(lanes),
+                )
+            })
+            .as_ref()
+            .map(Some)
+            .map_err(Clone::clone)
+    }
+
     fn corefine_with(
         &self,
         face_capacity: u32,
@@ -387,33 +425,25 @@ impl Intersections {
         let eligible_contacts = defaults
             .contact_experiment
             .then(|| storage(device, "eligible contacts", u64::from(count.max(1)) * 4));
-        let verify = {
+        let verify = if let Some(kernel) = self.indexed_verifier(defaults, face_capacity)? {
+            let [a, b, c, d] = inputs;
+            kernel.bind_rows(
+                count,
+                count.into(),
+                [
+                    a,
+                    b,
+                    c,
+                    d,
+                    input("source nodes", &self.nodes),
+                    input("source triangles", &self.triangles),
+                ],
+                None,
+                None,
+            )?
+        } else {
             #[cfg(feature = "workgroup-bench")]
-            if let Some((_, kernel)) =
-                defaults
-                    .indexed_experiment
-                    .as_ref()
-                    .filter(|(threshold, _)| {
-                        face_capacity >= *threshold
-                            && self.triangles.size() / 64 >= u64::from(*threshold)
-                    })
-            {
-                let [a, b, c, d] = inputs;
-                kernel.bind_rows(
-                    count,
-                    count.into(),
-                    [
-                        a,
-                        b,
-                        c,
-                        d,
-                        input("source nodes", &self.nodes),
-                        input("source triangles", &self.triangles),
-                    ],
-                    None,
-                    None,
-                )?
-            } else if let Some(eligible) = &eligible_contacts {
+            if let Some(eligible) = &eligible_contacts {
                 let [a, b, c, d] = inputs;
                 scan()?.bind_rows(
                     count,
@@ -465,7 +495,16 @@ impl Refinement {
         self.defaults
             .indexed_experiment
             .as_ref()
-            .is_some_and(|(_, kernel)| self.verify.pipeline == kernel.pipeline)
+            .map(|(_, kernel)| kernel)
+            .or_else(|| {
+                self.defaults
+                    .adaptive_verifier
+                    .as_ref()?
+                    .get()?
+                    .as_ref()
+                    .ok()
+            })
+            .is_some_and(|kernel| self.verify.pipeline == kernel.pipeline)
     }
     #[cfg(feature = "workgroup-bench")]
     #[doc(hidden)]

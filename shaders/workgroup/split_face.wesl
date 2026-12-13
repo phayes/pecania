@@ -58,7 +58,7 @@ fn precision_failure(check: u32) -> FaceSplit {
 }
 
 // The marker and the scanner must partition the same candidate rows.
-fn block_stride(count: u32) -> u32 {
+public fn block_stride(count: u32) -> u32 {
     return max(1u,(count+31u)/32u);
 }
 
@@ -149,7 +149,7 @@ public fn split_face(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
 // Internal to corefinement. All candidates for this face must have
 // their blocks marked by corefine() before using the indexed scan.
 // Use split_face() for an independent call without that index.
-fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
+public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
                 r: PairReport, ids: Candidates, cuts: Cuts, blocks: u32) -> FaceSplit {
     let grid = grid_face(t,r.units);
     if !grid.ok || any(f.vertices >= vec3u(EDGE_ID)) { return failed(BAD_CONSTRAINT); }

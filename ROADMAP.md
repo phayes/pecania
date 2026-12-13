@@ -93,8 +93,9 @@ In the [fragment verification experiments](docs/fragment_verification.md),
 testing each fragment pair for contact once and querying the prepared
 BVHs reduced total time on the dense mixed seam by 30%. Smaller cuts
 often ran fastest with a scan and one contact test per fragment pair.
-The public verifier now scans and shares the exact contact test while
-retaining both directions for topology checks.
+The public verifier shares the exact contact test while retaining
+both directions for topology checks. It scans by default and offers
+[adaptive traversal](docs/boolean_adaptive.md) for spatially ordered inputs.
 [3.6m](docs/boolean_whole.md) compared whole-boundary refinement and
 zippering. The [combined experiment](docs/boolean_combined.md) welded
 16 of 18 pairs with a wider search, consistent boundary selection
@@ -840,8 +841,8 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     Either refusal blocks selection.
   - [x] [Measure adaptive BVH selection](docs/fragment_verification.md#adaptive-bvh-selection)
     against the one-sided scan. A MopMesh capacity check plus a live
-    fragment count saved up to 19% on dense pockets. Keep it experimental
-    pending more hardware and workloads. No change to Nibe.
+    fragment count saved up to 19% on dense pockets. This count-only
+    policy stays experimental. No change to Nibe.
 - [x] **3.6m. [Whole-boundary matching after 3.6l](docs/boolean_whole.md).** Ran both experiments
   on direct mesh Booleans with one workgroup per pair per stage.
   - [x] Adapt [Biermann, Kristjansson and Zorin’s boundary refinement](https://cims.nyu.edu/gcl/papers/biermann2001abo.pdf#page=6).
@@ -926,6 +927,9 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     while retaining all five additional valid differences. Summed wall
     time beat always-wide by 6.0%. Keep the singleton experiment out
     of production pending a batch layout and GPU routing.
+  - [x] [Gate indexed verification by observed traversal cost](docs/boolean_adaptive.md).
+    Offer adaptive selection for spatially ordered pairs. Keep scans
+    as the default for the mixed corpus.
 - [ ] **Checkpoint B, after 3.6m.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and
