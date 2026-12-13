@@ -726,7 +726,7 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
   - [x] [Count candidate pairs and expose shared intersection curves](docs/intersection_curves.md)
     with source identities in Rust and WESL.
   - [x] [Triangulate both faces](docs/corefinement.md) with shared constraints and validate the result.
-- [ ] **3.6d. [Region classification and direct mesh Booleans](docs/roadmap_mopmesh_sdf.md#36d-region-classification-and-direct-mesh-booleans).**
+- [x] **3.6d. [Region classification and direct mesh Booleans](docs/roadmap_mopmesh_sdf.md#36d-region-classification-and-direct-mesh-booleans).**
   Label connected faces with caller-defined edge barriers. Reuse one
   prepared pair for union, intersection, both differences and XOR in
   Rust and WESL. Preserve seams, attributes and untouched triangles.
@@ -735,10 +735,10 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     per noncoincident region.
   - [x] [Select and validate the direct Boolean](docs/mesh_booleans.md).
     Keep face and corner provenance, including the reversed cavity.
-  - [ ] **[Tolerance experiment](docs/roadmap_mopmesh_sdf.md#tolerance-aware-direct-booleans).**
-    Vary surface deviation and permission to change small features
-    independently. Test adaptive cuts and optional coarser prepared
-    meshes against the exact baseline. Validate at output precision.
+  - [x] **[Tolerance experiment](docs/tolerance_experiment.md).**
+    Swept closing gaps and filling holes under two independent limits.
+    Bounded shortcuts cut a convex bore faster in the measured fixtures.
+    Keep them experimental pending the repeated-cut tests in 3.6h.
 - [ ] **3.6e. [SDF to mesh](docs/roadmap_mopmesh_sdf.md#36e-compare-surface-extractors).**
   Compare Surface Nets and Topologically Correct Marching Cubes on
   identical samples. Choose an extractor using topology, error and cost.

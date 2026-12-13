@@ -13,6 +13,10 @@ mod corefine;
 mod oracle;
 #[path = "support/prepared_pairs.rs"]
 mod pairs;
+#[path = "support/tolerance.rs"]
+mod tolerance;
+#[path = "support/trials.rs"]
+mod trials;
 use mopmesh::wgpu;
 use oracle::{P, Point, Tri, reference, valid};
 const GRID: [u32; 3] = [150; 3];

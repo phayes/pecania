@@ -204,6 +204,9 @@ Check volumes and point membership against independent references.
 
 #### Tolerance-aware direct Booleans
 
+See the [bounded extrusion experiment and measurements](tolerance_experiment.md)
+for the first results. The public direct Boolean still uses the exact target.
+
 **Research question.** Can we avoid constructing thousands of tiny
 fragments along a cut and still verify a valid solid within the caller's
 error budget for less than the cost of exact corefinement? Include the

@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 850 435" width="850" height="435" role="img" aria-label="Median and 95th percentile wall time by measured maximum drift for two slab triangulations">
+<rect width="850" height="435" fill="#f7f8fc"/>
+<g font-family="system-ui,sans-serif" font-size="13" fill="#172839">
+<text x="25" y="32" font-size="19" font-weight="600">Through-hole cuts on M1 Max</text>
+<text x="25" y="55">End-to-end milliseconds, 21 trials per setting. Bar = median, tick = p95.</text>
+<text x="230" y="92" text-anchor="middle" font-weight="600">32 slab triangles</text>
+<path d="M70 347h337" stroke="#d6dce4"/>
+<text x="61" y="351" text-anchor="end">0</text>
+<path d="M70 272.3333333333333h337" stroke="#d6dce4"/>
+<text x="61" y="276.3333333333333" text-anchor="end">500</text>
+<path d="M70 197.66666666666666h337" stroke="#d6dce4"/>
+<text x="61" y="201.66666666666666" text-anchor="end">1000</text>
+<path d="M70 123h337" stroke="#d6dce4"/>
+<text x="61" y="127" text-anchor="end">1500</text>
+<text x="111" y="367" text-anchor="middle">0</text>
+<rect x="88" y="155.70" width="21" height="191.30" fill="#2453ac"/>
+<path d="M88 153.78h21" stroke="#182332" stroke-width="2"/>
+<rect x="113" y="160.16" width="21" height="186.84" fill="#11847b"/>
+<path d="M113 159.44h21" stroke="#182332" stroke-width="2"/>
+<text x="195" y="367" text-anchor="middle">0.0233</text>
+<rect x="172" y="281.47" width="21" height="65.53" fill="#2453ac"/>
+<path d="M172 280.31h21" stroke="#182332" stroke-width="2"/>
+<rect x="197" y="283.02" width="21" height="63.98" fill="#11847b"/>
+<path d="M197 281.48h21" stroke="#182332" stroke-width="2"/>
+<text x="279" y="367" text-anchor="middle">0.0769</text>
+<rect x="256" y="321.60" width="21" height="25.40" fill="#2453ac"/>
+<path d="M256 321.02h21" stroke="#182332" stroke-width="2"/>
+<rect x="281" y="322.04" width="21" height="24.96" fill="#11847b"/>
+<path d="M281 321.51h21" stroke="#182332" stroke-width="2"/>
+<text x="363" y="367" text-anchor="middle">0.3047</text>
+<rect x="340" y="339.11" width="21" height="7.89" fill="#2453ac"/>
+<path d="M340 338.90h21" stroke="#182332" stroke-width="2"/>
+<rect x="365" y="339.58" width="21" height="7.42" fill="#11847b"/>
+<path d="M365 339.37h21" stroke="#182332" stroke-width="2"/>
+<text x="647" y="92" text-anchor="middle" font-weight="600">128 slab triangles</text>
+<path d="M487 347h337" stroke="#d6dce4"/>
+<text x="478" y="351" text-anchor="end">0</text>
+<path d="M487 272.3333333333333h337" stroke="#d6dce4"/>
+<text x="478" y="276.3333333333333" text-anchor="end">500</text>
+<path d="M487 197.66666666666666h337" stroke="#d6dce4"/>
+<text x="478" y="201.66666666666666" text-anchor="end">1000</text>
+<path d="M487 123h337" stroke="#d6dce4"/>
+<text x="478" y="127" text-anchor="end">1500</text>
+<text x="528" y="367" text-anchor="middle">0</text>
+<rect x="505" y="205.35" width="21" height="141.65" fill="#2453ac"/>
+<path d="M505 201.65h21" stroke="#182332" stroke-width="2"/>
+<rect x="530" y="209.61" width="21" height="137.39" fill="#11847b"/>
+<path d="M530 206.23h21" stroke="#182332" stroke-width="2"/>
+<text x="612" y="367" text-anchor="middle">0.0233</text>
+<rect x="589" y="295.20" width="21" height="51.80" fill="#2453ac"/>
+<path d="M589 293.98h21" stroke="#182332" stroke-width="2"/>
+<rect x="614" y="296.90" width="21" height="50.10" fill="#11847b"/>
+<path d="M614 295.78h21" stroke="#182332" stroke-width="2"/>
+<text x="696" y="367" text-anchor="middle">0.0769</text>
+<rect x="673" y="323.36" width="21" height="23.64" fill="#2453ac"/>
+<path d="M673 322.34h21" stroke="#182332" stroke-width="2"/>
+<rect x="698" y="324.52" width="21" height="22.48" fill="#11847b"/>
+<path d="M698 323.77h21" stroke="#182332" stroke-width="2"/>
+<text x="780" y="367" text-anchor="middle">0.3047</text>
+<rect x="757" y="331.71" width="21" height="15.29" fill="#2453ac"/>
+<path d="M757 331.49h21" stroke="#182332" stroke-width="2"/>
+<rect x="782" y="333.02" width="21" height="13.98" fill="#11847b"/>
+<path d="M782 332.77h21" stroke="#182332" stroke-width="2"/>
+<text x="425" y="393" text-anchor="middle">Worst rim displacement in local units</text>
+<rect x="265" y="407" width="14" height="14" fill="#2453ac"/><text x="286" y="419">Fresh</text>
+<rect x="365" y="407" width="14" height="14" fill="#11847b"/><text x="386" y="419">Both operands prepared</text>
+</g></svg>
