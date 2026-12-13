@@ -84,6 +84,8 @@ impl Timer {
                     sample.select += ms;
                 }
                 "prepared_index" => sample.index += ms,
+                "prepared_cleanup" => sample.cleanup += ms,
+                "prepared_repack" => sample.repack += ms,
                 "build" => sample.build += ms,
                 "inspect" | "publish" | "capture" | "prepared_begin" | "prepared_gather"
                 | "prepared_plan" | "prepared_fit" | "prepared_contacts" | "prepared_solid"
@@ -107,6 +109,8 @@ impl Timer {
 
 #[derive(Default)]
 struct Sample {
+    cleanup: f64,
+    repack: f64,
     wall: f64,
     prepare: f64,
     rebase: f64,

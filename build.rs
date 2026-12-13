@@ -97,6 +97,8 @@ fn main() {
         "prepared_extract",
         "prepared_certify",
         "prepared_index",
+        "prepared_cleanup",
+        "prepared_repack",
         "prepared_select",
         "prepared_classify",
         "prepared_verify",

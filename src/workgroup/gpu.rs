@@ -50,8 +50,8 @@ pub use prepared::{
     PreparedStorage, PreparedSurface, SampledFields,
 };
 pub use prepared::{
-    BooleanOutput, BooleanPass, FieldOutput, FieldPass, Intersections, PreparedPair, PreparedSolid,
-    Refinement,
+    BooleanAttributes, BooleanCleanup, BooleanEdits, BooleanOutput, BooleanPass, CleanupReport,
+    FieldOutput, FieldPass, Intersections, PreparedPair, PreparedSolid, Refinement,
 };
 mod readback;
 mod relax;
@@ -639,7 +639,10 @@ impl Operation {
             Self::Prepared(prepared::Stage::Verify) => super::RefinementReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Classify) => super::ClassificationReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Select) => super::BooleanReport::BYTES / 4,
-            Self::Prepared(prepared::Stage::Index) => super::BooleanReport::BYTES / 4,
+            Self::Prepared(prepared::Stage::Cleanup) => CleanupReport::BYTES / 4,
+            Self::Prepared(prepared::Stage::Index | prepared::Stage::Repack) => {
+                super::BooleanReport::BYTES / 4
+            }
             Self::Prepared(prepared::Stage::Certify) => super::BooleanReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Extract) => super::FieldReport::BYTES / 4,
             Self::Prepared(prepared::Stage::CheckField) => super::FieldReport::BYTES / 4,
@@ -687,6 +690,8 @@ impl Operation {
                 | prepared::Stage::Corefine
                 | prepared::Stage::Verify
                 | prepared::Stage::Select
+                | prepared::Stage::Cleanup
+                | prepared::Stage::Repack
                 | prepared::Stage::Index
                 | prepared::Stage::Extract
                 | prepared::Stage::Compose
@@ -726,6 +731,8 @@ impl Operation {
                 | prepared::Stage::Corefine
                 | prepared::Stage::Verify
                 | prepared::Stage::Select
+                | prepared::Stage::Cleanup
+                | prepared::Stage::Repack
                 | prepared::Stage::Index
                 | prepared::Stage::Extract
                 | prepared::Stage::Compose

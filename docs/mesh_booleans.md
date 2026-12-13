@@ -124,6 +124,13 @@ incident face. Reverse directed normals as well if carrying them.
 For a different finish on cavity walls, change the material on reversed
 cutter pieces.
 
+For optional [in-pipeline cleanup](boolean_cleanup.md), use
+`pair.select_with_cleanup(op, capacity, options, attributes)`. This
+edits the selected, welded boundary before building it. In this mode
+`origins()` identifies the surviving face. Use `edits().unwrap().corners()`
+for the actual donor and interpolation weights at each output corner.
+Apply the same publication gate to both streams.
+
 ## Output checks and cost
 
 Build each result with `TriangleBuilder`. Check simplicial topology,

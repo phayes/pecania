@@ -79,7 +79,8 @@ show the cost of single-part cuts, independent batches and validation.
 [3.6i](docs/boolean_verification.md) cut the 64-sided bore from about
 1.27 s to 0.24 s on an M1 Max with one workgroup per pair and exact
 predicates. [3.6j](docs/boolean_seams.md) compared indexed verification,
-alignment, welding and seam simplification. **Checkpoint B is next.**
+alignment, welding and seam simplification. [3.6k](docs/boolean_cleanup.md)
+moves protected cleanup inside selection before Checkpoint B.
 Include recapture and output checks when comparing the remaining
 bottlenecks with device workloads. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
@@ -95,8 +96,9 @@ still needs hardware.
 | 6 | [Phases 3.6a–h](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs) complete on Metal | Verified direct mesh Booleans, repeated cuts and preparation reuse. Compared extraction, smooth blending and closing. |
 | 7 | [3.6i. Faster direct mesh Booleans](docs/boolean_verification.md) complete on Metal | Balanced fragments in one workgroup, culled distant boxes and measured reuse of prepared solid checks. |
 | 8 | [3.6j. Matched seams](docs/boolean_seams.md) complete on Metal | A known loop saved 27–28% on the larger timed pair. Compare early short-edge removal with postprocessing. |
-| 9 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
-| 10 | [Resume Phase 4 if justified](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
+| 9 | [3.6k. In-pipeline Boolean cleanup](docs/boolean_cleanup.md) | Measure snapping, short-edge contraction and near-planar simplification before final validation. |
+| 10 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
+| 11 | [Resume Phase 4 if justified](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
 
 The numbers preserve the history of the experiments already done in
 Phase 4.0. The table gives the development order. The [first release](#release)
@@ -780,7 +782,13 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     including unequal loop sizes. Guard creases, orientation and topology.
   - [x] Measure automatic alignment with bounded drift and exact fallback.
     Include discovery, input capture, output checks and failed attempts.
-- [ ] **Checkpoint B, after 3.6j.** Compare full 3.5 and 3.6 pipelines on one large
+- [ ] **3.6k. [In-pipeline Boolean cleanup](docs/boolean_cleanup.md).**
+  - [x] In a single workgroup, snap cut points, collapse short segments
+    and simplify near-planar cuts before the first output build.
+  - [x] Track introduced edges, weld failures and corner donors. Protect
+    triangle groups, UVs, normals and topology. Certify the edited mesh.
+  - [ ] Benchmark each control and the combination against exact selection.
+- [ ] **Checkpoint B, after 3.6k.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and
   costs the device tier must beat. Keep improving the workgroup tools

@@ -4,7 +4,7 @@ use super::{Lab, Op, S, Shape, app, benchmark, device, sat, variant_shader, wgpu
 use crate::trials::volume;
 use mopmesh::workgroup::{
     Batch, BooleanReport, ClassificationReport, PairJob, RefinementReport, RefinementStatus as R,
-    gpu::Runtime,
+    gpu::{BooleanAttributes, BooleanCleanup, CleanupReport, Runtime},
 };
 use workgroup::config::WorkgroupConfig;
 
@@ -12,6 +12,8 @@ use workgroup::config::WorkgroupConfig;
 mod adaptive;
 #[path = "seam/audit.rs"]
 mod audit;
+#[path = "seam/cleanup.rs"]
+mod cleanup;
 #[path = "seam/edit.rs"]
 mod edit;
 #[path = "seam/fixture.rs"]
@@ -34,6 +36,7 @@ enum Mode<'a> {
     Exact,
     Indexed,
     Matched(&'a [u32]),
+    Clean(BooleanCleanup, Option<&'a [BooleanAttributes]>),
 }
 
 struct ResultMesh {
@@ -43,6 +46,8 @@ struct ResultMesh {
     output: Vec<Shape>,
     volumes: Vec<f64>,
     auxiliary: Vec<u32>,
+    edits: Vec<CleanupReport>,
+    donors: Vec<u32>,
 }
 
 impl ResultMesh {
@@ -141,7 +146,7 @@ impl Experiment {
         if !matches!(mode, Mode::Matched(_)) {
             cuts.encode(&mut e);
         }
-        if matches!(mode, Mode::Exact) {
+        if matches!(mode, Mode::Exact | Mode::Clean(..)) {
             split.encode(&mut e);
         } else {
             let scratch;
@@ -174,21 +179,26 @@ impl Experiment {
         }
         let pair = split.classify().unwrap();
         pair.encode(&mut e);
-        let out = pair.select(op, capacity).unwrap().encode(&mut e);
-        let raw = app::finish(
-            &lab.d,
-            &lab.q,
-            e,
-            &[
-                split.reports(),
-                pair.reports(),
-                out.reports(),
-                out.positions().values(),
-                out.batch().mesh(),
-            ],
-        );
+        let out = match mode {
+            Mode::Clean(options, data) => pair.select_with_cleanup(op, capacity, options, data),
+            _ => pair.select(op, capacity),
+        }
+        .unwrap()
+        .encode(&mut e);
+        let mut buffers = vec![
+            split.reports(),
+            pair.reports(),
+            out.reports(),
+            out.positions().values(),
+            out.batch().mesh(),
+        ];
+        if let Some(edits) = out.edits() {
+            buffers.push(edits.reports());
+        }
+        let raw = app::finish(&lab.d, &lab.q, e, &buffers);
         let (reports, raw) = raw.split_at(16 * (2 + op.slots() as usize));
         let (points, words) = raw.split_at(out.positions().values().size() as usize / 4);
+        let (words, changes) = words.split_at(out.batch().mesh().size() as usize / 4);
         let batch = Batch::from_words(words.to_vec()).unwrap();
         let at = |i: usize| bytemuck::cast_slice::<u32, u8>(&reports[16 * i..][..16]);
         let mut result = ResultMesh {
@@ -198,6 +208,13 @@ impl Experiment {
             output: Vec::new(),
             volumes: Vec::new(),
             auxiliary: Vec::new(),
+            edits: changes
+                .as_chunks::<16>()
+                .0
+                .iter()
+                .map(|w| CleanupReport::from_bytes(bytemuck::cast_slice(w)).unwrap())
+                .collect(),
+            donors: Vec::new(),
         };
         for i in 0..op.slots() as usize {
             let report = BooleanReport::from_bytes(at(2 + i)).unwrap();
@@ -232,6 +249,14 @@ impl Experiment {
             result.output.push(shape);
         }
         if audit && result.valid() {
+            if let Some(edits) = out.edits() {
+                result.donors = app::finish(
+                    &lab.d,
+                    &lab.q,
+                    lab.d.create_command_encoder(&Default::default()),
+                    &[edits.corners()],
+                );
+            }
             for shape in &result.output {
                 sat::check(shape);
             }

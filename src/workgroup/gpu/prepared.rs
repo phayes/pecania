@@ -1,5 +1,7 @@
 //! Immutable snapshot, optional source identities and a Nibe index.
 mod boolean;
+mod cleanup;
+pub use cleanup::{BooleanAttributes, BooleanCleanup, BooleanEdits, CleanupReport};
 mod compose;
 pub use compose::{BlendPass, ClosedFields, ClosingPass, ComposedFields, SampledFields};
 mod field;
@@ -38,6 +40,8 @@ pub(super) enum Stage {
     Classify,
     Select,
     Index,
+    Cleanup,
+    Repack,
     Certify,
     Extract,
     CheckField,
@@ -65,6 +69,8 @@ impl Stage {
             Self::Extract => "prepared_extract",
             Self::Certify => "prepared_certify",
             Self::Index => "prepared_index",
+            Self::Cleanup => "prepared_cleanup",
+            Self::Repack => "prepared_repack",
             Self::Select => "prepared_select",
             Self::Classify => "prepared_classify",
             Self::Verify => "prepared_verify",
@@ -93,6 +99,8 @@ impl Stage {
                 include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_classify.wgsl"))
             }
             Self::Select => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_select.wgsl")),
+            Self::Cleanup => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_cleanup.wgsl")),
+            Self::Repack => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_repack.wgsl")),
             Self::Index => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_index.wgsl")),
             Self::Certify => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_certify.wgsl")),
             Self::Extract => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_extract.wgsl")),
@@ -125,7 +133,7 @@ impl Stage {
             Self::CheckField => 6,
             Self::Extract => 7,
             Self::Certify => 6,
-            Self::Index => 8,
+            Self::Index | Self::Cleanup | Self::Repack => 8,
             Self::Select => 8,
             Self::Classify => 8,
             Self::Verify => 5,

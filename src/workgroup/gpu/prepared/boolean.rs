@@ -1,4 +1,5 @@
 //! Select into a fresh allocation. Completion gates each job on validation.
+use super::cleanup::{BooleanAttributes, BooleanCleanup, BooleanEdits, CleanupPass};
 use super::{
     BatchLayout, DEFAULT_LANES, Input, Preparation, PreparedPair, PreparedSolid, ReportPass,
     ReportReadback, SetupError, Stage, input, params, require, storage, storage_limit,
@@ -15,6 +16,7 @@ pub struct BooleanPass {
     prefix: wgpu::Buffer,
     select: ReportPass<BooleanReport>,
     index: ReportPass<BooleanReport>,
+    cleanup: Option<CleanupPass>,
     build: BuildPass,
     check: PreparedSolid,
     output: BooleanOutput,
@@ -28,6 +30,7 @@ pub struct BooleanOutput {
     positions: Positions,
     triangles: wgpu::Buffer,
     origins: wgpu::Buffer,
+    edits: Option<BooleanEdits>,
     finish: ReportPass<BooleanReport>,
 }
 
@@ -36,6 +39,30 @@ impl PreparedPair {
     /// output slot, with a minimum allocation of one. XOR reserves
     /// two slots per job. Reuse the prepared pair across operations.
     pub fn select(&self, operation: BooleanOp, capacity: u32) -> Result<BooleanPass, SetupError> {
+        self.selection(operation, capacity, None)
+    }
+
+    /// Opt into bounded, single-round edits on the selected boundary before
+    /// building or certifying it. The original splits remain reusable. Pass
+    /// source attributes in FaceSplit row order to guard discontinuities.
+    /// Read BooleanOutput::edits for the actual corner donors. A refused
+    /// result can be retried with select on this same classified pair.
+    pub fn select_with_cleanup(
+        &self,
+        operation: BooleanOp,
+        capacity: u32,
+        options: BooleanCleanup,
+        attributes: Option<&[BooleanAttributes]>,
+    ) -> Result<BooleanPass, SetupError> {
+        self.selection(operation, capacity, Some((options, attributes)))
+    }
+
+    fn selection(
+        &self,
+        operation: BooleanOp,
+        capacity: u32,
+        cleanup: Option<(BooleanCleanup, Option<&[BooleanAttributes]>)>,
+    ) -> Result<BooleanPass, SetupError> {
         let defaults = &self.defaults;
         let device = &defaults.device;
         let limits = device.limits();
@@ -100,6 +127,22 @@ impl PreparedPair {
             None,
             None,
         )?;
+        let (cleanup, edits) = if let Some((options, attributes)) = cleanup {
+            let buffers = super::cleanup::Buffers {
+                indexed: index.reports(),
+                points: &points,
+                triangles: &triangles,
+                sizes: &sizes,
+                origins: &origins,
+            };
+            let (pass, edits) = CleanupPass::new(self, count, options, attributes, buffers)?;
+            (Some(pass), Some(edits))
+        } else {
+            (None, None)
+        };
+        let indexed = cleanup
+            .as_ref()
+            .map_or(index.reports(), |p| p.repack.reports());
         let build = defaults
             .triangles
             .get_or_init(|| TriangleBuilder::new(device, DEFAULT_LANES))
@@ -113,7 +156,7 @@ impl PreparedPair {
             u64::from(jobs),
             [
                 input("mesh", batch.mesh()),
-                input("indexed", index.reports()),
+                input("indexed", indexed),
                 input("build", build.reports()),
                 input("solid", check.reports()),
                 input("Boolean operation", &options),
@@ -125,6 +168,7 @@ impl PreparedPair {
             prefix,
             select,
             index,
+            cleanup,
             build,
             check,
             output: BooleanOutput {
@@ -132,6 +176,7 @@ impl PreparedPair {
                 positions,
                 triangles,
                 origins,
+                edits,
                 finish,
             },
         })
@@ -145,6 +190,10 @@ impl BooleanPass {
         e.copy_buffer_to_buffer(&self.prefix, 0, result.batch.mesh(), 0, self.prefix.size());
         self.select.encode(e);
         self.index.encode(e);
+        if let Some(cleanup) = self.cleanup {
+            cleanup.plan.encode(e);
+            cleanup.repack.encode(e);
+        }
         self.build.encode(e);
         result.positions.mark_written(e);
         self.check.encode(e);
@@ -167,9 +216,14 @@ impl BooleanOutput {
         &self.triangles
     }
     /// One job-relative piece ID per face. Bit 31 reverses winding.
-    /// Use with the original, unchanged pair's split faces.
+    /// Identifies the surviving face. After cleanup use edits().corners
+    /// for per-corner attribute transfer instead of the original triple.
     pub fn origins(&self) -> &wgpu::Buffer {
         &self.origins
+    }
+    /// Per-output diagnostics and per-corner provenance when cleanup ran.
+    pub fn edits(&self) -> Option<&BooleanEdits> {
+        self.edits.as_ref()
     }
     pub fn reports(&self) -> &wgpu::Buffer {
         self.finish.reports()

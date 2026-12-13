@@ -221,7 +221,7 @@ on the warmup. Each timed result checks usability, topology and volume.
 
 Epic's [FMeshBoolean API](https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/GeometryCore/FMeshBoolean?application_version=5.8)
 separates four related operations. This comparison covers documented
-options. The measurements above concern MopMesh only.
+options as of 3.6j. The measurements above concern MopMesh only.
 
 | Operation | MopMesh coverage | Remaining gap |
 |---|---|---|
@@ -234,8 +234,8 @@ The API also exposes protection for groups, UVs and normals and tracking
 of new edges and failed welds. MopMesh retains source provenance for
 attribute transfer and has [separate simplification policies](surface_simplification.md).
 Those policies have not been combined with the experimental seam edits.
-The next useful comparison would track edges introduced by a real cut
-and try protected, paired collapses before the first final solid check.
+[3.6k](boolean_cleanup.md) tracks edges introduced by the actual cut
+and tries protected contractions before the first final solid check.
 
 * Schmidt and Brochu's [Adaptive Mesh Booleans](https://damassets.autodesk.net/content/dam/autodesk/research/publications-assets/pdf/adaptive-mesh-booleans.pdf#page=3)
   motivates making two loops bijective with local splits and collapses.
