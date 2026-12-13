@@ -10,6 +10,8 @@ use mopmesh::workgroup::{
 };
 
 const PASSES: u32 = 64;
+#[path = "seam.rs"]
+mod seam;
 struct Timer {
     set: wgpu::QuerySet,
     resolve: wgpu::Buffer,

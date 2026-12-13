@@ -385,6 +385,13 @@ impl Refinement {
         self.split.encode(e);
         self.verify.encode(e);
     }
+    /// Benchmark alternate verifiers against the same subdivision.
+    #[cfg(feature = "workgroup-bench")]
+    #[doc(hidden)]
+    pub fn benchmark_split(&self, e: &mut wgpu::CommandEncoder) -> &wgpu::Buffer {
+        self.split.encode(e);
+        self.split.reports()
+    }
     pub fn reports(&self) -> &wgpu::Buffer {
         self.verify.reports()
     }

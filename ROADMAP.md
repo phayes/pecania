@@ -78,7 +78,7 @@ use the published boundary at each step. [Measurements](docs/boolean_benchmarks.
 show the cost of single-part cuts, independent batches and validation.
 [3.6i](docs/boolean_verification.md) cut the 64-sided bore from about
 1.27 s to 0.24 s on an M1 Max with one workgroup per pair and exact
-predicates. **Checkpoint B is next.** Include recapture and output
+predicates. **3.6j tests snapping before Checkpoint B.** Include recapture and output
 checks when comparing the remaining bottlenecks with device workloads. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
 still needs hardware.
@@ -92,8 +92,9 @@ still needs hardware.
 | 5 | Phase 3.5c | Remesh toward a target edge length and measure shape and surface error. |
 | 6 | [Phases 3.6a–h](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs) complete on Metal | Verified direct mesh Booleans, repeated cuts and preparation reuse. Compared extraction, smooth blending and closing. |
 | 7 | [3.6i. Faster direct mesh Booleans](docs/boolean_verification.md) complete on Metal | Balanced fragments in one workgroup, culled distant boxes and measured reuse of prepared solid checks. |
-| 8 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
-| 9 | [Resume Phase 4 if justified](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
+| 8 | [3.6j. Matched seams](docs/boolean_seams.md) | Measure a known weld, indexed exact verification and the cost of finding a safe match. |
+| 9 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
+| 10 | [Resume Phase 4 if justified](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
 
 The numbers preserve the history of the experiments already done in
 Phase 4.0. The table gives the development order. The [first release](#release)
@@ -770,7 +771,14 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
   - [x] Measured contact reuse on unchanged input faces. Recorded
     [decisions for Checkpoint B](docs/boolean_verification.md#what-to-do-next)
     on traversal, repeated checks, filters, repair and tolerance.
-- [ ] **Checkpoint B, after 3.6i.** Compare full 3.5 and 3.6 pipelines on one large
+- [ ] **3.6j. [Matched seams and tolerance](docs/boolean_seams.md).**
+  - [x] Compare exhaustive and indexed exact verification. Give a direct
+    weld perfect correspondence and check it against full corefinement.
+  - [ ] Try removing short edges and redundant vertices along the seam,
+    including unequal loop sizes. Guard creases, orientation and topology.
+  - [ ] Measure automatic alignment with bounded drift and exact fallback.
+    Include discovery, input capture, output checks and failed attempts.
+- [ ] **Checkpoint B, after 3.6j.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and
   costs the device tier must beat. Keep improving the workgroup tools

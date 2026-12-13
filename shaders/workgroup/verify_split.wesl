@@ -5,6 +5,8 @@ import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_min_u32,reduce_sum_u32};
 import nibe_gpu::geom::box::{Box_3d_f32,box_overlaps_3d_f32};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
+import nibe_gpu::spatial::bvh::{Bvh,BvhNode,bvh_node_count,bvh_overlap,bvh_overlap_step};
+import super::prepared::{INDEX,prepared_status};
 import super::triangle::point_supported;
 import nibe_gpu::math::integer::wide::{I64,mul_wide_i64,cmp_i128};
 import super::rational::determinant;
@@ -205,13 +207,52 @@ fn contained(faces: Splits, row: u32, count: u32) -> bool {
     return true;
 }
 
+// Only the indexed experiment binds the immutable trees used to certify
+// these very same source triangles. Never build a tree of rounded pieces.
+@if(bench_indexed_verify)
+@group(0) @binding(4) var<storage,read> verify_nodes: array<BvhNode>;
+@if(bench_indexed_verify)
+var<private> trees: array<Bvh,2>;
+
 fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32, early: bool,
                budget: ptr<function,u32>, tests: ptr<function,u32>) -> Check {
     var result = Check(vec4u(INVALID),0u,0u,INVALID);
     let a = fragment(faces,r.base+i,k);
     if a.t.kind != HIT { result.fault = CRACK; return result; }
     let box = triangle_bounds(a.t);
-    for (var j = 0u; j < r.faces_a+r.faces_b; j++) {
+    @if(bench_indexed_verify)
+    var side = 0u;
+    @if(bench_indexed_verify)
+    var q = bvh_overlap(trees[0],box);
+    @if(!bench_indexed_verify)
+    var next = 0u;
+    loop {
+        var j: u32;
+        @if(bench_indexed_verify)
+        {
+            if q.cursor.done {
+                if side == 1u { break; }
+                side = 1u;
+                q = bvh_overlap(trees[1],box);
+                continue;
+            }
+            let tree = trees[side];
+            if q.cursor.index-tree.offset >= bvh_node_count(tree.count) {
+                result.fault = UNKNOWN;
+                return result;
+            }
+            if *budget == 0u { result.fault = TOO_MUCH; return result; }
+            *budget -= 1u;
+            if !bvh_overlap_step(&q,verify_nodes[q.cursor.index]) { continue; }
+            if q.id >= tree.count { result.fault = UNKNOWN; return result; }
+            j = select(0u,r.faces_a,side == 1u)+q.id;
+        }
+        @if(!bench_indexed_verify)
+        {
+            if next >= r.faces_a+r.faces_b { break; }
+            j = next;
+            next++;
+        }
         let row = r.base+j;
         let same = (i < r.faces_a) == (j < r.faces_a);
         let count = (*faces)[row].count;
@@ -278,6 +319,13 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
             r.faces_b != (*surfaces)[r.job.b].capture.faces ||
             !attribute_rows_fit(r.base,r.faces_a+r.faces_b,arrayLength(output)) { r.status = RESOURCE; }
         else {
+            @if(bench_indexed_verify)
+            for (var side = 0u; side < 2u; side++) {
+                let d = (*surfaces)[select(r.job.a,r.job.b,side == 1u)];
+                trees[side] = d.tree;
+                if prepared_status(d,d.epoch,INDEX,INVALID,arrayLength(&verify_nodes)) != HIT
+                        || d.tree.count != d.capture.faces { fault = 1u; }
+            }
             for (var i = ctx.index; i < r.faces_a+r.faces_b; i += WORKGROUP_SIZE) {
                 let row = r.base+i;
                 let n = (*faces)[row].vertices;
@@ -303,6 +351,8 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
     let owned = select(na+nb,(total+WORKGROUP_SIZE-1u)/WORKGROUP_SIZE,striped);
     let over = reduce_sum_u32(u32(owned > cap),ctx);
     let crack = reduce_min_u32(escaped,ctx);
+    // The indexed trial charges actual traversal steps and leaf children.
+    @if(!bench_indexed_verify)
     if r.status == SPLIT && over != 0u { r.status = LIMIT; }
     let missing = scratch_max_missing(ctx);
     if missing != 0u || bad != 0u { r.status = RESOURCE; }

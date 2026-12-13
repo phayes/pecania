@@ -4,6 +4,11 @@ pub use crate::compute::instrument::{PASS_TIMESTAMPS, PassTimestamps};
 
 use super::{Operation, ReportKernel, Runtime, SetupError, prepared::Stage};
 
+/// Keep custom comparison kernels in the same timestamp stream.
+pub fn pass<'a>(encoder: &'a mut wgpu::CommandEncoder, name: &str) -> wgpu::ComputePass<'a> {
+    crate::compute::begin_pass(encoder, name)
+}
+
 /// Load the actual pre-optimization pair of kernels, including the old
 /// classifier. Require the same bindings and report ABI as this checkout.
 pub fn reference(
