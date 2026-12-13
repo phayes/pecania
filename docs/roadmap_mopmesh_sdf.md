@@ -40,6 +40,7 @@ flowchart TD
     E --> M
     M --> H[3.6h validate and benchmark]
     H -. next cut .-> Q
+    H --> V[3.6i optimize Boolean verification in one workgroup]
 ```
 
 ## Sampled field interoperability contract
@@ -410,6 +411,15 @@ mode only for workloads where it meets its bounds and shows a repeatable
 end-to-end gain over the exact baseline at comparable completion rates.
 Record the break-even reuse count. If verification consumes the savings,
 document that result and retain the exact implementation alone.
+
+### 3.6i. Faster direct mesh Booleans in one workgroup
+
+The [verification plan and pilot measurements](boolean_verification_plan.md)
+cover the next step before Checkpoint B. First distribute fragments evenly
+and reject distant pairs earlier with exact predicates. Measure which
+checks a prepared solid can safely supply on the next cut. Evaluate
+certified arithmetic filters and private repair separately. Both paths
+must preserve the publication checks and the tolerance contract above.
 
 ## Deferred work
 
