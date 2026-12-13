@@ -43,6 +43,7 @@ mod inspection;
 mod relax;
 mod simplify;
 mod smooth;
+mod surface;
 pub use access::{AccessError, CornerValues, ElementValues, MeshView};
 pub use analysis::{AnalysisReport, FaceQuality, VertexFeatures};
 pub use boundary::{BoundaryLink, BoundaryReport};
@@ -55,6 +56,7 @@ pub use inspection::{InspectionReport, InspectionStage, SurfaceTopology};
 pub use relax::{RelaxationReport, RelaxationStop};
 pub use simplify::{SimplificationFace, SimplificationReport, SimplificationStop};
 pub use smooth::{PositionStamp, VertexReport};
+pub use surface::{ProjectedVertex, ProjectionReport, ProjectionStatus, SurfaceReport};
 #[cfg(feature = "workgroup-gpu")]
 pub mod gpu;
 pub(crate) mod layout;

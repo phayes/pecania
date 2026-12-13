@@ -1,8 +1,8 @@
 //! Explicit report copies. The application submits and drives device progress.
 use super::{
     AnalysisReport, BoundaryReport, BuildReport, ComponentReport, CurvatureReport, FaceReport,
-    InspectionReport, LegalizationReport, RelaxationReport, ReportPass, SetupError,
-    SimplificationReport, SummaryReport, ValidationReport, VertexReport,
+    InspectionReport, LegalizationReport, ProjectionReport, RelaxationReport, ReportPass,
+    SetupError, SimplificationReport, SummaryReport, SurfaceReport, ValidationReport, VertexReport,
 };
 use futures_channel::oneshot;
 use std::{fmt, marker::PhantomData};
@@ -44,6 +44,8 @@ reports!(
     FaceReport,
     InspectionReport,
     LegalizationReport,
+    ProjectionReport,
+    SurfaceReport,
     RelaxationReport,
     SimplificationReport,
     SummaryReport,

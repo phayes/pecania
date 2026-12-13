@@ -116,7 +116,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
     // Guard against a dropped output hidden by an old include in OUT_DIR.
     let patch = if cfg!(feature = "patch-gpu") { 29 } else { 0 };
     let workgroup = if cfg!(feature = "workgroup-gpu") {
-        24
+        27
     } else {
         0
     };
@@ -138,6 +138,9 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
         "flat_frozen.wgsl",
         "flat_relax_start.wgsl",
         "flat_relax_step.wgsl",
+        "flat_surface_capture.wgsl",
+        "flat_surface_project.wgsl",
+        "flat_surface_publish.wgsl",
         "flat_relax_finish.wgsl",
         "flat_simplify_prepare.wgsl",
         "flat_simplify_start.wgsl",
@@ -196,6 +199,9 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
         ("frozen", "relax_frozen"),
         ("relax_start", "start"),
         ("relax_step", "advance"),
+        ("surface_capture", "capture"),
+        ("surface_project", "project"),
+        ("surface_publish", "publish"),
         ("relax_finish", "finish"),
         ("simplify_prepare", "prepare"),
         ("simplify_start", "initialize"),
@@ -220,6 +226,9 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
                 | "frozen"
                 | "relax_start"
                 | "relax_step"
+                | "surface_capture"
+                | "surface_project"
+                | "surface_publish"
                 | "relax_finish"
                 | "simplify_prepare"
                 | "simplify_finish"

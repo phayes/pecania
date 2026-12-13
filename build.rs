@@ -81,6 +81,9 @@ fn main() {
         "frozen",
         "relax_start",
         "relax_step",
+        "surface_capture",
+        "surface_project",
+        "surface_publish",
         "relax_finish",
         "simplify_prepare",
         "simplify_start",
@@ -110,6 +113,9 @@ fn main() {
                     | "frozen"
                     | "relax_start"
                     | "relax_step"
+                    | "surface_capture"
+                    | "surface_project"
+                    | "surface_publish"
                     | "relax_finish"
                     | "simplify_prepare"
                     | "simplify_finish"

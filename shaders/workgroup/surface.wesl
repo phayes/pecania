@@ -74,7 +74,10 @@ public fn capture_surface(mesh: MeshWords, m: u32, source: Positions, reports: R
         status = BAD_INPUT;
     }
     if ctx.index == 0u && m < arrayLength(out) {
-        (*out)[m] = SurfaceReport(status, d.face_base, d.face_count, limit, count, stamp);
+        // A scratch shortfall invalidates all reduction results, even
+        // if some succeeded after a previous allocation failed.
+        let valid = select(count, 0u, stamp.status == VERTEX_NO_SCRATCH);
+        (*out)[m] = SurfaceReport(status, d.face_base, d.face_count, limit, valid, stamp);
     }
 }
 
@@ -99,7 +102,7 @@ public alias Progress = ptr<storage, array<ProjectionReport>, read_write>;
 // Compare live slots for this mesh. Recapturing a different source
 // invalidates the face mapping even when the destination is unchanged.
 public fn projection_matches(d: MeshDesc, p: VertexReport, original: SurfaceReport, r: ProjectionReport) -> bool {
-    return r.status == HIT && (original.status == HIT || original.status == EMPTY)
+    return r.status == HIT && (original.status == HIT || (original.status == EMPTY && r.projected == 0u))
         && original.source.status == POSITIONS_READY && original.source.failed == 0u
         && r.surface_id != 0u && r.surface_id == original.source.id
         && r.surface_generation != 0u && r.surface_generation == original.source.generation

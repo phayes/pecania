@@ -102,7 +102,7 @@ Choose the Cargo features for the part that uses wgpu.
 
 | Features | Rust GPU API |
 | --- | --- |
-| Default (`workgroup-gpu`) | `mopmesh::workgroup::gpu` upload, construction, validation, queries, smoothing, simplification, legalization and growth |
+| Default (`workgroup-gpu`) | `mopmesh::workgroup::gpu` upload, construction, validation, queries, smoothing, simplification, projection, legalization and growth |
 | `--no-default-features` | No GPU runtime |
 | `--no-default-features --features patch-gpu` | `mopmesh::gpu` patch queries and edits |
 | `--features patch-gpu` with defaults | Both runtimes |
@@ -965,6 +965,47 @@ by the normal pass.
 See [limits, stopping and WESL examples](docs/surface_simplification.md)
 for the full contract.
 
+### Project onto an original surface
+
+Capture the source once, then alternate a tangential smoothing step
+and a projection. Here `points` holds the uploaded vec4f positions,
+`temporary` holds the trial rows and `locks` has one u32 per vertex
+slot. Pin the boundaries and features that must stay fixed. A nonzero
+lock applies to both steps.
+
+```rust
+use mopmesh::workgroup::gpu::{Projection, Smoothing};
+
+let current = gpu.positions(&points)?;
+let trial = gpu.positions(&temporary)?;
+let original = gpu.capture_surface(&current, 4096)?;
+let slide = gpu.smooth(&current, &trial, Smoothing::tangential(0.5).lock(&locks))?;
+let project = gpu.project(&trial, &current, Projection::onto(&original).lock(&locks))?;
+let normals = gpu.vertex_normals(&current)?;
+
+current.mark_written(&mut encoder);
+original.encode(&mut encoder);
+for _ in 0..3 {
+    slide.encode(&mut encoder);
+    project.encode(&mut encoder);
+}
+normals.encode(&mut encoder);
+```
+
+The face limit applies independently to each original mesh. Free
+vertices scan the entire reference, including when the working layout
+changes. Keep mesh order fixed. On failure that mesh's destination
+positions remain untouched and its report becomes invalid. Check
+`project.reports()` before consuming results, or use
+`project.prepare_readback()?`. These reports describe the last pair
+of dispatches. To diagnose the first failure, retain the capture reports
+and copy each iteration's reports before the next step overwrites them.
+[The guide](docs/projection.md)
+covers numerical limits, face IDs, interpolation weights and the
+[WESL version](examples/shaders/workgroup_projection.wesl).
+Applications must check the resulting shape for flipped triangles
+and unwanted jumps between nearby sheets.
+
 ### Classify features and measure triangle quality
 
 ```rust
@@ -1092,6 +1133,9 @@ let wgsl = compiler.with_resolver(resolver)
 | `mopmesh::kernels::normals` | `normals` | mesh (read), source (read), source reports (read), normals, walk limit (read), normal reports | 6 |
 | `mopmesh::kernels::analysis` | `analyze` | mesh (read), source (read), position reports (read), locks (read), cosine and walk limit (read), faces, marks, reports | 8 |
 | `mopmesh::kernels::frozen` | `relax_frozen` | mesh (read), source (read), position reports (read), destination, factor and walk limit (read), marks (read), analysis reports (read), destination reports | 6 |
+| `mopmesh::kernels::surface_capture` | `capture` | mesh (read), positions (read), position reports (read), face limit (read), original triangles, surface reports | 11 |
+| `mopmesh::kernels::surface_project` | `project` | mesh (read), positions (read), position reports (read), original triangles (read), surface reports (read), pins (read), hits, progress | 13 |
+| `mopmesh::kernels::surface_publish` | `publish` | mesh (read), positions (read), position reports (read), hits (read), progress, destination, destination reports | 6 |
 | `mopmesh::kernels::relax_start` | `start` | mesh (read), source (read), source reports (read), even, initial goal (read), analysis reports (read), destination reports, progress | 9 |
 | `mopmesh::kernels::relax_step` | `advance` | mesh (read), current (read), trial, locks (read), round parameters (read), progress | 9 |
 | `mopmesh::kernels::relax_finish` | `finish` | mesh (read), odd (read), even, progress, destination reports | 6 |
@@ -1099,9 +1143,10 @@ let wgsl = compiler.with_resolver(resolver)
 | `mopmesh::kernels::legalize` | `legalize` | mesh (write), claims, edits, points (read), protected edges (read), reports | 6 |
 
 Use `mesh_read_only` for every kernel except build and legalize.
-Build, boundaries, components, smooth, normals, analysis, frozen and `relax_step` each need one ordinary workgroup scratch
-word per lane and zero-initialized workgroup memory. Publish needs no
-scratch. Supply a u32 walk limit in edges, preceded by an f32 factor
+Build, boundaries, components, smooth, normals, analysis, frozen,
+`surface_capture`, `surface_project` and `relax_step` each need one
+ordinary workgroup scratch word per lane and zero-initialized workgroup
+memory. Position and surface publication need no scratch. Supply a u32 walk limit in edges, preceded by an f32 factor
 for relaxation or an f32 cosine for analysis. Legalize takes an optional u32 override at ID
 1000 for the pass limit, defaulting to 16.
 

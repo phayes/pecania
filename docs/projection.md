@@ -215,3 +215,38 @@ short bindings, topology changes, scratch exhaustion and retry.
 ```sh
 cargo test --locked --release --test flat_surface -- --include-ignored
 ```
+
+## Reuse a surface from Rust
+
+The [Rust example](../README.md#project-onto-an-original-surface)
+keeps one captured surface through three iterations. A
+`ReferenceSurface` holds the capture pass and its output. Build it from
+the original batch with `gpu.capture_surface(&source, face_limit)?`.
+Record `original.encode(&mut encoder)` once while the original positions
+are current. An unrecorded capture has no usable meshes.
+
+Prepare `gpu.project(&trial, &current, Projection::onto(&original))?`
+on the working batch. Add `.lock(&pins)` to the plan for fixed vertices.
+The trial and output fields must be distinct. The output may be the
+same field captured earlier because the projection only reads the copy.
+After a layout change, bind the new working fields and rebuild any
+pin mask in the new vertex order. Keep the same reference, device,
+number of meshes and mesh order. The library checks the count. The
+application knows which meshes correspond.
+
+`ProjectionPass::encode` records both dispatches without CPU readback.
+For optional inspection, call `prepare_readback` on the capture, pass
+or current position field and record each copy after its producer.
+Compare `report.matches(capture, destination)` on the latest reports
+of the same mesh. Check the live topology revision too if it may have
+changed. Decode each live 48-byte row in `pass.hits()` with
+`ProjectedVertex::from_bytes`. Pinned rows are distinct from hits so
+a caller cannot accidentally sample face zero for a protected point.
+
+The [libigl tutorial](https://libigl.github.io/tutorial/) describes
+reusable spatial queries that return closest points, distances and
+source elements. [Parry's triangle-mesh queries](https://docs.rs/parry3d/latest/parry3d/shape/struct.TriMesh.html#impl-PointQueryWithLocation-for-TriMesh)
+can also bound geometric distance. Here the face limit bounds scan
+work. Use `max_distance_squared` to assess motion before accepting
+a trial. Keep a separate last accepted field if a later quality check
+may reject a successful projection.

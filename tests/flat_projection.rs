@@ -360,6 +360,9 @@ mod gpu {
             .enumerate()
         {
             assert_eq!(row[8], job.status, "query {i} {job:?}");
+            let decoded =
+                mopmesh::workgroup::ProjectedVertex::from_bytes(bytemuck::cast_slice(&row));
+            assert_eq!(decoded.is_some(), job.status == HIT, "decode query {i}");
             if job.status != HIT {
                 assert_eq!(row[7], INVALID);
                 assert_eq!(row[..7], [0; 7]);

@@ -47,16 +47,19 @@ mod simplify;
 use simplify::Stage;
 pub use simplify::{Simplification, SimplificationPass};
 mod smooth;
+mod surface;
 pub use growth::{AttributeCopy, Growth, GrowthError};
 pub use legalize::{GridAttributes, GridBuffers, GridConfig, GridLegalizer, LegalizationPass};
 pub use readback::{GpuReport, ReadbackError, ReportReadback};
 pub use relax::{Relaxation, RelaxationPass};
 pub use smooth::{NormalsPass, PositionPass, Positions, Smoothing};
+pub use surface::{Projection, ProjectionPass, ReferenceSurface};
 
 use super::{
     AnalysisReport, Batch, BatchLayout, BoundaryReport, BuildReport, ComponentReport, Counts,
     CurvatureReport, FaceReport, InspectionReport, LayoutError, LegalizationReport,
-    RelaxationReport, SimplificationReport, SummaryReport, ValidationReport, VertexReport,
+    ProjectionReport, RelaxationReport, SimplificationReport, SummaryReport, SurfaceReport,
+    ValidationReport, VertexReport,
 };
 use std::fmt;
 use std::sync::Arc;
@@ -93,6 +96,8 @@ pub enum SetupError {
     ZeroLanes,
     /// A position field belongs to a different topology allocation.
     WrongBatch,
+    /// A reference surface needs one source mesh per working mesh, in the same order.
+    SurfaceCount { expected: usize, supplied: usize },
     /// The smoothing factor must be finite and in [0, 1].
     InvalidFactor,
     /// A relaxation tolerance must be finite and nonnegative.
@@ -133,6 +138,9 @@ impl fmt::Display for SetupError {
             }
             Self::AliasedBuffers => f.write_str("incompatible roles must use distinct buffers"),
             Self::InvalidMeshRange => f.write_str("invalid mesh range"),
+            Self::SurfaceCount { expected, supplied } => {
+                write!(f, "expected {expected} reference meshes, got {supplied}")
+            }
             Self::WrongBatch => f.write_str("position field belongs to another batch"),
             Self::InvalidScalarWeight => f.write_str("scalar weight must be in [0, 1048576]"),
             Self::TargetCount { expected, supplied } => {
@@ -490,6 +498,9 @@ enum Operation {
     Analyze,
     Frozen,
     Smooth,
+    CaptureSurface,
+    ProjectVertices,
+    PublishProjection,
     RelaxStart,
     RelaxStep,
     RelaxFinish,
@@ -513,6 +524,9 @@ impl Operation {
             Self::Analyze => "analyze",
             Self::Frozen => "relax_frozen",
             Self::Smooth => "relax",
+            Self::CaptureSurface => "capture",
+            Self::ProjectVertices => "project",
+            Self::PublishProjection => "publish",
             Self::RelaxStart => "start",
             Self::RelaxStep => "advance",
             Self::RelaxFinish => "finish",
@@ -535,6 +549,15 @@ impl Operation {
             Self::Publish => include_str!(concat!(env!("OUT_DIR"), "/flat_positions.wgsl")),
             Self::Analyze => include_str!(concat!(env!("OUT_DIR"), "/flat_analysis.wgsl")),
             Self::Frozen => include_str!(concat!(env!("OUT_DIR"), "/flat_frozen.wgsl")),
+            Self::CaptureSurface => {
+                include_str!(concat!(env!("OUT_DIR"), "/flat_surface_capture.wgsl"))
+            }
+            Self::ProjectVertices => {
+                include_str!(concat!(env!("OUT_DIR"), "/flat_surface_project.wgsl"))
+            }
+            Self::PublishProjection => {
+                include_str!(concat!(env!("OUT_DIR"), "/flat_surface_publish.wgsl"))
+            }
             Self::RelaxStart => include_str!(concat!(env!("OUT_DIR"), "/flat_relax_start.wgsl")),
             Self::RelaxStep => include_str!(concat!(env!("OUT_DIR"), "/flat_relax_step.wgsl")),
             Self::RelaxFinish => include_str!(concat!(env!("OUT_DIR"), "/flat_relax_finish.wgsl")),
@@ -552,18 +575,25 @@ impl Operation {
         match self {
             Self::Faces | Self::Publish | Self::Boundaries | Self::Components => 4,
             Self::FaceJobs | Self::RelaxFinish => 5,
-            Self::Simplify(Stage::One) => 6,
+            Self::Simplify(Stage::One) | Self::CaptureSurface => 6,
             Self::Simplify(Stage::Prepare | Stage::Batch | Stage::Finish) => 7,
             Self::Simplify(Stage::Start) => 8,
             Self::Validate(_) => 3,
-            Self::Smooth | Self::Inspect(_) => 7,
-            Self::Analyze | Self::Frozen | Self::RelaxStart | Self::Curvature => 8,
+            Self::Smooth | Self::Inspect(_) | Self::PublishProjection => 7,
+            Self::Analyze
+            | Self::Frozen
+            | Self::RelaxStart
+            | Self::Curvature
+            | Self::ProjectVertices => 8,
             Self::Summarize => 2,
             Self::Build | Self::Legalize(_) | Self::Normals | Self::RelaxStep => 6,
         }
     }
     fn report_words(self) -> usize {
         match self {
+            Self::CaptureSurface => SurfaceReport::WORDS,
+            Self::ProjectVertices => ProjectionReport::WORDS,
+            Self::PublishProjection => VertexReport::WORDS,
             Self::Simplify(Stage::Finish) => SimplificationReport::WORDS,
             Self::Simplify(_) => simplify::JOB_WORDS,
             Self::Analyze => AnalysisReport::WORDS,
@@ -588,13 +618,16 @@ impl Operation {
             Self::Faces | Self::FaceJobs | Self::Publish | Self::RelaxStart | Self::RelaxFinish => {
                 0
             }
-            Self::Simplify(Stage::Prepare | Stage::Finish) => 0,
+            Self::Simplify(Stage::Prepare | Stage::Finish) | Self::PublishProjection => 0,
             Self::Simplify(_) | Self::Boundaries | Self::Components | Self::RelaxStep => {
                 16 + 32 + (4 * u64::from(lanes)).next_multiple_of(16)
             }
-            Self::Smooth | Self::Normals | Self::Analyze | Self::Frozen => {
-                32 + (4 * u64::from(lanes)).next_multiple_of(16)
-            }
+            Self::Smooth
+            | Self::Normals
+            | Self::Analyze
+            | Self::Frozen
+            | Self::CaptureSurface
+            | Self::ProjectVertices => 32 + (4 * u64::from(lanes)).next_multiple_of(16),
             Self::Build => 16 + 32 + 16 + (4 * u64::from(lanes)).next_multiple_of(16),
             Self::Curvature => 32 + (8 * u64::from(lanes)).next_multiple_of(16),
             Self::Inspect(_) => Self::Summarize.workgroup_bytes(lanes) + 96,
@@ -612,6 +645,7 @@ impl Operation {
             | Self::Publish
             | Self::RelaxStart
             | Self::RelaxFinish
+            | Self::PublishProjection
             | Self::Validate(_)
             | Self::Legalize(_) => config,
             Self::Simplify(_)
@@ -619,6 +653,8 @@ impl Operation {
             | Self::Boundaries
             | Self::Components
             | Self::RelaxStep
+            | Self::CaptureSurface
+            | Self::ProjectVertices
             | Self::Smooth
             | Self::Normals
             | Self::Analyze
@@ -1026,6 +1062,9 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Normals,
         Operation::Analyze,
         Operation::Frozen,
+        Operation::CaptureSurface,
+        Operation::ProjectVertices,
+        Operation::PublishProjection,
         Operation::RelaxStart,
         Operation::RelaxStep,
         Operation::RelaxFinish,
