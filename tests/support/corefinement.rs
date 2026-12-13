@@ -410,7 +410,7 @@ fn reject_overcrowded_and_thin_cuts_without_affecting_neighbors() {
 // A and B enclose a thin annulus between the transverse loops at
 // radius 60 and 64. At H, rounding lowers the second loop from 0.4
 // to 0.0 and changes crossing order despite agreement at every seam.
-fn rings(h: f32, above: bool) -> Shape {
+pub(super) fn rings(h: f32, above: bool) -> Shape {
     let mut s = Shape::default();
     let levels: &[(f32, f32)] = if above {
         &[(63., 0.), (68., 2.), (68., 30.)]
@@ -441,4 +441,121 @@ fn rings(h: f32, above: bool) -> Shape {
         }
     }
     s
+}
+
+// Replay the verifier on a detached copy of a split. A control with no
+// edits must pass before we can interpret failures of the perturbed input.
+fn replay(
+    shapes: &[Shape],
+    lanes: u32,
+    check: impl FnOnce(&[u32], &dyn Fn(&[u32]) -> RefinementReport),
+) {
+    use mopmesh::wgpu;
+    use workgroup::config::WorkgroupConfig;
+    let lab = super::trials::Lab::new();
+    let src = lab.operands(shapes, &[(0, 1)], 256);
+    let mut e = lab.d.create_command_encoder(&Default::default());
+    let set = lab.classify(&src, true, &mut e);
+    let raw = app::finish(&lab.d, &lab.q, e, &[set.split.reports(), set.split.faces()]);
+    let (prior, faces) = raw.split_at(16);
+    assert_eq!(
+        RefinementReport::from_bytes(bytemuck::cast_slice(prior))
+            .unwrap()
+            .status,
+        S::Verified
+    );
+    let mut prior = prior.to_vec();
+    prior[4] = 1; // SPLIT, just before verification
+    prior[14] = 0;
+    let input = app::storage(&lab.d, "unverified", &prior);
+    let code = app::shader_from(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
+        "kernels::prepared_verify",
+    );
+    let module = lab.d.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("standalone verifier"),
+        source: wgpu::ShaderSource::Wgsl(code.into()),
+    });
+    let verify = app::Kernel::new(
+        &lab.d,
+        &module,
+        "prepared_verify",
+        Some(WorkgroupConfig::linear(lanes).with_scratch_words(lanes)),
+    );
+    let verify_rows = |modified: &[u32]| {
+        let rows = app::storage(&lab.d, "verification input", modified);
+        let pass = verify.bind(&[
+            (0, src.solid.surface().descriptors()),
+            (1, &input),
+            (2, &rows),
+            (3, set.split.links()),
+            (4, set.split.reports()),
+        ]);
+        let mut e = lab.d.create_command_encoder(&Default::default());
+        pass.encode(&mut e, 1u32);
+        let words = app::finish(&lab.d, &lab.q, e, &[set.split.reports()]);
+        RefinementReport::from_bytes(bytemuck::cast_slice(&words)).unwrap()
+    };
+    check(faces, &verify_rows);
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn reject_a_rounded_corner_outside_its_parent_before_culling() {
+    use mopmesh::workgroup::RefinementFault;
+    let slab = Shape::default().block([8.; 3], [24.; 3], false);
+    let cutter = Shape::default().block([12., 12., 4.], [16., 16., 28.], false);
+    let shapes = [slab, cutter];
+    for lanes in [7, 256] {
+        replay(&shapes, lanes, |faces, run| {
+            assert_eq!(run(faces).status, S::Verified);
+            let row = faces
+                .as_chunks::<368>()
+                .0
+                .iter()
+                .position(|r| r[364] > 3)
+                .unwrap();
+            for value in [48.0f32, f32::NAN] {
+                let mut modified = faces.to_vec();
+                modified[368 * row + 3 * 8] = value.to_bits();
+                let r = run(&modified);
+                assert_eq!(r.failure, Some((row as u32, RefinementFault::Crack)));
+                assert_eq!((r.status, r.pieces, r.checks), (S::Failed, [0, 0], 0));
+            }
+        });
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn fault_takes_precedence_over_exhausted_comparison_lane() {
+    // Faces alternate between the poles of a bipyramid. All 192
+    // triangles at a pole have overlapping boxes. With two lanes this
+    // exceeds the post-box cap but fits the visit budget.
+    let mut s = Shape::default();
+    s.xyz.extend([[8., 8., 12., 1.], [8., 8., 4., 1.]]);
+    for i in 0..192 {
+        let a = std::f64::consts::TAU * i as f64 / 192.;
+        let coord = |x: f64| 8. + (x * 4096.).round() as f32 / 1024.;
+        s.xyz.push([coord(a.cos()), coord(a.sin()), 8., 1.]);
+        let (u, v) = (2 + i, 2 + (i + 1) % 192);
+        s.faces.extend([[0, u, v], [1, v, u]]);
+    }
+    replay(&[s, Shape::default()], 2, |faces, run| {
+        let full = run(faces);
+        assert_eq!((full.status, full.checks), (S::WorkLimit, 65536));
+        // Only the odd lane sees this inconsistent mark on the
+        // shared edge of the first two bottom triangles.
+        let mut modified = faces.to_vec();
+        modified[368 + 192 + 3] ^= 1;
+        let r = run(&modified);
+        assert_eq!(r.status, S::Failed);
+        assert_eq!(
+            r.failure,
+            Some((1, mopmesh::workgroup::RefinementFault::Unmatched))
+        );
+        assert_eq!(r.second, Some(3));
+        assert!(r.checks > 32768 && r.checks < 65536);
+        assert_eq!(r.pieces, [0, 0]);
+    });
 }

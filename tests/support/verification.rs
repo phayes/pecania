@@ -386,16 +386,55 @@ fn profile() {
             .as_ref()
             .is_none_or(|s| s.split(',').any(|name| name == case))
     };
-    let mut variants = [64, 256].map(|lanes| {
-        (
-            format!("face{lanes}"),
-            Lab {
-                runtime: benchmark::runtime(&d, lanes).unwrap(),
-                d: d.clone(),
-                q: q.clone(),
-            },
-        )
-    });
+    let modes = std::env::var("MOPMESH_MODES").unwrap_or_else(|_| "face64,early256".to_owned());
+    let mut variants = modes
+        .split(',')
+        .map(|mode| {
+            if mode == "original" {
+                let root =
+                    std::env::var("MOPMESH_BASELINE").expect("set the baseline shader directory");
+                let verify = app::shader_from(&root, "kernels::prepared_verify");
+                let classify = app::shader_from(&root, "kernels::prepared_classify");
+                return (
+                    mode.to_owned(),
+                    Lab {
+                        runtime: benchmark::reference(&d, &verify, &classify).unwrap(),
+                        d: d.clone(),
+                        q: q.clone(),
+                    },
+                );
+            }
+            if mode == "default" {
+                return (
+                    mode.to_owned(),
+                    Lab {
+                        runtime: mopmesh::workgroup::gpu::Runtime::new(&d),
+                        d: d.clone(),
+                        q: q.clone(),
+                    },
+                );
+            }
+            let split = mode
+                .find(|c: char| c.is_ascii_digit())
+                .expect("missing verification width");
+            let lanes = mode[split..].parse().unwrap();
+            let (striped, early) = match &mode[..split] {
+                "face" => (false, false),
+                "boxes" => (false, true),
+                "piece" => (true, false),
+                "early" => (true, true),
+                _ => panic!("unknown mode {mode}"),
+            };
+            (
+                mode.to_owned(),
+                Lab {
+                    runtime: benchmark::runtime(&d, lanes, striped, early, 64).unwrap(),
+                    d: d.clone(),
+                    q: q.clone(),
+                },
+            )
+        })
+        .collect::<Vec<_>>();
     let mut cases = [
         Some(Bore(8, false)),
         Some(Bore(16, false)),
@@ -464,6 +503,117 @@ fn profile() {
             variants.reverse();
         } else if round != 0 {
             variants.rotate_left(1);
+        }
+    }
+}
+
+// Run the same live split through independently specialized verify and
+// classify pipelines. Exercise non-powers of two and a narrower consumer.
+#[test]
+#[ignore = "requires Metal"]
+fn lane_ownership_and_refusals() {
+    use mopmesh::workgroup::{ClassificationStatus as C, RefinementStatus as R};
+    let (d, q) = app::device();
+    let make = |lanes, classifier| Lab {
+        d: d.clone(),
+        q: q.clone(),
+        runtime: benchmark::runtime(&d, lanes, true, true, classifier).unwrap(),
+    };
+    let f = Case::Bore(8, false).fixture();
+    let mut reference = None;
+    let mut witness = None;
+    for (width, striped) in [
+        (64, false),
+        (7, true),
+        (32, true),
+        (64, true),
+        (128, true),
+        (256, true),
+    ] {
+        let lab = Lab {
+            d: d.clone(),
+            q: q.clone(),
+            runtime: benchmark::runtime(&d, width, striped, striped, 7).unwrap(),
+        };
+        let src = lab.operands(&f.shapes, &f.jobs, f.candidates);
+        let mut e = d.create_command_encoder(&Default::default());
+        let set = lab.classify(&src, true, &mut e);
+        let out = lab.select(&set, Op::Difference, f.capacity, e);
+        super::super::check_bore(&out[0], &ring(8));
+        let got = snapshot(&lab, &set, &out);
+        if let Some(old) = &reference {
+            assert!(old == &got);
+        } else {
+            reference = Some(got);
+        }
+
+        // A genuine crossing-order loss must keep the same two witnesses.
+        let rings = super::super::super::corefine::rings;
+        let src = lab.operands(
+            &[rings(8_388_640., true), rings(8_388_640., false)],
+            &[(0, 1)],
+            576,
+        );
+        let o = lab.run(&src, Op::Difference, 128, true).remove(0);
+        assert_eq!(o.split.status, R::Failed);
+        assert_eq!(
+            o.split.failure.unwrap().1,
+            mopmesh::workgroup::RefinementFault::CrossingOrder
+        );
+        let key = (o.split.failure, o.split.second);
+        assert_eq!(*witness.get_or_insert(key), key);
+        assert_eq!(o.labels.status, C::NoSplit);
+        assert_eq!(o.boolean.status, S::NoPair);
+    }
+    let f = Case::Disjoint.fixture();
+    for (lanes, status) in [(1, R::WorkLimit), (64, R::Verified)] {
+        let lab = make(lanes, 1);
+        let src = lab.operands(&f.shapes, &f.jobs, f.candidates);
+        let o = lab.run(&src, Op::Difference, f.capacity, true).remove(0);
+        assert_eq!(o.split.status, status);
+        if status == R::WorkLimit {
+            assert_eq!((o.split.pieces, o.split.checks), ([0, 0], 0));
+            assert_eq!(o.labels.status, C::NoSplit);
+            assert_eq!(o.boolean.status, S::NoPair);
+        } else {
+            // One root per side fits in a single classification lane even
+            // though a one-lane exhaustive fragment comparison cannot.
+            assert_eq!(o.labels.status, C::Classified);
+            assert_eq!(o.labels.queries, 2);
+            assert_eq!(o.boolean.status, S::Valid);
+        }
+    }
+    // Each operand has 182 disjoint tetrahedra. 364 probes * 728
+    // opposite fragments exceeds a single lane's 262144 visit budget.
+    let tetrahedra = |z: f32| {
+        let mut s = Shape::default();
+        for i in 0..182 {
+            let (x, y) = ((i % 14) as f32 * 2., (i / 14) as f32 * 2.);
+            let v = s.xyz.len() as u32;
+            s.xyz.extend([
+                [x, y, z, 1.],
+                [x + 1., y, z, 1.],
+                [x, y + 1., z, 1.],
+                [x, y, z + 1., 1.],
+            ]);
+            for face in [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]] {
+                s.faces.push(face.map(|i| v + i));
+            }
+        }
+        s
+    };
+    for width in [1, 7] {
+        let lab = make(256, width);
+        let src = lab.operands(&[tetrahedra(2.), tetrahedra(5.)], &[(0, 1)], 1);
+        let o = lab.run(&src, Op::Difference, 728, true).remove(0);
+        assert_eq!(o.split.status, R::Verified, "{:?} {:?}", o.pairs, o.split);
+        if width == 1 {
+            assert_eq!(o.labels.status, C::Resource);
+            assert_eq!(o.boolean.status, S::NoPair);
+        } else {
+            assert_eq!(o.labels.queries, 364);
+            assert_eq!(o.boolean.status, S::Valid);
+            assert_eq!(o.components, 182);
         }
     }
 }

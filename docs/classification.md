@@ -25,8 +25,13 @@ no new classification.
 Use [the Rust handle](../src/workgroup/gpu/prepared/pair.rs) or
 [the WESL kernel](../shaders/kernels/prepared_classify.wesl).
 Dispatch one group per pair, with one free scratch word per lane.
-Each lane can visit 262,144 pieces. Exceeding this independently
-checked budget gives `Resource`. Bind the original, unmodified
+Each lane can scan up to 262,144 reserved slots per labeling sweep.
+After labeling, reuse the temporary buffer for a list of noncoincident
+representatives. Distribute the list cyclically over the classifier's
+own lanes. Before casting any ray, count one visit for each fragment
+of the opposite operand per representative. Exceeding 262,144 visits
+on any lane gives `Resource`. This works even when verification and
+classification use different widths. Bind the original, unmodified
 verification output. The classification pass needs eight storage
 bindings.
 
@@ -35,7 +40,7 @@ Check the [64-byte report](../src/workgroup/classification.rs) in
 labels. Check `matches` on the same live descriptors or call
 `pair_current` in WESL. `NoSplit` means to inspect the refinement
 report. `Stale` means to recapture or update epochs. `Resource`
-indicates a storage, scratch or metadata error. `Uncertain` means
+indicates a storage, scratch, metadata or work budget error. `Uncertain` means
 the exact crossing queries could not decide. Inspect `first` for the
 relative face and local piece. Re-encoding overwrites the label and side buffers even on failure.
 Use a separate handle to retain a prior result.
@@ -79,7 +84,7 @@ by the box of the positive ray at the first corner. Closed boxes
 retain boundary ties. The exact test resolves the infinitesimal
 movement into the triangle. This includes nested shells, disconnected
 surfaces and jobs with zero cut candidates. The opposite pieces are
-a subset of the pieces compared during verification. Coincident pieces
+drawn from the verified split. Coincident pieces
 get their side from the winding bit of the matched twin without a ray.
 
 This use of one ray per patch follows

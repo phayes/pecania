@@ -108,13 +108,33 @@ but whose volume disappears after rounding at a large translation.
 | `Failed` | Read `failure` for a relative face and reason, and `second` for a comparison witness when present |
 | `Split` | Intermediate only, requires verification |
 
-The reference path allows 24 vertices including the three originals
-and at most 43 pieces on a source face. It scans at most 256 faces
-and budgets 262,144 candidate rows per lane in the first pass.
-Verification compares each piece with all others, up to 262,144
-visits and 32,768 overlapping box tests per lane. Preflight the visit
-limit using the actual per-lane piece counts before comparing triangles. The report counts
-directed tests after box filtering. Both sources must fit the
+The splitter allows 24 vertices including the three originals and at
+most 43 pieces on a source face. Each lane scans at most 256 faces
+and budgets 262,144 candidate rows in the first pass.
+
+Verification assigns consecutive live fragments cyclically to the
+lanes of one group. The Rust verifier prefers 256 lanes, falling back
+to 128 or 64 according to device limits. The rest of the pipeline
+retains its existing widths. These per-lane limits intentionally depend
+on the width. A larger group can admit a job that exhausted a smaller
+one. Every admitted comparison has the same geometric requirements.
+With P fragments and W lanes, the busiest lane
+owns ceil(P/W) fragments. Each visits P − 1 others. Check the visit
+budget of 262,144 per lane before the first comparison. First confirm
+that all stored corners lie inside the source triangle's box. Skip
+strictly separated source boxes, charging all skipped children against
+the visit budget. Test surviving fragment boxes before loading their
+feature keys. Retain touching boxes and comparisons within one face.
+
+The report counts directed comparisons after both box tests, with a
+limit of 32,768 per lane. On failure each lane stops at its own first
+fault. The total can therefore vary with the schedule. Choose the first
+observed fault by source face and local piece, preserving the opposite
+face witness. A definite fault takes precedence over budget exhaustion
+on another lane. That lane may have left other faults unobserved.
+See the [schedule comparison](boolean_verification.md).
+
+Both sources must fit the
 [exact arithmetic limits](triangle_contact.md#numerical-contract).
 A valid exact arrangement can fail to fit the rounded representation.
 For example, a tilted cutter through a 64-unit-wide block hits the

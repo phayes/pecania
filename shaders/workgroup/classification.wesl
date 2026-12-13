@@ -3,6 +3,7 @@
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
+import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import nibe_gpu::collectives::reduce::{reduce_min_u32,reduce_sum_u32};
 import nibe_gpu::geom::box::box_overlaps_3d_f32;
 import super::layout::{INVALID,attribute_rows_fit};
@@ -60,8 +61,7 @@ fn membership(r: RefinementReport, faces: Splits, i: u32, k: u32,
     var parity = 0u;
     let start = select(0u,r.faces_a,i < r.faces_a);
     let end = select(r.faces_a,r.faces_a+r.faces_b,i < r.faces_a);
-    // This is a subset of the comparisons made by verification,
-    // with no more than 262144 visits even if all pieces are seeds.
+    // The root queue preflights this lane's opposite-piece visits.
     for (var j = start; j < end; j++) {
         let row = r.base+j;
         for (var l = 0u; l < (*faces)[row].count; l++) {
@@ -107,18 +107,34 @@ public fn classify(index: u32, surfaces: Prepared, prior: Refinements, faces: Sp
     let n = r.faces_a+r.faces_b;
     let size = n*PIECES;
     let base = r.base*PIECES;
+    // Keep even a custom classifier with fewer lanes bounded. Check the
+    // slot count before touching labels, including reserved inactive slots.
+    if broadcast_u32(u32((size+WORKGROUP_SIZE-1u)/WORKGROUP_SIZE > 262144u),0u,ctx) != 0u {
+        out.status = RESOURCE;
+        return out;
+    }
+    var na = 0u;
+    var nb = 0u;
+    var invalid = 0u;
+    for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) {
+        let count = (*faces)[r.base+i].count;
+        if count == 0u || count > PIECES { invalid = 1u; break; }
+        if i < r.faces_a { na += count; } else { nb += count; }
+    }
+    let pieces_a = reduce_sum_u32(na,ctx);
+    let pieces_b = reduce_sum_u32(nb,ctx);
+    let bad = reduce_sum_u32(invalid | u32(pieces_a != r.pieces_a || pieces_b != r.pieces_b),ctx);
+    let short = scratch_max_missing(ctx);
+    if short != 0u || bad != 0u {
+        out.status = RESOURCE;
+        return out;
+    }
+    let pieces = pieces_a+pieces_b;
     for (var i = ctx.index; i < size; i += WORKGROUP_SIZE) {
         (*labels)[base+i] = i;
     }
     storageBarrier();
-    var live = 0u;
-    for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) { live += (*faces)[r.base+i].count; }
-    let pieces = reduce_sum_u32(live,ctx);
-    // Recheck the visit limit even for a caller using fewer lanes
-    // than the verifier. Refuse before the first contraction on short scratch.
-    let over = reduce_sum_u32(u32(live > 262144u/(max(pieces,2u)-1u)),ctx);
-    let short = scratch_max_missing(ctx);
-    if short != 0u || over != 0u { out.status = RESOURCE; return out; }
+    var rounds = 0u;
     for (var bound = pieces; bound > 1u; bound >>= 1u) {
         clear_choices(base,size,temp,ctx);
         for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) {
@@ -140,29 +156,60 @@ public fn classify(index: u32, surfaces: Prepared, prior: Refinements, faces: Sp
         let joined = join(base,size,labels,temp,ctx);
         if joined == 0u { break; }
         compress(base,size,labels,temp,joined,ctx);
-        out.rounds++;
+        rounds++;
     }
 
+    // Label contraction is finished. Reuse its temporary rows to balance
+    // just the noncoincident representatives. One writer per query slot.
     var queries = 0u;
     var twins = 0u;
-    var tests = 0u;
-    var first = INVALID;
     for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) {
         let row = r.base+i;
         for (var k = 0u; k < (*faces)[row].count; k++) {
             let p = i*PIECES+k;
             if (*labels)[base+p] != p { continue; }
             let twin = (*links)[row].links[k].w;
-            if twin != INVALID {
+            if twin == INVALID { queries++; }
+            else {
                 (*sides)[base+p] = select(ALIGNED,OPPOSED,(twin & REVERSED) != 0u);
                 twins++;
-            } else {
-                let side = membership(r,faces,i,k,&tests);
-                if side == 0u { first = min(first,p); }
-                (*sides)[base+p] = side;
-                queries++;
             }
         }
+    }
+    let plan = inclusive_scan_sum_total(queries,ctx);
+    let missing_scan = scratch_max_missing(ctx);
+    if missing_scan != 0u { out.status = RESOURCE; return out; }
+    var next = plan.through-queries;
+    for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) {
+        let row = r.base+i;
+        for (var k = 0u; k < (*faces)[row].count; k++) {
+            let p = i*PIECES+k;
+            if (*labels)[base+p] == p && (*links)[row].links[k].w == INVALID {
+                atomicStore(&(*temp)[base+next],p);
+                next++;
+            }
+        }
+    }
+    storageBarrier();
+    // Each ray visits every opposite fragment. Subtract before the next
+    // query rather than multiplying potentially large counts.
+    var budget = 262144u;
+    var exceeds = 0u;
+    for (var q = ctx.index; q < plan.total; q += WORKGROUP_SIZE) {
+        let p = atomicLoad(&(*temp)[base+q]);
+        let cost = select(pieces_a,pieces_b,p/PIECES < r.faces_a);
+        if cost > budget { exceeds = 1u; break; }
+        budget -= cost;
+    }
+    let over = reduce_sum_u32(exceeds,ctx);
+    if over != 0u { out.status = RESOURCE; return out; }
+    var first = INVALID;
+    var tests = 0u;
+    for (var q = ctx.index; q < plan.total; q += WORKGROUP_SIZE) {
+        let p = atomicLoad(&(*temp)[base+q]);
+        let side = membership(r,faces,p/PIECES,p%PIECES,&tests);
+        if side == 0u { first = min(first,p); }
+        (*sides)[base+p] = side;
     }
     storageBarrier();
     var inside = 0u;
@@ -176,10 +223,11 @@ public fn classify(index: u32, surfaces: Prepared, prior: Refinements, faces: Sp
         }
     }
     storageBarrier();
+    out.rounds = rounds;
     out.pieces = pieces;
     out.faces_a = r.faces_a;
     out.faces_b = r.faces_b;
-    out.queries = reduce_sum_u32(queries,ctx);
+    out.queries = plan.total;
     out.coincident = reduce_sum_u32(twins,ctx);
     out.inside = reduce_sum_u32(inside,ctx);
     out.first = reduce_min_u32(first,ctx);

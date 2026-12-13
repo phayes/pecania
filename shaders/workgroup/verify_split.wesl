@@ -1,9 +1,10 @@
 // Validate the rounded embedding before any fragment can be selected.
-// All-pairs reference path for bounded workgroup meshes.
+// One lane owns each fragment and writes both its edges and its twin.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_min_u32,reduce_sum_u32};
-import nibe_gpu::geom::box::box_overlaps_3d_f32;
+import nibe_gpu::geom::box::{Box_3d_f32,box_overlaps_3d_f32};
+import super::triangle::point_supported;
 import nibe_gpu::math::integer::wide::{I64,mul_wide_i64,cmp_i128};
 import super::rational::determinant;
 import super::contact::{GridFace,planar,face_units,grid_face};
@@ -146,7 +147,26 @@ fn compare(a: Fragment, b: Fragment, other: u32, same: bool, faces: Splits, rows
     return 0u;
 }
 
-fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32,
+fn bounds(faces: Splits, row: u32, indices: vec3u) -> Box_3d_f32 {
+    let a = (*faces)[row].corners[indices.x].position;
+    let b = (*faces)[row].corners[indices.y].position;
+    let c = (*faces)[row].corners[indices.z].position;
+    return Box_3d_f32(min(a,min(b,c)),max(a,max(b,c)));
+}
+
+// The first three corners are the immutable source triangle. Monotone
+// rounding keeps every exact cut between the same representable extrema.
+// Establish the property once before *any* lane prunes by source box.
+fn contained(faces: Splits, row: u32, count: u32) -> bool {
+    let box = bounds(faces,row,vec3u(0u,1u,2u));
+    for (var i = 0u; i < count; i++) {
+        let p = (*faces)[row].corners[i].position;
+        if !point_supported(p) || any(p < box.low) || any(p > box.high) { return false; }
+    }
+    return true;
+}
+
+fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32, early: bool,
                budget: ptr<function,u32>, tests: ptr<function,u32>) -> Check {
     var result = Check(vec4u(INVALID),0u,0u,INVALID);
     let a = fragment(faces,r.base+i,k);
@@ -155,12 +175,21 @@ fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32,
     for (var j = 0u; j < r.faces_a+r.faces_b; j++) {
         let row = r.base+j;
         let same = (i < r.faces_a) == (j < r.faces_a);
-        for (var l = 0u; l < (*faces)[row].count; l++) {
+        let count = (*faces)[row].count;
+        // Closed boxes retain shared edges and points. Count every skipped
+        // child against the same visit budget as the reference schedule.
+        if early && i != j && !box_overlaps_3d_f32(box,bounds(faces,row,vec3u(0u,1u,2u))) {
+            if *budget < count { result.fault = TOO_MUCH; return result; }
+            *budget -= count;
+            continue;
+        }
+        for (var l = 0u; l < count; l++) {
             if i == j && k == l { continue; }
             if *budget == 0u { result.fault = TOO_MUCH; return result; }
             *budget -= 1u;
+            if early && !box_overlaps_3d_f32(box,bounds(faces,row,(*faces)[row].pieces[l].xyz)) { continue; }
             let b = fragment(faces,row,l);
-            if !box_overlaps_3d_f32(box,triangle_bounds(b.t)) { continue; }
+            if !early && !box_overlaps_3d_f32(box,triangle_bounds(b.t)) { continue; }
             if *tests >= min(32768u,INVALID/WORKGROUP_SIZE) { result.fault = TOO_MUCH; return result; }
             *tests += 1u;
             let f = compare(a,b,piece_id(j,l),same,faces,vec2u(r.base+i,row),&result);
@@ -181,6 +210,12 @@ fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32,
 
 public fn verify(index: u32, surfaces: Prepared, prior: Refinements, faces: Splits,
         output: ptr<storage,array<Neighbors>,read_write>, ctx: WorkgroupContext) -> RefinementReport {
+    return verify_scheduled(index,surfaces,prior,faces,output,true,true,ctx);
+}
+
+public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, faces: Splits,
+        output: ptr<storage,array<Neighbors>,read_write>, striped: bool, early: bool,
+        ctx: WorkgroupContext) -> RefinementReport {
     var r: RefinementReport;
     r.status = RESOURCE;
     r.first = INVALID;
@@ -188,6 +223,7 @@ public fn verify(index: u32, surfaces: Prepared, prior: Refinements, faces: Spli
     if index < arrayLength(prior) { r = (*prior)[index]; }
     let capacity = arrayLength(faces)/max(1u,arrayLength(prior));
     var fault = 0u;
+    var escaped = INVALID;
     var na = 0u;
     var nb = 0u;
     if r.status == SPLIT {
@@ -205,6 +241,7 @@ public fn verify(index: u32, surfaces: Prepared, prior: Refinements, faces: Spli
                 if (*faces)[row].status != SPLIT_OK || n < 3u || n > VERTICES ||
                     m == 0u || m > PIECES { fault = 1u; break; }
                 if i < r.faces_a { na += m; } else { nb += m; }
+                if !contained(faces,row,n) { escaped = min(escaped,i); }
                 for (var k = 0u; k < m; k++) {
                     let t = (*faces)[row].pieces[k];
                     if any(t.xyz >= vec3u(n)) || t.w > 7u { fault = 1u; break; }
@@ -219,7 +256,9 @@ public fn verify(index: u32, surfaces: Prepared, prior: Refinements, faces: Spli
     // Each lane must visit every other piece for each of its own.
     let total = count_a+count_b;
     let cap = 262144u/(max(total,2u)-1u);
-    let over = reduce_sum_u32(u32(na+nb > cap),ctx);
+    let owned = select(na+nb,(total+WORKGROUP_SIZE-1u)/WORKGROUP_SIZE,striped);
+    let over = reduce_sum_u32(u32(owned > cap),ctx);
+    let crack = reduce_min_u32(escaped,ctx);
     if r.status == SPLIT && over != 0u { r.status = LIMIT; }
     let missing = scratch_max_missing(ctx);
     if missing != 0u || bad != 0u { r.status = RESOURCE; }
@@ -229,20 +268,33 @@ public fn verify(index: u32, surfaces: Prepared, prior: Refinements, faces: Spli
     var tests = 0u;
     var budget = 262144u;
     var exhausted = 0u;
-    if r.status == SPLIT {
-        for (var i = ctx.index; i < r.faces_a+r.faces_b; i += WORKGROUP_SIZE) {
-            let row = r.base+i;
-            for (var k = 0u; k < (*faces)[row].count; k++) {
-                let check = check_piece(r,faces,i,k,&budget,&tests);
-                if check.fault == TOO_MUCH { exhausted = 1u; break; }
-                if check.fault != 0u {
-                    first = (i << 4u) | check.fault;
-                    second = check.other;
-                    break;
-                }
-                (*output)[row].links[k] = check.links;
+    if r.status == SPLIT && crack != INVALID {
+        first = (crack << 10u) | CRACK;
+    } else if r.status == SPLIT {
+        // Move each lane's cursor to its own next live piece before
+        // entering the expensive comparison. Keeping comparisons inside
+        // a shared loop over source rows serializes sparsely cut inputs.
+        let end = r.faces_a+r.faces_b;
+        var i = select(ctx.index,0u,striped);
+        var k = select(0u,ctx.index,striped);
+        loop {
+            while i < end {
+                let count = (*faces)[r.base+i].count;
+                if k < count { break; }
+                k -= count;
+                i += select(WORKGROUP_SIZE,1u,striped);
             }
-            if exhausted != 0u || first != INVALID { break; }
+            if i >= end { break; }
+            let check = check_piece(r,faces,i,k,early,&budget,&tests);
+            if check.fault == TOO_MUCH { exhausted = 1u; break; }
+            if check.fault != 0u {
+                // 17 face bits, 6 local piece bits and 4 fault bits.
+                first = (piece_id(i,k) << 4u) | check.fault;
+                second = check.other;
+                break;
+            }
+            (*output)[r.base+i].links[k] = check.links;
+            k += select(1u,WORKGROUP_SIZE,striped);
         }
     }
     let failed = reduce_min_u32(first,ctx);
@@ -255,7 +307,7 @@ public fn verify(index: u32, surfaces: Prepared, prior: Refinements, faces: Spli
         r.checks = checks;
         if failed != INVALID {
             r.status = FAILED;
-            r.first = failed >> 4u;
+            r.first = piece_face(failed >> 4u);
             r.second = other;
             r.reason = failed & 15u;
         } else if limit != 0u { r.status = LIMIT; }

@@ -3,7 +3,11 @@ import workgroup::context::WorkgroupContext;
 import super::super::workgroup::prepared::PreparedDesc;
 import super::super::workgroup::corefine::RefinementReport;
 import super::super::workgroup::split_face::FaceSplit;
-import super::super::workgroup::verify_split::{verify,Neighbors};
+import super::super::workgroup::verify_split::{verify_scheduled,Neighbors};
+
+// Independent controls for the exact schedule comparison.
+@id(1002) override STRIPED: bool = true;
+@id(1003) override EARLY_BOXES: bool = true;
 
 @group(0) @binding(0) var<storage,read> descs: array<PreparedDesc>;
 @group(0) @binding(1) var<storage,read> prior: array<RefinementReport>;
@@ -14,6 +18,6 @@ import super::super::workgroup::verify_split::{verify,Neighbors};
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn prepared_verify(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let m = group.x;
-    let r = verify(m,&descs,&prior,&faces,&neighbors,ctx);
+    let r = verify_scheduled(m,&descs,&prior,&faces,&neighbors,STRIPED,EARLY_BOXES,ctx);
     if ctx.index == 0u && m < arrayLength(&reports) { reports[m] = r; }
 }

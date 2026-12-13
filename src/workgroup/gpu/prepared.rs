@@ -144,7 +144,24 @@ impl Stage {
     fn kernel(self, defaults: &Defaults) -> Result<&ReportKernel, SetupError> {
         defaults.prepared[self as usize]
             .get_or_init(|| {
-                ReportKernel::new(&defaults.device, Operation::Prepared(self), DEFAULT_LANES)
+                let op = Operation::Prepared(self);
+                let mut lanes = DEFAULT_LANES;
+                // Verification has many more independent fragments than
+                // source rows. Widen this stage alone on capable devices.
+                if matches!(self, Self::Verify) {
+                    let limits = defaults.device.limits();
+                    for width in [256, 128] {
+                        if width <= limits.max_compute_workgroup_size_x
+                            && width <= limits.max_compute_invocations_per_workgroup
+                            && op.workgroup_bytes(width)
+                                <= u64::from(limits.max_compute_workgroup_storage_size)
+                        {
+                            lanes = width;
+                            break;
+                        }
+                    }
+                }
+                ReportKernel::new(&defaults.device, op, lanes)
             })
             .as_ref()
             .map_err(Clone::clone)

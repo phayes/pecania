@@ -12,8 +12,33 @@ MOPMESH_BENCH=1 cargo test --locked --release --features workgroup-bench --test 
 
 [The driver](../tests/support/verification.rs) uses a separate cached
 runtime per setting on one device. It asserts one workgroup per pair
-in verification and classification. Initially compare the same face
-assignment with 64 and 256 verification lanes. The classifier uses 64.
+in verification and classification. The classifier uses 64 lanes.
+Set `MOPMESH_MODES` to a comma-separated list. Each setting uses a
+schedule name followed by a verification width. For example,
+`face64,face256,boxes256,piece256,early256` separates widening from
+assignment and culling. The default comparison uses `face64,early256`.
+
+| Schedule | Assignment | Early source and child boxes |
+|---|---|---|
+| `face` | Source faces and all their fragments | Off |
+| `boxes` | Source faces and all their fragments | On |
+| `piece` | Live fragments | Off |
+| `early` | Live fragments | On |
+
+All controls use the same exact predicates. The single-workgroup
+[kernel](../shaders/kernels/prepared_verify.wesl) uses override IDs
+1002 and 1003 for fragment assignment and early boxes respectively.
+
+Use `original` to load the previous verification **and** classification
+shaders. Use `default` to run the ordinary Rust pipeline. This comparison
+keeps the rest of the build and the benchmark harness identical.
+
+```sh
+base=$(mktemp -d)
+git archive 1f90bac shaders | tar -xf - -C "$base"
+export MOPMESH_BASELINE="$base/shaders" MOPMESH_MODES=original,default
+```
+
 Rotate variants between rounds and reverse fixtures every two timed
 rounds. Repeat with `MOPMESH_REVERSE=1` to reverse the starting order
 of the measured variants across the two 21-round runs. Round zero

@@ -803,6 +803,15 @@ struct ReportKernel {
 
 impl ReportKernel {
     fn new(device: &wgpu::Device, op: Operation, lanes: u32) -> Result<Self, SetupError> {
+        Self::specialized(device, op, lanes, op.source(), &[])
+    }
+    fn specialized(
+        device: &wgpu::Device,
+        op: Operation,
+        lanes: u32,
+        source: &str,
+        overrides: &[(&str, f64)],
+    ) -> Result<Self, SetupError> {
         let limits = device.limits();
         if lanes == 0 {
             return Err(SetupError::ZeroLanes);
@@ -839,13 +848,14 @@ impl ReportKernel {
         )?;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(op.entry()),
-            source: wgpu::ShaderSource::Wgsl(op.source().into()),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
         });
         let names = op
             .config(lanes)
             .pipeline_constants(&wesl::mangler::EscapeMangler)
             .expect("nonzero linear workgroup size already checked");
         let mut constants: Vec<_> = names.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+        constants.extend_from_slice(overrides);
         if let Operation::Legalize(limit) = op {
             constants.push(("1000", f64::from(limit)));
         }

@@ -5,7 +5,8 @@ use super::{
 };
 use std::sync::{Arc, OnceLock};
 
-/// Default linear workgroup size for mesh operations. Publication uses one lane.
+/// Default linear workgroup size for mesh operations. Publication uses one
+/// lane. Boolean split verification can specialize to 128 or 256 lanes.
 pub const DEFAULT_LANES: u32 = 64;
 
 // Only immutable device-limit checks can fail here. Attribute and output
