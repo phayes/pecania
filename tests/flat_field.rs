@@ -1259,3 +1259,72 @@ fn retry_exhausted_field_validation() {
     assert_eq!(input, bytemuck::cast_slice::<f32, u32>(&values));
     assert_eq!(meshes[0].report.status, S::Valid);
 }
+
+#[cfg(feature = "workgroup-bench")]
+#[test]
+#[ignore = "strict Metal, set MOPMESH_WIDTHS to timed repetitions"]
+fn validation_widths() {
+    use mopmesh::workgroup::gpu::benchmark;
+    let Ok(repeats) = std::env::var("MOPMESH_WIDTHS") else {
+        return;
+    };
+    let repeats = repeats.parse::<usize>().unwrap();
+    let reverse = std::env::var_os("MOPMESH_REVERSE").is_some();
+    let mut lab = Lab::new();
+    let mut modes = vec![(0, lab.runtime.clone())];
+    for width in [64, 128, 256] {
+        modes.push((
+            width,
+            benchmark::validation(&lab.device, [width; 2]).unwrap(),
+        ));
+    }
+    // Include loose reservations and vary the number of concurrent meshes.
+    for (size, radius, count) in [
+        (3, 0.75, 64),
+        (5, 1.25, 6),
+        (5, 1.25, 7),
+        (5, 1.25, 64),
+        (9, 2.25, 1),
+        (9, 2.25, 6),
+        (9, 2.25, 7),
+        (9, 2.25, 64),
+        (17, 5.25, 1),
+        (17, 5.25, 6),
+        (17, 5.25, 7),
+        (17, 5.25, 64),
+    ] {
+        let g = SampleGrid::dense([size; 3], [2.; 3], 1.);
+        let samples = values(g, |p| distance(p, [2. + (size / 2) as f32; 3]) - radius);
+        let jobs = vec![FieldJob::new(g, MC); count];
+        let capacity = if size > 9 { 2048 } else { 512 };
+        let mut reference = None;
+        modes.sort_by_key(|(width, _)| *width);
+        for round in 0..=repeats {
+            for (width, runtime) in &modes {
+                lab.runtime = runtime.clone();
+                let start = std::time::Instant::now();
+                let results = lab.run(&samples, &jobs, capacity);
+                let ms = start.elapsed().as_secs_f64() * 1000.;
+                let (report, vertices, faces) = reference.get_or_insert_with(|| {
+                    let s = &results[0];
+                    (s.report, s.vertices.clone(), s.faces.clone())
+                });
+                for s in &results {
+                    assert_eq!(s.report.status, S::Valid);
+                    assert_eq!(s.report, *report);
+                    assert_eq!(s.vertices, *vertices);
+                    assert_eq!(s.faces, *faces);
+                }
+                eprintln!(
+                    "FIELD_WIDTH,{size},{count},{round},{width},{},{ms:.5}",
+                    faces.len()
+                );
+            }
+            if round != 0 {
+                modes.rotate_left(1);
+            } else if reverse {
+                modes.reverse();
+            }
+        }
+    }
+}

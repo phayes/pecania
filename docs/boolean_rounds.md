@@ -8,7 +8,7 @@ an independent closed loop to survive an exact cut elsewhere saved
 about 11–13% on two pocket pairs. Keep the experiments separate from the
 public path until tested on more meshes.
 
-**For overall speed, validate the wider workgroups first.** A separate
+**Wider validation groups are now in the [default runtime](boolean_validation.md).** A separate
 [width experiment](#is-reducing-that-count-the-first-priority) saved
 41% on one dense mixed job with the same number of fragment checks.
 
@@ -95,11 +95,12 @@ inspection, capture, index construction for the spatial queries and
 publication. Those remaining stages together cost about 3 ms.
 
 Widening both reduced wall time by **41%** in each run. It left
-verification at roughly half the new wall time. Before changing defaults,
-repeat this comparison on smaller inputs, batches, sparse contacts,
-limit cases and other hardware. Work and scratch limits matter. The
+verification at roughly half the new wall time. The original trial
+covered just one pair on one device. Work and scratch limits matter. The
 budgets are per lane, so a different width can change which difficult
-jobs complete. The exercise leaves those production choices unchanged.
+jobs complete. This historical comparison pins the widths. The
+[follow-up](boolean_validation.md) tested a size-aware policy on eleven
+workloads and promoted it on the strength of those results.
 
 For a subsequent verification experiment, first measure the cost of
 visiting boxes separately from the cost of exact comparisons. The

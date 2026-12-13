@@ -1,5 +1,9 @@
 # Measuring single-workgroup mesh Booleans
 
+These measurements predate [adaptive validation widths](boolean_validation.md).
+The original validation passes used 64 lanes. Current verifier comparisons
+use the same adaptive validation policy on both sides.
+
 **The exact verifier now takes about 105 ms on the 64-sided bore,
 down from 1,134 ms.** A complete cut dropped from 1.27 s to 0.24 s on
 an Apple M1 Max. Every workload that ran verification improved its

@@ -113,6 +113,29 @@ pub fn contact_experiment(
     Ok(runtime)
 }
 
+/// Pin self-contact and orientation independently. An explicit 64 must
+/// reproduce the old controls even when the runtime prefers 256.
+pub fn validation(
+    device: &wgpu::Device,
+    validation_lanes: [u32; 2],
+) -> Result<Runtime, SetupError> {
+    let mut runtime = Runtime::new(device);
+    std::sync::Arc::get_mut(&mut runtime.0)
+        .unwrap()
+        .fixed_validation = true;
+    // Prepared inputs and the newly built output share these kernels.
+    for (stage, width) in [Stage::Contacts, Stage::Solid]
+        .into_iter()
+        .zip(validation_lanes)
+    {
+        let kernel = ReportKernel::new(device, Operation::Prepared(stage), width)?;
+        runtime.0.prepared[stage as usize]
+            .set(Ok(kernel))
+            .expect("fresh runtime");
+    }
+    Ok(runtime)
+}
+
 /// Compare bounded seam proposals with the ordinary exact fallback.
 /// No production caller supplies these shader feature flags. The loops
 /// variant requires SeamPair::benchmark_loops with the ordinary exhaustive
@@ -125,20 +148,7 @@ pub fn seam_experiment(
     resolve: Option<&str>,
     validation_lanes: [u32; 2],
 ) -> Result<Runtime, SetupError> {
-    let runtime = Runtime::new(device);
-    // Prepared inputs and the newly built output share these kernels.
-    for (stage, width) in [Stage::Contacts, Stage::Solid]
-        .into_iter()
-        .zip(validation_lanes)
-    {
-        if width == super::DEFAULT_LANES {
-            continue;
-        }
-        let kernel = ReportKernel::new(device, Operation::Prepared(stage), width)?;
-        runtime.0.prepared[stage as usize]
-            .set(Ok(kernel))
-            .expect("fresh runtime");
-    }
+    let runtime = validation(device, validation_lanes)?;
     let mode = [("1005", rounds.unwrap_or(0) as f64)];
     let options = if rounds.is_some() { &mode[..] } else { &[] };
     for (stage, source, overrides) in [

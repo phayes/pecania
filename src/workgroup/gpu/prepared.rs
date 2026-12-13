@@ -163,31 +163,100 @@ impl Stage {
             Self::Overlaps => 7,
         }
     }
+    // These three passes distribute independent geometry checks over one
+    // group. Keep the per-lane budgets and specialize only their width.
+    fn lanes(self, limits: &wgpu::Limits) -> u32 {
+        if matches!(self, Self::Contacts | Self::Solid | Self::Verify) {
+            for width in [256, 128] {
+                if width <= limits.max_compute_workgroup_size_x
+                    && width <= limits.max_compute_invocations_per_workgroup
+                    && Operation::Prepared(self).workgroup_bytes(width)
+                        <= u64::from(limits.max_compute_workgroup_storage_size)
+                {
+                    return width;
+                }
+            }
+        }
+        // ReportKernel validates the minimum width and scratch as well.
+        DEFAULT_LANES
+    }
+
+    fn validation_kernel(
+        self,
+        defaults: &Defaults,
+        preferred: u32,
+    ) -> Result<&ReportKernel, SetupError> {
+        let stage = match self {
+            Self::Contacts => 0,
+            Self::Solid => 1,
+            _ => unreachable!(),
+        };
+        #[cfg(feature = "workgroup-bench")]
+        if defaults.fixed_validation {
+            return self.kernel(defaults);
+        }
+        let width = preferred.min(self.lanes(&defaults.device.limits()));
+        if width == 256 {
+            return self.kernel(defaults);
+        }
+        defaults.narrow_validation[stage][usize::from(width == 128)]
+            .get_or_init(|| ReportKernel::new(&defaults.device, Operation::Prepared(self), width))
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
     fn kernel(self, defaults: &Defaults) -> Result<&ReportKernel, SetupError> {
         defaults.prepared[self as usize]
             .get_or_init(|| {
-                let op = Operation::Prepared(self);
-                let mut lanes = DEFAULT_LANES;
-                // Verification has many more independent fragments than
-                // source rows. Widen this stage alone on capable devices.
-                if matches!(self, Self::Verify) {
-                    let limits = defaults.device.limits();
-                    for width in [256, 128] {
-                        if width <= limits.max_compute_workgroup_size_x
-                            && width <= limits.max_compute_invocations_per_workgroup
-                            && op.workgroup_bytes(width)
-                                <= u64::from(limits.max_compute_workgroup_storage_size)
-                        {
-                            lanes = width;
-                            break;
-                        }
-                    }
-                }
-                ReportKernel::new(&defaults.device, op, lanes)
+                let lanes = self.lanes(&defaults.device.limits());
+                ReportKernel::new(&defaults.device, Operation::Prepared(self), lanes)
             })
             .as_ref()
             .map_err(Clone::clone)
     }
+}
+
+// A single width serves every mesh in this dispatch. On M1 Max, the
+// seventh concurrent mesh made 128 lanes faster than 256 even for
+// large surfaces. See docs/boolean_validation.md for the crossover.
+fn validation_width(max_faces: u32, meshes: usize) -> u32 {
+    let ceiling = if meshes > 6 { 128 } else { 256 };
+    max_faces.clamp(DEFAULT_LANES, ceiling).next_power_of_two()
+}
+
+#[test]
+fn validation_width_respects_device_limits() {
+    for stage in [Stage::Contacts, Stage::Solid, Stage::Verify] {
+        let mut limits = wgpu::Limits::default();
+        assert_eq!(stage.lanes(&limits), 256);
+        limits.max_compute_workgroup_size_x = 255;
+        assert_eq!(stage.lanes(&limits), 128);
+        limits.max_compute_invocations_per_workgroup = 127;
+        assert_eq!(stage.lanes(&limits), 64);
+        let mut limits = wgpu::Limits::default();
+        for width in [256, 128] {
+            limits.max_compute_workgroup_storage_size =
+                Operation::Prepared(stage).workgroup_bytes(width) as u32;
+            assert_eq!(stage.lanes(&limits), width);
+            limits.max_compute_workgroup_storage_size -= 1;
+            assert_eq!(stage.lanes(&limits), width / 2);
+        }
+    }
+    assert_eq!(Stage::Classify.lanes(&wgpu::Limits::default()), 64);
+}
+
+#[test]
+fn validation_width_accounts_for_mesh_count_and_capacity() {
+    let faces = [0, 64, 65, 128, 129, u32::MAX];
+    assert_eq!(validation_width(0, 0), 64);
+    assert_eq!(
+        faces.map(|n| validation_width(n, 6)),
+        [64, 64, 128, 128, 256, 256]
+    );
+    assert_eq!(
+        faces.map(|n| validation_width(n, 7)),
+        [64, 64, 128, 128, 128, 128]
+    );
 }
 
 /// Capabilities to prepare. Plain captures support point queries by scan.
@@ -305,6 +374,7 @@ fn input<'a>(name: &'static str, buffer: &'a wgpu::Buffer) -> Input<'a> {
 pub struct PreparedSurface {
     defaults: Arc<Defaults>,
     capture: ReferenceSurface,
+    validation_lanes: u32,
     begin: ReportPass<PreparedReport>,
     gather: ReportPass<PreparedReport>,
     build: Vec<ReportPass<PreparedReport>>,
@@ -343,8 +413,10 @@ impl GpuBatch {
         let out = Some(begin.reports());
         let mut ranges = Vec::with_capacity(layout.meshes().len().max(1));
         let mut offset = 0;
+        let mut max_faces = 0;
         for mesh in layout.meshes() {
             let capacity = options.capacity(mesh.face_capacity);
+            max_faces = max_faces.max(capacity);
             ranges.push([
                 offset,
                 capacity,
@@ -401,6 +473,7 @@ impl GpuBatch {
         Ok(PreparedSurface {
             defaults: defaults.clone(),
             capture,
+            validation_lanes: validation_width(max_faces, layout.meshes().len()),
             begin,
             gather,
             build,
@@ -452,7 +525,8 @@ impl PreparedSurface {
     }
 
     /// Limit triangle tests and node visits per lane across all its
-    /// source faces. Exhaustion discards counts for the whole mesh.
+    /// source faces. The batch and device determine the number of lanes
+    /// (64, 128 or 256). Exhaustion discards counts for the whole mesh.
     pub fn self_contacts_with_budget(
         &self,
         tests: u32,
@@ -464,19 +538,21 @@ impl PreparedSurface {
             .ok_or(SetupError::MissingPreparedCapabilities)?;
         let budget = params(&self.defaults.device, &[tests, visits]);
         let count = self.begin.len();
-        Stage::Contacts.kernel(&self.defaults)?.bind_rows(
-            count,
-            u64::from(count),
-            [
-                input("descriptors", self.descriptors()),
-                input("triangles", self.triangles()),
-                input("features", features),
-                input("BVH nodes", self.nodes()),
-                input("contact budget", &budget),
-            ],
-            None,
-            None,
-        )
+        Stage::Contacts
+            .validation_kernel(&self.defaults, self.validation_lanes)?
+            .bind_rows(
+                count,
+                u64::from(count),
+                [
+                    input("descriptors", self.descriptors()),
+                    input("triangles", self.triangles()),
+                    input("features", features),
+                    input("BVH nodes", self.nodes()),
+                    input("contact budget", &budget),
+                ],
+                None,
+                None,
+            )
     }
 
     /// One [PointJob] per input row. Use the index if requested at

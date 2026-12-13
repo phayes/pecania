@@ -57,7 +57,7 @@ fn ring(n: i32, r: i32, i: i32, z: i32) -> P {
         _ => [-r, -v, z],
     }
 }
-pub(super) fn make(n: i32, w: i32, align: bool) -> [Shape; 2] {
+pub(crate) fn make(n: i32, w: i32, align: bool) -> [Shape; 2] {
     assert!(matches!(n, 2 | 4 | 8 | 16 | 32) && (1..=11).contains(&w));
     let mut a = Build::default();
     let mut b = Build::default();

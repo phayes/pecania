@@ -507,3 +507,110 @@ fn sign_boundary_and_distance_agree_with_analytic_solids() {
         assert_eq!(row.distance, (status == Boundary).then_some(0.));
     }
 }
+
+#[cfg(feature = "workgroup-bench")]
+#[test]
+#[ignore = "strict Metal"]
+fn validation_widths_preserve_reports_and_refuse_partial_checks() {
+    use mopmesh::workgroup::{
+        ContactReport, ContactStatus,
+        gpu::{Runtime, benchmark},
+    };
+    assert!(mopmesh::geometry_pipeline_options(&[]).metal_strict_math);
+    let (device, queue) = app::device();
+    let large = (0..23).fold(Shape::default(), |s, i| {
+        s.cube([4. * i as f32, 0., 0.], 1., false)
+    });
+    let mut shapes = vec![
+        large.clone().cube([92., 0., 0.], 1., false),
+        large.clone().cube([92., 0., 0.], 1., true),
+        large.cube([89., 0., 0.], 1., false),
+    ];
+    shapes.extend(fixture());
+    let run = |runtime: &Runtime, shapes: &[Shape]| {
+        let batch = Batch::build(&shapes.iter().map(Shape::input).collect::<Vec<_>>()).unwrap();
+        let xyz = shapes
+            .iter()
+            .flat_map(|s| &s.xyz)
+            .copied()
+            .collect::<Vec<_>>();
+        let values = app::storage(&device, "validation fixtures", &xyz);
+        let gpu = runtime.upload(&batch).unwrap();
+        let pos = gpu.positions(&values).unwrap();
+        let plan = Preparation::new(288);
+        let check = gpu.prepare_solid(&pos, plan).unwrap();
+        let limited = gpu.prepare_solid_with_budget(&pos, plan, 0, 0).unwrap();
+        // Each cube contributes [9,8,9,8,5,4,5,4,1,0,1,0] pairs by face.
+        // Striding 24 cubes gives maxima of 14, 15 and 29 at 256, 128 and 64 lanes.
+        let probes = [14, 15].map(|limit| {
+            check
+                .surface()
+                .self_contacts_with_budget(limit, 262144)
+                .unwrap()
+        });
+        let mut e = device.create_command_encoder(&Default::default());
+        pos.mark_written(&mut e);
+        limited.encode(&mut e);
+        check.encode(&mut e);
+        for probe in &probes {
+            probe.encode(&mut e);
+        }
+        let data = app::finish(
+            &device,
+            &queue,
+            e,
+            &[
+                check.contacts(),
+                check.reports(),
+                limited.reports(),
+                probes[0].reports(),
+                probes[1].reports(),
+            ],
+        );
+        let n = shapes.len();
+        let (full, tight) = data.split_at(26 * n);
+        let (contacts, solids) = full.split_at(10 * n);
+        let contacts = read::<_, 40>(contacts, ContactReport::from_bytes);
+        let rows = read::<_, 32>(solids, SolidReport::from_bytes);
+        assert_eq!(rows[0].status, S::Solid);
+        assert_eq!(rows[1].first_reversed, Some(276));
+        assert_eq!(rows[2].status, S::GeometryDefects);
+        assert!(contacts[2].first_contact.unwrap()[0] >= 264);
+        assert_eq!(rows[n].status, S::Budget);
+        let tight = read::<_, 40>(tight, ContactReport::from_bytes);
+        let statuses = [tight[0], tight[n]].map(|row| {
+            if row.status == ContactStatus::Budget {
+                assert_eq!(row.tested, 0);
+            } else {
+                assert_eq!(row, contacts[0]);
+            }
+            row.status
+        });
+        (full.to_vec(), statuses)
+    };
+    use ContactStatus::{Budget, Checked};
+    let baseline = benchmark::validation(&device, [64; 2]).unwrap();
+    let mut fixed = Vec::new();
+    for (width, statuses) in [(128, [Budget, Checked]), (256, [Checked; 2])] {
+        let Ok(runtime) = benchmark::validation(&device, [width; 2]) else {
+            break;
+        };
+        fixed.push((width, statuses, runtime));
+    }
+    let shared = Runtime::new(&device);
+    // Switch between the two cached widths, then reuse the first.
+    for (batch, preferred) in [(&shapes[..3], 256), (&shapes[..], 128), (&shapes[..3], 256)] {
+        let (reference, actual) = run(&baseline, batch);
+        assert_eq!(actual, [Budget; 2]);
+        let mut expected = [Budget; 2];
+        for (width, statuses, runtime) in &fixed {
+            let (full, actual) = run(runtime, batch);
+            assert_eq!(full, reference);
+            assert_eq!(actual, *statuses);
+            if *width <= preferred {
+                expected = *statuses;
+            }
+        }
+        assert_eq!(run(&shared, batch), (reference, expected));
+    }
+}

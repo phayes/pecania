@@ -22,6 +22,9 @@ The last two arguments are per-lane limits for each of the two checks.
 Each accepts zero through `u32::MAX`. Zero permits no work of that kind.
 Start with a bounded increase to limit the cost of each dispatch.
 The default `extract` uses 8,192 triangle tests and 262,144 BVH visits.
+The [validation width](boolean_validation.md) depends on output capacity,
+the number of jobs and device limits. A different width can change
+whether the per-lane budget is sufficient.
 The [size probe](boolean_benchmarks.md#grid-and-topology-limits)
 shows a successful retry. Raising the limits cannot repair invalid
 geometry. Require a new `Valid` report before using the retry.

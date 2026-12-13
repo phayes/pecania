@@ -96,7 +96,9 @@ can exhaust either limit. The mesh returns `Budget` with no partial
 counts. Retry with `self_contacts_with_budget(tests, visits)` after
 assessing the workload. WESL takes the same two words in a
 `ContactBudget`. These limit the work per lane, without promising
-a particular execution time.
+a particular execution time. Rust [chooses the workgroup width](boolean_validation.md)
+for the batch. More lanes can finish some previously refused jobs with
+the same per-lane budget. A successful check still covers the whole mesh.
 
 Call `report.contact_free(live)` with the latest prepared descriptor
 on the same mesh and allocation. This checks status as well as epoch

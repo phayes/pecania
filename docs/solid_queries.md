@@ -32,9 +32,11 @@ on one queue. The handle can serve any number of subsequent queries.
 The [contact limits](triangle_contact.md#check-a-whole-capture)
 apply. `prepare_solid_with_budget` supplies the same per-lane limits
 separately to contact and orientation. A refusal leaves no partial
-orientation counts. Near 65,536 faces the defaults allow only about
-eight exact tests per face on average in each pass. A mesh with many
-layers may need a retry. Larger meshes report `Unavailable` with
+orientation counts. At 65,536 faces the default test budget averages
+32 tests per face with 256 lanes, 16 with 128 lanes or 8 with 64 lanes.
+[Width selection](boolean_validation.md) depends on the batch and device.
+Uneven work or many layers can still exhaust one lane before the others.
+Larger meshes report `Unavailable` with
 `TooManyFaces` in the underlying contact check.
 
 ## Query points

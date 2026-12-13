@@ -234,7 +234,8 @@ fn profile() {
     let d = &x.lab.d;
     let passes = Loops::new(d);
     let timer = Timer::new(d);
-    let standard = x.lab.runtime.clone();
+    // Match the historical 64-lane validation controls of all variants.
+    let standard = benchmark::validation(d, [64; 2]).unwrap();
     let modes = [
         ("exact", standard.clone()),
         ("single", standard),

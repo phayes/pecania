@@ -25,7 +25,9 @@ impl GpuBatch {
         self.prepare_solid_with_budget(source, plan, 8192, 262144)
     }
     /// Per-lane test and node visit budgets apply separately to the
-    /// contact and orientation passes. No partial solid on exhaustion.
+    /// contact and orientation passes. The runtime chooses 64, 128 or
+    /// 256 lanes for the batch, so the effective total budget can vary.
+    /// No partial solid on exhaustion.
     pub fn prepare_solid_with_budget(
         &self,
         source: &Positions,
@@ -37,18 +39,20 @@ impl GpuBatch {
         let inspection = self.inspect_topology_with_rules(ValidationRules::simplicial())?;
         let contacts = surface.self_contacts_with_budget(tests, visits)?;
         let budget = params(&surface.defaults.device, &[tests, visits]);
-        let check = Stage::Solid.kernel(&surface.defaults)?.bind_reports(
-            self.layout(),
-            [
-                input("descriptors", surface.descriptors()),
-                input("triangles", surface.triangles()),
-                input("BVH nodes", surface.nodes()),
-                input("topology inspection", inspection.reports()),
-                input("self contacts", contacts.reports()),
-                input("orientation budget", &budget),
-            ],
-            None,
-        )?;
+        let check = Stage::Solid
+            .validation_kernel(&surface.defaults, surface.validation_lanes)?
+            .bind_reports(
+                self.layout(),
+                [
+                    input("descriptors", surface.descriptors()),
+                    input("triangles", surface.triangles()),
+                    input("BVH nodes", surface.nodes()),
+                    input("topology inspection", inspection.reports()),
+                    input("self contacts", contacts.reports()),
+                    input("orientation budget", &budget),
+                ],
+                None,
+            )?;
         Ok(PreparedSolid {
             surface,
             inspection,

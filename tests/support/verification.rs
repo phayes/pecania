@@ -344,6 +344,8 @@ fn snapshot(lab: &Lab, set: &Classified, out: &[Output], id: &str) -> Snapshot {
 
 #[derive(Clone, Copy, Debug)]
 enum Case {
+    Blocks(u32),
+    Pocket,
     Bore(usize, bool),
     Local,
     Disjoint,
@@ -369,6 +371,25 @@ impl Case {
             capacity: 544,
         };
         f.shapes = match self {
+            Self::Blocks(count) => {
+                // Independent input slots as well as independent output slots.
+                f.candidates = 144;
+                f.capacity = 128;
+                f.jobs = (0..count).map(|i| (2 * i, 2 * i + 1)).collect();
+                (0..count)
+                    .flat_map(|_| {
+                        [
+                            Shape::default().block([8.; 3], [12.; 3], false),
+                            Shape::default().block([10., 9., 9.], [14., 11., 11.], false),
+                        ]
+                    })
+                    .collect()
+            }
+            Self::Pocket => {
+                f.candidates = 4096;
+                f.capacity = 7032;
+                seam::make(16, 3, false).into()
+            }
             Self::Bore(n, true) => {
                 f.candidates = 704;
                 f.capacity = 624;
@@ -400,6 +421,7 @@ impl Case {
     }
     fn name(self) -> String {
         match self {
+            Self::Blocks(n) => format!("blocks{n}"),
             Self::Bore(n, dense) => format!("bore{n}_{}", if dense { 128 } else { 32 }),
             _ => format!("{self:?}"),
         }
@@ -436,6 +458,15 @@ impl Case {
                 o.boolean
             );
             match self {
+                Self::Blocks(_) | Self::Pocket => {
+                    assert_eq!((o.components, o.genus), (1, 0));
+                    let expected = if matches!(self, Self::Pocket) {
+                        11.537109375
+                    } else {
+                        56.
+                    };
+                    assert!((o.volume - expected).abs() < 1e-6, "{id}: {}", o.volume);
+                }
                 Self::Disjoint | Self::Local => {
                     let hole = matches!(self, Self::Local);
                     assert_eq!((o.components, o.genus), (1, u32::from(hole)));
@@ -579,6 +610,17 @@ fn profile() {
                     },
                 );
             }
+            if let Some(width) = mode.strip_prefix("validation") {
+                let width = width.parse().expect("missing validation width");
+                return (
+                    mode.to_owned(),
+                    Lab {
+                        runtime: benchmark::validation(&d, [width; 2]).unwrap(),
+                        d: d.clone(),
+                        q: q.clone(),
+                    },
+                );
+            }
             if matches!(mode, "default" | "count" | "skip") {
                 return (
                     mode.to_owned(),
@@ -615,6 +657,9 @@ fn profile() {
         })
         .collect::<Vec<_>>();
     let mut cases = [
+        Some(Blocks(1)),
+        Some(Blocks(64)),
+        Some(Pocket),
         Some(Bore(8, false)),
         Some(Bore(16, false)),
         Some(Bore(32, false)),
@@ -643,6 +688,11 @@ fn profile() {
     );
     for round in 0..=repeats {
         for case in cases {
+            // Keep the original verification sweep stable. These validation
+            // fixtures are opt-in through MOPMESH_CASES.
+            if selected.is_none() && matches!(case, Some(Blocks(_) | Pocket)) {
+                continue;
+            }
             let name = case.map_or_else(|| "Chains".to_owned(), Case::name);
             if !enabled(&name) {
                 continue;

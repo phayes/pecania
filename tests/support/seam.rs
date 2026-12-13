@@ -24,7 +24,7 @@ mod fixture;
 mod rounds;
 #[path = "seam/trials.rs"]
 mod trials;
-use fixture::make;
+pub(super) use fixture::make;
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shaders");
 const INVALID: u32 = u32::MAX;

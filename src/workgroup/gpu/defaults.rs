@@ -6,7 +6,8 @@ use super::{
 use std::sync::{Arc, OnceLock};
 
 /// Default linear workgroup size for mesh operations. Publication uses one
-/// lane. Boolean split verification can specialize to 128 or 256 lanes.
+/// lane. Self-contact, solid orientation and Boolean split verification
+/// can specialize to 128 or 256 lanes.
 pub const DEFAULT_LANES: u32 = 64;
 
 // Only immutable device-limit checks can fail here. Attribute and output
@@ -37,6 +38,10 @@ pub(super) struct Defaults {
     pub(super) capture_surface: Pipeline<super::ReportKernel>,
     #[cfg(feature = "workgroup-bench")]
     pub(super) contact_experiment: bool,
+    #[cfg(feature = "workgroup-bench")]
+    pub(super) fixed_validation: bool,
+    // Additional lazy 64/128 specializations of Contacts and Solid.
+    pub(super) narrow_validation: [[Pipeline<super::ReportKernel>; 2]; 2],
     pub(super) prepared: [Pipeline<super::ReportKernel>; super::prepared::STAGE_COUNT],
     pub(super) project_vertices: Pipeline<super::ReportKernel>,
     pub(super) publish_projection: Pipeline<super::ReportKernel>,
@@ -99,6 +104,9 @@ impl Runtime {
             capture_surface: OnceLock::new(),
             #[cfg(feature = "workgroup-bench")]
             contact_experiment: false,
+            #[cfg(feature = "workgroup-bench")]
+            fixed_validation: false,
+            narrow_validation: Default::default(),
             prepared: Default::default(),
             project_vertices: OnceLock::new(),
             publish_projection: OnceLock::new(),

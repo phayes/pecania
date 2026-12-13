@@ -57,7 +57,11 @@ The builder validates connectivity. The runtime prepares storage,
 pipelines and bindings. You submit the encoder. If another producer writes
 topology, [validate it](#upload-and-validate-with-wgpu) before use.
 
-The [default passes](src/workgroup/gpu/defaults.rs) use 64 lanes.
+Most [default passes](src/workgroup/gpu/defaults.rs) use 64 lanes.
+[Self-contact and orientation](docs/boolean_validation.md) choose 64,
+128 or 256 lanes per mesh, with one width for the batch. Boolean fragment
+verification uses up to 256 lanes per pair. Each still uses a single
+workgroup per stage.
 `gpu.validate()`, `gpu.summarize()` and `gpu.legalize(...)` prepare
 reusable commands. Each operation builds its pipeline on first use.
 Batches sharing scratch and batches grown from them reuse those
