@@ -409,7 +409,24 @@ impl Intersections {
             )?
         } else {
             #[cfg(feature = "workgroup-bench")]
-            if let Some(eligible) = &eligible_contacts {
+            if defaults.source_proof {
+                let [a, b, c, d] = inputs;
+                scan()?.bind_rows(
+                    count,
+                    count.into(),
+                    [
+                        a,
+                        b,
+                        c,
+                        d,
+                        input("solid reports", &self.solid_reports),
+                        input("source triangles", &self.triangles),
+                        input("source features", &self.features),
+                    ],
+                    None,
+                    None,
+                )?
+            } else if let Some(eligible) = &eligible_contacts {
                 let [a, b, c, d] = inputs;
                 scan()?.bind_rows(
                     count,

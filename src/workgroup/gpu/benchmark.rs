@@ -30,6 +30,30 @@ pub fn effort_experiment(
     Ok(runtime)
 }
 
+/// Direct comparison against the captured positions and incidence in
+/// this immutable allocation. Reserve the extra workgroup bitset.
+pub fn source_proof(device: &wgpu::Device, verify: &str) -> Result<Runtime, SetupError> {
+    let mut runtime = Runtime::new(device);
+    let defaults = std::sync::Arc::get_mut(&mut runtime.0).unwrap();
+    defaults.source_proof = true;
+    defaults.effort_layout = Some(crate::workgroup::SplitLayout::Compact);
+    let op = Operation::Prepared(Stage::Verify);
+    let kernel = ReportKernel::with_layout(
+        device,
+        op,
+        256,
+        verify,
+        &[],
+        8,
+        // Include the optional proof counter when checking device limits.
+        op.workgroup_bytes(256) + 512 + 16,
+    )?;
+    defaults.prepared[Stage::Verify as usize]
+        .set(Ok(kernel))
+        .expect("fresh runtime");
+    Ok(runtime)
+}
+
 /// Keep custom comparison kernels in the same timestamp stream.
 pub fn pass<'a>(encoder: &'a mut wgpu::CommandEncoder, name: &str) -> wgpu::ComputePass<'a> {
     crate::compute::begin_pass(encoder, name)

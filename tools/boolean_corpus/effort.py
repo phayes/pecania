@@ -23,9 +23,9 @@ LINKS = {"links", "lean", "fast", "wide_lean", "wide_fast"}
 def passed(row):
     if row["mode"] not in LINKS:
         return row["solid"] == "Valid"
-    # Early timings used the ordinary finish kernel. A successful final
-    # solid check on a links-only construction is always diagnostic here.
-    return (row["solid"] in ("Indexed", "Valid")
+    if row["solid"] == "Valid":
+        raise ValueError(f"Links-only route issued a certificate {row}")
+    return (row["solid"] == "Indexed"
             and row["solid_code"] == ("5" if row["faces"] == "0" else "1"))
 
 
@@ -104,7 +104,15 @@ def main(log, output):
                     raise ValueError(f"Changed baseline {mode} {k}")
             if four:
                 check_four(audits, mode, k)
-    for r in data:
+    for k, r in audits.items():
+        if r["mode"] in ("reuse", "proof", "guarded"):
+            if "strict" not in modes:
+                raise ValueError("Contact reuse and traversal require a strict control")
+            other = audits[(*k[:4], "strict", k[-1])]
+            for field in ("split", "fault", "class", "candidate", "solid", "faces",
+                          "vertices", "digest", "solid_code"):
+                if r[field] != other[field]:
+                    raise ValueError(f"Changed {field} at {k}")
         r["solid_check"] = str(passed(r)).lower()
         r["certified"] = str(passed(r) and r["mode"] not in LINKS).lower()
         if r["candidate"] == "Indexed":
@@ -150,8 +158,10 @@ def compare(lines, audits, modes, repeats, output):
                    "reuse": "strict", "proof": "strict", "guarded": "strict"}.get(r["mode"])
         if control in modes:
             other = audits[(*k[:4], control, k[-1])]
+            if other["class"] == "1" and r["links"] != links[(*k[:4], control)]:
+                raise ValueError(f"Changed live links or sides at {k}")
             if other["candidate"] == "Indexed" and (
-                r["digest"] != other["digest"] or r["links"] != links[(*k[:4], control)]
+                r["digest"] != other["digest"]
                 or passed(r) != passed(other) or r["solid_code"] != other["solid_code"]
             ):
                 raise ValueError(f"Changed live links, sides, output or check at {k}")
@@ -165,7 +175,7 @@ def compare(lines, audits, modes, repeats, output):
         for mode in modes:
             for endpoint in ("checked", "preview"):
                 diagnostic = mode in LINKS and endpoint == "checked"
-                label = "diagnostic" if diagnostic and (*k, mode, "diagnostic", "0") in raw else endpoint
+                label = "diagnostic" if diagnostic else endpoint
                 readings = [raw[(*k, mode, label, str(i))] for i in range(repeats)]
                 for r in readings:
                     if any(not math.isfinite(float(r[f])) or float(r[f]) < 0 for f in METRICS):

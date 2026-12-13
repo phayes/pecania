@@ -1,6 +1,8 @@
 //! Preview and sliver experiments. Compute operations on the same split,
 //! then run the ordinary solid checks and an independent, stored-f32 audit.
 use super::super::super::super::variants;
+#[path = "mixed_effort.rs"]
+mod mixed;
 use super::differences::corpus_cases;
 use super::{Lab, Op, PairJob, S, Shape, app, prepare, sat};
 use crate::trials::{Classified, Operands};
@@ -16,10 +18,20 @@ fn runtime(lab: &Lab, mode: &str) -> (Runtime, Policy) {
         Policy::Compact
     };
     let mut flags = match mode {
+        "guarded" => return (Runtime::with_adaptive_verification(&lab.d), policy),
+        "reuse" => {
+            let verify = variants(
+                concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
+                "kernels::prepared_verify",
+                &["bench_identity"],
+            );
+            return (benchmark::source_proof(&lab.d, &verify).unwrap(), policy);
+        }
         "adaptive" => return (Runtime::new(&lab.d), Policy::Adaptive),
         "strict" | "wide" => return (Runtime::new(&lab.d), policy),
         "links" => vec!["bench_links"],
         "floor" => vec!["bench_allow_thin", "bench_floor"],
+        "retile" => vec!["bench_allow_thin", "bench_retile"],
         "thin" | "wide_thin" => vec!["bench_allow_thin"],
         "lean" | "wide_lean" => vec!["bench_allow_thin", "bench_links"],
         "raw" => vec!["bench_allow_thin", "bench_lex_split"],
@@ -53,26 +65,42 @@ struct ResultRow {
     checked: BooleanReport,
     shape: Shape,
     origins: Vec<u32>,
+    cleanup: Option<mopmesh::workgroup::gpu::CleanupReport>,
 }
 
 fn evaluate(lab: &Lab, c: &Classified, policy: Policy, op: Op, cap: u32) -> ResultRow {
     let mut e = lab.d.create_command_encoder(&Default::default());
     let pending = c.pair.preview(op, cap).unwrap().encode(&mut e);
+    finish_candidate(lab, policy, e, pending)
+}
+
+fn finish_candidate(
+    lab: &Lab,
+    policy: Policy,
+    mut e: mopmesh::wgpu::CommandEncoder,
+    pending: mopmesh::workgroup::gpu::BooleanCandidate,
+) -> ResultRow {
     let index = pending.reports().clone();
     let checked = pending.validate().unwrap().encode(&mut e);
-    let raw = app::finish(
-        &lab.d,
-        &lab.q,
-        e,
-        &[
-            &index,
-            checked.reports(),
-            checked.positions().values(),
-            checked.triangles(),
-            checked.origins(),
-        ],
-    );
+    let mut buffers = vec![
+        &index,
+        checked.reports(),
+        checked.positions().values(),
+        checked.triangles(),
+        checked.origins(),
+    ];
+    if let Some(edits) = checked.edits() {
+        buffers.push(edits.reports());
+    }
+    let raw = app::finish(&lab.d, &lab.q, e, &buffers);
+    let cleanup = checked.edits().map(|_| {
+        mopmesh::workgroup::gpu::CleanupReport::from_bytes(bytemuck::cast_slice(
+            &raw[raw.len() - 16..],
+        ))
+        .unwrap()
+    });
     let indexed = decode(&raw, policy);
+    let cap = indexed.capacity;
     let checked = decode(&raw[16..], policy);
     let mut shape = Shape::default();
     let mut origins = vec![];
@@ -98,6 +126,7 @@ fn evaluate(lab: &Lab, c: &Classified, policy: Policy, op: Op, cap: u32) -> Resu
         checked,
         shape,
         origins,
+        cleanup,
     }
 }
 
@@ -287,12 +316,12 @@ fn timed(
     src: &Operands,
     policy: Policy,
     checked: bool,
-    expected: &BooleanReport,
+    expected: &[BooleanReport],
 ) -> super::super::super::super::Sample {
     let start = timer.start();
     let mut e = lab.d.create_command_encoder(&Default::default());
     let c = lab.classify_with(src, policy, &mut e);
-    let cap = expected.capacity;
+    let cap = expected[0].capacity;
     let raw = if checked {
         let out = c.pair.select(Op::Difference, cap).unwrap().encode(&mut e);
         app::finish(&lab.d, &lab.q, e, &[out.reports()])
@@ -301,7 +330,10 @@ fn timed(
         app::finish(&lab.d, &lab.q, e, &[out.reports()])
     };
     let sample = timer.stop(lab, start, false);
-    assert_eq!(decode(&raw, policy), *expected);
+    assert_eq!(raw.len(), expected.len() * 16);
+    for (words, report) in raw.chunks_exact(16).zip(expected) {
+        assert_eq!(decode(words, policy), *report);
+    }
     sample
 }
 
@@ -371,7 +403,7 @@ fn time_corpus() {
                     src,
                     *policy,
                     checked,
-                    if checked { valid } else { preview },
+                    std::slice::from_ref(if checked { valid } else { preview }),
                 );
                 let endpoint = if !checked {
                     "preview"
@@ -443,4 +475,380 @@ fn never_certify_links() {
         let batch = Batch::from_words(raw[32..].to_vec()).unwrap();
         assert_eq!(batch.layout().meshes()[0].face_count, 0);
     }
+}
+
+// Falsify each part of the certificate on copies. The benchmark kernel
+// also requires a live pair and matching row counts before this proof.
+#[test]
+#[ignore = "strict Metal, instrumented unchanged source proof"]
+fn source_proof_inputs() {
+    use mopmesh::wgpu;
+    use workgroup::config::WorkgroupConfig;
+    let lab = Lab::new();
+    let shader = variants(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shaders"),
+        "check_proof",
+        &[],
+    );
+    let module = lab.d.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("source proof"),
+        source: wgpu::ShaderSource::Wgsl(shader.into()),
+    });
+    let k = app::Kernel::new(
+        &lab.d,
+        &module,
+        "check_proof",
+        Some(WorkgroupConfig::linear(64)),
+    );
+    let a = Shape::default().block([8.; 3], [10.; 3], false);
+    let b = Shape::default().block([11.; 3], [12.; 3], false);
+    let traced = variants(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
+        "kernels::prepared_verify",
+        &["bench_identity", "bench_proof_probe"],
+    );
+    let instrumented = Lab {
+        d: lab.d.clone(),
+        q: lab.q.clone(),
+        runtime: benchmark::source_proof(&lab.d, &traced).unwrap(),
+    };
+    let input = prepare(
+        &instrumented,
+        &[a.clone(), b.clone()],
+        &[PairJob::new(0, 1, 1, 1)],
+    );
+    let mut cmd = lab.d.create_command_encoder(&Default::default());
+    let trial = instrumented.classify_with(&input, Policy::Compact, &mut cmd);
+    let hits = app::finish(&lab.d, &lab.q, cmd, &[trial.split.reports()]);
+    assert!(hits[15] > 0, "Verifier did not skip any contacts");
+    let src = prepare(&lab, &[a, b], &[PairJob::new(0, 1, 1, 1)]);
+    let mut e = lab.d.create_command_encoder(&Default::default());
+    let c = lab.classify_with(&src, Policy::Compact, &mut e);
+    let s = src.solid.surface();
+    let data = app::finish(&lab.d, &lab.q, e, &[c.split.reports(), c.split.faces()]);
+    assert_eq!(data[4], 8);
+    assert_eq!(&hits[..15], &data[..15]);
+    assert_eq!(data[15], 0);
+    let proof =
+        |rows: &[u32], solid: &wgpu::Buffer, triangles: &wgpu::Buffer, features: &wgpu::Buffer| {
+            let prior = app::storage(&lab.d, "prior", &rows[..16]);
+            let faces = app::storage(&lab.d, "faces", &rows[16..]);
+            let out = app::storage(&lab.d, "bits", &[u32::MAX; 24 * 32]);
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            k.bind(&[
+                (0, s.descriptors()),
+                (1, &prior),
+                (2, &faces),
+                (3, &out),
+                (4, solid),
+                (5, triangles),
+                (6, features),
+            ])
+            .encode(&mut e, 32);
+            let bits = app::finish(&lab.d, &lab.q, e, &[&out]);
+            for pair in bits.chunks_exact(48) {
+                assert_eq!(&pair[..24], &bits[..24]);
+                assert_eq!(&pair[24..], &[0; 24]);
+            }
+            bits[..24].to_vec()
+        };
+    let solid = src.solid.reports();
+    let features = s.features().unwrap();
+    let runs = |r: &[u32]| proof(r, solid, s.triangles(), features);
+    assert_eq!(runs(&data), vec![1; 24]);
+    let mut stale = data.clone();
+    stale[2] += 1;
+    assert_eq!(runs(&stale), [vec![0; 12], vec![1; 12]].concat());
+    // Point bits, local and opposite keys, order, cut flags and counts.
+    for i in [0, 3, 7, 192, 195, 364, 365] {
+        let mut broken = data.clone();
+        broken[16 + i] ^= 1;
+        assert_eq!(runs(&broken), [vec![0], vec![1; 23]].concat(), "{i}");
+    }
+    let short_t = app::storage(&lab.d, "one triangle", &[0u32; 16]);
+    let short_f = app::storage(&lab.d, "one feature", &[0u32; 8]);
+    let short_s = app::storage(&lab.d, "no solid", &[0u32; 8]);
+    assert_eq!(proof(&data, &short_s, s.triangles(), features), vec![0; 24]);
+    assert_eq!(proof(&data, solid, &short_t, features), vec![0; 24]);
+    assert_eq!(proof(&data, solid, s.triangles(), &short_f), vec![0; 24]);
+}
+
+// Repeat cleanup at several independent edge limits on the exact same
+// selected boundary. Never feed a previous candidate into the next cut.
+#[test]
+#[ignore = "real meshes, strict Metal"]
+fn trim_slivers() {
+    if std::env::var_os("MOPMESH_CORPUS").is_none() {
+        return;
+    }
+    let (d, q) = device();
+    let mut lab = Lab {
+        runtime: Runtime::new(&d),
+        d,
+        q,
+    };
+    let (rt, policy) = runtime(&lab, "wide_thin");
+    lab.runtime = rt;
+    println!(
+        "TRIM,a,b,extent,axis,control,limit,kind,faces,collapses,simplifications,attempted,rejected,max_move,solid,topology,contact_free,winding,thin,misses,probes,near_misses,near_probes,ties,bound"
+    );
+    let mut count = 0;
+    for (tag, ab, n) in corpus_cases() {
+        let mut src = prepare(&lab, &ab, &[PairJob::new(0, 1, 1, 1)]);
+        src.candidates = n;
+        let (c, _, class, _) = classify(&lab, &src, policy);
+        if class != 1 {
+            continue;
+        }
+        let cap = src.slots + 4096;
+        let base = evaluate(&lab, &c, policy, Op::Difference, cap);
+        assert_eq!(base.indexed.status, S::Indexed);
+        let status = base.checked.status;
+        let control = sat::audit::audit(&ab[0], &ab[1], &base.shape, Op::Difference).unwrap();
+        assert!(control.embedded());
+        count += 1;
+        for limit in [1. / 65536., 1. / 4096., 1. / 256., 1. / 64.] {
+            for kind in ["collapse", "both"] {
+                let options = mopmesh::workgroup::gpu::BooleanCleanup {
+                    short_edge: limit,
+                    simplify_distance: if kind == "both" { limit } else { 0. },
+                    simplify_angle_degrees: 1.,
+                    ..Default::default()
+                };
+                let mut e = lab.d.create_command_encoder(&Default::default());
+                let candidate = c
+                    .pair
+                    .preview_with_cleanup(Op::Difference, cap, options, None)
+                    .unwrap()
+                    .encode(&mut e);
+                let result = finish_candidate(&lab, policy, e, candidate);
+                assert_eq!(result.indexed.status, S::Indexed);
+                let x = result.cleanup.unwrap();
+                assert!(x.max_move <= limit);
+                if x.short_collapses + x.simplifications == 0 {
+                    super::differences::same_mesh(&base.shape, &result.shape);
+                }
+                let a = sat::audit::audit_with_tolerance(
+                    &ab[0],
+                    &ab[1],
+                    &result.shape,
+                    Op::Difference,
+                    limit as f64,
+                )
+                .unwrap();
+                if result.checked.status == S::Valid {
+                    assert!(a.embedded());
+                }
+                println!(
+                    "TRIM,{tag},{status:?},{},{kind},{},{},{},{},{},{},{:?},{},{},{},{},{},{},{},{},{},{}",
+                    f64::from(limit),
+                    result.indexed.faces,
+                    x.short_collapses,
+                    x.simplifications,
+                    x.attempted,
+                    x.geometry_rejections,
+                    f64::from(x.max_move),
+                    result.checked.status,
+                    a.topology,
+                    a.flat == 0 && a.contact.is_none(),
+                    a.winding == Some(true),
+                    a.thin,
+                    a.missed,
+                    a.probes,
+                    a.near_missed,
+                    a.near_probes,
+                    a.ambiguous,
+                    contraction(&base, &result, limit)
+                );
+            }
+        }
+    }
+    println!("TRIM_END,{count}");
+}
+// Recover the actual vertex map from retained piece IDs and local
+// corners. Check both directions of the triangle correspondence,
+// including the edges left behind by collapsed faces.
+fn contraction(before: &ResultRow, after: &ResultRow, limit: f32) -> f64 {
+    use std::collections::{HashMap, HashSet};
+    let old: HashMap<_, _> = before
+        .origins
+        .iter()
+        .copied()
+        .zip(&before.shape.faces)
+        .collect();
+    assert_eq!(old.len(), before.shape.faces.len());
+    let mut map = vec![None; before.shape.xyz.len()];
+    let mut edges = HashSet::new();
+    for (src, tri) in after.origins.iter().zip(&after.shape.faces) {
+        let input = old[src];
+        for i in 0..3 {
+            let new = tri[i];
+            assert_eq!(*map[input[i] as usize].get_or_insert(new), new);
+            edges.insert((new, tri[(i + 1) % 3]));
+        }
+    }
+    let mut longest = 0f64;
+    for (v, new) in map.iter().enumerate() {
+        let p = before.shape.xyz[v];
+        let q = after.shape.xyz[new.expect("all old stars retain at least one face") as usize];
+        // Coordinates are small integers times 2^-21 on these fixtures.
+        let d2: f64 = (0..3)
+            .map(|k| (f64::from(p[k]) - f64::from(q[k])).powi(2))
+            .sum();
+        longest = longest.max(d2);
+    }
+    assert!(longest <= f64::from(limit).powi(2));
+    let mut faces = after.origins.iter();
+    for (id, f) in before.origins.iter().zip(&before.shape.faces) {
+        let [a, b, c] = f.map(|v| map[v as usize].unwrap());
+        if a == b || b == c || c == a {
+            for e in [(a, b), (b, c), (c, a)] {
+                assert!(e.0 == e.1 || edges.contains(&e));
+            }
+        } else {
+            assert_eq!(faces.next(), Some(id));
+        }
+    }
+    assert_eq!(faces.next(), None);
+    longest.sqrt()
+}
+
+// Separate the first display, optional validation on the exact same
+// allocation, report-only transfer and input capture. Recheck motion
+// budgets at different scales. All input transformations must be exact.
+#[test]
+#[ignore = "strict Metal, translated and scaled real mesh controls"]
+fn frame_controls() {
+    use mopmesh::workgroup::gpu::BooleanCleanup;
+    use std::time::Instant;
+    if std::env::var_os("MOPMESH_CORPUS").is_none() {
+        return;
+    }
+    let (d, q) = device();
+    let mut lab = Lab {
+        runtime: Runtime::new(&d),
+        d,
+        q,
+    };
+    let (rt, policy) = runtime(&lab, "wide_thin");
+    lab.runtime = rt;
+    println!(
+        "FRAME,a,b,extent,axis,scale,offset,ulp,shortest,faces,thin,limit,edits,bound,checked,misses,probes,near_misses,near_probes,ties"
+    );
+    println!("COST,a,b,extent,axis,scale,offset,round,prepare,report,display,validate,checked");
+    let targets = [
+        "bunny,teapot,3,x",
+        "bunny,cable,3,x",
+        "bunny,roller,3,z",
+        "bunny,holder,3,y",
+    ];
+    let mut count = 0;
+    for (tag, original, n) in corpus_cases() {
+        if !targets.contains(&tag.as_str()) {
+            continue;
+        }
+        count += 1;
+        for (scale, offset) in [(1f32, 0.), (0.5, 0.), (1., 0.125), (2., -0.25)] {
+            let mut ab = original.clone();
+            for p in ab.iter_mut().flat_map(|s| &mut s.xyz) {
+                for x in &mut p[..3] {
+                    let expected = f64::from(*x) * f64::from(scale) + f64::from(offset);
+                    *x = expected as f32;
+                    assert_eq!(expected, f64::from(*x));
+                    assert!((8. * scale..16. * scale).contains(x));
+                }
+            }
+            let ulp = scale / 1048576.;
+            let mut src = prepare(&lab, &ab, &[PairJob::new(0, 1, 1, 1)]);
+            src.candidates = n;
+            let (c, _, class, _) = classify(&lab, &src, policy);
+            assert_eq!(class, 1, "{tag} {scale} {offset}");
+            let cap = src.slots + 4096;
+            let base = evaluate(&lab, &c, policy, Op::Difference, cap);
+            assert_eq!(base.indexed.status, S::Indexed);
+            let ref_mesh = sat::audit::audit(&ab[0], &ab[1], &base.shape, Op::Difference).unwrap();
+            assert!(ref_mesh.agrees_at_far_samples());
+            for limit in [ulp / 4., scale / 4096.] {
+                let mut e = lab.d.create_command_encoder(&Default::default());
+                let candidate = c
+                    .pair
+                    .preview_with_cleanup(
+                        Op::Difference,
+                        cap,
+                        BooleanCleanup {
+                            short_edge: limit,
+                            ..Default::default()
+                        },
+                        None,
+                    )
+                    .unwrap()
+                    .encode(&mut e);
+                let r = finish_candidate(&lab, policy, e, candidate);
+                assert_eq!(r.indexed.status, S::Indexed);
+                let edits = r.cleanup.unwrap().short_collapses;
+                if limit < ulp {
+                    assert_eq!(edits, 0);
+                    super::differences::same_mesh(&base.shape, &r.shape);
+                }
+                let a = sat::audit::audit_with_tolerance(
+                    &ab[0],
+                    &ab[1],
+                    &r.shape,
+                    Op::Difference,
+                    f64::from(limit),
+                )
+                .unwrap();
+                assert!(a.embedded());
+                println!(
+                    "FRAME,{tag},{scale},{offset},{},{},{},{},{},{edits},{},{:?},{},{},{},{},{}",
+                    f64::from(ulp),
+                    ref_mesh.shortest,
+                    base.indexed.faces,
+                    ref_mesh.thin,
+                    f64::from(limit),
+                    contraction(&base, &r, limit),
+                    r.checked.status,
+                    a.missed,
+                    a.probes,
+                    a.near_missed,
+                    a.near_probes,
+                    a.ambiguous
+                );
+            }
+            let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.;
+            for round in 0..3 {
+                let t = Instant::now();
+                let mut src = prepare(&lab, &ab, &[PairJob::new(0, 1, 1, 1)]);
+                src.candidates = n;
+                let e = lab.d.create_command_encoder(&Default::default());
+                let cert = app::finish(&lab.d, &lab.q, e, &[src.solid.reports()]);
+                let prep = ms(t);
+                assert_eq!(cert.len(), 16);
+                let t = Instant::now();
+                let mut e = lab.d.create_command_encoder(&Default::default());
+                let c = lab.classify_with(&src, policy, &mut e);
+                let pending = c.pair.preview(Op::Difference, cap).unwrap().encode(&mut e);
+                let first = app::finish(&lab.d, &lab.q, e, &[pending.reports()]);
+                let display = ms(t);
+                assert_eq!(decode(&first, policy), base.indexed);
+                let t = Instant::now();
+                let e = lab.d.create_command_encoder(&Default::default());
+                let raw = app::finish(&lab.d, &lab.q, e, &[pending.reports()]);
+                let report = ms(t);
+                assert_eq!(raw, first);
+                let t = Instant::now();
+                let mut e = lab.d.create_command_encoder(&Default::default());
+                let checked = pending.validate().unwrap().encode(&mut e);
+                let raw = app::finish(&lab.d, &lab.q, e, &[checked.reports()]);
+                let validation = ms(t);
+                assert_eq!(decode(&raw, policy), base.checked);
+                println!(
+                    "COST,{tag},{scale},{offset},{round},{prep},{report},{display},{validation},{:?}",
+                    base.checked.status
+                );
+            }
+        }
+    }
+    assert_eq!(count, targets.len());
+    println!("FRAME_END,{count}");
 }

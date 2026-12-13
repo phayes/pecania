@@ -107,8 +107,20 @@ impl PreparedPair {
         options: BooleanCleanup,
         attributes: Option<&[BooleanAttributes]>,
     ) -> Result<BooleanPass, SetupError> {
-        self.selection(operation, capacity, Some((options, attributes)))?
+        self.preview_with_cleanup(operation, capacity, options, attributes)?
             .checked()
+    }
+
+    /// Apply the same selected-boundary edits as [Self::select_with_cleanup]
+    /// before indexing is finalized. Keep the per-corner donor table.
+    pub fn preview_with_cleanup(
+        &self,
+        operation: BooleanOp,
+        capacity: u32,
+        options: BooleanCleanup,
+        attributes: Option<&[BooleanAttributes]>,
+    ) -> Result<BooleanPreviewPass, SetupError> {
+        self.selection(operation, capacity, Some((options, attributes)))
     }
 
     fn selection(
@@ -217,6 +229,11 @@ impl PreparedPair {
 }
 
 impl BooleanCandidate {
+    /// Per-corner provenance and diagnostics for an edited preview.
+    pub fn edits(&self) -> Option<&BooleanEdits> {
+        self.edits.as_ref()
+    }
+
     pub fn layout(&self) -> SplitLayout {
         self.layout
     }

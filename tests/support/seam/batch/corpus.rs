@@ -13,6 +13,8 @@ mod boundary;
 mod diagonals;
 #[path = "corpus/differences.rs"]
 mod differences;
+#[path = "corpus/drift.rs"]
+mod drift;
 #[path = "corpus/effort.rs"]
 mod effort;
 #[path = "corpus/retry.rs"]
