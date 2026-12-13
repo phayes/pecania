@@ -43,7 +43,9 @@ fn mark(w:Work,i:u32,a:SourceTriangle,b:SourceTriangle) {
 }
 fn selected(w:Work,c:u32,side:vec2u)->bool {
     let v=(*w)[base+c].id;
-    return atomicLoad(&(*w)[base+v].start)==side[u32(v>=border)];
+    @if(bench_strips) let choice=(*w)[base+spare+c/3u].mapped;
+    @if(!bench_strips) let choice=side[u32(v>=border)];
+    return atomicLoad(&(*w)[base+v].start)==choice;
 }
 
 public fn observe(w:Work,p:u32,ids:vec2u,a:SourceTriangle,b:SourceTriangle,

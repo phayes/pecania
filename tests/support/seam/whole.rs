@@ -4,6 +4,9 @@ use super::{
     early, make, rounds, wgpu,
 };
 
+#[path = "whole/strips.rs"]
+mod strips;
+
 fn experiment(device: &wgpu::Device, flags: &[&str]) -> Runtime {
     assert!(mopmesh::geometry_pipeline_options(&[]).metal_strict_math);
     let shader =
@@ -13,7 +16,10 @@ fn experiment(device: &wgpu::Device, flags: &[&str]) -> Runtime {
         &shader("kernels::prepared_match"),
         &shader("kernels::prepared_zip"),
         None,
-        None,
+        flags
+            .contains(&"bench_loops")
+            .then(|| shader("kernels::prepared_resolve"))
+            .as_deref(),
         [256; 2],
     )
     .unwrap()
@@ -253,9 +259,13 @@ fn guards() {
         ("zipper", runtime(&x.lab.d, false)),
         ("curve", runtime(&x.lab.d, true)),
         ("combined", ring_matcher(&x.lab.d, Ring::Combined)),
+        (
+            "local",
+            strips::matcher(&x.lab.d, &["bench_spacing", "bench_strips"]),
+        ),
     ] {
         // Whole uses the same encode path as Early and reads one extra
-        // proposal report. All three can use it in this untimed test.
+        // proposal report. All variants can use it in this untimed test.
         x.lab.runtime = matcher;
         let locked = x.run(
             &s,
@@ -397,16 +407,28 @@ fn combined_welds_and_retries() {
 #[test]
 #[ignore = "strict Metal, set MOPMESH_WHOLE to timed repetitions"]
 fn profile() {
-    compare("MOPMESH_WHOLE", false);
+    compare("MOPMESH_WHOLE", Matrix::Whole);
 }
 
 #[test]
 #[ignore = "strict Metal, set MOPMESH_COMBINED to timed repetitions"]
 fn combined_profile() {
-    compare("MOPMESH_COMBINED", true);
+    compare("MOPMESH_COMBINED", Matrix::Combined);
 }
 
-fn compare(variable: &str, combined: bool) {
+#[test]
+#[ignore = "strict Metal, set MOPMESH_STRIPS to timed repetitions"]
+fn strips_profile() {
+    compare("MOPMESH_STRIPS", Matrix::Strips);
+}
+
+enum Matrix {
+    Whole,
+    Combined,
+    Strips,
+}
+
+fn compare(variable: &str, matrix: Matrix) {
     use super::super::Timer;
     let Ok(repeats) = std::env::var(variable) else {
         return;
@@ -422,29 +444,49 @@ fn compare(variable: &str, combined: bool) {
         ("exact", standard.clone()),
         ("single", standard),
         ("direct", rounds::with_widths(d, Some(0), [256; 2])),
-        (
+    ];
+    if !matches!(matrix, Matrix::Strips) {
+        modes.push((
             "wide",
             experiment(d, &["bench_chains", "bench_wide_search"]),
-        ),
-    ];
-    if combined {
-        modes.extend([
-            ("ring", ring_matcher(d, Ring::Narrow)),
-            ("inner", ring_matcher(d, Ring::Inner)),
-            ("elect", ring_matcher(d, Ring::Elected)),
-            ("turn", ring_matcher(d, Ring::Corners)),
-            ("combined", ring_matcher(d, Ring::Combined)),
-        ]);
-    } else {
-        modes.push(("loops", rounds::with_widths(d, None, [256; 2])));
-        modes.push((
-            "strip",
-            experiment(d, &["bench_chains", "bench_boundary", "bench_strip"]),
         ));
-        modes.push(("curve", runtime(d, true)));
     }
-    modes.push(("zipper", runtime(d, false)));
-    let inputs = if combined { combined_cases() } else { cases() };
+    let inputs = match matrix {
+        Matrix::Strips => {
+            modes.extend([
+                ("loops", rounds::with_widths(d, None, [256; 2])),
+                ("combined", ring_matcher(d, Ring::Combined)),
+                ("spaced", strips::matcher(d, &["bench_spacing"])),
+                (
+                    "local",
+                    strips::matcher(d, &["bench_spacing", "bench_strips"]),
+                ),
+                ("mixed", strips::matcher(d, strips::MIXED)),
+            ]);
+            strips::cases()
+        }
+        Matrix::Combined => {
+            modes.extend([
+                ("ring", ring_matcher(d, Ring::Narrow)),
+                ("inner", ring_matcher(d, Ring::Inner)),
+                ("elect", ring_matcher(d, Ring::Elected)),
+                ("turn", ring_matcher(d, Ring::Corners)),
+                ("combined", ring_matcher(d, Ring::Combined)),
+                ("zipper", runtime(d, false)),
+            ]);
+            combined_cases()
+        }
+        Matrix::Whole => {
+            modes.push(("loops", rounds::with_widths(d, None, [256; 2])));
+            modes.push((
+                "strip",
+                experiment(d, &["bench_chains", "bench_boundary", "bench_strip"]),
+            ));
+            modes.push(("curve", runtime(d, true)));
+            modes.push(("zipper", runtime(d, false)));
+            cases()
+        }
+    };
     for (case, s) in inputs {
         let mut reference = Vec::<super::ResultMesh>::new();
         let rows = s.iter().map(|m| m.faces.len() as u32).sum::<u32>();
@@ -460,10 +502,9 @@ fn compare(variable: &str, combined: bool) {
                 x.lab.runtime = runtime.clone();
                 let mode = match *name {
                     "exact" => Mode::Exact,
-                    "loops" => Mode::Loops(&passes, policy()),
-                    "single" | "direct" | "wide" | "ring" | "inner" | "elect" | "turn"
-                    | "combined" => Mode::Early(rounds::SNAP, policy(), None),
-                    _ => Mode::Whole(rounds::SNAP, policy(), None),
+                    "loops" | "mixed" => Mode::Loops(&passes, policy()),
+                    "strip" | "curve" | "zipper" => Mode::Whole(rounds::SNAP, policy(), None),
+                    _ => Mode::Early(rounds::SNAP, policy(), None),
                 };
                 let start = timer.start();
                 let out = x.run(&s, Op::Difference, rows + 1400, mode, k == 0);
@@ -498,6 +539,10 @@ fn compare(variable: &str, combined: bool) {
                             .residual
                             .is_some_and(|(_, r)| r.status == super::R::Verified)
                         {
+                            let (cuts, verified) = out.residual.unwrap();
+                            assert!(cuts.count > 0 && cuts.count < m.candidates);
+                            assert_eq!(m.contact_checks, verified.checks);
+                            assert_eq!(out.labels.pieces, verified.pieces.iter().sum::<u32>());
                             status = "Mixed".into();
                         } else if k == 0 {
                             early::correspondence(&out, &s);

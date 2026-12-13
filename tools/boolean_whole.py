@@ -10,6 +10,8 @@ MODES = "exact single direct wide loops strip curve zipper".split()
 CASES = "regular dense missing sparse mid three uneven both short offset curved nearby dual".split()
 RING_MODES = "exact single direct wide ring inner elect turn combined zipper".split()
 RING_CASES = CASES + "offset_gap offset_chain offset_uneven offset_dense outer".split()
+STRIP_MODES = "exact single direct loops combined spaced local mixed".split()
+STRIP_CASES = RING_CASES + "opposite dual_gap dual_dense dual_chain".split()
 FIELDS = ("status input_faces rounds paired inserted collapsed seam_checks fallback_checks "
           "max_move shortest_edge min_quality faces volume").split()
 STAGES = "wall match zip cuts split verify check".split()
@@ -47,9 +49,11 @@ def collect(path, reverse, baseline, modes=MODES, cases=CASES):
                    *baseline[case, mode], *medians]
 
 
-def main(forward, reverse, combined=False):
+def main(forward, reverse, combined=False, strips=False):
     baseline = {}
     matrix = (RING_MODES, RING_CASES) if combined else (MODES, CASES)
+    if strips:
+        matrix = STRIP_MODES, STRIP_CASES
     a = list(collect(forward, False, baseline, *matrix))
     b = list(collect(reverse, True, baseline, *matrix))
     if a[0][3] != b[0][3]:
@@ -65,7 +69,9 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--combined", action="store_true", help="use the ring and radius comparison")
+    study = parser.add_mutually_exclusive_group()
+    study.add_argument("--combined", action="store_true", help="use the ring and radius comparison")
+    study.add_argument("--strips", action="store_true", help="use the independent strip and spacing comparison")
     parser.add_argument("forward")
     parser.add_argument("reverse")
     main(**vars(parser.parse_args()))

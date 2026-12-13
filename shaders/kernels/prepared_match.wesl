@@ -12,6 +12,7 @@ import super::super::workgroup::projection::{SourceTriangle,HIT,source_triangle}
 import super::super::workgroup::triangle::point_supported;
 import super::super::workgroup::cuts::feature_id;
 import super::super::workgroup::seam_boundary::{begin_boundary,observe,select_rings,propose,bracket};
+import super::super::workgroup::seam_strips::{elect,strip_passes};
 import super::super::workgroup::contact::{triangle_contact,DISJOINT,CONTACT};
 import super::super::workgroup::pair::{PairReport,CANDIDATES,pair_current};
 import super::super::workgroup::cleanup::{following,previous};
@@ -33,6 +34,10 @@ import super::super::workgroup::seam::{Slot,SeamReport,PAIRED,SHORT,SIMPLIFY,INS
 @if(bench_boundary && !bench_chains) const_assert false;
 @if(bench_ring && (!bench_chains || bench_boundary || bench_curve)) const_assert false;
 @if((bench_side || bench_turn || bench_bridge) && !bench_ring) const_assert false;
+@if(bench_spacing && !bench_ring) const_assert false;
+@if(bench_strips && !bench_side) const_assert false;
+@if(bench_strip_trace && (!bench_strips || bench_loops)) const_assert false;
+@if(bench_strip_one && !bench_strip_trace) const_assert false;
 
 var<private> base: u32;
 var<private> na: u32;
@@ -301,10 +306,28 @@ fn insert_sample(v:u32,ends:vec2u,n:u32)->u32 {
     let backward=directed(y,x);
     if forward==INVALID || backward==INVALID {return INCOMPLETE;}
     let d=pos(b)-pos(a);
-    let t=dot(pos(v)-pos(a),d)/dot(d,d);
+    var t=dot(pos(v)-pos(a),d)/dot(d,d);
     if !(t>0. && t<1.) {return INCOMPLETE;}
     let p=work[base+a].point;
     let q=work[base+b].point;
+    @if(bench_spacing) {
+        // A short edge may be too far from its fitted anchor to retire.
+        // Give its two children more even spacing where both donors
+        // can reach. Keep the original fraction on protected inputs.
+        let side=pos(v)-pos(a);
+        if options.protect==0u && options.short_limit>0. &&
+                dot(side,side)<=options.short_limit*options.short_limit {
+            for (var cut=0.5;cut>=0.125 && cut>t;cut*=0.5) {
+                let z=p+cut*(q-p);
+                let u=z-pos(v);
+                let w=z-((1.-cut)*pos(x)+cut*pos(y));
+                if point_supported(z) && max(dot(u,u),dot(w,w))<=options.snap*options.snap {
+                    t=cut;
+                    break;
+                }
+            }
+        }
+    }
     let z=p+t*(q-p);
     let travel=z-pos(v);
     if !point_supported(z) || dot(travel,travel)>options.snap*options.snap {return DISTORTION;}
@@ -691,8 +714,13 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     @if(bench_ring) {
         // Finish all incident plane votes before ranking. Replay only
         // the original contacting pairs, without another contact test.
-        @if(bench_side) let sides=chosen_sides(ctx);
-        @if(!bench_side) let sides=vec2u();
+        @if(bench_strips) {
+            let decision=elect(&work,&pairs,r,base,na,n,ctx);
+            @if(bench_strip_trace) out.reserved=strip_passes();
+            if scratch_max_missing(ctx)!=0u || decision!=PENDING {out.status=LIMIT;return out;}
+        }
+        @if(bench_side && !bench_strips) let sides=chosen_sides(ctx);
+        @if(!bench_side || bench_strips) let sides=vec2u();
         let rings=select_rings(&work,sides,ctx);
         let broken=reduce_max_u32(rings.x,ctx);
         storageBarrier();
@@ -715,6 +743,7 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
         for (var p=ctx.index;p<r.count;p+=WORKGROUP_SIZE) {
             if (atomicLoad(&work[base+p/32u].valence)&(1u<<(p%32u)))==0u {continue;}
             let ids=pairs[r.base+p];
+            @if(bench_strips) if work[base+3u*n+ids.x].mapped>1u {continue;}
             vote(ids.x,na+ids.y,true);
         }
         storageBarrier();

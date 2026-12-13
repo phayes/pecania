@@ -6,11 +6,11 @@ radius also welded 11, with different failures. The combination kept
 every success of either strategy. It used the original 0.1 motion
 limit throughout. The other two pairs took the ordinary exact path.
 
-Keep the combination as the leading experimental candidate. The gains
-come from avoiding retries on offset meshes. A single choice of side
-for an entire operand can still conflict across multiple loops, and
-one successful weld produced thin triangles. The public matcher and
-Nibe are unchanged.
+The gains come from avoiding retries on offset meshes. A single choice
+of side for an entire operand can conflict across multiple loops, and
+one successful weld produced thin triangles. The [follow-up study](boolean_strips.md)
+tests independent side votes and better spacing of short inserts.
+The public matcher and Nibe are unchanged.
 
 ## Results
 
@@ -192,9 +192,9 @@ are experimental.
 
 [Schmidt and Brochu](https://damassets.autodesk.net/content/dam/autodesk/research/publications-assets/pdf/adaptive-mesh-booleans.pdf#page=4)
 pair multiple loops by having vertices vote for the nearest opposite
-loop and requiring agreement. Our vote selects a side for an entire
-mesh. Testing separate votes on isolated loops, with the existing
-residual cutter for the rest, would target the two remaining retries.
+loop and requiring agreement. Our vote here selects a side for an
+entire mesh. The follow-up combines separate votes on isolated contact
+regions with the existing residual cutter.
 
 ## Measurement and checks
 

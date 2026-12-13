@@ -98,7 +98,9 @@ retaining both directions for topology checks.
 [3.6m](docs/boolean_whole.md) compared whole-boundary refinement and
 zippering. The [combined experiment](docs/boolean_combined.md) welded
 16 of 18 pairs with a wider search, consistent boundary selection
-and the original motion limit. At Checkpoint B, include recapture
+and the original motion limit. [Independent boundary choices](docs/boolean_strips.md)
+and partial welding then handled 20 of 22 pairs with at least one
+certified weld. At Checkpoint B, include recapture
 and output checks when comparing the remaining bottlenecks with
 device workloads. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
@@ -116,7 +118,7 @@ still needs hardware.
 | 8 | [3.6j. Matched seams](docs/boolean_seams.md) complete on Metal | A known loop saved 27–28% on the larger timed pair. Compare early short-edge removal with postprocessing. |
 | 9 | [3.6k. Early matching and Boolean cleanup](docs/boolean_matching.md) complete on Metal | Early matching saved 34% on the dense pocket and 40% on the uneven one. Use it when drift is acceptable. Keep the final solid checks. |
 | 10 | [3.6l. Partial seam matches](docs/boolean_rounds.md) complete on Metal | Direct transfer saved 23–36% on longer intervals. Independent loops saved about 11–13%. Extra rounds reached the same cases as direct transfer. |
-| 11 | [3.6m. Whole-boundary matching](docs/boolean_whole.md) complete on Metal | Compared boundary refinement and adaptive zippering against 3.6l. [Combining wider search with boundary selection](docs/boolean_combined.md) recovered five additional welds over wider search alone. |
+| 11 | [3.6m. Whole-boundary matching](docs/boolean_whole.md) complete on Metal | Compared boundary refinement and adaptive zippering against 3.6l. [Independent matching and spacing](docs/boolean_strips.md) recovered opposing rings and improved short splits. |
 | 12 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
 | 13 | [Resume Phase 4 if justified](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
 
@@ -863,6 +865,13 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     Wide search alone welded 11/18 overall. Two competing-loop cases
     still retried exact cutting.
     Keep this experimental pending broader coverage and quality checks.
+  - [x] [Choose sides independently and improve short splits](docs/boolean_strips.md).
+    On 22 pairs, the local matcher welded 17 completely. Adding the
+    residual cutter retained three partial welds. Two pairs retried
+    the full exact cut. On the offset uneven mesh, spacing the two
+    inserts raised minimum triangle quality from 0.036 to 0.279
+    within the same 0.1 motion limit. The mixed path remains a
+    single-pair benchmark with additional scratch and verification.
 - [ ] **Checkpoint B, after 3.6m.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and

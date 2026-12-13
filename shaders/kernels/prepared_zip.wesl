@@ -320,6 +320,6 @@ fn prepared_zip(ctx:WorkgroupContext,@builtin(workgroup_id) group:vec3u) {
         if r.status==MATCHED {candidates[m].status=RESOURCE;}
         reports[m]=r;
         @if(bench_loops) reports[m].reserved=0u;
-        @if(bench_boundary) reports[m].reserved=0u;
+        @if(bench_boundary || bench_strip_trace) reports[m].reserved=0u;
     }
 }
