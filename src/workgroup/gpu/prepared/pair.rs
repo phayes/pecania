@@ -18,6 +18,8 @@ pub struct Intersections {
     features: wgpu::Buffer,
     #[cfg(feature = "workgroup-bench")]
     solid_reports: wgpu::Buffer,
+    #[cfg(feature = "workgroup-bench")]
+    nodes: wgpu::Buffer,
     candidates: ReportPass<PairReport>,
     exact: ReportPass<PairReport>,
     pairs: wgpu::Buffer,
@@ -249,6 +251,8 @@ impl PackedSolids {
             features: self.features.clone(),
             #[cfg(feature = "workgroup-bench")]
             solid_reports: self.reports.clone(),
+            #[cfg(feature = "workgroup-bench")]
+            nodes: self.nodes.clone(),
             candidates,
             exact,
             pairs,
@@ -352,7 +356,23 @@ impl Intersections {
             .then(|| storage(device, "eligible contacts", u64::from(count.max(1)) * 4));
         let verify = {
             #[cfg(feature = "workgroup-bench")]
-            if let Some(eligible) = &eligible_contacts {
+            if self.defaults.indexed_experiment {
+                let [a, b, c, d] = inputs;
+                kernel.bind_rows(
+                    count,
+                    count.into(),
+                    [
+                        a,
+                        b,
+                        c,
+                        d,
+                        input("source nodes", &self.nodes),
+                        input("source triangles", &self.triangles),
+                    ],
+                    None,
+                    None,
+                )?
+            } else if let Some(eligible) = &eligible_contacts {
                 let [a, b, c, d] = inputs;
                 kernel.bind_rows(
                     count,

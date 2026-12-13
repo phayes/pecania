@@ -39,6 +39,8 @@ pub(super) struct Defaults {
     #[cfg(feature = "workgroup-bench")]
     pub(super) contact_experiment: bool,
     #[cfg(feature = "workgroup-bench")]
+    pub(super) indexed_experiment: bool,
+    #[cfg(feature = "workgroup-bench")]
     pub(super) fixed_validation: bool,
     // Additional lazy 64/128 specializations of Contacts and Solid.
     pub(super) narrow_validation: [[Pipeline<super::ReportKernel>; 2]; 2],
@@ -104,6 +106,8 @@ impl Runtime {
             capture_surface: OnceLock::new(),
             #[cfg(feature = "workgroup-bench")]
             contact_experiment: false,
+            #[cfg(feature = "workgroup-bench")]
+            indexed_experiment: false,
             #[cfg(feature = "workgroup-bench")]
             fixed_validation: false,
             narrow_validation: Default::default(),

@@ -113,6 +113,32 @@ pub fn contact_experiment(
     Ok(runtime)
 }
 
+/// Install a verifier on an unused benchmark runtime. The indexed
+/// variant gets the original nodes and triangles of this very capture.
+pub fn fragment_verifier(
+    mut runtime: Runtime,
+    source: &str,
+    indexed: bool,
+) -> Result<Runtime, SetupError> {
+    let defaults = std::sync::Arc::get_mut(&mut runtime.0).expect("private runtime");
+    assert!(!defaults.contact_experiment);
+    defaults.indexed_experiment = indexed;
+    let op = Operation::Prepared(Stage::Verify);
+    let kernel = ReportKernel::with_layout(
+        &defaults.device,
+        op,
+        256,
+        source,
+        &[],
+        if indexed { 7 } else { 5 },
+        op.workgroup_bytes(256),
+    )?;
+    defaults.prepared[Stage::Verify as usize]
+        .set(Ok(kernel))
+        .expect("fresh runtime");
+    Ok(runtime)
+}
+
 /// Pin self-contact and orientation independently. An explicit 64 must
 /// reproduce the old controls even when the runtime prefers 256.
 pub fn validation(

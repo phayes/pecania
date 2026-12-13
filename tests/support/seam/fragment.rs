@@ -7,6 +7,8 @@ use super::{
 };
 use mopmesh::workgroup::gpu::{PreparedSolid, Refinement};
 const LANES: usize = 256;
+#[path = "fragment/check.rs"]
+mod check;
 
 struct Replay {
     solid: PreparedSolid,
@@ -210,4 +212,74 @@ fn cost() {
     lab.runtime = rounds::runtime(&lab.d, None);
     let data = capture(&lab, &rounds::two_loops(16), 4096, true);
     replay(&lab, &timer, &probe, "MixedLoop", &data, repeats);
+}
+
+#[test]
+#[ignore = "strict Metal, set MOPMESH_MIXED to timed repetitions"]
+fn mixed_schedules() {
+    use super::{Experiment, Mode, Op, ResultMesh};
+    let Ok(n) = std::env::var("MOPMESH_MIXED") else {
+        return;
+    };
+    let repeats = n.parse::<usize>().unwrap();
+    let modes = std::env::var("MOPMESH_MODES").unwrap_or_else(|_| "default,bvh".into());
+    let reverse = std::env::var_os("MOPMESH_REVERSE").is_some();
+    let mut x = Experiment::new();
+    let timer = Timer::new(&x.lab.d);
+    let passes = rounds::Loops::new(&x.lab.d);
+    let schedules = modes
+        .split(',')
+        .map(|m| {
+            // One large pair with one output. Pin the current 256-lane
+            // validation schedule, independent of the verifier experiment.
+            let runtime = rounds::with_widths(&x.lab.d, None, [256; 2]);
+            (m, super::super::schedule(runtime, m))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(schedules[0].0, "default");
+    for n in [8, 16] {
+        let s = rounds::two_loops(n);
+        let cap = s.iter().map(|m| m.faces.len() as u32).sum::<u32>() + 1400;
+        let mut reference: Option<ResultMesh> = None;
+        let mut order = (0..schedules.len()).collect::<Vec<_>>();
+        for k in 0..=repeats {
+            for &i in &order {
+                let (mode, runtime) = &schedules[i];
+                x.lab.runtime = runtime.clone();
+                let start = timer.start();
+                let out = x.run(
+                    &s,
+                    Op::Difference,
+                    cap,
+                    Mode::Loops(&passes, rounds::policy()),
+                    k == 0,
+                );
+                let t = timer.stop(&x.lab, start, false);
+                assert!(out.valid());
+                assert_eq!(out.seam.unwrap().status, SeamStatus::Matched);
+                let (_, mixed) = out.residual.unwrap();
+                assert_eq!(mixed.status, R::Verified);
+                assert_eq!(out.volumes[0], 11.490234375);
+                eprintln!(
+                    "LOOPS,{n},{k},{mode},{},{},{:.5},{:.5}",
+                    out.labels.pieces, mixed.checks, t.verify, t.wall
+                );
+                if let Some(prior) = &mut reference {
+                    if k > 0 {
+                        prior.auxiliary.clear();
+                    }
+                    prior.same(&out);
+                    assert_eq!(prior.residual, out.residual);
+                    assert_eq!(prior.seam, out.seam);
+                } else {
+                    reference = Some(out);
+                }
+            }
+            if k > 0 {
+                order.rotate_left(1);
+            } else if reverse {
+                order.reverse();
+            }
+        }
+    }
 }

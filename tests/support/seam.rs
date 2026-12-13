@@ -109,7 +109,11 @@ impl Experiment {
             app::Kernel::new(&d, &module, name, Some(config))
         };
         let verify = kernel(
-            variant_shader(ROOT, "seam_verify", "bench_indexed_verify"),
+            super::variants(
+                ROOT,
+                "seam_verify",
+                &["bench_indexed_verify", "bench_legacy_index_budget"],
+            ),
             "prepared_verify",
             256,
         );
@@ -208,7 +212,8 @@ impl Experiment {
                     (2, split.faces()),
                     (3, split.links()),
                     (4, surface.nodes()),
-                    (5, split.reports()),
+                    (5, surface.triangles()),
+                    (6, split.reports()),
                 ]);
                 pass.dispatch(&mut benchmark::pass(&mut e, "prepared_verify"), 1);
             }

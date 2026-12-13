@@ -817,7 +817,7 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     per mesh and all final checks.
 - [ ] **[Fragment verification before 3.6m](docs/fragment_verification.md).**
   - [x] 2a. Time traversal, link construction and exact contact separately.
-  - [ ] 2b. Compare the exhaustive scan with prepared BVHs for unchanged
+  - [x] 2b. Compare the exhaustive scan with prepared BVHs for unchanged
     bounds and conservative current bounds after snapping. Check the full
     candidate set, directed links, barriers, winding and refusals.
   - [ ] 2c. Test whether a symmetric predicate can be shared safely.

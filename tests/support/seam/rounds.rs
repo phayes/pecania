@@ -13,7 +13,7 @@ pub(super) fn runtime(d: &wgpu::Device, rounds: Option<u32>) -> Runtime {
     with_widths(d, rounds, [64; 2])
 }
 
-fn with_widths(d: &wgpu::Device, rounds: Option<u32>, widths: [u32; 2]) -> Runtime {
+pub(super) fn with_widths(d: &wgpu::Device, rounds: Option<u32>, widths: [u32; 2]) -> Runtime {
     // device() also checks this for the ordinary control pipelines.
     assert!(mopmesh::geometry_pipeline_options(&[]).metal_strict_math);
     let feature = if rounds.is_some() {
@@ -139,8 +139,8 @@ impl Loops {
         self.merge
             .bind(&[(0, plan), (1, faces), (2, prior), (3, split.faces())])
             .dispatch(&mut benchmark::pass(e, "seam_merge"), 1);
-        // The exhaustive pass uses the new embedding for every row.
-        // The source BVHs and original contact stamps are invalid here.
+        // The default scans current rows. Any alternate index must also
+        // cover moved faces. Original contact stamps are invalid here.
         split.benchmark_verify(e);
         self.commit
             .bind(&[
@@ -411,7 +411,13 @@ fn profile() {
 fn mixed_collision_retries_originals() {
     let mut x = Experiment::new();
     let passes = Loops::new(&x.lab.d);
-    x.lab.runtime = runtime(&x.lab.d, None);
+    for schedule in ["default", "bvh"] {
+        x.lab.runtime = super::super::schedule(runtime(&x.lab.d, None), schedule);
+        collision_retry(&x, &passes);
+    }
+}
+
+fn collision_retry(x: &Experiment, passes: &Loops) {
     let [a, b] = early::cavity();
     let shapes = [a, b.block([9.125, 7.75, 7.75], [9.5, 8.25, 8.25], false)];
     let exact = x.run(&shapes, Op::Difference, 4200, Mode::Exact, true);
@@ -423,7 +429,7 @@ fn mixed_collision_retries_originals() {
         &shapes,
         Op::Difference,
         4200,
-        Mode::Loops(&passes, policy),
+        Mode::Loops(passes, policy),
         true,
     );
     let (cuts, split) = out.residual.unwrap();

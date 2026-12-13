@@ -279,17 +279,40 @@ fn contact_shader(root: &str, name: &str) -> String {
     variant_shader(root, name, "bench_contact_reuse")
 }
 fn variant_shader(root: &str, name: &str, feature: &str) -> String {
+    variants(root, name, &[feature])
+}
+fn variants(root: &str, name: &str, features: &[&str]) -> String {
     let mut resolver = wesl::resolver::StandardResolver::new(root);
     for package in mopmesh::shader_packages() {
         resolver.add_package(package);
     }
     let mut compiler = wesl::Compiler::default();
-    compiler.options.features.set(feature, true);
+    for &feature in features {
+        compiler.options.features.set(feature, true);
+    }
     compiler
         .with_resolver(resolver)
         .compile_module(&format!("package::{name}").parse().unwrap())
         .unwrap_or_else(|e| panic!("link {name}: {e}"))
         .to_string()
+}
+
+fn schedule(
+    runtime: mopmesh::workgroup::gpu::Runtime,
+    mode: &str,
+) -> mopmesh::workgroup::gpu::Runtime {
+    match mode {
+        "default" => runtime,
+        "bvh" => {
+            let code = variant_shader(
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shaders"),
+                "seam_verify",
+                "bench_indexed_verify",
+            );
+            benchmark::fragment_verifier(runtime, &code, true).unwrap()
+        }
+        _ => panic!("unknown schedule {mode}"),
+    }
 }
 
 fn experiment(d: &wgpu::Device, skip: bool) -> mopmesh::workgroup::gpu::Runtime {
@@ -605,6 +628,16 @@ fn profile() {
                     mode.to_owned(),
                     Lab {
                         runtime: benchmark::reference(&d, &verify, &classify).unwrap(),
+                        d: d.clone(),
+                        q: q.clone(),
+                    },
+                );
+            }
+            if mode == "bvh" {
+                return (
+                    mode.to_owned(),
+                    Lab {
+                        runtime: schedule(mopmesh::workgroup::gpu::Runtime::new(&d), mode),
                         d: d.clone(),
                         q: q.clone(),
                     },

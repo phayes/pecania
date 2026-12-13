@@ -2,7 +2,7 @@
 // One lane owns each fragment and writes both its edges and its twin.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
-import nibe_gpu::collectives::reduce::{reduce_min_u32,reduce_sum_u32};
+import nibe_gpu::collectives::reduce::{reduce_min_u32,reduce_sum_u32,reduce_max_u32};
 import nibe_gpu::geom::box::{Box_3d_f32,box_overlaps_3d_f32};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import nibe_gpu::spatial::bvh::{Bvh,BvhNode,bvh_node_count,bvh_overlap,bvh_overlap_step};
@@ -198,6 +198,8 @@ fn compare(a: Fragment, b: Fragment, other: u32, same: bool, faces: Splits, rows
         if probe_stage < 2u { return 0u; }
         probe_counts.z++;
     }
+    @if(bench_fragment_trace)
+    { contact_calls++; }
     let relation = triangle_contact(a.t,b.t,vec3u(0u,1u,2u),ids,true);
     if relation == UNRESOLVED { return UNKNOWN; }
     if relation != select(DISJOINT,ADJACENT,matches_count != 0u) { return INTERSECTION; }
@@ -211,9 +213,9 @@ fn bounds(faces: Splits, row: u32, indices: vec3u) -> Box_3d_f32 {
     return Box_3d_f32(min(a,min(b,c)),max(a,max(b,c)));
 }
 
-// The first three corners are the immutable source triangle. Monotone
-// rounding keeps every exact cut between the same representable extrema.
-// Establish the property once before *any* lane prunes by source box.
+// The first three corners describe the current triangle, which can
+// differ from the captured one after seam motion. Establish containment
+// before any lane prunes by the current box. The index also needs a guard.
 fn contained(faces: Splits, row: u32, count: u32) -> bool {
     let box = bounds(faces,row,vec3u(0u,1u,2u));
     for (var i = 0u; i < count; i++) {
@@ -223,12 +225,44 @@ fn contained(faces: Splits, row: u32, count: u32) -> bool {
     return true;
 }
 
-// Only the indexed experiment binds the immutable trees used to certify
-// these very same source triangles. Never build a tree of rounded pieces.
+// A verified row may have moved beyond its original leaf during a
+// seam proposal. Expand *queries*, keeping both captured trees immutable.
+// Containment already covers the row's children. Certify that subtracting
+// or adding E to each current row extremum reaches the source box, using
+// the same expressions as the query. Monotonicity then covers every query
+// touching that row, including rounded endpoints. Fall back on failure.
 @if(bench_indexed_verify)
 @group(0) @binding(4) var<storage,read> verify_nodes: array<BvhNode>;
 @if(bench_indexed_verify)
+@group(0) @binding(5) var<storage,read> verify_sources: array<SourceTriangle>;
+@if(bench_indexed_verify)
 var<private> trees: array<Bvh,2>;
+@if(bench_indexed_verify)
+var<private> radius_bits: u32;
+@if(bench_indexed_verify)
+var<private> node_budget: u32;
+
+@if(bench_indexed_verify)
+fn guard_radius(src: SourceTriangle, box: Box_3d_f32) -> u32 {
+    if src.kind != HIT { return INVALID; }
+    let old = triangle_bounds(src);
+    if all(box.low >= old.low) && all(box.high <= old.high) { return 0u; }
+    let d = max(old.low-box.low,box.high-old.high);
+    // Round up one representable step. Only the containment test decides.
+    let bits = bitcast<u32>(max(0.,max(d.x,max(d.y,d.z)))) + 1u;
+    let e = bitcast<f32>(bits);
+    if all(box.low+e >= old.low) && all(box.high-e <= old.high) { return bits; }
+    return INVALID;
+}
+
+@if(bench_fragment_trace)
+@group(0) @binding(7) var<storage,read_write> trace: array<vec2u>;
+@if(bench_fragment_trace)
+var<private> lane: u32;
+@if(bench_fragment_trace)
+var<private> contact_calls: u32;
+@if(bench_fragment_trace)
+@id(1008) override TRACE_STEPS: u32 = 262144u;
 
 fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32, early: bool,
                budget: ptr<function,u32>, tests: ptr<function,u32>) -> Check {
@@ -236,20 +270,26 @@ fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32, early: bool,
     let a = fragment(faces,r.base+i,k);
     if a.t.kind != HIT { result.fault = CRACK; return result; }
     let box = triangle_bounds(a.t);
+    var next = 0u;
+    var indexed = false;
     @if(bench_indexed_verify)
     var side = 0u;
     @if(bench_indexed_verify)
-    var q = bvh_overlap(trees[0],box);
-    @if(!bench_indexed_verify)
-    var next = 0u;
+    let e = bitcast<f32>(select(radius_bits,0u,radius_bits == INVALID));
+    @if(bench_indexed_verify)
+    let region = Box_3d_f32(box.low-e,box.high+e);
+    @if(bench_indexed_verify)
+    var q = bvh_overlap(trees[0],region);
+    @if(bench_indexed_verify)
+    { indexed = radius_bits != INVALID; }
     loop {
         var j: u32;
         @if(bench_indexed_verify)
-        {
+        if indexed {
             if q.cursor.done {
                 if side == 1u { break; }
                 side = 1u;
-                q = bvh_overlap(trees[1],box);
+                q = bvh_overlap(trees[1],region);
                 continue;
             }
             let tree = trees[side];
@@ -257,14 +297,26 @@ fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32, early: bool,
                 result.fault = UNKNOWN;
                 return result;
             }
-            if *budget == 0u { result.fault = TOO_MUCH; return result; }
-            *budget -= 1u;
+            // Bound the extra traversal. If exhausted, continue in row
+            // order after the last leaf, without failing a feasible scan.
+            if node_budget == 0u { indexed = false; continue; }
+            node_budget--;
+            // The historical 3.6j comparison charges node steps and
+            // leaf children together, without exhaustive pre-admission.
+            @if(bench_legacy_index_budget)
+            {
+                if *budget == 0u { result.fault = TOO_MUCH; return result; }
+                *budget -= 1u;
+            }
             if !bvh_overlap_step(&q,verify_nodes[q.cursor.index]) { continue; }
             if q.id >= tree.count { result.fault = UNKNOWN; return result; }
+            // Prepared trees have equal keys in live face order. Nibe
+            // walks left before right. This also preserves fault witnesses.
             j = select(0u,r.faces_a,side == 1u)+q.id;
+            if j < next { result.fault = UNKNOWN; return result; }
+            next = j+1u;
         }
-        @if(!bench_indexed_verify)
-        {
+        if !indexed {
             if next >= r.faces_a+r.faces_b { break; }
             j = next;
             next++;
@@ -298,6 +350,12 @@ fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32, early: bool,
             let b = fragment(faces,row,l);
             if !early && !box_overlaps_3d_f32(box,triangle_bounds(b.t)) { continue; }
             if *tests >= min(32768u,INVALID/WORKGROUP_SIZE) { result.fault = TOO_MUCH; return result; }
+            @if(bench_fragment_trace)
+            {
+                let slot = 2u*WORKGROUP_SIZE + *tests*WORKGROUP_SIZE + lane;
+                if slot >= arrayLength(&trace) { result.fault = TOO_MUCH; return result; }
+                trace[slot] = vec2u(piece_id(i,k),piece_id(j,l));
+            }
             *tests += 1u;
             let f = compare(a,b,piece_id(j,l),same,faces,vec2u(r.base+i,row),&result);
             if f != 0u {
@@ -352,7 +410,7 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
             for (var side = 0u; side < 2u; side++) {
                 let d = (*surfaces)[select(r.job.a,r.job.b,side == 1u)];
                 trees[side] = d.tree;
-                if prepared_status(d,d.epoch,INDEX,INVALID,arrayLength(&verify_nodes)) != HIT
+                if prepared_status(d,d.epoch,INDEX,arrayLength(&verify_sources),arrayLength(&verify_nodes)) != HIT
                         || d.tree.count != d.capture.faces { fault = 1u; }
             }
             for (var i = ctx.index; i < r.faces_a+r.faces_b; i += WORKGROUP_SIZE) {
@@ -363,6 +421,15 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
                     m == 0u || m > PIECES { fault = 1u; break; }
                 if i < r.faces_a { na += m; } else { nb += m; }
                 if !contained(faces,row,n) { escaped = min(escaped,i); }
+                @if(bench_indexed_verify)
+                {
+                    let d = (*surfaces)[select(r.job.a,r.job.b,i >= r.faces_a)];
+                    let f = i-select(0u,r.faces_a,i >= r.faces_a);
+                    if attribute_rows_fit(d.capture.base,d.capture.faces,arrayLength(&verify_sources)) {
+                        let src = verify_sources[d.capture.base+f];
+                        radius_bits = max(radius_bits,guard_radius(src,bounds(faces,row,vec3u(0u,1u,2u))));
+                    } else { fault = 1u; }
+                }
                 for (var k = 0u; k < m; k++) {
                     let t = (*faces)[row].pieces[k];
                     if any(t.xyz >= vec3u(n)) || t.w > 7u { fault = 1u; break; }
@@ -380,8 +447,19 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
     let owned = select(na+nb,(total+WORKGROUP_SIZE-1u)/WORKGROUP_SIZE,striped);
     let over = reduce_sum_u32(u32(owned > cap),ctx);
     let crack = reduce_min_u32(escaped,ctx);
-    // The indexed trial charges actual traversal steps and leaf children.
-    @if(!bench_indexed_verify)
+    // Keep the exhaustive admission limit even with a spatial index.
+    @if(bench_indexed_verify)
+    {
+        radius_bits = reduce_max_u32(radius_bits,ctx);
+        node_budget = 262144u;
+    }
+    @if(bench_fragment_trace)
+    {
+        lane = ctx.index;
+        @if(bench_indexed_verify)
+        { node_budget = TRACE_STEPS; }
+    }
+    @if(!bench_legacy_index_budget)
     if r.status == SPLIT && over != 0u { r.status = LIMIT; }
     let missing = scratch_max_missing(ctx);
     if missing != 0u || bad != 0u { r.status = RESOURCE; }
@@ -449,6 +527,12 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
             (*output)[r.base+i].links[k] = check.links;
             k += select(1u,WORKGROUP_SIZE,striped);
         }
+    }
+    @if(bench_fragment_trace)
+    {
+        trace[ctx.index] = vec2u(tests,contact_calls);
+        @if(bench_indexed_verify)
+        { trace[WORKGROUP_SIZE+ctx.index] = vec2u(radius_bits,TRACE_STEPS-node_budget); }
     }
     let failed = reduce_min_u32(first,ctx);
     let other = reduce_min_u32(select(INVALID,second,failed == first),ctx);
