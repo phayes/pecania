@@ -141,8 +141,8 @@ and [WebGPU dispatch usage scopes](https://www.w3.org/TR/webgpu/#usage-scopes).
 
 ## What to test next
 
-First measure how often combined verification rejects partial
-welds on real meshes with the usual zero-degree turn limit. The
+The [real-mesh study](boolean_corpus.md) found no provisional
+partial welds, so the rejection rate remains unknown. The
 forced collision here uses a ten-degree limit. If retries are
 frequent enough, check whether a proposed weld would intersect a
 nearby wall of the same operand before combined verification.

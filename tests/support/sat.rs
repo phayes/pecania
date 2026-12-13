@@ -77,7 +77,7 @@ fn legal(a: Tri, b: Tri, common: &[Vec3]) -> bool {
     }
 }
 
-pub fn check(s: &Shape) {
+fn triangles(s: &Shape) -> Vec<Tri> {
     let xyz = s
         .xyz
         .iter()
@@ -92,25 +92,64 @@ pub fn check(s: &Shape) {
             })
         })
         .collect::<Vec<_>>();
-    let ts = s
-        .faces
-        .iter()
-        .map(|f| f.map(|v| xyz[v as usize]))
-        .collect::<Vec<_>>();
+    s.faces.iter().map(|f| f.map(|v| xyz[v as usize])).collect()
+}
+
+fn boxes_overlap(a: Tri, b: Tri) -> bool {
+    (0..3).all(|k| {
+        let x = a.map(|p| p[k]);
+        let y = b.map(|p| p[k]);
+        x.iter().max() >= y.iter().min() && y.iter().max() >= x.iter().min()
+    })
+}
+
+// Count components of the bipartite face-contact graph independently
+// of the shader. Two crossings on the same face belong to one strip.
+#[cfg(feature = "workgroup-bench")]
+pub fn contacts(a: &Shape, b: &Shape) -> (u32, u32, u32) {
+    fn root(links: &[usize], mut i: usize) -> usize {
+        while links[i] != i {
+            i = links[i];
+        }
+        i
+    }
+    let (a, b) = (triangles(a), triangles(b));
+    let mut links: Vec<_> = (0..a.len() + b.len()).collect();
+    let mut touched = vec![false; a.len()];
+    let (mut boxes, mut hits) = (0, 0);
+    for (i, &x) in a.iter().enumerate() {
+        for (j, &y) in b.iter().enumerate() {
+            if !boxes_overlap(x, y) {
+                continue;
+            }
+            boxes += 1;
+            if !legal(x, y, &[]) {
+                hits += 1;
+                touched[i] = true;
+                let (s, t) = (root(&links, i), root(&links, a.len() + j));
+                links[s.max(t)] = s.min(t);
+            }
+        }
+    }
+    // A's face IDs precede B's, so each nontrivial component has one root on A.
+    let strips = (0..a.len())
+        .filter(|&i| touched[i] && links[i] == i)
+        .count();
+    (boxes, hits, strips as u32)
+}
+
+pub fn check(s: &Shape) {
+    let ts = triangles(s);
     for (i, &a) in ts.iter().enumerate() {
         assert_ne!(normal(a), [0; 3]);
         for (j, &b) in ts[..i].iter().enumerate() {
-            if (0..3).any(|k| {
-                let x = a.map(|p| p[k]);
-                let y = b.map(|p| p[k]);
-                x.iter().max() < y.iter().min() || y.iter().max() < x.iter().min()
-            }) {
+            if !boxes_overlap(a, b) {
                 continue;
             }
             let common = s.faces[i]
                 .iter()
-                .filter(|v| s.faces[j].contains(v))
-                .map(|&v| xyz[v as usize])
+                .zip(a)
+                .filter_map(|(v, p)| s.faces[j].contains(v).then_some(p))
                 .collect::<Vec<_>>();
             assert!(
                 legal(a, b, &common),

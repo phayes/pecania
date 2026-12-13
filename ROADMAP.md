@@ -892,6 +892,11 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     verification. Extra buffers fell from 84 MiB to 264 KiB for
     these 32 pairs. A forced collision in a batch of 16 still added
     28–29% over production. Keep partial welding experimental.
+  - [x] [Test the matcher and direct cuts on real models](docs/boolean_corpus.md).
+    No real placement reached partial verification. In the main set,
+    20 of 134 intersecting placements produced a validated difference.
+    The splitter refused 102 for precision and 12 for its vertex limit.
+    Diagnose those refusals before optimizing retries.
 - [ ] **Checkpoint B, after 3.6m.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and

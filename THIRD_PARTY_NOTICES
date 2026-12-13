@@ -107,5 +107,13 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+Modified Utah Teapot (tools/boolean_corpus/utah-teapot.off)
+
+The historic Utah Teapot was developed at the University of Utah by Martin
+Newell. This fixture uses the 2026 version by Cem Yuksel with coincident
+positions merged. The University of Utah permits use of the model files
+for any purpose including commercial use.
+https://graphics.cs.utah.edu/teapot/
+
 Other Cargo dependencies retain their own license files in their published packages.
 This reference notice file is not a complete binary redistribution license bundle.

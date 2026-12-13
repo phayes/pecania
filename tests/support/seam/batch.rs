@@ -10,6 +10,8 @@ use mopmesh::workgroup::{
     gpu::{BooleanOutput, Intersections, Refinement, SeamPair},
 };
 
+#[path = "batch/corpus.rs"]
+mod corpus;
 #[path = "batch/profile.rs"]
 mod profile;
 #[path = "batch/shared.rs"]
@@ -173,7 +175,7 @@ impl<'a> Attempt<'a> {
         let input = app::storage(&lab.d, "seam jobs", &words);
         let intersections = || {
             src.solid
-                .intersections(&input, jobs.len() as u32, CANDIDATES)
+                .intersections(&input, jobs.len() as u32, src.candidates)
                 .unwrap()
         };
         let plan = intersections()
@@ -196,7 +198,12 @@ impl<'a> Attempt<'a> {
         passes: &'a shared::Passes,
     ) -> Self {
         Self {
-            extra: Schedule::Shared(shared::Shared::new(lab, jobs.len() as u32, passes)),
+            extra: Schedule::Shared(shared::Shared::new(
+                lab,
+                jobs.len() as u32,
+                src.candidates,
+                passes,
+            )),
             ..Self::new(lab, src, jobs, policy, None)
         }
     }
@@ -242,7 +249,10 @@ impl<'a> Attempt<'a> {
                 let c = PairReport::from_bytes(at(i)).unwrap();
                 let v = RefinementReport::from_bytes(at(rows.len() + i)).unwrap();
                 assert_eq!((c.job, v.job), (row.output.job, row.output.job));
-                assert_eq!((c.base, c.capacity), (i as u32 * CANDIDATES, CANDIDATES));
+                assert_eq!(
+                    (c.base, c.capacity),
+                    (i as u32 * src.candidates, src.candidates)
+                );
                 assert_eq!((v.base, v.capacity), (i as u32 * src.slots, src.slots));
                 if v.status == R::NoPair {
                     assert_eq!(c.status, PairStatus::Resource);

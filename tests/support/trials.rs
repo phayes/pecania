@@ -21,7 +21,7 @@ pub struct Lab {
 pub struct Operands {
     pub positions: Positions,
     pub solid: PreparedSolid,
-    candidates: u32,
+    pub(crate) candidates: u32,
     pub slots: u32,
     jobs: wgpu::Buffer,
 }

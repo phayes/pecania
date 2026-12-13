@@ -2,8 +2,8 @@
 //! rejected partial may activate the second cut / split / verify pass.
 use super::super::benchmark;
 use super::{
-    Attempt, CANDIDATES, Lab, PairReport, PairStatus, R, RefinementReport, Row, S, Schedule,
-    SeamPair, SeamStatus, app, rounds, wgpu,
+    Attempt, Lab, PairReport, PairStatus, R, RefinementReport, Row, S, Schedule, SeamPair,
+    SeamStatus, app, rounds, wgpu,
 };
 use crate::trials::Operands;
 
@@ -35,7 +35,7 @@ pub(super) struct Shared<'a> {
     retry: wgpu::Buffer,
 }
 impl<'a> Shared<'a> {
-    pub(super) fn new(lab: &Lab, jobs: u32, passes: &'a Passes) -> Self {
+    pub(super) fn new(lab: &Lab, jobs: u32, candidates: u32, passes: &'a Passes) -> Self {
         let reserve = |label, stride: u64| {
             lab.d.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -50,7 +50,7 @@ impl<'a> Shared<'a> {
             passes,
             jobs,
             header: reserve("original headers", 64),
-            ids: reserve("original candidates", u64::from(CANDIDATES) * 8),
+            ids: reserve("original candidates", u64::from(candidates) * 8),
             cuts: reserve("first cut reports", 64),
             verified: reserve("first verifier reports", 64),
             retry: reserve("retry cut reports", 64),
@@ -126,6 +126,29 @@ impl<'a> Shared<'a> {
     }
 }
 
+impl Shared<'_> {
+    pub(super) fn diagnostics(&self, lab: &Lab) -> Vec<(PairReport, RefinementReport, PairReport)> {
+        let e = lab.d.create_command_encoder(&Default::default());
+        let raw = app::finish(
+            &lab.d,
+            &lab.q,
+            e,
+            &[&self.cuts, &self.verified, &self.retry],
+        );
+        let n = self.jobs as usize;
+        (0..n)
+            .map(|i| {
+                let at = |k: usize| bytemuck::cast_slice::<u32, u8>(&raw[16 * (k * n + i)..][..16]);
+                (
+                    PairReport::from_bytes(at(0)).unwrap(),
+                    RefinementReport::from_bytes(at(1)).unwrap(),
+                    PairReport::from_bytes(at(2)).unwrap(),
+                )
+            })
+            .collect()
+    }
+}
+
 impl Attempt<'_> {
     // Compare both routes to the separate residual schedule. Raw cut
     // reports identify the jobs that actually entered the second pass.
@@ -140,24 +163,17 @@ impl Attempt<'_> {
         let Schedule::Shared(work) = &self.extra else {
             unreachable!()
         };
-        let e = lab.d.create_command_encoder(&Default::default());
-        let raw = app::finish(
-            &lab.d,
-            &lab.q,
-            e,
-            &[&work.cuts, &work.verified, &work.retry],
-        );
+        let diagnostics = work.diagnostics(lab);
         assert_eq!(rows.len(), work.jobs as usize);
         assert_eq!(rows.len(), separate.len());
         for (i, (row, (c, v))) in rows.iter().zip(separate).enumerate() {
-            let at =
-                |j: usize| bytemuck::cast_slice::<u32, u8>(&raw[16 * (j * rows.len() + i)..][..16]);
-            let first = PairReport::from_bytes(at(0)).unwrap();
-            let mut verdict = RefinementReport::from_bytes(at(1)).unwrap();
-            let retry = PairReport::from_bytes(at(2)).unwrap();
+            let (first, mut verdict, retry) = diagnostics[i];
             for r in [first, retry] {
                 assert_eq!(r.job, row.output.job);
-                assert_eq!((r.base, r.capacity), (i as u32 * CANDIDATES, CANDIDATES));
+                assert_eq!(
+                    (r.base, r.capacity),
+                    (i as u32 * src.candidates, src.candidates)
+                );
             }
             assert_eq!(verdict.job, row.output.job);
             assert_eq!(
