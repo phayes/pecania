@@ -93,16 +93,14 @@ On the 5,644-face dual pocket, the mixed path took 567 / 571 ms. Of that,
 final checks. Matching took 4.88 / 4.90 ms. The [previous loops
 strategy](boolean_rounds.md) already retained the primary weld there.
 
-**Recommendation.** Take local matching and short-edge spacing
-forward together for broader evaluation. They reuse the matcher's
-workspace and recover the opposing-pocket case. Keep the mixed path
-separate until its extra allocation, per-pair indexing and rejection
-behavior have been tested with batches. The remaining retries need
-more than a different distance threshold.
+**Follow-up.** Local matching and short-edge spacing now share the
+public matcher's workspace and recover the opposing-pocket case.
+The [batch measurements](boolean_batches.md) cover the extra
+allocation, per-pair indexing and rejection behavior of Mixed.
 
 ### Which cases changed?
 
-- **Opposite pockets.** The public and direct matchers already
+- **Opposite pockets.** The former public and direct matchers already
   handled this geometry. The previous combined approach lost a weld
   because it had to make the same side choice for both pockets. Local
   recovered both rings with 32 pairs and no triangle splits.
@@ -207,10 +205,10 @@ before it can suppress the ordinary full cut. A failed mixed attempt
 restarts from the immutable original pair.
 
 This residual path uses extra storage and filter, merge and commit
-stages. Each still runs in one workgroup. The harness supports one
-pair at a time. A public batch implementation would need independent
-offsets and capacity checks in those stages. The local and spaced
-variants do not pay for a separate residual subdivision.
+stages. Each runs in one workgroup per pair. These measurements
+ran one pair at a time. The later [batch experiment](boolean_batches.md)
+uses independent offsets and capacity checks in those stages.
+Local and Spaced do not pay for a separate residual subdivision.
 
 ## Short edges that exceed the collapse budget
 

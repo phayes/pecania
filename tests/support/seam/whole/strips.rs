@@ -165,7 +165,7 @@ fn dual_chain() -> [Shape; 2] {
     cleanup::shifted([a, b.block([1.125, -0.25, -0.25], [1.5, 0.25, 0.25], false)])
 }
 
-pub(super) fn cases() -> Vec<(&'static str, [Shape; 2])> {
+pub(in super::super) fn cases() -> Vec<(&'static str, [Shape; 2])> {
     let mut inputs = super::combined_cases();
     inputs.extend([
         ("opposite", opposite()),

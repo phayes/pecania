@@ -9,7 +9,9 @@ match pays for the attempt and the ordinary [direct Boolean](mesh_booleans.md).
 **The public matcher now chooses a boundary independently in each
 connected region of contacting faces.** It uses [3.6m Local](boolean_strips.md),
 including wider discovery, direct insertion and spacing of short splits.
-Partial matches still take the complete exact path. The ordinary Boolean
+Partial matches still take the complete exact path. A separate
+[batch experiment](boolean_batches.md) measures retaining complete
+loops and cutting only the remaining contacts. The ordinary Boolean
 passes without `match_seams` still request exact subdivision.
 
 **The original 3.6k matcher cut end-to-end time by 34% on the dense pocket

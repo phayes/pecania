@@ -201,7 +201,8 @@ face to an unclaimed face. An open chain cannot take this shortcut.
    Classification and final output validation can still refuse the
    result, as on the public path.
 
-This prototype runs one pair. Its transient status 9 means the matched
+This study ran one pair at a time. The later [batch experiment](boolean_batches.md)
+uses the same transient status 9. It means the matched
 rows still need combined verification. Only the benchmark's residual
 passes may consume it. A second intersection and refinement allocation
 holds the speculative work. The masked dispatches and that extra storage

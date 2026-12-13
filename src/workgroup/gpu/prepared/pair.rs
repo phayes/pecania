@@ -269,7 +269,7 @@ impl Intersections {
         e: &mut wgpu::CommandEncoder,
         filter: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::Buffer, &wgpu::Buffer),
     ) {
-        assert_eq!(self.candidates.len(), 1);
+        assert_eq!(self.candidates.len(), self.exact.len());
         filter(e, self.candidates.reports(), self.faces());
         self.exact.encode(e);
     }
@@ -438,8 +438,8 @@ impl Refinement {
     #[doc(hidden)]
     pub fn benchmark_verify(&self, e: &mut wgpu::CommandEncoder) {
         // A mixed subdivision has moved corners. Never reuse original
-        // contact stamps for those rows. Its only job starts at row zero.
-        assert_eq!(self.split.len(), 1);
+        // contact stamps for those rows.
+        assert_eq!(self.split.len(), self.verify.len());
         assert!(self.eligible_contacts.is_none());
         self.verify.encode(e);
     }

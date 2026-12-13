@@ -224,7 +224,7 @@ impl SeamPair {
         self.plan.encode(e);
         self.zip.encode(e);
     }
-    /// Interpose a single-pair residual cutter before masking full fallback.
+    /// Interpose a per-pair residual cutter before masking full fallback.
     #[cfg(feature = "workgroup-bench")]
     #[doc(hidden)]
     pub fn benchmark_loops(
@@ -232,7 +232,13 @@ impl SeamPair {
         e: &mut wgpu::CommandEncoder,
         residual: impl FnOnce(&mut wgpu::CommandEncoder, [&wgpu::Buffer; 5]),
     ) -> &PreparedPair {
-        assert_eq!(self.intersections.candidates.len(), 1);
+        // The experimental passes derive the dispatch count from the
+        // physical reports. A zero-job binding still has one dummy row.
+        assert!(!self.intersections.candidates.is_empty());
+        assert_eq!(
+            self.intersections.candidates.len(),
+            self.fallback.split.len()
+        );
         assert!(self.fallback.eligible_contacts.is_none());
         self.propose(e);
         residual(

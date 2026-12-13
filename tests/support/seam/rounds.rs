@@ -144,8 +144,14 @@ impl Loops {
         cuts: &Intersections,
         split: &'a Refinement,
     ) -> &'a wgpu::Buffer {
-        // Both one-job plans come from one immutable capture and use the
-        // same candidate and source capacities. All row bases are zero.
+        // The original and residual allocations share a job table.
+        // Candidate and face strides can differ, including for padded jobs.
+        let count = u32::try_from(header.size() / 64).unwrap();
+        assert!(count > 0);
+        assert_eq!(header.size(), 64 * u64::from(count));
+        for reports in [plan, cuts.reports(), split.reports()] {
+            assert_eq!(header.size(), reports.size());
+        }
         assert_eq!(cuts.faces().size(), pairs.size());
         assert_eq!(split.faces().size(), faces.size());
         assert_eq!(split.links().size(), links.size());
@@ -159,12 +165,12 @@ impl Loops {
                     (4, r),
                     (5, out),
                 ])
-                .dispatch(&mut benchmark::pass(e, "seam_filter"), 1);
+                .dispatch(&mut benchmark::pass(e, "seam_filter"), count);
         });
         let prior = split.benchmark_split(e);
         self.merge
             .bind(&[(0, plan), (1, faces), (2, prior), (3, split.faces())])
-            .dispatch(&mut benchmark::pass(e, "seam_merge"), 1);
+            .dispatch(&mut benchmark::pass(e, "seam_merge"), count);
         // The default scans current rows. Any alternate index must also
         // cover moved faces. Original contact stamps are invalid here.
         split.benchmark_verify(e);
@@ -178,7 +184,7 @@ impl Loops {
                 (5, split.faces()),
                 (6, split.links()),
             ])
-            .dispatch(&mut benchmark::pass(e, "seam_commit"), 1);
+            .dispatch(&mut benchmark::pass(e, "seam_commit"), count);
         prior
     }
 }

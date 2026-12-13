@@ -6,22 +6,30 @@ import mopmesh::workgroup::layout::INVALID;
 import mopmesh::workgroup::seam::{SeamReport,NEEDS_RESIDUAL};
 import mopmesh::workgroup::corefine::{RefinementReport,SPLIT};
 import mopmesh::workgroup::split_face::{FaceSplit,corner_key,SPLIT_OK};
-@group(0) @binding(0) var<storage,read> plan: SeamReport;
+@group(0) @binding(0) var<storage,read> plans: array<SeamReport>;
 @group(0) @binding(1) var<storage,read> proposed: array<FaceSplit>;
-@group(0) @binding(2) var<storage,read> prior: RefinementReport;
+@group(0) @binding(2) var<storage,read> reports: array<RefinementReport>;
 @group(0) @binding(3) var<storage,read_write> rows: array<FaceSplit>;
 
-// Both refinements have one pair at base zero and equal row capacities.
-// The Rust harness binds these together, never a caller-supplied table.
+// Corner keys and side tests are local to a pair. Only row accesses
+// take a batch offset. A layout mismatch must also fail seam_commit.
 @compute @workgroup_size(WORKGROUP_SIZE)
-fn seam_merge(ctx:WorkgroupContext) {
-    if plan.status!=NEEDS_RESIDUAL || prior.status!=SPLIT {return;}
-    for (var i=ctx.index;i<prior.faces_a+prior.faces_b;i+=WORKGROUP_SIZE) {
+fn seam_merge(ctx:WorkgroupContext,@builtin(workgroup_id) group:vec3u) {
+    let m=group.x;
+    let plan=plans[m];
+    let prior=reports[m];
+    let capacity=arrayLength(&rows)/arrayLength(&plans);
+    if plan.status!=NEEDS_RESIDUAL || prior.status!=SPLIT ||
+       prior.base!=m*capacity || prior.capacity!=capacity ||
+       prior.faces_a!=plan.faces_a || prior.faces_b!=plan.faces_b ||
+       prior.faces_a+prior.faces_b>capacity {return;}
+    for (var local=ctx.index;local<prior.faces_a+prior.faces_b;local+=WORKGROUP_SIZE) {
+        let i=prior.base+local;
         if proposed[i].reserved==0u {continue;}
         var clean=rows[i].count==1u && rows[i].vertices==3u && rows[i].status==SPLIT_OK &&
                   proposed[i].count==1u && proposed[i].vertices==3u && proposed[i].status==SPLIT_OK;
         for (var j=0u;j<3u;j++) {
-            clean=clean && corner_key(rows[i].corners[j])[u32(i<prior.faces_a)]==INVALID;
+            clean=clean && corner_key(rows[i].corners[j])[u32(local<prior.faces_a)]==INVALID;
         }
         if !clean {rows[i].status=INVALID;continue;}
         rows[i].reserved=0u;

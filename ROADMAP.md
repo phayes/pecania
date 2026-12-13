@@ -100,7 +100,10 @@ zippering. The [combined experiment](docs/boolean_combined.md) welded
 16 of 18 pairs with a wider search, consistent boundary selection
 and the original motion limit. [Independent boundary choices](docs/boolean_strips.md)
 and partial welding then handled 20 of 22 pairs with at least one
-certified weld. At Checkpoint B, include recapture
+certified weld. The public matcher now uses independent boundaries
+and improved spacing. [Batched partial welds](docs/boolean_batches.md)
+remain experimental because a second verification pass can outweigh
+the savings. At Checkpoint B, include recapture
 and output checks when comparing the remaining bottlenecks with
 device workloads. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
@@ -870,13 +873,20 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     residual cutter retained three partial welds. Two pairs retried
     the full exact cut. On the offset uneven mesh, spacing the two
     inserts raised minimum triangle quality from 0.036 to 0.279
-    within the same 0.1 motion limit. The mixed path remains a
-    single-pair benchmark with additional scratch and verification.
+    within the same 0.1 motion limit. These timings measured one
+    pair at a time.
   - [x] Promote [independent boundary selection and short split spacing](docs/boolean_matching.md)
     to `match_seams`. Keep a fixed label snapshot per pass and the
     original travel limit per donor. Support up to seven inserts on one
     edge per face. Require complete coverage for the public shortcut.
     Rejected pairs retry the original exact cut independently.
+  - [x] [Benchmark partial welding in batches](docs/boolean_batches.md)
+    of up to 32 independent jobs, one workgroup per pair per stage.
+    On M1 Max, 32 partial welds saved 18% of wall time. With 31
+    partial welds and one ordinary full cut, time rose by 16–17%.
+    Keep this experimental. Test sharing the first subdivision and
+    verification pass between residual and known full cuts before
+    considering promotion.
 - [ ] **Checkpoint B, after 3.6m.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and

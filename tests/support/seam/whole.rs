@@ -5,9 +5,13 @@ use super::{
 };
 
 #[path = "whole/strips.rs"]
-mod strips;
+pub(super) mod strips;
 
 fn experiment(device: &wgpu::Device, flags: &[&str]) -> Runtime {
+    variant(device, flags, Some([256; 2]))
+}
+
+pub(super) fn variant(device: &wgpu::Device, flags: &[&str], lanes: Option<[u32; 2]>) -> Runtime {
     assert!(mopmesh::geometry_pipeline_options(&[]).metal_strict_math);
     let shader =
         |name| super::super::variants(concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"), name, flags);
@@ -20,7 +24,7 @@ fn experiment(device: &wgpu::Device, flags: &[&str]) -> Runtime {
             .contains(&"bench_loops")
             .then(|| shader("kernels::prepared_resolve"))
             .as_deref(),
-        [256; 2],
+        lanes,
     )
     .unwrap()
 }

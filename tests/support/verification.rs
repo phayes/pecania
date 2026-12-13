@@ -74,8 +74,27 @@ impl Timer {
         };
         let mut output = false;
         let mut remaining = attempts;
+        let mut residual = false;
         for (i, label) in t.labels.iter().enumerate() {
             let ms = millis(2 * i, 2 * i + 1);
+            // Residual and full refinements use the same pipelines.
+            // Also record the subset inside the filter/commit interval.
+            if label == "seam_filter" {
+                residual = true;
+            }
+            if residual {
+                let slot = match label.as_str() {
+                    "seam_filter" => 0,
+                    "prepared_cuts" => 1,
+                    "prepared_corefine" => 2,
+                    "seam_merge" => 3,
+                    "prepared_verify" => 4,
+                    "seam_commit" => 5,
+                    _ => panic!("unexpected residual stage {label}"),
+                };
+                sample.residual[slot] += ms;
+                residual = label != "seam_commit";
+            }
             match label.as_str() {
                 "prepared_match" => sample.seam += ms,
                 "prepared_zip" => sample.zip += ms,
@@ -119,6 +138,7 @@ impl Timer {
                 _ => panic!("unaccounted Boolean stage {label}"),
             }
         }
+        assert!(!residual);
         sample
     }
 }
@@ -128,6 +148,7 @@ struct Sample {
     seam: f64,
     zip: f64,
     resolve: f64,
+    residual: [f64; 6],
     cleanup: f64,
     repack: f64,
     wall: f64,

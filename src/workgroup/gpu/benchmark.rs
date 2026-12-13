@@ -188,15 +188,19 @@ pub fn validation(
 /// No production caller supplies these shader feature flags. The loops
 /// variant requires SeamPair::benchmark_loops with the ordinary exhaustive
 /// verifier. Ordinary encode() cannot consume the interim proposal status.
+/// Pass None for production validation widths or a pair to pin them.
 pub fn seam_experiment(
     device: &wgpu::Device,
     plan: &str,
     zip: &str,
     rounds: Option<u32>,
     resolve: Option<&str>,
-    validation_lanes: [u32; 2],
+    validation_lanes: impl Into<Option<[u32; 2]>>,
 ) -> Result<Runtime, SetupError> {
-    let runtime = validation(device, validation_lanes)?;
+    let runtime = match validation_lanes.into() {
+        Some(widths) => validation(device, widths)?,
+        None => Runtime::new(device),
+    };
     let mode = [("1005", rounds.unwrap_or(0) as f64)];
     let options = if rounds.is_some() { &mode[..] } else { &[] };
     for (stage, source, overrides) in [

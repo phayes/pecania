@@ -3,8 +3,15 @@ use super::{
     Batch, BooleanReport, ClassificationReport, Lab, Op, PairJob, R, RefinementReport, S,
     SeamReport, SeamStatus, Shape, adaptive, app, cleanup, make, rounds, sat, wgpu, whole,
 };
+use super::{BooleanCleanup, early, volume};
 use crate::trials::Operands;
-use mopmesh::workgroup::gpu::{BooleanOutput, SeamPair};
+use mopmesh::workgroup::{
+    PairReport, PairStatus,
+    gpu::{BooleanOutput, Intersections, Refinement, SeamPair},
+};
+
+#[path = "batch/profile.rs"]
+mod profile;
 
 #[derive(Debug, PartialEq)]
 struct Row {
@@ -23,19 +30,24 @@ impl Row {
             assert!(self.faces.is_empty() && self.positions.is_empty());
             return;
         }
-        let mesh = Shape {
+        sat::check(&self.mesh());
+    }
+    fn mesh(&self) -> Shape {
+        Shape {
             faces: self.faces.clone(),
             xyz: self
                 .positions
                 .iter()
                 .map(|v| v.map(f32::from_bits))
                 .collect(),
-        };
-        sat::check(&mesh);
+        }
     }
 
     fn same(&self, other: &Self) {
         assert_eq!(self.seam, other.seam);
+        self.same_result(other);
+    }
+    fn same_result(&self, other: &Self) {
         assert_eq!(self.fallback, other.fallback);
         assert_eq!(self.labels, other.labels);
         assert_eq!(self.output, other.output);
@@ -125,7 +137,7 @@ fn read(
 
 fn prepare(lab: &Lab, shapes: &[Shape], jobs: &[PairJob]) -> Operands {
     let ids = jobs.iter().map(|j| (j.a, j.b)).collect::<Vec<_>>();
-    let src = lab.operands(shapes, &ids, 4096);
+    let src = lab.operands(shapes, &ids, CANDIDATES);
     let mut e = lab.d.create_command_encoder(&Default::default());
     src.positions.mark_written(&mut e);
     src.solid.encode(&mut e);
@@ -133,24 +145,98 @@ fn prepare(lab: &Lab, shapes: &[Shape], jobs: &[PairJob]) -> Operands {
     src
 }
 
-fn plan(lab: &Lab, src: &Operands, jobs: &[PairJob]) -> SeamPair {
-    let words = jobs.iter().map(|j| j.words()).collect::<Vec<_>>();
-    let input = app::storage(&lab.d, "seam jobs", &words);
-    src.solid
-        .intersections(&input, jobs.len() as u32, 4096)
-        .unwrap()
-        .match_seams(src.slots, rounds::SNAP, whole::policy(), None)
-        .unwrap()
+const CANDIDATES: u32 = 1024;
+
+struct Attempt<'a> {
+    input: wgpu::Buffer,
+    plan: SeamPair,
+    extra: Option<(&'a rounds::Loops, Intersections, Refinement)>,
 }
 
-fn run(lab: &Lab, plan: &SeamPair, src: &Operands, jobs: &[PairJob]) -> Vec<Row> {
-    let mut e = lab.d.create_command_encoder(&Default::default());
-    let pair = plan.encode(&mut e);
-    let out = pair
-        .select(Op::Difference, src.slots + 1400)
-        .unwrap()
-        .encode(&mut e);
-    read(lab, e, plan, &out, jobs)
+impl<'a> Attempt<'a> {
+    fn new(
+        lab: &Lab,
+        src: &Operands,
+        jobs: &[PairJob],
+        policy: BooleanCleanup,
+        loops: Option<&'a rounds::Loops>,
+    ) -> Self {
+        let words = jobs.iter().map(|j| j.words()).collect::<Vec<_>>();
+        let input = app::storage(&lab.d, "seam jobs", &words);
+        let intersections = || {
+            src.solid
+                .intersections(&input, jobs.len() as u32, CANDIDATES)
+                .unwrap()
+        };
+        let plan = intersections()
+            .match_seams(src.slots, rounds::SNAP, policy, None)
+            .unwrap();
+        let extra = loops.map(|passes| {
+            let cuts = intersections();
+            let split = cuts.corefine(src.slots).unwrap();
+            assert!(!split.benchmark_index_bound());
+            (passes, cuts, split)
+        });
+        Self { input, plan, extra }
+    }
+
+    fn encode(&self, e: &mut wgpu::CommandEncoder, src: &Operands, op: Op) -> BooleanOutput {
+        let pair = if let Some((passes, cuts, split)) = &self.extra {
+            self.plan.benchmark_loops(e, |e, buffers| {
+                passes.encode(e, buffers, cuts, split);
+            })
+        } else {
+            self.plan.encode(e)
+        };
+        pair.select(op, src.slots + 1400).unwrap().encode(e)
+    }
+
+    fn run(&self, lab: &Lab, src: &Operands, jobs: &[PairJob], op: Op) -> Vec<Row> {
+        let mut e = lab.d.create_command_encoder(&Default::default());
+        let out = self.encode(&mut e, src, op);
+        read(lab, e, &self.plan, &out, jobs)
+    }
+
+    // Read the extra reports outside timing. Check both strides, even
+    // for masked slots that cannot publish any residual rows.
+    fn residual(
+        &self,
+        lab: &Lab,
+        src: &Operands,
+        rows: &[Row],
+    ) -> Vec<(PairReport, RefinementReport)> {
+        let (_, cuts, split) = self.extra.as_ref().unwrap();
+        let e = lab.d.create_command_encoder(&Default::default());
+        let raw = app::finish(&lab.d, &lab.q, e, &[cuts.reports(), split.reports()]);
+        let at = |i: usize| bytemuck::cast_slice::<u32, u8>(&raw[16 * i..][..16]);
+        rows.iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let c = PairReport::from_bytes(at(i)).unwrap();
+                let v = RefinementReport::from_bytes(at(rows.len() + i)).unwrap();
+                assert_eq!((c.job, v.job), (row.output.job, row.output.job));
+                assert_eq!((c.base, c.capacity), (i as u32 * CANDIDATES, CANDIDATES));
+                assert_eq!((v.base, v.capacity), (i as u32 * src.slots, src.slots));
+                if v.status == R::NoPair {
+                    assert_eq!(c.status, PairStatus::Resource);
+                } else {
+                    assert_eq!(c.status, PairStatus::Intersections);
+                    assert!(c.count > 0 && c.count < row.seam.candidates);
+                    if v.status == R::Verified {
+                        assert_eq!(row.seam.status, SeamStatus::Matched);
+                        assert_eq!(row.fallback.status, R::NoPair);
+                        assert_eq!(v.checks, row.seam.contact_checks);
+                        assert_eq!(v.pieces.iter().sum::<u32>(), row.labels.pieces);
+                        assert!(row.seam.max_move <= rounds::SNAP);
+                    } else {
+                        assert_eq!(row.seam.status, SeamStatus::Incomplete);
+                        assert_eq!(row.fallback.status, R::Verified);
+                    }
+                }
+                (c, v)
+            })
+            .collect()
+    }
 }
 
 #[test]
@@ -185,8 +271,8 @@ fn public_slots() {
     let expected = jobs
         .iter()
         .map(|&job| {
-            let plan = plan(lab, &src, &[job]);
-            let row = run(lab, &plan, &src, &[job]).pop().unwrap();
+            let plan = Attempt::new(lab, &src, &[job], whole::policy(), None);
+            let row = plan.run(lab, &src, &[job], Op::Difference).pop().unwrap();
             row.audit();
             row
         })
@@ -215,10 +301,148 @@ fn public_slots() {
         if reverse {
             jobs.reverse();
         }
-        let plan = plan(lab, &src, &jobs);
+        let plan = Attempt::new(lab, &src, &jobs, whole::policy(), None);
         for _ in 0..2 {
-            for (i, row) in run(lab, &plan, &src, &jobs).iter().enumerate() {
+            for (i, row) in plan
+                .run(lab, &src, &jobs, Op::Difference)
+                .iter()
+                .enumerate()
+            {
                 row.same(&expected[if reverse { jobs.len() - 1 - i } else { i }]);
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal"]
+fn mixed_slots() {
+    let mut x = super::Experiment::new();
+    let lab = &mut x.lab;
+    let passes = rounds::Loops::new(&lab.d);
+    let mixed = whole::variant(&lab.d, &["bench_loops"], None);
+    let mut policy = whole::policy();
+    policy.max_normal_change_degrees = 10.;
+    let mut shapes = Vec::new();
+    let mut jobs = Vec::new();
+    let mut cases = whole::strips::cases();
+    let [a, b] = early::cavity();
+    cases.push((
+        "collision",
+        [a, b.block([9.125, 7.75, 7.75], [9.5, 8.25, 8.25], false)],
+    ));
+    let [a, mut b] = make(4, 3, false);
+    for p in &mut b.xyz {
+        p[0] += 16.;
+    }
+    cases.push(("disjoint", [a, b]));
+    let names = [
+        "self",
+        "dual",
+        "collision",
+        "dual_gap",
+        "stale",
+        "disjoint",
+        "opposite",
+        "offset_uneven",
+        "dual_chain",
+        "nearby",
+    ];
+    for name in names {
+        if name == "self" {
+            jobs.push(PairJob::new(0, 0, 1, 1));
+            continue;
+        }
+        if name == "stale" {
+            jobs.push(PairJob::new(0, 1, 1, 2));
+            continue;
+        }
+        let a = shapes.len() as u32;
+        jobs.push(PairJob::new(a, a + 1, 1, 1));
+        shapes.extend(
+            cases
+                .swap_remove(cases.iter().position(|(n, _)| *n == name).unwrap())
+                .1,
+        );
+    }
+    let original = prepare(lab, &shapes, &jobs);
+    let baseline = Attempt::new(lab, &original, &jobs, policy, None);
+    lab.runtime = mixed;
+    let src = prepare(lab, &shapes, &jobs);
+    for op in [Op::Difference, Op::Union, Op::Intersection] {
+        let control = baseline.run(lab, &original, &jobs, op);
+        let expected = jobs
+            .iter()
+            .enumerate()
+            .map(|(i, &job)| {
+                let attempt = Attempt::new(lab, &src, &[job], policy, Some(&passes));
+                let mut rows = attempt.run(lab, &src, &[job], op);
+                let (_, v) = attempt.residual(lab, &src, &rows)[0];
+                let row = rows.pop().unwrap();
+                row.audit();
+                let name = names[i];
+                assert_eq!(
+                    row.output.status == S::Valid,
+                    !matches!(name, "stale" | "self"),
+                    "{name} {op:?} {:?}",
+                    row.output
+                );
+                match name {
+                    "dual" | "dual_gap" => {
+                        assert_eq!(v.status, R::Verified);
+                        assert_eq!(control[i].fallback.status, R::Verified);
+                        assert_eq!(control[i].output.status, S::Valid);
+                        assert!(row.labels.pieces < control[i].labels.pieces);
+                        assert!((volume(&row.mesh()) - volume(&control[i].mesh())).abs() < 1e-6);
+                    }
+                    _ => {
+                        assert_eq!(
+                            v.status,
+                            if name == "collision" {
+                                R::Failed
+                            } else {
+                                R::NoPair
+                            },
+                            "{name}"
+                        );
+                        assert_eq!(
+                            row.seam.status == SeamStatus::Matched,
+                            matches!(name, "opposite" | "offset_uneven"),
+                            "{name}"
+                        );
+                        row.same_result(&control[i]);
+                    }
+                }
+                row
+            })
+            .collect::<Vec<_>>();
+        // Rewrite the caller-owned job table after completion. A slot
+        // changes from a partial weld to a full one and back, so stale
+        // header tags and piece counts cannot hide on a repeated job.
+        let attempt = Attempt::new(lab, &src, &jobs, policy, Some(&passes));
+        for reverse in [false, true, false] {
+            let mut order = jobs.clone();
+            if reverse {
+                order.reverse();
+            }
+            let words = order.iter().map(|j| j.words()).collect::<Vec<_>>();
+            lab.q
+                .write_buffer(&attempt.input, 0, bytemuck::cast_slice(&words));
+            for _ in 0..2 {
+                let rows = attempt.run(lab, &src, &order, op);
+                let residual = attempt.residual(lab, &src, &rows);
+                for (i, row) in rows.iter().enumerate() {
+                    let j = if reverse { order.len() - 1 - i } else { i };
+                    row.same(&expected[j]);
+                    assert_eq!(
+                        residual[i].1.status,
+                        match names[j] {
+                            "dual" | "dual_gap" => R::Verified,
+                            "collision" => R::Failed,
+                            _ => R::NoPair,
+                        }
+                    );
+                }
             }
         }
     }
