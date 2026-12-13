@@ -17,8 +17,11 @@ function render(data,opts){
   const labelled=base.replace(/<g id="at-(\d+)"[^>]*>/g,(tag,id)=>{
     const star=names[id];
     if(!star) return tag;
-    return tag.slice(0,-1)+' data-name="'+star.name+'" data-hip="'+star.hip+'">'+
-      '<title>'+star.name+' · HIP '+star.hip+'</title>';
+    const core=star.role==='core';
+    const label=core?'Ojiig core (Big Dipper)':'Estimated match for the '+star.role.replace('-',' ');
+    return tag.slice(0,-1)+' data-name="'+star.name+'" data-hip="'+star.hip+'"'+
+      ' data-ojiig-match="'+(core?'documented':'estimated')+'" data-role="'+star.role+'">'+
+      '<title>'+star.name+' · HIP '+star.hip+' · '+label+'</title>';
   });
   const {limit,style,accent,size,light}=opts;
   const points=[],rays=[],batches=new Map();

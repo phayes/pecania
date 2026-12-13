@@ -1,4 +1,16 @@
-"""Generate pecania SVG or PNG files using the offline editor's star settings."""
+"""Generate pecania SVG or PNG files using the offline editor's star settings.
+
+The starfield uses the same oblique Lambert cylindrical equal-area projection
+as the fisher constellation. See FITS["equal-area"] in
+misc/logo/checkpoints/C/projection.py for the fitted parameters.
+
+The seven Big Dipper stars form the documented Ojiig core. The Fisher
+chart shows a star at the snout and at each paw without naming them.
+We estimated those three matches by choosing nearby catalogue stars for
+the drawing. Only their association with Ojiig is uncertain.
+
+With no arguments, rebuild the editor, four presets, previews and ZIP.
+"""
 import argparse
 from base64 import b64encode
 import csv
@@ -23,7 +35,8 @@ PRESETS = {
 SWITCHES = dict(clear=True, throughMesh=False, hide=False)
 SURFACES = {'navy': '#070d1e', 'white': '#ffffff'}
 
-# Hipparcos numbers in drawing order along the heavy Ojiig path.
+# Documented Big Dipper core, keyed by Hipparcos number in drawing order.
+# https://blog.ontarioparks.ca/indigenous-astronomy/
 OJIIG_STARS = {
     67301: 'Alkaid',
     65378: 'Mizar',
@@ -33,7 +46,8 @@ OJIIG_STARS = {
     53910: 'Merak',
     58001: 'Phecda',
 }
-# The three additional heavy-line endpoints have catalogue designations.
+# Estimated matches for the three unlabelled points in the Fisher chart.
+# https://jeffersfoundation.org/wp-content/uploads/2022/02/Constellation-Match.pdf#page=5
 EXTENSION_STARS = {
     45038: 'Sigma² Ursae Majoris (13 Ursae Majoris)',  # snout
     56789: '60 Ursae Majoris',                        # hind paw
@@ -60,7 +74,8 @@ def slider(low, high, step=1, *, full=False):
 
 def arguments():
     p = argparse.ArgumentParser(
-        description='Export a pecania logo. With no arguments, rebuild the editor, four presets, previews and ZIP.',
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
         argument_default=argparse.SUPPRESS,
         epilog='Custom runs write custom.svg beside this script unless you give -o. Use --limit all for the entire disc.')
     p.add_argument('-o', '--output', type=Path, help='Destination .svg or .png file')
@@ -97,7 +112,7 @@ def data():
             continue
         hip = int(row['hip'])
         group = OJIIG_STARS if row['role'] == 'core' else EXTENSION_STARS
-        names[row['at_id']] = dict(name=group[hip], hip=hip)
+        names[row['at_id']] = dict(name=group[hip], hip=hip, role=row['role'])
     assert {star['hip'] for star in names.values()} == OJIIG_STARS.keys() | EXTENSION_STARS.keys()
     stars, seen = [], set()
     with gzip.open(FIELD,'rt') as f:
