@@ -7,8 +7,8 @@ import super::projection::{Surface,SourceTriangle,HIT};
 import super::prepared::{Prepared,PreparedDesc,Nodes,INDEX,FEATURES,prepared_status,PointJob,nearest};
 import super::solid::{Solids,solid_matches};
 import super::triangle::point_supported;
-import super::contact::{grid_face,face_units,face_axis,planar};
-import super::dyadic::{grid_units,grid_point};
+import super::contact::{grid_face,face_units,face_axis,planar,lower,upper};
+import super::dyadic::{grid_units,grid_point,span_fits};
 import super::orientation::{axis_box,turn};
 
 public const INSIDE = 1u;
@@ -53,7 +53,7 @@ fn crossing(t: SourceTriangle, p: vec3f, axis: u32) -> u32 {
     let units = min(face_units(t),grid_units(p));
     let v = grid_face(t,units);
     let x = grid_point(p,units);
-    if !v.ok || !x.ok { return UNKNOWN; }
+    if !v.ok || !x.ok || !span_fits(min(lower(v),x.xyz),max(upper(v),x.xyz)) { return UNKNOWN; }
     let side = orient3d_grid(v.p[0],v.p[1],v.p[2],x.xyz);
     var drop = axis;
     if side == 0i { drop = face_axis(v.p[0],v.p[1],v.p[2]); }

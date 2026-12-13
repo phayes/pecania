@@ -90,6 +90,8 @@ fn main() {
         "prepared_raycast",
         "prepared_overlaps",
         "prepared_contacts",
+        "prepared_verify",
+        "prepared_corefine",
         "prepared_cuts",
         "prepared_candidates",
         "prepared_distance",

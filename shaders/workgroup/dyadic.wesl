@@ -18,7 +18,8 @@ public struct GridPoint {
 }
 
 // Reject an invalid word, a caller-supplied step that would lose
-// bits, or an axis where two opposite signs might overflow i32.
+// bits, or more than 31 magnitude bits. Before any subtraction
+// check the span of the complete test with span_fits.
 public fn grid_point(p: vec3f, units: vec3u) -> GridPoint {
     let bits = bitcast<vec3u>(p);
     let word = bits & vec3u(0x7fffffffu);
@@ -27,10 +28,17 @@ public fn grid_point(p: vec3f, units: vec3u) -> GridPoint {
     let trim = countTrailingZeros(mantissa);
     let zero = word == vec3u();
     let ok = all(zero | ((base > vec3u()) & (word <= vec3u(0x4e800000u))
-                  & (base + trim >= units) & (base + vec3u(23u) - units < vec3u(30u))));
+                  & (base + trim >= units) & (base + vec3u(23u) - units < vec3u(31u))));
     if !ok { return GridPoint(); }
     let shift = select(base + trim - units,vec3u(),zero);
     let magnitude = vec3i((mantissa >> trim) << shift);
     let signed_value = select(magnitude,-magnitude,(bits >> vec3u(31u)) != vec3u());
     return GridPoint(select(signed_value,vec3i(),zero),true);
+}
+
+// Subtract the lower endpoint in unsigned arithmetic. Since low <=
+// high and both magnitudes fit 31 bits, this gives the actual span
+// even across zero. A signed difference is legal only after this test.
+public fn span_fits(low: vec3i, high: vec3i) -> bool {
+    return all((bitcast<vec3u>(high)-bitcast<vec3u>(low)) <= vec3u(0x7fffffffu));
 }

@@ -3,6 +3,8 @@
 #[path = "../examples/support/workgroup.rs"]
 #[allow(dead_code, unused_imports)]
 mod app;
+#[path = "support/corefinement.rs"]
+mod corefine;
 #[path = "support/cut_reference.rs"]
 mod oracle;
 #[path = "support/prepared_pairs.rs"]
@@ -314,6 +316,8 @@ fn wide_products_rounding_and_refusals() {
         let s = 1i128 << 24;
         pairs.push((xpoint(x, s), xpoint(-x, s), GRID));
     }
+    let p = xpoint((1 << 125) + 1, (1 << 95) - 1);
+    pairs.push((p, xpoint(-(1 << 125), p.d), [149; 3]));
     let last = pairs.len();
     pairs.push((xpoint(1, 1 << 94), xpoint(0, 1), [118; 3])); // minimum normal
     pairs.push((xpoint(1, 1 << 94), xpoint(0, 1), [117; 3])); // below minimum
@@ -322,16 +326,16 @@ fn wide_products_rounding_and_refusals() {
         xpoint(0, 1 << 125),
         xpoint(1, -2),
         xpoint(i128::MIN, 2),
-        xpoint(1 << 125, 1),
+        xpoint(1 << 126, 1),
     ] {
         pairs.push((q, xpoint(0, 1), GRID));
     }
     // Would round up to the smallest normal if subnormals were allowed.
     pairs.push((xpoint((1 << 26) - 1, 1 << 26), xpoint(0, 1), [24; 3]));
     let got = orders(&pairs);
-    for (&(a, b, _), &row) in pairs[..last].iter().zip(&got) {
+    for (&(a, b, units), &row) in pairs[..last].iter().zip(&got) {
         let cmp = compare(a, b);
-        let (x, y) = (nearest(a, 150), nearest(b, 150));
+        let (x, y) = (nearest(a, units[0]), nearest(b, units[0]));
         let status = if cmp != 0 && x == y { 3 } else { 1 };
         assert_eq!(row, [cmp as u32, status, x, y], "{a:?} {b:?}");
     }
@@ -367,7 +371,7 @@ fn large_determinants_and_lossy_frames() {
         simple.pack(&mut input);
         match k {
             0 => input[start + 24] = 151, // Can't represent 1
-            1 => input[start + 25] = 120, // Too many bits
+            1 => input[start + 25] = 119, // Too many bits
             2 => input[start] = 1,        // Subnormal
             3 => input[start] = f32::NAN.to_bits(),
             4 => input[start] = 1f32.to_bits(), // repeated corner
@@ -378,7 +382,16 @@ fn large_determinants_and_lossy_frames() {
             }
         }
     }
-    let got = run("check", &input, 9, 148);
+    // Each individual face fits but their combined span is 3*2^30.
+    let h = 3 << 29;
+    let wall = |x| [[x, 0, 0], [x, 4, 0], [x, 0, 4]];
+    Case {
+        a: wall(-h),
+        b: wall(h),
+        units: [148; 3],
+    }
+    .pack(&mut input);
+    let got = run("check", &input, 10, 148);
     for (i, row) in got.as_chunks::<148>().0.iter().enumerate() {
         if i >= 2 {
             assert_eq!(row[..3], [5, 0, 0]);

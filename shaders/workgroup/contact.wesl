@@ -1,7 +1,7 @@
 // Exact incidence tests on the stored corners. See docs/triangle_contact.md.
 import nibe_gpu::geom::predicates::{orient2d_grid, orient3d_grid};
 import nibe_gpu::geom::triangle::triangle_segment_crossing_grid;
-import super::dyadic::{grid_point, grid_units};
+import super::dyadic::{grid_point, grid_units, span_fits};
 import super::projection::{HIT, SourceTriangle};
 
 public const DISJOINT = 1u;
@@ -39,7 +39,16 @@ public fn grid_face(t: SourceTriangle, units: vec3u) -> GridFace {
     let b = grid_point(t.b,units);
     let c = grid_point(t.c,units);
     if t.kind != HIT || !a.ok || !b.ok || !c.ok { return GridFace(); }
-    return GridFace(array(a.xyz,b.xyz,c.xyz),face_axis(a.xyz,b.xyz,c.xyz) != 3u);
+    let p = array(a.xyz,b.xyz,c.xyz);
+    if !span_fits(min(p[0],min(p[1],p[2])),max(p[0],max(p[1],p[2]))) { return GridFace(); }
+    return GridFace(p,face_axis(a.xyz,b.xyz,c.xyz) != 3u);
+}
+
+public fn lower(t: GridFace) -> vec3i { return min(t.p[0],min(t.p[1],t.p[2])); }
+public fn upper(t: GridFace) -> vec3i { return max(t.p[0],max(t.p[1],t.p[2])); }
+
+public fn compatible(a: GridFace,b: GridFace) -> bool {
+    return a.ok && b.ok && span_fits(min(lower(a),lower(b)),max(upper(a),upper(b)));
 }
 
 fn sides(a: GridFace, b: GridFace) -> vec3i {
@@ -62,7 +71,7 @@ public fn triangle_contact(a: SourceTriangle, b: SourceTriangle, av: vec3u, bv: 
     let units = min(face_units(a),face_units(b));
     let u = grid_face(a,units);
     let v = grid_face(b,units);
-    if !u.ok || !v.ok { return UNRESOLVED; }
+    if !compatible(u,v) { return UNRESOLVED; }
     var shared_count = 0u;
     var ai = 0u;
     var bi = 0u;

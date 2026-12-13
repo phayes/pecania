@@ -4,7 +4,7 @@
 import nibe_gpu::geom::box::Box_3d_f32;
 import nibe_gpu::geom::predicates::{orient2d_grid,orient3d_grid};
 import nibe_gpu::spatial::bvh::{bvh_node_count,bvh_overlap,bvh_overlap_step};
-import super::contact::{GridFace,face_axis,face_units,grid_face,planar};
+import super::contact::{GridFace,compatible,face_axis,face_units,grid_face,planar};
 import super::prepared::{PreparedDesc,Nodes};
 import super::projection::{Surface,SourceTriangle,HIT};
 import super::self_contact::ContactBudget;
@@ -30,7 +30,7 @@ fn crosses_probe(a: SourceTriangle, b: SourceTriangle, axis: u32) -> i32 {
     let units = min(face_units(a),face_units(b));
     let probe = grid_face(a,units);
     let face = grid_face(b,units);
-    if !probe.ok || !face.ok { return -1i; }
+    if !compatible(probe,face) { return -1i; }
     let sign = turn(face,axis);
     if sign == 0i { return 0i; }
     for (var i = 0u; i < 3u; i++) {

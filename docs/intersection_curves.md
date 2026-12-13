@@ -99,7 +99,8 @@ The [solid certificate](solid_queries.md) allows up to 65,536 faces
 per operand. A lane gets 262,144 visits per walk by default. Clamp to
 `u32::MAX / WORKGROUP_SIZE` before counting so neither total wraps.
 Each emitted pair costs at least one visit. Validate that all corners
-fit the common frame before authorizing the second pass. The
+fit the common frame before authorizing the second pass. Each
+candidate must also pass the combined signed span check. The
 [construction pass](../shaders/workgroup/cuts.wesl) resolves each
 candidate once, attaches feature IDs and reports any refusal.
 Pass only the candidate report into construction. A final success

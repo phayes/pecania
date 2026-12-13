@@ -16,9 +16,12 @@ For each axis separately, express the six coordinates as integers in
 units of the smallest significant binary place on that axis. Decode
 the exponent and mantissa as bits. Ignore zero when picking the unit.
 Accept zero and normal finite coordinates of magnitude at most 2³⁰.
-Refuse subnormal values and axes needing more than 30 magnitude bits.
-This gives each coordinate magnitude at most 2³⁰ − 1, so the largest
-difference fits a signed 32-bit word. Scaling each axis by a positive
+Refuse subnormal values and axes needing more than 31 magnitude bits.
+Check each face and each combined test for span at most 2³¹ − 1.
+Subtract the minimum from the maximum as unsigned words, including
+when the range crosses zero. Only after this check may the signed
+orientation predicates take differences. This lets the grid use
+its full span even if the coordinates lie mostly on one side of zero. Scaling each axis by a positive
 power of two preserves orientation and incidence. A range refusal
 says nothing about contact. Propagate it to the caller.
 
@@ -103,7 +106,7 @@ closure and shell orientation before using a solid classifier.
 
 The [Metal test](../tests/flat_contact.rs) uses an independent CPU
 separating-axis test with i128 arithmetic on small integer fixtures.
-It checks 2,441 direct cases including one-ULP changes, scale limits, adjacency and
+It checks 2,442 direct cases including one-ULP changes, scale limits, adjacency and
 permutations. A batch test compares counts and first contacts against
 all 4,656 unordered pairs of a 97-face soup. It also checks failed
 slots and repairs a fold between two incident triangles.

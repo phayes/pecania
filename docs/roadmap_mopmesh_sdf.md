@@ -130,8 +130,8 @@ and partition the overlap once, even if the two triangulations differ.
 
 Use the same deferred intersection records for both meshes and all
 adjacent faces. Order cuts along source edges before rounding positions.
-Retriangulate affected faces with the cut segments as constraints. This
-is corefinement. Retain operand and face IDs and corner interpolation
+[Retriangulate affected faces](corefinement.md) with the cut segments
+as constraints. This is corefinement. Retain operand and face IDs and corner interpolation
 weights. Never weld unrelated nearby sheets by proximity.
 
 At output precision check for collapsed edges, inverted triangles,

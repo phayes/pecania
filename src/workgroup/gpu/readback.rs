@@ -38,6 +38,7 @@ macro_rules! reports {
 
 reports!(
     crate::workgroup::PreparedReport,
+    crate::workgroup::RefinementReport,
     crate::workgroup::PairReport,
     crate::workgroup::DistanceHit,
     crate::workgroup::SolidReport,

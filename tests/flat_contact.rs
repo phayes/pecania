@@ -163,12 +163,12 @@ fn contact_matches_integer_sat_and_shared_feature_rules() {
             }
         }
     }
-    // A 30-bit exact axis and one requiring 31 bits. Never round the
-    // latter down to an apparently coincident plane or point.
-    for (k, refused) in [(29, false), (30, true)] {
+    // Use the whole signed positive range. The 32-bit case must
+    // refuse without rounding the point onto the plane.
+    for (k, refused) in [(29, false), (30, false), (31, true)] {
         let u = [[0, 0, 0], [1i128 << k, 0, 0], [0, 1i128 << k, 0]];
         let v = [[1, 0, 0], [2, 1, 0], [1, 1, 0]];
-        add(u, v, [0, 1, 2], [3, 4, 5], 4, [1.; 3], refused);
+        add(u, v, [0, 1, 2], [3, 4, 5], 4, [0.5; 3], refused);
     }
     // One representable step either side of the slanted edge.
     let h = 1i128 << 24;
@@ -299,7 +299,7 @@ fn check_every_unordered_pair_and_isolate_bad_slots() {
         a,
         b,
         c,
-        [2f32.powi(-30), 0., 0., 0.],
+        [2f32.powi(-31), 0., 0., 0.],
         b,
         c, // unresolved pair
         a,

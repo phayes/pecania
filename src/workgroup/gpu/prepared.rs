@@ -9,7 +9,7 @@ use super::{
 use crate::workgroup::{
     BoxJob, BoxReport, ContactReport, PointJob, PreparedReport, QueryHit, RayHit, RayJob,
 };
-pub use pair::Intersections;
+pub use pair::{Intersections, Refinement};
 pub use solid::PreparedSolid;
 use std::sync::Arc;
 
@@ -27,8 +27,10 @@ pub(super) enum Stage {
     Distance,
     Candidates,
     Cuts,
+    Corefine,
+    Verify,
 }
-pub(super) const STAGE_COUNT: usize = Stage::Cuts as usize + 1;
+pub(super) const STAGE_COUNT: usize = Stage::Verify as usize + 1;
 
 impl Stage {
     pub(super) fn entry(self) -> &'static str {
@@ -41,6 +43,8 @@ impl Stage {
             Self::Raycast => "prepared_raycast",
             Self::Overlaps => "prepared_overlaps",
             Self::Contacts => "prepared_contacts",
+            Self::Verify => "prepared_verify",
+            Self::Corefine => "prepared_corefine",
             Self::Cuts => "prepared_cuts",
             Self::Candidates => "prepared_candidates",
             Self::Distance => "prepared_distance",
@@ -57,6 +61,10 @@ impl Stage {
                 include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_candidates.wgsl"))
             }
             Self::Cuts => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_cuts.wgsl")),
+            Self::Corefine => {
+                include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_corefine.wgsl"))
+            }
+            Self::Verify => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_verify.wgsl")),
             Self::Begin => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_begin.wgsl")),
             Self::Gather => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_gather.wgsl")),
             Self::Plan => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_plan.wgsl")),
@@ -74,6 +82,8 @@ impl Stage {
     pub(super) fn slots(self) -> u64 {
         match self {
             Self::Begin => 1,
+            Self::Verify => 5,
+            Self::Corefine => 8,
             Self::Cuts => 8,
             Self::Candidates => 8,
             Self::Distance => 7,

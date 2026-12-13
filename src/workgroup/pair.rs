@@ -20,6 +20,19 @@ impl PairJob {
             epoch_b,
         }
     }
+    /// Check capture identity in the same batch and allocation.
+    pub fn current(self, slots: &[PreparedReport]) -> bool {
+        [(self.a, self.epoch_a), (self.b, self.epoch_b)]
+            .into_iter()
+            .all(|(i, epoch)| {
+                epoch != 0
+                    && slots.get(i as usize).is_some_and(|r| {
+                        r.epoch == epoch
+                            && matches!(r.status, QueryStatus::Hit | QueryStatus::Empty)
+                    })
+            })
+    }
+
     pub fn words(self) -> [u32; 4] {
         [self.a, self.b, self.epoch_a, self.epoch_b]
     }
@@ -63,18 +76,7 @@ impl PairReport {
 
     /// Check the latest descriptors in slot order from this allocation.
     pub fn matches(self, slots: &[PreparedReport]) -> bool {
-        let (Some(a), Some(b)) = (
-            slots.get(self.job.a as usize),
-            slots.get(self.job.b as usize),
-        ) else {
-            return false;
-        };
-        self.status == PairStatus::Intersections
-            && a.epoch == self.job.epoch_a
-            && b.epoch == self.job.epoch_b
-            && [a, b]
-                .iter()
-                .all(|r| matches!(r.status, QueryStatus::Hit | QueryStatus::Empty))
+        self.status == PairStatus::Intersections && self.job.current(slots)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {

@@ -1,0 +1,110 @@
+// One face split per source triangle. Never write either input.
+import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
+import workgroup::scratch::scratch_max_missing;
+import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32};
+import super::layout::{INVALID,attribute_rows_fit};
+import super::prepared::{Prepared,FaceFeatures};
+import super::projection::Surface;
+import super::pair::{PairJob,PairReport,Reports,Candidates,pair_current,INTERSECTIONS};
+import super::cuts::Cuts;
+import super::split_face::{FaceSplit,SPLIT_OK,split_face};
+
+public const SPLIT = 1u;
+public const NO_PAIR = 2u;
+public const STALE = 3u;
+public const CAPACITY = 4u;
+public const RESOURCE = 5u;
+public const FAILED = 6u;
+public const LIMIT = 7u;
+
+// A faces followed by B faces starting at base. first and second
+// are face indices relative to base, or INVALID.
+public struct RefinementReport {
+    job: PairJob,
+    status: u32,
+    base: u32,
+    capacity: u32,
+    faces_a: u32,
+    faces_b: u32,
+    pieces_a: u32,
+    pieces_b: u32,
+    first: u32,
+    reason: u32,
+    second: u32,
+    checks: u32,
+    reserved: u32,
+}
+
+public alias Refinements = ptr<storage,array<RefinementReport>,read>;
+
+fn start(index: u32, surfaces: Prepared, prior: Reports, rows: u32, slots: u32,
+         capacity: u32) -> RefinementReport {
+    var r: RefinementReport;
+    r.first = INVALID;
+    r.second = INVALID;
+    r.status = RESOURCE;
+    if index >= arrayLength(prior) { return r; }
+    let p = (*prior)[index];
+    r.job = p.job;
+    r.base = index*capacity;
+    r.capacity = capacity;
+    if p.status != INTERSECTIONS { r.status = NO_PAIR; return r; }
+    if !pair_current(p.job,surfaces) { r.status = STALE; return r; }
+    let a = (*surfaces)[p.job.a].capture;
+    let b = (*surfaces)[p.job.b].capture;
+    if a.faces > 65536u || b.faces > 65536u || !attribute_rows_fit(a.base,a.faces,rows)
+        || !attribute_rows_fit(b.base,b.faces,rows) || p.count > p.capacity
+        || !attribute_rows_fit(p.base,p.count,slots) { return r; }
+    r.faces_a = a.faces;
+    r.faces_b = b.faces;
+    if a.faces+b.faces > capacity { r.status = CAPACITY; return r; }
+    // Count the work of the strided lookup, even for faces with no cuts.
+    let per_lane = (a.faces+b.faces+WORKGROUP_SIZE-1u)/WORKGROUP_SIZE;
+    if per_lane > 256u || p.count > 262144u/max(per_lane,1u) { r.status = LIMIT; return r; }
+    r.status = SPLIT;
+    return r;
+}
+
+public fn corefine(index: u32, surfaces: Prepared, triangles: Surface,
+        features: ptr<storage,array<FaceFeatures>,read>, prior: Reports,
+        ids: Candidates, cuts: Cuts, output: ptr<storage,array<FaceSplit>,read_write>,
+        ctx: WorkgroupContext) -> RefinementReport {
+    let capacity = arrayLength(output)/max(1u,arrayLength(prior));
+    let rows = min(arrayLength(triangles),arrayLength(features));
+    var out = start(index,surfaces,prior,rows,min(arrayLength(ids),arrayLength(cuts)),capacity);
+    var first = INVALID;
+    if out.status == SPLIT {
+        let r = (*prior)[index];
+        let a = (*surfaces)[r.job.a].capture;
+        let b = (*surfaces)[r.job.b].capture;
+        for (var i = ctx.index; i < a.faces+b.faces; i += WORKGROUP_SIZE) {
+            let side = u32(i >= a.faces);
+            let face = select(i,i-a.faces,side != 0u);
+            let row = select(a.base,b.base,side != 0u)+face;
+            let f = split_face(side,face,(*triangles)[row],(*features)[row],r,ids,cuts);
+            (*output)[out.base+i] = f;
+            if f.status != SPLIT_OK {
+                first = 8u*i+f.status;
+                break;
+            }
+            if side == 0u { out.pieces_a += f.count; }
+            else { out.pieces_b += f.count; }
+        }
+    }
+    let failed = reduce_min_u32(first,ctx);
+    let na = reduce_sum_u32(out.pieces_a,ctx);
+    let nb = reduce_sum_u32(out.pieces_b,ctx);
+    let missing = scratch_max_missing(ctx);
+    out.pieces_a = 0u;
+    out.pieces_b = 0u;
+    if missing != 0u { out.status = RESOURCE; }
+    else if failed != INVALID {
+        out.status = FAILED;
+        out.first = failed/8u;
+        out.reason = failed%8u;
+    } else if out.status == SPLIT {
+        out.pieces_a = na;
+        out.pieces_b = nb;
+    }
+    return out;
+}

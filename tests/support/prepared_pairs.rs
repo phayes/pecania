@@ -423,6 +423,33 @@ fn loops(r: PairReport, links: &[u32]) -> u32 {
 
 // Invoke the public kernels outside the Rust wrapper so incorrect
 // stage wiring and short resources are actually exercised.
+pub fn kernel(d: &mopmesh::wgpu::Device, name: &str) -> app::Kernel {
+    use mopmesh::wgpu;
+    use workgroup::config::WorkgroupConfig;
+    let mut resolver = wesl::resolver::StandardResolver::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/examples/shaders"
+    ));
+    for p in mopmesh::shader_packages() {
+        resolver.add_package(p);
+    }
+    let code = wesl::Compiler::default()
+        .with_resolver(resolver)
+        .compile_module(&format!("mopmesh::kernels::{name}").parse().unwrap())
+        .unwrap()
+        .to_string();
+    let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(name),
+        source: wgpu::ShaderSource::Wgsl(code.into()),
+    });
+    app::Kernel::new(
+        d,
+        &module,
+        name,
+        Some(WorkgroupConfig::linear(64).with_scratch_words(64)),
+    )
+}
+
 fn check_bindings(
     d: &mopmesh::wgpu::Device,
     q: &mopmesh::wgpu::Queue,
@@ -431,34 +458,8 @@ fn check_bindings(
     finished: &Intersections,
     cap: u32,
 ) {
-    use mopmesh::wgpu;
-    use workgroup::config::WorkgroupConfig;
-    let kernel = |name: &str| {
-        let mut resolver = wesl::resolver::StandardResolver::new(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/examples/shaders"
-        ));
-        for p in mopmesh::shader_packages() {
-            resolver.add_package(p);
-        }
-        let code = wesl::Compiler::default()
-            .with_resolver(resolver)
-            .compile_module(&format!("mopmesh::kernels::{name}").parse().unwrap())
-            .unwrap()
-            .to_string();
-        let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(name),
-            source: wgpu::ShaderSource::Wgsl(code.into()),
-        });
-        app::Kernel::new(
-            d,
-            &module,
-            name,
-            Some(WorkgroupConfig::linear(64).with_scratch_words(64)),
-        )
-    };
-    let broad = kernel("prepared_candidates");
-    let exact = kernel("prepared_cuts");
+    let broad = kernel(d, "prepared_candidates");
+    let exact = kernel(d, "prepared_cuts");
     let s = solid.surface();
     let params = app::storage(d, "limits", &[cap, 262144]);
     let tiny = app::storage(d, "only one row", &[0u32; 16]);

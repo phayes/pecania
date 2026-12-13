@@ -57,7 +57,8 @@ different frames. A refusal invalidates the whole dependent operation.
 
 There is no snapping or tolerance. Each zero or normal f32 input has
 magnitude at most 2³⁰ and its magnitude in grid units must be strictly
-less than 2³⁰. A difference fits i32. Non-finite, subnormal, invalid or
+less than 2³¹. Check that the full span on each axis in every test
+fits i32 before taking differences. Non-finite, subnormal, invalid or
 degenerate inputs and out-of-range frames produce an unresolved result.
 Use [strict Metal math](numerical_contract.md) including for capture.
 Floating-point reassociation and contraction have no role in deciding
@@ -89,9 +90,9 @@ position on the grid = (X/D, Y/D, Z/D)
 An original corner has D = 1. For a span below 2³¹ each 3D determinant
 has magnitude below 2⁹⁴ by the [Nibe orientation bound](https://github.com/phayes/nibe/blob/97f8c66/shaders/geom/predicates.wesl).
 A 2D determinant fits i64. D is positive and below 2⁹⁵. Each signed
-numerator has magnitude below 2¹²⁵. Four signed 128-bit values take
+numerator has magnitude below 2¹²⁶. Four signed 128-bit values take
 64 bytes. The numerator of one point times another denominator needs
-at most 220 magnitude bits. Compare those products exactly using
+at most 221 magnitude bits. Compare those products exactly using
 256 bits. A point can have many equivalent representations. Raw word
 equality is insufficient. Lexicographic order along a line is monotone
 in one of the two directions. Reverse the comparison for traversal
@@ -102,7 +103,7 @@ also provides `projected_turn` for exact checks on three constructed
 points. Drop the same axis as `contact::planar` and take the sign of
 the determinant of rows (X, Y, D) in that projection. Each 2 by 2
 minor fits a signed 256-bit integer. Multiplying by D and summing
-gives six terms below 2³⁴⁵ each in magnitude. The signed 384-bit
+gives six terms below 2³⁴⁷ each in magnitude. The signed 384-bit
 accumulator has room for the entire result. Only use points produced
 by the constructors above.
 

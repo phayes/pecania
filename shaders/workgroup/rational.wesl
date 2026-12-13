@@ -26,7 +26,8 @@ fn magnitude(a: I128) -> I128 {
     return a;
 }
 
-fn determinant(u: vec2i, v: vec2i) -> I64 {
+// Both inputs must be differences with magnitude below 2^31 per axis.
+public fn determinant(u: vec2i, v: vec2i) -> I64 {
     return sub_i64(mul_wide_i32(u.x,v.y),mul_wide_i32(u.y,v.x));
 }
 
@@ -46,7 +47,7 @@ public fn line_value(a: vec2i, b: vec2i, p: vec2i) -> I128 {
 }
 
 // Requires opposite nonzero signs. No common factor reduction needed.
-// Each product and sum is below 2^125 in magnitude, including negatives.
+// Each product and sum is below 2^126 in magnitude, including negatives.
 public fn edge_crossing(a: vec3i, b: vec3i, at_a: I128, at_b: I128) -> RationalPoint {
     let u = magnitude(at_b);
     let v = magnitude(at_a);
@@ -103,7 +104,7 @@ public fn compare_points(a: RationalPoint, b: RationalPoint) -> i32 {
 }
 
 // Place the leading bit at bit 125. This leaves room for an extra
-// doubling during division. Inputs are positive and below 2^125.
+// doubling during division. Inputs are positive and below 2^126.
 fn top(a: vec4u) -> u32 {
     let k = countLeadingZeros(a);
     if a.w != 0u { return 127u-k.w; }
@@ -133,7 +134,7 @@ fn round_bits(n: I128, d: I128, unit: u32) -> u32 {
     let a = magnitude(n).words;
     let k = top(a);
     let j = top(d.words);
-    if k > 124u || j > 94u || unit > 180u { return 0xffffffffu; }
+    if k > 125u || j > 94u || unit > 180u { return 0xffffffffu; }
     var power = i32(unit) - 150i + i32(k) - i32(j);
     var rem = normalize_words(a,125u-k);
     let divisor = normalize_words(d.words,125u-j);
@@ -241,7 +242,7 @@ fn sum(a: I384, b: I384) -> I384 {
 }
 
 // Sign of the projected homogeneous determinant. Use the cyclic
-// projection from contact::planar. Six terms below 2^345 each.
+// projection from contact::planar. Six terms below 2^347 each.
 public fn projected_turn(a: RationalPoint, b: RationalPoint, c: RationalPoint, axis: u32) -> i32 {
     let i = (axis+1u)%3u;
     let j = (axis+2u)%3u;

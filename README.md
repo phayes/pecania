@@ -1039,6 +1039,8 @@ at individual points with `solid.signed_distance(&jobs, count)?`.
 Check each result for unresolved cases.
 [Intersect two solids](docs/intersection_curves.md) to obtain shared
 points, segments and coplanar areas before choosing a Boolean operation.
+[Split both meshes](docs/corefinement.md) along those cuts and check
+that the rounded pieces still fit together.
 
 ### Remesh toward a target edge length
 

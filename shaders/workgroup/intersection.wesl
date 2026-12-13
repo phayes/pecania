@@ -1,7 +1,7 @@
 // Exact intersection of two independent triangles. See docs/cut_constructions.md.
 import nibe_gpu::geom::predicates::{orient2d_grid,orient3d_grid};
 import nibe_gpu::math::integer::wide::sign_i128;
-import super::contact::{GridFace,face_axis,grid_face,planar};
+import super::contact::{GridFace,compatible,face_axis,grid_face,planar};
 import super::projection::SourceTriangle;
 import super::rational::{
     RationalPoint,grid_corner,plane_value,line_value,edge_crossing,compare_points,
@@ -144,7 +144,7 @@ fn overlay(out: ptr<function,TriangleCut>, u: GridFace, v: GridFace) -> bool {
 public fn triangle_cut(a: SourceTriangle, b: SourceTriangle, units: vec3u) -> TriangleCut {
     let u = grid_face(a,units);
     let v = grid_face(b,units);
-    if !u.ok || !v.ok { return unresolved(); }
+    if !compatible(u,v) { return unresolved(); }
     var out: TriangleCut;
     out.kind = NO_CUT;
     var s: vec3i;

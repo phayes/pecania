@@ -1,0 +1,274 @@
+// Validate the rounded embedding before any fragment can be selected.
+// All-pairs reference path for bounded workgroup meshes.
+import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
+import workgroup::scratch::scratch_max_missing;
+import nibe_gpu::collectives::reduce::{reduce_min_u32,reduce_sum_u32};
+import nibe_gpu::geom::box::box_overlaps_3d_f32;
+import nibe_gpu::math::integer::wide::{I64,mul_wide_i64,cmp_i128};
+import super::rational::determinant;
+import super::contact::{GridFace,planar,face_units,grid_face};
+import super::layout::{INVALID,attribute_rows_fit};
+import super::prepared::{Prepared,triangle_bounds};
+import super::projection::{SourceTriangle,source_triangle,HIT};
+import super::contact::{triangle_contact,DISJOINT,ADJACENT,UNRESOLVED};
+import super::pair::pair_current;
+import super::corefine::{RefinementReport,Refinements,SPLIT,STALE,RESOURCE,FAILED,LIMIT};
+import super::split_face::{Splits,corner_key,SPLIT_OK};
+import super::arrangement::{VERTICES,PIECES};
+
+public const VERIFIED = 8u;
+public const BAD_EDGE = 6u;
+public const CRACK = 7u;
+public const INTERSECTION = 8u;
+public const UNKNOWN = 9u;
+public const UNMATCHED = 10u;
+public const DUPLICATE = 11u;
+public const ORDER = 12u;
+const TOO_MUCH = 13u;
+
+// xyz identify the unique neighbor across each directed edge on
+// this operand. w names the coincident piece on the other operand
+// or INVALID. The top bit of a coincident ID marks opposite winding.
+public struct Neighbors {
+    links: array<vec4u,PIECES>,
+}
+
+public alias Links = ptr<storage,array<Neighbors>,read>;
+public const REVERSED = 0x80000000u;
+
+public fn piece_id(face: u32, piece: u32) -> u32 { return (face << 6u) | piece; }
+public fn piece_face(id: u32) -> u32 { return (id & 0x7fffffffu) >> 6u; }
+public fn piece_local(id: u32) -> u32 { return id & 63u; }
+
+public struct Fragment {
+    t: SourceTriangle,
+    keys: array<vec2u,3>,
+    flags: u32,
+}
+
+public fn fragment(faces: Splits, row: u32, part: u32) -> Fragment {
+    let v = (*faces)[row].pieces[part];
+    let a = (*faces)[row].corners[v.x];
+    let b = (*faces)[row].corners[v.y];
+    let c = (*faces)[row].corners[v.z];
+    return Fragment(source_triangle(a.position,b.position,c.position),
+        array(corner_key(a),corner_key(b),corner_key(c)),v.w);
+}
+
+struct Check {
+    links: vec4u,
+    along: u32,
+    fault: u32,
+    other: u32,
+}
+
+fn normal(f: GridFace, axis: u32) -> I64 {
+    return determinant(planar(f.p[1]-f.p[0],axis),planar(f.p[2]-f.p[0],axis));
+}
+
+// One component of the cross of two normals. Each projected area
+// fits i64. Compare two signed products at full width.
+fn crossing(a: SourceTriangle, b: SourceTriangle, axis: u32) -> i32 {
+    let units = min(face_units(a),face_units(b));
+    let u = grid_face(a,units);
+    let v = grid_face(b,units);
+    if !u.ok || !v.ok { return 2i; }
+    let x = (axis+1u)%3u;
+    let y = (axis+2u)%3u;
+    return cmp_i128(mul_wide_i64(normal(u,x),normal(v,y)),
+                    mul_wide_i64(normal(u,y),normal(v,x)));
+}
+
+fn original(faces: Splits, row: u32) -> SourceTriangle {
+    return source_triangle((*faces)[row].corners[0].position,
+                           (*faces)[row].corners[1].position,
+                           (*faces)[row].corners[2].position);
+}
+
+// Treat common features as shared only if the exact construction
+// key agrees. A rounded coincidence of unrelated points is a fault.
+fn compare(a: Fragment, b: Fragment, other: u32, same: bool, faces: Splits, rows: vec2u, state: ptr<function,Check>) -> u32 {
+    let p = array(a.t.a,a.t.b,a.t.c);
+    let q = array(b.t.a,b.t.b,b.t.c);
+    var ids = vec3u(3u,4u,5u);
+    var matches_count = 0u;
+    for (var i = 0u; i < 3u; i++) {
+        for (var j = 0u; j < 3u; j++) {
+            if all(a.keys[i] == b.keys[j]) {
+                if any(p[i] != q[j]) { return CRACK; }
+                ids[j] = i;
+                matches_count++;
+            }
+        }
+    }
+    if matches_count == 3u {
+        if same || (*state).links.w != INVALID { return DUPLICATE; }
+        let flip = ids[1] != (ids[0]+1u)%3u;
+        for (var j = 0u; j < 3u; j++) {
+            let i = select(ids[j],ids[(j+1u)%3u],flip);
+            if ((a.flags >> i) & 1u) != ((b.flags >> j) & 1u) { return UNMATCHED; }
+        }
+        (*state).links.w = other | select(0u,REVERSED,flip);
+        (*state).along = 7u;
+        return 0u;
+    }
+    if matches_count == 2u {
+        for (var j = 0u; j < 3u; j++) {
+            let x = ids[j];
+            let y = ids[(j+1u)%3u];
+            if x >= 3u || y >= 3u { continue; }
+            let reverse = x == (y+1u)%3u;
+            let i = select(x,y,reverse);
+            if ((a.flags >> i) & 1u) != ((b.flags >> j) & 1u) { return UNMATCHED; }
+            if same {
+                if !reverse || (*state).links[i] != INVALID { return BAD_EDGE; }
+                (*state).links[i] = other;
+            } else {
+                // Distinct rounded coordinates preserve the exact order
+                // along that axis. Even with a matching seam the two
+                // surfaces could now be tangent or cross in reverse.
+                let diff = p[x] != p[y];
+                let axis = select(select(2u,1u,diff.y),0u,diff.x);
+                let before = crossing(original(faces,rows.x),original(faces,rows.y),axis);
+                if before == 2i { return UNKNOWN; }
+                if before != 0i {
+                    let after = crossing(a.t,b.t,axis);
+                    if after == 2i { return UNKNOWN; }
+                    if after != before { return ORDER; }
+                }
+                (*state).along |= 1u << i;
+            }
+        }
+    }
+    let relation = triangle_contact(a.t,b.t,vec3u(0u,1u,2u),ids,true);
+    if relation == UNRESOLVED { return UNKNOWN; }
+    if relation != select(DISJOINT,ADJACENT,matches_count != 0u) { return INTERSECTION; }
+    return 0u;
+}
+
+fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32,
+               budget: ptr<function,u32>, tests: ptr<function,u32>) -> Check {
+    var result = Check(vec4u(INVALID),0u,0u,INVALID);
+    let a = fragment(faces,r.base+i,k);
+    if a.t.kind != HIT { result.fault = CRACK; return result; }
+    let box = triangle_bounds(a.t);
+    for (var j = 0u; j < r.faces_a+r.faces_b; j++) {
+        let row = r.base+j;
+        let same = (i < r.faces_a) == (j < r.faces_a);
+        for (var l = 0u; l < (*faces)[row].count; l++) {
+            if i == j && k == l { continue; }
+            if *budget == 0u { result.fault = TOO_MUCH; return result; }
+            *budget -= 1u;
+            let b = fragment(faces,row,l);
+            if !box_overlaps_3d_f32(box,triangle_bounds(b.t)) { continue; }
+            if *tests >= min(32768u,INVALID/WORKGROUP_SIZE) { result.fault = TOO_MUCH; return result; }
+            *tests += 1u;
+            let f = compare(a,b,piece_id(j,l),same,faces,vec2u(r.base+i,row),&result);
+            if f != 0u {
+                result.fault = f;
+                result.other = j;
+                return result;
+            }
+        }
+    }
+    if any(result.links.xyz == vec3u(INVALID)) { result.fault = BAD_EDGE; }
+    // Only an interior diagonal of a coincident cell can be shared
+    // across operands without being marked as a barrier.
+    else if (result.along & a.flags) != a.flags ||
+            (result.links.w == INVALID && result.along != a.flags) { result.fault = UNMATCHED; }
+    return result;
+}
+
+public fn verify(index: u32, surfaces: Prepared, prior: Refinements, faces: Splits,
+        output: ptr<storage,array<Neighbors>,read_write>, ctx: WorkgroupContext) -> RefinementReport {
+    var r: RefinementReport;
+    r.status = RESOURCE;
+    r.first = INVALID;
+    r.second = INVALID;
+    if index < arrayLength(prior) { r = (*prior)[index]; }
+    let capacity = arrayLength(faces)/max(1u,arrayLength(prior));
+    var fault = 0u;
+    var na = 0u;
+    var nb = 0u;
+    if r.status == SPLIT {
+        if !pair_current(r.job,surfaces) { r.status = STALE; }
+        else if r.base != index*capacity || r.capacity != capacity || r.faces_a > 65536u ||
+            r.faces_b > 65536u || r.faces_a+r.faces_b > capacity ||
+            r.faces_a != (*surfaces)[r.job.a].capture.faces ||
+            r.faces_b != (*surfaces)[r.job.b].capture.faces ||
+            !attribute_rows_fit(r.base,r.faces_a+r.faces_b,arrayLength(output)) { r.status = RESOURCE; }
+        else {
+            for (var i = ctx.index; i < r.faces_a+r.faces_b; i += WORKGROUP_SIZE) {
+                let row = r.base+i;
+                let n = (*faces)[row].vertices;
+                let m = (*faces)[row].count;
+                if (*faces)[row].status != SPLIT_OK || n < 3u || n > VERTICES ||
+                    m == 0u || m > PIECES { fault = 1u; break; }
+                if i < r.faces_a { na += m; } else { nb += m; }
+                for (var k = 0u; k < m; k++) {
+                    let t = (*faces)[row].pieces[k];
+                    if any(t.xyz >= vec3u(n)) || t.w > 7u { fault = 1u; break; }
+                }
+            }
+        }
+    } else if r.status < 2u || r.status > LIMIT { r.status = RESOURCE; }
+    let bad = reduce_sum_u32(fault,ctx);
+    let count_a = reduce_sum_u32(na,ctx);
+    let count_b = reduce_sum_u32(nb,ctx);
+    if r.status == SPLIT && (count_a != r.pieces_a || count_b != r.pieces_b) { r.status = RESOURCE; }
+    // Each lane must visit every other piece for each of its own.
+    let total = count_a+count_b;
+    let cap = 262144u/(max(total,2u)-1u);
+    let over = reduce_sum_u32(u32(na+nb > cap),ctx);
+    if r.status == SPLIT && over != 0u { r.status = LIMIT; }
+    let missing = scratch_max_missing(ctx);
+    if missing != 0u || bad != 0u { r.status = RESOURCE; }
+
+    var first = INVALID;
+    var second = INVALID;
+    var tests = 0u;
+    var budget = 262144u;
+    var exhausted = 0u;
+    if r.status == SPLIT {
+        for (var i = ctx.index; i < r.faces_a+r.faces_b; i += WORKGROUP_SIZE) {
+            let row = r.base+i;
+            for (var k = 0u; k < (*faces)[row].count; k++) {
+                let check = check_piece(r,faces,i,k,&budget,&tests);
+                if check.fault == TOO_MUCH { exhausted = 1u; break; }
+                if check.fault != 0u {
+                    first = (i << 4u) | check.fault;
+                    second = check.other;
+                    break;
+                }
+                (*output)[row].links[k] = check.links;
+            }
+            if exhausted != 0u || first != INVALID { break; }
+        }
+    }
+    let failed = reduce_min_u32(first,ctx);
+    let other = reduce_min_u32(select(INVALID,second,failed == first),ctx);
+    let limit = reduce_sum_u32(exhausted,ctx);
+    let checks = reduce_sum_u32(tests,ctx);
+    let short = scratch_max_missing(ctx);
+    if short != 0u { r.status = RESOURCE; }
+    if r.status == SPLIT {
+        r.checks = checks;
+        if failed != INVALID {
+            r.status = FAILED;
+            r.first = failed >> 4u;
+            r.second = other;
+            r.reason = failed & 15u;
+        } else if limit != 0u { r.status = LIMIT; }
+        else { r.status = VERIFIED; }
+    }
+    if r.status != VERIFIED {
+        r.pieces_a = 0u;
+        r.pieces_b = 0u;
+    }
+    if r.status != FAILED {
+        r.first = INVALID;
+        r.second = INVALID;
+        r.reason = 0u;
+    }
+    return r;
+}

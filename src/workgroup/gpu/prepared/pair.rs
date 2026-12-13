@@ -10,6 +10,10 @@ use crate::workgroup::{PairJob, PairReport};
 #[derive(Debug)]
 #[must_use = "encode before consuming face pairs or intersection records"]
 pub struct Intersections {
+    defaults: std::sync::Arc<super::Defaults>,
+    descriptors: wgpu::Buffer,
+    triangles: wgpu::Buffer,
+    features: wgpu::Buffer,
     candidates: ReportPass<PairReport>,
     exact: ReportPass<PairReport>,
     pairs: wgpu::Buffer,
@@ -101,6 +105,13 @@ impl PreparedSolid {
             None,
         )?;
         Ok(Intersections {
+            defaults: defaults.clone(),
+            descriptors: s.descriptors().clone(),
+            triangles: s.triangles().clone(),
+            features: s
+                .features()
+                .ok_or(SetupError::MissingPreparedCapabilities)?
+                .clone(),
             candidates,
             exact,
             pairs,
@@ -129,5 +140,89 @@ impl Intersections {
     /// WESL TriangleCut rows in the same order. Check the report before use.
     pub fn cuts(&self) -> &wgpu::Buffer {
         &self.cuts
+    }
+}
+
+use crate::workgroup::RefinementReport;
+
+/// Subdivision into matching triangles. Keep the intersection handle
+/// and input snapshots unchanged while consuming the split faces.
+#[derive(Debug)]
+#[must_use = "encode the subdivision before reading split faces"]
+pub struct Refinement {
+    split: ReportPass<RefinementReport>,
+    verify: ReportPass<RefinementReport>,
+    links: wgpu::Buffer,
+    faces: wgpu::Buffer,
+}
+impl Intersections {
+    /// Reserve the total original faces of both operands per job,
+    /// with at least one physical row. No CPU readback is required.
+    pub fn corefine(&self, face_capacity: u32) -> Result<Refinement, SetupError> {
+        let count = self.exact.len();
+        let slots = u64::from(count.max(1)) * u64::from(face_capacity.max(1));
+        let device = &self.defaults.device;
+        require(
+            "refinement slots",
+            slots,
+            (storage_limit(&device.limits()) / Refinement::FACE_BYTES).min(u64::from(u32::MAX)),
+        )?;
+        let faces = storage(device, "split faces", slots * Refinement::FACE_BYTES);
+        let split = Stage::Corefine.kernel(&self.defaults)?.bind_rows(
+            count,
+            count.into(),
+            [
+                input("descriptors", &self.descriptors),
+                input("triangles", &self.triangles),
+                input("features", &self.features),
+                input("pair reports", self.reports()),
+                input("face pairs", self.faces()),
+                input("triangle cuts", self.cuts()),
+                input("split faces", &faces),
+            ],
+            None,
+            None,
+        )?;
+        let links = storage(device, "piece neighbors", slots * Refinement::LINK_BYTES);
+        let verify = Stage::Verify.kernel(&self.defaults)?.bind_rows(
+            count,
+            count.into(),
+            [
+                input("descriptors", &self.descriptors),
+                input("split reports", split.reports()),
+                input("split faces", &faces),
+                input("piece neighbors", &links),
+            ],
+            None,
+            None,
+        )?;
+        Ok(Refinement {
+            split,
+            faces,
+            verify,
+            links,
+        })
+    }
+}
+impl Refinement {
+    /// One WESL FaceSplit per source triangle.
+    pub const FACE_BYTES: u64 = 1472;
+    /// One WESL Neighbors row per original face.
+    pub const LINK_BYTES: u64 = 688;
+    pub fn links(&self) -> &wgpu::Buffer {
+        &self.links
+    }
+    pub fn encode(&self, e: &mut wgpu::CommandEncoder) {
+        self.split.encode(e);
+        self.verify.encode(e);
+    }
+    pub fn reports(&self) -> &wgpu::Buffer {
+        self.verify.reports()
+    }
+    pub fn faces(&self) -> &wgpu::Buffer {
+        &self.faces
+    }
+    pub fn prepare_readback(&self) -> Result<ReportReadback<RefinementReport>, SetupError> {
+        self.verify.prepare_readback()
     }
 }

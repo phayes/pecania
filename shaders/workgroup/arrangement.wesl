@@ -1,0 +1,209 @@
+// A bounded planar straight-line graph inside one original triangle.
+// All vertices are given. Adding a diagonal never constructs a new point.
+// See docs/corefinement.md for the exact predicates and capacity.
+import super::rational::{RationalPoint,compare_points,projected_turn};
+import super::layout::INVALID;
+
+public const VERTICES = 24u;
+public const PIECES = 43u;
+
+public struct Patch {
+    n: u32,
+    key: array<vec2u,VERTICES>,
+    exact: array<RationalPoint,VERTICES>,
+    masks: array<u32,VERTICES>,
+    required: array<u32,VERTICES>,
+}
+
+// Corners 0..2 must already occupy their own rows. A cut on an
+// original corner replaces its one-sided key with a key on both sides.
+public fn include_cut(p: ptr<function,Patch>, key: vec2u, mask: u32, point: RationalPoint) -> u32 {
+    if mask == 0u || mask > 7u || any(key == vec2u(INVALID)) { return INVALID; }
+    if countOneBits(mask) == 1u {
+        let i = firstTrailingBit(mask);
+        let old = (*p).key[i];
+        if any((old != vec2u(INVALID)) & (old != key)) { return INVALID; }
+        if compare_points((*p).exact[i],point) != 0i { return INVALID; }
+        (*p).key[i] = key;
+        return i;
+    }
+    let n = (*p).n;
+    for (var i = 3u; i < n; i++) {
+        if all((*p).key[i] == key) {
+            if (*p).masks[i] != mask || compare_points((*p).exact[i],point) != 0i { return INVALID; }
+            return i;
+        }
+    }
+    if n == VERTICES { return VERTICES; }
+    (*p).key[n] = key;
+    (*p).exact[n] = point;
+    (*p).masks[n] = mask;
+    (*p).n++;
+    return n;
+}
+
+// One bit per vertex. left[VERTICES*i+j] contains those strictly to the
+// left of i -> j. Adjacency and barrier masks are symmetric.
+struct Graph {
+    left: array<u32,VERTICES*VERTICES>,
+    edges: array<u32,VERTICES>,
+    barriers: array<u32,VERTICES>,
+    order: array<u32,VERTICES>,
+    rank: array<u32,VERTICES>,
+}
+
+// Lexicographic 3D order is common to every overlapping face. It
+// also orders any collinear chain regardless of the projection axis.
+fn prepare(p: ptr<function,Patch>, g: ptr<function,Graph>, axis: u32) -> bool {
+    let n = (*p).n;
+    for (var i = 0u; i < n; i++) {
+        var j = i;
+        while j > 0u {
+            let k = (*g).order[j-1u];
+            let cmp = compare_points((*p).exact[k],(*p).exact[i]);
+            if cmp == 0i { return false; }
+            if cmp < 0i { break; }
+            (*g).order[j] = k;
+            j--;
+        }
+        (*g).order[j] = i;
+    }
+    for (var i = 0u; i < n; i++) {
+        (*g).rank[(*g).order[i]] = i;
+        for (var j = i+1u; j < n; j++) {
+            for (var k = j+1u; k < n; k++) {
+                let s = projected_turn((*p).exact[i],(*p).exact[j],(*p).exact[k],axis);
+                if s == 0i { continue; }
+                let b = select(k,j,s > 0i);
+                let c = select(j,k,s > 0i);
+                (*g).left[VERTICES*i+b] |= 1u << c;
+                (*g).left[VERTICES*b+c] |= 1u << i;
+                (*g).left[VERTICES*c+i] |= 1u << b;
+            }
+        }
+    }
+    return true;
+}
+
+fn connect(g: ptr<function,Graph>, i: u32, j: u32, barrier: bool) {
+    (*g).edges[i] |= 1u << j;
+    (*g).edges[j] |= 1u << i;
+    if barrier {
+        (*g).barriers[i] |= 1u << j;
+        (*g).barriers[j] |= 1u << i;
+    }
+}
+
+fn between(g: ptr<function,Graph>, i: u32, j: u32) -> u32 {
+    let low = min((*g).rank[i],(*g).rank[j]);
+    let high = max((*g).rank[i],(*g).rank[j]);
+    let off_line = (*g).left[VERTICES*i+j] | (*g).left[VERTICES*j+i];
+    var bits = 0u;
+    for (var k = low+1u; k < high; k++) { bits |= 1u << (*g).order[k]; }
+    return bits & ~off_line;
+}
+
+// For each existing edge that straddles the line i-j, see whether
+// i and j also straddle the line of that edge. Strict tests suffice
+// because an edge through another vertex is never inserted.
+fn crosses(g: ptr<function,Graph>, i: u32, j: u32) -> bool {
+    var a = (*g).left[VERTICES*i+j];
+    let b = (*g).left[VERTICES*j+i];
+    while a != 0u {
+        let x = firstTrailingBit(a);
+        a &= a-1u;
+        var neighbors = (*g).edges[x] & b;
+        while neighbors != 0u {
+            let y = firstTrailingBit(neighbors);
+            neighbors &= neighbors-1u;
+            let u = (*g).left[VERTICES*x+y];
+            let v = (*g).left[VERTICES*y+x];
+            let straddles = ((u >> i) & (v >> j)) | ((u >> j) & (v >> i));
+            if (straddles & 1u) != 0u { return true; }
+        }
+    }
+    return false;
+}
+
+// Split a required link at every intervening vertex before adding
+// it. This also handles coincident constraints of different lengths.
+fn chain(g: ptr<function,Graph>, i: u32, j: u32) -> bool {
+    let low = min((*g).rank[i],(*g).rank[j]);
+    let high = max((*g).rank[i],(*g).rank[j]);
+    let inner = between(g,i,j);
+    var a = (*g).order[low];
+    for (var k = low+1u; k <= high; k++) {
+        let b = (*g).order[k];
+        if k != high && (inner & (1u << b)) == 0u { continue; }
+        if crosses(g,a,b) { return false; }
+        connect(g,a,b,true);
+        a = b;
+    }
+    return true;
+}
+
+public struct Pieces {
+    // xyz are vertex indices, w has one cut flag per directed edge.
+    triangles: array<vec4u,PIECES>,
+    count: u32,
+}
+
+public fn triangulate(p: ptr<function,Patch>, axis: u32) -> Pieces {
+    let n = (*p).n;
+    var g: Graph;
+    var out: Pieces;
+    if n < 3u || n > VERTICES || axis > 2u { return out; }
+    if !prepare(p,&g,axis) { return out; }
+    var boundary = 0u;
+    for (var i = 0u; i < n; i++) {
+        boundary += u32((*p).masks[i] != 7u);
+        for (var j = i+1u; j < n; j++) {
+            if (((*p).masks[i] | (*p).masks[j]) != 7u) && between(&g,i,j) == 0u {
+                connect(&g,i,j,false);
+            }
+        }
+    }
+    for (var i = 0u; i < n; i++) {
+        for (var j = i+1u; j < n; j++) {
+            if ((*p).required[i] & (1u << j)) != 0u {
+                if !chain(&g,i,j) { return Pieces(); }
+            }
+        }
+    }
+    // Complete the graph to a maximal noncrossing straight-line graph.
+    for (var u = 0u; u < n; u++) {
+        let i = g.order[u];
+        for (var v = u+1u; v < n; v++) {
+            let j = g.order[v];
+            if (g.edges[i] & (1u << j)) != 0u || between(&g,i,j) != 0u { continue; }
+            if !crosses(&g,i,j) { connect(&g,i,j,false); }
+        }
+    }
+    // Emit empty three-cycles, rejecting enclosing cycles even when
+    // the enclosed vertices are not neighbors of all three corners.
+    let ccw = (g.left[1] & 4u) != 0u;
+    for (var i = 0u; i < n; i++) {
+        for (var j = i+1u; j < n; j++) {
+            if (g.edges[i] & (1u << j)) == 0u { continue; }
+            var others = (g.edges[i] & g.edges[j]) & (0xffffffffu << (j+1u));
+            while others != 0u {
+                let k = firstTrailingBit(others);
+                others &= others-1u;
+                let positive = (g.left[VERTICES*i+j] & (1u << k)) != 0u;
+                let x = select(k,j,positive);
+                let y = select(j,k,positive);
+                if (g.left[VERTICES*i+x] & g.left[VERTICES*x+y] & g.left[VERTICES*y+i]) != 0u { continue; }
+                let b = select(y,x,ccw);
+                let c = select(x,y,ccw);
+                let flags = ((g.barriers[i] >> b) & 1u)
+                          | (((g.barriers[b] >> c) & 1u) << 1u)
+                          | (((g.barriers[c] >> i) & 1u) << 2u);
+                if out.count >= PIECES { return Pieces(); }
+                out.triangles[out.count] = vec4u(i,b,c,flags);
+                out.count++;
+            }
+        }
+    }
+    if out.count != 2u*n-2u-boundary { return Pieces(); }
+    return out;
+}
