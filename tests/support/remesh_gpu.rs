@@ -445,3 +445,6 @@ fn parallel_choices_match_serial_search_with_stable_ties_and_features() {
 
 #[path = "remesh_trial.rs"]
 mod trial;
+
+#[path = "remesh_motion.rs"]
+mod motion;

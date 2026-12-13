@@ -283,6 +283,23 @@ mod gpu {
             }
         }
 
+        // A point one f32 step from a translated fan center is
+        // strictly inside its left face, off the other three.
+        let base = faces.len() as u32;
+        let v = [1024.5 + 1. / 4096., 0.5, 0.];
+        let q = [1024.5 + 1. / 8192., 0.5, 0.];
+        let corners = [
+            [1024., 0., 0.],
+            [1025., 0., 0.],
+            [1025., 1., 0.],
+            [1024., 1., 0.],
+        ];
+        for j in 0..4 {
+            faces.push([corners[j], corners[(j + 1) % 4], v]);
+            jobs.push(Job::new(q, base + j as u32, 1, 1024.));
+        }
+        jobs.push(Job::new(q, base, 4, 1.));
+
         // General oblique faces. Choose well resolved area, but include
         // obtuse and very unequal angles. Compare individual triangles
         // and each complete 17-face neighborhood independently.

@@ -111,7 +111,8 @@ public fn projection_matches(d: MeshDesc, p: VertexReport, original: SurfaceRepo
         && p.id == r.positions.id && p.generation == r.positions.generation;
 }
 
-fn surface_status(r: SurfaceReport, length: u32) -> u32 {
+// Check a capture against the number of bound SourceTriangle rows.
+public fn surface_status(r: SurfaceReport, length: u32) -> u32 {
     if r.status == BAD_INPUT || r.status == LIMIT { return r.status; }
     if r.source.status != POSITIONS_READY || r.source.id == 0u || r.source.generation == 0u
         || r.source.failed != 0u || r.usable > r.faces

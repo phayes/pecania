@@ -183,6 +183,18 @@ public struct Motion {
 // Tangential motion needs a usable current normal, computed in this walk.
 public fn smoothing_displacement(mesh: MeshWords, d: MeshDesc, source: Positions, locks: Locks,
                             rule: Rule, v: u32, limit: u32) -> Motion {
+    return displacement(mesh,d,source,locks,rule,v,limit,false);
+}
+
+// For remeshing, reject nearly cancelling one-rings. The caller checks
+// each incident face separately with triangle_frame.
+public fn stable_tangent(mesh: MeshWords, d: MeshDesc, source: Positions, locks: Locks,
+                         v: u32, limit: u32) -> Motion {
+    return displacement(mesh,d,source,locks,tangential(1.0),v,limit,true);
+}
+
+fn displacement(mesh: MeshWords, d: MeshDesc, source: Positions, locks: Locks,
+                rule: Rule, v: u32, limit: u32, check_area: bool) -> Motion {
     if !valid_rule(rule) || v >= d.vertex_count { return Motion(); }
     let i = d.vertex_base + v;
     let p = (*source)[i];
@@ -195,6 +207,7 @@ public fn smoothing_displacement(mesh: MeshWords, d: MeshDesc, source: Positions
     var origin = p.xyz;
     var sum = vec3f();
     var area = vec3f();
+    var area_sum = 0.0f;
     loop {
         fan = vertex_fan_next(mesh, d, fan);
         if fan.state != VERTEX_FAN_WALKING { break; }
@@ -205,12 +218,24 @@ public fn smoothing_displacement(mesh: MeshWords, d: MeshDesc, source: Positions
             let face = incident_area(mesh, d, source, fan.face);
             if !face.ok { return Motion(); }
             area += face.value.xyz;
+            if check_area {
+                let a = abs(face.value.xyz);
+                let unit = max(a.x,max(a.y,a.z));
+                if unit == 0.0 { return Motion(); }
+                area_sum += unit * length(a/unit);
+            }
         }
     }
     if fan.state != VERTEX_FAN_DONE { return Motion(); }
     if fan.steps == 0u { return Motion(vec3f(), p.xyz, true); }
     let mean = sum / f32(fan.steps);
     if rule.kind == TANGENTIAL {
+        if check_area {
+            // Bound the components before squaring, even on high-valence fans.
+            if area_sum <= 0.0 { return Motion(); }
+            area /= area_sum;
+            if dot(area,area) <= 1.0 / 16777216.0 { return Motion(); }
+        }
         let n = normalize_or_zero_vec3f(area);
         if all(n == vec3f()) { return Motion(); }
         // The double cross removes the normal component. Near-normal

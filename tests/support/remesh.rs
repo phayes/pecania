@@ -494,7 +494,12 @@ impl Reference {
     // Simultaneous tangent motion, then projection to the immutable
     // original. Fall back to a smaller step if any triangle turns over.
     // Even with motion disabled, newly inserted vertices need projection.
-    fn relax(&self, mesh: &mut Mesh, tolerance: Option<f64>) -> Result<(f64, Option<Stop>), Stop> {
+    fn relax(
+        &self,
+        mesh: &mut Mesh,
+        tolerance: Option<f64>,
+        target: f64,
+    ) -> Result<(f64, Option<Stop>), Stop> {
         let edges = mesh.edges();
         let mut deltas = BTreeMap::new();
         for (&v, &p) in &mesh.points {
@@ -542,7 +547,14 @@ impl Reference {
                 if !supported(q) {
                     continue 'step;
                 }
-                moved = moved.max(norm2(minus(q, p)).sqrt());
+                // Discount re-projection noise only on a quiet tangent step.
+                if norm2(scale(delta, alpha)).sqrt() > 1e-6 * target
+                    || (0..3).any(|i| {
+                        (p[i] - q[i]).abs() > f64::from(f32::EPSILON) * p[i].abs().max(q[i].abs())
+                    })
+                {
+                    moved = moved.max(norm2(minus(q, p)).sqrt());
+                }
                 trial.points.insert(v, q);
             }
             if mesh
@@ -660,7 +672,7 @@ impl Reference {
                     break;
                 }
             };
-            let (moved, reduced) = match self.relax(&mut trial, tolerance) {
+            let (moved, reduced) = match self.relax(&mut trial, tolerance, target) {
                 Ok(d) => d,
                 Err(why) => {
                     stop = why;
@@ -718,6 +730,9 @@ fn nearest(surface: &[closest::Triangle], p: Point) -> (Point, f64) {
 fn sample_error(source: &[closest::Triangle], target: &[closest::Triangle]) -> f64 {
     let mut worst = 0f64;
     for t in source {
+        if target.contains(t) {
+            continue;
+        }
         for bary in [
             [1., 0., 0.],
             [0., 1., 0.],

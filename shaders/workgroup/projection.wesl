@@ -155,12 +155,20 @@ fn weights(t: SourceTriangle, p: vec3f) -> vec3f {
     return interior(ca,-bc,starts.z,w.y/square).yzx;
 }
 
+// Bound the local displacement before adding the absolute coordinate.
+// On Metal, reassociating anchor + (u*x + v*y) as (anchor + u*x) + v*y
+// can lose both increments on a translated face.
+fn anchored(origin: vec3f, u: vec3f, v: vec3f, x: f32, y: f32) -> vec3f {
+    let delta = clamp(u*x + v*y, min(vec3f(),min(u,v)), max(vec3f(),max(u,v)));
+    return origin + delta;
+}
+
 // The largest weight determines the anchor, so an exact unit weight
 // returns the corresponding corner with no coordinate cancellation.
 fn interpolate(t: SourceTriangle, w: vec3f) -> vec3f {
-    if w.x >= max(w.y,w.z) { return t.a + ((t.b-t.a)*w.y + (t.c-t.a)*w.z); }
-    if w.y >= w.z { return t.b + ((t.c-t.b)*w.z + (t.a-t.b)*w.x); }
-    return t.c + ((t.a-t.c)*w.x + (t.b-t.c)*w.y);
+    if w.x >= max(w.y,w.z) { return anchored(t.a,t.b-t.a,t.c-t.a,w.y,w.z); }
+    if w.y >= w.z { return anchored(t.b,t.c-t.b,t.a-t.b,w.z,w.x); }
+    return anchored(t.c,t.a-t.c,t.b-t.c,w.x,w.y);
 }
 
 // A roundoff disagreement between region tests can leave a gap at
@@ -207,6 +215,19 @@ fn project(t: SourceTriangle, p: vec3f, face: u32) -> Projection {
 public fn project_triangle(t: SourceTriangle, p: vec3f) -> Projection {
     if !point_supported(p) { return refused(BAD_INPUT); }
     return project(t,p,0u);
+}
+
+// Project an offset relative to the prepared triangle's first corner.
+// Return point in that same frame. Subtract the origin before forming
+// fractional samples. A difference of supported coordinates can reach 2^31.
+public fn project_relative(t: SourceTriangle, offset: vec3f) -> Projection {
+    let bits = bitcast<vec3u>(offset) & vec3u(0x7fffffffu);
+    if any(bits > vec3u(0x4f000000u)) { return refused(BAD_INPUT); }
+    var local = t;
+    local.a = vec3f();
+    local.b = t.b - t.a;
+    local.c = t.c - t.a;
+    return project(local,offset,0u);
 }
 
 // Check the complete range before scanning. Face IDs are relative to

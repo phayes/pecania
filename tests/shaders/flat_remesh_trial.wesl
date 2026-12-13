@@ -25,7 +25,11 @@ import mopmesh::workgroup::remesh_trial::{
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn initialize(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let m = group.x;
-    if m >= arrayLength(&trials) || m >= arrayLength(&requests) { return; }
+    if m >= arrayLength(&trials) { return; }
+    if m >= arrayLength(&requests) {
+        if ctx.index == 0u { trials[m] = Trial(); }
+        return;
+    }
     if ctx.index == 0u {
         let r = requests[m];
         trials[m] = topology_trial(bitcast<f32>(r.x),r.y,r.z);

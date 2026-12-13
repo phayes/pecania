@@ -18,7 +18,7 @@ pub fn cross(a: Point, b: Point) -> Point {
     })
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Triangle {
     points: [Point; 3],
     normal: Point,

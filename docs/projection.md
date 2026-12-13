@@ -60,9 +60,13 @@ edge determines the other two weights. This avoids amplifying the
 effect of weight errors along a narrow face. If rounding leaves a gap
 between regions or an out-of-range weight, compare the three closed
 segments in the triangle plane. That removes the common perpendicular
-distance, which can hide differences between nearby edges. Reconstruct the point relative to the corner of greatest
-weight. An exact corner then returns that original point. The CPU
-reference projects onto the plane first. If outside, it minimizes
+distance, which can hide differences between nearby edges. Reconstruct
+the point relative to the corner of greatest weight. Bound the displacement
+by the local triangle box before adding the anchor. This keeps small
+increments together on translated faces. An exact corner returns the
+original point. For a query already relative to the first corner,
+`project_relative(t, offset)` returns a point in that same local frame.
+The CPU reference projects onto the plane first. If outside, it minimizes
 over all three sides and chooses the smallest squared distance.
 
 The scan visits faces in ascending order and replaces a hit only at
@@ -117,8 +121,8 @@ oblique triangles. The [single-triangle tests](../tests/niffer/flat_projection.t
 also cover winding reversal, translated coordinates and the relative
 altitude cutoff.
 
-On an Apple M1 Max with Metal, all 25,510 queries returned the expected
-status, including 25,468 hits. The test requires exact face IDs except
+On an Apple M1 Max with Metal, all 25,515 queries returned the expected
+status, including 25,473 hits. The test requires exact face IDs except
 for 60 queries near shared vertices and edges of a folded fan. For those,
 check that the chosen face is within 10⁻⁶ of the optimal distance relative
 to the fixture scale and compare the result to f64 on that face. For
@@ -133,7 +137,7 @@ near 1/3600. These results apply to the fixtures only.
 
 | Faces | Position | Squared distance | Weight |
 |---|---:|---:|---:|
-| Ordinary | 3.41 × 10⁻⁷ | 8.85 × 10⁻⁷ | 5.93 × 10⁻⁷ |
+| Ordinary | 2.81 × 10⁻⁷ | 8.85 × 10⁻⁷ | 5.93 × 10⁻⁷ |
 | Narrow | 7.46 × 10⁻⁸ | 1.33 × 10⁻⁷ | 1.58 × 10⁻⁴ |
 
 ## Project a whole mesh in WESL

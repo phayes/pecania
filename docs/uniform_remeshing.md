@@ -48,8 +48,8 @@ one edit of each kind per trial, using the result of the preceding edit.
    Optionally check the sampled errors below.
 5. Publish the whole trial or keep the previous mesh, counts and
    progress. Stop on the iteration budget or when a round changes no
-   topology and moves every point by at most `1e-6 h` at the full half
-   step. If only a reduced step is that small, keep the previous mesh
+   topology and every point is quiet at the first attempt (factor 0.5).
+   Use the [same motion threshold](#evaluate-projected-motion-in-wesl) on CPU and GPU. If only a reduced step is that small, keep the previous mesh
    and report the blocking check. Stationary can include violations,
    for example an oversized protected diagonal.
 
@@ -254,3 +254,71 @@ three edits. The test also forces an intervening revision change, a
 short claim binding after a split, a split at the last usable revision
 and a sparse ID counter. It reads back the accepted topology separately
 and verifies that failed trials leave it unchanged.
+
+## Evaluate projected motion in WESL
+
+Capture the original triangles once, before editing. Require a nonempty
+reference with every face usable. A degenerate original face makes the
+remeshing pass return `BAD_REFERENCE`. After a private
+topology trial, use the [motion pass](../shaders/workgroup/remesh_motion.wesl)
+to decide whether the updated topology and new positions can be used
+together. The [consumer shader](../tests/shaders/flat_remesh_motion.wesl)
+shows the dispatches and bindings. It pairs with the
+[Metal test](../tests/support/remesh_motion.rs).
+
+1. Initialize one 64-byte `Evaluation` per mesh from the completed
+   `Trial` and the original `SurfaceReport`. Use `projected_trial(t, s)`
+   for projection and orientation checks alone. Use
+   `sampled_trial(t, s, tolerance, limit)` to require an additional
+   two-way distance check. Supply a positive, normal finite f32 tolerance
+   in position units. The limit caps both face counts separately.
+2. Call `relax_trial` in one group per mesh, with one scratch word per
+   lane. Bind the post-edit positions and pins for reading. Write to a
+   separate position array. A free vertex uses the area-weighted normal
+   and mean neighbor displacement. Project it to the original, including
+   a new split vertex even when no motion is attempted. Preserve every
+   fourth component and keep all pins unchanged. Check every new face
+   against its orientation just after the topology edits. Each attempt
+   scans all original faces once per free vertex.
+3. For sampled trials bind one 64-byte prepared triangle per live working
+   face for writing in step 2. Rebind for reading in `assess_trial`.
+   The query uses seven samples per face in each direction. It performs
+   up to `14 × original faces × trial faces` triangle tests per attempt.
+   Reserve this pass for small meshes. Projection alone needs only a
+   dummy prepared binding and can skip this dispatch.
+4. Repeat steps 2 and 3 twice more. Every attempt starts from the same
+   post-edit positions. The motion factors are 0.5, 0.25 and 0. A
+   singular tangent plane stops immediately. A rejected displacement
+   or distance test can retry. Terminal slots ignore extra attempts.
+
+Only `ACCEPTED` and `STATIONARY` make the new position rows usable.
+Use the motion and distance fields only for those results. Stationary
+requires no topology edits and every vertex quiet at the first attempt
+(factor 0.5). A vertex is quiet if its displacement is at most `1e-6 h`
+or its intended tangent step is that small and every coordinate changed
+by at most one f32 epsilon times the larger of its two absolute values.
+A directed step of a single representable increment still counts when
+it exceeds the target-relative threshold.
+`changed` adds the `MOTION` bit to the trial edit flags if any vertex
+exceeds both thresholds. `max_motion` records the full displacement
+including rounding noise.
+
+`DEVIATION` and `UNSAFE` retain the preceding
+accepted snapshot, including when only an effectively zero step fits.
+Discard the candidate on every refusal. Check for a missing topology
+trial, failed or stale capture, short buffers or scratch, bad tolerance
+and a face count over the sampling limit. Keep the working snapshot,
+reference and all bindings exclusive until the last dispatch. Reports
+identify a topology revision and a source field generation. They cannot
+detect arbitrary writes to the underlying buffers.
+
+For an accepted sampled trial, `to_original` measures samples on the
+candidate and `from_original` measures samples on the original. As in
+[CGAL's approximate symmetric distance](https://doc.cgal.org/latest/Polygon_mesh_processing/),
+the larger of the two determines acceptance. Compute the samples
+relative to the first corner of each target triangle and compare linear
+distances. This avoids rounding a world-space midpoint off a translated
+face and squaring tiny distances to zero. Identical ordered triangles
+have zero error. Other comparisons remain subject to f32 rounding.
+The sample set can miss
+surface detail. In particular, a pass does not certify a Hausdorff bound.

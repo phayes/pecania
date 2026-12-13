@@ -10,6 +10,7 @@ fn downstream_shader_can_link_packaged_library() {
         "flat_projection",
         "flat_remesh",
         "flat_remesh_trial",
+        "flat_remesh_motion",
         "flat_greedy",
         "flat_compact",
         "flat_retire",
@@ -25,6 +26,7 @@ fn downstream_shader_can_link_packaged_library() {
         validate(&compile_consumer(name, false));
     }
     validate(&compile_consumer("flat_remesh", true));
+    validate(&compile_consumer("flat_remesh_motion", true));
     for name in [
         "generated",
         "contract",

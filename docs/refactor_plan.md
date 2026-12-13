@@ -665,8 +665,11 @@ an acceleration structure.
 
 The [CPU reference](uniform_remeshing.md) uses one target per mesh.
 On the GPU the [topology trial](uniform_remeshing.md#apply-a-topology-trial-in-wesl)
-selects and applies each split, collapse and flip in turn. Next add
-tangential relaxation and check the projected result before publication. [CGAL's remeshing sequence](https://doc.cgal.org/6.2/PMP_Remeshing/group__PMP__local__remeshing__grp.html)
+selects and applies each split, collapse and flip in turn. The
+[motion pass](uniform_remeshing.md#evaluate-projected-motion-in-wesl)
+checks orientation and optional surface samples after tangential relaxation
+and projection. Next establish the numerical contract, then publish
+accepted rounds and repeat within the budget. [CGAL's remeshing sequence](https://doc.cgal.org/6.2/PMP_Remeshing/group__PMP__local__remeshing__grp.html)
 is a reference for the phases. State which edges can change, when to project back
 to the source surface and how to prevent opposite edits from oscillating.
 Bound the iteration count. Preserve seams, sharp features and caller locks

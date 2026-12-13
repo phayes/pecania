@@ -14,7 +14,7 @@ const SHORTAGE: u32 = 6;
 const STALE: u32 = 7;
 const EXHAUSTED: u32 = 8;
 const INVALID_INPUT: u32 = 9;
-const SPARE: Counts = Counts {
+pub(super) const SPARE: Counts = Counts {
     vertices: 1,
     edges: 3,
     faces: 2,
@@ -28,7 +28,7 @@ fn canonical(mut v: [u32; 3], chart: u32) -> ([u32; 3], u32) {
     (v, chart)
 }
 
-fn folded() -> Case {
+pub(super) fn folded() -> Case {
     let points: Vec<_> = (0..20)
         .map(|i| {
             let x = f64::from(i % 5) - 2.;
@@ -48,7 +48,7 @@ fn folded() -> Case {
 
 // The first component splits. The center of the second component
 // collapses, moving the just-created tail vertex into the vacated row.
-fn split_then_move() -> Case {
+pub(super) fn split_then_move() -> Case {
     let mut c = Case::new(
         Mesh::new(
             &[
@@ -181,7 +181,7 @@ fn trials_move_labels_features_and_fresh_vertices_with_topology() {
         let marks = storage(&device, "segments", &segments);
         let materials = storage(&device, "charts", &charts);
         let input = storage(&device, "requests", &requests);
-        let kernel = |name| {
+        let kernel = |name: &str| {
             Kernel::new(
                 &device,
                 &module,
@@ -189,33 +189,12 @@ fn trials_move_labels_features_and_fresh_vertices_with_topology() {
                 Some(WorkgroupConfig::linear(lanes).with_scratch_words(scratch)),
             )
         };
-        let prepare = kernel("initialize").bind(&[
-            (0, &mesh),
-            (1, &trials),
-            (5, &locks),
-            (6, &marks),
-            (9, &origin),
-            (12, &materials),
-            (13, &input),
-        ]);
-        let choose = kernel("choose").bind(&[
-            (0, &mesh),
-            (1, &trials),
-            (8, &pos),
-            (9, &origin),
-            (10, &locks),
-            (11, &marks),
-        ]);
-        let edit = kernel("edit").bind(&[
-            (0, &mesh),
-            (1, &trials),
-            (2, &claims),
-            (3, &pos),
-            (4, &origin),
-            (5, &locks),
-            (6, &marks),
-            (7, &materials),
-        ]);
+        let [prepare, choose, edit] = bind(
+            kernel,
+            [
+                &mesh, &trials, &claims, &pos, &origin, &locks, &marks, &materials, &input,
+            ],
+        );
         let invalidate = kernel("invalidate").bind(&[(0, &mesh), (13, &input)]);
         let mut encoder = device.create_command_encoder(&Default::default());
         encoder.copy_buffer_to_buffer(&accepted, 0, &mesh, 0, accepted.size());
@@ -403,4 +382,51 @@ fn trials_move_labels_features_and_fresh_vertices_with_topology() {
             );
         }
     }
+}
+
+// Binding order follows the application's edit kernel. Bind the same
+// attributes for reading during selection and writing during application.
+pub(super) fn bind(
+    kernel: impl Fn(&str) -> Kernel,
+    [
+        mesh,
+        trials,
+        claims,
+        pos,
+        origin,
+        locks,
+        marks,
+        materials,
+        input,
+    ]: [&wgpu::Buffer; 9],
+) -> [app::Pass; 3] {
+    let prepare = kernel("initialize").bind(&[
+        (0, mesh),
+        (1, trials),
+        (5, locks),
+        (6, marks),
+        (9, origin),
+        (12, materials),
+        (13, input),
+    ]);
+    let choose = kernel("choose").bind(&[
+        (0, mesh),
+        (1, trials),
+        (8, pos),
+        (9, origin),
+        (10, locks),
+        (11, marks),
+    ]);
+    let edit = kernel("edit").bind(&[
+        (0, mesh),
+        (1, trials),
+        (2, claims),
+        (3, pos),
+        (4, origin),
+        (5, locks),
+        (6, marks),
+        (7, materials),
+    ]);
+
+    [prepare, choose, edit]
 }

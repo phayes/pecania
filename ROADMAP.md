@@ -62,8 +62,10 @@ publishes only complete meshes. [Rust callers](docs/projection.md#reuse-a-surfac
 can reuse a capture across edits. The [serial remesher](docs/uniform_remeshing.md)
 measures shape loss in both directions. The [GPU selector](docs/uniform_remeshing.md#select-one-edit-in-wesl)
 chooses an edit per mesh. A [topology trial](docs/uniform_remeshing.md#apply-a-topology-trial-in-wesl)
-carries protected geometry through compaction. Next relax, project and
-check each trial before publication. The [smoothing comparison](docs/smoothing_comparison.md)
+carries protected geometry through compaction. The [motion pass](docs/uniform_remeshing.md#evaluate-projected-motion-in-wesl)
+relaxes and projects a trial and checks both directions of surface error.
+Next establish the numerical contract before publishing remeshing rounds.
+The [smoothing comparison](docs/smoothing_comparison.md)
 showed why a local quality check matters even when aggregate error improves.
 After 3.5c, complete [Phase 3.6](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
 before Checkpoint B decides whether to resume general device work. The
@@ -660,6 +662,8 @@ describe the workloads in delivery order.
     Check every lane against a serial search, including protected edges.
   - [x] [Apply all three edits on a private mesh](docs/uniform_remeshing.md#apply-a-topology-trial-in-wesl).
     Preserve chart boundaries, marks and vertex IDs across row moves.
+  - [x] [Evaluate projected motion before publication](docs/uniform_remeshing.md#evaluate-projected-motion-in-wesl).
+    Check face orientation and optional two-way surface samples after each attempt.
   - [ ] Combine splits, collapses, flips, tangential relaxation and
     projection with uniform lengths, bounded work and protected geometry.
   - [ ] Measure edge lengths, triangle quality, surface deviation, capacity
