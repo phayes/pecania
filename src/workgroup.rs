@@ -41,6 +41,7 @@ mod flip;
 #[cfg(all(test, feature = "workgroup-gpu"))]
 pub(crate) mod harness;
 mod inspection;
+mod pair;
 mod prepared;
 mod relax;
 mod remeshing;
@@ -60,6 +61,7 @@ pub use distance::{DistanceHit, DistanceJob, Region};
 pub use faces::{FaceGeometry, FaceReport};
 pub use flip::{FlipProgress, FlipReport};
 pub use inspection::{InspectionReport, InspectionStage, SurfaceTopology};
+pub use pair::{PairJob, PairReport, PairStatus};
 pub use prepared::{PointJob, PreparedReport, QueryHit, QueryStatus};
 pub use relax::{RelaxationReport, RelaxationStop};
 pub use remeshing::{RemeshingQuality, RemeshingReport, RemeshingStop};

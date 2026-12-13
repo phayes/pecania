@@ -1,4 +1,5 @@
 //! Immutable snapshot, optional source identities and a Nibe index.
+mod pair;
 mod solid;
 use super::{
     BatchLayout, DEFAULT_LANES, Defaults, GpuBatch, Input, Operation, Positions, ReferenceSurface,
@@ -8,6 +9,7 @@ use super::{
 use crate::workgroup::{
     BoxJob, BoxReport, ContactReport, PointJob, PreparedReport, QueryHit, RayHit, RayJob,
 };
+pub use pair::Intersections;
 pub use solid::PreparedSolid;
 use std::sync::Arc;
 
@@ -23,8 +25,10 @@ pub(super) enum Stage {
     Contacts,
     Solid,
     Distance,
+    Candidates,
+    Cuts,
 }
-pub(super) const STAGE_COUNT: usize = Stage::Distance as usize + 1;
+pub(super) const STAGE_COUNT: usize = Stage::Cuts as usize + 1;
 
 impl Stage {
     pub(super) fn entry(self) -> &'static str {
@@ -37,6 +41,8 @@ impl Stage {
             Self::Raycast => "prepared_raycast",
             Self::Overlaps => "prepared_overlaps",
             Self::Contacts => "prepared_contacts",
+            Self::Cuts => "prepared_cuts",
+            Self::Candidates => "prepared_candidates",
             Self::Distance => "prepared_distance",
             Self::Solid => "prepared_solid",
         }
@@ -47,6 +53,10 @@ impl Stage {
             Self::Distance => {
                 include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_distance.wgsl"))
             }
+            Self::Candidates => {
+                include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_candidates.wgsl"))
+            }
+            Self::Cuts => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_cuts.wgsl")),
             Self::Begin => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_begin.wgsl")),
             Self::Gather => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_gather.wgsl")),
             Self::Plan => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_plan.wgsl")),
@@ -64,6 +74,8 @@ impl Stage {
     pub(super) fn slots(self) -> u64 {
         match self {
             Self::Begin => 1,
+            Self::Cuts => 8,
+            Self::Candidates => 8,
             Self::Distance => 7,
             Self::Solid => 7,
             Self::Gather => 7,

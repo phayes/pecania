@@ -117,8 +117,8 @@ limits and refusal cases. A rounded coordinate alone cannot identify a cut.
 
 ### 3.6c. Intersection curves and corefinement
 
-Accept two closed, oriented solid boundaries in a common coordinate
-frame. Query B's tree once per triangle box in A. Keep pairs even if
+[Intersect two prepared solids](intersection_curves.md) in a common
+coordinate frame. Query B's tree for each triangle box in A. Keep pairs even if
 both mesh-local face IDs are identical. The self-query duplicate filter
 would drop valid pairs here. Count, scan and emit bounded pair ranges.
 Evaluate [Nibe's prefix sums](https://github.com/phayes/nibe/blob/97f8c66/docs/tutorial/scan.md)

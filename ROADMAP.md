@@ -723,6 +723,9 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
 - [ ] **3.6c. [Intersection curves and corefinement](docs/roadmap_mopmesh_sdf.md#36c-intersection-curves-and-corefinement).**
   Find candidate pairs with the BVH. Expose shared curves, resolve
   coplanar overlap and split both surfaces using the same cut identities.
+  - [x] [Count candidate pairs and expose shared intersection curves](docs/intersection_curves.md)
+    with source identities in Rust and WESL.
+  - [ ] Triangulate both faces with shared constraints and validate the result.
 - [ ] **3.6d. [Region classification and direct mesh Booleans](docs/roadmap_mopmesh_sdf.md#36d-region-classification-and-direct-mesh-booleans).**
   Label connected faces with caller-defined edge barriers. Reuse one
   prepared pair for union, intersection, both differences and XOR in

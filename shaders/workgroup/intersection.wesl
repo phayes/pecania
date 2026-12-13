@@ -19,6 +19,8 @@ public struct CutVertex {
     point: RationalPoint,
     on_a: u32,
     on_b: u32,
+    // Set by the batch pass when source IDs are available.
+    key: vec2u,
 }
 
 // Lexicographic order. For a coplanar area use common edge masks to
@@ -100,15 +102,15 @@ fn pierce(out: ptr<function,TriangleCut>, u: GridFace, v: GridFace, reverse: boo
         if sign_i128(a) == 0i {
             let m = corner_mask(v,p,axis);
             if m == 0u { continue; }
-            hit = CutVertex(grid_corner(p),1u << i,m);
+            hit = CutVertex(grid_corner(p),1u << i,m,vec2u(0xffffffffu));
         } else {
             let b = plane_value(v.p[0],v.p[1],v.p[2],q);
             if sign_i128(a)*sign_i128(b) != -1i { continue; }
             let m = piercing_mask(v,p,q);
             if m == 0u { continue; }
-            hit = CutVertex(edge_crossing(p,q,a,b),edge_mask(i),m);
+            hit = CutVertex(edge_crossing(p,q,a,b),edge_mask(i),m,vec2u(0xffffffffu));
         }
-        if reverse { hit = CutVertex(hit.point,hit.on_b,hit.on_a); }
+        if reverse { hit = CutVertex(hit.point,hit.on_b,hit.on_a,hit.key); }
         if !insert_vertex(out,hit) { return false; }
     }
     return true;
@@ -130,7 +132,7 @@ fn overlay(out: ptr<function,TriangleCut>, u: GridFace, v: GridFace) -> bool {
             let s = line_value(c,d,a);
             let t = line_value(c,d,b);
             if sign_i128(s)*sign_i128(t) != -1i { continue; }
-            let hit = CutVertex(edge_crossing(p,q,s,t),edge_mask(i),edge_mask(j));
+            let hit = CutVertex(edge_crossing(p,q,s,t),edge_mask(i),edge_mask(j),vec2u(0xffffffffu));
             if !insert_vertex(out,hit) { return false; }
         }
     }

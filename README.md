@@ -1037,6 +1037,8 @@ to check topology, [self-intersections](docs/triangle_contact.md) and
 orientation, including cavities. Query containment and signed distance
 at individual points with `solid.signed_distance(&jobs, count)?`.
 Check each result for unresolved cases.
+[Intersect two solids](docs/intersection_curves.md) to obtain shared
+points, segments and coplanar areas before choosing a Boolean operation.
 
 ### Remesh toward a target edge length
 

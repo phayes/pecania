@@ -5,6 +5,8 @@
 mod app;
 #[path = "support/cut_reference.rs"]
 mod oracle;
+#[path = "support/prepared_pairs.rs"]
+mod pairs;
 use mopmesh::wgpu;
 use oracle::{P, Point, Tri, reference, valid};
 const GRID: [u32; 3] = [150; 3];

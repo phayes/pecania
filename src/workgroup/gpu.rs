@@ -42,7 +42,7 @@ pub use faces::{FacePass, FaceQuery};
 mod growth;
 mod legalize;
 mod prepared;
-pub use prepared::PreparedSolid;
+pub use prepared::{Intersections, PreparedSolid};
 pub use prepared::{OverlapPass, Preparation, PreparedStorage, PreparedSurface};
 mod readback;
 mod relax;
@@ -621,6 +621,8 @@ impl Operation {
             Self::Prepared(prepared::Stage::Contacts) => super::ContactReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Solid) => super::SolidReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Distance) => super::DistanceHit::BYTES / 4,
+            Self::Prepared(prepared::Stage::Candidates) => super::PairReport::BYTES / 4,
+            Self::Prepared(prepared::Stage::Cuts) => super::PairReport::BYTES / 4,
             Self::Prepared(_) => super::PreparedReport::BYTES / 4,
             Self::CaptureSurface => SurfaceReport::WORDS,
             Self::ProjectVertices => ProjectionReport::WORDS,
@@ -654,9 +656,12 @@ impl Operation {
             Self::Prepared(prepared::Stage::Gather) => {
                 48 + (4 * u64::from(lanes)).next_multiple_of(16)
             }
-            Self::Prepared(prepared::Stage::Contacts | prepared::Stage::Solid) => {
-                32 + (4 * u64::from(lanes)).next_multiple_of(16)
-            }
+            Self::Prepared(
+                prepared::Stage::Contacts
+                | prepared::Stage::Solid
+                | prepared::Stage::Candidates
+                | prepared::Stage::Cuts,
+            ) => 32 + (4 * u64::from(lanes)).next_multiple_of(16),
             Self::Prepared(_) => 0,
             Self::Simplify(Stage::Prepare | Stage::Finish) | Self::PublishProjection => 0,
             Self::Simplify(_) | Self::Boundaries | Self::Components | Self::RelaxStep => {
@@ -680,7 +685,11 @@ impl Operation {
         let config = WorkgroupConfig::linear(lanes);
         match self {
             Self::Prepared(
-                prepared::Stage::Gather | prepared::Stage::Contacts | prepared::Stage::Solid,
+                prepared::Stage::Gather
+                | prepared::Stage::Contacts
+                | prepared::Stage::Solid
+                | prepared::Stage::Candidates
+                | prepared::Stage::Cuts,
             ) => config.with_scratch_words(lanes),
             Self::Prepared(_) => config,
             Self::Remesh(stage) => {
@@ -1135,6 +1144,8 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Prepared(prepared::Stage::Raycast),
         Operation::Prepared(prepared::Stage::Overlaps),
         Operation::Prepared(prepared::Stage::Contacts),
+        Operation::Prepared(prepared::Stage::Cuts),
+        Operation::Prepared(prepared::Stage::Candidates),
         Operation::Prepared(prepared::Stage::Distance),
         Operation::Prepared(prepared::Stage::Solid),
         Operation::ProjectVertices,
