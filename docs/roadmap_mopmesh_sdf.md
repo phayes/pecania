@@ -78,7 +78,8 @@ failure isolation and a measured comparison with the scan.
 
 ### 3.6b. Robust intersection predicates and constructions
 
-Set the numerical contract before building curves. A predicate decides
+[The WESL implementation](cut_constructions.md) defines the numerical
+contract before building curves. A predicate decides
 whether features cross or touch. A construction identifies the shared
 point and lets us order it along an edge. Both must stay consistent
 across the two operands. [CGAL's kernel guidance](https://doc.cgal.org/6.2/PMP_Boolean_operations/index.html)

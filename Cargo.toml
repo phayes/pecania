@@ -160,6 +160,10 @@ name = "flat_solid"
 required-features = ["workgroup-gpu"]
 
 [[test]]
+name = "flat_cuts"
+required-features = ["workgroup-gpu"]
+
+[[test]]
 name = "flat_contact"
 required-features = ["workgroup-gpu"]
 

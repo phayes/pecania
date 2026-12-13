@@ -717,9 +717,9 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
   - [x] Test [closest-feature pseudonormals](docs/solid_queries.md#compare-nearest-feature-signs)
     against independent references.
     Leave persistent mesh-to-SDF baking unscheduled.
-- [ ] **3.6b. [Robust intersection predicates and constructions](docs/roadmap_mopmesh_sdf.md#36b-robust-intersection-predicates-and-constructions).**
-  Prove crossing, contact, identity and ordering decisions before
-  retriangulation. Test distinct cuts that round to the same `f32`.
+- [x] **3.6b. [Robust intersection predicates and constructions](docs/roadmap_mopmesh_sdf.md#36b-robust-intersection-predicates-and-constructions).**
+  [Construct and order shared cuts](docs/cut_constructions.md) with
+  integer arithmetic. Detect distinct cuts that round to the same `f32`.
 - [ ] **3.6c. [Intersection curves and corefinement](docs/roadmap_mopmesh_sdf.md#36c-intersection-curves-and-corefinement).**
   Find candidate pairs with the BVH. Expose shared curves, resolve
   coplanar overlap and split both surfaces using the same cut identities.

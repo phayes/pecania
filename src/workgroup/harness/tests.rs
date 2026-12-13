@@ -1165,6 +1165,7 @@ fn flat_export_wgsl() {
     write("flat_endpoint.wgsl", &link_test_shader("flat_endpoint"));
     write("flat_projection.wgsl", &link_test_shader("flat_projection"));
     write("flat_contact.wgsl", &link_test_shader("flat_contact"));
+    write("flat_cuts.wgsl", &link_test_shader("flat_cuts"));
     write(
         "flat_prepared_bench.wgsl",
         &link_test_shader("flat_prepared_bench"),

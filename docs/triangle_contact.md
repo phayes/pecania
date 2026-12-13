@@ -32,8 +32,8 @@ filter also prevents an exact decision.
 Use Nibe's [integer orientation predicates](https://github.com/phayes/nibe/blob/97f8c66/shaders/geom/predicates.wesl)
 and [segment test](https://github.com/phayes/nibe/blob/97f8c66/shaders/geom/triangle.wesl).
 The triple product uses wide integer arithmetic. No rounded constructed
-point participates in the decision. Constructing, ordering and
-publishing cut vertices are separate steps.
+point participates in the decision. [Constructing and ordering cut
+vertices](cut_constructions.md) precedes any publication.
 
 ## Adjacency
 

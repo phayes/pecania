@@ -1,0 +1,73 @@
+import mopmesh::workgroup::projection::source_triangle;
+import mopmesh::workgroup::intersection::triangle_cut;
+import mopmesh::workgroup::rational::{RationalPoint,rounded_point,ordered_output,projected_turn};
+
+struct Job {
+    a: array<vec4f,3>,
+    b: array<vec4f,3>,
+    units: vec3u,
+}
+struct Sample {
+    point: RationalPoint,
+    masks: vec2u,
+    unused: vec2u,
+    rounded: vec3f,
+    ok: u32,
+}
+struct Result {
+    header: vec4u,
+    samples: array<Sample,6>,
+}
+@group(0) @binding(0) var<storage, read> jobs: array<Job>;
+@group(0) @binding(1) var<storage, read_write> results: array<Result>;
+
+@compute @workgroup_size(64)
+fn check(@builtin(global_invocation_id) pos: vec3u) {
+    let i = pos.x;
+    if i >= arrayLength(&jobs) { return; }
+    let job = jobs[i];
+    let u = source_triangle(job.a[0].xyz,job.a[1].xyz,job.a[2].xyz);
+    let v = source_triangle(job.b[0].xyz,job.b[1].xyz,job.b[2].xyz);
+    let cut = triangle_cut(u,v,job.units);
+    results[i].header = vec4u(cut.kind,cut.count,cut.coplanar,0u);
+    for (var j = 0u; j < cut.count; j++) {
+        let sample = cut.vertices[j];
+        let p = rounded_point(sample.point,job.units);
+        results[i].samples[j] = Sample(sample.point,vec2u(sample.on_a,sample.on_b),vec2u(),p.xyz,u32(p.ok));
+    }
+}
+
+// Compare pairs of exact points, including cuts made on other faces.
+struct Pair {
+    a: RationalPoint,
+    b: RationalPoint,
+    units: vec3u,
+}
+@group(0) @binding(2) var<storage, read> pairs: array<Pair>;
+@group(0) @binding(3) var<storage, read_write> orders: array<vec4u>;
+
+@compute @workgroup_size(64)
+fn order(@builtin(global_invocation_id) pos: vec3u) {
+    let i = pos.x;
+    if i >= arrayLength(&pairs) { return; }
+    let p = pairs[i];
+    let o = ordered_output(p.a,p.b,p.units);
+    orders[i] = vec4u(bitcast<u32>(o.order),o.status,
+        bitcast<u32>(rounded_point(p.a,p.units).xyz.x),bitcast<u32>(rounded_point(p.b,p.units).xyz.x));
+}
+
+struct Triple {
+    p: array<RationalPoint,3>,
+}
+@group(0) @binding(4) var<storage, read> triples: array<Triple>;
+@group(0) @binding(5) var<storage, read_write> turns: array<vec4i>;
+
+@compute @workgroup_size(64)
+fn turn(@builtin(global_invocation_id) pos: vec3u) {
+    let i = pos.x;
+    if i >= arrayLength(&triples) { return; }
+    let t = triples[i];
+    for (var k = 0u; k < 3u; k++) {
+        turns[i][k] = projected_turn(t.p[0],t.p[1],t.p[2],k);
+    }
+}

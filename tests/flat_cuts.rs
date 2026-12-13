@@ -1,0 +1,513 @@
+//! Compare exact cut geometry, source features and rounding with an
+//! independent CPU enumeration of halfspace intersections.
+#[path = "../examples/support/workgroup.rs"]
+#[allow(dead_code, unused_imports)]
+mod app;
+#[path = "support/cut_reference.rs"]
+mod oracle;
+use mopmesh::wgpu;
+use oracle::{P, Point, Tri, reference, valid};
+const GRID: [u32; 3] = [150; 3];
+const PERM: [[usize; 3]; 6] = [
+    [0, 1, 2],
+    [1, 2, 0],
+    [2, 0, 1],
+    [2, 1, 0],
+    [1, 0, 2],
+    [0, 2, 1],
+];
+
+fn run(shader: &str, data: &[u32], rows: usize, width: usize) -> Vec<u32> {
+    let (device, queue) = app::device();
+    assert!(mopmesh::geometry_pipeline_options(&[]).metal_strict_math);
+    let code = app::shader_from(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shaders"),
+        "flat_cuts",
+    );
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("exact intersections"),
+        source: wgpu::ShaderSource::Wgsl(code.into()),
+    });
+    let kernel = app::Kernel::new(&device, &module, shader, None);
+    let args = app::storage(&device, "exact input", data);
+    let result = app::storage(&device, "exact output", &vec![0xdeadbeefu32; rows * width]);
+    let base = match shader {
+        "check" => 0,
+        "order" => 2,
+        "turn" => 4,
+        _ => unreachable!(),
+    };
+    let pass = kernel.bind(&[(base, &args), (base + 1, &result)]);
+    let mut e = device.create_command_encoder(&Default::default());
+    pass.encode(&mut e, (rows as u32).div_ceil(64));
+    app::finish(&device, &queue, e, &[&result])
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Case {
+    a: Tri,
+    b: Tri,
+    units: [u32; 3],
+}
+impl Case {
+    fn pack(self, out: &mut Vec<u32>) {
+        for p in self.a.into_iter().chain(self.b) {
+            out.extend(Point { xyz: p, d: 1 }.rounded(self.units));
+            out.push(0);
+        }
+        out.extend(self.units);
+        out.push(0);
+    }
+}
+fn suite() -> Vec<Case> {
+    let a = [[0, 0, 0], [6, 0, 0], [0, 6, 0]];
+    let mut cases = Vec::new();
+    for (x, y) in [
+        (a, a),
+        (a, [[1, 1, 0], [2, 1, 0], [1, 2, 0]]),
+        (a, [[3, 0, 0], [7, 0, 0], [4, -1, 0]]),
+        (a, [[6, 0, 0], [5, -4, 0], [6, -3, 0]]),
+        (a, [[0, 0, 0], [6, 0, 0], [4, 3, 2]]),
+        (a, [[1, -1, 0], [1, 3, 0], [2, 2, 4]]),
+        (a, [[2, 2, 0], [7, 1, 1], [0, 4, 2]]),
+        (a, [[1, 2, -2], [2, 3, 1], [0, 3, 3]]),
+        (a, [[2, 2, -3], [8, 8, 6], [5, 11, 3]]),
+        (a, [[6, 1, 0], [3, 8, -2], [5, 10, 7]]),
+        (
+            [[0, 4, 0], [-4, -3, 0], [4, -3, 0]],
+            [[0, -5, 0], [-4, 2, 0], [4, 2, 0]],
+        ),
+        (
+            [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+            [[0, 0, -1], [1, 0, 1], [0, 1, -1]],
+        ),
+    ] {
+        for (s, t) in [(x, y), (y, x)] {
+            for u in PERM {
+                for v in PERM {
+                    cases.push(Case {
+                        a: u.map(|i| s[i]),
+                        b: v.map(|i| t[i]),
+                        units: GRID,
+                    });
+                }
+            }
+        }
+    }
+    let mut seed = 1942751u32;
+    let mut next = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        i128::from((seed >> 16) % 17) - 8
+    };
+    for i in 0..1200 {
+        let mut face = || loop {
+            let t = std::array::from_fn(|_| {
+                let (x, y, z) = (next(), next(), next());
+                match i % 5 {
+                    0 => [x, y, 3 * x - 2 * y + 1],
+                    1 => [2, y, z],
+                    2 => [x, -5, z],
+                    _ => [x, y, z],
+                }
+            });
+            if valid(t) {
+                break t;
+            }
+        };
+        let a = face();
+        let b = face();
+        cases.push(Case {
+            a,
+            b,
+            units: if i % 5 == 4 && i % 2 == 0 {
+                [151, 149, 148]
+            } else {
+                GRID
+            },
+        });
+    }
+    for shift in 1..=22 {
+        cases.push(Case {
+            a,
+            b: [[0, 0, -1], [6, 0, 1], [0, 6, -1]],
+            units: [150, 150, 150 - shift],
+        });
+    }
+    cases
+}
+
+fn integer(row: &[u32]) -> i128 {
+    let bytes: [u8; 16] = bytemuck::cast_slice(&row[..4]).try_into().unwrap();
+    i128::from_le_bytes(bytes)
+}
+fn decode_point(row: &[u32]) -> Point {
+    let xyz: P = std::array::from_fn(|i| integer(&row[4 * i..]));
+    let d = integer(&row[12..]);
+    assert!(d > 0);
+    Point { xyz, d }
+}
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn triangles_match_halfspace_reference() {
+    let mut cases = suite();
+    let fixture = |y| Case {
+        a: [[1, 0, 0], [2, 0, 0], [1, 0, 1]],
+        b: [[1, -4194304, -1], [1, -4194304, 1], [2, y, 0]],
+        units: [150, 128, 150],
+    };
+    cases.push(fixture(3 * 4194304));
+    cases.push(fixture(3 * 4194304 + 1));
+    let mut rows = Vec::new();
+    for c in &cases {
+        c.pack(&mut rows);
+    }
+    let got = run("check", &rows, cases.len(), 148);
+    let mut counts = [0; 7];
+    let mut regression = Vec::new();
+    for (index, (row, c)) in got.as_chunks::<148>().0.iter().zip(&cases).enumerate() {
+        let (flat, hits) = reference(c.a, c.b);
+        counts[hits.len()] += 1;
+        let header = [
+            1 + hits.len().min(3) as u32,
+            hits.len() as u32,
+            u32::from(flat),
+        ];
+        assert_eq!(row[..3], header, "pair {index} {c:?}");
+        for (v, (p, m)) in row[4..].as_chunks::<24>().0.iter().zip(hits) {
+            let raw = decode_point(v);
+            assert_eq!(raw.reduced(), p, "{c:?}");
+            assert_eq!(v[16..18], m, "{c:?}");
+            assert_eq!(v[23], 1);
+            assert_eq!(v[20..23], p.rounded(c.units), "{c:?}");
+            if index >= cases.len() - 2 && p.xyz[2] == 0 {
+                regression.push(raw);
+            }
+        }
+    }
+    eprintln!(
+        "{} triangle pairs by intersection size {counts:?}",
+        cases.len()
+    );
+    assert!(counts.iter().all(|&n| n > 0));
+    assert_eq!(regression.len(), 2);
+    assert_eq!(
+        regression[0].reduced(),
+        Point {
+            xyz: [5, 0, 0],
+            d: 4
+        }
+    );
+    assert_eq!(
+        regression[1].reduced(),
+        Point {
+            xyz: [20971521, 0, 0],
+            d: 16777217
+        }
+    );
+    let a = regression[0];
+    let b = regression[1];
+    let frame = [150, 128, 150];
+    let result = orders(&[(a, b, frame), (b, a, frame), (a, a.reduced(), frame)]);
+    let x = 1.25f32.to_bits();
+    assert_eq!(result, [[1, 3, x, x], [u32::MAX, 3, x, x], [0, 1, x, x]]);
+}
+
+fn orders(pairs: &[(Point, Point, [u32; 3])]) -> Vec<[u32; 4]> {
+    let mut data = Vec::new();
+    for &(a, b, units) in pairs {
+        for p in [a, b] {
+            for v in p.xyz.into_iter().chain([p.d]) {
+                data.extend(
+                    v.to_le_bytes()
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .copied()
+                        .map(u32::from_le_bytes),
+                );
+            }
+        }
+        data.extend(units);
+        data.push(0u32);
+    }
+    run("order", &data, pairs.len(), 4)
+        .as_chunks::<4>()
+        .0
+        .to_vec()
+}
+
+fn xpoint(n: i128, d: i128) -> Point {
+    Point { xyz: [n, 0, 0], d }
+}
+
+// Compare via continued fractions without widening into a 256-bit integer.
+// Euclidean quotients handle an initially negative numerator as well.
+fn compare(a: Point, b: Point) -> i32 {
+    let (mut a, mut b, mut c, mut d) = (a.xyz[0], a.d, b.xyz[0], b.d);
+    let mut sign = 1;
+    loop {
+        let (q, r) = (a.div_euclid(b), c.div_euclid(d));
+        if q != r {
+            return sign * (q - r).signum() as i32;
+        }
+        let (x, y) = (a.rem_euclid(b), c.rem_euclid(d));
+        if x == 0 || y == 0 {
+            return sign * (x - y).signum() as i32;
+        }
+        (a, b, c, d) = (b, x, d, y);
+        sign = -sign;
+    }
+}
+
+// Scale a ratio to 24 bits with host integer division and remainder.
+// 95 denominator bits plus 24 significant bits fit a positive i128.
+fn nearest(p: Point, unit: u32) -> u32 {
+    let n = p.xyz[0].abs();
+    if n == 0 {
+        return 0;
+    }
+    let mut e = p.d.leading_zeros() as i32 - n.leading_zeros() as i32;
+    if (n << (-e).max(0)) < (p.d << e.max(0)) {
+        e -= 1;
+    }
+    let u = n << (23 - e).max(0);
+    let v = p.d << (e - 23).max(0);
+    let (mut q, r) = (u / v, u % v);
+    if r * 2 > v || (r * 2 == v && q % 2 == 1) {
+        q += 1;
+    }
+    let sign = u32::from(p.xyz[0] < 0) << 31;
+    sign | (((e + 126 + unit as i32 - 150) as u32) * (1 << 23) + q as u32)
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn wide_products_rounding_and_refusals() {
+    let mut pairs = Vec::new();
+    let mut state = 73497523u128;
+    let mut random = || {
+        state = state
+            .wrapping_mul(0x2360ed051fc65da44385df649fccf645)
+            .wrapping_add(1);
+        (state >> 33) as i128 | 1
+    };
+    for i in 0..1024 {
+        let d = random();
+        let e = random();
+        let k = if i % 3 == 0 {
+            -(1 << 30) + 1
+        } else {
+            (1 << 30) - 2
+        };
+        let a = xpoint(k * d + random() % d, d);
+        let b = xpoint(k * e + random() % e, e);
+        pairs.push((a, b, GRID));
+        pairs.push((xpoint(random() % d, d), xpoint(random() % e, e), GRID));
+        // Cross products differing by one, easily lost by rounding.
+        let t = d.max(3);
+        pairs.push((xpoint(k * t + 1, t), xpoint(k * (t - 1) + 1, t - 1), GRID));
+    }
+    for i in [0, 1, 2, 3, 0x7fffff] {
+        let x = 2 * ((1i128 << 23) + i) + 1;
+        let s = 1i128 << 24;
+        pairs.push((xpoint(x, s), xpoint(-x, s), GRID));
+    }
+    let last = pairs.len();
+    pairs.push((xpoint(1, 1 << 94), xpoint(0, 1), [118; 3])); // minimum normal
+    pairs.push((xpoint(1, 1 << 94), xpoint(0, 1), [117; 3])); // below minimum
+    pairs.push((xpoint(1, 0), xpoint(0, 1), GRID));
+    for q in [
+        xpoint(0, 1 << 125),
+        xpoint(1, -2),
+        xpoint(i128::MIN, 2),
+        xpoint(1 << 125, 1),
+    ] {
+        pairs.push((q, xpoint(0, 1), GRID));
+    }
+    // Would round up to the smallest normal if subnormals were allowed.
+    pairs.push((xpoint((1 << 26) - 1, 1 << 26), xpoint(0, 1), [24; 3]));
+    let got = orders(&pairs);
+    for (&(a, b, _), &row) in pairs[..last].iter().zip(&got) {
+        let cmp = compare(a, b);
+        let (x, y) = (nearest(a, 150), nearest(b, 150));
+        let status = if cmp != 0 && x == y { 3 } else { 1 };
+        assert_eq!(row, [cmp as u32, status, x, y], "{a:?} {b:?}");
+    }
+    assert_eq!(got[last], [1, 1, 0x00800000, 0]);
+    assert_eq!(got[last + 1], [1, 2, 0, 0]);
+    assert_eq!(got[last + 2], [0, 2, 0, 0]);
+    assert!(got[last + 3..].iter().all(|v| v[1..] == [2, 0, 0]));
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn large_determinants_and_lossy_frames() {
+    let l = (1 << 30) - 64;
+    let a = [[0, 0, 0], [l, 0, 0], [0, l, 0]];
+    let b = [[l / 2, 0, -l], [l / 2, 0, l], [l / 2, l, 0]];
+    let mut input = Vec::new();
+    for sign in [1, -1] {
+        let reflect = |[x, y, z]: P| [sign * x, y, z];
+        Case {
+            a: a.map(reflect),
+            b: b.map(reflect),
+            units: [149; 3],
+        }
+        .pack(&mut input);
+    }
+    let simple = Case {
+        a: [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+        b: [[0, 1, 0], [1, 0, 1], [0, 1, 1]],
+        units: GRID,
+    };
+    for k in 0..7 {
+        let start = input.len();
+        simple.pack(&mut input);
+        match k {
+            0 => input[start + 24] = 151, // Can't represent 1
+            1 => input[start + 25] = 120, // Too many bits
+            2 => input[start] = 1,        // Subnormal
+            3 => input[start] = f32::NAN.to_bits(),
+            4 => input[start] = 1f32.to_bits(), // repeated corner
+            5 => input[start + 24] = u32::MAX,
+            _ => {
+                input[start + 8] = 2f32.to_bits();
+                input[start + 9] = 0;
+            }
+        }
+    }
+    let got = run("check", &input, 9, 148);
+    for (i, row) in got.as_chunks::<148>().0.iter().enumerate() {
+        if i >= 2 {
+            assert_eq!(row[..3], [5, 0, 0]);
+            continue;
+        }
+        assert_eq!(row[..3], [3, 2, 0]);
+        for j in 0..2 {
+            let p = decode_point(&row[4 + j * 24..]);
+            assert!(p.d > 1 << 89);
+            let x = if i == 0 { l / 2 } else { -l / 2 };
+            assert_eq!(
+                p.reduced(),
+                Point {
+                    xyz: [x, j as i128 * l / 2, 0],
+                    d: 1
+                }
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn homogeneous_turns_agree_with_signed_expansion() {
+    let mut state = 91373u128;
+    let mut next = || {
+        state = state
+            .wrapping_mul(0x2360ed051fc65da44385df649fccf645)
+            .wrapping_add(1);
+        state as i128
+    };
+    let mut input = Vec::new();
+    let mut expected = Vec::new();
+    for i in 0..160 {
+        let mut tri: [Point; 3] = std::array::from_fn(|j| {
+            let d = (1 << 94) | ((next() >> 35).abs());
+            // Near the upper limit, exact collinearity and turns that
+            // survive cancellation only at the lowest words.
+            let xyz = if i % 3 == 0 {
+                std::array::from_fn(|k| ((1 << 30) - 7 + j as i128 + k as i128) * d)
+            } else if i % 3 == 1 {
+                std::array::from_fn(|k| ((1 << 30) - 1) * d + i128::from(k == j))
+            } else {
+                std::array::from_fn(|_| next() >> 4)
+            };
+            Point { xyz, d }
+        });
+        if i % 7 == 0 {
+            tri[0].xyz = tri[0].xyz.map(|v| -v);
+        }
+        for order in PERM {
+            let points = order.map(|j| tri[j]);
+            for p in points {
+                for v in p.xyz.into_iter().chain([p.d]) {
+                    input.extend(
+                        v.to_le_bytes()
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .copied()
+                            .map(u32::from_le_bytes),
+                    );
+                }
+            }
+            expected.push(std::array::from_fn::<_, 3, _>(|axis| {
+                oracle::turn(points, axis) as u32
+            }));
+        }
+    }
+    let got = run("turn", &input, expected.len(), 4);
+    for (i, (actual, want)) in got.as_chunks::<4>().0.iter().zip(expected).enumerate() {
+        assert_eq!(actual[..3], want, "triple {i}");
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn tilted_pairs_near_the_grid_bound() {
+    let l = (1 << 30) - 256;
+    let p = [-l, -l, -l];
+    let q = [l, -l, l];
+    let mut input = Vec::new();
+    let units = [149; 3];
+    // In z=x these triangles have a common base and a proper
+    // crossing at the origin with an 8*l^2 denominator.
+    Case {
+        a: [p, q, [-l, l, -l]],
+        b: [p, q, [l, l, l]],
+        units,
+    }
+    .pack(&mut input);
+    // Intersect z=x with an oblique triangle. Signed (z-x) values
+    // are 3l/2, -2l, 3l/4, so the ratios are 3/7 and 8/11.
+    let a = [p, q, [0, l, 0]];
+    let b = [[-l, 0, l / 2], [l, 0, -l], [0, -l, 3 * l / 4]];
+    Case { a, b, units }.pack(&mut input);
+    Case { a: b, b: a, units }.pack(&mut input);
+    let rows = run("check", &input, 3, 148);
+    let grid = |xyz| Point { xyz, d: 1 };
+    let expected = [
+        vec![grid(p), grid([0; 3]), grid(q)],
+        vec![
+            Point {
+                xyz: [-l, 0, -l],
+                d: 7,
+            },
+            Point {
+                xyz: [3 * l, -8 * l, 3 * l],
+                d: 11,
+            },
+        ],
+    ];
+    for (i, r) in rows.as_chunks::<148>().0.iter().enumerate() {
+        let want = &expected[i.min(1)];
+        assert_eq!(r[1] as usize, want.len());
+        let (kind, flat, masks) = match i {
+            0 => (4, 1, &[[1, 1], [6, 5], [2, 2]][..]),
+            1 => (3, 0, &[[7, 3], [7, 6]][..]),
+            _ => (3, 0, &[[3, 7], [6, 7]][..]),
+        };
+        assert_eq!((r[0], r[2]), (kind, flat));
+        for ((v, p), mask) in r[4..].as_chunks::<24>().0.iter().zip(want).zip(masks) {
+            assert_eq!(&v[16..18], mask);
+            let exact = decode_point(v);
+            if i > 0 {
+                assert!(exact.d > 1 << 93);
+            } else if p.xyz == [0; 3] {
+                assert_eq!(exact.d, 8 * l * l);
+            }
+            assert_eq!(exact.reduced(), p.reduced());
+            assert_eq!(v[20..23], p.rounded(units));
+        }
+    }
+}
