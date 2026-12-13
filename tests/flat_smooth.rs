@@ -128,10 +128,13 @@ fn two_steps_and_fresh_normals_from_three_consumers() {
     values[base(5) + 2][0] = 2.;
     values[base(5) + 69] = [3., 8., 1., 77.];
     values[base(6)..base(6) + 3].copy_from_slice(&SQUARE[..3]);
-    let mut locked = vec![0u32; rows];
-    locked[base(1) + 4] = 42;
+    let mut marks = batch.constraints().unwrap();
+    marks.pin_vertex(1, 4).unwrap();
     // A two-sided triangle has no boundary. Hold it for the cancellation test.
-    locked[base(6)..base(6) + 3].fill(1);
+    marks.protect_face(6, 0).unwrap();
+    // Check that application flag values other than one work too.
+    let mut locked = marks.pinned_vertices().as_slice().to_vec();
+    locked[base(1) + 4] *= 42;
     let locks = storage(&device, "locks", &locked);
     let limit = storage(&device, "limit", &[u32::MAX]);
     let drawable = storage(&device, "drawable", &vec![7u32; n]);

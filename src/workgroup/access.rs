@@ -22,6 +22,10 @@ pub enum AccessError {
         a: u32,
         b: u32,
     },
+    PolylineTooShort {
+        mesh: usize,
+        vertices: usize,
+    },
     CornerOutOfRange {
         corner: u32,
     },
@@ -48,6 +52,10 @@ impl fmt::Display for AccessError {
                 limit,
             } => write!(f, "mesh {mesh} {kind:?} {id} is outside 0..{limit}"),
             Self::NoEdge { mesh, a, b } => write!(f, "mesh {mesh} has no edge between {a} and {b}"),
+            Self::PolylineTooShort { mesh, vertices } => write!(
+                f,
+                "mesh {mesh} polyline needs at least two vertices, got {vertices}"
+            ),
             Self::CornerOutOfRange { corner } => {
                 write!(f, "triangle corner {corner} is outside 0..3")
             }
@@ -64,7 +72,12 @@ impl fmt::Display for AccessError {
 
 impl std::error::Error for AccessError {}
 
-fn check_id(mesh: usize, kind: ElementKind, id: u32, limit: u32) -> Result<(), AccessError> {
+pub(super) fn check_id(
+    mesh: usize,
+    kind: ElementKind,
+    id: u32,
+    limit: u32,
+) -> Result<(), AccessError> {
     if id >= limit {
         return Err(AccessError::ElementOutOfRange {
             mesh,
@@ -214,15 +227,24 @@ impl<'a> MeshView<'a> {
         )
     }
 
+    fn oriented_edges(&self, face: u32) -> Result<[u32; 3], AccessError> {
+        check_id(self.mesh, ElementKind::Face, face, self.desc.face_count)?;
+        let first = self.desc.fe as usize + 3 * face as usize;
+        Ok(std::array::from_fn(|i| self.words[first + i]))
+    }
+
+    /// The three local edge IDs in face winding order. Edge i connects
+    /// vertex i of [Self::face_vertices] to the next vertex.
+    pub fn face_edges(&self, face: u32) -> Result<[u32; 3], AccessError> {
+        Ok(self.oriented_edges(face)?.map(|word| word >> 1))
+    }
+
     /// The three local vertex IDs in face winding order, starting at corner zero.
     pub fn face_vertices(&self, face: u32) -> Result<[u32; 3], AccessError> {
-        let d = self.desc;
-        check_id(self.mesh, ElementKind::Face, face, d.face_count)?;
-        let first = d.fe as usize + 3 * face as usize;
         // An oriented edge word is an index of its starting endpoint in EV.
-        Ok(std::array::from_fn(|i| {
-            self.words[d.ev as usize + self.words[first + i] as usize]
-        }))
+        Ok(self
+            .oriented_edges(face)?
+            .map(|word| self.words[self.desc.ev as usize + word as usize]))
     }
 }
 
@@ -235,7 +257,7 @@ fn corner_index(corner: u32) -> Result<usize, AccessError> {
 }
 
 impl BatchLayout {
-    fn descriptor(&self, mesh: usize) -> Result<&MeshDesc, AccessError> {
+    pub(super) fn descriptor(&self, mesh: usize) -> Result<&MeshDesc, AccessError> {
         self.meshes()
             .get(mesh)
             .ok_or(AccessError::MeshOutOfRange { mesh })

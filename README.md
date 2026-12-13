@@ -288,6 +288,49 @@ Use `Batch::from_words` to validate and adopt an existing buffer.
 `check_layout` and `validate_packed` also work on borrowed data with
 explicit claim and edit buffer lengths. See [consumer tests](tests/flat_batch.rs).
 
+### Mark vertices, edges and faces
+
+Use [`batch.constraints()`](src/workgroup/constraints.rs) on a validated
+CPU snapshot. The first argument selects a mesh in the batch. The other
+IDs are local to that mesh. For example, on a seven-column terrain grid
+with diagonals from the top left to the bottom right of each cell,
+
+```rust
+let mut marks = batch.constraints()?;
+marks.pin_vertex(0, 23)?;                       // survey monument
+marks.protect_polyline(0, &[8, 9, 17, 24, 25])?; // road edge
+let edge = batch.mesh(0)?.edge_between(11, 12)?;
+marks.protect_edge(0, edge)?;
+marks.protect_face(0, 2)?;
+```
+
+A face mark protects all three edges. Each marked edge pins both ends.
+Pinning two vertices alone leaves the edge mask unchanged. The fixed-endpoint
+simplification prototype uses only the pins, so it also keeps any other
+edges between pinned vertices. A path
+requires at least two vertices and must follow existing edges in either
+direction. Repeat the first vertex to close it. An invalid ID, a spare
+row or a missing segment returns an error without applying any part of
+that call. If a road crosses triangles, embed it in the mesh first.
+
+These calls prepare three zero-or-one `u32` arrays. The application
+chooses which to upload and bind. Each operation gives the flags meaning.
+
+| Mask | Use |
+|---|---|
+| `marks.pinned_vertices().as_slice()` | [Smoothing](#smooth-a-surface-and-refresh-vertex-normals) takes the uploaded buffer with `.lock(&pins)`. The [3D simplification prototype](docs/surface_simplification.md#protect-a-road) packs these pins into its input rows. |
+| `marks.protected_edges().as_slice()` | [Legalization](#legalize-projected-diagonals) takes `GridAttributes::new(&points).protected_edges(&edges)` and skips those diagonals. |
+| `marks.protected_faces().as_slice()` | A [custom flip policy](#attributes-and-protected-edits) can veto changes to either incident face. |
+
+In WESL read each mask by its own descriptor base plus the local ID,
+or generate it directly on the GPU. A flip policy that also consumes
+vertex flags as incidence locks freezes more than the specified edges.
+Use only the edge mask to preserve selected diagonals during legalization.
+
+The masks include padding and stay separate from topology. Rebuild or
+remap them when edits change row identities. For just one mask or a
+different propagation rule, use the individual value arrays above.
+
 ### Upload and validate with wgpu
 
 Use the default `workgroup-gpu` feature to record validation on the application's device.

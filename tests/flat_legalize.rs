@@ -80,10 +80,10 @@ fn custom_shader_inspects_then_edits_then_reads_the_live_revision() {
     let desc = batch.layout().meshes();
     let mut points = POINTS.repeat(N);
     points[desc[2].vertex_base as usize + 1] = [0, 0];
-    let mut flags = vec![0u32; batch.layout().sizes().rows.edges as usize];
-    flags[(desc[1].edge_base + diagonal(&batch, desc[1])) as usize] = 1;
+    let mut marks = batch.constraints().unwrap();
+    marks.protect_polyline(1, &[0, 2]).unwrap();
     let xy = storage(&device, &points);
-    let locked = storage(&device, &flags);
+    let locked = storage(&device, marks.protected_edges().as_slice());
     let budgets = support::storage(&device, "pass limits", &[1u32; N]);
     let output = storage(&device, &[INVALID; TILE * (N + 1)]);
 

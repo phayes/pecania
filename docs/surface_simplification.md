@@ -42,6 +42,34 @@ stay unchanged. The reference checks the entire boundary and seam edge
 sets after each edit. Original vertex IDs map directly to their current
 representatives, including after repeated contractions.
 
+## Protect a road
+
+The [Rust helper](../README.md#mark-vertices-edges-and-faces) marks a
+polyline of existing edges. The prototype reads only the vertex pins
+for explicit protection. It cannot remove vertices along the road,
+even on a straight section. Each survivor stays in place. Every edge
+between pinned vertices remains, including the unmarked diagonal
+from 17 to 25 across the last bend. Adjacent triangles can still
+change. The GPU carries each pin with its vertex through
+compaction. Use original IDs to identify the surviving segments.
+The helper's original dense edge flags do not track row moves.
+
+The [road test](../tests/flat_decimate.rs) uses a flat seven-by-five
+grid with one material and continuous UVs. A four-segment path turns
+through five interior vertices. With the path pinned, 48 triangles
+became 28. Without it, 18 remained and every road vertex disappeared.
+The [Metal test](../tests/support/greedy.rs) checks every segment by
+its original endpoints and every surviving position, both with serial
+edits and with simultaneous winners. The marked job stops at the
+constraint limit even though its requested face count is zero.
+
+[CGAL’s simplification guide](https://doc.cgal.org/latest/Surface_mesh_simplification/index.html)
+separates preserving an edge from fixing its endpoints. Test both if
+we add new placement rules. [Remeshing along a polyline](https://doc.cgal.org/6.2/PMP_Remeshing/group__PMP__local__remeshing__grp.html)
+is a different policy. Allowing vertices to slide or splitting long
+segments would need explicit opt-in and a rule for carrying feature
+identity to new segments.
+
 ## Ranking and stopping
 
 At the retained endpoint, sum squared distances to the original planes
@@ -209,7 +237,7 @@ cargo test --locked --release --test flat_decimate greedy_winners -- --ignored -
 ```
 
 On the M1 Max, 1, 3 and 64 lanes each agreed with the reference on
-680 directed offers from the initial meshes and the same 40 edits.
+844 directed offers from the initial meshes and the same 50 edits.
 The comparison checks the edit log, costs, stopping reasons, surviving
 IDs, positions, cluster membership and plane counts, scalar values,
 materials and corner UVs. The batch
@@ -217,7 +245,7 @@ includes an odd target, exact planar ties, material and UV seams,
 pins, work limits, a bad plane, a bad UV, a negative weight, a stale
 revision and a short history binding. A separate run with insufficient
 workgroup scratch made no edits. Shortening the scratch allocation for
-only the second round preserved all eight first-round edits. Restoring
+only the second round preserved all nine first-round edits. Restoring
 scratch in later dispatches did not restart those jobs.
 
 ## Concurrent edits in one workgroup
@@ -263,16 +291,16 @@ including an odd target with room for only one edit and a work limit
 of three edits. Each component has its own material and each vertex
 has a distinct scalar and UV. The test guards each temporary segment
 and checks both a zero cap and an allocation one word short on active
-jobs. The M1 Max run checked 968 directed offers on the
+jobs. The M1 Max run checked 1,132 directed offers on the
 initial meshes. The totals below count successful rounds summed over
 meshes. Each bid count includes the surviving orientations of eligible
 edges across those rounds. Winners include those deferred by a cap.
 
 | Per-round cap | Bids | Winners | Edits | Successful rounds | Widest round |
 |---|---:|---:|---:|---:|---:|
-| 1 | 1,353 | 95 | 52 | 52 | 1 |
-| 2 | 922 | 66 | 52 | 37 | 2 |
-| All winners | 814 | 56 | 52 | 33 | 4 |
+| 1 | 1,612 | 112 | 62 | 62 | 1 |
+| 2 | 1,064 | 76 | 62 | 43 | 2 |
+| All winners | 956 | 66 | 62 | 39 | 4 |
 
 These counts establish progress on the fixtures. They do not measure
 GPU time or approximation error. In particular, a relatively costly

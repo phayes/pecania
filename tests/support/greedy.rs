@@ -1,9 +1,9 @@
 //! Exercise serial and concurrent edits in a single workgroup. A single submission
 //! includes strict validation at both ends, diagnostics and all edits.
 use super::{
-    asymmetric,
+    ROAD, asymmetric,
     decimate::{Face, Stop, Surface},
-    disconnected, folded, seamed, sphere,
+    disconnected, road_surface, seamed, sphere,
 };
 use mopmesh::{
     wgpu,
@@ -54,10 +54,6 @@ fn fixtures() -> Vec<Case> {
     for v in &mut pinned.vertices {
         v.pinned = true;
     }
-    let mut planar = folded();
-    for v in &mut planar.vertices {
-        v.position[2] = 0.;
-    }
     let seam = |material| {
         let mut s = seamed(material);
         for (i, v) in s.vertices.iter_mut().enumerate() {
@@ -93,7 +89,6 @@ fn fixtures() -> Vec<Case> {
         Case::new(pinned, 0, 1, 0.),
         Case::new(sphere(), 8, 0, 0.),
         Case::new(sphere(), 5, 0, 0.),
-        Case::new(planar, 0, 20, 0.),
         Case::new(seam(false), 0, 20, 0.0078125),
         Case::new(seam(true), 35, 10, 0.0078125),
         Case::new(turn, 3, 1, 100.),
@@ -139,6 +134,10 @@ fn run(parallel: bool) {
             ],
         );
     }
+    let control = cases.len() - 1;
+    let road = control + 1;
+    cases.insert(control, Case::new(road_surface(false), 0, 20, 0.));
+    cases.insert(road, Case::new(road_surface(true), 0, 20, 0.));
     // These two jobs pass initialization and fail the batch step.
     // Keep the separate short-history case last in the allocation.
     let mut zero_cap = None;
@@ -165,18 +164,29 @@ fn run(parallel: bool) {
         })
         .collect();
     let batch = Batch::build(&inputs).unwrap();
+    // Use the public helper on the padded batch. The CPU oracle set
+    // the expected pins independently from the original vertex IDs.
+    let mut marks = batch.constraints().unwrap();
+    marks.protect_polyline(road, &ROAD).unwrap();
+    // The diagonal across the last bend is not part of the path.
+    let chord = batch.mesh(road).unwrap().edge_between(17, 25).unwrap();
+    assert_eq!(*marks.protected_edges().get(road, chord).unwrap(), 0);
     let sizes = batch.layout().sizes();
     let n = sizes.rows.vertices as usize;
     let mut points = vec![[PAD; 8]; n];
     let mut faces = vec![[PAD; 8]; sizes.rows.faces as usize];
     let mut controls = vec![];
     let mut temporary_words = 1u32;
-    for (c, d) in cases.iter().zip(batch.layout().meshes()) {
+    for (m, (c, d)) in cases.iter().zip(batch.layout().meshes()).enumerate() {
         for (v, p) in c.s.vertices.iter().enumerate() {
             let row = &mut points[d.vertex_base as usize + v];
             row[..3].copy_from_slice(&p.position.map(f32::to_bits));
             row[3] = p.scalar.to_bits();
-            row[4] = u32::from(p.pinned);
+            row[4] = if m == road || m == control {
+                *marks.pinned_vertices().get(m, v as u32).unwrap()
+            } else {
+                u32::from(p.pinned)
+            };
         }
         for (&id, f) in &c.s.faces {
             let row = &mut faces[(d.face_base + id) as usize];
@@ -495,6 +505,20 @@ fn run(parallel: bool) {
                 assert_eq!(row[21] & 1, points[vb + id as usize][4]);
             }
             assert_eq!(ids, expected.owner.iter().copied().collect());
+            if m == road {
+                assert!(d.face_count < initial.face_count);
+                // Dense rows can change. Match the actual surviving edges
+                // by original vertex ID and the positions checked above.
+                // Pins also preserve the unmarked chord in this policy.
+                for &[a, b] in ROAD.array_windows().chain([&[17, 25]]) {
+                    assert!(out.mesh(m).unwrap().edges().iter().any(|pair| {
+                        let ends = pair.map(|v| live[v as usize][20]);
+                        ends == [a, b] || ends == [b, a]
+                    }));
+                }
+            } else if m == control && !late_short {
+                assert!(ROAD.iter().all(|v| !ids.contains(v)));
+            }
             let mut actual = BTreeMap::new();
             for f in 0..d.face_count {
                 let row = rows[fb + f as usize];

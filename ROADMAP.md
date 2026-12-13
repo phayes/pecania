@@ -623,6 +623,9 @@ describe the workloads in delivery order.
     across mixed targets, seam policies and refusal cases.
   - [x] [Compare bounded batches with all compatible winners](docs/surface_simplification.md#concurrent-edits-in-one-workgroup),
     including mixed mesh targets, constraints, work limits and resource failures.
+  - [x] [Mark vertices, edges, faces and polylines](README.md#mark-vertices-edges-and-faces).
+    Check [road edges](docs/surface_simplification.md#protect-a-road) across
+    compaction against an identical mesh with no explicit pins.
   - [ ] Exercise Rust and WESL consumers and compare throughput, surface
     distance and attribute error at matched face counts.
 - [ ] **3.5c. Isotropic remeshing.** First test [bounded projection onto

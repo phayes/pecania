@@ -27,6 +27,13 @@ fn live_ids_exclude_spares_and_keep_corner_order() {
             }
             for (f, face) in rotated.iter().enumerate() {
                 assert_eq!(&mesh.face_vertices(f as u32).unwrap(), face);
+                let sides = mesh.face_edges(f as u32).unwrap();
+                for i in 0..3 {
+                    assert_eq!(
+                        sides[i],
+                        mesh.edge_between(face[i], face[(i + 1) % 3]).unwrap()
+                    );
+                }
             }
             for (a, b) in [(1, 3), (1, 4), (0, 0)] {
                 assert_eq!(
@@ -141,6 +148,14 @@ fn imported_attribute_bases_can_have_gaps_and_different_orders() {
     }
     let batch = Batch::from_words(words).unwrap();
     let layout = batch.layout();
+    let mut marks = batch.constraints().unwrap();
+    marks.protect_face(0, 0).unwrap();
+    assert_eq!(&marks.pinned_vertices().as_slice()[17..], &[1, 1, 1, 0]);
+    assert_eq!(marks.protected_faces().as_slice()[12], 1);
+    for e in batch.mesh(0).unwrap().face_edges(0).unwrap() {
+        assert_eq!(marks.protected_edges().as_slice()[2 + e as usize], 1);
+    }
+    assert!(marks.protect_polyline(2, &[0, 1]).is_err());
     let mut v = layout.vertex_values(0).unwrap();
     let mut e = layout.edge_values(0).unwrap();
     let mut f = layout.face_values(0).unwrap();
@@ -274,6 +289,92 @@ fn imported_edge_order_need_not_follow_face_order() {
     let mesh = imported.mesh(0).unwrap();
     assert_eq!(mesh.edge_between(0, 2).unwrap(), 0);
     assert_eq!(mesh.edge_between(0, 1).unwrap(), 2);
+    let mut marks = imported.constraints().unwrap();
+    marks.protect_polyline(0, &[2, 0, 1]).unwrap();
+    assert_eq!(marks.protected_edges().as_slice(), &[1, 0, 1, 0, 0]);
     assert_eq!(mesh.face_vertices(0).unwrap(), FACES[0]);
     assert_eq!(mesh.face_vertices(1).unwrap(), FACES[1]);
+}
+
+#[test]
+fn protection_marks_only_live_rows_and_validates_the_entire_path_first() {
+    let quad = MeshInput::new(5, &FACES).with_spare(SPARE);
+    let batch = Batch::build(&[quad, quad]).unwrap();
+    let mut marks = batch.constraints().unwrap();
+    let view = batch.mesh(1).unwrap();
+    let edge = |a, b| view.edge_between(a, b).unwrap();
+    marks.pin_vertex(1, 4).unwrap(); // isolated
+    marks.protect_edge(1, edge(0, 3)).unwrap();
+    assert!(matches!(
+        marks.pin_vertex(2, 0),
+        Err(AccessError::MeshOutOfRange { mesh: 2 })
+    ));
+    assert!(marks.pin_vertex(1, 5).is_err());
+    assert!(marks.protect_edge(1, 5).is_err());
+    assert!(marks.protect_face(1, 2).is_err());
+    for path in [&[][..], &[0]] {
+        assert_eq!(
+            marks.protect_polyline(1, path),
+            Err(AccessError::PolylineTooShort {
+                mesh: 1,
+                vertices: path.len()
+            })
+        );
+    }
+    for path in [&[0, 1, 3][..], &[1, 3]] {
+        assert_eq!(
+            marks.protect_polyline(1, path),
+            Err(AccessError::NoEdge {
+                mesh: 1,
+                a: 1,
+                b: 3
+            })
+        );
+    }
+    assert_eq!(
+        marks.protect_polyline(1, &[3, 2, 2]),
+        Err(AccessError::NoEdge {
+            mesh: 1,
+            a: 2,
+            b: 2
+        })
+    );
+    assert!(marks.protect_polyline(1, &[2, 1, 5]).is_err());
+    assert_eq!(
+        marks.pinned_vertices().mesh(1).unwrap(),
+        &[1, 0, 0, 1, 1, 0, 0]
+    );
+    let mut edges = [0; 8];
+    edges[edge(0, 3) as usize] = 1;
+    assert_eq!(marks.protected_edges().mesh(1).unwrap(), &edges);
+    assert_eq!(marks.protected_faces().mesh(1).unwrap(), &[0; 4]);
+
+    // A closed loop in reverse winding, an overlapping segment and a retrace.
+    marks.protect_polyline(1, &[0, 2, 1, 0]).unwrap();
+    marks.protect_polyline(1, &[1, 2]).unwrap();
+    marks.protect_polyline(1, &[0, 1, 0]).unwrap();
+    assert_eq!(
+        marks.pinned_vertices().mesh(1).unwrap(),
+        &[1, 1, 1, 1, 1, 0, 0]
+    );
+    for e in [edge(2, 0), edge(1, 2), edge(0, 1)] {
+        edges[e as usize] = 1;
+    }
+    assert_eq!(marks.protected_edges().mesh(1).unwrap(), &edges);
+    assert_eq!(marks.protected_faces().mesh(1).unwrap(), &[0; 4]);
+    assert_eq!(marks.pinned_vertices().mesh(0).unwrap(), &[0; 7]);
+    assert_eq!(marks.protected_edges().mesh(0).unwrap(), &[0; 8]);
+
+    marks.protect_face(0, 1).unwrap();
+    assert_eq!(marks.protected_faces().mesh(0).unwrap(), &[0, 1, 0, 0]);
+    assert_eq!(
+        marks.pinned_vertices().mesh(0).unwrap(),
+        &[1, 0, 1, 1, 0, 0, 0]
+    );
+    let mut sides = [0; 8];
+    for e in [edge(0, 2), edge(2, 3), edge(3, 0)] {
+        sides[e as usize] = 1;
+    }
+    assert_eq!(marks.protected_edges().mesh(0).unwrap(), &sides);
+    assert_eq!(marks.protected_edges().mesh(1).unwrap(), &edges);
 }

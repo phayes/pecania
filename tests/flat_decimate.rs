@@ -182,6 +182,53 @@ fn folded() -> Surface {
     s
 }
 
+// This road winds across the *interior* of one material with continuous
+// UVs and no geometric crease. Only the explicit pins distinguish it.
+const ROAD: [u32; 5] = [8, 9, 17, 24, 25];
+
+fn road_surface(marked: bool) -> Surface {
+    let mut s = folded();
+    for (id, v) in s.vertices.iter_mut().enumerate() {
+        v.position[2] = 0.;
+        v.pinned = marked && ROAD.contains(&(id as u32));
+    }
+    s
+}
+
+#[test]
+fn road_vertices_and_segments_survive_while_the_rest_simplifies() {
+    let free = road_surface(false);
+    let marked = road_surface(true);
+    for cap in [1, 2, u32::MAX] {
+        let run = |s: &Surface| s.parallel(0, 20, 0., cap, false).result;
+        let control = run(&free);
+        assert!(ROAD.iter().all(|&v| control.owner[v as usize] != v));
+        let result = run(&marked);
+        assert_eq!(result.stop, Stop::Constrained);
+        assert_eq!(result.faces.len(), 28);
+        assert_eq!(control.faces.len(), 18);
+        for &v in &ROAD {
+            assert_eq!(result.owner[v as usize], v);
+        }
+        for &[a, b] in ROAD.array_windows() {
+            assert_eq!(
+                result
+                    .faces
+                    .values()
+                    .filter(|f| f.tri.contains(&a) && f.tri.contains(&b))
+                    .count(),
+                2
+            );
+        }
+        eprintln!(
+            "road, cap {cap}: {} faces became {} with pins, {} without",
+            marked.faces.len(),
+            result.faces.len(),
+            control.faces.len()
+        );
+    }
+}
+
 fn seamed(materials: bool) -> Surface {
     let mut s = folded();
     for face in s
