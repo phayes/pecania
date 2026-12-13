@@ -588,8 +588,10 @@ describe the workloads in delivery order.
   - [x] [Measure cooperative reduction for one long fan per mesh](docs/fan_cache.md),
     including detection, construction and selective rebuilding.
     Leave the public defaults unchanged pending broader workloads.
-  - [ ] Extend the same operators to boundary loops, connected components,
-    manifold diagnostics, cotangent weights and curvature estimates.
+  - [x] [Oriented boundary loops](README.md#follow-boundary-loops) with
+    constant-time successors and a WESL example that counts edges per loop.
+  - [ ] Extend traversal to connected components and manifold diagnostics,
+    then add cotangent weights and curvature estimates.
   - [ ] Evaluate Taubin and tangential smoothing with the same fixed
     vertices, feature constraints and quality checks.
 - [ ] **3.5b. General 3D simplification.** Extend [contractions](docs/collapse.md)

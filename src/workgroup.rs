@@ -30,6 +30,7 @@
 //! by default. Use [`ValidationRules::simplicial`] to reject them.
 mod access;
 mod analysis;
+mod boundary;
 mod build;
 mod faces;
 mod flip;
@@ -39,6 +40,7 @@ mod relax;
 mod smooth;
 pub use access::{AccessError, CornerValues, ElementValues, MeshView};
 pub use analysis::{AnalysisReport, FaceQuality, VertexFeatures};
+pub use boundary::{BoundaryLink, BoundaryReport};
 pub use faces::{FaceGeometry, FaceReport};
 pub use flip::{FlipProgress, FlipReport};
 pub use relax::{RelaxationReport, RelaxationStop};

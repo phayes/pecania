@@ -25,7 +25,9 @@
 //! }
 //! ```
 mod analysis;
+mod boundary;
 pub use analysis::{Analysis, AnalysisPass};
+pub use boundary::BoundaryPass;
 mod build;
 mod defaults;
 pub use build::{BuildPass, TriangleBuffers, TriangleBuilder};
@@ -45,8 +47,9 @@ pub use relax::{Relaxation, RelaxationPass};
 pub use smooth::{NormalsPass, PositionPass, Positions, Smoothing};
 
 use super::{
-    AnalysisReport, Batch, BatchLayout, BuildReport, Counts, FaceReport, LayoutError,
-    LegalizationReport, RelaxationReport, SummaryReport, ValidationReport, VertexReport,
+    AnalysisReport, Batch, BatchLayout, BoundaryReport, BuildReport, Counts, FaceReport,
+    LayoutError, LegalizationReport, RelaxationReport, SummaryReport, ValidationReport,
+    VertexReport,
 };
 use std::fmt;
 use std::sync::Arc;
@@ -425,6 +428,7 @@ impl GpuBatch {
 enum Operation {
     Faces,
     FaceJobs,
+    Boundaries,
     Publish,
     Analyze,
     Frozen,
@@ -443,6 +447,7 @@ impl Operation {
     fn entry(self) -> &'static str {
         match self {
             Self::Publish => "publish",
+            Self::Boundaries => "boundaries",
             Self::Analyze => "analyze",
             Self::Frozen => "relax_frozen",
             Self::Smooth => "relax",
@@ -460,6 +465,7 @@ impl Operation {
     }
     fn source(self) -> &'static str {
         match self {
+            Self::Boundaries => include_str!(concat!(env!("OUT_DIR"), "/flat_boundaries.wgsl")),
             Self::Publish => include_str!(concat!(env!("OUT_DIR"), "/flat_positions.wgsl")),
             Self::Analyze => include_str!(concat!(env!("OUT_DIR"), "/flat_analysis.wgsl")),
             Self::Frozen => include_str!(concat!(env!("OUT_DIR"), "/flat_frozen.wgsl")),
@@ -477,7 +483,7 @@ impl Operation {
     }
     fn slots(self) -> u64 {
         match self {
-            Self::Faces | Self::Publish => 4,
+            Self::Faces | Self::Publish | Self::Boundaries => 4,
             Self::FaceJobs | Self::RelaxFinish => 5,
             Self::Validate(_) => 3,
             Self::Smooth => 7,
@@ -489,6 +495,7 @@ impl Operation {
     fn report_words(self) -> usize {
         match self {
             Self::Analyze => AnalysisReport::WORDS,
+            Self::Boundaries => BoundaryReport::WORDS,
             Self::RelaxStart | Self::RelaxStep => RelaxationReport::WORDS,
             Self::Publish | Self::Smooth | Self::Normals | Self::Frozen | Self::RelaxFinish => {
                 VertexReport::WORDS
@@ -506,7 +513,9 @@ impl Operation {
             Self::Faces | Self::FaceJobs | Self::Publish | Self::RelaxStart | Self::RelaxFinish => {
                 0
             }
-            Self::RelaxStep => 16 + 32 + (4 * u64::from(lanes)).next_multiple_of(16),
+            Self::Boundaries | Self::RelaxStep => {
+                16 + 32 + (4 * u64::from(lanes)).next_multiple_of(16)
+            }
             Self::Smooth | Self::Normals | Self::Analyze | Self::Frozen => {
                 32 + (4 * u64::from(lanes)).next_multiple_of(16)
             }
@@ -527,6 +536,7 @@ impl Operation {
             | Self::Validate(_)
             | Self::Legalize(_) => config,
             Self::Build
+            | Self::Boundaries
             | Self::RelaxStep
             | Self::Smooth
             | Self::Normals
@@ -923,6 +933,7 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Faces,
         Operation::FaceJobs,
         Operation::Publish,
+        Operation::Boundaries,
         Operation::Smooth,
         Operation::Normals,
         Operation::Analyze,

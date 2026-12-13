@@ -495,6 +495,17 @@ remain provisional.
 | Local edit, e.g. `split_initialize` | The admitted owner of disjoint rows | No hidden collective. Finish all admitted work before publication |
 | Collective, e.g. `flip_select` | All lanes, even those with no candidates | Same order in uniform control flow. Pass `ctx` last |
 
+**Implemented boundary example.** A triangular band joins an outer
+pentagon numbered 0 through 4 to an inner one numbered 5 through 9.
+The [consumer test](../tests/flat_boundaries.rs) expects
+`[0, 1, 2, 3, 4]` and `[5, 9, 8, 7, 6]`. A lane can follow the face
+winding with `boundary_next` or a group can label every boundary vertex
+using [`boundary_loops`](../shaders/workgroup/boundary.wesl). The
+[application shader](../examples/shaders/workgroup_boundaries.wesl)
+counts edges at each loop's first vertex. When comparing to a library
+that walks [exterior halfedges](https://geometry-central.net/surface/surface_mesh/boundaries/),
+reverse the traversal direction to follow our incident triangles.
+
 **Aspirational WESL.** Group related queries where a shader author can
 find them. These two local queries operate on a validated mesh without
 workgroup state.

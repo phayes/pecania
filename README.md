@@ -545,6 +545,41 @@ so use WebGPU error handling there and await `copy.readback()`.
 Check any revision you depend on. For a single map
 across multiple buffers, see the [combined copy](examples/legalize.rs).
 
+### Follow boundary loops
+
+For a validated CPU snapshot, `batch.mesh(0)?.boundary_loops()?`
+returns one vector of local vertex IDs per loop. Start at the smallest ID
+and follow the incident triangles' winding. The closing vertex is implicit.
+Loops are ordered by their starts. To follow a single edge in constant
+time, use `boundary_next(v)?`. It returns `None` at an interior or isolated
+vertex.
+
+```rust
+let loops = gpu.boundary_loops()?;
+loops.encode(&mut encoder);
+// A later pass can read loops.links() and loops.reports().
+```
+
+Each live vertex has one [link](src/workgroup/boundary.rs) at
+`vertex_base + v`. Its two u32 values are the loop's first vertex and
+the next vertex, both local IDs. Both are `INVALID` off the boundary.
+After a successful report, `link.first == v` selects exactly one vertex
+per loop. No coordinates are required. The start ID makes no distinction
+between an outer perimeter and a hole.
+
+The query uses one group per mesh, 8 bytes per vertex slot for links,
+another 8 for temporary rows and 24 bytes per mesh for reports. A
+report includes the loop count and total boundary vertex count.
+Check [`boundaries_current`](shaders/workgroup/boundary.wesl) against
+the live topology before reusing links. Rerun after topology changes
+and prepare a new pass after relocation. Position changes alone are fine.
+
+In WESL, [`query::boundary_next`](shaders/workgroup/query.wesl) is
+a local query. Call `boundary::boundary_loops` from all lanes to label
+the entire mesh. The [application shader](examples/shaders/workgroup_boundaries.wesl)
+also counts edges per loop in the same dispatch. The [consumer tests](tests/flat_boundaries.rs)
+check Rust, standalone WESL and the custom count.
+
 ### Compute face geometry
 
 ```rust
@@ -791,6 +826,7 @@ let wgsl = compiler.with_resolver(resolver)
 |---|---|---|---:|
 | `mopmesh::kernels::validate` | `validate` | mesh (read), claims, reports | 22 |
 | `mopmesh::kernels::summary` | `summarize` | mesh (read), reports | 8 |
+| `mopmesh::kernels::boundaries` | `boundaries` | mesh (read), links, temporary links, reports | 6 |
 | `mopmesh::kernels::faces` | `by_mesh` or `by_job` | mesh (read), positions (read), geometry, reports, jobs (read, by_job only) | 4 |
 | `mopmesh::kernels::positions` | `publish` | mesh (read), positions (read), half-open mesh range (read, vec2u), reports | 6 |
 | `mopmesh::kernels::smooth` | `relax` | mesh (read), source (read), source reports (read), destination, factor and walk limit (read), locks (read), destination reports | 6 |
@@ -804,7 +840,7 @@ let wgsl = compiler.with_resolver(resolver)
 | `mopmesh::kernels::legalize` | `legalize` | mesh (write), claims, edits, points (read), protected edges (read), reports | 6 |
 
 Use `mesh_read_only` for every kernel except build and legalize.
-Build, smooth, normals, analysis, frozen and `relax_step` each need one ordinary workgroup scratch
+Build, boundaries, smooth, normals, analysis, frozen and `relax_step` each need one ordinary workgroup scratch
 word per lane and zero-initialized workgroup memory. Publish needs no
 scratch. Supply a u32 walk limit in edges, preceded by an f32 factor
 for relaxation or an f32 cosine for analysis. Legalize takes an optional u32 override at ID
@@ -1604,7 +1640,7 @@ python3 tools/check_consumer.py --gpu --require-tint
 The [consumer check](tools/check_consumer.py) stages tracked sources in
 Cargo's package file list. It reports the Git revision and any local
 edits included in the build. It runs the README's CPU and shader examples,
-links five standalone shader modules and compiles the Rust recording
+links the standalone shader modules and compiles the Rust recording
 snippets and programs. With `--gpu` it runs the summary and legalization
 programs and checks their results.
 The mixed project runs the shader-only project's WGSL against the Rust

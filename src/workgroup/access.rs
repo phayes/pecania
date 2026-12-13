@@ -133,6 +133,55 @@ impl<'a> MeshView<'a> {
             })
     }
 
+    /// Follow the outgoing boundary edge in the winding direction
+    /// of its incident triangle. Interior and isolated vertices have
+    /// no successor. This is a constant-time query.
+    pub fn boundary_next(&self, vertex: u32) -> Result<Option<u32>, AccessError> {
+        let d = self.desc;
+        check_id(self.mesh, ElementKind::Vertex, vertex, d.vertex_count)?;
+        let seed = self.words[d.ve as usize + vertex as usize];
+        if seed == super::INVALID {
+            return Ok(None);
+        }
+        let other = (seed ^ 1) as usize;
+        Ok((self.words[d.ef as usize + other] == super::INVALID)
+            .then(|| self.words[d.ev as usize + other]))
+    }
+
+    /// Collect oriented boundary loops in linear time. Every loop starts
+    /// at its lowest local vertex and omits the repeated closing vertex.
+    /// Loops are sorted by their starts. A closed surface returns none.
+    pub fn boundary_loops(&self) -> Result<Vec<Vec<u32>>, AccessError> {
+        let count = self.desc.vertex_count;
+        let mut visited = Vec::new();
+        visited
+            .try_reserve_exact(count as usize)
+            .map_err(|_| AccessError::Allocation)?;
+        visited.resize(count as usize, false);
+        let mut loops = Vec::new();
+        for first in 0..count {
+            if visited[first as usize] {
+                continue;
+            }
+            let mut v = first;
+            let mut cycle = Vec::new();
+            while !visited[v as usize] {
+                visited[v as usize] = true;
+                let Some(next) = self.boundary_next(v)? else {
+                    break;
+                };
+                cycle.try_reserve(1).map_err(|_| AccessError::Allocation)?;
+                cycle.push(v);
+                v = next;
+            }
+            if !cycle.is_empty() {
+                loops.try_reserve(1).map_err(|_| AccessError::Allocation)?;
+                loops.push(cycle);
+            }
+        }
+        Ok(loops)
+    }
+
     /// The three local vertex IDs in face winding order, starting at corner zero.
     pub fn face_vertices(&self, face: u32) -> Result<[u32; 3], AccessError> {
         let d = self.desc;

@@ -439,7 +439,8 @@ ownership, inputs and failure behavior.
 
 | Operation | Evidence today | Next use to prove |
 |---|---|---|
-| Neighborhood traversal | [Vertex fan walks](../shaders/workgroup/query.wesl) | Gather neighbors for smoothing and curvature |
+| Neighborhood traversal | [Vertex fan walks](../shaders/workgroup/query.wesl) for [smoothing](../tests/flat_smooth.rs) | Gather neighbors for curvature |
+| Boundary traversal | [Face-oriented successors](../shaders/workgroup/query.wesl) and [loop labels](../shaders/workgroup/boundary.wesl) for [edge counts](../tests/flat_boundaries.rs) | Preserve boundary loops through edits |
 | Weighted accumulation | [Area-weighted vertex normals](../shaders/workgroup/smooth.wesl) | Cotangent operators |
 | Feature classification | [Creases and frozen motion locks](../tests/flat_analysis.rs) | Preserve classified features through topology edits |
 | Iterative relaxation | [Single steps](../tests/flat_smooth.rs) and [bounded Jacobi iteration](../tests/flat_relax.rs) | Reuse tangential motion in remeshing |
@@ -538,7 +539,16 @@ also benefits equal meshes on Metal. [Sharing one long fan](fan_cache.md)
 helped all four disc sizes including index construction. Multiple long
 fans, nearly cancelling sums and other adapters still need comparisons.
 
-Next extend traversal to loops and components. Use the validators for
+[Boundary loops](../README.md#follow-boundary-loops) use
+[pointer jumping](https://jshun.csail.mit.edu/6886-s21/lectures/lecture2.pdf#page=39)
+to find a common start. Each round doubles the length covered by each
+vertex's minimum. A shorter loop can wrap and revisit vertices without
+changing its minimum. For V live vertices and B boundary vertices this
+takes O(V log(B + 2)) total work and at most 32 doubling rounds.
+One lane can already follow a single loop using `boundary_next`. The
+collective is useful when every vertex needs its loop's label.
+
+Next extend traversal to connected components. Use the validators for
 diagnostics on untrusted input. Define cotangent and curvature conventions
 before exposing those operators. Compare Taubin and tangential smoothing
 against the first step for shape change, feature drift and cost.

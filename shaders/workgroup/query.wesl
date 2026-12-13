@@ -180,6 +180,22 @@ public fn vertex_is_boundary(mesh: MeshWords, d: MeshDesc, v: u32) -> bool {
     return edge_faces(mesh, d, edge)[1u - (word & 1u)] == INVALID;
 }
 
+// Follow the boundary in incident face winding order. The VE seed
+// of a boundary vertex is its outgoing boundary edge. Interior,
+// isolated and out-of-range vertices have no successor.
+public fn boundary_next(mesh: MeshWords, d: MeshDesc, v: u32) -> u32 {
+    if v >= d.vertex_count { return INVALID; }
+    let seed = vertex_edge(mesh, d, v);
+    let e = seed >> 1u;
+    if e >= d.edge_count { return INVALID; }
+    let side = seed & 1u;
+    let faces = edge_faces(mesh, d, e);
+    if faces[side] >= d.face_count || faces[1u - side] != INVALID { return INVALID; }
+    let ends = edge_vertices(mesh, d, e);
+    let next = ends[1u - side];
+    return select(INVALID, next, ends[side] == v && next < d.vertex_count);
+}
+
 // Returns whether edge `e` has fewer than two faces. An edge at or above the
 // edge count is not on the boundary.
 public fn edge_is_boundary(mesh: MeshWords, d: MeshDesc, e: u32) -> bool {
