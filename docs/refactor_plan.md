@@ -439,7 +439,7 @@ ownership, inputs and failure behavior.
 
 | Operation | Evidence today | Next use to prove |
 |---|---|---|
-| Neighborhood traversal | [Vertex fan walks](../shaders/workgroup/query.wesl) for [smoothing](../tests/flat_smooth.rs) and [curvature](../tests/flat_curvature.rs) | Tangential motion |
+| Neighborhood traversal | [Vertex fan walks](../shaders/workgroup/query.wesl) for [smoothing](../tests/flat_smooth.rs), [tangent planes](../tests/flat_relax.rs) and [curvature](../tests/flat_curvature.rs) | Check incident triangles before 3D contractions |
 | Boundary traversal | [Face-oriented successors](../shaders/workgroup/query.wesl) and [loop labels](../shaders/workgroup/boundary.wesl) for [edge counts](../tests/flat_boundaries.rs) | Preserve boundary loops through edits |
 | Connected components | [Vertex component labels](../shaders/workgroup/components.wesl) and [face counts](../tests/flat_components.rs) | Compare per-component counts after simplification |
 | Manifold diagnostics | [Inspect topology](../shaders/workgroup/inspection.wesl) using validation, boundary loops, components and a [summary](../shaders/workgroup/summary.wesl) | Check that remeshing preserves components, loops and genus |
@@ -616,7 +616,12 @@ also projects a displacement onto the tangent plane. Its centroid
 uses area weights. Keep that option for the remeshing study if uniform
 weights give poor triangle quality.
 
-Next compare all three rules for shape change, feature drift and cost.
+The [three-rule comparison](smoothing_comparison.md) completes 3.5a on
+Metal. On a rippled torus, four Taubin pairs reduced RMS distance to
+the clean surface by 84%. On a clean torus, tangential smoothing
+improved the fifth percentile of triangle quality but the worst
+triangle deteriorated when one vertex was pinned. In 3.5c, test a
+local quality and orientation check alongside projection.
 
 #### 3.5b. Simplify a general 3D surface
 

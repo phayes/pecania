@@ -1,5 +1,9 @@
 # Where smoothing waits
 
+For the later comparison of Laplacian, Taubin and tangential updates
+under matching constraints, see [Which smoothing rule should I use?](smoothing_comparison.md).
+The timings below cover the original Laplacian step and normal queries.
+
 **Apple M1 Max, Metal, 12 December 2026.** Two half steps followed by
 fresh normals took **175.5 µs** on 64 equal meshes and
 **5.64 ms** on 64 uneven meshes. That is a

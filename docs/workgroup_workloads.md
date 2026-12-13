@@ -140,6 +140,8 @@ API can change as we implement them.
   diagnostics](https://vtk.org/doc/nightly/html/classvtkSmoothPolyDataFilter.html),
   we measured drift from the original in addition to motion in the
   last step. A sequence of small steps can still change the shape.
+  The [completed 3.5a comparison](smoothing_comparison.md) adds
+  analytic shape errors and a control that removes a single pin.
 
 ### 3.5b. Simplify a general 3D surface
 

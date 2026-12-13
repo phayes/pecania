@@ -869,6 +869,12 @@ and advance. Record two advances per pair up to the largest requested
 count. A missing step invalidates unfinished meshes. The [tests](tests/flat_relax.rs)
 check interrupted pairs, projection, locks and output versions.
 
+For measured guidance, see the [comparison of smoothing rules](docs/smoothing_comparison.md).
+On the rippled torus, four Taubin pairs reduced RMS distance to the
+clean surface while keeping volume change below 1%. On the clean
+torus, a single pin made the worst triangle much thinner for both
+tangential and Laplacian steps. Check local quality as well as overall shape.
+
 ### Classify features and measure triangle quality
 
 ```rust

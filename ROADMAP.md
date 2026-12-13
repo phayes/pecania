@@ -46,11 +46,11 @@ writing a shader. Both paths use the same public WESL functions. The
 
 ## What I'd like to do next
 
-**Phase 3.5a is in progress.** [Constrained smoothing and refreshed normals](README.md#smooth-a-surface-and-refresh-vertex-normals),
-[feature analysis](README.md#classify-features-and-measure-triangle-quality),
-[surface topology inspection](README.md#inspect-surface-topology)
-and [curvature measurements](docs/curvature.md) run on Metal. Next measure
-how well [Taubin and tangential smoothing](tests/flat_relax.rs) preserve shape and features.
+**Phase 3.5a is complete on Metal. Next is 3.5b, general 3D simplification.**
+Start with [fixed endpoint contractions](docs/refactor_plan.md#35b-simplify-a-general-3d-surface)
+and a sequential reference. Test an odd face target, a folded strip
+with a seam and a fully protected mesh. The [smoothing comparison](docs/smoothing_comparison.md)
+showed why a local quality check matters even when aggregate error improves.
 General device work is paused until Checkpoint B. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
 still needs hardware.
@@ -59,7 +59,7 @@ still needs hardware.
 |---|---|---|
 | 1 | [Phase 4.0 G](docs/workgroup_next.md#g-compare-the-two-runtimes) complete on Metal | G1 measured read-only face geometry. G2 compared flips on fresh, shared inputs and checked every result. |
 | 2 | [Checkpoint A](docs/workgroup_workloads.md) complete | Measured work on Metal and estimated storage. Selected the first applications and test cases. |
-| 3 | [Phase 3.5a](#phase-35-workgroup-algorithms-and-tools) | Analyze a surface, smooth it under constraints and recompute normals from the new positions. |
+| 3 | [Phase 3.5a](#phase-35-workgroup-algorithms-and-tools) complete on Metal | Measured shape error, triangle quality and cost for three constrained smoothing rules with refreshed normals. |
 | 4 | Phase 3.5b | Simplify general 3D meshes to a target budget with explicit feature and attribute policies. |
 | 5 | Phase 3.5c | Remesh toward a target edge length and measure shape and surface error. |
 | 6 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
@@ -573,7 +573,7 @@ describe the workloads in delivery order.
 - [x] **[Checkpoint A](docs/workgroup_workloads.md).** Recorded useful
   sizes, estimated storage and measured progress for independent reads and edits. Reviewed
   five public mesh libraries and selected tests for each application.
-- [ ] **3.5a. Geometry, analysis and smoothing.** Start with [the constrained
+- [x] **3.5a. Geometry, analysis and smoothing.** See [the constrained
   smoothing example](docs/api_design.md#4-smooth-a-surface-and-refresh-its-normals).
   - [x] [Constrained Laplacian steps and area-weighted normals](README.md#smooth-a-surface-and-refresh-vertex-normals)
     pass the [three consumer tests](tests/flat_smooth.rs), including
@@ -602,9 +602,10 @@ describe the workloads in delivery order.
   - [x] [Cotangent weights and curvature](docs/curvature.md) separate
     interior estimates from boundary turn. [Compare with an f64 reference](tests/flat_curvature.rs)
     and use a custom mask to constrain smoothing.
-  - [ ] Evaluate Taubin and tangential smoothing with the same fixed
-    vertices, feature constraints and quality checks. Both [Rust and WESL
-    paths](tests/flat_relax.rs) run on Metal. Compare shapes and cost next.
+  - [x] [Compare Laplacian, Taubin and tangential smoothing](docs/smoothing_comparison.md)
+    with the same constraints. [Rust and WESL tests](tests/flat_relax.rs)
+    cover the motion rules. The Metal study checks every result against
+    an independent reference and includes a control without the pin.
 - [ ] **3.5b. General 3D simplification.** Extend [contractions](docs/collapse.md)
   beyond the [heightfield example](docs/simplification.md). Use quadric
   error metrics (QEM), target face counts and attribute-aware costs.

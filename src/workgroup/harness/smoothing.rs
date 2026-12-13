@@ -10,6 +10,7 @@ use crate::workgroup::{
 use std::f64::consts::TAU;
 use wgpu::util::DeviceExt;
 
+mod comparison;
 mod normal_jobs;
 
 type Point = [f64; 3];
