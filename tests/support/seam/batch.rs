@@ -12,6 +12,8 @@ use mopmesh::workgroup::{
 
 #[path = "batch/profile.rs"]
 mod profile;
+#[path = "batch/shared.rs"]
+mod shared;
 
 #[derive(Debug, PartialEq)]
 struct Row {
@@ -147,10 +149,16 @@ fn prepare(lab: &Lab, shapes: &[Shape], jobs: &[PairJob]) -> Operands {
 
 const CANDIDATES: u32 = 1024;
 
+enum Schedule<'a> {
+    Local,
+    Mixed(&'a rounds::Loops, Box<(Intersections, Refinement)>),
+    Shared(shared::Shared<'a>),
+}
+
 struct Attempt<'a> {
     input: wgpu::Buffer,
     plan: SeamPair,
-    extra: Option<(&'a rounds::Loops, Intersections, Refinement)>,
+    extra: Schedule<'a>,
 }
 
 impl<'a> Attempt<'a> {
@@ -171,22 +179,38 @@ impl<'a> Attempt<'a> {
         let plan = intersections()
             .match_seams(src.slots, rounds::SNAP, policy, None)
             .unwrap();
-        let extra = loops.map(|passes| {
+        let extra = loops.map_or(Schedule::Local, |passes| {
             let cuts = intersections();
             let split = cuts.corefine(src.slots).unwrap();
             assert!(!split.benchmark_index_bound());
-            (passes, cuts, split)
+            Schedule::Mixed(passes, Box::new((cuts, split)))
         });
         Self { input, plan, extra }
     }
 
+    fn shared(
+        lab: &Lab,
+        src: &Operands,
+        jobs: &[PairJob],
+        policy: BooleanCleanup,
+        passes: &'a shared::Passes,
+    ) -> Self {
+        Self {
+            extra: Schedule::Shared(shared::Shared::new(lab, jobs.len() as u32, passes)),
+            ..Self::new(lab, src, jobs, policy, None)
+        }
+    }
+
     fn encode(&self, e: &mut wgpu::CommandEncoder, src: &Operands, op: Op) -> BooleanOutput {
-        let pair = if let Some((passes, cuts, split)) = &self.extra {
-            self.plan.benchmark_loops(e, |e, buffers| {
-                passes.encode(e, buffers, cuts, split);
-            })
-        } else {
-            self.plan.encode(e)
+        let pair = match &self.extra {
+            Schedule::Local => self.plan.encode(e),
+            Schedule::Mixed(passes, buffers) => self.plan.benchmark_loops(e, |e, buffers_in| {
+                passes.encode(e, buffers_in, &buffers.0, &buffers.1);
+            }),
+            Schedule::Shared(work) => {
+                work.encode(e, &self.plan);
+                self.plan.pair()
+            }
         };
         pair.select(op, src.slots + 1400).unwrap().encode(e)
     }
@@ -205,7 +229,10 @@ impl<'a> Attempt<'a> {
         src: &Operands,
         rows: &[Row],
     ) -> Vec<(PairReport, RefinementReport)> {
-        let (_, cuts, split) = self.extra.as_ref().unwrap();
+        let Schedule::Mixed(_, buffers) = &self.extra else {
+            unreachable!()
+        };
+        let (cuts, split) = &**buffers;
         let e = lab.d.create_command_encoder(&Default::default());
         let raw = app::finish(&lab.d, &lab.q, e, &[cuts.reports(), split.reports()]);
         let at = |i: usize| bytemuck::cast_slice::<u32, u8>(&raw[16 * i..][..16]);
@@ -314,23 +341,25 @@ fn public_slots() {
     }
 }
 
+fn collision() -> [Shape; 2] {
+    let [a, b] = early::cavity();
+    [a, b.block([9.125, 7.75, 7.75], [9.5, 8.25, 8.25], false)]
+}
+
 #[test]
 #[ignore = "strict Metal"]
 fn mixed_slots() {
     let mut x = super::Experiment::new();
     let lab = &mut x.lab;
     let passes = rounds::Loops::new(&lab.d);
+    let together = shared::Passes::new(&lab.d);
     let mixed = whole::variant(&lab.d, &["bench_loops"], None);
     let mut policy = whole::policy();
     policy.max_normal_change_degrees = 10.;
     let mut shapes = Vec::new();
     let mut jobs = Vec::new();
     let mut cases = whole::strips::cases();
-    let [a, b] = early::cavity();
-    cases.push((
-        "collision",
-        [a, b.block([9.125, 7.75, 7.75], [9.5, 8.25, 8.25], false)],
-    ));
+    cases.push(("collision", collision()));
     let [a, mut b] = make(4, 3, false);
     for p in &mut b.xyz {
         p[0] += 16.;
@@ -420,17 +449,26 @@ fn mixed_slots() {
         // changes from a partial weld to a full one and back, so stale
         // header tags and piece counts cannot hide on a repeated job.
         let attempt = Attempt::new(lab, &src, &jobs, policy, Some(&passes));
+        let shared = Attempt::shared(lab, &src, &jobs, policy, &together);
         for reverse in [false, true, false] {
             let mut order = jobs.clone();
             if reverse {
                 order.reverse();
             }
             let words = order.iter().map(|j| j.words()).collect::<Vec<_>>();
-            lab.q
-                .write_buffer(&attempt.input, 0, bytemuck::cast_slice(&words));
+            for plan in [&attempt, &shared] {
+                lab.q
+                    .write_buffer(&plan.input, 0, bytemuck::cast_slice(&words));
+            }
             for _ in 0..2 {
                 let rows = attempt.run(lab, &src, &order, op);
                 let residual = attempt.residual(lab, &src, &rows);
+                let same = shared.run(lab, &src, &order, op);
+                shared.check_shared(lab, &src, &same, &residual);
+                shared::compare_rows(lab, &attempt.plan, &shared.plan, &same);
+                for (a, b) in rows.iter().zip(&same) {
+                    a.same(b);
+                }
                 for (i, row) in rows.iter().enumerate() {
                     let j = if reverse { order.len() - 1 - i } else { i };
                     row.same(&expected[j]);
@@ -445,5 +483,48 @@ fn mixed_slots() {
                 }
             }
         }
+    }
+}
+
+// A refused ordinary full split must keep its original verdict instead
+// of publishing NoPair from the masked pass or consuming the old weld.
+#[test]
+#[ignore = "strict Metal"]
+fn shared_capacity() {
+    let mut x = super::Experiment::new();
+    let lab = &mut x.lab;
+    let passes = rounds::Loops::new(&lab.d);
+    let together = shared::Passes::new(&lab.d);
+    lab.runtime = whole::variant(&lab.d, &["bench_loops"], None);
+    let mut shapes = rounds::two_loops(4).to_vec();
+    let slots = shapes.iter().map(|s| s.faces.len() as u32).sum::<u32>();
+    shapes.extend(rounds::two_loops(8));
+    let mut jobs = [PairJob::new(0, 1, 1, 1), PairJob::new(2, 3, 1, 1)];
+    let mut src = prepare(lab, &shapes, &jobs);
+    assert!(src.slots > slots);
+    src.slots = slots + 1; // Force alignment padding at slot one.
+    assert_ne!(src.slots % 4, 0, "slot one must require alignment padding");
+    let separate = Attempt::new(lab, &src, &jobs, whole::policy(), Some(&passes));
+    let shared = Attempt::shared(lab, &src, &jobs, whole::policy(), &together);
+    for big in [1, 0] {
+        let words = jobs.map(|j| j.words());
+        for attempt in [&separate, &shared] {
+            lab.q
+                .write_buffer(&attempt.input, 0, bytemuck::cast_slice(&words));
+        }
+        let reference = separate.run(lab, &src, &jobs, Op::Difference);
+        let residual = separate.residual(lab, &src, &reference);
+        let rows = shared.run(lab, &src, &jobs, Op::Difference);
+        shared.check_shared(lab, &src, &rows, &residual);
+        for (a, b) in reference.iter().zip(&rows) {
+            a.same(b);
+            b.audit();
+        }
+        assert_eq!(rows[big].seam.status, SeamStatus::Limit);
+        assert_eq!(rows[big].fallback.status, R::Capacity);
+        assert_ne!(rows[big].output.status, S::Valid);
+        assert_eq!(residual[1 - big].1.status, R::Verified);
+        assert_eq!(rows[1 - big].output.status, S::Valid);
+        jobs.reverse();
     }
 }

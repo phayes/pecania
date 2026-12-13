@@ -1,5 +1,5 @@
 //! Direct difference of independently captured pairs in one dispatch per
-//! stage. Both modes use the ordinary batch-dependent validation widths.
+//! stage. All modes use the ordinary batch-dependent validation widths.
 use super::super::super::Timer;
 use super::{
     Attempt, Op, PairJob, R, Row, S, SeamStatus, Shape, app, cleanup, make, prepare, rounds,
@@ -11,6 +11,7 @@ enum Kind {
     Full,
     Partial,
     Retry,
+    Collision,
 }
 
 struct Case {
@@ -39,6 +40,7 @@ impl Case {
                 Kind::Full => full.clone(),
                 Kind::Partial => partial.clone(),
                 Kind::Retry => retry.clone(),
+                Kind::Collision => super::collision(),
             });
         }
         (jobs, shapes)
@@ -54,7 +56,10 @@ impl Case {
             let kind = self.pattern[i % self.pattern.len()];
             assert_eq!((a.output.status, b.output.status), (S::Valid, S::Valid));
             assert_eq!(a.seam.status == SeamStatus::Matched, kind == Kind::Full);
-            assert_eq!(b.seam.status == SeamStatus::Matched, kind != Kind::Retry);
+            assert_eq!(
+                b.seam.status == SeamStatus::Matched,
+                matches!(kind, Kind::Partial | Kind::Full)
+            );
             // The same geometry is captured separately for every slot.
             if i < self.pattern.len() {
                 a.audit();
@@ -65,7 +70,14 @@ impl Case {
                 assert!(c.count < a.seam.candidates && b.labels.pieces < a.labels.pieces);
                 assert!((volume(&a.mesh()) - volume(&b.mesh())).abs() < 1e-6);
             } else {
-                assert_eq!(v.status, R::NoPair);
+                assert_eq!(
+                    v.status,
+                    if kind == Kind::Collision {
+                        R::Failed
+                    } else {
+                        R::NoPair
+                    }
+                );
                 a.same_result(b);
             }
         }
@@ -94,6 +106,16 @@ fn difference() {
                     jobs,
                 });
             }
+        }
+        if jobs >= 4 {
+            let mut pattern = vec![Partial; jobs];
+            pattern[0] = Kind::Collision;
+            matrix.push(Case {
+                n: 4,
+                name: "collision",
+                pattern,
+                jobs,
+            });
         }
         matrix.push(Case {
             n: 8,
@@ -150,6 +172,7 @@ fn measure(mut matrix: Vec<Case>) {
     let lab = &mut x.lab;
     let timer = Timer::new(&lab.d);
     let passes = rounds::Loops::new(&lab.d);
+    let together = super::shared::Passes::new(&lab.d);
     let runtimes = [
         lab.runtime.clone(),
         whole::variant(&lab.d, &["bench_loops"], None),
@@ -163,14 +186,18 @@ fn measure(mut matrix: Vec<Case>) {
             lab.runtime = rt.clone();
             prepare(lab, &shapes, &jobs)
         });
+        let vertices = shapes.iter().map(|s| s.xyz.len()).sum::<usize>();
+        let mut policy = whole::policy();
+        if case.pattern.contains(&Kind::Collision) {
+            policy.max_normal_change_degrees = 10.;
+        }
+        let source = |i: usize| &captures[usize::from(i != 0)];
         let attempt = |i: usize| {
-            Attempt::new(
-                lab,
-                &captures[i],
-                &jobs,
-                whole::policy(),
-                (i == 1).then_some(&passes),
-            )
+            if i == 2 {
+                Attempt::shared(lab, source(i), &jobs, policy, &together)
+            } else {
+                Attempt::new(lab, source(i), &jobs, policy, (i == 1).then_some(&passes))
+            }
         };
         // Untimed full readback and extra diagnostics. Drop allocations
         // before measuring fresh attempts, including fresh residuals.
@@ -181,7 +208,13 @@ fn measure(mut matrix: Vec<Case>) {
             let mixed = b.run(lab, &captures[1], &jobs, Op::Difference);
             let reports = b.residual(lab, &captures[1], &mixed);
             case.audit(&control, &mixed, &reports);
-            let rows = [&control, &mixed];
+            let third = attempt(2);
+            let shared = third.run(lab, source(2), &jobs, Op::Difference);
+            let shared_failed = third.check_shared(lab, source(2), &shared, &reports);
+            for (a, b) in mixed.iter().zip(&shared) {
+                a.same(b);
+            }
+            let rows = [&control, &mixed, &shared];
             let pieces = rows.map(|v| v.iter().map(|r| r.labels.pieces).sum::<u32>());
             let faces = rows.map(|v| v.iter().map(|r| r.output.faces).sum::<u32>());
             let candidates = control.iter().map(|r| r.seam.candidates).sum::<u32>();
@@ -198,19 +231,30 @@ fn measure(mut matrix: Vec<Case>) {
             });
             let residual = reports
                 .iter()
-                .filter(|(_, v)| v.status == R::Verified)
+                .filter(|(_, v)| v.status != R::NoPair)
                 .map(|(c, _)| c.count)
                 .sum::<u32>();
-            let checks = rows.map(|v| {
+            let failed = reports
+                .iter()
+                .filter(|(_, v)| v.status == R::Failed)
+                .map(|(_, v)| u64::from(v.checks))
+                .sum::<u64>();
+            let mut checks = rows.map(|v| {
                 v.iter()
                     .map(|r| u64::from(r.seam.contact_checks) + u64::from(r.fallback.checks))
                     .sum::<u64>()
             });
+            checks[1] += failed;
+            checks[2] += shared_failed;
             (
                 pieces,
                 faces,
                 candidates,
-                [remaining[0], remaining[1] + residual],
+                [
+                    remaining[0],
+                    remaining[1] + residual,
+                    remaining[2] + residual,
+                ],
                 checks,
             )
         };
@@ -218,15 +262,19 @@ fn measure(mut matrix: Vec<Case>) {
             if reuse
                 && !(case.jobs == 16
                     && case.n == 4
-                    && matches!(case.name, "partial" | "full" | "varied"))
+                    && matches!(
+                        case.name,
+                        "partial" | "full" | "varied" | "one_retry" | "collision"
+                    ))
             {
                 continue;
             }
-            let cached = reuse.then(|| [attempt(0), attempt(1)]);
-            let mut expected = [Vec::new(), Vec::new()];
+            let cached = reuse.then(|| [attempt(0), attempt(1), attempt(2)]);
+            let mut expected = [Vec::new(), Vec::new(), Vec::new()];
             for k in 0..=repeats {
-                for j in 0..2 {
-                    let i = (j + k + usize::from(reverse)) % 2;
+                for j in 0..3 {
+                    let i = (j + k) % 3;
+                    let i = if reverse { 2 - i } else { i };
                     let start = timer.start();
                     let fresh;
                     let trial = if let Some(pair) = &cached {
@@ -236,7 +284,7 @@ fn measure(mut matrix: Vec<Case>) {
                         &fresh
                     };
                     let mut e = lab.d.create_command_encoder(&Default::default());
-                    let out = trial.encode(&mut e, &captures[i], Op::Difference);
+                    let out = trial.encode(&mut e, source(i), Op::Difference);
                     let plan = &trial.plan;
                     let raw = app::finish(
                         &lab.d,
@@ -266,10 +314,13 @@ fn measure(mut matrix: Vec<Case>) {
                             let kind = case.pattern[slot % case.pattern.len()];
                             assert_eq!(
                                 m.status == SeamStatus::Matched,
-                                kind == Full || (i == 1 && kind == Partial)
+                                kind == Full || (i != 0 && kind == Partial)
                             );
                         }
                         expected[i] = raw;
+                        if i != 0 && !expected[3 - i].is_empty() {
+                            assert_eq!(expected[1], expected[2]);
+                        }
                         continue;
                     }
                     assert_eq!(raw, expected[i]);
@@ -291,18 +342,20 @@ fn measure(mut matrix: Vec<Case>) {
                         t.residual[3],
                         t.residual[4],
                         t.residual[5],
+                        if i == 0 { t.verify } else { t.residual[4] },
+                        if i == 0 { 0. } else { t.verify - t.residual[4] },
                     ]
                     .map(|v| format!("{v:.5}"))
                     .join(",");
                     eprintln!(
-                        "BATCH,{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                        "SHARED,{},{},{},{},{},{},{},{},{},{},{},{},{vertices},{}",
                         case.n,
                         case.name,
                         case.jobs,
                         if reuse { "reuse" } else { "fresh" },
-                        ["local", "mixed"][i],
+                        ["local", "mixed", "shared"][i],
                         k,
-                        captures[i].slots,
+                        source(i).slots,
                         candidates,
                         remaining[i],
                         checks[i],

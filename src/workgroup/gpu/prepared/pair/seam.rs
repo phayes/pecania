@@ -116,6 +116,8 @@ impl SeamReport {
 #[must_use = "encode the pair before selecting a Boolean"]
 pub struct SeamPair {
     intersections: Intersections,
+    #[cfg(feature = "workgroup-bench")]
+    workspace: wgpu::Buffer,
     plan: ReportPass<SeamReport>,
     zip: ReportPass<SeamReport>,
     fallback: Refinement,
@@ -203,6 +205,8 @@ impl Intersections {
         let pair = fallback.classification(resolve.reports())?;
         Ok(SeamPair {
             intersections: self,
+            #[cfg(feature = "workgroup-bench")]
+            workspace: work,
             plan,
             zip,
             fallback,
@@ -252,6 +256,28 @@ impl SeamPair {
             ],
         );
         self.finish(e)
+    }
+    /// Reuse the original cut, split and link buffers across two masked
+    /// attempts. The experiment must restore per-job reports before resolve.
+    #[cfg(feature = "workgroup-bench")]
+    #[doc(hidden)]
+    pub fn benchmark_shared(
+        &self,
+        e: &mut wgpu::CommandEncoder,
+        stages: impl FnOnce(&mut wgpu::CommandEncoder, &Intersections, &Refinement, &wgpu::Buffer),
+    ) -> &PreparedPair {
+        assert!(!self.intersections.candidates.is_empty());
+        assert_eq!(
+            self.intersections.candidates.len(),
+            self.fallback.split.len()
+        );
+        assert!(self.fallback.eligible_contacts.is_none());
+        assert!(!self.fallback.benchmark_index_bound());
+        self.propose(e);
+        stages(e, &self.intersections, &self.fallback, &self.workspace);
+        self.resolve.encode(e);
+        self.pair.encode(e);
+        &self.pair
     }
     fn finish(&self, e: &mut wgpu::CommandEncoder) -> &PreparedPair {
         self.intersections.exact.encode(e);

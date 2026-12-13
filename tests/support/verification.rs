@@ -98,9 +98,8 @@ impl Timer {
             match label.as_str() {
                 "prepared_match" => sample.seam += ms,
                 "prepared_zip" => sample.zip += ms,
-                "prepared_resolve" | "seam_filter" | "seam_merge" | "seam_commit" => {
-                    sample.resolve += ms
-                }
+                "prepared_resolve" | "seam_filter" | "seam_merge" | "seam_commit"
+                | "seam_restore" => sample.resolve += ms,
                 "prepared_rebase" => sample.rebase += ms,
                 "prepared_candidates" => sample.search += ms,
                 "prepared_cuts" => sample.cuts += ms,

@@ -1,5 +1,10 @@
 # 3.6m follow-up. Partial welds in batches
 
+**Follow-up.** [Shared verification](boolean_shared.md) runs known
+full cuts alongside proposed partial welds in the same dispatch.
+It keeps an exact retry available for an actual failure. The timings
+below describe the earlier, separate schedule at `8d840bd`.
+
 **Keep partial welding experimental.** On this Apple M1 Max, retaining
 the primary weld saved time when every pair could use it. One ordinary
 full cut among those pairs reversed the gain at every tested batch
@@ -138,7 +143,7 @@ small partial batch and 84.2 MiB for the larger one.
 Reusing the plans keeps the same reserved payload. It leaves most
 of the difference between modes intact.
 
-## What to try next
+## Design tested in the [follow-up](boolean_shared.md)
 
 Route a known full cut and a proposed partial weld through the same
 cut, split and verification dispatches. A full-cut job would supply all
@@ -229,6 +234,10 @@ retry. The tests require fewer pieces and a volume difference below
 including the rejected partial weld.
 
 ## Reproduce
+
+These two-mode commands describe `8d840bd`. The current harness
+adds Shared as a third mode, includes forced collisions and reuses
+plans for additional cases. See the [current instructions](boolean_shared.md#reproduce).
 
 ```sh
 cargo test --locked --release --features workgroup-bench --test flat_cuts -- \

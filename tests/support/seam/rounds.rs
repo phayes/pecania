@@ -113,24 +113,26 @@ pub(super) struct Loops {
     merge: app::Kernel,
     commit: app::Kernel,
 }
+pub(super) fn loop_kernel(d: &wgpu::Device, name: &str, flags: &[&str]) -> app::Kernel {
+    let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(name),
+        source: wgpu::ShaderSource::Wgsl(super::super::variants(ROOT, name, flags).into()),
+    });
+    app::Kernel::new(
+        d,
+        &module,
+        name,
+        Some(if name == "seam_filter" {
+            WorkgroupConfig::linear(64).with_scratch_words(64)
+        } else {
+            WorkgroupConfig::linear(64)
+        }),
+    )
+}
+
 impl Loops {
     pub(super) fn new(d: &wgpu::Device) -> Self {
-        let kernel = |name: &str| {
-            let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(name),
-                source: wgpu::ShaderSource::Wgsl(app::shader_from(ROOT, name).into()),
-            });
-            app::Kernel::new(
-                d,
-                &module,
-                name,
-                Some(if name == "seam_filter" {
-                    WorkgroupConfig::linear(64).with_scratch_words(64)
-                } else {
-                    WorkgroupConfig::linear(64)
-                }),
-            )
-        };
+        let kernel = |name| loop_kernel(d, name, &[]);
         Self {
             filter: kernel("seam_filter"),
             merge: kernel("seam_merge"),

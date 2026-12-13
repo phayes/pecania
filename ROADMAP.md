@@ -101,9 +101,10 @@ zippering. The [combined experiment](docs/boolean_combined.md) welded
 and the original motion limit. [Independent boundary choices](docs/boolean_strips.md)
 and partial welding then handled 20 of 22 pairs with at least one
 certified weld. The public matcher now uses independent boundaries
-and improved spacing. [Batched partial welds](docs/boolean_batches.md)
-remain experimental because a second verification pass can outweigh
-the savings. At Checkpoint B, include recapture
+and improved spacing. [Shared verification](docs/boolean_shared.md)
+runs known full cuts alongside residual cuts. Partial welding remains
+experimental because a collision can still require a second expensive
+pass. At Checkpoint B, include recapture
 and output checks when comparing the remaining bottlenecks with
 device workloads. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
@@ -884,9 +885,13 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     of up to 32 independent jobs, one workgroup per pair per stage.
     On M1 Max, 32 partial welds saved 18% of wall time. With 31
     partial welds and one ordinary full cut, time rose by 16–17%.
-    Keep this experimental. Test sharing the first subdivision and
-    verification pass between residual and known full cuts before
-    considering promotion.
+  - [x] [Share the first subdivision and verification pass](docs/boolean_shared.md)
+    across known full cuts and partial welds. In a new three-way
+    comparison, the 31 partial welds plus one known full cut took
+    7% less time than production and 20.2–21.5% less than separate
+    verification. Extra buffers fell from 84 MiB to 264 KiB for
+    these 32 pairs. A forced collision in a batch of 16 still added
+    28–29% over production. Keep partial welding experimental.
 - [ ] **Checkpoint B, after 3.6m.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and
