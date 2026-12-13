@@ -17,7 +17,9 @@ use super::{
 use crate::workgroup::{
     BoxJob, BoxReport, ContactReport, PointJob, PreparedReport, QueryHit, RayHit, RayJob,
 };
-pub use pair::{Intersections, PackedSolids, PreparedPair, Refinement};
+pub use pair::{
+    Intersections, PackedSolids, PreparedPair, Refinement, SeamPair, SeamReport, SeamStatus,
+};
 pub use solid::PreparedSolid;
 use std::sync::Arc;
 
@@ -40,6 +42,9 @@ pub(super) enum Stage {
     Classify,
     Select,
     Index,
+    Match,
+    Zip,
+    Resolve,
     Cleanup,
     Repack,
     Certify,
@@ -69,6 +74,9 @@ impl Stage {
             Self::Extract => "prepared_extract",
             Self::Certify => "prepared_certify",
             Self::Index => "prepared_index",
+            Self::Match => "prepared_match",
+            Self::Zip => "prepared_zip",
+            Self::Resolve => "prepared_resolve",
             Self::Cleanup => "prepared_cleanup",
             Self::Repack => "prepared_repack",
             Self::Select => "prepared_select",
@@ -99,6 +107,9 @@ impl Stage {
                 include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_classify.wgsl"))
             }
             Self::Select => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_select.wgsl")),
+            Self::Match => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_match.wgsl")),
+            Self::Zip => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_zip.wgsl")),
+            Self::Resolve => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_resolve.wgsl")),
             Self::Cleanup => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_cleanup.wgsl")),
             Self::Repack => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_repack.wgsl")),
             Self::Index => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_index.wgsl")),
@@ -133,6 +144,9 @@ impl Stage {
             Self::CheckField => 6,
             Self::Extract => 7,
             Self::Certify => 6,
+            Self::Match => 8,
+            Self::Zip => 7,
+            Self::Resolve => 4,
             Self::Index | Self::Cleanup | Self::Repack => 8,
             Self::Select => 8,
             Self::Classify => 8,

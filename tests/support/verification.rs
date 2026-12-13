@@ -73,6 +73,9 @@ impl Timer {
         for (i, label) in t.labels.iter().enumerate() {
             let ms = millis(2 * i, 2 * i + 1);
             match label.as_str() {
+                "prepared_match" => sample.seam += ms,
+                "prepared_zip" => sample.zip += ms,
+                "prepared_resolve" => sample.resolve += ms,
                 "prepared_rebase" => sample.rebase += ms,
                 "prepared_candidates" => sample.search += ms,
                 "prepared_cuts" => sample.cuts += ms,
@@ -109,6 +112,9 @@ impl Timer {
 
 #[derive(Default)]
 struct Sample {
+    seam: f64,
+    zip: f64,
+    resolve: f64,
     cleanup: f64,
     repack: f64,
     wall: f64,

@@ -1,5 +1,8 @@
 # 3.6k. Cleanup during a direct mesh Boolean
 
+For the acceleration path see [early snapping and seam matching](boolean_matching.md).
+This page measures the separate, later cleanup on a selected boundary.
+
 Use this option to remove short cuts and reduce seam detail before
 building and checking the result. The default [Boolean](mesh_booleans.md)
 continues to use the unmodified selected triangles.
@@ -28,8 +31,9 @@ both additional passes and their allocations.
 
 ## Where it runs
 
-The prepared pair retains its exact cuts, verified fragments and region
-labels. Selection orients the requested boundary and welds identical
+In the examples here the prepared pair retains its exact cuts,
+verified fragments and region labels. Selection orients the requested
+boundary and welds identical
 construction keys. [Planning](../shaders/kernels/prepared_cleanup.wesl)
 and [compaction](../shaders/kernels/prepared_repack.wesl) run on this
 private indexed boundary **before its first topology build**. This leaves
@@ -125,7 +129,10 @@ The usual GPU builder and full solid certification run on the actual
 edited coordinates. Only `BooleanStatus::Valid` authorizes mesh or donor
 access. Check both slots for XOR. On refusal the published mesh is empty.
 To recover, issue plain `select` on the same prepared pair. This retry is
-explicit. A [regression test](../tests/support/seam/cleanup.rs) moves
+explicit. If the pair came from [early matching](boolean_matching.md),
+plain selection keeps those earlier edits. Recreate the ordinary pair
+from the original captures to retry without any edits.
+A [regression test](../tests/support/seam/cleanup.rs) moves
 a wall into a nearby sealed void without locally inverting a face. The
 solid check refuses it and the untouched pair still yields the exact
 intersection.

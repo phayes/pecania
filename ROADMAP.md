@@ -72,7 +72,7 @@ adds [prepared point queries](docs/prepared_geometry.md#query-a-snapshot)
 using that same capture. A broader verification sweep remains open.
 The [smoothing comparison](docs/smoothing_comparison.md)
 showed why a local quality check matters even when aggregate error improves.
-[Phases 3.6a–k](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
+[Phases 3.6a–j](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
 are complete on Metal. [Two nine-cut tests](docs/repeated_booleans.md)
 use the published boundary at each step. [Measurements](docs/boolean_benchmarks.md)
 show the cost of single-part cuts, independent batches and validation.
@@ -80,7 +80,8 @@ show the cost of single-part cuts, independent batches and validation.
 1.27 s to 0.24 s on an M1 Max with one workgroup per pair and exact
 predicates. [3.6j](docs/boolean_seams.md) compared indexed verification,
 alignment, welding and seam simplification. [3.6k](docs/boolean_cleanup.md)
-moves protected cleanup inside selection. **Checkpoint B is next.**
+includes protected cleanup during selection. Reopen 3.6k for matching
+before exact intersection construction and fragment verification.
 Include recapture and output checks when comparing the remaining
 bottlenecks with device workloads. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
@@ -96,7 +97,7 @@ still needs hardware.
 | 6 | [Phases 3.6a–h](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs) complete on Metal | Verified direct mesh Booleans, repeated cuts and preparation reuse. Compared extraction, smooth blending and closing. |
 | 7 | [3.6i. Faster direct mesh Booleans](docs/boolean_verification.md) complete on Metal | Balanced fragments in one workgroup, culled distant boxes and measured reuse of prepared solid checks. |
 | 8 | [3.6j. Matched seams](docs/boolean_seams.md) complete on Metal | A known loop saved 27–28% on the larger timed pair. Compare early short-edge removal with postprocessing. |
-| 9 | [3.6k. In-pipeline Boolean cleanup](docs/boolean_cleanup.md) complete on Metal | Keep edits optional. They saved 18–24 ms on the uneven pocket. The dense case improved more with a separate cleanup sweep at higher cost. |
+| 9 | [3.6k. Early matching and Boolean cleanup](docs/boolean_cleanup.md) | Match before cutting. Measure exact cuts and verification avoided as well as end-to-end cost. |
 | 10 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
 | 11 | [Resume Phase 4 if justified](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
 
@@ -782,7 +783,10 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     including unequal loop sizes. Guard creases, orientation and topology.
   - [x] Measure automatic alignment with bounded drift and exact fallback.
     Include discovery, input capture, output checks and failed attempts.
-- [x] **3.6k. [In-pipeline Boolean cleanup](docs/boolean_cleanup.md).**
+- [ ] **3.6k. [Early matching and Boolean cleanup](docs/boolean_cleanup.md).**
+  - [x] [Snap and simplify](docs/boolean_matching.md) before exact subdivision, verify the changed
+    geometry and fall back on unmatched inputs in one workgroup per pair.
+  - [ ] Measure avoided cuts, fragment checks, failures and wall time.
   - [x] In a single workgroup, snap cut points, collapse short segments
     and simplify near-planar cuts before the first output build.
   - [x] Track introduced edges, weld failures and corner donors. Protect

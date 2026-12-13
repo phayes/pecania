@@ -3,24 +3,15 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32,reduce_max_f32};
-import nibe_gpu::geom::predicates::{orient3d_grid,orient2d_grid};
+import super::super::workgroup::edit_guards::{Options,aligned,sign_on,Sample,sample_at,agrees};
 import super::super::workgroup::cleanup::{Row,CleanupReport,following,previous,CUT,NEW,OPEN,SNAP_VERTEX,SNAP_EDGE,SHORT,SIMPLIFY};
 import super::super::workgroup::layout::INVALID;
 import super::super::workgroup::split_face::{FaceSplit,Corner,corner_key};
 import super::super::workgroup::verify_split::{piece_face,piece_local,REVERSED};
 import super::super::workgroup::cuts::{EDGE_ID,FACE_ID};
-import super::super::workgroup::projection::{source_triangle,SourceTriangle,HIT};
-import super::super::workgroup::contact::{grid_face,face_units,planar};
-import super::super::workgroup::dyadic::span_fits;
+import super::super::workgroup::projection::{source_triangle,SourceTriangle};
 import super::super::workgroup::boolean::{BooleanReport,corner,INDEXED};
 import super::super::workgroup::selection::SPLIT;
-
-struct Attributes { words: array<u32,16> }
-struct Options {
-    snap: f32, short_limit: f32, simplify: f32, flat: f32,
-    turn: f32, uv: f32, normal: f32, protect: u32,
-    data: array<Attributes>,
-}
 
 @group(0) @binding(0) var<storage,read> prior: array<BooleanReport>;
 @group(0) @binding(1) var<storage,read> faces: array<FaceSplit>;
@@ -196,29 +187,6 @@ fn link_ok(v: u32, u: u32) -> bool {
     return true;
 }
 
-fn aligned(a: SourceTriangle, b: SourceTriangle, cosine: f32) -> bool {
-    if a.kind!=HIT || b.kind!=HIT { return false; }
-    if cosine < 1. { return dot(normalize(a.area),normalize(b.area))>=cosine; }
-    // Exact zero-angle policy. A dot product can round to one.
-    let units = min(face_units(a),face_units(b));
-    let x = grid_face(a,units);
-    let y = grid_face(b,units);
-    if !x.ok || !y.ok || dot(a.area,b.area)<=0. { return false; }
-    let lo = min(x.p[0],min(x.p[1],x.p[2]));
-    let hi = max(x.p[0],max(x.p[1],x.p[2]));
-    for (var i=0u; i<3u; i++) {
-        if !span_fits(min(lo,y.p[i]),max(hi,y.p[i])) ||
-            orient3d_grid(x.p[0],x.p[1],x.p[2],y.p[i])!=0i { return false; }
-    }
-    return true;
-}
-
-fn sign_on(t: SourceTriangle, axis: u32) -> i32 {
-    let g = grid_face(t,face_units(t));
-    if !g.ok { return 0i; }
-    return orient2d_grid(planar(g.p[0],axis),planar(g.p[1],axis),planar(g.p[2],axis));
-}
-
 fn safe(v: u32,o: Offer) -> bool {
     if o.keep!=INVALID && !link_ok(v,o.keep) { return false; }
     for (var c=head(v); c!=INVALID; c=next(c)) {
@@ -241,31 +209,11 @@ fn safe(v: u32,o: Offer) -> bool {
     return true;
 }
 
-struct Sample {
-    group: u32,
-    uv: vec2f,
-    normal: vec3f,
-}
 fn attr(c: u32,w: vec3f) -> Sample {
-    let a = options.data[row(c)];
-    var s: Sample;
-    s.group = a.words[0];
-    for (var j=0u; j<3u; j++) {
-        let k = 7u+3u*j;
-        s.uv += w[j]*bitcast<vec2f>(vec2u(a.words[1u+2u*j],a.words[2u+2u*j]));
-        s.normal += w[j]*bitcast<vec3f>(vec3u(a.words[k],a.words[k+1u],a.words[k+2u]));
-    }
-    if (origin(c)&REVERSED)!=0u { s.normal = -s.normal; }
-    return s;
+    return sample_at(options.data[row(c)],w,(origin(c)&REVERSED)!=0u);
 }
 fn compatible(a: Sample,b: Sample) -> bool {
-    let d = a.uv-b.uv;
-    // Distinct UVs may have a squared distance that underflows to zero.
-    let same_uv = select(dot(d,d)<=options.uv*options.uv,all(a.uv==b.uv),options.uv==0.);
-    if a.group!=b.group || !same_uv ||
-       dot(a.normal,a.normal)<1e-20 || dot(b.normal,b.normal)<1e-20 { return false; }
-    if all(a.normal==b.normal) { return true; }
-    return options.normal < 1. && dot(normalize(a.normal),normalize(b.normal))>=options.normal;
+    return agrees(a,b,options.uv,options.normal);
 }
 
 // The survivor may have distinct material, texture and shading on A

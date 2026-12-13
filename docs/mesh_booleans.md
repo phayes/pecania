@@ -29,6 +29,11 @@ let union = pair.select(BooleanOp::Union, 1024)?.encode(&mut encoder);
 let hole = pair.select(BooleanOp::Difference, 1024)?.encode(&mut encoder);
 ```
 
+To try [early snapping and seam matching](boolean_matching.md), consume
+the unencoded intersection plan with `cuts.match_seams(...)` instead.
+Its `encode` returns a classified pair for the same `select` calls.
+This is the path that can avoid exact cutting and fragment verification.
+
 See the [full Metal test](../tests/support/booleans.rs) for setup,
 submission, diagnostics and attribute transfer. The [storage helper](../examples/support/buffers.rs)
 uploads job words. Plan separately for the maximum input faces per

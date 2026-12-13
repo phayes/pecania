@@ -4,7 +4,7 @@ use super::{Lab, Op, S, Shape, app, benchmark, device, sat, variant_shader, wgpu
 use crate::trials::volume;
 use mopmesh::workgroup::{
     Batch, BooleanReport, ClassificationReport, PairJob, RefinementReport, RefinementStatus as R,
-    gpu::{BooleanAttributes, BooleanCleanup, CleanupReport, Runtime},
+    gpu::{BooleanAttributes, BooleanCleanup, CleanupReport, Runtime, SeamReport, SeamStatus},
 };
 use workgroup::config::WorkgroupConfig;
 
@@ -14,6 +14,8 @@ mod adaptive;
 mod audit;
 #[path = "seam/cleanup.rs"]
 mod cleanup;
+#[path = "seam/early.rs"]
+mod early;
 #[path = "seam/edit.rs"]
 mod edit;
 #[path = "seam/fixture.rs"]
@@ -36,10 +38,12 @@ enum Mode<'a> {
     Exact,
     Indexed,
     Matched(&'a [u32]),
+    Early(BooleanCleanup, Option<&'a [BooleanAttributes]>),
     Clean(BooleanCleanup, Option<&'a [BooleanAttributes]>),
 }
 
 struct ResultMesh {
+    seam: Option<SeamReport>,
     split: RefinementReport,
     labels: ClassificationReport,
     reports: Vec<BooleanReport>,
@@ -141,44 +145,57 @@ impl Experiment {
             4096
         };
         let cuts = src.solid.intersections(&jobs, 1, candidates).unwrap();
-        let split = cuts.corefine(src.slots).unwrap();
-        let surface = src.solid.surface();
-        if !matches!(mode, Mode::Matched(_)) {
-            cuts.encode(&mut e);
-        }
-        if matches!(mode, Mode::Exact | Mode::Clean(..)) {
-            split.encode(&mut e);
+        let early;
+        let split;
+        let classified;
+        let (pair, refinement, diagnostics) = if let Mode::Early(options, data) = mode {
+            early = cuts.match_seams(src.slots, options, data).unwrap();
+            (
+                early.encode(&mut e),
+                early.fallback_reports(),
+                Some(early.reports()),
+            )
         } else {
-            let scratch;
-            let prior = if let Mode::Matched(mapping) = mode {
-                scratch = app::storage(&lab.d, "weld prior", &[0u32; 16]);
-                let seam = app::storage(&lab.d, "known seam", mapping);
-                let pass = self.splice.bind(&[
-                    (0, surface.descriptors()),
-                    (1, surface.triangles()),
-                    (2, surface.features().unwrap()),
-                    (3, src.solid.reports()),
-                    (4, &seam),
-                    (5, split.faces()),
-                    (6, &scratch),
-                ]);
-                pass.dispatch(&mut benchmark::pass(&mut e, "prepared_corefine"), 1);
-                &scratch
+            split = cuts.corefine(src.slots).unwrap();
+            let surface = src.solid.surface();
+            if !matches!(mode, Mode::Matched(_)) {
+                cuts.encode(&mut e);
+            }
+            if matches!(mode, Mode::Exact | Mode::Clean(..)) {
+                split.encode(&mut e);
             } else {
-                split.benchmark_split(&mut e)
-            };
-            let pass = self.verify.bind(&[
-                (0, surface.descriptors()),
-                (1, prior),
-                (2, split.faces()),
-                (3, split.links()),
-                (4, surface.nodes()),
-                (5, split.reports()),
-            ]);
-            pass.dispatch(&mut benchmark::pass(&mut e, "prepared_verify"), 1);
-        }
-        let pair = split.classify().unwrap();
-        pair.encode(&mut e);
+                let scratch;
+                let prior = if let Mode::Matched(mapping) = mode {
+                    scratch = app::storage(&lab.d, "weld prior", &[0u32; 16]);
+                    let seam = app::storage(&lab.d, "known seam", mapping);
+                    let pass = self.splice.bind(&[
+                        (0, surface.descriptors()),
+                        (1, surface.triangles()),
+                        (2, surface.features().unwrap()),
+                        (3, src.solid.reports()),
+                        (4, &seam),
+                        (5, split.faces()),
+                        (6, &scratch),
+                    ]);
+                    pass.dispatch(&mut benchmark::pass(&mut e, "prepared_corefine"), 1);
+                    &scratch
+                } else {
+                    split.benchmark_split(&mut e)
+                };
+                let pass = self.verify.bind(&[
+                    (0, surface.descriptors()),
+                    (1, prior),
+                    (2, split.faces()),
+                    (3, split.links()),
+                    (4, surface.nodes()),
+                    (5, split.reports()),
+                ]);
+                pass.dispatch(&mut benchmark::pass(&mut e, "prepared_verify"), 1);
+            }
+            classified = split.classify().unwrap();
+            classified.encode(&mut e);
+            (&classified, split.reports(), None)
+        };
         let out = match mode {
             Mode::Clean(options, data) => pair.select_with_cleanup(op, capacity, options, data),
             _ => pair.select(op, capacity),
@@ -186,7 +203,7 @@ impl Experiment {
         .unwrap()
         .encode(&mut e);
         let mut buffers = vec![
-            split.reports(),
+            refinement,
             pair.reports(),
             out.reports(),
             out.positions().values(),
@@ -195,13 +212,28 @@ impl Experiment {
         if let Some(edits) = out.edits() {
             buffers.push(edits.reports());
         }
+        if let Some(d) = diagnostics {
+            buffers.push(d);
+        }
         let raw = app::finish(&lab.d, &lab.q, e, &buffers);
         let (reports, raw) = raw.split_at(16 * (2 + op.slots() as usize));
         let (points, words) = raw.split_at(out.positions().values().size() as usize / 4);
         let (words, changes) = words.split_at(out.batch().mesh().size() as usize / 4);
         let batch = Batch::from_words(words.to_vec()).unwrap();
         let at = |i: usize| bytemuck::cast_slice::<u32, u8>(&reports[16 * i..][..16]);
+        let (seam, changes) = if diagnostics.is_some() {
+            (
+                Some(
+                    SeamReport::from_bytes(bytemuck::cast_slice(changes))
+                        .unwrap_or_else(|| panic!("bad seam {changes:?}")),
+                ),
+                &changes[..0],
+            )
+        } else {
+            (None, changes)
+        };
         let mut result = ResultMesh {
+            seam,
             split: RefinementReport::from_bytes(at(0)).unwrap(),
             labels: ClassificationReport::from_bytes(at(1)).unwrap(),
             reports: Vec::new(),
@@ -223,7 +255,12 @@ impl Experiment {
             let topology = mesh.surface_topology().unwrap();
             assert_eq!(topology.boundary_loops(), 0);
             if report.status == S::Valid {
-                assert_eq!(result.split.status, R::Verified);
+                if result.seam.is_some_and(|s| s.status == SeamStatus::Matched) {
+                    assert_eq!(result.split.status, R::NoPair);
+                    assert_eq!((result.split.checks, result.split.pieces), (0, [0, 0]));
+                } else {
+                    assert_eq!(result.split.status, R::Verified);
+                }
                 assert_eq!(
                     (report.faces, report.vertices),
                     (layout.face_count, layout.vertex_count)
@@ -265,8 +302,8 @@ impl Experiment {
                 &lab.q,
                 lab.d.create_command_encoder(&Default::default()),
                 &[
-                    split.faces(),
-                    split.links(),
+                    pair.faces(),
+                    pair.links(),
                     pair.labels(),
                     pair.sides(),
                     out.origins(),

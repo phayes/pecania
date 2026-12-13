@@ -3,6 +3,8 @@ use super::{
     storage, storage_limit,
 };
 use crate::workgroup::{PairJob, PairReport};
+mod seam;
+pub use seam::{SeamPair, SeamReport, SeamStatus};
 
 /// Original face IDs and exact intersection geometry for a batch of
 /// ordered solid pairs. Retain both source snapshots and this handle
@@ -423,6 +425,10 @@ impl Refinement {
     /// Classify a single seed per noncoincident region. Requires a
     /// verified split and both original snapshots at the same epochs.
     pub fn classify(&self) -> Result<PreparedPair, SetupError> {
+        self.classification(self.reports())
+    }
+
+    fn classification(&self, reports: &wgpu::Buffer) -> Result<PreparedPair, SetupError> {
         let count = self.verify.len();
         let device = &self.defaults.device;
         // Smaller than the checked face allocation, including its dummy slot.
@@ -435,7 +441,7 @@ impl Refinement {
             count.into(),
             [
                 input("descriptors", &self.descriptors),
-                input("refinement reports", self.reports()),
+                input("refinement reports", reports),
                 input("pieces", self.faces()),
                 input("piece neighbors", self.links()),
                 input("piece regions", &labels),
@@ -474,6 +480,10 @@ impl PreparedPair {
     /// The same FaceSplit rows as in the refinement.
     pub fn faces(&self) -> &wgpu::Buffer {
         &self.faces
+    }
+    /// One neighbor row per original face, only for live pieces.
+    pub fn links(&self) -> &wgpu::Buffer {
+        &self.links
     }
     /// A u32 per piece. Index by absolute source face row times 43
     /// plus local piece. Roots are relative to the start of the job.

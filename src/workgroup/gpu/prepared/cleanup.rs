@@ -1,4 +1,4 @@
-//! Optional edits of the private boundary between indexing and the builder.
+//! Edit controls shared by early matching and selected-boundary cleanup.
 use super::{
     PreparedPair, Refinement, ReportPass, SetupError, Stage, input, params, require, storage,
     storage_limit,
@@ -6,11 +6,13 @@ use super::{
 use crate::workgroup::{BooleanReport, report::decode_words};
 
 /// Independent lengths in input units. Zero disables that operation.
-/// One isolated edit per participating vertex. These are local controls,
-/// not a bound on changes to solid membership. Split XOR is trace-only.
+/// With Intersections::match_seams, match on the original solids before
+/// cuts and classify once for every operation. With select_with_cleanup
+/// edit the selected boundary in one isolated round (split XOR trace-only).
+/// These are local controls, not a bound on changes to solid membership.
 #[derive(Clone, Copy, Debug)]
 pub struct BooleanCleanup {
-    /// Snap a generated cut point to a nearby input vertex or edge.
+    /// Maximum travel of seam points, including early contractions.
     pub snap_distance: f32,
     /// Allow removal of short cut segments up to this length.
     pub short_edge: f32,
@@ -68,7 +70,7 @@ fn cosine(deg: f32) -> Result<f32, SetupError> {
 }
 
 impl BooleanCleanup {
-    fn words(
+    pub(super) fn words(
         self,
         rows: u64,
         attributes: Option<&[BooleanAttributes]>,

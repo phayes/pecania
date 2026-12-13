@@ -95,12 +95,18 @@ impl ClassificationReport {
         if na > 65536 || nb > 65536 || na + nb > capacity {
             return None;
         }
+        // Early seam contractions can retire both faces of a source
+        // edge. Keep the original source row numbers for provenance.
+        let contracted = rounds >> 31 != 0;
+        let rounds = rounds & 0x7fff_ffff;
         let stride = Self::STRIDE;
         if matches!(status, Classified | Uncertain) {
             base.checked_add(na + nb)?.checked_mul(stride)?;
             if ea == 0
                 || eb == 0
-                || !(na + nb..=(na + nb) * stride).contains(&pieces)
+                || pieces > (na + nb) * stride
+                || contracted != (pieces < na + nb)
+                || (contracted && (pieces < 8 || !(na + nb - pieces).is_multiple_of(2)))
                 || coincident > pieces
                 || !coincident.is_multiple_of(2)
                 || inside > pieces - coincident
@@ -112,7 +118,8 @@ impl ClassificationReport {
             {
                 return None;
             }
-        } else if [na, nb, pieces, queries, inside, coincident, tests, rounds] != [0; 8]
+        } else if contracted
+            || [na, nb, pieces, queries, inside, coincident, tests, rounds] != [0; 8]
             || first != INVALID
         {
             return None;

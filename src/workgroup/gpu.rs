@@ -51,7 +51,8 @@ pub use prepared::{
 };
 pub use prepared::{
     BooleanAttributes, BooleanCleanup, BooleanEdits, BooleanOutput, BooleanPass, CleanupReport,
-    FieldOutput, FieldPass, Intersections, PreparedPair, PreparedSolid, Refinement,
+    FieldOutput, FieldPass, Intersections, PreparedPair, PreparedSolid, Refinement, SeamPair,
+    SeamReport, SeamStatus,
 };
 mod readback;
 mod relax;
@@ -636,7 +637,10 @@ impl Operation {
             Self::Prepared(prepared::Stage::Candidates) => super::PairReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Cuts) => super::PairReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Corefine) => super::RefinementReport::BYTES / 4,
-            Self::Prepared(prepared::Stage::Verify) => super::RefinementReport::BYTES / 4,
+            Self::Prepared(prepared::Stage::Match | prepared::Stage::Zip) => 16,
+            Self::Prepared(prepared::Stage::Verify | prepared::Stage::Resolve) => {
+                super::RefinementReport::BYTES / 4
+            }
             Self::Prepared(prepared::Stage::Classify) => super::ClassificationReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Select) => super::BooleanReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Cleanup) => CleanupReport::BYTES / 4,
@@ -690,6 +694,8 @@ impl Operation {
                 | prepared::Stage::Corefine
                 | prepared::Stage::Verify
                 | prepared::Stage::Select
+                | prepared::Stage::Match
+                | prepared::Stage::Zip
                 | prepared::Stage::Cleanup
                 | prepared::Stage::Repack
                 | prepared::Stage::Index
@@ -731,6 +737,8 @@ impl Operation {
                 | prepared::Stage::Corefine
                 | prepared::Stage::Verify
                 | prepared::Stage::Select
+                | prepared::Stage::Match
+                | prepared::Stage::Zip
                 | prepared::Stage::Cleanup
                 | prepared::Stage::Repack
                 | prepared::Stage::Index

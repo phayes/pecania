@@ -42,7 +42,8 @@ impl PreparedPair {
         self.selection(operation, capacity, None)
     }
 
-    /// Opt into bounded, single-round edits on the selected boundary before
+    /// For early snapping use Intersections::match_seams before encoding
+    /// the intersection plan. This method makes later, single-round edits before
     /// building or certifying it. The original splits remain reusable. Pass
     /// source attributes in FaceSplit row order to guard discontinuities.
     /// Read BooleanOutput::edits for the actual corner donors. A refused

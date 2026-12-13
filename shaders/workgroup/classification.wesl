@@ -13,6 +13,7 @@ import super::pair::{PairJob,pair_current};
 import super::contact::{grid_face,face_axis,face_units};
 import super::orientation::{axis_box,crosses_probe};
 import super::arrangement::PIECES;
+import super::seam::SEAM_TAG;
 import super::corefine::{RefinementReport,Refinements};
 import super::split_face::Splits;
 import super::verify_split::{Links,VERIFIED,REVERSED,fragment,piece_face,piece_local};
@@ -118,7 +119,7 @@ public fn classify(index: u32, surfaces: Prepared, prior: Refinements, faces: Sp
     var invalid = 0u;
     for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) {
         let count = (*faces)[r.base+i].count;
-        if count == 0u || count > PIECES { invalid = 1u; break; }
+        if (count == 0u && r.reserved != SEAM_TAG) || count > PIECES { invalid = 1u; break; }
         if i < r.faces_a { na += count; } else { nb += count; }
     }
     let pieces_a = reduce_sum_u32(na,ctx);
@@ -223,7 +224,9 @@ public fn classify(index: u32, surfaces: Prepared, prior: Refinements, faces: Sp
         }
     }
     storageBarrier();
-    out.rounds = rounds;
+    // Retired source slots retain face numbering. Mark the one mode
+    // where a valid classification may have fewer pieces than rows.
+    out.rounds = rounds | select(0u,0x80000000u,r.reserved==SEAM_TAG && pieces<n);
     out.pieces = pieces;
     out.faces_a = r.faces_a;
     out.faces_b = r.faces_b;

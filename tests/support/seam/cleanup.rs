@@ -76,7 +76,7 @@ fn controls() {
     }
 }
 
-fn shifted(mut s: [super::Shape; 2]) -> [super::Shape; 2] {
+pub(super) fn shifted(mut s: [super::Shape; 2]) -> [super::Shape; 2] {
     // Keep every stored f32 on the independent integer oracle's grid.
     for mesh in &mut s {
         for p in &mut mesh.xyz {
