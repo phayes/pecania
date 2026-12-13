@@ -1144,10 +1144,14 @@ fn flat_export_wgsl() {
     std::fs::create_dir_all(&dir).unwrap();
     println!("flat WGSL written to {}", dir.display());
     let write = |file: &str, wgsl: &str| std::fs::write(dir.join(file), wgsl).unwrap();
-    write(
-        "flat_flip.wgsl",
-        include_str!(concat!(env!("OUT_DIR"), "/flat_flip.wgsl")),
-    );
+    // Export the exact linked shaders, including each entry's build
+    // features. Keep new packaged kernels in the Tint suite by default.
+    let linked: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/runtime_shaders.rs"));
+    for &(name, source) in linked {
+        if name.starts_with("flat_") || name == "nibe_link.wgsl" {
+            write(name, source);
+        }
+    }
     write("flat_flip_fault.wgsl", &compile("flat_flip_fault"));
     write(
         "flat_patch_faces.wgsl",
@@ -1189,6 +1193,8 @@ fn flat_export_wgsl() {
         ("workgroup_analysis", true),
         ("workgroup_relax", true),
         ("workgroup_projection", true),
+        ("workgroup_prepared", false),
+        ("workgroup_remeshing", true),
         ("workgroup_simplification", true),
         ("workgroup_curvature", true),
         ("workgroup_inspection", true),
@@ -1215,46 +1221,7 @@ fn flat_export_wgsl() {
         );
     }
     write("flat_query.wgsl", &super::query::QueryKernel::wgsl());
-    write("flat_faces.wgsl", &super::face_rows::wgsl());
-    for kernel in [
-        "positions",
-        "smooth",
-        "normals",
-        "analysis",
-        "frozen",
-        "relax_start",
-        "relax_step",
-        "surface_capture",
-        "surface_project",
-        "surface_publish",
-        "relax_finish",
-        "simplify_prepare",
-        "simplify_start",
-        "simplify_one",
-        "simplify_batch",
-        "simplify_finish",
-        "boundaries",
-        "components",
-        "inspection",
-        "curvature",
-    ] {
-        write(
-            &format!("flat_{kernel}.wgsl"),
-            &super::validation::packaged(kernel),
-        );
-    }
     write("flat_measure.wgsl", &super::bench::wgsl());
-    write("flat_validate.wgsl", &super::validation::wgsl());
-    write(
-        "flat_legalize.wgsl",
-        &super::validation::packaged("legalize"),
-    );
-    write("flat_build.wgsl", &super::validation::packaged("build"));
-    write("flat_summary.wgsl", &super::validation::packaged("summary"));
-    write(
-        "nibe_link.wgsl",
-        include_str!(concat!(env!("OUT_DIR"), "/nibe_link.wgsl")),
-    );
 }
 
 /// Links a test shader as a downstream crate would:

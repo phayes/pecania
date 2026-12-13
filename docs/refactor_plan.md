@@ -140,8 +140,8 @@ The [delivery checklist](../ROADMAP.md#refactor-phases) tracks completion.
 0.1 **Toolchain.** MOPMesh pins `phayes/wgpu` for WGSL unrestricted pointer
     support and explicit control of floating-point compilation on Metal. This choice is independent of the compiler used by Nibe's tools.
 
-0.2 **Shader dependencies.** Cargo and niffer resolve the released
-    `nibe_gpu` 0.2 and `workgroup` 0.1 packages. Both are build and normal
+0.2 **Shader dependencies.** Cargo and niffer resolve the pinned
+    `nibe_gpu` Git revision and `workgroup` 0.1. Both are build and normal
     dependencies because generated WESL package code refers to both.
     The build script registers them for runtime shaders. Consumers can
     register the whole set through [one helper](../README.md#import-and-compile-wesl).
@@ -802,7 +802,7 @@ domain checks and use wider integer arithmetic for exact comparisons.
 | Admission of row and ID requests | `collectives::allocate`, `collections::device::id_counter` | Ordered allocation follows lane order. Establish request order first. |
 | Flag and mask bits | `collections::bitset`, `collections::device::bitset` | The device functions take storage pointers |
 | Triangle area, normal, centroid | `geom::triangle` | |
-| Prepared geometry in 3.6a | `spatial::bvh_build`, `spatial::bvh` | Plan, refit and stackless queries. Requires a newer source than the locked registry package |
+| Prepared geometry in 3.6a | `spatial::bvh_build`, `spatial::bvh` | Plan, refit and stackless queries using the pinned Nibe revision |
 | The Delaunay rule in the example | `geom::delaunay` (`delaunay_flip_needed`) | Takes the tangent of the tolerance and has numeric preconditions; not a robust predicate for constrained triangulation |
 | `normalize_or_zero` | `math::vector` | Returns zero below a squared length of 2^-102, where MOPMesh's checks for exactly zero |
 | Position checks in the builder | `bits::float` | |

@@ -768,10 +768,10 @@ dependencies = [
 [[package]]
 name = "nibe_gpu"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9989df8941928bcb8172cc033758aa5af3f090ac288b870a86c6601daccb6540"
+source = "git+https://github.com/phayes/nibe?rev=97f8c6628b0f6b6367c1d046fcf8274b3f86257a#97f8c6628b0f6b6367c1d046fcf8274b3f86257a"
 dependencies = [
  "wesl",
+ "wesl-core",
  "workgroup",
 ]
 

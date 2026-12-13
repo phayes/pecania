@@ -37,6 +37,8 @@ macro_rules! reports {
 }
 
 reports!(
+    crate::workgroup::PreparedReport,
+    crate::workgroup::QueryHit,
     AnalysisReport,
     BoundaryReport,
     BuildReport,

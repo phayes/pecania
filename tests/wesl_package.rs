@@ -44,6 +44,8 @@ fn downstream_shader_can_link_packaged_library() {
         "workgroup_analysis",
         "workgroup_relax",
         "workgroup_projection",
+        "workgroup_prepared",
+        "workgroup_remeshing",
         "workgroup_simplification",
         "workgroup_curvature",
         "workgroup_inspection",
@@ -69,6 +71,7 @@ fn downstream_shader_can_link_packaged_library() {
                 | "workgroup_analysis"
                 | "workgroup_relax"
                 | "workgroup_projection"
+                | "workgroup_remeshing"
                 | "workgroup_simplification"
                 | "workgroup_curvature"
                 | "workgroup_inspection"
@@ -125,7 +128,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
     // Guard against a dropped output hidden by an old include in OUT_DIR.
     let patch = if cfg!(feature = "patch-gpu") { 29 } else { 0 };
     let workgroup = if cfg!(feature = "workgroup-gpu") {
-        27
+        44
     } else {
         0
     };
@@ -148,6 +151,23 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
         "flat_relax_start.wgsl",
         "flat_relax_step.wgsl",
         "flat_surface_capture.wgsl",
+        "flat_prepared_begin.wgsl",
+        "flat_prepared_gather.wgsl",
+        "flat_prepared_plan.wgsl",
+        "flat_prepared_fit.wgsl",
+        "flat_prepared_nearest.wgsl",
+        "flat_remesh_start.wgsl",
+        "flat_remesh_seed.wgsl",
+        "flat_remesh_tags.wgsl",
+        "flat_remesh_prepare.wgsl",
+        "flat_remesh_choose.wgsl",
+        "flat_remesh_edit.wgsl",
+        "flat_remesh_begin.wgsl",
+        "flat_remesh_relax.wgsl",
+        "flat_remesh_assess.wgsl",
+        "flat_remesh_decide.wgsl",
+        "flat_remesh_save.wgsl",
+        "flat_remesh_finish.wgsl",
         "flat_surface_project.wgsl",
         "flat_surface_publish.wgsl",
         "flat_relax_finish.wgsl",
@@ -209,6 +229,11 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
         ("relax_start", "start"),
         ("relax_step", "advance"),
         ("surface_capture", "capture"),
+        ("prepared_begin", "prepared_begin"),
+        ("prepared_gather", "prepared_gather"),
+        ("prepared_plan", "prepared_plan"),
+        ("prepared_fit", "prepared_fit"),
+        ("prepared_nearest", "prepared_nearest"),
         ("surface_project", "project"),
         ("surface_publish", "publish"),
         ("relax_finish", "finish"),
@@ -236,6 +261,7 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
                 | "relax_start"
                 | "relax_step"
                 | "surface_capture"
+                | "prepared_gather"
                 | "surface_project"
                 | "surface_publish"
                 | "relax_finish"

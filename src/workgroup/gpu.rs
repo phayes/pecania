@@ -41,6 +41,8 @@ mod faces;
 pub use faces::{FacePass, FaceQuery};
 mod growth;
 mod legalize;
+mod prepared;
+pub use prepared::{Preparation, PreparedStorage, PreparedSurface};
 mod readback;
 mod relax;
 mod remesh;
@@ -520,11 +522,13 @@ enum Operation {
     Legalize(u32),
     Simplify(Stage),
     Remesh(remesh::Stage),
+    Prepared(prepared::Stage),
 }
 
 impl Operation {
     fn entry(self) -> &'static str {
         match self {
+            Self::Prepared(stage) => stage.entry(),
             Self::Remesh(stage) => stage.entry(),
             Self::Simplify(stage) => stage.entry(),
             Self::Publish => "publish",
@@ -552,6 +556,7 @@ impl Operation {
     }
     fn source(self) -> &'static str {
         match self {
+            Self::Prepared(stage) => stage.source(),
             Self::Remesh(stage) => stage.source(),
             Self::Simplify(stage) => stage.source(),
             Self::Curvature => include_str!(concat!(env!("OUT_DIR"), "/flat_curvature.wgsl")),
@@ -584,6 +589,7 @@ impl Operation {
     }
     fn slots(self) -> u64 {
         match self {
+            Self::Prepared(stage) => stage.slots(),
             Self::Faces | Self::Publish | Self::Boundaries | Self::Components => 4,
             Self::FaceJobs | Self::RelaxFinish => 5,
             Self::Simplify(Stage::One) | Self::CaptureSurface => 6,
@@ -603,6 +609,8 @@ impl Operation {
     }
     fn report_words(self) -> usize {
         match self {
+            Self::Prepared(prepared::Stage::Nearest) => super::QueryHit::BYTES / 4,
+            Self::Prepared(_) => super::PreparedReport::BYTES / 4,
             Self::CaptureSurface => SurfaceReport::WORDS,
             Self::ProjectVertices => ProjectionReport::WORDS,
             Self::PublishProjection => VertexReport::WORDS,
@@ -632,6 +640,10 @@ impl Operation {
                 0
             }
             Self::Remesh(stage) => stage.workgroup_bytes(lanes),
+            Self::Prepared(prepared::Stage::Gather) => {
+                48 + (4 * u64::from(lanes)).next_multiple_of(16)
+            }
+            Self::Prepared(_) => 0,
             Self::Simplify(Stage::Prepare | Stage::Finish) | Self::PublishProjection => 0,
             Self::Simplify(_) | Self::Boundaries | Self::Components | Self::RelaxStep => {
                 16 + 32 + (4 * u64::from(lanes)).next_multiple_of(16)
@@ -653,6 +665,8 @@ impl Operation {
     fn config(self, lanes: u32) -> WorkgroupConfig {
         let config = WorkgroupConfig::linear(lanes);
         match self {
+            Self::Prepared(prepared::Stage::Gather) => config.with_scratch_words(lanes),
+            Self::Prepared(_) => config,
             Self::Remesh(stage) => {
                 if stage.scratch() {
                     config.with_scratch_words(lanes)
@@ -823,8 +837,25 @@ impl ReportKernel {
         output: Option<&wgpu::Buffer>,
         jobs: Option<&[[u32; 3]]>,
     ) -> Result<ReportPass<R>, SetupError> {
+        let count = groups(layout, &self.device.limits())?;
+        self.bind_rows(
+            count,
+            jobs.map_or(count as u64, |j| j.len() as u64),
+            inputs,
+            output,
+            jobs,
+        )
+    }
+
+    fn bind_rows<R, const N: usize>(
+        &self,
+        count: u32,
+        workgroups: u64,
+        inputs: [Input<'_>; N],
+        output: Option<&wgpu::Buffer>,
+        jobs: Option<&[[u32; 3]]>,
+    ) -> Result<ReportPass<R>, SetupError> {
         let limits = self.device.limits();
-        let count = groups(layout, &limits)?;
         for (i, input) in inputs.iter().enumerate() {
             if let Some(buffer) = input.buffer {
                 if output == Some(buffer) || inputs[..i].iter().any(|b| b.buffer == Some(buffer)) {
@@ -840,7 +871,6 @@ impl ReportKernel {
         if let Some(buffer) = output {
             binding("reports", buffer, size, &limits)?;
         }
-        let workgroups = jobs.map_or(count as u64, |j| j.len() as u64);
         require(
             "dispatch groups",
             workgroups,
@@ -1081,6 +1111,11 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Analyze,
         Operation::Frozen,
         Operation::CaptureSurface,
+        Operation::Prepared(prepared::Stage::Begin),
+        Operation::Prepared(prepared::Stage::Gather),
+        Operation::Prepared(prepared::Stage::Plan),
+        Operation::Prepared(prepared::Stage::Fit),
+        Operation::Prepared(prepared::Stage::Nearest),
         Operation::ProjectVertices,
         Operation::PublishProjection,
         Operation::RelaxStart,

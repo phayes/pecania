@@ -40,6 +40,7 @@ mod flip;
 #[cfg(all(test, feature = "workgroup-gpu"))]
 pub(crate) mod harness;
 mod inspection;
+mod prepared;
 mod relax;
 mod remeshing;
 mod simplify;
@@ -54,6 +55,7 @@ pub use curvature::{CotangentWeight, CurvatureReport, VertexCurvature};
 pub use faces::{FaceGeometry, FaceReport};
 pub use flip::{FlipProgress, FlipReport};
 pub use inspection::{InspectionReport, InspectionStage, SurfaceTopology};
+pub use prepared::{PointJob, PreparedReport, QueryHit, QueryStatus};
 pub use relax::{RelaxationReport, RelaxationStop};
 pub use remeshing::{RemeshingQuality, RemeshingReport, RemeshingStop};
 pub use simplify::{SimplificationFace, SimplificationReport, SimplificationStop};

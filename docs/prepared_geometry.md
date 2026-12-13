@@ -10,6 +10,56 @@ This is the design for [3.6a](../ROADMAP.md#phase-36-prepared-geometry-direct-me
 The [3.5c projection guide](projection.md) describes what works today.
 The [phase plan](roadmap_mopmesh_sdf.md) covers cutting and extraction.
 
+## Query a snapshot
+
+The first 3.6a implementation covers unsigned nearest points. Use a
+validated GPU batch and its positions. The example records a capture
+and two queries in one submission. Supply a storage buffer of
+`PointJob::words()` rows, one per query. Each job names the mesh slot
+and a nonzero capture epoch. For example, `PointJob::new(0, 1, [1., 2., 3.])`
+targets the first capture of mesh zero. Set `max_distance_squared` to
+restrict the search. A point exactly at the limit qualifies.
+
+```rust
+use mopmesh::workgroup::gpu::Preparation;
+
+let options = Preparation::new(4096).with_features().with_index();
+let sizes = options.storage(gpu.layout());
+let prepared = gpu.prepare_surface(&positions, options)?;
+let nearest = prepared.nearest(&jobs, count)?;
+let scan = prepared.nearest_scan(&jobs, count)?;
+
+positions.mark_written(&mut encoder);
+prepared.encode(&mut encoder);
+nearest.encode(&mut encoder);
+scan.encode(&mut encoder);
+```
+
+Record only the query on subsequent uses. Read `nearest.reports()` as
+48-byte `QueryHit` rows, or use `nearest.prepare_readback()?`. Check
+status before using a row. `Hit` gives the point, squared distance,
+local face and barycentric weights. The smallest face ID wins a tie.
+`feature_mask()` identifies the participating corners. `Empty` covers
+both an empty mesh and a search miss. A stale epoch, invalid input,
+missing resources or an exceeded face limit has a distinct status.
+Retain the job and allocation identity alongside any saved results.
+
+An edit to the source leaves the original snapshot intact. Each new
+`prepared.encode` replaces the previous snapshot and advances all
+epochs, even if a mesh fails. Never write these buffers externally.
+To consume current data, order the capture after publication of both
+topology and positions. Recreate the handle for a new allocation.
+The [application shader](../examples/shaders/workgroup_prepared.wesl)
+shows how to use the buffers without reading back. Compile with
+[strict Metal math](numerical_contract.md).
+
+The [GPU checks](../tests/flat_prepared.rs) compare the BVH with a
+scan and a double-precision reference. They cover skipped faces, ties,
+an exact limit, nonzero offsets, stale jobs and a failed recapture.
+The first index uses equal keys and rebuilds on each capture. Ray,
+overlap and solid queries, refit across captures, other build orders
+and the layout comparison below remain planned.
+
 ## What to prepare
 
 Extend the existing [Rust reference surface](projection.md#reuse-a-surface-from-rust)
@@ -56,7 +106,7 @@ public representation until measurements justify exposing another.
 
 ## WESL storage and generation
 
-**Proposed layout.** One Rust handle groups the buffers and keeps them
+**Current layout.** One Rust handle groups the buffers and keeps them
 alive. On the GPU a mesh slot selects a descriptor in a batch. Store
 indices in that descriptor and pass the arrays as separate storage
 pointers to library functions. Only the application or packaged kernel
@@ -77,9 +127,9 @@ struct PreparedDesc {
 
 struct FaceFeatures {
     vertices: vec3u,        // source IDs in corner order
-    component: u32,
+    reserved0: u32,
     edges: vec3u,           // packed face-edge words, including direction
-    flags: u32,
+    reserved1: u32,
 }
 
 struct PointJob {
@@ -95,9 +145,9 @@ struct QueryHit {
     barycentric: vec3f,
     face: u32,
     status: u32,
-    feature: u32,           // face, local edge or local corner
-    side: u32,              // classification or unchecked
+    epoch: u32,
     tested: u32,
+    visits: u32,
 }
 ```
 
@@ -117,6 +167,20 @@ edge and vertex bases. Keep the projection kernel's scaled area vector
 distinct from a physical area or a unit normal.
 
 ### Generate on the GPU
+
+The [preparation functions](../shaders/workgroup/prepare.wesl) use a
+linear group per mesh. Call `begin_snapshot`, `capture_surface`,
+`gather_surface`, then for an index `plan_surface` and `fit_surface`
+in separate dispatches. Capture and gather each need one scratch
+word per lane. Keep all inputs unchanged throughout. Zero descriptors
+initially. Reserve disjoint item and node ranges with a common start
+offset per mesh. The last fit publishes the index. An empty tree
+needs no fit. A [query](../shaders/workgroup/prepared.wesl) uses one
+independent lane. The full design below also covers future stages.
+The initial build publishes the requested capabilities together.
+A failed or unfinished index prevents a scan on that slot as well.
+To use only the capture, omit `.with_index()` and build a scan-only
+snapshot. The standalone 3.5c projection pass remains available.
 
 1. **Reserve.** Rust or the application reserves disjoint ranges using
    known capacities. Bound leaf capacity by the smaller of face capacity
@@ -153,7 +217,8 @@ distinct from a physical area or a unit normal.
 ### Binding and memory budget
 
 A nearest-point kernel binds descriptors, triangles, nodes, jobs and
-results. Feature lookup adds a sixth binding. The descriptor embeds the
+results. The Rust kernel adds a sixth binding for mode and job count.
+The custom picker uses that slot for features instead. The descriptor embeds the
 report so this path does not bind the original report array. Leave the
 existing eight-argument projection pass intact. Stage accelerated hits
 in a separate dispatch before whole-mesh publication.
@@ -171,7 +236,7 @@ and nodes occupy about 12.2 MiB together. Features add 3.1 MiB. Items
 and plan add 4.6 MiB during construction. These estimates exclude
 sorting, scratch, source buffers, reports and query output.
 
-### Prototype evidence
+### Earlier prototype evidence
 
 An isolated WESL consumer using MOPMesh `9d12535` and Nibe `97f8c66`
 linked and passed Naga validation. The storage strides above match the
@@ -232,11 +297,9 @@ the same inputs. The original snapshots and exact pair must remain usable.
 
 The [Nibe BVH guide](https://github.com/phayes/nibe/blob/97f8c66/docs/tutorial/bvh.md)
 describes the builder and stackless queries in the checkout reviewed
-at `97f8c66`. MOPMesh's locked registry package `nibe_gpu 0.2.0` lacks
-`spatial::bvh_build` and `spatial::bvh`. The checkout still declares
-the same version. Select a release or pin a revision containing both
-modules for the build and runtime dependencies together. Verify a
-downstream WESL consumer and the Rust defaults before making the switch.
+at `97f8c66`. [Cargo.toml](../Cargo.toml) pins both build and runtime
+dependencies to this Git revision. The registry package with the same
+version lacks the BVH modules.
 
 ### Build and reuse
 
@@ -251,6 +314,11 @@ downstream WESL consumer and the Rust defaults before making the switch.
   Count node visits and primitive tests, include sorting and scattering
   costs, and verify identical candidate sets. [NVIDIA's traversal study](https://developer.nvidia.com/blog/thinking-parallel-part-ii-tree-traversal-gpu/)
   motivates testing query order independently of tree construction.
+- For moving points, test whether rechecking the previous winning
+  triangle gives a useful initial search radius. Use its ID only on
+  the same snapshot and recompute the distance at the new point.
+  Include the lookup cost and retain the lower-ID tie rule. Compare
+  [CGAL's distance query hints](https://doc.cgal.org/Manual/4.0/doc_html/cgal_manual/AABB_tree_ref/Class_AABB_tree.html).
 - Run `bvh_build_plan` once, then `bvh_refit` in ascending level order,
   with distinct parameters per dispatch. Skip empty trees. Use level zero
   for a singleton. For larger trees use the first `ceil(log2(count))`
@@ -280,9 +348,13 @@ downstream WESL consumer and the Rust defaults before making the switch.
   cannot establish a nondegenerate, consistently oriented solid without
   self-intersections.
 - Reproduce Nibe's [Metal endpoint cases](https://github.com/phayes/nibe/blob/97f8c66/docs/known_issues.md#metal-bvh-endpoint-hits)
-  on the target compiler and GPU. Ray and nearest acceptance at the
-  initial limit returned incorrect IDs on an M1 Max with the same wgpu
-  revision. Check grazing rays, ties, empty trees and nonzero offsets.
+  on each target compiler and GPU. With strict Metal math on the
+  pinned fork, both constant-value controls still produced ID 0
+  instead of 3, including with nodes read from storage. The [MOPMesh
+  tests](../tests/flat_prepared.rs) compute distances from captured
+  triangles and pass the inclusive-limit and tie checks. This does
+  not resolve the constant-value issue. Check grazing rays, ties,
+  empty trees and nonzero offsets.
   Keep the scan available until each accelerated query passes independently.
 
 ## Solid diagnostics

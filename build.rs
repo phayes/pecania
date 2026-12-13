@@ -82,6 +82,11 @@ fn main() {
         "relax_start",
         "relax_step",
         "surface_capture",
+        "prepared_begin",
+        "prepared_gather",
+        "prepared_plan",
+        "prepared_fit",
+        "prepared_nearest",
         "surface_project",
         "surface_publish",
         "relax_finish",
@@ -126,6 +131,7 @@ fn main() {
                     | "relax_start"
                     | "relax_step"
                     | "surface_capture"
+                    | "prepared_gather"
                     | "surface_project"
                     | "surface_publish"
                     | "relax_finish"

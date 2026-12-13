@@ -129,8 +129,9 @@ Most library functions declare no bindings. Save the [summary shader](#summarize
 below as `my_shaders/workgroup_counts.wesl`. It calls a complete mesh
 operation and chooses its own storage bindings.
 
-Cargo resolves [Nibe](https://github.com/phayes/nibe) 0.2 and
-[workgroup](https://github.com/phayes/workgroup) 0.1 from crates.io.
+Cargo pins [Nibe](https://github.com/phayes/nibe/tree/97f8c66) for its BVH
+modules and resolves [workgroup](https://github.com/phayes/workgroup) 0.1
+from crates.io.
 In both Rust and WESL, `mopmesh::workgroup` contains the mesh API.
 The separate `workgroup` package supplies lane configuration and scratch
 storage. A shader can import both `mopmesh::workgroup::layout` and
@@ -1013,6 +1014,17 @@ covers numerical limits, face IDs, interpolation weights and the
 [WESL version](examples/shaders/workgroup_projection.wesl).
 Applications must check the resulting shape for flipped triangles
 and unwanted jumps between nearby sheets.
+
+### Query a prepared surface
+
+For many independent point queries, capture the original faces once
+with `gpu.prepare_surface(&positions, Preparation::new(limit).with_index())?`.
+The [Rust guide](docs/prepared_geometry.md#query-a-snapshot) shows
+how to supply a point buffer and reuse the result across edits. Add
+`.with_features()` to keep original vertex and directed edge IDs.
+The [WESL picker](examples/shaders/workgroup_prepared.wesl) reads them
+alongside the closest feature, normal and area. Open surfaces work.
+These queries provide unsigned distances.
 
 ### Remesh toward a target edge length
 

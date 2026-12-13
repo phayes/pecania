@@ -67,8 +67,9 @@ relaxes and projects a trial and checks both directions of surface error.
 The [numerical contract](docs/numerical_contract.md) now covers the Metal
 compiler settings and predicate limits. The [bounded loop](docs/uniform_remeshing.md#run-from-rust)
 publishes the last accepted round, reports remaining violations and
-supports [growth and retry](examples/remesh_surface.rs). Phase 3.6a can
-start from this baseline. A broader verification sweep remains open.
+supports [growth and retry](examples/remesh_surface.rs). Phase 3.6a
+adds [prepared point queries](docs/prepared_geometry.md#query-a-snapshot)
+using that same capture. A broader verification sweep remains open.
 The [smoothing comparison](docs/smoothing_comparison.md)
 showed why a local quality check matters even when aggregate error improves.
 After 3.5c, complete [Phase 3.6](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
@@ -395,9 +396,9 @@ reasoning, the open decisions and what "done" means for each phase.
 ### Refactor phase 0 — Foundations: done except 0.4, which needs hardware
 
 - [x] 0.1 Build on the pinned `phayes/wgpu` fork for WGSL pointer support.
-- [x] 0.2 Link Nibe in runtime kernels and downstream shaders. Updated
-  11 December 2026 to the published `nibe_gpu` 0.2 and `workgroup` 0.1
-  crates. [Package registration and examples](README.md#import-and-compile-wesl)
+- [x] 0.2 Link Nibe in runtime kernels and downstream shaders. Phase
+  3.6a pins Nibe for its BVH modules and keeps `workgroup` 0.1.
+  [Package registration and examples](README.md#import-and-compile-wesl)
   use `mopmesh::shader_packages()`. Tests check the shared size override
   and a scratch failure reported across package boundaries.
 - [x] 0.3 Check barrier placement with Tint on the spike's kernels. Every
@@ -696,6 +697,9 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
 
 - [ ] **3.6a. [Prepared geometry](docs/prepared_geometry.md).** Extend
   the 3.5c reference surface with reusable, optional query capabilities.
+  - [x] Capture optional vertex and directed edge IDs and build a
+    face-order Nibe BVH. Compare nearest points with a full scan and
+    [independent CPU reference on Metal](tests/flat_prepared.rs).
   - [ ] Preserve source identities, face normals and areas. Track snapshot,
     topology and position changes through reuse, refit and rebuild.
     Compare expanded and indexed snapshots before fixing the public layout.
