@@ -8,11 +8,15 @@ use mopmesh::workgroup::{
     gpu::{Runtime, benchmark},
 };
 
-fn splitter(lab: &Lab, flag: &str) -> Runtime {
+pub(super) fn splitter(lab: &Lab, flag: &str) -> Runtime {
+    split_flags(lab, &[flag])
+}
+
+fn split_flags(lab: &Lab, flags: &[&str]) -> Runtime {
     let code = variants(
         concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
         "kernels::prepared_corefine",
-        &[flag],
+        flags,
     );
     benchmark::split_experiment(&lab.d, &code).unwrap()
 }
@@ -50,6 +54,22 @@ fn splitter_matches_production_source() {
 #[test]
 #[ignore = "strict Metal, generated solids"]
 fn bent_cut() {
+    check_bent_cut(&[]);
+}
+
+#[test]
+#[ignore = "strict Metal, force whole-face search without greedy repair"]
+fn retile_bent_cut() {
+    check_bent_cut(&["bench_lex_split", "bench_retile"]);
+}
+
+#[test]
+#[ignore = "strict Metal, force search undo and step limit"]
+fn rollback_bent_cut() {
+    check_bent_cut(&["bench_lex_split", "bench_retile", "bench_retile_undo"]);
+}
+
+fn check_bent_cut(search: &[&str]) {
     let mut lab = Lab::new();
     let production = lab.runtime.clone();
     let slab = Shape::default().block([8., 8., 8.], [16., 16., 12.], false);
@@ -73,7 +93,23 @@ fn bent_cut() {
         assert_eq!(r.split.failure.unwrap().1, RefinementFault::Precision);
         assert!(r.shape.faces.is_empty());
     }
-    lab.runtime = production;
+    if search.contains(&"bench_retile_undo") {
+        lab.runtime = split_flags(
+            &lab,
+            &["bench_lex_split", "bench_retile", "bench_retile_tiny"],
+        );
+        let src = lab.operands(&shapes, &jobs, 144);
+        for r in lab.run(&src, Op::Difference, 96, true) {
+            assert_eq!(r.split.failure.unwrap().1, RefinementFault::Precision);
+            assert_eq!(r.boolean.status, S::NoPair);
+            assert!(r.shape.faces.is_empty());
+        }
+    }
+    lab.runtime = if search.is_empty() {
+        production
+    } else {
+        split_flags(&lab, search)
+    };
     // A second component has coplanar area overlap on that same
     // source triangle. Only one face sees the troublesome cut chain.
     // Its local retry must stay disabled to preserve the common cell.
@@ -145,6 +181,12 @@ fn compare_capacity() {
 
 #[test]
 #[ignore = "opt-in real meshes and strict Metal"]
+fn compare_retile() {
+    compare(Trial::Retile);
+}
+
+#[test]
+#[ignore = "opt-in real meshes and strict Metal"]
 fn compare_lookup() {
     compare(Trial::Blocks);
 }
@@ -153,9 +195,16 @@ enum Trial {
     Repair,
     Wide,
     Blocks,
+    Retile,
 }
 
-fn measure(lab: &Lab, timer: &Timer, src: &Operands, cap: u32, expected: &[Output]) -> Sample {
+pub(super) fn measure(
+    lab: &Lab,
+    timer: &Timer,
+    src: &Operands,
+    cap: u32,
+    expected: &[Output],
+) -> Sample {
     let start = timer.start();
     let mut e = lab.d.create_command_encoder(&Default::default());
     let classified = lab.classify(src, false, &mut e);
@@ -181,7 +230,7 @@ fn same_lookup(old: &Output, new: &Output, tag: &str) {
     assert_eq!(old.boolean, new.boolean, "{tag}");
 }
 
-fn same_mesh(old: &Shape, new: &Shape) {
+pub(super) fn same_mesh(old: &Shape, new: &Shape) {
     assert_eq!(new.faces, old.faces);
     assert!(
         new.xyz
@@ -189,6 +238,17 @@ fn same_mesh(old: &Shape, new: &Shape) {
             .map(|p| p.map(f32::to_bits))
             .eq(old.xyz.iter().map(|p| p.map(f32::to_bits)))
     );
+}
+
+pub(super) fn wider(lab: &Lab) -> Runtime {
+    benchmark::direct_experiment(&lab.d, |kernel| {
+        variants(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
+            &format!("kernels::{kernel}"),
+            &["bench_wide_split"],
+        )
+    })
+    .unwrap()
 }
 
 fn compare(trial: Trial) {
@@ -202,15 +262,14 @@ fn compare(trial: Trial) {
     let wide = matches!(trial, Trial::Wide);
     let blocks = matches!(trial, Trial::Blocks);
     let (runs, modes, series) = if wide {
-        let expanded = benchmark::direct_experiment(&lab.d, |kernel| {
-            variants(
-                concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
-                &format!("kernels::{kernel}"),
-                &["bench_wide_split"],
-            )
-        })
-        .unwrap();
+        let expanded = wider(&lab);
         ([lab.runtime.clone(), expanded], ["24", "32"], "WIDE")
+    } else if matches!(trial, Trial::Retile) {
+        (
+            [lab.runtime.clone(), splitter(&lab, "bench_retile")],
+            ["greedy", "search"],
+            "RETILE",
+        )
     } else if blocks {
         (
             [splitter(&lab, "bench_linear_scan"), lab.runtime.clone()],
@@ -265,6 +324,15 @@ fn compare(trial: Trial) {
                 continue;
             }
             assert_eq!(old.pairs.count, new.pairs.count);
+            if matches!(trial, Trial::Retile) {
+                println!(
+                    "RETRIED,{tag},{:?},{:?},{},{}",
+                    old.split.failure.map(|f| f.1),
+                    new.split.failure.map(|f| f.1),
+                    old.boolean.faces,
+                    new.boolean.faces
+                );
+            }
             if wide {
                 assert_eq!(new.split.base, 0);
                 assert!(new.split.capacity >= src[0].slots);

@@ -916,6 +916,11 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     welded any of the 134 real placements. Even choosing separate
     rims per operation left gaps above the two-sided movement budget
     wherever both rims existed. Keep growth experimental.
+  - [x] [Retry an entire failed face with new diagonals](docs/boolean_retile.md).
+    Search fixed seven individual faces. Every precision-refused
+    placement still contained another face with no acceptable triangle
+    on a required edge. Keep the existing local flips. Further gains
+    require changing points, constraints or arithmetic on those faces.
 - [ ] **Checkpoint B, after 3.6m.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and

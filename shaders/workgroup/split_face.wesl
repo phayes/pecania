@@ -9,6 +9,8 @@ import super::pair::{Candidates,PairReport};
 import super::intersection::{CUT_UNRESOLVED,CUT_AREA};
 import super::cuts::{Cuts,linked,EDGE_ID};
 import super::arrangement::{Patch,Graph,include_cut,arrange,repair,emit,VERTICES,PIECES};
+@if(bench_retile)
+import super::retile::retile;
 
 public const SPLIT_OK = 1u;
 public const TOO_DENSE = 2u;
@@ -202,7 +204,9 @@ fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     // initial patch fails. Coplanar cells must agree across operands.
     var g: Graph;
     let expected = arrange(&p,axis,&g);
-    for (var attempt = 0u; attempt < 2u; attempt++) {
+    @if(!bench_retile) let attempts=2u;
+    @if(bench_retile) let attempts=3u;
+    for (var attempt = 0u; attempt < attempts; attempt++) {
         let pieces = emit(&g,p.n,expected);
         if pieces.count == 0u { return failed(BAD_CONSTRAINT); }
         var fault = 0u;
@@ -248,6 +252,7 @@ fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         }
         if fault == 0u {
             out.count = pieces.count;
+            @if(bench_retile && bench_split_trace) if attempt==2u {out.reserved=1u;}
             return out;
         }
         @if(!bench_lex_split)
@@ -258,6 +263,22 @@ fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
             continue;
         }
         var rejected = precision_failure(fault);
+        @if(bench_retile) {
+            // A shared cell is excluded. Failure after successful
+            // retiling is a distinct diagnostic invariant violation.
+            var attempt_code=select(5u,6u,attempt==2u);
+            if !shared_cell && attempt<2u {
+                var xyz:array<vec3f,VERTICES>;
+                for (var j=0u;j<p.n;j++) {xyz[j]=out.corners[j].position;}
+                attempt_code=retile(&g,&p,&xyz,axis,sign,expected);
+                if attempt_code==1u {
+                    // Faces with four corners skipped the greedy retry.
+                    attempt=1u;
+                    continue;
+                }
+            }
+            @if(bench_split_trace) {rejected.vertices=attempt_code;}
+        }
         @if(bench_split_trace)
         { rejected.reserved |= (fixed << 8u) | (free << 16u); }
         return rejected;

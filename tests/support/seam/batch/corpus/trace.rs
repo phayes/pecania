@@ -83,6 +83,10 @@ fn split_faults() {
     let lab = super::super::super::Experiment::new().lab;
     assert!(mopmesh::geometry_pipeline_options(&[]).metal_strict_math);
     let mut flags = vec!["bench_split_trace"];
+    let search = std::env::var_os("MOPMESH_RETILE").is_some();
+    if search {
+        flags.push("bench_retile");
+    }
     if std::env::var_os("MOPMESH_LEX").is_some() {
         flags.push("bench_lex_split");
     }
@@ -140,6 +144,7 @@ fn split_faults() {
                 .unwrap();
             assert_eq!((pair.job, r.job), (jobs[i], jobs[i]));
             let mut counts = [0u32; 11];
+            let mut reasons = [0u32; 5];
             let mut first = String::new();
             let mut largest = 0;
             if pair.status == PairStatus::Intersections {
@@ -158,10 +163,22 @@ fn split_faults() {
                         let index = match row[366] {
                             1 => {
                                 assert_eq!(row[364] as usize, size);
+                                if search && row[367] == 1 {
+                                    reasons[0] += 1;
+                                }
                                 continue;
                             }
                             2 => 0,
                             4 if (1..=7).contains(&(row[367] & 255)) => {
+                                // Materialization and parent orientation fail before search.
+                                if search && (row[367] & 255) >= 4 {
+                                    assert!(
+                                        (2..=5).contains(&row[364]),
+                                        "unexpected search or recheck failure at {tag} face {f}: {}",
+                                        row[364]
+                                    );
+                                    reasons[row[364] as usize - 1] += 1;
+                                }
                                 counts[9] += (row[367] >> 8) & 255;
                                 counts[10] += row[367] >> 16;
                                 (row[367] & 255) as usize
@@ -190,6 +207,10 @@ fn split_faults() {
                 }
             }
             let counts = counts.map(|n| n.to_string()).join(",");
+            if search {
+                let summary = reasons.map(|n| n.to_string()).join(",");
+                println!("SEARCH,{tag},{summary}");
+            }
             println!(
                 "TRACE,{tag},{:?},{:?},{first},{largest},{counts}",
                 pair.status, r.status
