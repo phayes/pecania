@@ -82,7 +82,7 @@ predicates. [3.6j](docs/boolean_seams.md) compared indexed verification,
 alignment, welding and seam simplification. [3.6k](docs/boolean_matching.md)
 matches complete crossing loops before cutting and falls back per pair.
 [Protected cleanup](docs/boolean_cleanup.md) can also edit a selected
-boundary before final validation. **Checkpoint B is next.**
+boundary before final validation. **3.6l compares ways to complete partial matches.**
 Include recapture and output checks when comparing the remaining
 bottlenecks with device workloads. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
@@ -99,8 +99,9 @@ still needs hardware.
 | 7 | [3.6i. Faster direct mesh Booleans](docs/boolean_verification.md) complete on Metal | Balanced fragments in one workgroup, culled distant boxes and measured reuse of prepared solid checks. |
 | 8 | [3.6j. Matched seams](docs/boolean_seams.md) complete on Metal | A known loop saved 27–28% on the larger timed pair. Compare early short-edge removal with postprocessing. |
 | 9 | [3.6k. Early matching and Boolean cleanup](docs/boolean_matching.md) complete on Metal | Early matching saved 34% on the dense pocket and 40% on the uneven one. Use it when drift is acceptable. Keep the final solid checks. |
-| 10 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
-| 11 | [Resume Phase 4 if justified](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
+| 10 | 3.6l. Partial seam matches | Compare longer intervals, independent loops and bounded refinement. |
+| 11 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
+| 12 | [Resume Phase 4 if justified](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
 
 The numbers preserve the history of the experiments already done in
 Phase 4.0. The table gives the development order. The [first release](#release)
@@ -788,13 +789,17 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
   - [x] [Snap and simplify](docs/boolean_matching.md) before exact subdivision, verify the changed
     geometry and fall back on unmatched inputs in one workgroup per pair.
   - [x] Measure [avoided cuts, fragment checks, failures and wall time](docs/boolean_matching.md#measured-results).
-  - [x] In a single workgroup, snap cut points, collapse short segments
-    and simplify near-planar cuts before the first output build.
+  - [x] In a single workgroup, collapse short segments and simplify
+    near-planar cuts before the first output build.
   - [x] Track introduced edges, weld failures and corner donors. Protect
     triangle groups, UVs, normals and topology. Certify the edited mesh.
   - [x] Benchmark each control and the combination against exact selection.
     Record [latency, edit counts and triangle quality](docs/boolean_cleanup.md#measured-results).
-- [ ] **Checkpoint B, after 3.6k.** Compare full 3.5 and 3.6 pipelines on one large
+- [ ] **3.6l. Partial seam matches in one workgroup.**
+  - [x] Retire late snapping. Keep short-edge removal and planar simplification.
+  - [ ] Compare single-pass matching, longer intervals, independent loops
+    and bounded rounds with exact fallback. Include failed proposals.
+- [ ] **Checkpoint B, after 3.6l.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and
   costs the device tier must beat. Keep improving the workgroup tools

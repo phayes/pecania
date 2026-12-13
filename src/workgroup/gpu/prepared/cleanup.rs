@@ -12,8 +12,6 @@ use crate::workgroup::{BooleanReport, report::decode_words};
 /// These are local controls, not a bound on changes to solid membership.
 #[derive(Clone, Copy, Debug)]
 pub struct BooleanCleanup {
-    /// Maximum travel of seam points, including early contractions.
-    pub snap_distance: f32,
     /// Allow removal of short cut segments up to this length.
     pub short_edge: f32,
     /// Maximum edge length for removing redundant near-planar samples.
@@ -31,7 +29,6 @@ pub struct BooleanCleanup {
 impl Default for BooleanCleanup {
     fn default() -> Self {
         Self {
-            snap_distance: 0.,
             short_edge: 0.,
             simplify_distance: 0.,
             simplify_angle_degrees: 0.,
@@ -72,12 +69,13 @@ fn cosine(deg: f32) -> Result<f32, SetupError> {
 impl BooleanCleanup {
     pub(super) fn words(
         self,
+        snap_distance: f32,
         rows: u64,
         attributes: Option<&[BooleanAttributes]>,
         limit: u64,
     ) -> Result<Vec<u32>, SetupError> {
         let lengths = [
-            self.snap_distance,
+            snap_distance,
             self.short_edge,
             self.simplify_distance,
             self.uv_tolerance,
@@ -89,7 +87,7 @@ impl BooleanCleanup {
             return Err(SetupError::InvalidTolerance);
         }
         let mut words = vec![
-            self.snap_distance.to_bits(),
+            snap_distance.to_bits(),
             self.short_edge.to_bits(),
             self.simplify_distance.to_bits(),
             cosine(self.simplify_angle_degrees)?.to_bits(),
@@ -141,8 +139,6 @@ pub struct CleanupReport {
     /// Excluded before the search. All on split XOR or fan size over 32.
     pub locked: u32,
     pub attempted: u32,
-    pub vertex_snaps: u32,
-    pub edge_snaps: u32,
     pub short_collapses: u32,
     pub simplifications: u32,
     pub geometry_rejections: u32,
@@ -163,8 +159,8 @@ impl CleanupReport {
             first_unmatched,
             locked,
             attempted,
-            vertex_snaps,
-            edge_snaps,
+            reserved0,
+            reserved1,
             short_collapses,
             simplifications,
             geometry_rejections,
@@ -185,15 +181,10 @@ impl CleanupReport {
             } else {
                 first_unmatched >= 3 * input_faces || locked != input_vertices
             }
-            || (max_move > 0.)
-                != (vertex_snaps
-                    .max(edge_snaps)
-                    .max(short_collapses)
-                    .max(simplifications)
-                    > 0)
+            || reserved0 != 0
+            || reserved1 != 0
+            || (max_move > 0.) != (short_collapses.max(simplifications) > 0)
             || [
-                vertex_snaps,
-                edge_snaps,
                 short_collapses,
                 simplifications,
                 geometry_rejections,
@@ -216,8 +207,6 @@ impl CleanupReport {
             first_unmatched,
             locked,
             attempted,
-            vertex_snaps,
-            edge_snaps,
             short_collapses,
             simplifications,
             geometry_rejections,
@@ -275,6 +264,7 @@ impl CleanupPass {
         let settings = params(
             d,
             &options.words(
+                0.,
                 pair.faces().size() / Refinement::FACE_BYTES,
                 attributes,
                 limit,

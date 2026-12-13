@@ -4,11 +4,11 @@ public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32,reduce_max_f32};
 import super::super::workgroup::edit_guards::{Options,aligned,sign_on,Sample,sample_at,agrees};
-import super::super::workgroup::cleanup::{Row,CleanupReport,following,previous,CUT,NEW,OPEN,SNAP_VERTEX,SNAP_EDGE,SHORT,SIMPLIFY};
+import super::super::workgroup::cleanup::{Row,CleanupReport,following,previous,CUT,NEW,OPEN,SHORT,SIMPLIFY};
 import super::super::workgroup::layout::INVALID;
 import super::super::workgroup::split_face::{FaceSplit,Corner,corner_key};
 import super::super::workgroup::verify_split::{piece_face,piece_local,REVERSED};
-import super::super::workgroup::cuts::{EDGE_ID,FACE_ID};
+import super::super::workgroup::cuts::EDGE_ID;
 import super::super::workgroup::projection::{source_triangle,SourceTriangle};
 import super::super::workgroup::boolean::{BooleanReport,corner,INDEXED};
 import super::super::workgroup::selection::SPLIT;
@@ -54,45 +54,20 @@ struct Offer {
     at: u32,
     keep: u32,
     p: vec3f,
-    weights: vec3f,
 }
 
 fn offer(current: ptr<function,Offer>, kind: u32, c: u32, p: vec3f,
-         w: vec3f, limit: f32, keep: u32) {
+         limit: f32, keep: u32) {
     if limit == 0. || (*current).kind < kind { return; }
     let delta = p-pos(id(c));
     let d2 = dot(delta,delta);
     if !(d2 > 0. && d2 <= limit*limit) { return; }
     if kind == (*current).kind && (d2 > (*current).d2 ||
             (d2 == (*current).d2 && c >= (*current).at)) { return; }
-    *current = Offer(kind,d2,c,keep,p,w);
+    *current = Offer(kind,d2,c,keep,p);
 }
 
-fn nearest(c: u32, best: ptr<function,Offer>) {
-    let f = row(c);
-    let p = pos(id(c));
-    let key = corner_key(donor(c))[side(c)];
-    for (var j=0u; j<3u; j++) {
-        let a = faces[f].corners[j].position;
-        var w = vec3f();
-        w[j] = 1.;
-        offer(best,SNAP_VERTEX,c,a,w,options.snap,INVALID);
-        // Project only a point interior to this source triangle. Exact
-        // source-edge hits must not chase rounding error along their edge.
-        if key < FACE_ID { continue; }
-        let k = (j+1u)%3u;
-        let d = faces[f].corners[k].position-a;
-        let len2 = dot(d,d);
-        if !(len2 > 0.) { continue; }
-        let t = dot(p-a,d)/len2;
-        if !(t > 0. && t < 1.) { continue; }
-        w[j] = 1.-t;
-        w[k] = t;
-        offer(best,SNAP_EDGE,c,a+t*d,w,options.snap,INVALID);
-    }
-}
-
-fn propose(v: u32, phase: u32) -> Offer {
+fn propose(v: u32) -> Offer {
     var o: Offer;
     o.kind = INVALID;
     let key = corner_key(donor(head(v)));
@@ -101,36 +76,18 @@ fn propose(v: u32, phase: u32) -> Offer {
     for (var c=head(v); c!=INVALID; c=next(c)) {
         let mask = work[base+c].flags;
         if (mask & CUT)!=0u { barriers++; }
-        if phase==0u { nearest(c,&o); }
     }
     // Skip junctions and point contact. Allow planar interior samples
     // on newly triangulated coincident cells.
-    if barriers!=2u && !(barriers==0u && options.simplify>0.) { o.kind=INVALID; return o; }
-    if barriers==0u { o.kind=INVALID; }
+    if barriers!=2u && !(barriers==0u && options.simplify>0.) { return o; }
     for (var c=head(v); c!=INVALID; c=next(c)) {
         let u = id(following(c));
-        if o.kind<=SNAP_EDGE && all(o.p==pos(u)) { o.keep=min(u,o.keep); }
         let mask = work[base+c].flags;
-        if phase==0u { continue; }
-        if phase==1u {
-            // If perpendicular projection would invert a triangle, the
-            // exact intersection often already contains a nearby hit on
-            // that source edge. Weld to it instead of creating a sliver.
-            if (mask & CUT)!=0u {
-                let q=corner_key(donor(following(c)));
-                if any(q<vec2u(EDGE_ID)) {
-                    offer(&o,SNAP_VERTEX,c,pos(u),vec3f(),options.snap,u);
-                } else if any((key>=vec2u(FACE_ID)) & (q<vec2u(FACE_ID))) {
-                    offer(&o,SNAP_EDGE,c,pos(u),vec3f(),options.snap,u);
-                }
-            }
-            continue;
-        }
         if (mask & CUT)!=0u {
-            offer(&o,SHORT,c,pos(u),vec3f(),options.short_limit,u);
+            offer(&o,SHORT,c,pos(u),options.short_limit,u);
         }
         if (mask & select(CUT,NEW,barriers==0u))!=0u {
-            offer(&o,SIMPLIFY,c,pos(u),vec3f(),options.simplify,u);
+            offer(&o,SIMPLIFY,c,pos(u),options.simplify,u);
         }
     }
     return o;
@@ -188,7 +145,7 @@ fn link_ok(v: u32, u: u32) -> bool {
 }
 
 fn safe(v: u32,o: Offer) -> bool {
-    if o.keep!=INVALID && !link_ok(v,o.keep) { return false; }
+    if !link_ok(v,o.keep) { return false; }
     for (var c=head(v); c!=INVALID; c=next(c)) {
         let a = tri(c);
         // Compare within an operand, never across the Boolean crease.
@@ -220,15 +177,11 @@ fn compatible(a: Sample,b: Sample) -> bool {
 // and B. Keep separate source corners even though geometry is welded.
 struct Transfer { c: u32, w: vec3f }
 fn replacement(c: u32,o: Offer) -> Transfer {
-    if o.keep!=INVALID {
-        var best = INVALID;
-        for (var j=head(o.keep); j!=INVALID; j=next(j)) {
-            if side(j)==side(c) { best=min(best,j); }
-        }
-        if best!=INVALID { return Transfer(best,donor(best).weights); }
-        return Transfer(c,donor(c).weights);
+    var best = INVALID;
+    for (var j=head(o.keep); j!=INVALID; j=next(j)) {
+        if side(j)==side(c) { best=min(best,j); }
     }
-    if o.kind<=SNAP_EDGE && row(c)==row(o.at) { return Transfer(c,o.weights); }
+    if best!=INVALID { return Transfer(best,donor(best).weights); }
     return Transfer(c,donor(c).weights);
 }
 
@@ -241,10 +194,8 @@ fn attributes_ok(v: u32,o: Offer) -> bool {
         for (var k=head(v); k!=INVALID; k=next(k)) {
             if k<c && side(c)==side(k) && !compatible(a,attr(k,donor(k).weights)) { return false; }
         }
-        if o.keep!=INVALID {
-            for (var k=head(o.keep); k!=INVALID; k=next(k)) {
-                if side(c)==side(k) && !compatible(a,attr(k,donor(k).weights)) { return false; }
-            }
+        for (var k=head(o.keep); k!=INVALID; k=next(k)) {
+            if side(c)==side(k) && !compatible(a,attr(k,donor(k).weights)) { return false; }
         }
     }
     return true;
@@ -319,29 +270,19 @@ fn plan(m: u32,ctx: WorkgroupContext) {
     let allow = high==0u && unmatched==0u && r.form!=SPLIT;
     for (var v=ctx.index; v<vertices; v+=WORKGROUP_SIZE) {
         if !allow || degree(v)<3u { lane.locked++; continue; }
-        var o: Offer;
-        var found=false;
-        var phase=select(2u,0u,options.snap>0.);
-        for (; phase<=2u; phase++) {
-            o=propose(v,phase);
-            if o.kind==INVALID { continue; }
-            found=true;
-            if single_fan(v) && safe(v,o) { break; }
-        }
-        if !found { continue; }
+        let o=propose(v);
+        if o.kind==INVALID { continue; }
         lane.attempted++;
-        if phase>2u { lane.geometry_rejections++; continue; }
+        if !single_fan(v) || !safe(v,o) { lane.geometry_rejections++; continue; }
         if !attributes_ok(v,o) { lane.attribute_rejections++; continue; }
         // 18 bits for at most 3*65536 vertex IDs. Prefer smaller moves
         // within each kind, then the stable ID for equal distance bins.
-        let limit=select(options.snap,select(options.short_limit,options.simplify,
-                         o.kind==SIMPLIFY),o.kind>=SHORT);
+        let limit=select(options.short_limit,options.simplify,o.kind==SIMPLIFY);
         let bin=u32(min(1.,o.d2/(limit*limit))*1023.);
         let token=(o.kind<<28u) | (bin<<18u) | v;
-        work[base+v].phase=phase;
         work[base+v].priority=token;
         _ = claim(v,token,false);
-        if o.keep!=INVALID { _ = claim(o.keep,token,false); }
+        _ = claim(o.keep,token,false);
     }
     storageBarrier();
     for (var v=ctx.index; v<vertices; v+=WORKGROUP_SIZE) {
@@ -349,17 +290,14 @@ fn plan(m: u32,ctx: WorkgroupContext) {
         if token==INVALID { continue; }
         // All reads of geometry and attributes still see the original
         // indexed boundary. Recomputing the choice is order independent.
-        let o=propose(v,work[base+v].phase);
-        if !claim(v,token,true) || (o.keep!=INVALID && !claim(o.keep,token,true)) {
+        let o=propose(v);
+        if !claim(v,token,true) || !claim(o.keep,token,true) {
             lane.conflicts++;
             continue;
         }
-        work[base+v].survivor=select(o.keep,v,o.keep==INVALID);
-        work[base+v].position=o.p;
+        work[base+v].survivor=o.keep;
         work[base+v].kind=o.kind;
         lane.max_move=max(lane.max_move,sqrt(o.d2));
-        lane.vertex_snaps+=u32(o.kind==SNAP_VERTEX);
-        lane.edge_snaps+=u32(o.kind==SNAP_EDGE);
         lane.short_collapses+=u32(o.kind==SHORT);
         lane.simplifications+=u32(o.kind==SIMPLIFY);
         for (var c=head(v); c!=INVALID; c=next(c)) {
@@ -377,8 +315,6 @@ fn plan(m: u32,ctx: WorkgroupContext) {
     out.first_unmatched=reduce_min_u32(lane.first_unmatched,ctx);
     out.locked=reduce_sum_u32(lane.locked,ctx);
     out.attempted=reduce_sum_u32(lane.attempted,ctx);
-    out.vertex_snaps=reduce_sum_u32(lane.vertex_snaps,ctx);
-    out.edge_snaps=reduce_sum_u32(lane.edge_snaps,ctx);
     out.short_collapses=reduce_sum_u32(lane.short_collapses,ctx);
     out.simplifications=reduce_sum_u32(lane.simplifications,ctx);
     out.geometry_rejections=reduce_sum_u32(lane.geometry_rejections,ctx);

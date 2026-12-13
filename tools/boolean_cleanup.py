@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check two complete, opposite-order 3.6k Metal logs and emit medians."""
+"""Check two complete, opposite-order 3.6l Metal logs and emit medians."""
 import csv
 import math
 import statistics
@@ -7,16 +7,16 @@ import sys
 from pathlib import Path
 
 ROUNDS = 8
-MAIN = "exact trace snap short planar combined guarded post".split()
+MAIN = "exact trace angle short planar combined guarded post".split()
 CASES = {
     "regular": ((1280, 1280), MAIN),
     "dense": ((2816, 2816), MAIN),
     "uneven": ((2944, 2816), "exact short combined guarded".split()),
-    "near": ((1280, 1280), "exact snap combined guarded".split()),
+    "near": ((1280, 1280), "exact short combined guarded".split()),
     "bent": ((2816, 2816), "exact planar angle combined".split()),
 }
 COUNTS = ("input_a input_b pieces checks faces post_collapses attempted "
-          "vertex_snaps edge_snaps short_collapses simplifications "
+          "short_collapses simplifications "
           "geometry_rejections attribute_rejections conflicts locked "
           "rim_edges small_edges").split()
 QUALITY = "min_edge min_quality min_rim_edge max_move volume".split()
@@ -75,7 +75,7 @@ def check(case, mode, geometry, exact):
         raise ValueError(f"unexpected planar audit on {case} {mode}")
     if mode == "trace" and geometry != exact:
         raise ValueError(f"trace changed geometry on {case}")
-    accepted = sum(work[k] for k in ("vertex_snaps", "edge_snaps", "short_collapses",
+    accepted = sum(work[k] for k in ("short_collapses",
                                      "simplifications"))
     rejected = sum(work[k] for k in ("geometry_rejections", "attribute_rejections", "conflicts"))
     if work["attempted"] != accepted + rejected or (accepted > 0) != (work["max_move"] > 0):
@@ -88,8 +88,7 @@ def check(case, mode, geometry, exact):
         raise ValueError(f"incorrect postprocessing on {case} {mode}")
     removed = baseline["faces"] - work["faces"]
     contractions = work["post_collapses"] + work["short_collapses"] + work["simplifications"]
-    snaps = work["vertex_snaps"] + work["edge_snaps"]
-    if removed % 2 or not contractions <= removed // 2 <= contractions + snaps:
+    if removed != 2 * contractions:
         raise ValueError(f"incorrect face count on {case} {mode}")
 
 
@@ -120,56 +119,12 @@ def summarize(paths):
                 yield [case, mode, i, ROUNDS, *reference,
                        *(f"{t:.3f}" for t in [*medians, q1, q2, q3])]
 
-
-def retries(paths):
-    baseline = None
-    accepted = None
-    for i, path in enumerate(paths, 1):
-        lines = [s.split(",")[1:] for s in metal_log(path) if s.startswith("RETRY,")]
-        if len(lines) != 2 * (ROUNDS + 1):
-            raise ValueError(f"incomplete retries in {path}")
-        for j, fields in enumerate(lines):
-            k = j // 2
-            retry_first = k > 0 and (k % 2 == 0) != (i == 2)
-            retry = retry_first != bool(j % 2)
-            mode = "retry" if retry else "exact"
-            if len(fields) != 8 or fields[:2] != [str(k), mode]:
-                raise ValueError(f"incorrect retry order in {path}")
-            snaps, faces = map(int, fields[2:4])
-            wall, verify, edit, check_ms = map(float, fields[4:])
-            if not all(math.isfinite(v) and v > 0 for v in (wall, verify, check_ms)):
-                raise ValueError(f"bad timing in {path}")
-            if not math.isfinite(edit) or (not retry and (edit or snaps)):
-                raise ValueError(f"unexpected cleanup in {path}")
-            if retry:
-                if accepted is None:
-                    accepted = snaps
-                if accepted != snaps or min(edit, snaps) <= 0:
-                    raise ValueError(f"inconsistent refused attempt in {path}")
-            if baseline is None:
-                baseline = faces
-            if faces != baseline or faces <= 0:
-                raise ValueError(f"inconsistent recovery in {path}")
-        for mode in ("exact", "retry"):
-            data = [list(map(float, row[4:])) for row in lines[2:] if row[1] == mode]
-            medians = [statistics.median(col) for col in zip(*data)]
-            yield [mode, i, len(data), accepted if mode == "retry" else 0, baseline,
-                   *(f"{v:.3f}" for v in medians)]
-
-
 if __name__ == "__main__":
-    retry_only = sys.argv[1:2] == ["--retry"]
-    paths = sys.argv[2:] if retry_only else sys.argv[1:]
-    if len(paths) != 2:
-        sys.exit("usage: boolean_cleanup.py [--retry] forward.log reverse.log")
+    if len(sys.argv) != 3:
+        sys.exit("usage: boolean_cleanup.py forward.log reverse.log")
+    table = list(summarize(sys.argv[1:]))
     out = csv.writer(sys.stdout, lineterminator="\n")
-    if retry_only:
-        table = list(retries(paths))
-        out.writerow(["mode", "run", "rounds", "refused_snaps", "faces",
-                      "wall_median_ms", "verify_median_ms", "edit_total_median_ms", "check_median_ms"])
-    else:
-        table = list(summarize(paths))
-        out.writerow(["case", "mode", "run", "rounds", *COUNTS, *QUALITY,
-                      *(f"{name}_median_ms" for name in STAGES + ["edit_total"]),
-                      "wall_minus_exact_q1_ms", "wall_minus_exact_median_ms", "wall_minus_exact_q3_ms"])
+    out.writerow(["case", "mode", "run", "rounds", *COUNTS, *QUALITY,
+                  *(f"{name}_median_ms" for name in STAGES + ["edit_total"]),
+                  "wall_minus_exact_q1_ms", "wall_minus_exact_median_ms", "wall_minus_exact_q3_ms"])
     out.writerows(table)

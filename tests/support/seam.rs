@@ -38,7 +38,7 @@ enum Mode<'a> {
     Exact,
     Indexed,
     Matched(&'a [u32]),
-    Early(BooleanCleanup, Option<&'a [BooleanAttributes]>),
+    Early(f32, BooleanCleanup, Option<&'a [BooleanAttributes]>),
     Clean(BooleanCleanup, Option<&'a [BooleanAttributes]>),
 }
 
@@ -148,8 +148,10 @@ impl Experiment {
         let early;
         let split;
         let classified;
-        let (pair, refinement, diagnostics) = if let Mode::Early(options, data) = mode {
-            early = cuts.match_seams(src.slots, options, data).unwrap();
+        let (pair, refinement, diagnostics) = if let Mode::Early(distance, options, data) = mode {
+            early = cuts
+                .match_seams(src.slots, distance, options, data)
+                .unwrap();
             (
                 early.encode(&mut e),
                 early.fallback_reports(),

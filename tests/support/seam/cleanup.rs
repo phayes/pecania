@@ -41,36 +41,25 @@ fn controls() {
     assert_eq!(count(1), trace.edits[0].cut_edges);
     assert_eq!(count(2), trace.edits[0].new_edges);
     assert_eq!(count(!3u32), 0);
-    for (label, options) in [
-        ("short", short(n)),
-        ("planar", planar(n)),
-        (
-            "snap",
-            Policy {
-                snap_distance: 0.025,
-                ..Default::default()
-            },
-        ),
-        (
-            "vertex",
-            Policy {
-                snap_distance: 0.08,
-                ..Default::default()
-            },
-        ),
-    ] {
+    for (label, options) in [("short", short(n)), ("planar", planar(n))] {
         let r = x.run(&s, Op::Difference, 3200, Mode::Clean(options, None), true);
         assert!(r.valid());
         provenance(&r);
         let e = r.edits[0];
         assert_eq!((e.unmatched, e.cut_edges), (0, 192));
         assert!(e.new_edges > e.cut_edges);
+        // Both remaining controls contract to an existing endpoint.
+        assert!(
+            r.output[0]
+                .xyz
+                .iter()
+                .all(|p| reference.output[0].xyz.contains(p))
+        );
         let removed = e.input_faces - r.reports[0].faces;
         match label {
             "short" => assert!(e.short_collapses > 0 && removed == 2 * e.short_collapses),
             "planar" => assert!(e.simplifications > 0 && removed == 2 * e.simplifications),
-            "snap" => assert!(e.geometry_rejections > 0 && removed == 0),
-            _ => assert!(e.edge_snaps > 0 && removed > 0),
+            _ => unreachable!(),
         }
         audit::boundary(&r.output[0], 1.);
     }
@@ -113,13 +102,6 @@ fn bent(n: i32, w: i32) -> [super::Shape; 2] {
     shifted(s)
 }
 
-fn snap() -> Policy {
-    Policy {
-        snap_distance: 1. / 128.,
-        ..Default::default()
-    }
-}
-
 // Every surviving triangle retains its own face origin. The actual
 // corner can come from another triangle on that same operand.
 fn provenance(o: &super::ResultMesh) {
@@ -157,7 +139,7 @@ fn provenance(o: &super::ResultMesh) {
             assert!(d[5] < o.edits[0].input_vertices && d[6] < o.edits[0].input_vertices);
             assert_eq!(d[4] & 8, 0);
             if d[4] >> 4 != 0 {
-                assert!(d[4] >> 4 <= 4 && (d[4] & 6) == 6);
+                assert!(matches!(d[4] >> 4, 3 | 4) && (d[4] & 6) == 6);
             }
             changed += usize::from(d[4] & 4 != 0);
         }
@@ -169,15 +151,8 @@ fn provenance(o: &super::ResultMesh) {
 
 #[test]
 #[ignore = "strict Metal"]
-fn feature_snap_and_angle() {
+fn simplification_angle() {
     let x = Experiment::new();
-    let s = near(8, 5);
-    let o = x.run(&s, Op::Difference, 3200, Mode::Clean(snap(), None), true);
-    assert!(o.valid(), "{:?}", o.reports);
-    let e = o.edits[0];
-
-    assert!(e.vertex_snaps > 0 && e.edge_snaps > 0 && e.max_move <= snap().snap_distance);
-    provenance(&o);
     let shape = bent(8, 3);
     let [flat, angled] = [0., 5.].map(|angle| {
         let opts = Policy {
@@ -363,68 +338,6 @@ fn reused_pair_and_batched_rows() {
             assert!(edit.attribute_rejections > 0 && edit.short_collapses == 0);
         }
     }
-}
-
-fn cavity() -> [super::Shape; 2] {
-    let mut s = near(8, 5);
-    let count = s[0].faces.len();
-    let gap = 1. / 512.;
-    s[0] = s[0].clone().block(
-        [7. + gap, 7. + gap, 8. - 4. * gap],
-        [9. - gap, 9. - gap, 8. - gap],
-        false,
-    );
-    for f in &mut s[0].faces[count..] {
-        f.swap(0, 1);
-    }
-    s
-}
-
-// A sealed void lies just inside the cutter. The snapped wall intersects
-// it without any local inversion. Only the final solid test sees this.
-#[test]
-#[ignore = "strict Metal"]
-fn refuses_nonlocal_contact_and_preserves_pair() {
-    let x = Experiment::new();
-    let lab = &x.lab;
-    let s = cavity();
-    let src = lab.operands(&s, &[(0, 1)], 4096);
-    let mut e = lab.d.create_command_encoder(&Default::default());
-    let set = lab.classify(&src, true, &mut e);
-    let out = set
-        .pair
-        .select_with_cleanup(Op::Intersection, 3200, snap(), None)
-        .unwrap()
-        .encode(&mut e);
-    let edits = out.edits().unwrap();
-    let data = app::finish(
-        &lab.d,
-        &lab.q,
-        e,
-        &[out.reports(), edits.reports(), out.batch().mesh()],
-    );
-    let r = BooleanReport::from_bytes(bytemuck::cast_slice(&data[..16])).unwrap();
-    let changes = CleanupReport::from_bytes(bytemuck::cast_slice(&data[16..32])).unwrap();
-    let exact = lab.select(
-        &set,
-        Op::Intersection,
-        3200,
-        lab.d.create_command_encoder(&Default::default()),
-    );
-    assert_eq!(
-        exact[0].boolean.status,
-        S::Valid,
-        "{:?} {:?}",
-        exact[0].split,
-        exact[0].boolean
-    );
-    assert_eq!(exact[0].components, 2);
-    super::sat::check(&exact[0].shape);
-    assert_eq!(r.status, S::NotSolid, "{r:?} {changes:?}");
-    assert!(changes.max_move > 0.);
-    let batch = super::Batch::from_words(data[32..].to_vec()).unwrap();
-    let b = batch.layout().meshes()[0];
-    assert_eq!((b.vertex_count, b.face_count, r.epoch), (0, 0, 0));
 }
 
 // Interpolate both channels from the returned donor, even when the

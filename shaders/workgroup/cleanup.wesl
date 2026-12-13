@@ -5,8 +5,7 @@ public const CUT = 1u;
 public const NEW = 2u;
 public const CHANGED = 4u;
 public const OPEN = 8u;
-public const SNAP_VERTEX = 1u;
-public const SNAP_EDGE = 2u;
+// Edit codes 1 and 2 are retired. Keep existing donor tags stable.
 public const SHORT = 3u;
 public const SIMPLIFY = 4u;
 
@@ -25,8 +24,7 @@ public struct Row {
     source: u32,
     degree: atomic<u32>,
     priority: u32,
-    phase: u32,
-    padding: u32,
+    padding: vec2u,
 }
 
 // One row per surviving corner in result winding. The low four bits
@@ -49,8 +47,8 @@ public struct CleanupReport {
     first_unmatched: u32,
     locked: u32,
     attempted: u32,
-    vertex_snaps: u32,
-    edge_snaps: u32,
+    reserved0: u32,
+    reserved1: u32,
     short_collapses: u32,
     simplifications: u32,
     geometry_rejections: u32,

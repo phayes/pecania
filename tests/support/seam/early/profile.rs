@@ -35,7 +35,6 @@ fn profile_early() {
             })
             .collect::<Vec<_>>();
         let late = Policy {
-            snap_distance: 1. / 128.,
             short_edge: 0.5 / n as f32,
             simplify_distance: 1. / n as f32,
             simplify_angle_degrees: 5.,
@@ -64,24 +63,19 @@ fn profile_early() {
                 let mode = match name {
                     "exact" => Mode::Exact,
                     "late" => Mode::Clean(late, None),
-                    "early" | "strict" => Mode::Early(policy(), None),
-                    "tight" => Mode::Early(
-                        Policy {
-                            snap_distance: 1. / 128.,
-                            ..policy()
-                        },
-                        None,
-                    ),
-                    "insert" => Mode::Early(split, None),
+                    "early" | "strict" => Mode::Early(super::SNAP, policy(), None),
+                    "tight" => Mode::Early(1. / 128., policy(), None),
+                    "insert" => Mode::Early(super::SNAP, split, None),
                     "simplify" => Mode::Early(
+                        super::SNAP,
                         Policy {
                             simplify_distance: 1. / 32.,
                             ..split
                         },
                         None,
                     ),
-                    "loose" | "collision" => Mode::Early(loosened(), None),
-                    "guarded" => Mode::Early(loosened(), Some(&rows)),
+                    "loose" | "collision" => Mode::Early(super::SNAP, loosened(), None),
+                    "guarded" => Mode::Early(super::SNAP, loosened(), Some(&rows)),
                     _ => unreachable!(),
                 };
                 let start = timer.start();
@@ -111,7 +105,7 @@ fn profile_early() {
                     assert_eq!(r.status, expected, "{case} {name} {r:?}");
                     if r.status == SeamStatus::Matched {
                         assert_eq!(out.labels.pieces, r.retained.iter().sum::<u32>());
-                        assert!(r.max_move <= policy().snap_distance);
+                        assert!(r.max_move <= super::SNAP);
                         if k == 0 {
                             correspondence(&out, &shapes);
                         }

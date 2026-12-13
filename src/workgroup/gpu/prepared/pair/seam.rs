@@ -137,6 +137,7 @@ impl Intersections {
     pub fn match_seams(
         self,
         face_capacity: u32,
+        snap_distance: f32,
         options: BooleanCleanup,
         attributes: Option<&[BooleanAttributes]>,
     ) -> Result<SeamPair, SetupError> {
@@ -149,7 +150,7 @@ impl Intersections {
         let bytes = 6 * slots * 112;
         require("early seam workspace", bytes, limit)?;
         let work = storage(d, "early seam workspace", bytes);
-        let settings = params(d, &options.words(slots, attributes, limit)?);
+        let settings = params(d, &options.words(snap_distance, slots, attributes, limit)?);
         let headers = input("private candidate reports", self.candidates.reports());
         let descs = input("descriptors", &self.descriptors);
         let plan = Stage::Match.kernel(&self.defaults)?.bind_rows(

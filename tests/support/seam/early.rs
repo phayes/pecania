@@ -4,9 +4,9 @@ use super::{
     BooleanAttributes, BooleanCleanup as Policy, BooleanReport, Experiment, Mode, Op, PairJob, R,
     RefinementReport, ResultMesh, S, SeamReport, SeamStatus, Shape, adaptive, app, audit, make,
 };
+const SNAP: f32 = 0.1;
 fn policy() -> Policy {
     Policy {
-        snap_distance: 0.1,
         short_edge: 1. / 64.,
         max_normal_change_degrees: 0.,
         ..Default::default()
@@ -30,14 +30,20 @@ fn early_meshes() {
             if label == "simplify" {
                 opts.simplify_distance = 1. / 32.;
             }
-            let o = x.run(&s, Op::Difference, 6800, Mode::Early(opts, None), true);
+            let o = x.run(
+                &s,
+                Op::Difference,
+                6800,
+                Mode::Early(SNAP, opts, None),
+                true,
+            );
             let m = o.seam.unwrap();
             assert_eq!(m.status, SeamStatus::Matched, "{n} {label} {m:?}");
             assert!(o.valid(), "{:?}", o.labels);
             let (edges, _) = audit::boundary(&o.output[0], 1.);
             assert_eq!(m.paired, (4 * n) as u32);
             assert_eq!(edges, (m.paired + m.inserted) as usize);
-            assert!(m.max_move <= opts.snap_distance);
+            assert!(m.max_move <= SNAP);
             assert_eq!(o.volumes[0], 11.537109375);
             let surplus = m.short_collapses + m.simplifications + m.inserted;
             match label {
@@ -170,13 +176,13 @@ fn inserted_weights() {
         &s,
         Op::Difference,
         1400,
-        Mode::Early(opts, Some(&attrs)),
+        Mode::Early(SNAP, opts, Some(&attrs)),
         true,
     );
     let m = o.seam.unwrap();
     assert!(o.valid() && m.status == SeamStatus::Matched, "{m:?}");
     assert_eq!(m.inserted, 1);
-    assert!(m.max_move <= opts.snap_distance);
+    assert!(m.max_move <= SNAP);
     correspondence(&o, &s);
     let mut uses = 0;
     for (r, attr) in o.auxiliary.as_chunks::<368>().0.iter().zip(&attrs) {
@@ -206,7 +212,7 @@ fn shared_survivor_and_fan_limit() {
     for (end, dx) in [(a, -1. / 128.), (b, 1. / 128.)] {
         super::edit::split(&mut s[0], mid, end, [dx, -r, 0., 1.]).unwrap();
     }
-    let early = Mode::Early(policy(), None);
+    let early = Mode::Early(SNAP, policy(), None);
     let o = x.run(&s, Op::Difference, 1400, early, true);
     let m = o.seam.unwrap();
     assert!(o.valid() && m.status == SeamStatus::Matched, "{m:?}");
@@ -260,7 +266,7 @@ fn operations_and_permutations() {
         Op::Xor,
     ] {
         let a = x.run(&s, op, 1400, Mode::Exact, true);
-        let b = x.run(&s, op, 1400, Mode::Early(policy(), None), true);
+        let b = x.run(&s, op, 1400, Mode::Early(SNAP, policy(), None), true);
         assert!(a.valid() && b.valid());
         assert_eq!(a.volumes, b.volumes);
         assert_eq!(b.seam.unwrap().status, SeamStatus::Matched);
@@ -284,19 +290,16 @@ fn fallback() {
                 _ => (),
             }
         }
-        let opts = Policy {
-            snap_distance: match k {
-                0 => 0.,
-                1 => 0.005,
-                _ => 0.1,
-            },
-            ..policy()
+        let radius = match k {
+            0 => 0.,
+            1 => 0.005,
+            _ => SNAP,
         };
         let o = x.run(
             &s,
             Op::Difference,
             1400,
-            Mode::Early(opts, Some(&attrs)),
+            Mode::Early(radius, policy(), Some(&attrs)),
             true,
         );
         let m = o.seam.unwrap();
@@ -315,7 +318,7 @@ fn fallback() {
         &missed,
         Op::Difference,
         1600,
-        Mode::Early(policy(), None),
+        Mode::Early(SNAP, policy(), None),
         true,
     );
     let a = x.run(&missed, Op::Difference, 1600, Mode::Exact, true);
@@ -355,7 +358,7 @@ fn mixed_batch() {
         .solid
         .intersections(&jobs, 3, 4096)
         .unwrap()
-        .match_seams(src.slots, policy(), Some(&rows))
+        .match_seams(src.slots, SNAP, policy(), Some(&rows))
         .unwrap();
     let pair = early.encode(&mut e);
     let diff = pair.select(Op::Difference, 1400).unwrap().encode(&mut e);
@@ -414,18 +417,24 @@ fn loosened() -> Policy {
 fn drift_and_crease() {
     let x = Experiment::new();
     let s = tapered();
-    let a = x.run(&s, Op::Difference, 3200, Mode::Early(policy(), None), true);
+    let a = x.run(
+        &s,
+        Op::Difference,
+        3200,
+        Mode::Early(SNAP, policy(), None),
+        true,
+    );
     let b = x.run(
         &s,
         Op::Difference,
         3200,
-        Mode::Early(loosened(), None),
+        Mode::Early(SNAP, loosened(), None),
         true,
     );
     assert!(a.valid() && b.valid());
     assert_eq!(a.seam.unwrap().status, SeamStatus::Distortion);
     assert_eq!(b.seam.unwrap().status, SeamStatus::Matched);
-    assert!(b.seam.unwrap().max_move <= policy().snap_distance);
+    assert!(b.seam.unwrap().max_move <= SNAP);
     correspondence(&b, &s);
     assert_ne!(a.volumes, b.volumes);
 
@@ -434,7 +443,7 @@ fn drift_and_crease() {
         &s,
         Op::Difference,
         3200,
-        Mode::Early(loosened(), None),
+        Mode::Early(SNAP, loosened(), None),
         true,
     );
     let exact = x.run(&s, Op::Difference, 3200, Mode::Exact, true);
@@ -488,17 +497,25 @@ fn exact_work_limit() {
     assert_eq!(exact.split.status, R::WorkLimit);
     assert!(!exact.valid() && exact.output[0].faces.is_empty());
 
-    let tight = Policy {
-        snap_distance: 1. / 128.,
-        ..policy()
-    };
-    let refused = x.run(&s, Op::Difference, cap, Mode::Early(tight, None), false);
+    let refused = x.run(
+        &s,
+        Op::Difference,
+        cap,
+        Mode::Early(1. / 128., policy(), None),
+        false,
+    );
     assert_eq!(refused.seam.unwrap().status, SeamStatus::Incomplete);
     assert_eq!(refused.split, exact.split);
     assert_eq!(refused.reports, exact.reports);
     assert!(!refused.valid() && refused.output[0].faces.is_empty());
 
-    let matched = x.run(&s, Op::Difference, cap, Mode::Early(policy(), None), true);
+    let matched = x.run(
+        &s,
+        Op::Difference,
+        cap,
+        Mode::Early(SNAP, policy(), None),
+        true,
+    );
     let r = matched.seam.unwrap();
     assert!(matched.valid() && r.status == SeamStatus::Matched, "{r:?}");
     assert_eq!(r.paired, 64);

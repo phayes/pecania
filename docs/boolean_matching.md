@@ -26,8 +26,8 @@ use mopmesh::workgroup::{BooleanOp, gpu::BooleanCleanup};
 // as an ordinary direct Boolean. Distances are in the input coordinates.
 let plan = solid.intersections(&jobs, 1, 4096)?.match_seams(
     6000,
+    0.1, // snap_distance, including travel to a surviving vertex
     BooleanCleanup {
-        snap_distance: 0.1,
         short_edge: 1. / 64.,
         max_normal_change_degrees: 0.,
         ..Default::default()
@@ -39,7 +39,9 @@ let hole = pair.select(BooleanOp::Difference, 7000)?.encode(&mut encoder);
 let union = pair.select(BooleanOp::Union, 7000)?.encode(&mut encoder);
 ```
 
-The capacities and tolerances are examples. Pass the **unencoded**
+The capacities and tolerances are examples. In 3.6l, pass the snap radius
+as the second argument to `match_seams`. Remove `snap_distance` from
+`BooleanCleanup`. This keeps snapping exclusive to the early path. Pass the **unencoded**
 intersection plan to [`match_seams`](../src/workgroup/gpu/prepared/pair/seam.rs).
 It consumes the plan so it can mask the exact stages for individual
 jobs. Reuse the classified pair across operations, including both
@@ -162,6 +164,9 @@ requiring an envelope guarantee should keep the exact path.
 
 ## Measured results
 
+These are the historical 3.6k numbers at `5c27308`, including its
+late comparison. The current cleanup policy can choose different edits.
+
 The [full measurements](boolean_matching_timings.csv) cover two
 opposite schedules on an Apple M1 Max with strict Metal math. Times
 are medians in milliseconds for a fresh difference. Each cell shows
@@ -253,6 +258,11 @@ publication gate in any further experiments.
 
 ## Reproducing the timings
 
+Use revision `5c27308` for the original 3.6k policies. The current
+benchmark keeps all cases, with the retired snapping control removed
+from the late comparison. The original late pass accepted no snaps
+on the regular and dense cases.
+
 The [Metal benchmark](../tests/support/seam/early/profile.rs) performs
 a fresh A minus B. Only the original meshes are supplied, with no seam
 hints. It uses the same [pockets](boolean_cleanup.md#how-to-reproduce-the-measurements)
@@ -273,7 +283,7 @@ per side of the original square column.
 | Mode | Settings |
 |---|---|
 | exact | Ordinary selection without edits |
-| late | Previous combined cleanup after selection. Snap 1/128, short 0.5/n, simplify 1/n at 5°, allow 30° face turns |
+| late | Cleanup after selection. Historical run also enabled snapping at 1/128. Today short 0.5/n, simplify 1/n at 5°, allow 30° face turns |
 | early | Match within 0.1, remove short edges up to 1/64, require exact support-plane slides |
 | tight | As early with radius 1/128, too small to close these loops |
 | insert | As early with contraction disabled, split the opposite edges |
@@ -283,7 +293,7 @@ per side of the original square column.
 | guarded | As loose with a distinct protected group on every face |
 | collision | Loose settings on the cavity pair |
 
-The late comparison repeats the earlier policy. Its lengths apply to
+The historical late comparison used the earlier policy. Its lengths apply to
 different features from those used by early matching. This compares
 two usable strategies, with different edit budgets. Only the exact
 control keeps all original geometry and cutting decisions fixed.

@@ -3,7 +3,7 @@ use super::super::super::Timer;
 use super::super::{Shape, adaptive, sat, volume};
 use super::{
     BooleanAttributes, Experiment, Mode, Op, Policy, audit, bent, make, near, planar, provenance,
-    short, snap,
+    short,
 };
 
 fn attributes(s: &[Shape; 2]) -> Vec<BooleanAttributes> {
@@ -78,7 +78,6 @@ fn profile_cleanup() {
             ..planar(n)
         };
         let combined = Policy {
-            snap_distance: snap().snap_distance,
             short_edge: short(n).short_edge,
             ..angle
         };
@@ -88,11 +87,11 @@ fn profile_cleanup() {
             ..combined
         };
         let modes: &[&str] = match case {
-            "near" => &["exact", "snap", "combined", "guarded"],
+            "near" => &["exact", "short", "combined", "guarded"],
             "bent" => &["exact", "planar", "angle", "combined"],
             "uneven" => &["exact", "short", "combined", "guarded"],
             _ => &[
-                "exact", "trace", "snap", "short", "planar", "combined", "guarded", "post",
+                "exact", "trace", "angle", "short", "planar", "combined", "guarded", "post",
             ],
         };
         let mut reference: Vec<super::super::ResultMesh> = Vec::new();
@@ -108,17 +107,6 @@ fn profile_cleanup() {
                 let mode = match name {
                     "exact" | "post" => Mode::Exact,
                     "trace" => Mode::Clean(Policy::default(), None),
-                    "snap" => Mode::Clean(
-                        if case == "near" {
-                            snap()
-                        } else {
-                            Policy {
-                                snap_distance: 0.625 / n as f32,
-                                ..Default::default()
-                            }
-                        },
-                        None,
-                    ),
                     "short" => Mode::Clean(short(n), None),
                     "planar" => Mode::Clean(planar(n), None),
                     "angle" => Mode::Clean(angle, None),
@@ -165,15 +153,13 @@ fn profile_cleanup() {
                     assert_eq!(out.volumes[0], 11.537109375);
                     audit::boundary(m, 1.)
                 };
-                let mut counts_edit = [0u32; 9];
+                let mut counts_edit = [0u32; 7];
                 let mut travel = 0.;
                 if let Some(e) = out.edits.first() {
                     assert_eq!(e.unmatched, 0);
                     assert_eq!(e.input_faces, reference[0].reports[0].faces);
                     counts_edit = [
                         e.attempted,
-                        e.vertex_snaps,
-                        e.edge_snaps,
                         e.short_collapses,
                         e.simplifications,
                         e.geometry_rejections,
@@ -183,17 +169,7 @@ fn profile_cleanup() {
                     ];
                     travel = e.max_move;
                 }
-                let [
-                    attempts,
-                    vertex,
-                    edge,
-                    shorts,
-                    simple,
-                    geo,
-                    attrs,
-                    conflicts,
-                    locked,
-                ] = counts_edit;
+                let [attempts, shorts, simple, geo, attrs, conflicts, locked] = counts_edit;
                 assert_eq!(r.faces as usize, m.faces.len() + 2 * post);
                 let [a, b] = counts;
                 let faces = m.faces.len();
@@ -202,7 +178,7 @@ fn profile_cleanup() {
                 let vol = out.volumes[0];
                 let (small, shortest, worst) = quality(m, n);
                 eprintln!(
-                    "CLEAN,{case},{k},{name},{a},{b},{pieces},{checks},{faces},{post},{attempts},{vertex},{edge},{shorts},{simple},{geo},{attrs},{conflicts},{locked},{rim},{small},{shortest},{worst},{minimum},{travel},{vol},{:.4},{cpu_ms:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4}",
+                    "CLEAN,{case},{k},{name},{a},{b},{pieces},{checks},{faces},{post},{attempts},{shorts},{simple},{geo},{attrs},{conflicts},{locked},{rim},{small},{shortest},{worst},{minimum},{travel},{vol},{:.4},{cpu_ms:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4}",
                     s.wall,
                     s.prepare,
                     s.search,
@@ -225,76 +201,6 @@ fn profile_cleanup() {
                     assert_eq!(prior.reports, out.reports);
                     assert!(prior.output[0].faces == m.faces && prior.output[0].xyz == m.xyz);
                 }
-            }
-        }
-    }
-}
-
-// The failure path still owes the caller a valid mesh. Charge the
-// readback before retry, keeping the original classified pair on-device.
-#[test]
-#[ignore = "strict Metal, set MOPMESH_CLEANUP to timed rounds"]
-fn profile_retry() {
-    use super::{BooleanReport, CleanupReport, S, app, cavity};
-    let Ok(rounds) = std::env::var("MOPMESH_CLEANUP") else {
-        return;
-    };
-    let rounds = rounds.parse::<usize>().unwrap();
-    let reverse = std::env::var_os("MOPMESH_REVERSE").is_some();
-    let x = Experiment::new();
-    let lab = &x.lab;
-    let timer = Timer::new(&lab.d);
-    let shapes = cavity();
-    let mut reference: Option<Shape> = None;
-    for k in 0..=rounds {
-        let retry_first = k > 0 && (k.is_multiple_of(2) != reverse);
-        for retry in [retry_first, !retry_first] {
-            let start = timer.start();
-            let src = lab.operands(&shapes, &[(0, 1)], 4096);
-            let mut e = lab.d.create_command_encoder(&Default::default());
-            let set = lab.classify(&src, true, &mut e);
-            let mut snaps = 0;
-            if retry {
-                let out = set
-                    .pair
-                    .select_with_cleanup(Op::Intersection, 3200, snap(), None)
-                    .unwrap()
-                    .encode(&mut e);
-                let raw = app::finish(
-                    &lab.d,
-                    &lab.q,
-                    e,
-                    &[out.reports(), out.edits().unwrap().reports()],
-                );
-                let report = BooleanReport::from_bytes(bytemuck::cast_slice(&raw[..16])).unwrap();
-                assert_eq!((report.status, report.epoch), (S::NotSolid, 0));
-                let edits = CleanupReport::from_bytes(bytemuck::cast_slice(&raw[16..])).unwrap();
-                snaps = edits.vertex_snaps + edits.edge_snaps;
-                assert!(snaps > 0);
-                e = lab.d.create_command_encoder(&Default::default());
-            }
-            let mut result = lab.select(&set, Op::Intersection, 3200, e);
-            let s = timer.stop(lab, start, false);
-            assert_eq!(s.rebase, 0.);
-            let r = result.pop().unwrap();
-            assert_eq!(r.boolean.status, S::Valid);
-            assert_eq!(r.components, 2);
-            if k == 0 {
-                sat::check(&r.shape);
-            }
-            let name = if retry { "retry" } else { "exact" };
-            eprintln!(
-                "RETRY,{k},{name},{snaps},{},{:.4},{:.4},{:.4},{:.4}",
-                r.boolean.faces,
-                s.wall,
-                s.verify,
-                s.cleanup + s.repack,
-                s.check
-            );
-            if let Some(prior) = &reference {
-                assert!(r.shape.faces == prior.faces && r.shape.xyz == prior.xyz);
-            } else {
-                reference = Some(r.shape);
             }
         }
     }

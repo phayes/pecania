@@ -1,7 +1,10 @@
 # 3.6k. Cleanup during a direct mesh Boolean
 
 For the acceleration path see [early snapping and seam matching](boolean_matching.md).
-This page measures the separate, later cleanup on a selected boundary.
+This page covers the separate, later cleanup on a selected boundary.
+As of 3.6l, this pass only contracts edges to existing endpoints. The
+snap radius moved out of `BooleanCleanup` into the second argument to
+`match_seams`. Omit it from late cleanup. A plain `select` skips cleanup.
 
 Use this option to remove short cuts and reduce seam detail before
 building and checking the result. The default [Boolean](mesh_booleans.md)
@@ -11,7 +14,6 @@ continues to use the unmodified selected triangles.
 use mopmesh::workgroup::{BooleanOp, gpu::BooleanCleanup};
 
 let options = BooleanCleanup {
-    snap_distance: 0.002,
     short_edge: 0.004,
     simplify_distance: 0.01,
     simplify_angle_degrees: 2.,
@@ -55,15 +57,13 @@ internal to a face. Track these separately.
 
 | Control | Candidate |
 |---|---|
-| `snap_distance` | Prefer a nearby source vertex. Otherwise project onto an incident source triangle's edge from its interior. If unsafe, try an existing adjacent cut hit on the feature. |
 | `short_edge` | Collapse a short cut segment to one endpoint, shared by both sides of the seam. |
 | `simplify_distance` | Collapse a nearby cut segment or remove a redundant interior point along a new subdivision edge. |
 | `simplify_angle_degrees` | For simplification, require adjacent face normals within each operand and the turn of each surviving face to meet this limit. Zero checks exact coplanarity of stored coordinates. |
 | `max_normal_change_degrees` | Guard every surviving incident face for every edit. Defaults to 30°. |
 
-Each distance independently defaults to zero, disabling its edit. For
-example, a short-edge limit of twice the snap distance can be requested
-directly. Positive lengths and UV thresholds must lie in [2⁻³⁰, 2³⁰].
+Each distance independently defaults to zero, disabling its edit.
+Positive lengths and UV thresholds must lie in [2⁻³⁰, 2³⁰].
 Angles are in [0°, 90°). Nonzero angles use f32 cosine comparisons.
 A cosine rounding to one selects the strict test. The distance is a
 local travel limit for that operation. It gives no global guarantee
@@ -113,12 +113,13 @@ magnitude. These requirements apply to padding rows too.
   weights, word 3 is the packed source piece with reversal. Fetch source
   attributes using its face and the original pair's source base. Negate
   directed normals on reversal. A merge can borrow another face on the
-  same operand. A projected point gets new weights on its target face
-  and keeps its prior interpolation on the deformed opposite side.
+  same operand.
 * Word 4 describes the outgoing directed edge. Bits 0–3 mark the original
   barrier, a new or edited edge, a changed edge and a missing unique
-  reverse. Bits 4–6 give the edit at this corner (0 unchanged, 1 vertex
-  snap, 2 edge snap, 3 short collapse, 4 simplification). Words 5–7 give
+  reverse. Bits 4–6 give the edit at this corner (0 unchanged, 3 short
+  collapse, 4 simplification). Codes 1 and 2 are retired. The former
+  snap counters at words 8 and 9 of the 64-byte cleanup report are
+  reserved and must be zero. Donor words 5–7 give
   the original and target vertex IDs and the original directed corner,
   all slot-relative before compaction.
 * Budget 80 additional scratch bytes and 32 donor bytes per **reserved**
@@ -132,11 +133,6 @@ To recover, issue plain `select` on the same prepared pair. This retry is
 explicit. If the pair came from [early matching](boolean_matching.md),
 plain selection keeps those earlier edits. Recreate the ordinary pair
 from the original captures to retry without any edits.
-A [regression test](../tests/support/seam/cleanup.rs) moves
-a wall into a nearby sealed void without locally inverting a face. The
-solid check refuses it and the untouched pair still yields the exact
-intersection.
-
 ## Background
 
 [Epic's FMeshBoolean](https://dev.epicgames.com/documentation/unreal-engine/API/Runtime/GeometryCore/FMeshBoolean?application_version=5.8)
@@ -147,6 +143,10 @@ intersection constraints immutable and edits the welded result in
 the Boolean itself.
 
 ## Measured results
+
+These are historical 3.6k measurements at `5c27308`, including the
+retired late snap and retry cases. To reproduce them use that revision
+and its instructions. The live benchmark below covers contractions only.
 
 **Keep cleanup opt-in.** It can avoid a second build and certification
 for callers that need a cleaner seam. The speed benefit over plain
@@ -230,6 +230,10 @@ recovery. It does not estimate how often failures occur in other meshes.
 
 ## How to reproduce the measurements
 
+The commands here run the current 3.6l benchmark. The near fixture
+uses the short-edge control, and regular and dense use angle in the
+former snap slot. The combined and guarded policies only contract.
+
 The [timing test](../tests/support/seam/cleanup/profile.rs) uses the
 [3.6j pocket](boolean_seams.md#workload-and-checks). Each timed pocket
 operation is a fresh A minus B with one workgroup for each pair stage. Each mode
@@ -260,11 +264,10 @@ coordinates and reports as its own warmup.
 |---|---|
 | exact | Original selection without cleanup |
 | trace | Default zero lengths with the diagnostic and corner streams |
-| snap | Snap within 0.625/n on regular and dense, 1/128 on near |
 | short | Collapse cut edges of length at most 0.5/n |
 | planar | Simplify up to 1/n at zero angular tolerance |
 | angle | Simplify up to 1/n at 5° |
-| combined | Snap within 1/128, then try short and angle when applicable |
+| combined | Try short and angle when applicable |
 | guarded | Combined with groups of eight consecutive faces, affine UVs and normals, UV tolerance 1/n and normal tolerance 5° |
 | post | Plain selection, then the 3.6j CPU straight-rim sweep at 0.5/n and a fresh solid certificate |
 
@@ -281,7 +284,6 @@ MOPMESH_CLEANUP=8 MOPMESH_REVERSE=1 cargo test --locked --release \
   --features workgroup-bench --test flat_cuts cleanup::profile -- \
   --include-ignored --nocapture --test-threads=1 > reverse.log 2>&1
 python3 tools/boolean_cleanup.py forward.log reverse.log
-python3 tools/boolean_cleanup.py --retry forward.log reverse.log
 ```
 
 Use strict Metal math with fast math off. After one untimed warmup
@@ -291,7 +293,7 @@ the full Boolean, output checks, readback of the mesh, positions and
 reports, CPU adoption and volume. Attribute inputs are generated before
 timing, packed and uploaded inside it. Corner data stays on the GPU in
 timed rounds. Fixture generation, timestamp resolution and independent
-audits are outside the timer. Neither experiment rebases an operand.
+audits are outside the timer. This experiment uses the original coordinate frame.
 
 The [summary tool](../tools/boolean_cleanup.py) verifies both schedules,
 checks deterministic work and geometry statistics, then computes each
@@ -305,14 +307,3 @@ area divided by the sum of squared edge lengths. One is equilateral.
 The minimum is the worst score. Rim-only fields are zero when the
 analytic audit does not apply. Travel is the largest accepted GPU move
 and excludes the CPU postprocessing control.
-
-The second summary covers the cavity intersection separately. The
-control and retry both start with fresh inputs. After a failed cleaned
-intersection, read the two reports and request ordinary selection on
-the retained pair. Charge that second submission and its full checks.
-The timer asserts a single verification and classification. The
-recovered faces and coordinates must match the direct exact result.
-Alternate which operation runs first and reverse that order on the
-second run. The two profile tests can also run independently with
-`cleanup::profile::profile_cleanup` and `cleanup::profile::profile_retry`
-as filters, passing the corresponding logs to each summary.
