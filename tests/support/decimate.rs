@@ -159,7 +159,12 @@ impl Surface {
 
     // Rebuild the whole surface for the cheapest surviving proposals until
     // one passes. This avoids copying the shader's link condition.
-    fn best(&self, state: &Outcome, locks: &Protected, weight: f64) -> Option<Edit> {
+    fn offers(
+        &self,
+        state: &Outcome,
+        locks: &Protected,
+        weight: f64,
+    ) -> impl Iterator<Item = Edit> + use<> {
         let faces: Vec<_> = state.faces.values().map(|f| f.tri).collect();
         let n = self.vertices.len() as u32;
         let before = signature(n, &faces);
@@ -199,7 +204,14 @@ impl Surface {
         });
         offers
             .into_iter()
-            .find(|e| rebuild(n, &faces, before, e.keep, e.remove))
+            .filter(move |e| rebuild(n, &faces, before, e.keep, e.remove))
+    }
+
+    #[cfg(feature = "workgroup-gpu")]
+    pub fn first_offers(&self, weight: f32) -> Vec<Edit> {
+        let start = self.simplify(self.faces.len(), 0, weight).unwrap();
+        self.offers(&start, &Protected::classify(&self.faces), weight.into())
+            .collect()
     }
 
     pub fn simplify(
@@ -249,7 +261,7 @@ impl Surface {
                 state.stop = Stop::Budget;
                 break;
             }
-            let Some(edit) = self.best(&state, &locks, f64::from(weight)) else {
+            let Some(edit) = self.offers(&state, &locks, f64::from(weight)).next() else {
                 state.stop = Stop::Constrained;
                 break;
             };

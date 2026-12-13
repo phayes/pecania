@@ -182,26 +182,31 @@ fn folded() -> Surface {
     s
 }
 
-#[test]
-fn material_and_one_sided_uv_discontinuities_each_protect_the_fold() {
-    for materials in [true, false] {
-        let mut s = folded();
-        for face in s
-            .faces
-            .values_mut()
-            .filter(|f| f.tri.iter().any(|v| v % 7 > 3))
-        {
-            if materials {
-                face.material = 1;
-            } else {
-                for (v, uv) in face.tri.into_iter().zip(&mut face.uv) {
-                    // Only alternating ends disagree across the fold.
-                    if v % 7 == 3 && v / 7 % 2 == 0 {
-                        uv[0] += 10.;
-                    }
+fn seamed(materials: bool) -> Surface {
+    let mut s = folded();
+    for face in s
+        .faces
+        .values_mut()
+        .filter(|f| f.tri.iter().any(|v| v % 7 > 3))
+    {
+        if materials {
+            face.material = 1;
+        } else {
+            for (v, uv) in face.tri.into_iter().zip(&mut face.uv) {
+                // Only alternating ends disagree across the fold.
+                if v % 7 == 3 && v / 7 % 2 == 0 {
+                    uv[0] += 10.;
                 }
             }
         }
+    }
+    s
+}
+
+#[test]
+fn material_and_one_sided_uv_discontinuities_each_protect_the_fold() {
+    for materials in [true, false] {
+        let s = seamed(materials);
         let r = s.simplify(0, 64, 0.).unwrap();
         assert_eq!(r.stop, Stop::Constrained);
         assert!(!r.edits.is_empty());
@@ -514,3 +519,7 @@ fn endpoint_factors_track_direct_distances_after_repeated_merges() {
         trials.len()
     );
 }
+
+#[cfg(feature = "workgroup-gpu")]
+#[path = "support/greedy.rs"]
+mod greedy;

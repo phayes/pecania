@@ -7,6 +7,7 @@ fn downstream_shader_can_link_packaged_library() {
         "flat_select",
         "flat_qem",
         "flat_endpoint",
+        "flat_greedy",
         "flat_compact",
         "flat_retire",
         "flat_legalize_lanes",

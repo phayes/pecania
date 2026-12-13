@@ -165,11 +165,72 @@ check a balanced merge at both count limits with large scalar and
 position offsets, and 4,096 consecutive plane additions. Neither test
 establishes a general error bound.
 
+## One GPU winner per mesh
+
+The [WESL control](../tests/shaders/flat_greedy.wesl) is a test consumer.
+It uses one workgroup per mesh and eight storage bindings. Its
+[Rust driver](../tests/support/greedy.rs) submits strict validation,
+initialization, an optional diagnostic pass, bounded edit rounds and
+final validation together. Each round is one ordered dispatch. The
+host encodes enough dispatches for the longest job. Completed meshes
+skip later rounds. There is no readback between edits.
+
+1. Initialize a cluster, original ID, pin and seam flags and a UV pair
+   per live vertex. Use [split offers](../shaders/workgroup/split.wesl)
+   for the two sides of a seam. Each face carries its material, original
+   ID and three UVs. Only vertices away from seams supply replacement UVs.
+2. Each lane considers both directions of a share of the edges. Reuse
+   the [link check](collapse.md#eligibility) and
+   [collapse wedges](../shaders/workgroup/policy.wesl) to inspect surviving
+   triangles. For each allowed direction, compute the cost without
+   changing either cluster.
+3. Use Nibe minima to select the smallest nonnegative f32 cost by its
+   bits, then the lowest pair of original IDs at that cost, then the
+   corresponding packed edge and direction. A pair of 16-bit IDs fits
+   because the initial mesh is limited to 65,536 vertices. It also
+   admits at most 21,845 faces so all incidences fit in one cluster.
+4. [Plan the edit](collapse.md#committing-one-contraction-per-mesh),
+   gather UVs and materials in old corner order, apply the topology
+   change, merge the clusters and move surviving rows. Publish the new
+   revision once all transfers are complete. Keep an edit log by
+   original ID. The application owns the mesh and its associated buffers
+   throughout this schedule.
+
+The test binds one scratch word per lane, 32 input bytes, 96 bytes of
+cluster and identity state and 16 log bytes per vertex slot, 32 bytes
+per face slot and 32 job bytes per mesh, in addition to topology and
+validation. The diagnostics use a separate 16 bytes per edge slot.
+A bad input, stale revision or missing resource refuses a job.
+Ignore temporary state on refusal. Edits published in previous rounds
+remain committed.
+
+```sh
+cargo test --locked --release --test flat_decimate greedy_winners -- --ignored --nocapture
+```
+
+On the M1 Max, 1, 3 and 64 lanes each agreed with the reference on
+680 directed offers from the initial meshes and the same 40 edits.
+The comparison checks the edit log, costs, stopping reasons, surviving
+IDs, positions, cluster membership and plane counts, scalar values,
+materials and corner UVs. The batch
+includes an odd target, exact planar ties, material and UV seams,
+pins, work limits, a bad plane, a bad UV, a negative weight, a stale
+revision and a short history binding. A separate run with insufficient
+workgroup scratch made no edits. Shortening the scratch allocation for
+only the second round preserved all eight first-round edits. Restoring
+scratch in later dispatches did not restart those jobs.
+
 ## Next comparisons
 
-Compare GPU eligibility to individual reference offers, then
-compare one GPU winner with greedy selection over successive edits.
-Exercise mixed batches and resource refusal. Cap accepted edits per
-round at the remaining need, rounded up. Compare bounded batches and
-all compatible winners at matched face counts using independent shape
-and attribute errors. A low plane cost alone gives no surface error bound.
+[CGAL](https://doc.cgal.org/latest/Surface_mesh_simplification/index.html)
+uses a priority queue and can filter proposed placements on demand.
+The control here rescans every edge each round. Measure those rescans
+before adding a cache. A [GPU study](https://pmc.ncbi.nlm.nih.gov/articles/PMC8341488/)
+limits each independent region to one edit at a time. With workgroup
+claims, measure how many local winners survive conflict checks and how
+many get deferred by the remaining budget.
+
+Cap accepted edits per round at the remaining need, rounded up. Compare
+bounded batches and all compatible winners with the single-winner control
+at matched face counts using independent shape and attribute errors.
+A low plane cost alone gives no surface error bound.
