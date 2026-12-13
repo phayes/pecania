@@ -9,7 +9,12 @@
 //! runtime. Enable `patch-gpu` for the original patch API in `gpu`.
 //! The two representations use different buffers.
 mod attribute;
-#[cfg(any(feature = "patch-gpu", all(test, feature = "workgroup-gpu")))]
+#[cfg(any(
+    feature = "patch-gpu",
+    feature = "workgroup-bench",
+    all(test, feature = "workgroup-gpu")
+))]
+#[cfg_attr(not(any(test, feature = "patch-gpu")), allow(dead_code))]
 mod compute;
 #[cfg(feature = "patch-gpu")]
 pub mod gpu;

@@ -9,6 +9,8 @@ description = "Triangle mesh processing with WESL workgroup kernels and optional
 default = ["workgroup-gpu"]
 patch-gpu = ["dep:wgpu", "dep:bytemuck"]
 workgroup-gpu = ["dep:wgpu", "dep:bytemuck", "dep:wesl", "dep:futures-channel"]
+# Opt-in instrumentation for the in-tree integration benchmarks.
+workgroup-bench = ["workgroup-gpu"]
 
 [dependencies]
 futures-channel = { version = "0.3", optional = true, default-features = false, features = ["alloc"] }

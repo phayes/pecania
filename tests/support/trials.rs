@@ -28,8 +28,8 @@ pub struct Operands {
 pub struct Classified {
     jobs: u32,
     cuts: Intersections,
-    split: Refinement,
-    pair: PreparedPair,
+    pub split: Refinement,
+    pub pair: PreparedPair,
 }
 pub struct Output {
     pub boolean: BooleanReport,

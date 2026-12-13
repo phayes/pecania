@@ -341,6 +341,9 @@ fn peak(t: &Trial, slab: &Shape, tools: &[Shape]) -> u64 {
 }
 
 const REPEATS: usize = 21;
+#[cfg(feature = "workgroup-bench")]
+#[path = "verification.rs"]
+mod verification;
 fn percentiles(samples: &mut [f64]) -> (f64, f64) {
     assert_eq!(samples.len(), REPEATS);
     samples.sort_by(f64::total_cmp);

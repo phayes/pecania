@@ -7,7 +7,7 @@ pub(super) fn begin_pass<'e>(
     encoder: &'e mut wgpu::CommandEncoder,
     label: &str,
 ) -> wgpu::ComputePass<'e> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "workgroup-bench"))]
     if let Some((set, index)) = instrument::next_pass(label) {
         return encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some(label),
@@ -160,7 +160,7 @@ pub(super) fn dispatch(
 /// Benchmark instrumentation for test builds: every compute pass recorded
 /// through this module is counted and, while a [`PassTimestamps`] is
 /// installed on the thread, timed.
-#[cfg(test)]
+#[cfg(any(test, feature = "workgroup-bench"))]
 pub(super) mod instrument {
     use std::cell::{Cell, RefCell};
 

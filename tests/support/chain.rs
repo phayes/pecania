@@ -31,7 +31,7 @@ pub(super) fn recapture(
     solid.encode(e);
     solid
 }
-fn pair(
+pub(super) fn pair(
     lab: &Lab,
     a: &PreparedSolid,
     b: &PreparedSolid,
@@ -60,7 +60,7 @@ pub(super) fn valid(s: &Output) {
     );
     sat::check(&s.shape);
 }
-fn holes() -> (Shape, Vec<Shape>) {
+pub(super) fn holes() -> (Shape, Vec<Shape>) {
     let slab = Shape::default().block([8., 8., 16.], [32., 32., 20.], false);
     let tools = (0..9)
         .map(|i| {
@@ -415,7 +415,7 @@ const PROFILE: [(f32, f32); 8] = [
     (8., 0.),
 ];
 const BANDS: [(f32, f32); 3] = [(-4., 5.5), (0., 7.), (4., 5.5)];
-fn cuts(center: [f32; 3]) -> (Shape, Vec<Shape>, Vec<Point>) {
+pub(super) fn cuts(center: [f32; 3]) -> (Shape, Vec<Shape>, Vec<Point>) {
     let first = revolution(&PROFILE, false);
     let mut tools = BANDS
         .map(|(z, r)| {
@@ -475,7 +475,7 @@ fn carved_volume(n: usize) -> f64 {
 fn gauge(x: f64, y: f64) -> f64 {
     x.abs().max(y.abs()) + x.abs().min(y.abs()) / 3.
 }
-fn check_carved(out: &Output, n: usize, centers: &[Point]) {
+pub(super) fn check_carved(out: &Output, n: usize, centers: &[Point]) {
     assert_eq!((out.components, out.genus), (1, 0));
     let dv = out.volume - carved_volume(n);
     assert!(dv.abs() < 0.001, "step {n} volume delta {dv}");

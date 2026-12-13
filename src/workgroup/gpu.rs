@@ -39,6 +39,9 @@ use defaults::Defaults;
 pub use defaults::{DEFAULT_LANES, Runtime};
 mod faces;
 pub use faces::{FacePass, FaceQuery};
+#[cfg(feature = "workgroup-bench")]
+#[doc(hidden)]
+pub mod benchmark;
 mod growth;
 mod legalize;
 mod prepared;
@@ -1123,9 +1126,13 @@ impl<R> ReportPass<R> {
         if self.count == 0 {
             return;
         }
-        #[cfg(test)]
+        #[cfg(feature = "workgroup-bench")]
+        if matches!(self.label, "prepared_verify" | "prepared_classify") {
+            assert_eq!(self.workgroups, self.count);
+        }
+        #[cfg(any(test, feature = "workgroup-bench"))]
         let mut pass = crate::compute::begin_pass(encoder, self.label);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "workgroup-bench")))]
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some(self.label),
             ..Default::default()
