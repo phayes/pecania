@@ -52,8 +52,9 @@ covers an odd face target, a folded strip with a seam and fully
 protected meshes. The [GPU cost comparison](docs/surface_simplification.md#scoring-endpoints-in-wesl)
 checks repeated merges. The [single-winner GPU control](docs/surface_simplification.md#one-gpu-winner-per-mesh)
 now matches greedy selection on the test meshes. [Compatible edits](docs/surface_simplification.md#concurrent-edits-in-one-workgroup)
-reduced the number of rounds. Next compare time and approximation
-error at matched face counts. The [smoothing comparison](docs/smoothing_comparison.md)
+reduced the number of rounds. [Matched face counts](docs/simplification_comparison.md)
+show a speed gain and a local error tradeoff. Next exercise the Rust
+and WESL simplification APIs from downstream code. The [smoothing comparison](docs/smoothing_comparison.md)
 showed why a local quality check matters even when aggregate error improves.
 General device work is paused until Checkpoint B. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
@@ -626,8 +627,10 @@ describe the workloads in delivery order.
   - [x] [Mark vertices, edges, faces and polylines](README.md#mark-vertices-edges-and-faces).
     Check [road edges](docs/surface_simplification.md#protect-a-road) across
     compaction against an identical mesh with no explicit pins.
-  - [ ] Exercise Rust and WESL consumers and compare throughput, surface
-    distance and attribute error at matched face counts.
+  - [x] [Measure throughput, surface distance and scalar error](docs/simplification_comparison.md)
+    at matched face counts on an open terrain and a closed ring.
+  - [ ] Exercise Rust and WESL defaults and a shader variation from outside
+    the library, including protected geometry and explicit stop reasons.
 - [ ] **3.5c. Isotropic remeshing.** First test [bounded projection onto
   the original triangles](docs/refactor_plan.md#35c-remesh-toward-a-target-edge-length).
   Combine splits, collapses, flips and tangential relaxation with

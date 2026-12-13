@@ -14,9 +14,13 @@ cargo test --locked --release --no-default-features --test flat_decimate
 Give each input vertex a position, scalar and pin flag. Give each face
 a material and each corner a UV pair. The CPU tests require well-scaled
 f32 inputs. Differences and cross products in f64 must resolve triangle
-area. Reject invalid topology, duplicate triangles, zero computed area,
+area. Reject invalid topology, duplicate triangles, unresolved faces,
 nonfinite input or a negative scalar weight even when the mesh already
-meets its target.
+meets its target. Both initial and proposed faces must pass the
+[scale and altitude checks](curvature.md#numerical-limits-and-failures).
+Use f64 for these checks in the reference. The original reference accepted
+arbitrarily thin proposals. The first terrain comparison found five extra
+bids over eight rounds because of this difference.
 
 For every undirected edge, consider both ways to keep an endpoint.
 The survivor retains its original position, scalar and ID.
@@ -307,6 +311,14 @@ GPU time or approximation error. In particular, a relatively costly
 local winner in another region can outrank a cheap bid that lost a
 claim. Compare the resulting surfaces at matched face counts.
 
+## Matched face counts
+
+The [Metal measurements](simplification_comparison.md) compare greedy,
+caps of one and two, and all compatible edits at three face budgets on
+each of two surfaces. The parallel variant can reduce time at the cost
+of a larger local error. Compare both directions of surface distance
+and measure scalar error separately.
+
 ## Next comparisons
 
 [CGAL](https://doc.cgal.org/latest/Surface_mesh_simplification/index.html)
@@ -316,7 +328,7 @@ before adding a cache. A [GPU study](https://pmc.ncbi.nlm.nih.gov/articles/PMC83
 limits each independent region to one edit at a time. [Papageorgiou and Platis](https://users.uop.gr/~nplatis/files/PapageorgiouPlatisGPU.pdf#page=6)
 vary the share of independent regions admitted per iteration. If costly
 local winners hurt quality here, compare a fraction of winners with
-a fixed cap and with a cutoff on the rank among all bids. Compare bounded batches and all compatible winners
-with the single-winner control at matched face counts using independent
-shape and attribute errors.
-A low plane cost alone gives no surface error bound.
+a fixed cap and with a cutoff on the rank among all bids. Retain the
+matched face counts and
+independent shape and attribute errors. A low plane cost alone gives
+no surface error bound.

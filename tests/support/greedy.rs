@@ -2,7 +2,7 @@
 //! includes strict validation at both ends, diagnostics and all edits.
 use super::{
     ROAD, asymmetric,
-    decimate::{Face, Stop, Surface},
+    decimate::{Face, Outcome, Stop, Surface},
     disconnected, road_surface, seamed, sphere,
 };
 use mopmesh::{
@@ -173,46 +173,17 @@ fn run(parallel: bool) {
     assert_eq!(*marks.protected_edges().get(road, chord).unwrap(), 0);
     let sizes = batch.layout().sizes();
     let n = sizes.rows.vertices as usize;
-    let mut points = vec![[PAD; 8]; n];
-    let mut faces = vec![[PAD; 8]; sizes.rows.faces as usize];
-    let mut controls = vec![];
-    let mut temporary_words = 1u32;
-    for (m, (c, d)) in cases.iter().zip(batch.layout().meshes()).enumerate() {
-        for (v, p) in c.s.vertices.iter().enumerate() {
-            let row = &mut points[d.vertex_base as usize + v];
-            row[..3].copy_from_slice(&p.position.map(f32::to_bits));
-            row[3] = p.scalar.to_bits();
-            row[4] = if m == road || m == control {
-                *marks.pinned_vertices().get(m, v as u32).unwrap()
-            } else {
-                u32::from(p.pinned)
-            };
+    let Packed {
+        mut points,
+        faces,
+        mut controls,
+        mut temporary_words,
+    } = pack(&batch, &cases);
+    for m in [control, road] {
+        let d = &batch.layout().meshes()[m];
+        for v in 0..d.vertex_count {
+            points[(d.vertex_base + v) as usize][4] = *marks.pinned_vertices().get(m, v).unwrap();
         }
-        for (&id, f) in &c.s.faces {
-            let row = &mut faces[(d.face_base + id) as usize];
-            for (dst, &src) in row.iter_mut().zip(f.uv.iter().flatten()) {
-                *dst = src.to_bits();
-            }
-            row[6] = f.material;
-            row[7] = id;
-        }
-        let words = 3 * d.vertex_count + 8 * d.edge_count + 2 * d.face_count;
-        controls.push([
-            c.goal,
-            c.limit,
-            c.weight.to_bits(),
-            u32::from(c.refusal == Some(STALE)),
-            PAD,
-            PAD,
-            PAD,
-            0,
-            temporary_words,
-            PAD,
-            PAD,
-            words,
-        ]);
-        // Exact initial live counts plus one guard between jobs.
-        temporary_words += words + 1;
     }
     if let Some(m) = short_maps {
         // End this allocation one word early, with no following job.
@@ -221,16 +192,7 @@ fn run(parallel: bool) {
         temporary_words += 3 * d.vertex_count + 8 * d.edge_count + 2 * d.face_count - 1;
     }
     let (device, queue) = app::device();
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("greedy control"),
-        source: wgpu::ShaderSource::Wgsl(
-            app::shader_from(
-                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shaders"),
-                "flat_greedy",
-            )
-            .into(),
-        ),
-    });
+    let module = module(&device);
     let input = storage(&device, "points", &points);
     let groups = cases.len() as u32;
     let limit = cases.iter().map(|c| c.limit).max().unwrap();
@@ -469,42 +431,15 @@ fn run(parallel: bool) {
                 widest = widest.max(group.len() as u32);
             }
             assert_eq!(job[3], d.revision);
-            assert_eq!(d.face_count as usize, expected.faces.len());
-            for (i, edit) in expected.edits.iter().enumerate() {
-                let [remove, keep, cost, rev] = log[vb + i];
-                assert_eq!(
-                    (remove, keep),
-                    (edit.remove, edit.keep),
-                    "mesh {m}, step {i}"
-                );
-                compare_cost(cost, edit.cost);
-                assert_eq!(rev, revisions[i]);
-                edits += 1;
+            edits += job[5];
+            let ids = Readback {
+                out: &out,
+                rows: &rows,
+                states: &states,
+                log: &log,
             }
+            .verify(m, &c.s, &expected, &revisions);
             let live = &states[vb..vb + d.vertex_count as usize];
-            // Count original vertex and plane samples independently.
-            // A last edit into the tail can look correct even if the
-            // merged cluster was lost when that row moved.
-            let mut members = vec![[0u32; 2]; c.s.vertices.len()];
-            for &id in &expected.owner {
-                members[id as usize][0] += 1;
-            }
-            for &v in triangles[m].iter().flatten() {
-                members[expected.owner[v as usize] as usize][1] += 1;
-            }
-            let mut ids = BTreeSet::new();
-            for row in live {
-                let id = row[20];
-                assert!(ids.insert(id));
-                assert_eq!(&row[..4], &points[vb + id as usize][..4]);
-                assert_eq!(
-                    row[16..18],
-                    members[id as usize],
-                    "mesh {m}, original ID {id}"
-                );
-                assert_eq!(row[21] & 1, points[vb + id as usize][4]);
-            }
-            assert_eq!(ids, expected.owner.iter().copied().collect());
             if m == road {
                 assert!(d.face_count < initial.face_count);
                 // Dense rows can change. Match the actual surviving edges
@@ -519,32 +454,6 @@ fn run(parallel: bool) {
             } else if m == control && !late_short {
                 assert!(ROAD.iter().all(|v| !ids.contains(v)));
             }
-            let mut actual = BTreeMap::new();
-            for f in 0..d.face_count {
-                let row = rows[fb + f as usize];
-                let tri = out
-                    .mesh(m)
-                    .unwrap()
-                    .face_vertices(f)
-                    .unwrap()
-                    .map(|v| live[v as usize][20]);
-                let uv = std::array::from_fn(|i| {
-                    [f32::from_bits(row[2 * i]), f32::from_bits(row[2 * i + 1])]
-                });
-                assert!(
-                    actual
-                        .insert(
-                            row[7],
-                            Face {
-                                tri,
-                                uv,
-                                material: row[6]
-                            }
-                        )
-                        .is_none()
-                );
-            }
-            assert_eq!(actual, expected.faces, "mesh {m}");
         }
         if parallel {
             assert_eq!(widest, if scratch < lanes { 0 } else { cap.min(4) });
@@ -555,3 +464,167 @@ fn run(parallel: bool) {
         );
     }
 }
+
+struct Packed {
+    points: Vec<[u32; 8]>,
+    faces: Vec<[u32; 8]>,
+    controls: Vec<[u32; 12]>,
+    temporary_words: u32,
+}
+
+fn pack<'a>(batch: &Batch, cases: impl IntoIterator<Item = &'a Case>) -> Packed {
+    let sizes = batch.layout().sizes();
+    let n = sizes.rows.vertices as usize;
+    let mut points = vec![[PAD; 8]; n];
+    let mut faces = vec![[PAD; 8]; sizes.rows.faces as usize];
+    let mut controls = vec![];
+    let mut temporary_words = 1u32;
+    for (c, d) in cases.into_iter().zip(batch.layout().meshes()) {
+        for (v, p) in c.s.vertices.iter().enumerate() {
+            let row = &mut points[d.vertex_base as usize + v];
+            row[..3].copy_from_slice(&p.position.map(f32::to_bits));
+            row[3] = p.scalar.to_bits();
+            row[4] = u32::from(p.pinned);
+        }
+        for (&id, f) in &c.s.faces {
+            let row = &mut faces[(d.face_base + id) as usize];
+            for (dst, &src) in row.iter_mut().zip(f.uv.iter().flatten()) {
+                *dst = src.to_bits();
+            }
+            row[6] = f.material;
+            row[7] = id;
+        }
+        let words = 3 * d.vertex_count + 8 * d.edge_count + 2 * d.face_count;
+        controls.push([
+            c.goal,
+            c.limit,
+            c.weight.to_bits(),
+            u32::from(c.refusal == Some(STALE)),
+            PAD,
+            PAD,
+            PAD,
+            0,
+            temporary_words,
+            PAD,
+            PAD,
+            words,
+        ]);
+        // Exact initial live counts plus one guard between jobs.
+        temporary_words += words + 1;
+    }
+
+    assert_eq!(controls.len(), batch.layout().meshes().len());
+    Packed {
+        points,
+        faces,
+        controls,
+        temporary_words,
+    }
+}
+
+fn module(device: &wgpu::Device) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("greedy control"),
+        source: wgpu::ShaderSource::Wgsl(
+            app::shader_from(
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shaders"),
+                "flat_greedy",
+            )
+            .into(),
+        ),
+    })
+}
+
+struct Readback<'a> {
+    out: &'a Batch,
+    rows: &'a [[u32; 8]],
+    states: &'a [[u32; 24]],
+    log: &'a [[u32; 4]],
+}
+
+impl Readback<'_> {
+    fn verify(
+        &self,
+        m: usize,
+        source: &Surface,
+        expected: &Outcome,
+        revisions: &[u32],
+    ) -> BTreeSet<u32> {
+        let Self {
+            out,
+            rows,
+            states,
+            log,
+        } = self;
+        let d = &out.layout().meshes()[m];
+        let vb = d.vertex_base as usize;
+        let fb = d.face_base as usize;
+        assert_eq!(d.face_count as usize, expected.faces.len());
+        for (i, edit) in expected.edits.iter().enumerate() {
+            let [remove, keep, cost, rev] = log[vb + i];
+            assert_eq!(
+                (remove, keep),
+                (edit.remove, edit.keep),
+                "mesh {m}, step {i}"
+            );
+            compare_cost(cost, edit.cost);
+            assert_eq!(rev, revisions[i]);
+        }
+        let live = &states[vb..vb + d.vertex_count as usize];
+        // Count original vertex and plane samples independently.
+        // A last edit into the tail can look correct even if the
+        // merged cluster was lost when that row moved.
+        let mut members = vec![[0u32; 2]; source.vertices.len()];
+        for &id in &expected.owner {
+            members[id as usize][0] += 1;
+        }
+        for v in source.faces.values().flat_map(|f| f.tri) {
+            members[expected.owner[v as usize] as usize][1] += 1;
+        }
+        let mut ids = BTreeSet::new();
+        for row in live {
+            let id = row[20];
+            assert!(ids.insert(id));
+            let original = source.vertices[id as usize];
+            assert_eq!(row[..3], original.position.map(f32::to_bits));
+            assert_eq!(row[3], original.scalar.to_bits());
+            assert_eq!(
+                row[16..18],
+                members[id as usize],
+                "mesh {m}, original ID {id}"
+            );
+            assert_eq!(row[21] & 1, u32::from(original.pinned));
+        }
+        assert_eq!(ids, expected.owner.iter().copied().collect());
+        let mut actual = BTreeMap::new();
+        for f in 0..d.face_count {
+            let row = rows[fb + f as usize];
+            let tri = out
+                .mesh(m)
+                .unwrap()
+                .face_vertices(f)
+                .unwrap()
+                .map(|v| live[v as usize][20]);
+            let uv = std::array::from_fn(|i| {
+                [f32::from_bits(row[2 * i]), f32::from_bits(row[2 * i + 1])]
+            });
+            assert!(
+                actual
+                    .insert(
+                        row[7],
+                        Face {
+                            tri,
+                            uv,
+                            material: row[6]
+                        }
+                    )
+                    .is_none()
+            );
+        }
+        assert_eq!(actual, expected.faces, "mesh {m}");
+        ids
+    }
+}
+
+#[path = "comparison.rs"]
+mod comparison;

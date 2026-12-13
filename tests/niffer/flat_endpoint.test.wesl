@@ -16,6 +16,16 @@ fn test_normal_rejects_flat_reversed_and_perpendicular() -> u32 {
 }
 
 @expects(1u)
+fn test_reject_thin_placement_even_with_unchanged_normal_direction() -> u32 {
+    let b = vec3f();
+    let c = vec3f(1, 0, 0);
+    let a = vec3f(0.5, 1, 0);
+    if preserves_orientation(a, vec3f(0.5, 1.0/8192.0, 0), b, c) { return 0u; }
+    if preserves_orientation(a, vec3f(0.5, 1.0/4096.0, 0), b, c) { return 0u; }
+    return u32(preserves_orientation(a, vec3f(0.5, 1.0/2048.0, 0), b, c));
+}
+
+@expects(1u)
 fn test_scalar_only_and_plane_count_limits() -> u32 {
     var q = endpoint(vec3f(), 1.0);
     let x = endpoint(vec3f(), 2.0);

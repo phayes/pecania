@@ -3,6 +3,8 @@
 mod cases;
 #[path = "support/decimate.rs"]
 mod decimate;
+#[path = "support/deviation.rs"]
+mod deviation;
 use decimate::{Stop, Surface};
 
 fn sphere() -> Surface {
@@ -303,8 +305,8 @@ fn one_changed_corner_protects_the_other_end_in_both_directions() {
 }
 
 #[test]
-fn topology_alone_does_not_prevent_a_flat_right_angle_or_reversed_face() {
-    for (y, z) in [(1., 0.), (1., 1.), (1.5, 0.)] {
+fn topology_alone_does_not_prevent_a_flat_thin_right_angle_or_reversed_face() {
+    for (y, z) in [(1., 0.), (1. - 1. / 8192., 0.), (1., 1.), (1.5, 0.)] {
         let faces = [[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5], [0, 5, 1]];
         let mut s = Surface::new(
             &[
@@ -326,6 +328,19 @@ fn topology_alone_does_not_prevent_a_flat_right_angle_or_reversed_face() {
         let e = r.edits[0];
         assert_eq!(e.remove, 0);
         assert_ne!(e.keep, 1);
+    }
+}
+
+#[test]
+fn minimum_altitude_is_strict_and_scale_independent() {
+    for size in [0.25, 1., 1024.] {
+        for (height, valid) in [(1. / 8192., false), (1. / 4096., false), (1. / 2048., true)] {
+            let s = Surface::new(
+                &[[0.; 3], [size, 0., 0.], [0.5 * size, size * height, 0.]],
+                &[[0, 1, 2]],
+            );
+            assert_eq!(s.simplify(1, 0, 0.).is_ok(), valid);
+        }
     }
 }
 
@@ -360,7 +375,9 @@ fn locked_corpus_including_isolated_vertices_and_multiple_components_stays_intac
         let n = tris.iter().flatten().max().copied().unwrap_or_default() + 2;
         let points: Vec<_> = (0..n)
             .map(|v| {
-                let x = v as f32;
+                // Keep the moment curve in [0,1] on all axes. Unscaled
+                // cubic growth would make the high-index faces too thin.
+                let x = v as f32 / n as f32;
                 [x, x * x, x * x * x]
             })
             .collect();

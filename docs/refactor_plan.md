@@ -439,14 +439,14 @@ ownership, inputs and failure behavior.
 
 | Operation | Evidence today | Next use to prove |
 |---|---|---|
-| Neighborhood traversal | [Vertex fan walks](../shaders/workgroup/query.wesl) for [smoothing](../tests/flat_smooth.rs), [tangent planes](../tests/flat_relax.rs) and [curvature](../tests/flat_curvature.rs) | [Check incident triangles before 3D contractions](../tests/shaders/flat_greedy.wesl). Extend the comparison to simultaneous winners. |
+| Neighborhood traversal | [Vertex fan walks](../shaders/workgroup/query.wesl) for [smoothing](../tests/flat_smooth.rs), [tangent planes](../tests/flat_relax.rs) and [curvature](../tests/flat_curvature.rs) | [Check incident triangles before 3D contractions](../tests/shaders/flat_greedy.wesl). [Simultaneous winners](simplification_comparison.md) use the same checks. |
 | Boundary traversal | [Face-oriented successors](../shaders/workgroup/query.wesl) and [loop labels](../shaders/workgroup/boundary.wesl) for [edge counts](../tests/flat_boundaries.rs) | Preserve boundary loops through edits |
 | Connected components | [Vertex component labels](../shaders/workgroup/components.wesl) and [face counts](../tests/flat_components.rs) | Compare per-component counts after simplification |
 | Manifold diagnostics | [Inspect topology](../shaders/workgroup/inspection.wesl) using validation, boundary loops, components and a [summary](../shaders/workgroup/summary.wesl) | Check that remeshing preserves components, loops and genus |
 | Weighted accumulation | [Area-weighted normals](../shaders/workgroup/smooth.wesl) and [cotangent weights](../shaders/workgroup/curvature.wesl) | Choose adaptive edge lengths from curvature |
 | Feature classification | [Creases and frozen motion locks](../tests/flat_analysis.rs) | Preserve classified features through topology edits |
 | Iterative relaxation | [Single steps](../tests/flat_smooth.rs) and [bounded Jacobi iteration](../tests/flat_relax.rs) | Reuse tangential motion in remeshing |
-| Candidate evaluation and ranking | [Heightfield quadrics](simplification.md), [3D endpoint scores](surface_simplification.md#scoring-endpoints-in-wesl) and [edit priority](edit_priority.md) | [One GPU winner](surface_simplification.md#one-gpu-winner-per-mesh) per round and [concurrent winners](surface_simplification.md#concurrent-edits-in-one-workgroup). Measure equal-count error. |
+| Candidate evaluation and ranking | [Heightfield quadrics](simplification.md), [3D endpoint scores](surface_simplification.md#scoring-endpoints-in-wesl) and [edit priority](edit_priority.md) | [One GPU winner](surface_simplification.md#one-gpu-winner-per-mesh) per round and [concurrent winners](surface_simplification.md#concurrent-edits-in-one-workgroup). [Equal-count error and GPU time](simplification_comparison.md). |
 | Conflict-free selection | [Fixed-endpoint contraction claims](collapse.md#selecting-concurrent-contractions) | Cover the full affected neighborhood when a retained vertex moves |
 | Incremental updates | [Dirty triangles in refinement](heightfield.md#one-submission) | Refresh geometry and candidate costs after local changes, checking against a full rebuild |
 | Surface projection | Planned for 3.5c | Project relaxed points onto the reference surface while respecting protected features |

@@ -133,6 +133,17 @@ impl Surface {
         [y * k - z * j, z * i - x * k, x * j - y * i]
     }
 
+    // Same admissible domain as the shader, tested in f64 without
+    // rescaling or choosing an edge pair for the cross product.
+    fn resolved(&self, t: Triangle, normal: Point) -> bool {
+        let [a, b, c] = t.map(|v| self.point(v));
+        let edges = [sub(a, b), sub(a, c), sub(b, c)];
+        let span = edges.into_iter().flatten().map(f64::abs).fold(0., f64::max);
+        let longest_squared = edges.map(|e| dot(e, e)).into_iter().fold(0., f64::max);
+        (2f64.powi(-30)..=2f64.powi(30)).contains(&span)
+            && dot(normal, normal) > (longest_squared / 4096.).powi(2)
+    }
+
     // Use actual distances to the input planes, one term for every original
     // vertex-face incidence. Even faces erased earlier are still samples.
     pub fn cost(&self, owner: &[u32], keep: u32, remove: u32, weight: f64) -> f64 {
@@ -185,7 +196,8 @@ impl Surface {
                     .filter(|t| t.contains(&remove) && !t.contains(&keep))
                     .any(|&t| {
                         let new = t.map(|v| if v == remove { keep } else { v });
-                        dot(self.normal(t), self.normal(new)) <= 0.
+                        let normal = self.normal(new);
+                        dot(self.normal(t), normal) <= 0. || !self.resolved(new, normal)
                     })
                 {
                     continue;
@@ -265,7 +277,7 @@ impl Surface {
     fn corner_values(&self) -> Result<Vec<Uv>, &'static str> {
         let mut uv = vec![[0.; 2]; self.vertices.len()];
         for face in self.faces.values() {
-            if self.normal(face.tri) == [0.; 3] {
+            if !self.resolved(face.tri, self.normal(face.tri)) {
                 return Err("degenerate face");
             }
             for (v, corner) in face.tri.into_iter().zip(face.uv) {

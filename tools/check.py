@@ -20,6 +20,7 @@ EXPORT = "workgroup::harness::tests::flat_export_wgsl"
 MANUAL = (
     EXPORT,
     "benchmark::growing_tiles_benchmark",
+    "greedy::comparison::simplification_benchmark",
     "gpu::edit::bench::junction_benchmark",
     "gpu::edit::bench::schedule::deferred_benchmark",
     "delaunay_settle_benchmark",
