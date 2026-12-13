@@ -11,6 +11,7 @@ fn downstream_shader_can_link_packaged_library() {
         "flat_contact",
         "flat_cuts",
         "flat_tolerance",
+        "flat_field",
         "flat_remesh",
         "flat_remesh_trial",
         "flat_remesh_motion",
@@ -135,7 +136,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
     // Guard against a dropped output hidden by an old include in OUT_DIR.
     let patch = if cfg!(feature = "patch-gpu") { 29 } else { 0 };
     let workgroup = if cfg!(feature = "workgroup-gpu") {
-        58
+        60
     } else {
         0
     };
@@ -166,6 +167,8 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
         "flat_prepared_raycast.wgsl",
         "flat_prepared_overlaps.wgsl",
         "flat_prepared_contacts.wgsl",
+        "flat_prepared_check_field.wgsl",
+        "flat_prepared_extract.wgsl",
         "flat_prepared_certify.wgsl",
         "flat_prepared_index.wgsl",
         "flat_prepared_select.wgsl",
@@ -258,6 +261,8 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
         ("prepared_raycast", "prepared_raycast"),
         ("prepared_overlaps", "prepared_overlaps"),
         ("prepared_contacts", "prepared_contacts"),
+        ("prepared_check_field", "prepared_check_field"),
+        ("prepared_extract", "prepared_extract"),
         ("prepared_certify", "prepared_certify"),
         ("prepared_index", "prepared_index"),
         ("prepared_select", "prepared_select"),

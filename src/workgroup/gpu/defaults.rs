@@ -68,7 +68,7 @@ pub(super) struct Defaults {
 /// }
 /// ```
 #[derive(Clone, Debug)]
-pub struct Runtime(Arc<Defaults>);
+pub struct Runtime(pub(super) Arc<Defaults>);
 
 impl Runtime {
     /// Retain the device. No GPU allocations or compilation until first use.

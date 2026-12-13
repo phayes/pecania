@@ -1074,6 +1074,25 @@ trial builds fresh indexed triangles and checks the stored output on
 the GPU. The [WESL consumer](examples/shaders/workgroup_boolean.wesl)
 shows how to keep face materials and per-corner texture coordinates.
 
+### Extract a solid from scalar samples
+
+Use a smaller cell size for finer sampling. Supply a positive border
+and negative values in the interior. Here `samples` holds x-fastest
+f32 values at the nodes, and `runtime` is a workgroup GPU runtime.
+
+```rust
+use mopmesh::workgroup::{Extractor, FieldJob, SampleGrid};
+
+let grid = SampleGrid::dense([33; 3], [2.0; 3], 0.125);
+let job = FieldJob::new(grid, Extractor::MarchingCubes);
+let output = runtime.extract(&samples, &[job], 8192)?.encode(&mut encoder);
+let result = output.prepare_readback()?;
+```
+
+Check for `FieldStatus::Valid` before using a slot. The
+[field extraction guide](docs/field_extraction.md) covers sample
+strides, refusals, the GPU checks and when to choose Surface Nets.
+
 ### Remesh toward a target edge length
 
 Keep a road or a chart seam intact while improving nearby triangles.

@@ -739,9 +739,10 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     Swept closing gaps and filling holes under two independent limits.
     Bounded shortcuts cut a convex bore faster in the measured fixtures.
     Keep them experimental pending the repeated-cut tests in 3.6h.
-- [ ] **3.6e. [SDF to mesh](docs/roadmap_mopmesh_sdf.md#36e-compare-surface-extractors).**
-  Compare Surface Nets and Topologically Correct Marching Cubes on
-  identical samples. Choose an extractor using topology, error and cost.
+- [x] **3.6e. [SDF to mesh](docs/roadmap_mopmesh_sdf.md#36e-compare-surface-extractors).**
+  [Compared both extractors](docs/field_extraction.md) on identical
+  grids. Default to checked Marching Cubes. Offer Surface Nets for
+  lower cost. Refuse unproved trilinear configurations.
 - [ ] **3.6f. [Field composition and smooth blending](docs/roadmap_mopmesh_sdf.md#36f-field-composition-and-smooth-blending).**
   Combine analytic shapes, caller-supplied samples and on-demand
   distances from prepared solids. Blend a mesh with a sphere without

@@ -40,6 +40,8 @@ mod corefine;
 mod curvature;
 mod distance;
 mod faces;
+mod field;
+pub use field::{Extractor, FieldJob, FieldReport, FieldStatus, SampleGrid};
 mod flip;
 #[cfg(all(test, feature = "workgroup-gpu"))]
 pub(crate) mod harness;

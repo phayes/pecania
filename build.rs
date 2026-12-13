@@ -90,6 +90,8 @@ fn main() {
         "prepared_raycast",
         "prepared_overlaps",
         "prepared_contacts",
+        "prepared_check_field",
+        "prepared_extract",
         "prepared_certify",
         "prepared_index",
         "prepared_select",

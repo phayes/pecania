@@ -278,6 +278,8 @@ fallback.
 
 ### 3.6e. Compare surface extractors
 
+See the [GPU sample contract, cell proofs and measurements](field_extraction.md).
+
 Agree on the [grid descriptor](#sampled-field-interoperability-contract)
 first. This step can proceed independently of 3.6a. Use local distance
 units for cell size and a default isovalue of zero. A smaller cell gives
