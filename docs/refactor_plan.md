@@ -649,7 +649,8 @@ attribute error. A low quadric cost alone does not bound either.
 
 #### 3.5c. Remesh toward a target edge length
 
-First implement a bounded closest-point query for projection. Keep an
+The [bounded closest-point query](projection.md) now handles independent
+samples. Next apply it to a complete mesh in one workgroup. Keep an
 immutable copy of the original triangles on the GPU. For small fixtures,
 scan all source triangles per free vertex, skip zero-area triangles and
 break distance ties by source face ID. Set and report a triangle limit

@@ -46,7 +46,7 @@ writing a shader. Both paths use the same public WESL functions. The
 
 ## What I'd like to do next
 
-**Phases 3.5a and 3.5b are complete on Metal. Phase 3.5c is next.**
+**Phases 3.5a and 3.5b are complete on Metal. Phase 3.5c is underway.**
 The [serial 3D simplification reference](docs/surface_simplification.md)
 covers an odd face target, a folded strip with a seam and fully
 protected meshes. The [GPU cost comparison](docs/surface_simplification.md#scoring-endpoints-in-wesl)
@@ -55,9 +55,9 @@ checks greedy selection, including [near ties](docs/surface_simplification.md#us
 reduced the number of rounds. [Matched face counts](docs/simplification_comparison.md)
 show a speed gain and a local error tradeoff. A [WESL application](tests/shaders/flat_greedy.wesl)
 sets pins and budgets on the GPU. A [Rust application](examples/simplify_surface.rs)
-preserves a road and refreshes normals in the same submission. Next
-check bounded projection onto the original triangles before combining
-the remeshing steps. The [smoothing comparison](docs/smoothing_comparison.md)
+preserves a road and refreshes normals in the same submission. A [bounded point query](docs/projection.md)
+checks projection onto the original triangles. Next, project all free
+vertices and publish the positions for each mesh together. The [smoothing comparison](docs/smoothing_comparison.md)
 showed why a local quality check matters even when aggregate error improves.
 General device work is paused until Checkpoint B. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
@@ -637,12 +637,16 @@ describe the workloads in delivery order.
   - [x] Exercise [Rust defaults](tests/support/simplify.rs) from outside the
     library, including protected geometry, explicit stop reasons and reuse
     in a larger pipeline.
-- [ ] **3.5c. Isotropic remeshing.** First test [bounded projection onto
-  the original triangles](docs/refactor_plan.md#35c-remesh-toward-a-target-edge-length).
-  Combine splits, collapses, flips and tangential relaxation with
-  projection. Compare edge lengths, triangle quality and
-  distance to the original surface. Test adaptive target lengths once
-  the uniform case works.
+- [ ] **3.5c. Isotropic remeshing.** [Remesh toward a target edge
+  length](docs/refactor_plan.md#35c-remesh-toward-a-target-edge-length).
+  - [x] [Bounded closest points](docs/projection.md) on an immutable set of
+    original triangles. Check points, IDs and weights against f64.
+  - [ ] Project free vertices in one workgroup. Keep pins fixed and refuse
+    the entire mesh if a required query fails. Test independent stops.
+  - [ ] Combine splits, collapses, flips, tangential relaxation and
+    projection with uniform lengths, bounded work and protected geometry.
+  - [ ] Measure edge lengths, triangle quality, surface deviation, capacity
+    retries and remaining violations. Then try adaptive target lengths.
 - [ ] **Checkpoint B, after 3.5c.** Compare full pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and

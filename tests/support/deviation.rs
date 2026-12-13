@@ -2,88 +2,35 @@
 //! Both surfaces use original vertex IDs and fixed endpoint positions.
 use super::decimate::{Faces, Vertex};
 
-type Point = [f64; 3];
-
-fn minus(a: Point, b: Point) -> Point {
-    [0, 1, 2].map(|i| a[i] - b[i])
-}
-
-fn dot(a: Point, b: Point) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: Point, b: Point) -> Point {
-    [0, 1, 2].map(|i| {
-        let j = (i + 1) % 3;
-        let k = (i + 2) % 3;
-        a[j] * b[k] - a[k] * b[j]
-    })
-}
+#[path = "closest.rs"]
+mod closest;
+use closest::{Point, Triangle, dot};
 
 #[derive(Clone, Copy)]
-struct Triangle {
-    points: [Point; 3],
+struct SampleFace {
+    triangle: Triangle,
     scalar: Point,
-    normal: Point,
-    area2: f64,
 }
 
-fn triangles(vertices: &[Vertex], faces: &Faces) -> Vec<Triangle> {
+fn triangles(vertices: &[Vertex], faces: &Faces) -> Vec<SampleFace> {
     assert!(!faces.is_empty());
     faces
         .values()
         .map(|f| {
             let points = f.tri.map(|v| vertices[v as usize].position.map(f64::from));
             let scalar = f.tri.map(|v| f64::from(vertices[v as usize].scalar));
-            let [a, b, c] = points;
-            let normal = cross(minus(b, a), minus(c, a));
-            let area2 = dot(normal, normal).sqrt();
-            assert!(area2.is_finite() && area2 > 0.);
-            Triangle {
-                points,
+            SampleFace {
+                triangle: Triangle::new(points).unwrap(),
                 scalar,
-                normal,
-                area2,
             }
         })
         .collect()
 }
 
-impl Triangle {
-    fn at(&self, bary: Point) -> Point {
-        [0, 1, 2].map(|k| dot(self.points.map(|v| v[k]), bary))
-    }
-
-    // Project to the plane, or minimize on the three closed sides if
-    // the projection is outside. Return squared distance and scalar.
+impl SampleFace {
     fn closest(&self, p: Point) -> (f64, f64) {
-        let [a, b, c] = self.points;
-        let n = self.normal;
-        let inv = 1. / dot(n, n);
-        let ap = minus(p, a);
-        let u = dot(cross(ap, minus(c, a)), n) * inv;
-        let v = dot(cross(minus(b, a), ap), n) * inv;
-        let evaluate = |bary| {
-            let d = minus(p, self.at(bary));
-            (dot(d, d), dot(self.scalar, bary))
-        };
-        if u >= 0. && v >= 0. && u + v <= 1. {
-            return evaluate([1. - u - v, u, v]);
-        }
-        let mut best = (f64::INFINITY, 0.);
-        for i in 0..3 {
-            let j = (i + 1) % 3;
-            let ab = minus(self.points[j], self.points[i]);
-            let t = (dot(minus(p, self.points[i]), ab) / dot(ab, ab)).clamp(0., 1.);
-            let mut bary = [0.; 3];
-            bary[i] = 1. - t;
-            bary[j] = t;
-            let hit = evaluate(bary);
-            if hit.0 < best.0 {
-                best = hit;
-            }
-        }
-        best
+        let hit = self.triangle.closest(p);
+        (hit.squared, dot(self.scalar, hit.barycentric))
     }
 }
 
@@ -138,8 +85,8 @@ pub fn measure(vertices: &[Vertex], source: &Faces, target: &Faces, depth: u32) 
     let mut worst = 0f64;
     for t in triangles(vertices, source) {
         for &(bary, portion) in &pattern {
-            let weight = t.area2 * 0.5 * portion;
-            let p = t.at(bary);
+            let weight = t.triangle.area2 * 0.5 * portion;
+            let p = t.triangle.at(bary);
             // BTreeMap visits original face IDs in increasing order.
             let (d2, value) = target
                 .iter()
