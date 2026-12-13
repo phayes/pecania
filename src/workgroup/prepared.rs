@@ -1,7 +1,7 @@
 //! Prepared surface descriptors and query rows shared with WESL.
 use super::{INVALID, ProjectedVertex, ProjectionStatus, SurfaceReport, report::decode_words};
 
-/// State of a prepared slot or a point query.
+/// State of a prepared slot or a spatial query.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum QueryStatus {
@@ -18,10 +18,12 @@ pub enum QueryStatus {
     Stale,
     /// No further epochs can be issued. Replace the allocation.
     Exhausted,
+    /// More candidates than the output range can hold.
+    Capacity,
 }
 
 impl QueryStatus {
-    fn decode(word: u32) -> Option<Self> {
+    pub(super) fn decode(word: u32) -> Option<Self> {
         Some(match word {
             1 => Self::Hit,
             2 => Self::Empty,
@@ -30,6 +32,7 @@ impl QueryStatus {
             5 => Self::Resource,
             6 => Self::Stale,
             7 => Self::Exhausted,
+            8 => Self::Capacity,
             _ => return None,
         })
     }
@@ -175,6 +178,9 @@ impl QueryHit {
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let w = decode_words::<12>(bytes)?;
         let status = QueryStatus::decode(w[8])?;
+        if status == QueryStatus::Capacity {
+            return None;
+        }
         let [epoch, tested, visits] = w[9..].try_into().ok()?;
         let (point, distance_squared, face, barycentric) = if status == QueryStatus::Hit {
             let ProjectedVertex::Hit {

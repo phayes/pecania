@@ -45,6 +45,7 @@ mod relax;
 mod remeshing;
 mod simplify;
 mod smooth;
+mod spatial;
 mod surface;
 pub use access::{AccessError, CornerValues, ElementValues, MeshView};
 pub use analysis::{AnalysisReport, FaceQuality, VertexFeatures};
@@ -60,6 +61,7 @@ pub use relax::{RelaxationReport, RelaxationStop};
 pub use remeshing::{RemeshingQuality, RemeshingReport, RemeshingStop};
 pub use simplify::{SimplificationFace, SimplificationReport, SimplificationStop};
 pub use smooth::{PositionStamp, VertexReport};
+pub use spatial::{BoxJob, BoxReport, RayHit, RayJob};
 pub use surface::{ProjectedVertex, ProjectionReport, ProjectionStatus, SurfaceReport};
 #[cfg(feature = "workgroup-gpu")]
 pub mod gpu;

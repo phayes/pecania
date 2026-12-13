@@ -12,7 +12,8 @@ The [phase plan](roadmap_mopmesh_sdf.md) covers cutting and extraction.
 
 ## Query a snapshot
 
-The first 3.6a implementation covers unsigned nearest points. Use a
+The first 3.6a queries cover unsigned nearest points, two-sided
+[ray picking and box overlap](#pick-a-face-or-list-box-candidates). Use a
 validated GPU batch and its positions. The example records a capture
 and two queries in one submission. Supply a storage buffer of
 `PointJob::words()` rows, one per query. Each job names the mesh slot
@@ -56,9 +57,57 @@ shows how to use the buffers without reading back. Compile with
 The [GPU checks](../tests/flat_prepared.rs) compare the BVH with a
 scan and a double-precision reference. They cover skipped faces, ties,
 an exact limit, nonzero offsets, stale jobs and a failed recapture.
-The first index uses equal keys and rebuilds on each capture. Ray,
-overlap and solid queries, refit across captures, other build orders
+The first index uses equal keys and rebuilds on each capture.
+Solid queries, refit across captures, other build orders
 and the layout comparison below remain planned.
+
+### Pick a face or list box candidates
+
+Use one job per lane with the same allocation and epoch rules as
+nearest points. Pack each job with its `words()` method. All three
+queries accept a scan-only snapshot. For a custom WESL caller the
+[spatial functions](../shaders/workgroup/spatial.wesl) take the
+descriptor, triangle and node arrays directly.
+
+| Call | Input row | Output row |
+|---|---|---|
+| `prepared.raycast(&jobs, count)?` | `RayJob`, 48 bytes | `RayHit`, 48 bytes |
+| `prepared.overlaps(&jobs, count, capacity)?` | `BoxJob`, 32 bytes | `BoxReport`, 16 bytes, plus `capacity` u32 IDs |
+
+`RayJob::new(mesh, epoch, origin, direction)` starts at zero and
+searches forward. Override `t_min` and `t_max` for an inclusive
+interval. The closest hit has the smallest parameter, including on a
+negative interval. Inclusivity and ties use the computed f32
+parameter. Equal parameters prefer the smaller face ID.
+The parameter measures distance for a unit direction. Each nonzero
+direction component must have magnitude in [2⁻³⁰, 2³⁰]. Supply
+finite values, an ordered interval and a nonzero direction. Origins
+and box coordinates use the capture range of ±2³⁰.
+
+The ray walk keeps the original interval, visits all candidate leaves
+and selects a face using Nibe's triangle test. Both paths use the same
+conservative leaf box test. `RayHit::tested` counts the subsequent
+triangle tests. The picker moves the ray origin closer to distant
+faces before subtracting it from the corners. A power-of-two scale
+protects the area check on tiny faces. Compare `raycast_scan` on the
+same jobs. As with
+[sheared ray tests](https://jcgt.org/published/0002/01/05/), rounding
+near edges, interval endpoints and grazing directions can change a
+hit. At extreme distance-to-size ratios even an interior hit can
+be lost or a miss can appear to hit. Coplanar rays can miss.
+Use this for picking. Solid membership needs a separate
+crossing rule and ambiguity handling.
+
+Box queries include touching faces, edges and corners. Check each
+report. On `Hit`, read `count` IDs from `pass.faces()` starting at
+`job_index * capacity`. Use `report.face_range(job_index, capacity)`
+to check the count. Expect local face IDs in unspecified order.
+`Capacity` gives the required count. Ignore the entire range and retry
+with more room. Use capacity zero for counts alone. `Empty` reports
+no candidates. The test checks **triangle boxes**. A separate triangle
+test must confirm intersections. For the whole indexed mesh, check
+`prepared_status` with `INDEX` before calling `surface_bounds`.
+It encloses usable triangles and includes projection padding.
 
 ## What to prepare
 
@@ -158,6 +207,9 @@ struct QueryHit {
 | Nibe `BvhNode` | 64 B | `tree.offset + relative_node` |
 | Optional `FaceFeatures` | 32 B | Same row as the triangle |
 | `PointJob` and `QueryHit` | 32 B and 48 B | Query index |
+| `RayJob` and `RayHit` | 48 B each | Query index |
+| `BoxJob` and `BoxReport` | 32 B and 16 B | Query index |
+| Overlap face IDs | 4 B | `job_index * capacity + candidate` |
 
 Use a typed array per binding across the batch. Keep full-mesh bounds,
 allocation ranges, diagnostic counts and trusted-input flags in auxiliary

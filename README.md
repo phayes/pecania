@@ -1026,6 +1026,10 @@ The [WESL picker](examples/shaders/workgroup_prepared.wesl) reads them
 alongside the closest feature, normal and area. Open surfaces work.
 These queries provide unsigned distances.
 
+Use [ray and box queries](docs/prepared_geometry.md#pick-a-face-or-list-box-candidates)
+on the same snapshot to pick a face or list overlapping triangle
+boxes. The box query reports the required capacity on overflow.
+
 ### Remesh toward a target edge length
 
 Keep a road or a chart seam intact while improving nearby triangles.

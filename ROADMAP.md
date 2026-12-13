@@ -700,11 +700,14 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
   - [x] Capture optional vertex and directed edge IDs and build a
     face-order Nibe BVH. Compare nearest points with a full scan and
     [independent CPU reference on Metal](tests/flat_prepared.rs).
+  - [x] [Pick a face and list overlapping triangle boxes](docs/prepared_geometry.md#pick-a-face-or-list-box-candidates).
+    Test endpoint ties, touching boxes, counting and capacity retry.
   - [ ] Preserve source identities, face normals and areas. Track snapshot,
     topology and position changes through reuse, refit and rebuild.
     Compare expanded and indexed snapshots before fixing the public layout.
-  - [ ] Add mesh and triangle bounds and an optional [Nibe BVH](docs/prepared_geometry.md#reuse-nibes-bvh).
-    Check projection, distance, ray, overlap and intersection queries.
+  - [ ] Benchmark [Nibe BVH](docs/prepared_geometry.md#reuse-nibes-bvh)
+    build and query ordering. Confirm triangle intersections among
+    overlapping boxes.
   - [ ] Report components, watertightness, orientation, degeneracies
     and self-intersections. Keep open surfaces usable for unsigned queries.
   - [ ] Deliver containment and on-demand signed distance for solids.

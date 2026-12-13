@@ -87,6 +87,8 @@ fn main() {
         "prepared_plan",
         "prepared_fit",
         "prepared_nearest",
+        "prepared_raycast",
+        "prepared_overlaps",
         "surface_project",
         "surface_publish",
         "relax_finish",

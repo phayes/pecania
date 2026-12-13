@@ -42,7 +42,7 @@ pub use faces::{FacePass, FaceQuery};
 mod growth;
 mod legalize;
 mod prepared;
-pub use prepared::{Preparation, PreparedStorage, PreparedSurface};
+pub use prepared::{OverlapPass, Preparation, PreparedStorage, PreparedSurface};
 mod readback;
 mod relax;
 mod remesh;
@@ -610,6 +610,8 @@ impl Operation {
     fn report_words(self) -> usize {
         match self {
             Self::Prepared(prepared::Stage::Nearest) => super::QueryHit::BYTES / 4,
+            Self::Prepared(prepared::Stage::Raycast) => super::RayHit::BYTES / 4,
+            Self::Prepared(prepared::Stage::Overlaps) => super::BoxReport::BYTES / 4,
             Self::Prepared(_) => super::PreparedReport::BYTES / 4,
             Self::CaptureSurface => SurfaceReport::WORDS,
             Self::ProjectVertices => ProjectionReport::WORDS,
@@ -1116,6 +1118,8 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Prepared(prepared::Stage::Plan),
         Operation::Prepared(prepared::Stage::Fit),
         Operation::Prepared(prepared::Stage::Nearest),
+        Operation::Prepared(prepared::Stage::Raycast),
+        Operation::Prepared(prepared::Stage::Overlaps),
         Operation::ProjectVertices,
         Operation::PublishProjection,
         Operation::RelaxStart,

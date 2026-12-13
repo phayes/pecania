@@ -2,9 +2,10 @@
 // Dispatch one invocation per point after the prepared surface is built.
 import mopmesh::workgroup::prepared::{
     PreparedDesc, FaceFeatures, PointJob, FEATURES, INDEX,
-    nearest, feature_mask, normal_area,
+    nearest, feature_mask, normal_area, prepared_status,
 };
-import mopmesh::workgroup::projection::{HIT, SourceTriangle, RESOURCE};
+import mopmesh::workgroup::projection::{HIT, EMPTY, SourceTriangle, RESOURCE};
+import mopmesh::workgroup::spatial::surface_bounds;
 import nibe_gpu::spatial::bvh::BvhNode;
 
 struct Pick {
@@ -46,4 +47,29 @@ fn pick(@builtin(global_invocation_id) pos: vec3u) {
         }
     }
     output[i] = result;
+}
+
+struct Bounds {
+    low: vec3f,
+    status: u32,
+    high: vec3f,
+    epoch: u32,
+}
+
+@group(0) @binding(6) var<storage, read_write> boxes: array<Bounds>;
+
+// Dispatch once per capture to inspect the current root of each tree.
+@compute @workgroup_size(64)
+fn bounds(@builtin(global_invocation_id) pos: vec3u) {
+    let i = pos.x;
+    if i >= arrayLength(&surfaces) || i >= arrayLength(&boxes) { return; }
+    let d = surfaces[i];
+    let status = prepared_status(d,d.epoch,INDEX,arrayLength(&triangles),arrayLength(&nodes));
+    var b = Bounds(vec3f(),status,vec3f(),d.epoch);
+    if status == HIT || status == EMPTY {
+        let root = surface_bounds(d,&nodes);
+        b.low = root.low;
+        b.high = root.high;
+    }
+    boxes[i] = b;
 }

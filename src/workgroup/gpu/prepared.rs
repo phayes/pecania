@@ -4,7 +4,7 @@ use super::{
     ReportKernel, ReportPass, ReportReadback, SetupError, require, smooth::params, storage,
     storage_limit,
 };
-use crate::workgroup::{PointJob, PreparedReport, QueryHit};
+use crate::workgroup::{BoxJob, BoxReport, PointJob, PreparedReport, QueryHit, RayHit, RayJob};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug)]
@@ -14,8 +14,10 @@ pub(super) enum Stage {
     Plan,
     Fit,
     Nearest,
+    Raycast,
+    Overlaps,
 }
-pub(super) const STAGE_COUNT: usize = Stage::Nearest as usize + 1;
+pub(super) const STAGE_COUNT: usize = Stage::Overlaps as usize + 1;
 
 impl Stage {
     pub(super) fn entry(self) -> &'static str {
@@ -25,6 +27,8 @@ impl Stage {
             Self::Plan => "prepared_plan",
             Self::Fit => "prepared_fit",
             Self::Nearest => "prepared_nearest",
+            Self::Raycast => "prepared_raycast",
+            Self::Overlaps => "prepared_overlaps",
         }
     }
     pub(super) fn source(self) -> &'static str {
@@ -34,6 +38,10 @@ impl Stage {
             Self::Plan => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_plan.wgsl")),
             Self::Fit => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_fit.wgsl")),
             Self::Nearest => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_nearest.wgsl")),
+            Self::Raycast => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_raycast.wgsl")),
+            Self::Overlaps => {
+                include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_overlaps.wgsl"))
+            }
         }
     }
     pub(super) fn slots(self) -> u64 {
@@ -42,7 +50,8 @@ impl Stage {
             Self::Gather => 7,
             Self::Plan => 3,
             Self::Fit => 5,
-            Self::Nearest => 6,
+            Self::Nearest | Self::Raycast => 6,
+            Self::Overlaps => 7,
         }
     }
     fn kernel(self, defaults: &Defaults) -> Result<&ReportKernel, SetupError> {
@@ -301,7 +310,7 @@ impl PreparedSurface {
         jobs: &wgpu::Buffer,
         count: u32,
     ) -> Result<ReportPass<QueryHit>, SetupError> {
-        self.query(jobs, count, !self.build.is_empty())
+        self.query(Stage::Nearest, jobs, count, !self.build.is_empty())
     }
 
     /// Compare with a full scan of the same snapshot.
@@ -310,32 +319,126 @@ impl PreparedSurface {
         jobs: &wgpu::Buffer,
         count: u32,
     ) -> Result<ReportPass<QueryHit>, SetupError> {
-        self.query(jobs, count, false)
+        self.query(Stage::Nearest, jobs, count, false)
     }
 
-    fn query(
+    /// Closest two-sided hit for each [RayJob]. Uses the index when present.
+    pub fn raycast(
         &self,
         jobs: &wgpu::Buffer,
         count: u32,
+    ) -> Result<ReportPass<RayHit>, SetupError> {
+        self.query(Stage::Raycast, jobs, count, !self.build.is_empty())
+    }
+
+    /// Run the same picking tests in original face order without a tree.
+    pub fn raycast_scan(
+        &self,
+        jobs: &wgpu::Buffer,
+        count: u32,
+    ) -> Result<ReportPass<RayHit>, SetupError> {
+        self.query(Stage::Raycast, jobs, count, false)
+    }
+
+    fn query<R>(
+        &self,
+        stage: Stage,
+        jobs: &wgpu::Buffer,
+        count: u32,
         indexed: bool,
-    ) -> Result<ReportPass<QueryHit>, SetupError> {
+    ) -> Result<ReportPass<R>, SetupError> {
+        let (name, stride) = match stage {
+            Stage::Nearest => ("point jobs", PointJob::BYTES),
+            Stage::Raycast => ("ray jobs", RayJob::BYTES),
+            _ => unreachable!(),
+        };
         let param = params(&self.defaults.device, &[u32::from(indexed), count]);
-        Stage::Nearest.kernel(&self.defaults)?.bind_rows(
+        stage.kernel(&self.defaults)?.bind_rows(
             count,
             u64::from(count.div_ceil(DEFAULT_LANES)),
             [
                 input("descriptors", self.descriptors()),
                 input("triangles", self.triangles()),
                 input("BVH nodes", self.nodes()),
-                Input::bound(
-                    "point jobs",
-                    jobs,
-                    u64::from(count.max(1)) * PointJob::BYTES as u64,
-                ),
+                Input::bound(name, jobs, u64::from(count.max(1)) * stride as u64),
                 input("query parameters", &param),
             ],
             None,
             None,
         )
+    }
+
+    /// Find usable triangle boxes overlapping each [BoxJob], including
+    /// touching boxes. Use capacity zero to obtain required counts.
+    pub fn overlaps(
+        &self,
+        jobs: &wgpu::Buffer,
+        count: u32,
+        capacity: u32,
+    ) -> Result<OverlapPass, SetupError> {
+        let device = &self.defaults.device;
+        let limits = device.limits();
+        let groups = u64::from(count.div_ceil(DEFAULT_LANES));
+        let rows = u64::from(count) * u64::from(capacity);
+        let bytes = u64::from(count.max(1)) * BoxJob::BYTES as u64;
+        super::binding("box jobs", jobs, bytes, &limits)?;
+        require(
+            "dispatch groups",
+            groups,
+            u64::from(limits.max_compute_workgroups_per_dimension),
+        )?;
+        require("box output IDs", rows, storage_limit(&limits) / 4)?;
+        require(
+            "report bytes",
+            u64::from(count.max(1)) * BoxReport::BYTES as u64,
+            storage_limit(&limits),
+        )?;
+        let kernel = Stage::Overlaps.kernel(&self.defaults)?;
+        let param = params(
+            device,
+            &[u32::from(!self.build.is_empty()), count, capacity],
+        );
+        let faces = storage(device, "box output IDs", rows.max(1) * 4);
+        let pass = kernel.bind_rows(
+            count,
+            groups,
+            [
+                input("descriptors", self.descriptors()),
+                input("triangles", self.triangles()),
+                input("BVH nodes", self.nodes()),
+                Input::bound("box jobs", jobs, bytes),
+                input("query parameters", &param),
+                input("box output IDs", &faces),
+            ],
+            None,
+            None,
+        )?;
+        Ok(OverlapPass { pass, faces })
+    }
+}
+
+/// Reusable box queries with bounded output. Read the report before
+/// consuming face IDs. Rerecord after increasing capacity to retry.
+#[derive(Debug)]
+#[must_use = "encode the query before reading reports or face IDs"]
+pub struct OverlapPass {
+    pass: ReportPass<BoxReport>,
+    faces: wgpu::Buffer,
+}
+
+impl OverlapPass {
+    pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
+        self.pass.encode(encoder);
+    }
+    pub fn reports(&self) -> &wgpu::Buffer {
+        self.pass.reports()
+    }
+    pub fn prepare_readback(&self) -> Result<ReportReadback<BoxReport>, SetupError> {
+        self.pass.prepare_readback()
+    }
+    /// Local u32 face IDs. For a successful hit read count entries
+    /// at job index times capacity. No order is guaranteed.
+    pub fn faces(&self) -> &wgpu::Buffer {
+        &self.faces
     }
 }

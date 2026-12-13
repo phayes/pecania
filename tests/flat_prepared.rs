@@ -4,6 +4,8 @@
 mod app;
 #[path = "support/closest.rs"]
 mod closest;
+#[path = "support/prepared_spatial.rs"]
+mod spatial;
 
 use app::{finish, storage};
 use mopmesh::workgroup::{
