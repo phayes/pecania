@@ -528,6 +528,29 @@ fn reject_a_rounded_corner_outside_its_parent_before_culling() {
 
 #[test]
 #[ignore = "requires a GPU adapter"]
+fn refuse_duplicate_construction_keys_before_sharing_contact() {
+    let shapes = [
+        Shape::default().block([8.; 3], [10.; 3], false),
+        Shape::default().block([11., 8., 8.], [13., 10., 10.], false),
+    ];
+    for width in [7, 64, 128, 256] {
+        replay(&shapes, width, |faces, run| {
+            assert_eq!(run(faces).status, S::Verified);
+            for [a, b] in [[0, 1], [0, 2], [1, 2]] {
+                let mut changed = faces.to_vec();
+                for field in [3, 7] {
+                    changed[8 * b + field] = faces[8 * a + field];
+                }
+                let r = run(&changed);
+                assert_eq!((r.status, r.pieces, r.checks), (S::Resource, [0, 0], 0));
+                assert!(r.failure.is_none() && r.second.is_none());
+            }
+        });
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
 fn fault_takes_precedence_over_exhausted_comparison_lane() {
     // Faces alternate between the poles of a bipyramid. All 192
     // triangles at a pole have overlapping boxes. With two lanes this

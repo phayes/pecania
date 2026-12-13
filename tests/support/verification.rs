@@ -246,6 +246,8 @@ fn audit(id: &str, job: usize, words: &mut [u32], r: RefinementReport, count: Op
     let mut old = [0; 64];
     let mut new = [0; 256];
     let mut eligible = 0;
+    // Directed opportunities excluding twins. A successful one-sided
+    // verifier calls triangle_contact on exactly half of these.
     let mut contacts = 0;
     for (i, (row, side, original, lo, hi, keys)) in pieces.iter().enumerate() {
         visits[row % 64] += pieces.len() - 1;
@@ -276,7 +278,11 @@ fn audit(id: &str, job: usize, words: &mut [u32], r: RefinementReport, count: Op
 }
 
 fn contact_shader(root: &str, name: &str) -> String {
-    variant_shader(root, name, "bench_contact_reuse")
+    variants(
+        root,
+        name,
+        &["bench_contact_reuse", "bench_directed_contact"],
+    )
 }
 fn variant_shader(root: &str, name: &str, feature: &str) -> String {
     variants(root, name, &[feature])
@@ -302,8 +308,8 @@ fn verifier_shader(indexed: bool, once: bool, trace: bool) -> String {
     if trace {
         features.push("bench_fragment_trace");
     }
-    if once {
-        features.push("bench_one_contact");
+    if !once {
+        features.push("bench_directed_contact");
     }
     if indexed {
         features.push("bench_indexed_verify");
@@ -327,7 +333,7 @@ fn schedule(
 ) -> mopmesh::workgroup::gpu::Runtime {
     match mode {
         "default" => runtime,
-        "bvh" | "once" | "bvh_once" => {
+        "directed" | "bvh" | "bvh_once" => {
             let indexed = mode.starts_with("bvh");
             let code = verifier_shader(indexed, mode.ends_with("once"), false);
             benchmark::fragment_verifier(runtime, &code, indexed).unwrap()
@@ -654,7 +660,7 @@ fn profile() {
                     },
                 );
             }
-            if matches!(mode, "bvh" | "once" | "bvh_once") {
+            if matches!(mode, "directed" | "bvh" | "bvh_once") {
                 return (
                     mode.to_owned(),
                     Lab {

@@ -526,7 +526,7 @@ fn exact_work_limit() {
     correspondence(&matched, &s);
 
     // The new schedules all retain exhaustive admission, unlike 3.6j.
-    for schedule in ["bvh", "once", "bvh_once"] {
+    for schedule in ["directed", "bvh", "bvh_once"] {
         x.lab.runtime = super::super::schedule(super::Runtime::new(&x.lab.d), schedule);
         let limited = x.run(&s, Op::Difference, cap, Mode::Exact, false);
         assert_eq!(limited.split, exact.split);

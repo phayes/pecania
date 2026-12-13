@@ -1,5 +1,12 @@
 # Fragment verification in one workgroup
 
+**Current default.** The verifier scans all rows and shares exact
+contact by fragment ID. The production shader and the benchmark's
+`default` now use the schedule called `once` in the original measurements.
+Use `directed` for the two-sided reference. Indexed variants remain
+experiments. See the [failure contract](corefinement.md) for behavior
+at a limit. The historical CSV files retain their original labels.
+
 ## 2a. Where the time goes
 
 **Exact contact dominates on all six workloads.** Traversal also matters
@@ -150,7 +157,7 @@ columns are fixture size, round, mode, fragments, directed checks,
 verification milliseconds and wall milliseconds.
 
 ```sh
-export MOPMESH_MODES=default,bvh
+export MOPMESH_MODES=directed,bvh
 MOPMESH_BENCH=1 MOPMESH_CASES=blocks1,blocks64,Pocket,bore8_32,bore32_32,bore64_32,bore64_128,Local,Disjoint,Batch,Mixed,Reuse,Select MOPMESH_REPEATS=6 cargo test --locked --release --features workgroup-bench --test flat_cuts verification::profile -- --ignored --nocapture --test-threads=1
 MOPMESH_MIXED=6 cargo test --locked --release --features workgroup-bench --test flat_cuts fragment::mixed_schedules -- --ignored --nocapture --test-threads=1
 cargo test --locked --release --features workgroup-bench --test flat_cuts fragment::check -- --ignored --nocapture --test-threads=1
@@ -164,15 +171,15 @@ Wall time fell from 668 / 678 ms to 471 / 475 ms. On 2,404 fragments
 the combined change saved 28%. The bore benefited from sharing the
 contact test while keeping the scan.
 
-The [four schedules](../tests/support/verification.rs) are benchmark
-options. The public runtime still runs the exhaustive directed verifier.
+These [four schedules](../tests/support/verification.rs) use the
+historical labels from commit `0159570`.
 
-| Mode | Traversal | Exact contact for a pair of distinct, non-twin pieces |
-|---|---|---|
-| `default` | Scan | Both directions |
-| `once` | Scan | Lower piece ID |
-| `bvh` | Guarded source trees | Both directions |
-| `bvh_once` | Guarded source trees | Lower piece ID |
+| Original mode | Current mode | Traversal | Exact contact on non-twins |
+|---|---|---|---|
+| `default` | `directed` | Scan | Both directions |
+| `once` | `default` | Scan | Lower piece ID |
+| `bvh` | `bvh` | Guarded source trees | Both directions |
+| `bvh_once` | `bvh_once` | Guarded source trees | Lower piece ID |
 
 ### End-to-end results
 
@@ -265,7 +272,7 @@ full operation. Halving contact calls gave a smaller reduction in time.
 ### Refusals and resource costs
 
 - An incoming piece with two equal construction keys is malformed.
-  The one-sided modes reject it as `Resource` in preflight. The ordinary
+  The one-sided modes reject it as `Resource` in preflight. The old two-sided
   verifier continues into the directed checks.
 - With enough budget, the earliest failing contact must be owned by
   the lower ID. A higher piece may now run farther before the group
@@ -282,13 +289,11 @@ full operation. Halving contact calls gave a smaller reduction in time.
   existing buffers and reduces its expansion using the existing workgroup
   scratch. The trace buffer is exclusive to the correctness tests.
 
-Before changing the public verifier, decide whether the same diagnostic
-is required on exhausted jobs. If it is, measure a directed replay of
-the refused job, including the cost of reaching the limit twice. This
-would be a separate experiment. [Belgrod et al.](https://www.dbelgrod.com/publication/ccd-parallel-architectures/ccd-parallel-architectures.pdf#page=10)
-discard and retry overflowing collision work in smaller batches. Our
-one-workgroup limit and requirement to preserve the first witness
-make the replay a different scheduling problem.
+The production schedule preserves the first **observed** fault and the
+existing work cap. Replaying exhausted jobs to recover a witness from
+the old schedule would spend another budget. [Belgrod et al.](https://www.dbelgrod.com/publication/ccd-parallel-architectures/ccd-parallel-architectures.pdf#page=10)
+discard and retry overflowing collision work in smaller batches.
+MopMesh leaves an exhausted pair unpublished.
 
 ### Reproducing the four-way comparison
 
@@ -303,7 +308,7 @@ fallback verification, even when fallback is masked.
 
 ```sh
 unset MOPMESH_REVERSE
-export MOPMESH_MODES=default,bvh,once,bvh_once
+export MOPMESH_MODES=directed,bvh,default,bvh_once
 export MOPMESH_CASES=blocks1,blocks64,Pocket,bore8_32,bore32_32,bore64_32,bore64_128,Local,Disjoint,Batch,Mixed,Reuse,Select,Chains
 for direction in forward reverse
 do

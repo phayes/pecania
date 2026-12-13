@@ -93,7 +93,8 @@ In the [fragment verification experiments](docs/fragment_verification.md),
 testing each fragment pair for contact once and querying the prepared
 BVHs reduced total time on the dense mixed seam by 30%. Smaller cuts
 often ran fastest with a scan and one contact test per fragment pair.
-The public verifier still scans and tests both directions.
+The public verifier now scans and shares the exact contact test while
+retaining both directions for topology checks.
 **3.6m** will revisit correspondence across whole boundaries, including
 regions with no reliable anchors, before Checkpoint B.
 Include recapture and output checks when comparing the remaining
@@ -825,9 +826,11 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     candidate set, directed links, barriers, winding and refusals.
   - [x] 2c. Test whether a symmetric predicate can be shared safely.
     Measure total time including index updates, memory and any retries.
-    The one-sided scan saved 5–22% on the exact workloads. Keep these
-    modes experimental pending a decision on work-limit diagnostics
-    and a measurement of when tree traversal pays for itself.
+  - [x] Promote the one-sided scan. It saved 5–22% on exact workloads.
+    Preserve both directed link checks, the work cap and the first
+    observed fault. An exhausted owner can leave a collision unobserved.
+    Either refusal blocks selection.
+  - [ ] Measure adaptive BVH selection against the one-sided scan.
 - [ ] **3.6m. Whole-boundary matching after 3.6l.** Run both experiments
   on direct mesh Booleans with one workgroup per pair per stage.
   - [ ] Adapt [Biermann, Kristjansson and Zorin’s boundary refinement](https://cims.nyu.edu/gcl/papers/biermann2001abo.pdf#page=6).

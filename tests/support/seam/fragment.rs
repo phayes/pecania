@@ -3,7 +3,7 @@
 use super::super::{Case, Timer};
 use super::{
     Lab, PairJob, R, ROOT, RefinementReport, Runtime, SeamReport, SeamStatus, Shape,
-    WorkgroupConfig, app, device, rounds, variant_shader, wgpu,
+    WorkgroupConfig, app, device, rounds, wgpu,
 };
 use mopmesh::workgroup::gpu::{PreparedSolid, Refinement};
 const LANES: usize = 256;
@@ -64,7 +64,11 @@ fn capture(lab: &Lab, shapes: &[Shape], candidates: u32, mixed: bool) -> Replay 
 }
 
 fn kernel(d: &wgpu::Device) -> app::Kernel {
-    let code = variant_shader(ROOT, "fragment_probe", "bench_fragment_probe");
+    let code = super::super::variants(
+        ROOT,
+        "fragment_probe",
+        &["bench_fragment_probe", "bench_directed_contact"],
+    );
     let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("fragment probe"),
         source: wgpu::ShaderSource::Wgsl(code.into()),
@@ -222,7 +226,7 @@ fn mixed_schedules() {
         return;
     };
     let repeats = n.parse::<usize>().unwrap();
-    let modes = std::env::var("MOPMESH_MODES").unwrap_or_else(|_| "default,bvh".into());
+    let modes = std::env::var("MOPMESH_MODES").unwrap_or_else(|_| "default,bvh_once".into());
     let reverse = std::env::var_os("MOPMESH_REVERSE").is_some();
     let mut x = Experiment::new();
     let timer = Timer::new(&x.lab.d);
@@ -236,7 +240,7 @@ fn mixed_schedules() {
             (m, super::super::schedule(runtime, m))
         })
         .collect::<Vec<_>>();
-    assert_eq!(schedules[0].0, "default");
+    assert!(matches!(schedules[0].0, "default" | "directed"));
     for n in [8, 16] {
         let s = rounds::two_loops(n);
         let cap = s.iter().map(|m| m.faces.len() as u32).sum::<u32>() + 1400;

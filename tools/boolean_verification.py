@@ -130,7 +130,10 @@ def seam_rows(path, reverse, retry):
                            float(verify), float(wall)))
     if set(rows) != ({"retry"} if retry else {"8", "16"}):
         raise ValueError(f"missing or unexpected cases in {path}")
-    modes = ["default", "bvh", "once", "bvh_once"]
+    # Old logs called the two-sided scan default, and the new one once.
+    modes = (["directed", "bvh", "default", "bvh_once"] if any(
+        samples[0][1] == "directed" for samples in rows.values()
+    ) else ["default", "bvh", "once", "bvh_once"])
     for case, samples in rows.items():
         count = max(row[0] for row in samples)
         order = modes[::-1] if reverse else modes

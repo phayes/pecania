@@ -75,7 +75,9 @@ end-to-end benefit across both full runs.
 
 The [work counts](boolean_verification_work.csv) come from the warmup
 splits. The CPU reconstructs every directed box overlap and counts
-full contact calls, excluding exact twins. The two maxima for each
+directed contact opportunities, excluding exact twins. Those were
+full calls for the original control. The [one-sided verifier](fragment_verification.md)
+makes half as many calls on successful splits. The two maxima for each
 metric model the original and shipped schedules on those same pieces.
 `Select` describes the cached work, with zero visits during the timed
 selection. All timed operations succeeded on the first attempt. There
@@ -245,8 +247,11 @@ wall time by less than 2% in the measured cases. Keep the cursor to
 avoid the extra storage. The reservation estimates exclude
 both the counter and workgroup memory. These choices are benchmark-only.
 
-To repeat the experiment, follow the benchmark command above with the
-following environment. Run once without `MOPMESH_REVERSE` and again with
+To repeat the original experiment, use commit `9c3c84c` and the
+benchmark command above with the following environment. On current
+master compare `directed,count,skip` together and separately compare
+`default,prefix256` for one-sided contact. Run once without
+`MOPMESH_REVERSE` and again with
 `MOPMESH_REVERSE=1`. Capture both stdout and stderr in each log.
 
 ```sh

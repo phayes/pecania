@@ -190,7 +190,7 @@ fn compare(a: Fragment, b: Fragment, owner: u32, other: u32, same: bool, faces: 
     // Keep both directions for all topology, crossing and budget checks.
     // With distinct local keys the two shared-ID maps are inverses.
     // Only the smaller piece ID needs to evaluate symmetric contact.
-    @if(bench_one_contact)
+    @if(!bench_directed_contact)
     if owner > other { return 0u; }
     @if(bench_contact_reuse)
     if same && rows.x != rows.y && unchanged(faces,rows.x) && unchanged(faces,rows.y) {
@@ -443,7 +443,7 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
                 for (var k = 0u; k < m; k++) {
                     let t = (*faces)[row].pieces[k];
                     if any(t.xyz >= vec3u(n)) || t.w > 7u { fault = 1u; break; }
-                    @if(bench_one_contact)
+                    @if(!bench_directed_contact)
                     {
                         let x = corner_key((*faces)[row].corners[t.x]);
                         let y = corner_key((*faces)[row].corners[t.y]);

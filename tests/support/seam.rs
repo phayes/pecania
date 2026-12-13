@@ -112,7 +112,11 @@ impl Experiment {
             super::variants(
                 ROOT,
                 "seam_verify",
-                &["bench_indexed_verify", "bench_legacy_index_budget"],
+                &[
+                    "bench_indexed_verify",
+                    "bench_legacy_index_budget",
+                    "bench_directed_contact",
+                ],
             ),
             "prepared_verify",
             256,

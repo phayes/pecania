@@ -127,12 +127,21 @@ the visit budget. Test surviving fragment boxes before loading their
 feature keys. Retain touching boxes and comparisons within one face.
 
 The report counts directed comparisons after both box tests, with a
-limit of 32,768 per lane. On failure each lane stops at its own first
+limit of 32,768 per lane. Both directions check keys, positions,
+directed links, barriers and crossing order. Only the smaller fragment
+ID evaluates exact triangle contact. Coincident twins use their own
+link checks. Preflight rejects repeated construction keys within any
+one triangle as `Resource`, since the shared-corner map must be invertible.
+
+On failure each lane stops at its own first
 fault. The total can therefore vary with the schedule. Choose the first
 observed fault by source face and local piece, preserving the opposite
 face witness. A definite fault takes precedence over budget exhaustion
 on another lane. That lane may have left other faults unobserved.
-See the [schedule comparison](boolean_verification.md).
+An owner that runs out of checks before reaching a collision can
+therefore yield `WorkLimit` where the old reverse test found a fault.
+Both outcomes clear the piece counts and prevent selection. See the
+[contact-sharing comparison](fragment_verification.md#refusals-and-resource-costs).
 
 Both sources must fit the
 [exact arithmetic limits](triangle_contact.md#numerical-contract).

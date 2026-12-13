@@ -413,7 +413,7 @@ fn mixed_collision_retries_originals() {
     let passes = Loops::new(&x.lab.d);
     let timer = super::super::Timer::new(&x.lab.d);
     let repeats: usize = std::env::var("MOPMESH_RETRY").map_or(0, |v| v.parse().unwrap());
-    let mut schedules = ["default", "bvh", "once", "bvh_once"]
+    let mut schedules = ["directed", "bvh", "default", "bvh_once"]
         .map(|mode| (mode, super::super::schedule(runtime(&x.lab.d, None), mode)));
     let [a, b] = early::cavity();
     let shapes = [a, b.block([9.125, 7.75, 7.75], [9.5, 8.25, 8.25], false)];
@@ -424,6 +424,7 @@ fn mixed_collision_retries_originals() {
         ..policy()
     };
     let mut witness = None;
+    let mut directed_checks = None;
     for round in 0..=repeats {
         if round == 1 {
             exact.auxiliary.clear();
@@ -446,6 +447,14 @@ fn mixed_collision_retries_originals() {
                 "{cuts:?} {m:?}"
             );
             assert_eq!(split.status, R::Failed, "{m:?} {split:?}");
+            // The embedded runtime must be the one-sided variant.
+            // On this collision, non-owners continue past the bad pair.
+            let directed = *directed_checks.get_or_insert(split.checks);
+            if matches!(*mode, "directed" | "bvh") {
+                assert_eq!(split.checks, directed);
+            } else {
+                assert!(split.checks > directed);
+            }
             let fault = (cuts, split.failure, split.second, m);
             assert_eq!(*witness.get_or_insert(fault), fault);
             assert_eq!(m.status, SeamStatus::Incomplete);
