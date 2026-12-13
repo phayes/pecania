@@ -82,7 +82,13 @@ predicates. [3.6j](docs/boolean_seams.md) compared indexed verification,
 alignment, welding and seam simplification. [3.6k](docs/boolean_matching.md)
 matches complete crossing loops before cutting and falls back per pair.
 [Protected cleanup](docs/boolean_cleanup.md) can also edit a selected
-boundary before final validation. **3.6l compares ways to complete partial matches.**
+boundary before final validation. [3.6l](docs/boolean_rounds.md) found
+that longer intervals recovered more complete seams in one pass.
+A [validation trial](docs/boolean_rounds.md#is-reducing-that-count-the-first-priority)
+saved 41% of total time on one dense mixed job by widening self-contact
+and orientation checks from 64 to 256 lanes within one workgroup.
+**3.6m** will revisit correspondence across whole boundaries, including
+regions with no reliable anchors, before Checkpoint B.
 Include recapture and output checks when comparing the remaining
 bottlenecks with device workloads. The
 [second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
@@ -99,9 +105,10 @@ still needs hardware.
 | 7 | [3.6i. Faster direct mesh Booleans](docs/boolean_verification.md) complete on Metal | Balanced fragments in one workgroup, culled distant boxes and measured reuse of prepared solid checks. |
 | 8 | [3.6j. Matched seams](docs/boolean_seams.md) complete on Metal | A known loop saved 27–28% on the larger timed pair. Compare early short-edge removal with postprocessing. |
 | 9 | [3.6k. Early matching and Boolean cleanup](docs/boolean_matching.md) complete on Metal | Early matching saved 34% on the dense pocket and 40% on the uneven one. Use it when drift is acceptable. Keep the final solid checks. |
-| 10 | 3.6l. Partial seam matches | Compare longer intervals, independent loops and bounded refinement. |
-| 11 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
-| 12 | [Resume Phase 4 if justified](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
+| 10 | [3.6l. Partial seam matches](docs/boolean_rounds.md) complete on Metal | Direct transfer saved 23–36% on longer intervals. Independent loops saved about 11–13%. Extra rounds reached the same cases as direct transfer. |
+| 11 | 3.6m. Whole-boundary matching | Test Biermann et al.’s boundary refinement and Schmidt and Brochu’s adaptive zippering separately against 3.6l. |
+| 12 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
+| 13 | [Resume Phase 4 if justified](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
 
 The numbers preserve the history of the experiments already done in
 Phase 4.0. The table gives the development order. The [first release](#release)
@@ -795,11 +802,31 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     triangle groups, UVs, normals and topology. Certify the edited mesh.
   - [x] Benchmark each control and the combination against exact selection.
     Record [latency, edit counts and triangle quality](docs/boolean_cleanup.md#measured-results).
-- [ ] **3.6l. Partial seam matches in one workgroup.**
+- [x] **3.6l. [Partial seam matches in one workgroup](docs/boolean_rounds.md).**
   - [x] Retire late snapping. Keep short-edge removal and planar simplification.
-  - [ ] Compare single-pass matching, longer intervals, independent loops
+  - [x] Compare single-pass matching, longer intervals, independent loops
     and bounded rounds with exact fallback. Include failed proposals.
-- [ ] **Checkpoint B, after 3.6l.** Compare full 3.5 and 3.6 pipelines on one large
+  - [x] Separate the cost of combined verification from final output
+    checks and measure validation at 64 and 256 lanes on one dense pair.
+- [ ] **3.6m. Whole-boundary matching after 3.6l.** Run both experiments
+  on direct mesh Booleans with one workgroup per pair per stage.
+  - [ ] Adapt [Biermann, Kristjansson and Zorin’s boundary refinement](https://cims.nyu.edu/gcl/papers/biermann2001abo.pdf#page=6).
+    Establish a common ordering along the crossing curve. Snap close
+    counterparts and split either side wherever a counterpart is missing.
+    Charge discovery of that curve, including any cuts needed to find it.
+  - [ ] Adapt [Schmidt and Brochu’s adaptive zippering, §3.2](https://damassets.autodesk.net/content/dam/autodesk/research/publications-assets/pdf/adaptive-mesh-booleans.pdf#page=3).
+    Move both loops simultaneously toward their nearest counterparts.
+    Split stretched edges, collapse short edges and search again.
+    Weld when each vertex has a unique, reciprocal partner and the
+    loops agree in order. Stop on stalled progress or a spent budget.
+  - [ ] Compare each with 3.6l and exact cutting on uneven, offset and
+    curved loops, sparse or missing anchors, and nearby competing loops.
+    Track successful welds, drift from original donors, rounds, edits,
+    triangle quality, failed attempts and total time through validation.
+    Refresh bounds after motion. Protect attributes, verify the combined
+    geometry and retry from immutable inputs on refusal. Use strict Metal
+    math with fast math disabled.
+- [ ] **Checkpoint B, after 3.6m.** Compare full 3.5 and 3.6 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and
   costs the device tier must beat. Keep improving the workgroup tools

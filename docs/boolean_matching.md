@@ -16,6 +16,8 @@ had 3,200 faces instead of 3,584 and its final checks saved 81–84 ms.
 Late cleanup left the dense time close to the original or higher.
 Keep the exact path as the default. Try early matching when local drift
 is acceptable and the crossing appears close to complete edge loops.
+The [3.6l experiments](boolean_rounds.md) compare the cost of matching
+longer intervals, keeping independent closed loops and matching in rounds.
 
 ## Record one reusable pair
 
