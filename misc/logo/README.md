@@ -4,11 +4,13 @@
 
 ![pecania](pecania.svg)
 
-The approved logo uses preset B. It has an opaque navy disc, a transparent exterior, and outlined lettering. Rebuild it from the repository root with Python 3.10+ and Node.js.
+The final logo uses preset B with the magnitude cutoff set to **All**. It has an opaque navy disc, a transparent exterior, and outlined lettering. Rebuild it from the repository root with Python 3.10+ and Node.js.
 
 ```sh
-python3 -B misc/logo/pecania/sky/build.py -o misc/logo/pecania.svg
+python3 -B misc/logo/pecania/sky/build.py --preset B --limit all -o misc/logo/pecania.svg
 ```
+
+The seven Ojiig stars and the three snout and paw endpoints have SVG titles, `data-name` and `data-hip` attributes. The generator lists them in `OJIIG_STARS` and `EXTENSION_STARS`. The mesh and background stars have no name labels.
 
 Run the same script without options to regenerate the editor, all presets, previews and local ZIP bundle. This also requires librsvg. The editor runs locally and displays the Python command for its current settings.
 

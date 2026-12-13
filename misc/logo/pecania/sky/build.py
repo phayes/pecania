@@ -23,6 +23,23 @@ PRESETS = {
 SWITCHES = dict(clear=True, throughMesh=False, hide=False)
 SURFACES = {'navy': '#070d1e', 'white': '#ffffff'}
 
+# Hipparcos numbers in drawing order along the heavy Ojiig path.
+OJIIG_STARS = {
+    67301: 'Alkaid',
+    65378: 'Mizar',
+    62956: 'Alioth',
+    59774: 'Megrez',
+    54061: 'Dubhe',
+    53910: 'Merak',
+    58001: 'Phecda',
+}
+# The three additional heavy-line endpoints have catalogue designations.
+EXTENSION_STARS = {
+    45038: 'Sigma² Ursae Majoris (13 Ursae Majoris)',  # snout
+    56789: '60 Ursae Majoris',                        # hind paw
+    52413: 'HD 92668',                                # front paw
+}
+
 
 def settings(preset=DEFAULT, **overrides):
     """Apply only supplied overrides to the selected editor preset."""
@@ -71,8 +88,17 @@ def arguments():
 
 def data():
     with (CHECKPOINTS/'C/matches.csv').open() as f:
-        linked = {int(r['at_id']):complex(float(r['x']),float(r['y'])) for r in csv.DictReader(f)}
+        matches = list(csv.DictReader(f))
+    linked = {int(r['at_id']):complex(float(r['x']),float(r['y'])) for r in matches}
     assert set(linked)==set(map(int,re.findall('id="at-([0-9]+)"',MASTER)))
+    names = {}
+    for row in matches:
+        if row['role'] not in ('core', 'snout', 'hind-paw', 'front-paw'):
+            continue
+        hip = int(row['hip'])
+        group = OJIIG_STARS if row['role'] == 'core' else EXTENSION_STARS
+        names[row['at_id']] = dict(name=group[hip], hip=hip)
+    assert {star['hip'] for star in names.values()} == OJIIG_STARS.keys() | EXTENSION_STARS.keys()
     stars, seen = [], set()
     with gzip.open(FIELD,'rt') as f:
         for r in csv.DictReader(f):
@@ -86,7 +112,7 @@ def data():
                           float(r['ci']) if r['ci'] else None,key])
     assert seen.intersection(linked)=={k for k,p in linked.items() if abs(p-CENTER)<=RADIUS}
     stars.sort(key=lambda s:s[2])
-    return dict(base=MASTER,stars=stars,disc=[CENTER.real,CENTER.imag,RADIUS])
+    return dict(base=MASTER,names=names,stars=stars,disc=[CENTER.real,CENTER.imag,RADIUS])
 
 
 def render(payload, options, background='transparent'):

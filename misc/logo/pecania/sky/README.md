@@ -11,7 +11,7 @@ Choose a style and adjust the limiting magnitude. A lower cutoff keeps only brig
 | [C · Bright only](C-pecania.svg) | 5.2 | 63 | Four rays through 3.5 |
 | [D · Deep sky](D-pecania.svg) | All | 51,030 | Eight rays through 3.9 |
 
-The presets leave space around the lettering and keep the fisher’s dark backing over the field. To draw every background entry, choose D, turn off **Keep lettering clear**, and turn on **Show stars through the mesh**. The frame, mesh lines and letters remain in front. **Compare with Checkpoint E** displays the original logo.
+With **Keep lettering clear** enabled, faint stars show between and inside letters up to a narrow margin along each stroke. Stars of magnitude 6.5 or brighter stay clear of the whole word. The presets keep the fisher’s dark backing over the field. To draw every background entry, choose D, turn off **Keep lettering clear**, and turn on **Show stars through the mesh**. The frame, mesh lines and letters remain in front. **Compare with Checkpoint E** displays the original logo.
 
 ## Generate a single logo
 
