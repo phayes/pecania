@@ -62,6 +62,7 @@ use crate::workgroup::SplitLayout;
 
 #[derive(Debug, Default)]
 pub(super) struct SplitKernels {
+    deferred: [[Pipeline<ReportKernel>; 3]; 2],
     first: Pipeline<ReportKernel>,
     retry: Pipeline<ReportKernel>,
     corefine: Pipeline<ReportKernel>,
@@ -106,6 +107,46 @@ pub(super) fn effort_kernels(
 }
 
 impl Stage {
+    fn deferred_kernel(
+        self,
+        defaults: &Defaults,
+        layout: SplitLayout,
+    ) -> Result<&ReportKernel, SetupError> {
+        let wide = layout == SplitLayout::Wide;
+        let (id, source) = match self {
+            Self::Corefine => (
+                0,
+                if wide {
+                    split_source!("corefine_deferred_wide")
+                } else {
+                    split_source!("corefine_deferred")
+                },
+            ),
+            Self::Verify => (
+                1,
+                if wide {
+                    split_source!("verify_deferred_wide")
+                } else {
+                    split_source!("verify_deferred")
+                },
+            ),
+            Self::Classify => (
+                2,
+                if wide {
+                    split_source!("classify_deferred_wide")
+                } else {
+                    split_source!("classify_deferred")
+                },
+            ),
+            _ => unreachable!("only stages consuming intermediate geometry"),
+        };
+        self.specialize(
+            defaults,
+            &defaults.split_variants.deferred[usize::from(wide)][id],
+            source,
+        )
+    }
+
     fn split_kernel(
         self,
         defaults: &Defaults,
@@ -256,11 +297,15 @@ impl Stage {
     // These three passes distribute independent geometry checks over one
     // group. Keep the per-lane budgets and specialize only their width.
     fn lanes(self, limits: &wgpu::Limits) -> u32 {
+        self.lanes_reserving(limits, 0)
+    }
+
+    fn lanes_reserving(self, limits: &wgpu::Limits, extra_bytes: u64) -> u32 {
         if matches!(self, Self::Contacts | Self::Solid | Self::Verify) {
             for width in [256, 128] {
                 if width <= limits.max_compute_workgroup_size_x
                     && width <= limits.max_compute_invocations_per_workgroup
-                    && Operation::Prepared(self).workgroup_bytes(width)
+                    && Operation::Prepared(self).workgroup_bytes(width) + extra_bytes
                         <= u64::from(limits.max_compute_workgroup_storage_size)
                 {
                     return width;
@@ -333,6 +378,12 @@ fn validation_width_respects_device_limits() {
         }
     }
     assert_eq!(Stage::Classify.lanes(&wgpu::Limits::default()), 64);
+    let mut limits = wgpu::Limits::default();
+    limits.max_compute_workgroup_storage_size =
+        Operation::Prepared(Stage::Verify).workgroup_bytes(256) as u32 + 511;
+    assert_eq!(Stage::Verify.lanes_reserving(&limits, 512), 128);
+    limits.max_compute_workgroup_storage_size += 1;
+    assert_eq!(Stage::Verify.lanes_reserving(&limits, 512), 256);
 }
 
 #[test]

@@ -55,8 +55,8 @@ def isolate():
         print(mode, "final checks", len(ok), "lost", len(strict - ok), "gained", len(ok - strict))
 
 
-def mixed():
-    rows = read("mixed")
+def mixed(name):
+    rows = read(name)
     for mode, ep in dict.fromkeys((r["mode"], r["endpoint"]) for r in rows):
         group = [r for r in rows if (r["mode"], r["endpoint"]) == (mode, ep)]
         by_batch = [median(float(x["wall"]) for x in group if int(x["batch"]) == i)
@@ -83,5 +83,6 @@ if __name__ == "__main__":
     singletons("effort")
     singletons("identity")
     isolate()
-    mixed()
+    mixed("mixed")
+    mixed("shipped")
     edits()

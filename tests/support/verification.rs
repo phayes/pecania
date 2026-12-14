@@ -791,12 +791,14 @@ fn profile() {
                     },
                 );
             }
-            if matches!(mode, "default" | "count" | "skip") {
+            if matches!(mode, "default" | "count" | "skip" | "reuse") {
                 return (
                     mode.to_owned(),
                     Lab {
                         runtime: if mode == "default" {
                             mopmesh::workgroup::gpu::Runtime::new(&d)
+                        } else if mode == "reuse" {
+                            mopmesh::workgroup::gpu::Runtime::with_contact_reuse(&d)
                         } else {
                             experiment(&d, mode == "skip")
                         },

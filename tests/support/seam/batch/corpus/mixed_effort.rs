@@ -57,7 +57,9 @@ fn mixed_effort() {
             let (solid, rest) = rest.split_at(16 * count);
             let (pos, tri) = rest.split_at(count * cap as usize * 12);
             let reports = |w: &[u32]| {
-                w.chunks_exact(16)
+                w.as_chunks::<16>()
+                    .0
+                    .iter()
                     .map(|x| decode(x, *policy))
                     .collect::<Vec<BooleanReport>>()
             };
@@ -161,4 +163,172 @@ fn mixed_effort() {
         }
     });
     println!("MIX_END,{},{}", cases.len(), repeats);
+}
+
+// End-to-end combinations on the public API only, including a fresh
+// strict reference. Preview and checked endpoints each start from cuts.
+#[test]
+#[ignore = "strict Metal, final policy comparison"]
+fn shipped() {
+    use mopmesh::workgroup::{SplitPolicy, gpu::BooleanCleanup};
+    if std::env::var_os("MOPMESH_CORPUS").is_none() {
+        return;
+    }
+    let (d, q) = device();
+    let timer = Timer::new(&d);
+    let plain = Lab {
+        runtime: Runtime::new(&d),
+        d: d.clone(),
+        q: q.clone(),
+    };
+    let reuse = Lab {
+        runtime: Runtime::with_contact_reuse(&d),
+        d: d.clone(),
+        q: q.clone(),
+    };
+    let cases = corpus_cases();
+    let modes = [
+        ("strict", SplitPolicy::Compact),
+        ("compact", SplitPolicy::Compact),
+        ("wide", SplitPolicy::Wide),
+        ("trim", SplitPolicy::Wide),
+    ];
+    let repeats = 3;
+    println!(
+        "SHIP,batch,jobs,mode,endpoint,round,returned,checked,embedded,agreement,wall,split,verify,classify,build,check,cleanup"
+    );
+    for_batches(&cases, |batch, chunk, boxes, shapes, jobs| {
+        let prepared = [&plain, &reuse].map(|lab| prepare(lab, &shapes, &jobs));
+        let n = jobs.len();
+        let ids = app::storage(
+            &d,
+            "jobs",
+            &jobs.iter().map(|j| j.words()).collect::<Vec<_>>(),
+        );
+        let cap = if boxes { 96 } else { prepared[0].slots + 4096 };
+        let k = chunk.iter().map(|x| x.2).max().unwrap();
+        let mut reference = Vec::new();
+        for round in 0..=repeats {
+            let tasks = modes.len() * if round == 0 { 1 } else { 2 };
+            for i in 0..tasks {
+                let j = if round == 0 {
+                    i
+                } else {
+                    (batch + round / 2 + if round % 2 == 1 { i } else { tasks - i - 1 }) % tasks
+                };
+                let mode = j % modes.len();
+                let (name, policy) = modes[mode];
+                let checked = round == 0 || j >= modes.len();
+                let limit = if name == "trim" { 1. / 256. } else { 0. };
+                let src = &prepared[usize::from(mode != 0)];
+                let start = (round != 0).then(|| timer.start());
+                let mut e = d.create_command_encoder(&Default::default());
+                let cuts = src.solid.intersections(&ids, n as u32, k).unwrap();
+                let split = if mode == 0 {
+                    cuts.corefine(src.slots)
+                } else {
+                    cuts.corefine_for_selection(src.slots, policy.layout())
+                }
+                .unwrap();
+                let pair = split.classify().unwrap();
+                cuts.encode(&mut e);
+                split.encode(&mut e);
+                pair.encode(&mut e);
+                let preview = if limit > 0. {
+                    pair.preview_with_cleanup(
+                        Op::Difference,
+                        cap,
+                        BooleanCleanup {
+                            short_edge: limit,
+                            ..Default::default()
+                        },
+                        None,
+                    )
+                } else {
+                    pair.preview(Op::Difference, cap)
+                }
+                .unwrap()
+                .encode(&mut e);
+                let index = preview.reports().clone();
+                let result = checked.then(|| preview.validate().unwrap().encode(&mut e));
+                if let Some(t) = start {
+                    let raw = app::finish(
+                        &d,
+                        &q,
+                        e,
+                        &[result.as_ref().map_or(&index, |r| r.reports())],
+                    );
+                    let s = timer.stop(&plain, t, false);
+                    let (expected, stats): &(Vec<u32>, [usize; 4]) = &reference[mode];
+                    let first = if checked { n * 16 } else { 0 };
+                    assert_eq!(raw, &expected[first..first + n * 16]);
+                    let ep = if checked { "checked" } else { "preview" };
+                    let [indexed, valid, embedded, agrees] = *stats;
+                    println!(
+                        "SHIP,{batch},{n},{name},{ep},{},{indexed},{valid},{embedded},{agrees},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6}",
+                        round - 1,
+                        s.wall,
+                        s.split,
+                        s.verify,
+                        s.classify,
+                        s.build,
+                        s.check,
+                        s.cleanup + s.repack
+                    );
+                    continue;
+                }
+                let out = result.unwrap();
+                let raw = app::finish(
+                    &d,
+                    &q,
+                    e,
+                    &[
+                        &index,
+                        out.reports(),
+                        out.positions().values(),
+                        out.triangles(),
+                    ],
+                );
+                let (reports, rows) = raw.split_at(n * 32);
+                let (points, tri) = rows.split_at(n * cap as usize * 12);
+                let mut stats = [0; 4];
+                for (i, (_, ab, _)) in chunk.iter().enumerate() {
+                    let p = decode(&reports[16 * i..], policy);
+                    let v = decode(&reports[16 * (i + n)..], policy);
+                    assert_eq!(p.job, jobs[i]);
+                    assert_eq!(v.job, jobs[i]);
+                    if p.status != S::Indexed {
+                        assert_ne!(v.status, S::Valid);
+                        continue;
+                    }
+                    assert!(BooleanReport::preview_ready(&[p]));
+                    let start = i * cap as usize;
+                    let shape = Shape {
+                        xyz: points[start * 12..].as_chunks::<4>().0[..p.vertices as usize]
+                            .iter()
+                            .map(|p| p.map(f32::from_bits))
+                            .collect(),
+                        faces: tri[start * 3..].as_chunks::<3>().0[..p.faces as usize].to_vec(),
+                    };
+                    let a = sat::audit::audit_with_tolerance(
+                        &ab[0],
+                        &ab[1],
+                        &shape,
+                        Op::Difference,
+                        f64::from(limit),
+                    )
+                    .unwrap();
+                    stats[0] += 1;
+                    stats[1] += usize::from(v.status == S::Valid);
+                    stats[2] += usize::from(a.embedded());
+                    stats[3] += usize::from(a.agrees_at_far_samples());
+                    if v.status == S::Valid {
+                        assert!(a.embedded());
+                    }
+                }
+                reference.push((reports.to_vec(), stats));
+            }
+        }
+    });
+    println!("SHIP_END,{},{}", cases.len(), repeats);
 }

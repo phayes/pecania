@@ -1,4 +1,4 @@
-// Experimental proof for skipping *only* unchanged self-contacts.
+// Identity proof for skipping *only* unchanged self-contacts.
 // One bit per original face in the first 4,096 rows of a pair. The GPU
 // initializes workgroup storage to zero. Extra rows use the exact test.
 import super::projection::{SourceTriangle,HIT};

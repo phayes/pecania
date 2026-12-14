@@ -33,9 +33,8 @@ pub fn effort_experiment(
 /// Direct comparison against the captured positions and incidence in
 /// this immutable allocation. Reserve the extra workgroup bitset.
 pub fn source_proof(device: &wgpu::Device, verify: &str) -> Result<Runtime, SetupError> {
-    let mut runtime = Runtime::new(device);
+    let mut runtime = Runtime::with_contact_reuse(device);
     let defaults = std::sync::Arc::get_mut(&mut runtime.0).unwrap();
-    defaults.source_proof = true;
     defaults.effort_layout = Some(crate::workgroup::SplitLayout::Compact);
     let op = Operation::Prepared(Stage::Verify);
     let kernel = ReportKernel::with_layout(
@@ -48,7 +47,7 @@ pub fn source_proof(device: &wgpu::Device, verify: &str) -> Result<Runtime, Setu
         // Include the optional proof counter when checking device limits.
         op.workgroup_bytes(256) + 512 + 16,
     )?;
-    defaults.prepared[Stage::Verify as usize]
+    defaults.reuse_verifier.as_ref().unwrap()[0][0]
         .set(Ok(kernel))
         .expect("fresh runtime");
     Ok(runtime)
@@ -80,7 +79,7 @@ pub fn reference(
 pub fn guarded(mut runtime: Runtime) -> Runtime {
     let defaults = std::sync::Arc::get_mut(&mut runtime.0).expect("private runtime");
     assert!(defaults.indexed_experiment.is_none() && !defaults.contact_experiment);
-    assert!(defaults.effort_layout.is_none());
+    assert!(defaults.effort_layout.is_none() && defaults.reuse_verifier.is_none());
     defaults.adaptive_verifier = Some(Default::default());
     runtime
 }
@@ -214,7 +213,7 @@ fn install_verifier(
 ) -> Result<Runtime, SetupError> {
     let defaults = std::sync::Arc::get_mut(&mut runtime.0).expect("private runtime");
     assert!(!defaults.contact_experiment);
-    assert!(defaults.effort_layout.is_none());
+    assert!(defaults.effort_layout.is_none() && defaults.reuse_verifier.is_none());
     assert!(defaults.indexed_experiment.is_none());
     let op = Operation::Prepared(Stage::Verify);
     let kernel = ReportKernel::with_layout(

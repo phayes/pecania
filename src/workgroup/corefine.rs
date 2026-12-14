@@ -113,6 +113,9 @@ pub enum RefinementFault {
 
 /// Subdivision diagnostics. Both sides use one range of source
 /// face slots, with A first. Only Verified authorizes reading pieces.
+/// The matched splitter checks stored child winding before the verifier
+/// checks embedding and incidence. With corefine_for_selection, pieces
+/// can be too thin to use for projection or remeshing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RefinementReport {
     pub job: PairJob,

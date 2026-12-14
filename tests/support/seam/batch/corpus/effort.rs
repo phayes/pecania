@@ -19,25 +19,21 @@ fn runtime(lab: &Lab, mode: &str) -> (Runtime, Policy) {
     };
     let mut flags = match mode {
         "guarded" => return (Runtime::with_adaptive_verification(&lab.d), policy),
-        "reuse" => {
-            let verify = variants(
-                concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
-                "kernels::prepared_verify",
-                &["bench_identity"],
-            );
-            return (benchmark::source_proof(&lab.d, &verify).unwrap(), policy);
-        }
+        "reuse" => return (Runtime::with_contact_reuse(&lab.d), policy),
         "adaptive" => return (Runtime::new(&lab.d), Policy::Adaptive),
         "strict" | "wide" => return (Runtime::new(&lab.d), policy),
         "links" => vec!["bench_links"],
-        "floor" => vec!["bench_allow_thin", "bench_floor"],
-        "retile" => vec!["bench_allow_thin", "bench_retile"],
-        "thin" | "wide_thin" => vec!["bench_allow_thin"],
-        "lean" | "wide_lean" => vec!["bench_allow_thin", "bench_links"],
-        "raw" => vec!["bench_allow_thin", "bench_lex_split"],
-        "fast" | "wide_fast" => vec!["bench_allow_thin", "bench_links", "bench_lex_split"],
+        "floor" => vec!["deferred_quality", "bench_floor"],
+        "retile" => vec!["deferred_quality", "bench_retile"],
+        "thin" | "wide_thin" => vec!["deferred_quality"],
+        "lean" | "wide_lean" => vec!["deferred_quality", "bench_links"],
+        "raw" => vec!["deferred_quality", "bench_lex_split"],
+        "fast" | "wide_fast" => vec!["deferred_quality", "bench_links", "bench_lex_split"],
         _ => panic!("unknown effort experiment {mode}"),
     };
+    if flags.contains(&"deferred_quality") {
+        flags.push("bench_thin_trace");
+    }
     if policy == Policy::Wide {
         flags.push("wide_split");
     }
@@ -331,7 +327,7 @@ fn timed(
     };
     let sample = timer.stop(lab, start, false);
     assert_eq!(raw.len(), expected.len() * 16);
-    for (words, report) in raw.chunks_exact(16).zip(expected) {
+    for (words, report) in raw.as_chunks::<16>().0.iter().zip(expected) {
         assert_eq!(decode(words, policy), *report);
     }
     sample
@@ -505,7 +501,7 @@ fn source_proof_inputs() {
     let traced = variants(
         concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
         "kernels::prepared_verify",
-        &["bench_identity", "bench_proof_probe"],
+        &["reuse_contacts", "bench_proof_probe"],
     );
     let instrumented = Lab {
         d: lab.d.clone(),
@@ -546,7 +542,7 @@ fn source_proof_inputs() {
             ])
             .encode(&mut e, 32);
             let bits = app::finish(&lab.d, &lab.q, e, &[&out]);
-            for pair in bits.chunks_exact(48) {
+            for pair in bits.as_chunks::<48>().0 {
                 assert_eq!(&pair[..24], &bits[..24]);
                 assert_eq!(&pair[24..], &[0; 24]);
             }
@@ -752,7 +748,7 @@ fn frame_controls() {
             let mut ab = original.clone();
             for p in ab.iter_mut().flat_map(|s| &mut s.xyz) {
                 for x in &mut p[..3] {
-                    let expected = f64::from(*x) * f64::from(scale) + f64::from(offset);
+                    let expected = f64::from(*x) * f64::from(scale) + offset;
                     *x = expected as f32;
                     assert_eq!(expected, f64::from(*x));
                     assert!((8. * scale..16. * scale).contains(x));
@@ -851,4 +847,205 @@ fn frame_controls() {
     }
     assert_eq!(count, targets.len());
     println!("FRAME_END,{count}");
+}
+
+// Public selection-quality policy compared bit-for-bit to the measured
+// candidate path. The trace-only word and experimental runtime stay out
+// of the library. Test all four selections on each classified batch.
+#[test]
+#[ignore = "strict Metal, opt-in corpus and production parity"]
+fn public_selection_quality() {
+    use super::differences::for_batches;
+    use mopmesh::workgroup::SplitLayout;
+    if std::env::var_os("MOPMESH_CORPUS").is_none() {
+        return;
+    }
+    let (d, q) = device();
+    let mut lab = Lab {
+        runtime: Runtime::new(&d),
+        d,
+        q,
+    };
+    let cases = corpus_cases();
+    for mode in ["thin", "wide_thin"] {
+        let (reference, policy) = runtime(&lab, mode);
+        let production = Runtime::new(&lab.d);
+        let reuse = Runtime::with_contact_reuse(&lab.d);
+        let mut accepted = [0u32; 4];
+        let mut count = 0;
+        for_batches(&cases, |_, chunk, boxes, shapes, jobs| {
+            let mut last = None;
+            let cap = if boxes {
+                96
+            } else {
+                shapes
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|pair| pair[0].faces.len() + pair[1].faces.len())
+                    .max()
+                    .unwrap() as u32
+                    + 4096
+            };
+            for (test, rt) in [(&reference, false), (&production, true), (&reuse, true)] {
+                lab.runtime = test.clone();
+                let mut src = prepare(&lab, &shapes, &jobs);
+                src.candidates = chunk.iter().map(|x| x.2).max().unwrap();
+                let words = jobs.iter().map(|j| j.words()).collect::<Vec<_>>();
+                let ids = app::storage(&lab.d, "quality jobs", &words);
+                let cuts = src
+                    .solid
+                    .intersections(&ids, jobs.len() as u32, src.candidates)
+                    .unwrap();
+                let split = if rt {
+                    cuts.corefine_for_selection(src.slots, policy.layout())
+                } else {
+                    cuts.corefine_with_policy(src.slots, policy)
+                }
+                .unwrap();
+                assert_eq!(
+                    split.layout(),
+                    if mode == "thin" {
+                        SplitLayout::Compact
+                    } else {
+                        SplitLayout::Wide
+                    }
+                );
+                let pair = split.classify().unwrap();
+                let mut e = lab.d.create_command_encoder(&Default::default());
+                cuts.encode(&mut e);
+                split.encode(&mut e);
+                pair.encode(&mut e);
+                let raw = app::finish(
+                    &lab.d,
+                    &lab.q,
+                    e,
+                    &[
+                        split.reports(),
+                        pair.reports(),
+                        split.faces(),
+                        split.links(),
+                        pair.sides(),
+                    ],
+                );
+                let (reports, rest) = raw.split_at(jobs.len() * 32);
+                let (faces, rest) = rest.split_at(split.faces().size() as usize / 4);
+                let (links, sides) = rest.split_at(split.links().size() as usize / 4);
+                let mut record = reports.to_vec();
+                let stride = split.layout().face_bytes() as usize / 4;
+                let pieces = split.layout().pieces() as usize;
+                for j in 0..jobs.len() {
+                    let r = &reports[16 * j..];
+                    let ready = reports[16 * (jobs.len() + j) + 4] == 1;
+                    if r[4] != 8 {
+                        assert!(!ready);
+                        continue;
+                    }
+                    let base = r[5] as usize;
+                    for id in base..base + (r[7] + r[8]) as usize {
+                        let row = &faces[id * stride..][..stride];
+                        if rt {
+                            assert_eq!(row[stride - 1], 0);
+                        }
+                        let n = row[stride - 3] as usize;
+                        let first = id * pieces;
+                        // Only compare live split data. This includes all
+                        // per-corner weights used for attribute transfer.
+                        let vertices = row[stride - 4] as usize;
+                        let piece_start = 8 * split.layout().corners() as usize;
+                        record.extend_from_slice(&row[stride - 4..stride - 1]);
+                        record.extend_from_slice(&row[..vertices * 8]);
+                        record.extend_from_slice(&row[piece_start..][..4 * n]);
+                        record.extend_from_slice(&links[4 * first..][..4 * n]);
+                        if ready {
+                            record.extend_from_slice(&sides[first..][..n]);
+                        }
+                    }
+                }
+                for (ix, op) in [
+                    Op::Difference,
+                    Op::Union,
+                    Op::Intersection,
+                    Op::ReverseDifference,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let mut e = lab.d.create_command_encoder(&Default::default());
+                    let candidate = pair.preview(op, cap).unwrap().encode(&mut e);
+                    let index = candidate.reports().clone();
+                    let out = candidate.validate().unwrap().encode(&mut e);
+                    let words = app::finish(
+                        &lab.d,
+                        &lab.q,
+                        e,
+                        &[
+                            &index,
+                            out.reports(),
+                            out.positions().values(),
+                            out.triangles(),
+                            out.origins(),
+                        ],
+                    );
+                    let (reports, rows) = words.split_at(32 * jobs.len());
+                    record.extend_from_slice(reports);
+                    let (points, rest) = rows.split_at(12 * cap as usize * jobs.len());
+                    let (faces, origins) = rest.split_at(3 * cap as usize * jobs.len());
+                    for (j, (_, ab, _)) in chunk.iter().enumerate() {
+                        let p = decode(&reports[16 * j..], policy);
+                        let checked = decode(&reports[16 * (j + jobs.len())..], policy);
+                        if !BooleanReport::preview_ready(&[p]) {
+                            assert_ne!(checked.status, S::Valid);
+                            continue;
+                        }
+                        let base = j * cap as usize;
+                        let v = &points[12 * base..][..4 * p.vertices as usize];
+                        let f = &faces[3 * base..][..3 * p.faces as usize];
+                        record.extend_from_slice(v);
+                        record.extend_from_slice(f);
+                        record.extend_from_slice(&origins[base..][..p.faces as usize]);
+                        if rt {
+                            let shape = Shape {
+                                xyz: v
+                                    .as_chunks::<4>()
+                                    .0
+                                    .iter()
+                                    .map(|p| p.map(f32::from_bits))
+                                    .collect(),
+                                faces: f.as_chunks::<3>().0.to_vec(),
+                            };
+                            let audit = sat::audit::audit(&ab[0], &ab[1], &shape, op).unwrap();
+                            assert!(audit.agrees_at_far_samples(), "{op:?} {audit:?}");
+                            if !boxes && std::ptr::eq(test, &production) {
+                                accepted[ix] += u32::from(checked.status == S::Valid);
+                            }
+                            if boxes {
+                                assert_eq!(checked.status, S::Valid);
+                            }
+                        }
+                    }
+                }
+                if let Some(old) = last.as_ref() {
+                    assert!(&record == old, "{} mixed production parity", mode);
+                } else {
+                    last = Some(record);
+                }
+            }
+            if !boxes {
+                count += jobs.len();
+            }
+        });
+        assert_eq!(count, 134);
+        {
+            assert_eq!(
+                accepted,
+                if mode == "thin" {
+                    [66, 54, 70, 61]
+                } else {
+                    [74, 62, 79, 69]
+                }
+            );
+        }
+        println!("PARITY,{mode},{count},{accepted:?}");
+    }
 }

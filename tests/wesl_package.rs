@@ -52,6 +52,7 @@ fn downstream_shader_can_link_packaged_library() {
         "workgroup_prepared",
         "workgroup_curves",
         "workgroup_boolean",
+        "workgroup_preview",
         "workgroup_sign_comparison",
         "workgroup_remeshing",
         "workgroup_simplification",
@@ -136,7 +137,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
     // Guard against a dropped output hidden by an old include in OUT_DIR.
     let patch = if cfg!(feature = "patch-gpu") { 29 } else { 0 };
     let workgroup = if cfg!(feature = "workgroup-gpu") {
-        78
+        88
     } else {
         0
     };
@@ -184,6 +185,16 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
         "flat_prepared_verify.wgsl",
         "flat_prepared_verify_indexed.wgsl",
         "flat_prepared_verify_indexed_wide.wgsl",
+        "flat_prepared_verify_reuse.wgsl",
+        "flat_prepared_verify_reuse_wide.wgsl",
+        "flat_prepared_verify_reuse_deferred.wgsl",
+        "flat_prepared_verify_reuse_deferred_wide.wgsl",
+        "flat_prepared_corefine_deferred.wgsl",
+        "flat_prepared_corefine_deferred_wide.wgsl",
+        "flat_prepared_verify_deferred.wgsl",
+        "flat_prepared_verify_deferred_wide.wgsl",
+        "flat_prepared_classify_deferred.wgsl",
+        "flat_prepared_classify_deferred_wide.wgsl",
         "flat_prepared_corefine_first.wgsl",
         "flat_prepared_corefine_retry.wgsl",
         "flat_prepared_corefine_wide.wgsl",
@@ -242,7 +253,14 @@ fn workgroup_consumers_are_valid_wgsl() {
         resolver.add_package(package);
     }
     let compiler = wesl::Compiler::default().with_resolver(resolver);
-    for name in ["heightfield", "recover", "workgroup", "insert", "split"] {
+    for name in [
+        "heightfield",
+        "recover",
+        "workgroup",
+        "insert",
+        "split",
+        "workgroup_preview",
+    ] {
         let wgsl = compiler
             .compile_module(&format!("package::{name}").parse().unwrap())
             .unwrap()

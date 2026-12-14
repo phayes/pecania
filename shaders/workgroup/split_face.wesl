@@ -2,7 +2,7 @@
 import nibe_gpu::geom::predicates::orient2d_grid;
 import super::layout::INVALID;
 import super::projection::{SourceTriangle,project_triangle,source_triangle,HIT};
-@if(bench_allow_thin)
+@if(deferred_quality)
 import super::triangle::point_supported;
 import super::prepared::FaceFeatures;
 import super::contact::{grid_face,face_units,planar,GridFace};
@@ -121,7 +121,7 @@ fn orientation(t: GridFace, axis: u32) -> i32 {
 // For exact stored-coordinate predicates only. A nonzero projected turn
 // is mandatory at emission. Never project, interpolate or prepare a
 // surface from this zero-unit record. Parent frames remain strict.
-@if(bench_allow_thin)
+@if(deferred_quality)
 public fn predicate_triangle(a: vec3f, b: vec3f, c: vec3f) -> SourceTriangle {
     if !point_supported(a) || !point_supported(b) || !point_supported(c) { return SourceTriangle(); }
     let span = max(abs(b-a),max(abs(c-a),abs(c-b)));
@@ -240,7 +240,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     @if(bench_retile) let attempts=3u;
     for (var attempt = 0u; attempt < attempts; attempt++) {
         let pieces = emit(&g,p.n,expected);
-        @if(bench_allow_thin)
+        @if(bench_thin_trace)
         var thin = 0u;
         if pieces.count == 0u { return failed(BAD_CONSTRAINT); }
         var fault = 0u;
@@ -258,16 +258,16 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
             if child.kind != HIT {
                 reason = 4u;
                 // Preserve the usual repair schedule before relaxing shape.
-                @if(bench_allow_thin && !bench_lex_split)
+                @if(deferred_quality && !bench_lex_split)
                 let last = attempt != 0u || shared_cell || p.n < 5u;
-                @if(bench_allow_thin && bench_lex_split)
+                @if(deferred_quality && bench_lex_split)
                 let last = true;
-                @if(bench_allow_thin)
+                @if(deferred_quality)
                 if last {
                     let raw = predicate_triangle(a,b,c);
                     if raw.kind == HIT && orientation(grid_face(raw,face_units(raw)),axis) == sign {
                         reason = 0u;
-                        thin++;
+                        @if(bench_thin_trace) { thin++; }
                     }
                 }
                 @if(bench_split_trace)
@@ -299,7 +299,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         }
         if fault == 0u {
             out.count = pieces.count;
-            @if(bench_allow_thin)
+            @if(bench_thin_trace)
             { out.reserved = thin; }
             @if(bench_retile && bench_split_trace) if attempt==2u {out.reserved=1u;}
             return out;

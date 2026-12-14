@@ -124,8 +124,9 @@ still needs hardware.
 | 9 | [3.6k. Early matching and Boolean cleanup](docs/boolean_matching.md) complete on Metal | Early matching saved 34% on the dense pocket and 40% on the uneven one. Use it when drift is acceptable. Keep the final solid checks. |
 | 10 | [3.6l. Partial seam matches](docs/boolean_rounds.md) complete on Metal | Direct transfer saved 23–36% on longer intervals. Independent loops saved about 11–13%. Extra rounds reached the same cases as direct transfer. |
 | 11 | [3.6m. Whole-boundary matching](docs/boolean_whole.md) complete on Metal | Compared boundary refinement and adaptive zippering against 3.6l. [Independent matching and spacing](docs/boolean_strips.md) recovered opposing rings and improved short splits. |
-| 12 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
-| 13 | [Resume Phase 4 if justified](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
+| 12 | [3.7. Boolean effort and optional validation](docs/roadmap_boolean_effort.md) | Choose preview or checked output, reuse proved contacts, and apply a separate seam tolerance when appropriate. |
+| 13 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
+| 14 | [Resume Phase 4 if justified](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
 
 The numbers preserve the history of the experiments already done in
 Phase 4.0. The table gives the development order. The [first release](#release)
@@ -937,7 +938,32 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
     Share the case list, timings, production layouts and verifier
     entry point. Preserve the host retry reference and historical
     data. Remove the singleton allocation workaround.
-- [ ] **Checkpoint B, after 3.6m.** Compare full 3.5 and 3.6 pipelines on one large
+
+### Phase 3.7 Boolean effort and optional validation
+
+**BLUF.** Checked compact Booleans remain the default. Opt into an
+[indexed preview](docs/mesh_booleans.md#preview-and-defer-validation),
+reuse certified contacts, or defer the triangle quality cutoff until
+selection. [Decisions and original design](docs/roadmap_boolean_effort.md).
+
+- [x] **3.7a.** [Measure construction work](docs/boolean_effort.md#where-the-time-goes)
+  on 134 placements. Keep diagonal repair. Keep omission of fragment
+  contact tests experimental.
+- [x] **3.7b.** [Audit stored geometry](docs/boolean_slivers.md) across
+  four selections. Report topology, contact, winding, triangle quality
+  and sampled region agreement separately.
+- [x] **3.7c.** [Reuse proved contacts](docs/boolean_effort.md#can-we-inherit-unchanged-contacts)
+  from one immutable, certified operand. Compare against exhaustive
+  and adaptive verification, including proof cost.
+- [x] **3.7d.** [Sweep distance independently](docs/boolean_effort.md#what-does-a-distance-budget-buy).
+  Short seam collapses recovered 18 more checked differences on top
+  of 74 with deferred quality and wide storage. No real placement
+  qualified for an early weld.
+- [x] **3.7e.** [Expose measured choices](docs/mesh_booleans.md#choose-construction-work).
+  Require validation before solid use. Keep previews separate in Rust
+  and WESL. Carry required recapture and checking costs into Checkpoint B.
+
+- [ ] **Checkpoint B, after 3.7.** Compare full 3.5–3.7 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and
   costs the device tier must beat. Keep improving the workgroup tools

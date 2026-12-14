@@ -14,10 +14,13 @@ METHODS = ["partial", "ring", "band", "zipper", "band_zipper", "curve"]
 
 
 def check_mixed(rows, lines):
-    ends = [int(s.split(",")[-1]) for s in lines if s.startswith(f"MIX_END,{len(BASE)},")]
+    production = "cleanup" in rows[0]
+    prefix = "SHIP" if production else "MIX"
+    ends = [int(s.split(",")[-1]) for s in lines if s.startswith(f"{prefix}_END,{len(BASE)},")]
     if len(ends) != 1 or ends[0] < 1:
         raise ValueError("Missing batch sizes or repeat count")
-    modes = ["strict", "reuse", "thin", "lean", "fast", "wide_thin"]
+    modes = (["strict", "compact", "wide", "trim"] if production else
+             ["strict", "reuse", "thin", "lean", "fast", "wide_thin"])
     sizes = [8] * 16 + [6, 32]
     expected = {(str(i), m, endpoint, str(j)) for i in range(len(sizes)) for m in modes
                 for j in range(ends[0]) for endpoint in ("preview", "checked")
@@ -31,13 +34,18 @@ def check_mixed(rows, lines):
         if (n != sizes[int(b)] or c != counts.setdefault((b, mode), c)
                 or not 0 <= c[1] <= c[3] <= c[2] <= c[0] <= n or (mode in LINKS and c[1])):
             raise ValueError(f"Unexpected counts {r}")
-        for metric in ("wall", "split", "verify", "classify", "build", "check"):
+        for metric in ["wall", "split", "verify", "classify", "build", "check"] + (["cleanup"] if production else []):
             t = float(r[metric])
             if not math.isfinite(t) or t < 0 or (ep == "preview" and metric in ("build", "check") and t):
                 raise ValueError(f"Invalid timing {r}")
     if expected:
         raise ValueError("Missing measurements")
-    if any(counts[str(i), "strict"] != counts[str(i), "reuse"] for i in range(len(sizes))):
+    if production:
+        for mode, (n, ok) in zip(modes, [(51, 51), (91, 66), (112, 74), (112, 92)], strict=True):
+            totals = [sum(counts[str(i), mode][k] for i in range(17)) for k in range(4)]
+            if totals != [n, ok, n, n] or counts["17", mode] != (32, 32, 32, 32):
+                raise ValueError(f"Unexpected production outcome {mode} {totals}")
+    elif any(counts[str(i), "strict"] != counts[str(i), "reuse"] for i in range(len(sizes))):
         raise ValueError("Different batch results under contact reuse")
     for m in modes:
         print(m, [sum(counts[str(i), m][k] for i in range(17)) for k in range(4)])
@@ -133,7 +141,8 @@ def main(log, output):
     if any(s.startswith("FRAME,") for s in lines):
         check_frames(lines, output)
         return
-    for name, check in [("MIX", check_mixed), ("DRIFT", check_drift), ("TRIM", check_trim)]:
+    for name, check in [("MIX", check_mixed), ("SHIP", check_mixed),
+                        ("DRIFT", check_drift), ("TRIM", check_trim)]:
         data = records(lines, name + ",")
         if data:
             check(data, lines)

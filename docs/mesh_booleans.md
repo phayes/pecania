@@ -48,6 +48,50 @@ pair if either capture or its placement changes. To reuse unchanged
 cutters across [successive cuts](repeated_booleans.md), capture the
 published mesh and call `pack_with`.
 
+## Choose construction work
+
+The default `cuts.corefine(source_capacity)` checks the altitude of
+every triangle on both sides of the split. A skinny child that would
+disappear from your selection can stop the whole pair. To keep those
+children for predicates and require the full quality threshold when
+the selected mesh goes through solid capture, change the split call.
+
+```rust
+use mopmesh::workgroup::SplitLayout;
+let split = cuts.corefine_for_selection(source_capacity, SplitLayout::Compact)?;
+let pair = split.classify()?;
+```
+
+Use `SplitLayout::Wide` if you can afford [32-corner rows](boolean_width.md).
+Both choices keep the same intersections, greedy repair, rounding,
+stored orientation checks, geometric contacts, neighbor links and
+classifier. They use fixed rows and a scan, even on a runtime configured
+for adaptive BVH traversal. There is no automatic retry or permission
+to move a point. A verified split using this path may contain pieces
+without a usable projection frame. Use the original face and weights
+for attribute transfer. A selected sliver may still lead to
+`Resource` with solid code 4 when capture fails.
+
+For many unchanged faces, create the runtime before uploading inputs.
+
+```rust
+use mopmesh::workgroup::gpu::Runtime;
+let runtime = Runtime::with_contact_reuse(&device);
+let gpu = runtime.upload(&batch)?;
+```
+
+This scan reuses a contact result only for two unchanged triangles
+from one certified operand. It compares the original order, position
+bits, vertex IDs, opposite keys, cut flags and live capture. It keeps
+all cross-operand and changed-face checks and constructs links in both
+directions. Missing proof always takes the ordinary test. Keep source
+tables in their original allocation, immutable and together throughout
+the job. Reuse works with both quality policies and needs eight storage
+bindings and 512 extra bytes of workgroup storage. The mask covers
+the first 4,096 source rows of each job, with A first. Rows beyond
+that range always take the full test. Reuse is an alternative
+to adaptive BVH traversal. See [the measured tradeoffs](boolean_effort.md).
+
 ## Preview and defer validation
 
 Use `preview` to stop after indexing. It retains the usual fragment
@@ -61,7 +105,10 @@ let checked = candidate.validate()?.encode(&mut encoder);
 ```
 
 Use `candidate.prepare_readback()` and pass the rows for one job to
-`BooleanReport::preview_ready`. Read a `BooleanCandidate` slot only if its own report says `Indexed`.
+`BooleanReport::preview_ready`. On the GPU bind the original reports
+array and use `mopmesh::workgroup::boolean::preview_ready(&reports, slot)`
+as in [the WESL example](../examples/shaders/workgroup_preview.wesl).
+Read a `BooleanCandidate` slot only if its own report says `Indexed`.
 For XOR require both reports to say `Indexed`, including an empty second
 slot. An indexed candidate can be open or self-intersecting. It has no
 solid certificate and cannot serve as a prepared input. The GPU exposes
@@ -74,6 +121,29 @@ Treat the positions, triangles, origins and reports as immutable. Submit
 the preview before validation if using separate command buffers. Validation
 consumes the handle, reuses its buffers and produces the same checked
 output as `select`. Validate a fresh preview after a geometry change.
+
+For a single round of seam edits, use `preview_with_cleanup` or
+`select_with_cleanup` on the same classified pair. Supply the
+[attribute rows](boolean_cleanup.md) when those seams need protection.
+Use `edits()` to get the optional edit record, then `corners()` for the donors.
+The code below assumes a model with no additional attributes.
+
+```rust
+use mopmesh::workgroup::gpu::BooleanCleanup;
+let cleanup = BooleanCleanup {
+    short_edge: max_cut_length, // in mesh units, chosen by the caller
+    ..Default::default()
+};
+let edited = pair.preview_with_cleanup(
+    BooleanOp::Difference, output_capacity, cleanup, None,
+)?.encode(&mut encoder);
+let checked = edited.validate()?.encode(&mut encoder);
+```
+
+Each call starts from the original selection. This edits the already
+selected boundary and cannot save initial intersection work. The limit
+controls eligible seam edges. A solid check gives no general bound on
+deviation from the intended Boolean region.
 
 ## Use the checked result
 

@@ -16,7 +16,6 @@ pub struct Intersections {
     descriptors: wgpu::Buffer,
     triangles: wgpu::Buffer,
     features: wgpu::Buffer,
-    #[cfg(feature = "workgroup-bench")]
     solid_reports: wgpu::Buffer,
     nodes: wgpu::Buffer,
     candidates: ReportPass<PairReport>,
@@ -248,7 +247,6 @@ impl PackedSolids {
             descriptors: self.descriptors.clone(),
             triangles: self.triangles.clone(),
             features: self.features.clone(),
-            #[cfg(feature = "workgroup-bench")]
             solid_reports: self.reports.clone(),
             nodes: self.nodes.clone(),
             candidates,
@@ -301,6 +299,7 @@ use crate::workgroup::RefinementReport;
 #[must_use = "encode the subdivision before reading split faces"]
 pub struct Refinement {
     layout: SplitLayout,
+    deferred: bool,
     retry: Option<ReportPass<RefinementReport>>,
     defaults: std::sync::Arc<super::Defaults>,
     descriptors: wgpu::Buffer,
@@ -328,13 +327,48 @@ impl Intersections {
         face_capacity: u32,
         policy: SplitPolicy,
     ) -> Result<Refinement, SetupError> {
+        self.refinement(face_capacity, policy, false)
+    }
+
+    /// Defer the triangle altitude requirement until the output is selected.
+    /// Intermediate pieces can be unsuitable for projection. Their stored
+    /// orientation, edge consistency and geometric contacts are still
+    /// checked, and final solid capture keeps the full quality threshold.
+    /// Uses a fixed compact or wide layout and the exhaustive verifier.
+    /// No snapping, change of tolerance or automatic retry.
+    pub fn corefine_for_selection(
+        &self,
+        face_capacity: u32,
+        layout: SplitLayout,
+    ) -> Result<Refinement, SetupError> {
+        let policy = match layout {
+            SplitLayout::Compact => SplitPolicy::Compact,
+            SplitLayout::Wide => SplitPolicy::Wide,
+        };
+        self.refinement(face_capacity, policy, true)
+    }
+
+    fn refinement(
+        &self,
+        face_capacity: u32,
+        policy: SplitPolicy,
+        deferred: bool,
+    ) -> Result<Refinement, SetupError> {
         let defaults = &self.defaults;
         let layout = policy.layout();
         #[cfg(feature = "workgroup-bench")]
-        if let Some(expected) = defaults.effort_layout {
-            if layout != expected || policy == SplitPolicy::Adaptive {
-                return Err(SetupError::IncompatibleBenchmarkLayout);
-            }
+        if deferred
+            && (defaults.effort_layout.is_some()
+                || defaults.indexed_experiment.is_some()
+                || defaults.contact_experiment)
+        {
+            return Err(SetupError::IncompatibleBenchmarkLayout);
+        }
+        #[cfg(feature = "workgroup-bench")]
+        if let Some(expected) = defaults.effort_layout
+            && (layout != expected || policy == SplitPolicy::Adaptive)
+        {
+            return Err(SetupError::IncompatibleBenchmarkLayout);
         }
         // These benchmark verifiers install a compact-only row layout
         // and extra bindings. Never pair either with wide face storage.
@@ -363,7 +397,9 @@ impl Intersections {
             input("split faces", &faces),
         ];
         let cache = &defaults.split_variants;
-        let first = if policy == SplitPolicy::Adaptive {
+        let first = if deferred {
+            Stage::Corefine.deferred_kernel(defaults, layout)?
+        } else if policy == SplitPolicy::Adaptive {
             Stage::Corefine.specialize(defaults, &cache.first, split_source!("corefine_first"))?
         } else {
             Stage::Corefine.split_kernel(defaults, layout)?
@@ -391,7 +427,55 @@ impl Intersections {
         let eligible_contacts = defaults
             .contact_experiment
             .then(|| storage(device, "eligible contacts", u64::from(count.max(1)) * 4));
-        let verify = if let Some(kernel) = self.indexed_verifier(defaults, face_capacity, layout)? {
+        let verify = if let Some(cache) = &defaults.reuse_verifier {
+            let op = super::Operation::Prepared(Stage::Verify);
+            const MASK_BYTES: u64 = 512;
+            let lanes = Stage::Verify.lanes_reserving(&device.limits(), MASK_BYTES);
+            let kernel = cache[layout as usize][usize::from(deferred)]
+                .get_or_init(|| {
+                    let source = match (layout, deferred) {
+                        (SplitLayout::Compact, false) => split_source!("verify_reuse"),
+                        (SplitLayout::Wide, false) => split_source!("verify_reuse_wide"),
+                        (SplitLayout::Compact, true) => split_source!("verify_reuse_deferred"),
+                        (SplitLayout::Wide, true) => split_source!("verify_reuse_deferred_wide"),
+                    };
+                    super::ReportKernel::with_layout(
+                        device,
+                        op,
+                        lanes,
+                        source,
+                        &[],
+                        8,
+                        op.workgroup_bytes(lanes) + MASK_BYTES,
+                    )
+                })
+                .as_ref()
+                .map_err(Clone::clone)?;
+            let [a, b, c, d] = inputs;
+            kernel.bind_rows(
+                count,
+                count.into(),
+                [
+                    a,
+                    b,
+                    c,
+                    d,
+                    input("solid reports", &self.solid_reports),
+                    input("source triangles", &self.triangles),
+                    input("source features", &self.features),
+                ],
+                None,
+                None,
+            )?
+        } else if deferred {
+            Stage::Verify.deferred_kernel(defaults, layout)?.bind_rows(
+                count,
+                count.into(),
+                inputs,
+                None,
+                None,
+            )?
+        } else if let Some(kernel) = self.indexed_verifier(defaults, face_capacity, layout)? {
             let [a, b, c, d] = inputs;
             kernel.bind_rows(
                 count,
@@ -409,24 +493,7 @@ impl Intersections {
             )?
         } else {
             #[cfg(feature = "workgroup-bench")]
-            if defaults.source_proof {
-                let [a, b, c, d] = inputs;
-                scan()?.bind_rows(
-                    count,
-                    count.into(),
-                    [
-                        a,
-                        b,
-                        c,
-                        d,
-                        input("solid reports", &self.solid_reports),
-                        input("source triangles", &self.triangles),
-                        input("source features", &self.features),
-                    ],
-                    None,
-                    None,
-                )?
-            } else if let Some(eligible) = &eligible_contacts {
+            if let Some(eligible) = &eligible_contacts {
                 let [a, b, c, d] = inputs;
                 scan()?.bind_rows(
                     count,
@@ -450,6 +517,7 @@ impl Intersections {
         };
         Ok(Refinement {
             layout,
+            deferred,
             retry,
             defaults: defaults.clone(),
             descriptors: self.descriptors.clone(),
@@ -612,27 +680,30 @@ impl Refinement {
             (self.faces.size() / self.layout.face_bytes()) * u64::from(self.layout.pieces()) * 4;
         let labels = storage(device, "piece regions", bytes);
         let sides = storage(device, "piece membership", bytes);
-        let pass = Stage::Classify
-            .split_kernel(&self.defaults, self.layout)?
-            .bind_rows(
-                count,
-                count.into(),
-                [
-                    input("descriptors", &self.descriptors),
-                    input("refinement reports", reports),
-                    input("pieces", self.faces()),
-                    input("piece neighbors", self.links()),
-                    input("piece regions", &labels),
-                    Input {
-                        name: "contraction scratch",
-                        buffer: None,
-                        bytes,
-                    },
-                    input("piece membership", &sides),
-                ],
-                None,
-                None,
-            )?;
+        let kernel = if self.deferred {
+            Stage::Classify.deferred_kernel(&self.defaults, self.layout)?
+        } else {
+            Stage::Classify.split_kernel(&self.defaults, self.layout)?
+        };
+        let pass = kernel.bind_rows(
+            count,
+            count.into(),
+            [
+                input("descriptors", &self.descriptors),
+                input("refinement reports", reports),
+                input("pieces", self.faces()),
+                input("piece neighbors", self.links()),
+                input("piece regions", &labels),
+                Input {
+                    name: "contraction scratch",
+                    buffer: None,
+                    bytes,
+                },
+                input("piece membership", &sides),
+            ],
+            None,
+            None,
+        )?;
         Ok(PreparedPair {
             layout: self.layout,
             defaults: self.defaults.clone(),

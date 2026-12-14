@@ -199,6 +199,40 @@ fn main() {
         ("select_wide", "select", &["wide_split"]),
         ("index_wide", "index", &["wide_split"]),
         ("cleanup_wide", "cleanup", &["wide_split"]),
+        ("verify_reuse", "verify", &["reuse_contacts"]),
+        (
+            "verify_reuse_wide",
+            "verify",
+            &["reuse_contacts", "wide_split"],
+        ),
+        (
+            "verify_reuse_deferred",
+            "verify",
+            &["reuse_contacts", "deferred_quality"],
+        ),
+        (
+            "verify_reuse_deferred_wide",
+            "verify",
+            &["reuse_contacts", "deferred_quality", "wide_split"],
+        ),
+        ("corefine_deferred", "corefine", &["deferred_quality"]),
+        ("verify_deferred", "verify", &["deferred_quality"]),
+        ("classify_deferred", "classify", &["deferred_quality"]),
+        (
+            "corefine_deferred_wide",
+            "corefine",
+            &["deferred_quality", "wide_split"],
+        ),
+        (
+            "verify_deferred_wide",
+            "verify",
+            &["deferred_quality", "wide_split"],
+        ),
+        (
+            "classify_deferred_wide",
+            "classify",
+            &["deferred_quality", "wide_split"],
+        ),
     ];
     let extra = variants
         .iter()

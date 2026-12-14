@@ -8,6 +8,64 @@ raised that to 74. The [four selections](boolean_slivers.md) share
 a single subdivision. A preview still needs final validation before
 it can serve as a solid.
 
+## Production combinations
+
+Use [the public API](mesh_booleans.md#choose-construction-work).
+We repeated the mixed batches with the actual shipping configurations.
+All rows retain repair, orientation checks and cross-operand contacts.
+The reference runs an exhaustive scan. The other three use
+`Runtime::with_contact_reuse` and `corefine_for_selection`. Only the
+last row moves vertices, via `short_edge = 1./256.` at model extent 3.
+No fallback retries are included.
+
+| Public route | Indexed | Checked | Total preview s | Total checked s | Checked ms per success |
+|---|---:|---:|---:|---:|---:|
+| Compact reference | 51 | 51 | 3.76 | 5.37 | 105.3 |
+| Compact with reuse and deferred quality | 91 | 66 | 4.26 | 6.17 | 93.5 |
+| Wide with reuse and deferred quality | 112 | 74 | 5.44 | 7.49 | 101.1 |
+| Wide, same checks plus short-edge cleanup | 112 | 92 | 5.50 | 7.69 | 83.6 |
+
+[Three readings per batch](boolean_shipped.csv) with rotated order,
+one warmup and identical precomputed operands per variant. We sum
+batch medians over 134 attempted jobs. Dividing by the number of
+certified differences accounts for wasted work on refusals. It is
+a measure of throughput on this mix. For single-job latency compare
+[the same 51 jobs](#where-the-time-goes). All 32 separate box
+controls passed in each configuration.
+
+The [production parity test](../tests/support/seam/batch/corpus/effort.rs)
+compares both public scans against the measured subdivision in each
+layout. It checks split and classification reports, live corners and
+their weights, piece indices, neighbor links, region sides, output
+reports, indexed geometry and provenance for each of four selections.
+The independent audit also checks all returned production candidates.
+The selected-edge trial independently verifies the displacement budget
+on the wide corpus. The [analytic controls](../tests/support/booleans.rs)
+exercise an XOR with space for only one slot, stale jobs and a small
+box straddling a single face of a much larger cube. In that last case
+the intermediate fan fails the original quality cutoff. Intersection
+and reverse difference each give half the small box's volume. Union
+and forward difference keep the slivers and fail solid capture.
+
+### Successive cuts
+
+[Full-pipeline controls](boolean_reuse_chains.csv) compare strict
+quality with and without reuse. Each chain performs nine checked
+differences, keeps the cutters prepared and recaptures every result
+that becomes the next operand. These times include initial preparation,
+rebase, intervening recaptures, final checks and live output readback.
+The recorded time is the median of three whole chains. Additional
+CPU comparisons run outside the timer.
+
+| Workload | Reference ms | Reuse ms | Reference verify ms | Reuse verify ms |
+|---|---:|---:|---:|---:|
+| Nine holes | 887.5 | 794.1 | 234.5 | 140.1 |
+| Nine carving operations | 689.9 | 587.5 | 201.8 | 100.9 |
+
+The profiler compares reports and live outputs against the reference
+at every step. Each step starts from a certified operand. These data
+give no license to chain previews or skip recapture.
+
 ## Where the time goes
 
 Each row starts from the same two prepared, certified inputs. We ran
@@ -298,13 +356,20 @@ run_effort_matrix isolate strict,links,thin,lean,raw,fast,floor,wide_thin 0
 run_effort_matrix identity strict,guarded,reuse,retile 2
 run_corpus_trial effort::source_proof_inputs
 run_corpus_trial effort::never_certify_links
+run_corpus_trial effort::public_selection_quality
+run_corpus_trial effort::mixed::shipped > shipped.log 2>&1
 run_corpus_trial effort::mixed::mixed_effort > mixed.log 2>&1
 run_corpus_trial effort::frame_controls > frames.log 2>&1
 run_corpus_trial effort::trim_slivers > trim.log 2>&1
 run_corpus_trial drift::seam_distance > drift.log 2>&1
-for trial in mixed frames trim drift
+for trial in mixed frames trim drift shipped
 do
     python3 -B tools/boolean_corpus/effort_trials.py "$trial.log" "docs/boolean_$trial.csv"
 done
 python3 -B tools/boolean_corpus/effort_summary.py
+MOPMESH_BENCH=1 MOPMESH_CASES=blocks1,blocks64,LargeLocal,LargeDisjoint,bore64_32,Pocket,Chains \
+    MOPMESH_MODES=default,reuse MOPMESH_REPEATS=3 \
+    cargo test --locked --release --features workgroup-bench --test flat_cuts \
+        verification::profile -- --ignored --nocapture --test-threads=1 > chains.log 2>&1
+python3 -B tools/boolean_verification.py chains.log > docs/boolean_reuse_chains.csv
 ```

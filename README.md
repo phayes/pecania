@@ -1084,10 +1084,20 @@ original cuts. Compact remains the default for lower memory use.
 ### Combine two solid meshes
 
 Use [direct mesh Booleans](docs/mesh_booleans.md) to compute union,
-intersection, either difference or XOR from a classified pair. Each
-trial builds fresh indexed triangles and checks the stored output on
-the GPU. The [WESL consumer](examples/shaders/workgroup_boolean.wesl)
+intersection, either difference or XOR from a classified pair. The
+default checks the stored output on the GPU. For interactive display,
+[`preview`](docs/mesh_booleans.md#preview-and-defer-validation) stops at
+indexed geometry. Validate those same buffers later if needed. The
+[WESL preview example](examples/shaders/workgroup_preview.wesl) checks
+both slots for XOR. The [WESL consumer](examples/shaders/workgroup_boolean.wesl)
 shows how to keep face materials and per-corner texture coordinates.
+
+For cuts that create skinny intermediate triangles, try
+[`corefine_for_selection`](docs/mesh_booleans.md#choose-construction-work).
+It keeps every contact and orientation requirement and applies the
+shape threshold to the selected output. To save work on unchanged
+triangles, use `Runtime::with_contact_reuse`. See
+[measurements and limits](docs/boolean_effort.md).
 
 If both meshes have edges near the crossing, try
 [`match_seams`](docs/boolean_matching.md) on the unencoded intersection

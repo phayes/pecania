@@ -16,11 +16,11 @@ import super::prepared::{Prepared,triangle_bounds};
 import super::projection::{SourceTriangle,source_triangle,HIT};
 import super::contact::{triangle_contact,DISJOINT,ADJACENT,UNRESOLVED};
 import super::pair::pair_current;
-@if(bench_identity)
+@if(reuse_contacts)
 import super::reuse_contacts::{record,proven};
 import super::corefine::{RefinementReport,Refinements,SPLIT,STALE,RESOURCE,FAILED,LIMIT};
 import super::split_face::{Splits,corner_key,SPLIT_OK};
-@if(bench_allow_thin)
+@if(deferred_quality)
 import super::split_face::predicate_triangle;
 import super::arrangement::{VERTICES,PIECES};
 
@@ -80,7 +80,7 @@ public fn fragment(faces: Splits, row: u32, part: u32) -> Fragment {
     let b = (*faces)[row].corners[v.y];
     let c = (*faces)[row].corners[v.z];
     var t = source_triangle(a.position,b.position,c.position);
-    @if(bench_allow_thin)
+    @if(deferred_quality)
     if t.kind != HIT { t = predicate_triangle(a.position,b.position,c.position); }
     return Fragment(t,
         array(corner_key(a),corner_key(b),corner_key(c)),v.w);
@@ -208,7 +208,7 @@ fn compare(a: Fragment, b: Fragment, owner: u32, other: u32, same: bool, faces: 
     // Only the smaller piece ID needs to evaluate symmetric contact.
     @if(!bench_directed_contact)
     if owner > other { return 0u; }
-    @if(bench_identity)
+    @if(reuse_contacts)
     if same && rows.x != rows.y && proven(piece_face(owner)) && proven(piece_face(other)) {
         @if(bench_proof_probe)
         { atomicAdd(&proof_count,1u); }
@@ -485,7 +485,7 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
                 if (*faces)[row].status != SPLIT_OK || n < 3u || n > VERTICES ||
                     m == 0u || m > PIECES { fault = 1u; break; }
                 if i < r.faces_a { na += m; } else { nb += m; }
-                @if(bench_identity)
+                @if(reuse_contacts)
                 { record(r,surfaces,faces,i); }
                 if !contained(faces,row,n) { escaped = min(escaped,i); }
                 @if(indexed_verify)
@@ -514,7 +514,7 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
             }
         }
     } else if r.status < 2u || r.status > LIMIT { r.status = RESOURCE; }
-    @if(bench_identity)
+    @if(reuse_contacts)
     { workgroupBarrier(); }
     let bad = reduce_sum_u32(fault,ctx);
     let count_a = reduce_sum_u32(na,ctx);

@@ -40,8 +40,7 @@ pub(super) struct Defaults {
     pub(super) contact_experiment: bool,
     #[cfg(feature = "workgroup-bench")]
     pub(super) effort_layout: Option<crate::workgroup::SplitLayout>,
-    #[cfg(feature = "workgroup-bench")]
-    pub(super) source_proof: bool,
+    pub(super) reuse_verifier: Option<[[Pipeline<super::ReportKernel>; 2]; 2]>,
     #[cfg(feature = "workgroup-bench")]
     pub(super) indexed_experiment: Option<(u32, super::ReportKernel)>,
     #[cfg(feature = "workgroup-bench")]
@@ -100,6 +99,17 @@ impl Runtime {
         Self::configured(device, true)
     }
 
+    /// Scan the subdivision, reusing same-operand contact results only
+    /// for triangles proved identical to their immutable certified source.
+    /// All links, cross-operand and changed pairs still get checked. This
+    /// variant uses eight storage bindings and 512 extra workgroup bytes.
+    /// It can cost more on small or extensively changed meshes.
+    pub fn with_contact_reuse(device: &wgpu::Device) -> Self {
+        let mut rt = Self::new(device);
+        Arc::get_mut(&mut rt.0).expect("new runtime").reuse_verifier = Some(Default::default());
+        rt
+    }
+
     fn configured(device: &wgpu::Device, adaptive: bool) -> Self {
         Self(Arc::new(Defaults {
             adaptive_verifier: adaptive.then(Default::default),
@@ -128,8 +138,7 @@ impl Runtime {
             contact_experiment: false,
             #[cfg(feature = "workgroup-bench")]
             effort_layout: None,
-            #[cfg(feature = "workgroup-bench")]
-            source_proof: false,
+            reuse_verifier: None,
             #[cfg(feature = "workgroup-bench")]
             indexed_experiment: None,
             #[cfg(feature = "workgroup-bench")]

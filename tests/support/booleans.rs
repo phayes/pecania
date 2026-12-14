@@ -91,13 +91,18 @@ fn direct_operations_on_the_same_classification() {
         );
         let (pending, data) = preview.split_at(count * 16);
         for job in pending.chunks_exact(slots * 16) {
-            let decoded = job.chunks_exact(16).map(report).collect::<Vec<_>>();
+            let decoded = job
+                .as_chunks::<16>()
+                .0
+                .iter()
+                .map(|row| report(row))
+                .collect::<Vec<_>>();
             assert!(BooleanReport::preview_ready(&decoded));
             if slots == 2 {
                 assert!(!BooleanReport::preview_ready(&decoded[..1]));
             }
         }
-        for (i, w) in pending.chunks_exact(16).enumerate() {
+        for (i, w) in pending.as_chunks::<16>().0.iter().enumerate() {
             let row = report(w);
             assert_eq!((row.status, row.epoch), (S::Indexed, 0));
             let checked = report(&reports[i * 16..]);
@@ -529,12 +534,18 @@ fn provenance(policy: SplitPolicy) {
     // Only the second XOR slot fits. Validation must retire both.
     let mut e = d.create_command_encoder(&Default::default());
     let candidate = pair.preview(Op::Xor, smaller).unwrap().encode(&mut e);
-    let pending = app::finish(&d, &q, e, &[candidate.reports()]);
+    let draw = app::storage(&d, "one-sided preview", &[[u32::MAX; 2]; 8]);
+    preview_counter(&d)
+        .bind(&[(0, candidate.reports()), (1, &draw)])
+        .encode(&mut e, 8);
+    let readback = app::finish(&d, &q, e, &[candidate.reports(), &draw]);
+    let (pending, display) = readback.split_at(8 * 16);
+    assert_eq!(&display[..4], &[0; 4]);
     assert!(!BooleanReport::preview_ready(&[
-        report(&pending),
+        report(pending),
         report(&pending[16..])
     ]));
-    assert_eq!(report(&pending).status, S::Capacity);
+    assert_eq!(report(pending).status, S::Capacity);
     assert_eq!(report(&pending[16..]).status, S::Indexed);
     let mut e = d.create_command_encoder(&Default::default());
     let short = candidate.validate().unwrap().encode(&mut e);
@@ -677,4 +688,212 @@ fn indexing_propagates_a_fan_visit_refusal() {
     assert_eq!(fail.status, S::Resource);
     assert_eq!(fail.job.a, 3);
     assert_eq!(fail.capacity, 1);
+}
+
+fn preview_counter(d: &mopmesh::wgpu::Device) -> app::Kernel {
+    let module = d.create_shader_module(mopmesh::wgpu::ShaderModuleDescriptor {
+        label: Some("preview counts"),
+        source: mopmesh::wgpu::ShaderSource::Wgsl(
+            app::shader_features(
+                concat!(env!("CARGO_MANIFEST_DIR"), "/examples/shaders"),
+                "workgroup_preview",
+                &[],
+            )
+            .into(),
+        ),
+    });
+    app::Kernel::new(d, &module, "preview_counts", None)
+}
+
+// The default split, a deferred split and source reuse must agree on
+// analytic cases, mixed invalid jobs, touching shells, cavities and XOR.
+#[test]
+#[ignore = "strict Metal"]
+fn contact_and_quality_controls() {
+    use mopmesh::workgroup::gpu::Runtime;
+    let (d, q) = app::device();
+    let (shapes, jobs) = fixtures();
+    let batch = Batch::build(&shapes.iter().map(Shape::input).collect::<Vec<_>>()).unwrap();
+    let xyz = shapes
+        .iter()
+        .flat_map(|s| s.xyz.iter().copied())
+        .collect::<Vec<_>>();
+    let points = app::storage(&d, "operands", &xyz);
+    let mut requests = jobs
+        .iter()
+        .map(|&(a, b)| PairJob::new(a, b, 1, 1).words())
+        .collect::<Vec<_>>();
+    requests.push(PairJob::new(0, 1, 2, 1).words());
+    let ids = app::storage(&d, "pairs", &requests);
+    let counts = preview_counter(&d);
+    let cases = [
+        (SplitPolicy::Compact, false),
+        (SplitPolicy::Wide, false),
+        (SplitPolicy::Adaptive, false),
+        (SplitPolicy::Compact, true),
+        (SplitPolicy::Wide, true),
+    ];
+    let mut controls = Vec::new();
+    for (index, rt) in [Runtime::new(&d), Runtime::with_contact_reuse(&d)]
+        .into_iter()
+        .enumerate()
+    {
+        let gpu = rt.upload(&batch).unwrap();
+        let positions = gpu.positions(&points).unwrap();
+        let solid = gpu.prepare_solid(&positions, Preparation::new(32)).unwrap();
+        let cuts = solid
+            .intersections(&ids, requests.len() as u32, 400)
+            .unwrap();
+        let mut e = d.create_command_encoder(&Default::default());
+        positions.mark_written(&mut e);
+        solid.encode(&mut e);
+        cuts.encode(&mut e);
+        q.submit([e.finish()]);
+        for (case, (policy, late)) in cases.into_iter().enumerate() {
+            let split = if late {
+                cuts.corefine_for_selection(48, policy.layout())
+            } else {
+                cuts.corefine_with_policy(48, policy)
+            }
+            .unwrap();
+            let pair = split.classify().unwrap();
+            let mut e = d.create_command_encoder(&Default::default());
+            split.encode(&mut e);
+            pair.encode(&mut e);
+            let mut compare = app::finish(&d, &q, e, &[split.reports(), pair.reports()]);
+            for op in [Op::Difference, Op::Xor, Op::Union] {
+                let mut e = d.create_command_encoder(&Default::default());
+                let p = pair.preview(op, 192).unwrap().encode(&mut e);
+                let rows = p.reports().clone();
+                let out = p.validate().unwrap().encode(&mut e);
+                let n = op.slots() as usize;
+                let slots = requests.len() * n;
+                let draw = app::storage(&d, "counts", &vec![[u32::MAX; 2]; slots]);
+                counts
+                    .bind(&[(0, &rows), (1, &draw)])
+                    .encode(&mut e, slots as u32);
+                let all = app::finish(&d, &q, e, &[&rows, out.reports(), &draw]);
+                let (raw, display) = all.split_at(32 * slots);
+                let statuses = raw
+                    .as_chunks::<16>()
+                    .0
+                    .iter()
+                    .map(|row| {
+                        BooleanReport::from_bytes_with_layout(
+                            bytemuck::cast_slice(row),
+                            policy.layout(),
+                        )
+                        .unwrap()
+                    })
+                    .collect::<Vec<_>>();
+                let (preview, checked) = statuses.split_at(n * requests.len());
+                for (slot, row) in preview.iter().enumerate() {
+                    let job = slot / n * n;
+                    let ready = BooleanReport::preview_ready(&preview[job..job + n]);
+                    assert_eq!(
+                        &display[2 * slot..][..2],
+                        &[ready as u32, if ready { 3 * row.faces } else { 0 }]
+                    );
+                }
+                assert!(!BooleanReport::preview_ready(&preview[n * jobs.len()..]));
+                assert!(
+                    checked[n * jobs.len()..]
+                        .iter()
+                        .all(|x| x.status != S::Valid && x.epoch == 0)
+                );
+                assert!(checked.iter().any(|x| x.status == S::Valid));
+                compare.extend_from_slice(raw);
+            }
+            if index == 0 {
+                if late {
+                    assert_eq!(compare, controls[case - 3]);
+                }
+                controls.push(compare);
+            } else {
+                assert_eq!(compare, controls[case]);
+            }
+        }
+    }
+}
+
+// A tiny box straddles the interior of a single face on the larger
+// cube. The skinny fan outside its square footprint belongs only to
+// the large outputs. Neither small half needs a low-quality triangle.
+#[test]
+#[ignore = "strict Metal, no external fixtures"]
+fn discard_only_unselected_slivers() {
+    use mopmesh::workgroup::{RefinementFault, RefinementReport, RefinementStatus, SplitLayout};
+    let lab = super::trials::Lab::new();
+    let h = 1. / 4096.;
+    let a = Shape::default().block([8.; 3], [16.; 3], false);
+    let b = Shape::default().block(
+        [16. - h, 10. - h, 13. - h],
+        [16. + h, 10. + h, 13. + h],
+        false,
+    );
+    let src = lab.operands(&[a, b], &[(0, 1)], 144);
+    let jobs = app::storage(&lab.d, "sliver", &PairJob::new(0, 1, 1, 1).words());
+    let cut = src.solid.intersections(&jobs, 1, 144).unwrap();
+    let strict = cut.corefine(24).unwrap();
+    let late = cut
+        .corefine_for_selection(24, SplitLayout::Compact)
+        .unwrap();
+    let pair = late.classify().unwrap();
+    let mut e = lab.d.create_command_encoder(&Default::default());
+    src.positions.mark_written(&mut e);
+    src.solid.encode(&mut e);
+    cut.encode(&mut e);
+    strict.encode(&mut e);
+    late.encode(&mut e);
+    pair.encode(&mut e);
+    let split = app::finish(&lab.d, &lab.q, e, &[strict.reports(), late.reports()]);
+    let diagnostics = |r: &[u32]| RefinementReport::from_bytes(bytemuck::cast_slice(r)).unwrap();
+    let before = diagnostics(&split[..16]);
+    let after = diagnostics(&split[16..]);
+    assert_eq!(
+        before.failure.map(|x| x.1),
+        Some(RefinementFault::Precision),
+        "{before:?}"
+    );
+    assert_eq!(after.status, RefinementStatus::Verified, "{after:?}");
+    for op in [
+        Op::Intersection,
+        Op::ReverseDifference,
+        Op::Union,
+        Op::Difference,
+    ] {
+        let mut e = lab.d.create_command_encoder(&Default::default());
+        let preview = pair.preview(op, 96).unwrap().encode(&mut e);
+        let pending = preview.reports().clone();
+        let out = preview.validate().unwrap().encode(&mut e);
+        let rows = app::finish(
+            &lab.d,
+            &lab.q,
+            e,
+            &[
+                &pending,
+                out.reports(),
+                out.positions().values(),
+                out.triangles(),
+            ],
+        );
+        let p = report(&rows);
+        let r = report(&rows[16..]);
+        assert!(BooleanReport::preview_ready(&[p]), "{p:?}");
+        let (xyz, tri) = rows[32..].split_at(12 * 96);
+        let shape = Shape {
+            xyz: xyz.as_chunks::<4>().0[..p.vertices as usize]
+                .iter()
+                .map(|v| v.map(f32::from_bits))
+                .collect(),
+            faces: tri.as_chunks::<3>().0[..p.faces as usize].to_vec(),
+        };
+        super::sat::check(&shape);
+        if matches!(op, Op::Intersection | Op::ReverseDifference) {
+            assert_eq!(r.status, S::Valid, "{r:?}");
+            assert_eq!(super::trials::volume(&shape), 4. * f64::from(h).powi(3));
+        } else {
+            assert_eq!((r.status, r.solid, r.epoch), (S::Resource, 4, 0), "{r:?}");
+        }
+    }
 }
