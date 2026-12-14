@@ -5,7 +5,7 @@ import super::projection::{SourceTriangle,project_triangle,source_triangle,HIT};
 @if(deferred_quality)
 import super::triangle::point_supported;
 import super::prepared::FaceFeatures;
-import super::contact::{grid_face,face_units,planar,GridFace};
+import super::contact::{grid_face,grid_coordinates,face_units,planar,GridFace};
 import super::rational::{grid_corner,rounded_point};
 import super::pair::{Candidates,PairReport};
 import super::intersection::{CUT_UNRESOLVED,CUT_AREA,CUT_SEGMENT};
@@ -148,6 +148,12 @@ fn collect(p: ptr<function,Patch>, side: u32, face: u32, r: PairReport,
 fn orientation(t: GridFace, axis: u32) -> i32 {
     if !t.ok { return 0i; }
     return orient2d_grid(planar(t.p[0],axis),planar(t.p[1],axis),planar(t.p[2],axis));
+}
+
+// A nonzero turn on the requested axis also proves nondegeneracy.
+// Keep all three coordinate and span checks, including the dropped axis.
+fn child_turn(t: SourceTriangle, axis: u32) -> i32 {
+    return orientation(grid_coordinates(t,face_units(t)),axis);
 }
 
 // For exact stored-coordinate predicates only. A nonzero projected turn
@@ -371,7 +377,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
                 @if(deferred_quality)
                 if last {
                     let raw = predicate_triangle(a,b,c);
-                    if raw.kind == HIT && orientation(grid_face(raw,face_units(raw)),axis) == sign {
+                    if raw.kind == HIT && child_turn(raw,axis) == sign {
                         reason = 0u;
                         @if(bench_thin_trace) { thin++; }
                     }
@@ -383,7 +389,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
                     let turn = orientation(grid_face(raw,face_units(raw)),axis);
                     if turn != sign { reason = select(6u,5u,turn == 0i); }
                 }
-            } else if orientation(grid_face(child,face_units(child)),axis) != sign {
+            } else if child_turn(child,axis) != sign {
                 reason = 7u;
             }
             if reason != 0u {

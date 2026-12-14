@@ -713,3 +713,35 @@ shifted four units in X. Keep the bunny fixed. Fast one, in milliseconds.
 The single-bunny pair bindings total 144,032 bytes. Reusing them saved
 about 1.76 ms unchecked or 26.6 ms with validation. The two independent
 captures use separate dispatches, unlike the two-slot batch above.
+
+## Small cut cells and incident scores
+
+Manifold handles small loops directly. CGAL treats diagonals as local
+to a constrained face and Trueform reuses subdivisions across outputs.
+Keep the same chords and rank order in the [path walker](boolean_cut_paths.md).
+Test direct triangles, quadrilaterals, immediate emission of triangular
+children, score caching through flips and checking the requested stored
+axis once after grid admission.
+
+An exploratory run on the prepared bunny and teapot used
+256 split lanes and 14 timed runs. Fast split medians in ms were 7.99
+for the prior stack, 7.66 with direct cells alone, 7.61 with incident
+score reuse and early rejection alone, 7.70 with the single-axis check
+alone and 7.78 together. Fast one fell from 13.95 to 13.83 and Verified
+from 26.59 to 26.35. The block ranges overlap. These reductions in
+arithmetic did not give a clear end-to-end win.
+
+The combined experiment compared reports and live rows on all
+134 placements under Fast. Both layouts agreed. Sums of two-run
+batch means were 370 → 369 ms compact and 436 → 433 ms wide. With
+32 boxes the corresponding medians were 3.43 → 3.56 and 3.62 → 3.69 ms.
+
+Drop the score cache and immediate emission of triangular children.
+Keep the simpler stored turn test. In a separate ten-sample run of
+`profile::parallel::ear_cost`, triangles and quads alone changed Fast
+from 14.75 to 14.83 ms at fixed width. The same specializations
+through the runtime measured 14.57 Fast and 27.77 Verified, with
+27.47 Verified for the general stack. `profile::parallel::ear_batches`
+matched on all 134 placements. Batch sums were 362 → 362 ms compact
+and 435 → 435 ms wide. Leave direct cells opt-in for benchmarks.
+The default keeps the general stack.

@@ -164,6 +164,42 @@ pub(super) fn append_live(
 }
 
 #[test]
+#[ignore = "strict Metal, triangle and quadrilateral path shortcuts"]
+fn ear_cost() {
+    let cells = &[
+        "width256",
+        "packed_split",
+        "path_split",
+        "bench_direct_cells",
+    ][..];
+    measure(
+        [
+            ("stack", Mode::Fast, &cells[..3]),
+            ("cells", Mode::Fast, cells),
+            ("production", Mode::Fast, &[][..]),
+            ("cells", Mode::Verified, cells),
+            ("production", Mode::Verified, &[][..]),
+        ],
+        &[],
+        false,
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, compare small cells with the general stack"]
+fn ear_batches() {
+    compare_batches(&[
+        &[],
+        &[
+            "width128",
+            "packed_split",
+            "path_split",
+            "bench_direct_cells",
+        ],
+    ]);
+}
+
+#[test]
 #[ignore = "strict Metal, active storage across portable and subgroup collectives"]
 fn collective_batches() {
     for mode in [Mode::Fast, Mode::Verified] {

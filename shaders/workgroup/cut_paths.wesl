@@ -141,6 +141,13 @@ fn append(cell: ptr<function,Cell>, a: u32, b: u32, c: u32) -> bool {
 // in every triangulation. Each split preserves sum(size - 2).
 fn fill(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<function,TurnGrid>,
         cell: ptr<function,Cell>, size: u32) -> bool {
+    @if(bench_direct_cells)
+    if size == 3u {
+        let a = (*cell).ring[0];
+        let b = (*cell).ring[1];
+        let c = (*cell).ring[2];
+        return turn(p,grid,cell,a,b,c) > 0i && append(cell,a,b,c);
+    }
     // Track exactly the same subset in ring order and in rank
     // order. The latter's lowest bit selects its extreme vertex.
     var stack: array<vec2u,VERTICES>;
@@ -169,6 +176,19 @@ fn fill(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<function,TurnG
         let head = vec2u(1u << pivot,1u << least);
         var arc = head | vec2u(1u << next,1u << (*g).rank[a]);
         var pos = after(bits,next);
+        // For a quadrilateral all sides already touch one of the
+        // two chord endpoints. Both wedge signs are the two children.
+        @if(bench_direct_cells)
+        if countOneBits(bits) == 4u {
+            let c = (*cell).ring[pos];
+            if turn(p,grid,cell,v,a,c) > 0i && turn(p,grid,cell,v,c,b) > 0i {
+                if !append(cell,v,a,c) || !append(cell,v,c,b) { return false; }
+            } else {
+                if turn(p,grid,cell,a,c,b) <= 0i ||
+                    !append(cell,v,a,b) || !append(cell,a,c,b) { return false; }
+            }
+            continue;
+        }
         var divided = false;
         for (var k = 0u; k < size && pos != prev; k++) {
             let c = (*cell).ring[pos];

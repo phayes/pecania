@@ -70,6 +70,13 @@ lowest set rank and an inverse map to locate the pivot in constant
 time. Form each subpolygon with the same set operations on both
 words. There are at most as many entries as vertices.
 
+The `bench_direct_cells` variant handles triangles directly.
+For a quadrilateral, the pivot and its
+opposite vertex touch all four boundary edges. The two strict wedge
+tests certify both children on that diagonal, so there are no other
+edges to test. If either sign fails, clip the pivot and check the
+remaining triangle.
+
 Order output by the three sorted indices, rotate the smallest first
 and restore the parent winding and directed barrier flags. Bucket
 triples by their smallest corner and sort only within that bucket.
@@ -109,6 +116,10 @@ directed edge. This gives both triangles of a proposed flip. Apply
 the same four bounded sweeps in rank order, convexity signs, strict
 quality score and constraint exclusions. Update both triangles
 after a flip, sort the final pieces again and repeat the checks.
+
+For stored positions, a nonzero turn on the parent's projection axis
+already proves the child has area. Check the grid and span on all
+three axes, then take that one exact turn directly.
 
 The local update follows the same principle as CGAL and Trueform
 flip propagation and Manifold's ear queue. Only a changed incident
