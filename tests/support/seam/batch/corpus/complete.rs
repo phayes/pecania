@@ -764,3 +764,16 @@ fn edge_boundary() {
         }
     }
 }
+
+#[test]
+#[ignore = "strict Metal, reuse plane values and edge signs on ranked inputs"]
+fn plane_pairs() {
+    compare_ranked(
+        "PLANE_PAIR",
+        &[
+            &[],
+            &["bench_keep_planes"],
+            &["bench_keep_planes", "bench_cross_table"],
+        ],
+    );
+}

@@ -1,6 +1,6 @@
 // Exact intersection of two independent triangles. See docs/cut_constructions.md.
 import nibe_gpu::geom::predicates::{orient2d_grid,orient3d_grid};
-import nibe_gpu::math::integer::wide::sign_i128;
+import nibe_gpu::math::integer::wide::{sign_i128,I128};
 import super::contact::{GridFace,compatible,face_axis,grid_face,planar};
 import super::projection::SourceTriangle;
 import super::rational::{
@@ -89,6 +89,85 @@ fn edge_mask(i: u32) -> u32 {
     return 7u ^ (1u << ((i+2u)%3u));
 }
 
+@if((bench_cross_table && !bench_keep_planes) || (bench_strict_only && !bench_cross_table))
+const_assert false;
+
+@if(bench_keep_planes)
+struct Section {
+    values: array<I128,3>,
+    signs: vec3i,
+}
+
+@if(bench_keep_planes)
+fn section(a:GridFace,b:GridFace)->Section{
+    var out:Section;
+    for(var i=0u;i<3u;i++){
+        let d=plane_value(b.p[0],b.p[1],b.p[2],a.p[i]);
+        out.values[i]=d;
+        out.signs[i]=sign_i128(d);
+    }
+    return out;
+}
+
+// Both sections are strict. The common line cuts exactly two
+// edges of each triangle. Test these four edge pairs once each
+// for both directions. Swapping the two ordered edges is even,
+// and the sign for a positive weight is the sign at the edge's
+// destination. For a zero retain the precise shared feature.
+@if(bench_cross_table)
+fn crossing_table(a:GridFace,b:GridFace,sa:vec3i,sb:vec3i)->array<vec3u,2>{
+    var left=vec3u(7u);
+    var right=vec3u(7u);
+    for(var i=0u;i<3u;i++){
+        let k=(i+1u)%3u;
+        if sa[i]==sa[k] {continue;}
+        for(var j=0u;j<3u;j++){
+            let l=(j+1u)%3u;
+            if sb[j]==sb[l] {continue;}
+            let sign=orient3d_grid(a.p[i],a.p[k],b.p[j],b.p[l]);
+            if sign==0i {
+                left[i]&=edge_mask(j);
+                right[j]&=edge_mask(i);
+            } else {
+                if sign!=sa[k] {left[i]=0u;}
+                if sign!=sb[l] {right[j]=0u;}
+            }
+        }
+    }
+    // Opposite the uncut edge the vertex is alone on one side
+    // of the plane. Its weight must be positive when the other
+    // two weights are nonnegative and the point lies in the plane.
+    return array(left,right);
+}
+
+@if(bench_keep_planes)
+fn mapped_hits(out:ptr<function,TriangleCut>,u:GridFace,v:GridFace,reverse:bool,
+               distances:Section,strict:bool,hits:vec3u)->bool{
+    var axis=0u;
+    if any(distances.signs==vec3i()) {axis=face_axis(v.p[0],v.p[1],v.p[2]);}
+    for(var i=0u;i<3u;i++){
+        let j=(i+1u)%3u;
+        let p=u.p[i];
+        var hit:CutVertex;
+        if distances.signs[i]==0i {
+            let m=corner_mask(v,p,axis);
+            if m==0u {continue;}
+            hit=CutVertex(grid_corner(p),1u<<i,m,vec2u(0xffffffffu));
+        } else {
+            if distances.signs[i]*distances.signs[j]!=-1i {continue;}
+            let q=u.p[j];
+            var m=hits[i];
+            if !strict {m=piercing_mask(v,p,q);}
+            if m==0u {continue;}
+            let point=edge_crossing(p,q,distances.values[i],distances.values[j]);
+            hit=CutVertex(point,edge_mask(i),m,vec2u(0xffffffffu));
+        }
+        if reverse {hit=CutVertex(hit.point,hit.on_b,hit.on_a,hit.key);}
+        if !insert_vertex(out,hit){return false;}
+    }
+    return true;
+}
+
 // Emit original vertices and strict crossings of the opposing plane.
 // An edge lying in the other plane is covered by vertex tests and
 // the reverse pass unless the entire pair is coplanar.
@@ -167,14 +246,32 @@ public fn triangle_cut(a: SourceTriangle, b: SourceTriangle, units: vec3u) -> Tr
     out.kind = NO_CUT;
     var s: vec3i;
     var t: vec3i;
-    for (var i = 0u; i < 3u; i++) {
-        s[i] = orient3d_grid(u.p[0],u.p[1],u.p[2],v.p[i]);
-        t[i] = orient3d_grid(v.p[0],v.p[1],v.p[2],u.p[i]);
+    @if(!bench_keep_planes) {
+        for (var i = 0u; i < 3u; i++) {
+            s[i] = orient3d_grid(u.p[0],u.p[1],u.p[2],v.p[i]);
+            t[i] = orient3d_grid(v.p[0],v.p[1],v.p[2],u.p[i]);
+        }
+        if disjoint(s) || disjoint(t) { return out; }
+        out.coplanar = u32(all(s == vec3i()));
+        if !pierce(&out,u,v,false) { return unresolved(); }
+        if !pierce(&out,v,u,true) { return unresolved(); }
     }
-    if disjoint(s) || disjoint(t) { return out; }
-    out.coplanar = u32(all(s == vec3i()));
-    if !pierce(&out,u,v,false) { return unresolved(); }
-    if !pierce(&out,v,u,true) { return unresolved(); }
+    @if(bench_keep_planes) {
+        let ab=section(u,v);
+        t=ab.signs;
+        if disjoint(t) {return out;}
+        let ba=section(v,u);
+        s=ba.signs;
+        if disjoint(s) {return out;}
+        out.coplanar=u32(all(s==vec3i()));
+        @if(bench_cross_table) let strict=all(s!=vec3i()) && all(t!=vec3i());
+        @if(!bench_cross_table) let strict=false;
+        @if(bench_strict_only) if !strict {return unresolved();}
+        var table:array<vec3u,2>;
+        @if(bench_cross_table) if strict {table=crossing_table(u,v,t,s);}
+        if !mapped_hits(&out,u,v,false,ab,strict,table[0]) {return unresolved();}
+        if !mapped_hits(&out,v,u,true,ba,strict,table[1]) {return unresolved();}
+    }
     if out.coplanar != 0u {
         if !overlay(&out,u,v) { return unresolved(); }
     }

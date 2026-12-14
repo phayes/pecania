@@ -157,6 +157,13 @@ fn suite() -> Vec<Case> {
             units: [150, 150, 150 - shift],
         });
     }
+    let fixture = |y| Case {
+        a: [[1, 0, 0], [2, 0, 0], [1, 0, 1]],
+        b: [[1, -4194304, -1], [1, -4194304, 1], [2, y, 0]],
+        units: [150, 128, 150],
+    };
+    cases.push(fixture(3 * 4194304));
+    cases.push(fixture(3 * 4194304 + 1));
     cases
 }
 
@@ -173,14 +180,7 @@ fn decode_point(row: &[u32]) -> Point {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn triangles_match_halfspace_reference() {
-    let mut cases = suite();
-    let fixture = |y| Case {
-        a: [[1, 0, 0], [2, 0, 0], [1, 0, 1]],
-        b: [[1, -4194304, -1], [1, -4194304, 1], [2, y, 0]],
-        units: [150, 128, 150],
-    };
-    cases.push(fixture(3 * 4194304));
-    cases.push(fixture(3 * 4194304 + 1));
+    let cases = suite();
     let mut rows = Vec::new();
     for c in &cases {
         c.pack(&mut rows);
@@ -788,6 +788,121 @@ fn rounding_midpoints_and_full_division() {
         let got = orders_with(&pairs, flags);
         for (i, (want, row)) in expected.iter().zip(got).enumerate() {
             assert_eq!(*want, row, "{:?} {flags:?}", pairs[i]);
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, exact plane values and four strict edge pairs"]
+fn crossing_table_words() {
+    let mut cases = suite();
+    // Both planes strictly straddle the opposing face. The intervals
+    // on x=1,z=0 may agree, touch, partially overlap or be disjoint.
+    let first = cases.len();
+    let a = [[-2, 0, 0], [2, 0, 0], [0, 4, 0]];
+    for (lo, hi) in [(0, 2), (-1, 0), (2, 4), (-1, 1), (1, 3), (-2, 5), (3, 4)] {
+        let b = [[1, lo, -1], [1, lo, 1], [1, 2 * hi - lo, 1]];
+        for (t, u) in [(a, b), (b, a)] {
+            for x in PERM {
+                for y in PERM {
+                    cases.push(Case {
+                        a: x.map(|i| t[i]),
+                        b: y.map(|i| u[i]),
+                        units: [151, 149, 148],
+                    });
+                }
+            }
+        }
+    }
+    let high = cases.len();
+    let tilted = |[x, y, z]: P| [4 * x + y, x + z, y + z].map(|v| v * ((1 << 27) - 128));
+    // The affine map preserves intersections and barycentric signs.
+    // The first interval shares both endpoints, the second only overlaps.
+    for (lo, hi) in [(0, 2), (-1, 1)] {
+        let b = [[1, lo, -1], [1, lo, 1], [1, 2 * hi - lo, 1]];
+        for (p, q) in [(a, b), (b, a)] {
+            for x in PERM {
+                for y in PERM {
+                    cases.push(Case {
+                        a: x.map(|i| tilted(p[i])),
+                        b: y.map(|i| tilted(q[i])),
+                        units: [149; 3],
+                    });
+                }
+            }
+        }
+    }
+    let l = (1 << 30) - 256;
+    let a = [[-l, -l, -l], [l, -l, l], [0, l, 0]];
+    let b = [[-l, 0, l / 2], [l, 0, -l], [0, -l, 3 * l / 4]];
+    for (p, q) in [(a, b), (b, a)] {
+        for x in PERM {
+            for y in PERM {
+                cases.push(Case {
+                    a: x.map(|i| p[i]),
+                    b: y.map(|i| q[i]),
+                    units: [149; 3],
+                });
+            }
+        }
+    }
+    let end = cases.len();
+    let mut rows = Vec::new();
+    for case in &cases {
+        case.pack(&mut rows);
+    }
+    let expected = run("check", &rows, cases.len(), 148);
+    let strict = run_with(
+        "check",
+        &rows[first * 28..end * 28],
+        end - first,
+        148,
+        &[
+            "bench_keep_planes",
+            "bench_cross_table",
+            "bench_strict_only",
+        ],
+    );
+    assert!(strict == expected[first * 148..end * 148]);
+    for (index, row) in strict
+        .as_chunks::<148>()
+        .0
+        .iter()
+        .enumerate()
+        .skip(high - first)
+    {
+        assert_eq!(&row[..3], &[3, 2, 0], "large strict pair {}", first + index);
+        if index < high - first + 72 {
+            for v in row[4..52].as_chunks::<24>().0 {
+                assert_eq!((v[16].count_ones(), v[17].count_ones()), (2, 2));
+            }
+        }
+    }
+    eprintln!(
+        "{} triangle pairs, {} strict crossings or misses",
+        cases.len(),
+        end - first
+    );
+    assert!(
+        strict
+            .as_chunks::<148>()
+            .0
+            .iter()
+            .all(|r| r[0] <= 3 && r[0] > 0)
+    );
+    for flags in [
+        &["bench_keep_planes"][..],
+        &["bench_keep_planes", "bench_cross_table"][..],
+    ] {
+        let actual = run_with("check", &rows, cases.len(), 148, flags);
+        for (case, (want, got)) in cases.iter().zip(
+            expected
+                .as_chunks::<148>()
+                .0
+                .iter()
+                .zip(actual.as_chunks::<148>().0.iter()),
+        ) {
+            assert_eq!(got, want, "{case:?} {flags:?}");
         }
     }
 }

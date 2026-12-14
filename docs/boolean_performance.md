@@ -2609,3 +2609,52 @@ Four independent calls took 32.77 and 57.64 ms. In the accompanying
 eight-trial `boundary_cost` run, GPU splitting dropped from 3.58 to
 3.10 ms Fast and from 3.42 to 3.16 ms Verified. The quadrilateral
 audit and forced tie cases also passed with boundary ordering enabled.
+
+## Share strict edge tests between the two directions
+
+CGAL separates proper edge–face hits from incidences. Manifold
+reuses crossing data and Trueform keeps exact side evidence with
+crossings. For our integer construction, `bench_keep_planes`
+retains three signed volumes per direction from the rejection test
+and uses them again for the homogeneous endpoints. For a strictly
+straddling pair `bench_cross_table` also reduces twelve edge-pair
+tests to four. Incidences and coplanar overlays still use the full
+feature tests. Endpoint insertion and normalization are unchanged.
+
+Consider an oriented edge of A crossing the plane of B. Its three
+determinants against the oriented edges of B sum to the destination
+plane value minus the source value. Dividing each determinant by that
+sum gives the weight opposite the corresponding edge of B. A positive
+weight therefore has the sign of the destination plane value. A zero
+removes its bit from the feature mask. Interchanging the two directed
+edges is an even permutation, so each sign serves both directions.
+
+Of B's three edges, only two cross A's plane. The vertex opposite
+the third lies alone on one side. Its weight must be strictly positive
+if the other two weights are nonnegative. Otherwise the signed plane
+values could not sum to zero with weights summing to one. This proves
+that testing the two crossing edges suffices, including edge ties.
+
+The staged `plane_cost` control uses lexicographic splitting at
+256 lanes. Median GPU cut times over 12 measurements were 0.514,
+0.490 and 0.473 ms Fast, and 0.509, 0.490 and 0.473 ms Verified,
+in order of original, retained volumes and shared signs. Fast wall
+times were 13.08, 12.85 and 12.91 ms. At 128 lanes `plane_batches`
+matched the live records on all 134 placements and 32 box pairs.
+The sums of the 17 mean batch times for two orders were 349, 343
+and 340 ms compact and 425, 412 and 410 ms wide.
+
+On the ranked fused path `plane_pairs` took 8.92, 8.97 and 8.83 ms
+Fast and 15.52, 15.51 and 15.32 ms Verified. A repeat with 16 more
+measurements gave 8.92, 8.78 and 8.76 ms Fast and 15.69, 15.68
+and 15.80 ms Verified. Four selections on the repeat took 9.72,
+9.89 and 9.63 ms Fast and 16.71, 16.64 and 16.62 ms Verified.
+Keep the table experimental. The cut saving is small and the
+Verified wall time did not consistently improve.
+
+`crossing_table_words` compares the full 148 words per cut on
+2,808 pairs. It also requires 720 pairs to pass with the general
+incidence path disabled. The 216 large-coordinate cases must produce
+segments, including 72 orientations of a tilted interval with both
+endpoints on shared edges. The independent 2,088-case halfspace test
+and the grid-limit test also passed.

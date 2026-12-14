@@ -1931,3 +1931,35 @@ fn boundary_batches() {
         parallel::measure_batches(&[old, new], mode);
     }
 }
+
+#[test]
+#[ignore = "strict Metal, remove repeated homogeneous plane evaluations"]
+fn plane_cost() {
+    let base = &["collective256"][..];
+    let cache = &["collective256", "bench_keep_planes"][..];
+    let table = &["collective256", "bench_keep_planes", "bench_cross_table"][..];
+    measure(
+        [
+            ("all", Mode::Fast, base),
+            ("planes", Mode::Fast, cache),
+            ("table", Mode::Fast, table),
+            ("all", Mode::Verified, base),
+            ("planes", Mode::Verified, cache),
+            ("table", Mode::Verified, table),
+        ],
+        &[],
+        false,
+    );
+}
+#[test]
+#[ignore = "strict Metal, compare exact cut tables and successful outputs in mixed batches"]
+fn plane_batches() {
+    parallel::measure_batches(
+        &[
+            &["collective128"],
+            &["collective128", "bench_keep_planes"],
+            &["collective128", "bench_keep_planes", "bench_cross_table"],
+        ],
+        Mode::Fast,
+    );
+}
