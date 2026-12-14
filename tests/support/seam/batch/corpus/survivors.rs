@@ -26,7 +26,7 @@ fn boundary(pieces: &[[u32; 4]], vertices: u32) -> BTreeMap<(u32, u32), u32> {
     boundary
 }
 
-fn verify(
+pub(super) fn verify(
     original: &[u32],
     sides: &[u32],
     trial: &[u32],

@@ -1204,3 +1204,73 @@ depending on the operation. There is no evidence that those jobs
 could safely publish. `survivor_guards` checks reversed operands,
 reordered faces, rotated corners, missing and conflicting votes,
 unsupported operations and coplanar overlaps.
+
+### Connect original vertices for one operation
+
+In `profile::fusion::early::original_components` a caller asks for one
+result in one dispatch. Manifold's uncut edge components, CGAL's
+patch membership and Trueform's incidence-based classification
+motivated this experiment. It is private to the benchmark.
+
+Every original corner on a changed face belongs to one cell. Mark
+its keep or discard decision when that cell is walked, including
+decisions for cells skipped by the triangulator. Join the three
+vertices of each untouched face. Each link uses a compare-exchange
+on the larger root, so parent IDs always decrease. After a barrier
+reduce the votes at their roots. Reject contradictory votes and
+unseeded components. This deliberately declines nested or disjoint
+shells that would require a containment query. A selected cell with
+no original vertex still emits its triangles.
+
+The component pass uses six temporary words per source face inside
+the ordinary classification allocation. It reserves separate ID
+ranges for A and B and rejects sparse IDs outside those ranges. It
+limits a root walk to 128 reads and a join to 32 attempts. Reuse
+the original output selector and indexer, then invalidate the
+operation-specific classification. A failed job must restart on
+the full path. There is no automatic retry or reusable arrangement
+in this experiment.
+
+The 256-lane wide benchmark allocates the same buffers for both
+paths and blocks for the result report. The selective path omits
+full linking, embedding checks and ray classification. The table
+shows medians in ms with two blocks of eight measured samples after
+two warmups per block, rotating and reversing order.
+
+| Operation | Fused Fast | Selected cells | Selected range |
+|---|---:|---:|---:|
+| A minus B | 13.72 | 8.21 | 7.87–8.71 |
+| B minus A | 13.70 | 7.91 | 7.50–8.33 |
+| Union | 13.75 | 8.30 | 7.92–8.91 |
+| Intersection | 13.62 | 7.83 | 7.52–8.45 |
+
+Outside timing all four passed all seven output checks, the
+independent contact test and all distant membership probes. The
+selected outputs had 15 near-boundary disagreements out of 780,
+one fewer on B minus A than the dense result. This does not
+establish better precision. All position multisets and per-face
+boundaries matched, including the directions before reversing the
+subtracted surface.
+
+In `early_batches` the full Fast path accepted 91 compact and 112
+wide placements. Both paths finished 75 compact and 91 wide jobs
+for each operation. All four selections matched on every emitted
+position multiset, uncut side, changed-face corner and directed
+boundary. No positive check on the dense output became negative
+or unresolved. All 32 additional box pairs passed both layouts.
+
+| 134 placements, each with four operations | Compact | Wide |
+|---|---:|---:|
+| Early outputs, including jobs declined by Fast | 302 | 368 |
+| Passed all seven checks | 202 | 228 |
+| Failed quality only | 100 | 140 |
+| Failed any of the six solid checks | 0 | 0 |
+| Unresolved checks | 0 | 0 |
+
+Two compact and four wide early outputs came from jobs the full
+path declined. Each failed quality. These checks do not establish
+the intended region on arbitrary inputs. Keep the prototype out
+of the production API. `early_limits` covers mixed slot failures,
+stale epochs, too little output space, attempts at pair reuse,
+poisoned buffers, coincident faces, disjoint and nested shells
+and a disconnected component without a seed.

@@ -1,0 +1,380 @@
+//! A single-operation diagnostic. There is no reusable arrangement.
+use super::*;
+
+fn check_output(
+    lab: &Lab,
+    shapes: &[Shape; 2],
+    op: Op,
+    output: &Output,
+    cap: u32,
+    report: &[u32],
+) -> Shape {
+    let mesh = lab
+        .runtime
+        .indexed_mesh(
+            &output.positions,
+            &output.indices,
+            &output.counts,
+            1,
+            3 * cap,
+            cap,
+        )
+        .unwrap();
+    let checks = mesh.validate(Checks::ALL).unwrap();
+    let mut e = lab.d.create_command_encoder(&Default::default());
+    checks.encode(&mut e);
+    let raw = app::finish(
+        &lab.d,
+        &lab.q,
+        e,
+        &[
+            checks.reports(),
+            &output.counts,
+            &output.positions,
+            &output.indices,
+        ],
+    );
+    let result = MeshCheckReport::from_bytes(bytemuck::cast_slice(&raw[..26])).unwrap();
+    let vertices = raw[26] as usize;
+    let faces = raw[27] as usize;
+    assert_eq!([report[55], report[56]], [faces as u32, vertices as u32]);
+    let shape = Shape {
+        xyz: raw[28..][..4 * vertices]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p.map(f32::from_bits))
+            .collect(),
+        faces: raw[28 + 12 * cap as usize..][..3 * faces]
+            .as_chunks::<3>()
+            .0
+            .to_vec(),
+    };
+    println!(
+        "EARLY_OUTPUT,{op:?},{faces},{vertices},{:?},{:?}",
+        result.failed, result.unresolved
+    );
+    assert_eq!(result.failed, Checks::empty());
+    assert_eq!(result.unresolved, Checks::empty());
+    sat::check(&shape);
+    let check = sat::audit::audit(&shapes[0], &shapes[1], &shape, op).unwrap();
+    assert!(check.agrees_at_far_samples(), "{check:?}");
+    println!(
+        "EARLY_REGION,{op:?},{},{},{},{},{}",
+        check.probes, check.missed, check.near_probes, check.near_missed, check.ambiguous
+    );
+    shape
+}
+
+#[test]
+#[ignore = "strict Metal, directed cells and original vertices, without full verification"]
+fn original_components() {
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    let lab = device();
+    let layout = SplitLayout::Wide;
+    let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
+    let jobs = [PairJob::new(0, 1, 1, 1)];
+    let src = prepare(&lab, &shapes, &jobs);
+    let cap = 4096;
+    let full = Kernels::new(&lab, layout, true, 256);
+    let early = Kernels::with_features(
+        &lab,
+        layout,
+        true,
+        256,
+        &["bench_survivors", "bench_first_only", "bench_paths_only"],
+    );
+    let run = |prune: bool, op: Op, audit: bool| {
+        let start = Instant::now();
+        let pair = Pair::new(&lab, &src, &jobs, layout);
+        let mut e = lab.d.create_command_encoder(&Default::default());
+        let output = pair.encode(
+            &lab,
+            if prune { &early } else { &full },
+            &mut e,
+            op,
+            cap,
+            None,
+        );
+        let raw = app::finish(&lab.d, &lab.q, e, &[&output.reports]);
+        let ms = start.elapsed().as_secs_f64() * 1000.;
+        assert_eq!(raw[53], 2, "{prune} {op:?} {raw:?}");
+        assert_eq!(raw[36], if prune { 2 } else { 1 });
+        let evidence = if audit {
+            let shape = check_output(&lab, &shapes, op, &output, cap, &raw);
+            let rows = read(&lab, &[&pair.bindings[8], &pair.bindings[12]]);
+            let (faces, sides) = rows.split_at(pair.bindings[8].size() as usize / 4);
+            Some((shape, faces.to_vec(), sides.to_vec()))
+        } else {
+            None
+        };
+        (ms, raw[48..64].to_vec(), evidence)
+    };
+    let reference = OPS.map(|op| {
+        let (_, want, base) = run(false, op, true);
+        let (_, got, trial) = run(true, op, true);
+        assert_eq!(got, want);
+        let (a, faces, sides) = base.unwrap();
+        let (b, selected, labels) = trial.unwrap();
+        let positions = |s: &Shape| {
+            let mut v = s
+                .xyz
+                .iter()
+                .map(|x| x.map(f32::to_bits))
+                .collect::<Vec<_>>();
+            v.sort_unstable();
+            v
+        };
+        assert_eq!(positions(&a), positions(&b));
+        super::super::survivors::verify(
+            &faces,
+            &sides,
+            &selected,
+            layout,
+            shapes[0].faces.len(),
+            op,
+        );
+        let stride = layout.face_bytes() as usize / 4;
+        for (i, r) in faces.chunks_exact(stride).enumerate() {
+            if r[stride - 3] == 1 {
+                let p = i * layout.pieces() as usize;
+                assert_eq!(sides[p], labels[p], "{op:?} {i}");
+            }
+        }
+        want
+    });
+    for round in 0..20 {
+        for j in 0..8 {
+            let i = (j + round) % 8;
+            let i = if round < 10 { i } else { 7 - i };
+            let prune = i % 2 == 1;
+            let (ms, report, _) = run(prune, OPS[i / 2], false);
+            assert_eq!(report, reference[i / 2]);
+            if round % 10 >= 2 {
+                println!("EARLY_TOTAL,{prune},{:?},{round},{ms:.6}", OPS[i / 2]);
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, disjoint, nested, coplanar, stale and mixed source components"]
+fn early_limits() {
+    let lab = device();
+    let cube = |l, h| Shape::default().block(l, h, false);
+    let a = cube([8.; 3], [10.; 3]);
+    let b = cube([8.3125, 8.8125, 9.3125], [11.25, 11.625, 10.875]);
+    let extra = a.clone().block([15.; 3], [16.; 3], false);
+    let shapes = [
+        a,
+        b,
+        cube([8.25; 3], [8.5; 3]),
+        cube([12.; 3], [13.; 3]),
+        extra,
+    ];
+    let jobs = [
+        PairJob::new(0, 2, 1, 1),
+        PairJob::new(0, 1, 1, 1),
+        PairJob::new(0, 3, 1, 1),
+        PairJob::new(0, 1, 2, 1),
+        PairJob::new(4, 1, 1, 1),
+        PairJob::new(0, 0, 1, 1),
+        PairJob::new(1, 0, 1, 1),
+    ];
+    let src = prepare(&lab, &shapes, &jobs);
+    for layout in [SplitLayout::Compact, SplitLayout::Wide] {
+        let early = Kernels::with_features(
+            &lab,
+            layout,
+            true,
+            256,
+            &["bench_survivors", "bench_first_only", "bench_paths_only"],
+        );
+        let dense = Kernels::new(&lab, layout, true, 256);
+        let pair = Pair::new(&lab, &src, &jobs, layout);
+        for op in OPS {
+            let run = |kernels: &Kernels, cap| {
+                let mut e = lab.d.create_command_encoder(&Default::default());
+                let out = pair.encode(&lab, kernels, &mut e, op, cap, None);
+                let reports = app::finish(&lab.d, &lab.q, e, &[&out.reports, &out.counts]);
+                (out, reports)
+            };
+            let (_, original) = run(&dense, 96);
+            let (small, short) = run(&early, 1);
+            assert_eq!(short[RESULT + 53], 6);
+            assert!(short[RESULT * jobs.len()..].iter().all(|&v| v == 0));
+            for i in [8, 11, 12] {
+                let b = &pair.bindings[i];
+                lab.q.write_buffer(b, 0, &vec![0xff; b.size() as usize]);
+            }
+            let (_, got) = run(&early, 96);
+            let (reports, counts) = got.split_at(RESULT * jobs.len());
+            for (i, r) in reports.as_chunks::<RESULT>().0.iter().enumerate() {
+                assert_ne!(r[36], 1);
+                if matches!(i, 1 | 6) {
+                    assert_eq!(r[53], 2, "{i} {op:?} {r:?}");
+                    assert_eq!(&r[48..64], &original[RESULT * i + 48..][..16]);
+                } else {
+                    assert_ne!(r[53], 2);
+                    assert_eq!(&counts[2 * i..][..2], &[0, 0]);
+                }
+            }
+            // Partial results must never authorize another selection.
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            let again = pair.encode(&lab, &dense, &mut e, op, 96, Some(&small.reports));
+            let rejected = app::finish(&lab.d, &lab.q, e, &[&again.reports, &again.counts]);
+            assert!(
+                rejected[..RESULT * jobs.len()]
+                    .as_chunks::<RESULT>()
+                    .0
+                    .iter()
+                    .all(|r| r[53] != 2)
+            );
+            assert!(rejected[RESULT * jobs.len()..].iter().all(|&v| v == 0));
+        }
+    }
+}
+
+// Check the attempted geometry on every finished job, even when
+// the full link and membership passes would have refused it.
+fn diagnostics(lab: &Lab, out: &Output, n: u32, cap: u32) -> Vec<MeshCheckReport> {
+    let indexed = lab
+        .runtime
+        .indexed_mesh(&out.positions, &out.indices, &out.counts, n, 3 * cap, cap)
+        .unwrap();
+    let tests = indexed.validate(Checks::ALL).unwrap();
+    let mut e = lab.d.create_command_encoder(&Default::default());
+    tests.encode(&mut e);
+    app::finish(&lab.d, &lab.q, e, &[tests.reports()])
+        .as_chunks::<26>()
+        .0
+        .iter()
+        .map(|r| MeshCheckReport::from_bytes(bytemuck::cast_slice(r)).unwrap())
+        .collect()
+}
+
+#[test]
+#[ignore = "strict Metal, selective construction and final mesh checks for every attempted placement"]
+fn early_batches() {
+    use super::super::super::super::differences::{corpus_cases, for_batches};
+    if std::env::var_os("MOPMESH_CORPUS").is_none() {
+        return;
+    }
+    let cases = corpus_cases();
+    let lab = device();
+    for layout in [SplitLayout::Compact, SplitLayout::Wide] {
+        let early = Kernels::with_features(
+            &lab,
+            layout,
+            true,
+            256,
+            &["bench_survivors", "bench_first_only", "bench_paths_only"],
+        );
+        let full = Kernels::new(&lab, layout, true, 256);
+        let mut summary = [[0u32; 10]; 4];
+        let stride = layout.face_bytes() as usize / 4;
+        for_batches(&cases, |id, chunk, boxes, shapes, jobs| {
+            let mut src = prepare(&lab, &shapes, &jobs);
+            src.candidates = chunk.iter().map(|c| c.2).max().unwrap();
+            let cap = src.slots + 4096;
+            let dense = Pair::new(&lab, &src, &jobs, layout);
+            let test = Pair::new(&lab, &src, &jobs, layout);
+            let mut saved = None;
+            for (k, op) in OPS.into_iter().enumerate() {
+                let mut e = lab.d.create_command_encoder(&Default::default());
+                let a = dense.encode(&lab, &full, &mut e, op, cap, saved.as_ref());
+                let b = test.encode(&lab, &early, &mut e, op, cap, None);
+                let raw = app::finish(&lab.d, &lab.q, e, &[&a.reports, &b.reports, &b.counts]);
+                if k == 0 {
+                    saved = Some(a.reports.clone());
+                }
+                let (prior, rest) = raw.split_at(RESULT * jobs.len());
+                let (output, counts) = rest.split_at(RESULT * jobs.len());
+                let baseline = diagnostics(&lab, &a, dense.count, cap);
+                let check = diagnostics(&lab, &b, test.count, cap);
+                let faces = read(&lab, &[&dense.bindings[8]]);
+                let sides = read(&lab, &[&dense.bindings[12]]);
+                let chosen = read(&lab, &[&test.bindings[8]]);
+                let votes = read(&lab, &[&test.bindings[12]]);
+                let left = read(&lab, &[&a.positions]);
+                let right = read(&lab, &[&b.positions]);
+                for (i, r) in output.as_chunks::<RESULT>().0.iter().enumerate() {
+                    let d = &prior[i * RESULT..][..RESULT];
+                    assert_eq!(&r[..4], &jobs[i].words());
+                    assert_ne!(r[36], 1);
+                    let ok = r[53] == 2;
+                    let admitted = d[53] == 2;
+                    let stats = &mut summary[k];
+                    stats[usize::from(ok) + 2 * usize::from(admitted)] += 1;
+                    if !ok {
+                        assert_eq!(&counts[i * 2..][..2], &[0, 0]);
+                        continue;
+                    }
+                    let quality = check[i];
+                    assert_eq!(&counts[i * 2..][..2], &[r[56], r[55]]);
+                    assert_eq!((quality.vertices, quality.faces), (r[56], r[55]));
+                    stats[4] += u32::from(quality.passed().contains(Checks::ALL));
+                    stats[5] += u32::from(quality.failed.intersects(Checks::SOLID));
+                    stats[6] += u32::from(quality.failed.intersects(Checks::QUALITY));
+                    stats[7] += u32::from(quality.unresolved != Checks::empty());
+                    if !admitted {
+                        stats[8] += u32::from(quality.passed().contains(Checks::ALL));
+                        println!(
+                            "EARLY_EXTRA,{layout:?},{id},{op:?},{i},{:?},{:?}",
+                            quality.failed, quality.unresolved
+                        );
+                        continue;
+                    }
+                    if (baseline[i].passed().bits() & !quality.passed().bits()) != 0 {
+                        stats[9] += 1;
+                        println!(
+                            "EARLY_REGRESSION,{layout:?},{id},{op:?},{i},{:?},{:?}",
+                            baseline[i], quality
+                        );
+                    }
+                    assert_eq!(&r[48..64], &d[48..64], "{layout:?} {id} {op:?} {i}");
+                    let first = d[37] as usize;
+                    let end = first + (d[38] + d[39]) as usize;
+                    let range = first * stride..end * stride;
+                    super::super::survivors::verify(
+                        &faces[range.clone()],
+                        &sides[first * layout.pieces() as usize..],
+                        &chosen[range],
+                        layout,
+                        d[38] as usize,
+                        op,
+                    );
+                    for j in first..end {
+                        if faces[(j + 1) * stride - 3] == 1 {
+                            let v = j * layout.pieces() as usize;
+                            assert_eq!(sides[v], votes[v], "{layout:?} {id} {op:?} {i} row {j}");
+                        }
+                    }
+                    let positions = |data: &[u32]| {
+                        let mut pts = data[12 * i * cap as usize..][..4 * r[56] as usize]
+                            .as_chunks::<4>()
+                            .0
+                            .to_vec();
+                        pts.sort_unstable();
+                        pts
+                    };
+                    assert!(
+                        positions(&left) == positions(&right),
+                        "{layout:?} {id} {op:?} {i}"
+                    );
+                }
+            }
+            println!("EARLY_BATCH,{layout:?},{id},{boxes},{summary:?}");
+        });
+        for s in summary {
+            // Refuse any loss of a previously positive verdict.
+            // Some outputs fail the separate frame quality test.
+            assert!(s[3] >= 32);
+            assert_eq!([s[5], s[7], s[9]], [0, 0, 0], "{layout:?} {s:?}");
+        }
+    }
+}

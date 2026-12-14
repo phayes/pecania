@@ -13,6 +13,8 @@ import super::corefine::{RefinementReport,split_intersections};
 import super::verify_split::{Links,verify_faces};
 import super::classification::{ClassificationReport,classify_faces,Sides,CLASSIFIED};
 import super::selection::{Selection,select_classified};
+@if(bench_first_only)
+import super::early::mark_originals;
 import super::boolean::{Origins,BooleanReport};
 import super::index_faces::index_selection;
 
@@ -70,6 +72,33 @@ public fn prepare_pair(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Su
     return workgroupUniformLoad(&result.pair);
 }
 
+// Isolated cost experiment. Only transverse, fully seeded jobs,
+// without independent embedding, linking or validation.
+@if(bench_first_only)
+fn selected_pair(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Surface,
+        features: Features, nodes: Nodes, checks: Solids, limits: PairLimits,
+        ids: Candidates, cuts: Cuts, faces: Splits, temp: Scratch, sides: Sides,
+        op: u32, ctx: WorkgroupContext) -> Pair {
+    let count = arrayLength(jobs);
+    let found = pair_candidates(index,jobs,surfaces,triangles,nodes,checks,limits,ids,ctx);
+    if ctx.index == 0u { result.pair.cuts = found; }
+    storageBarrier();
+    let candidates = workgroupUniformLoad(&result.pair.cuts);
+    let cut = construct_candidates(index,surfaces,triangles,candidates,ids,limits.capacity,features,cuts,ctx);
+    if ctx.index == 0u { result.pair.cuts = cut; }
+    storageBarrier();
+    var resolved = workgroupUniformLoad(&result.pair.cuts);
+    resolved.visits = 0x53454c00u | op;
+    let split = split_intersections(index,count,surfaces,triangles,features,resolved,ids,cuts,faces,ctx);
+    if ctx.index == 0u { result.pair.refinement = split; }
+    storageBarrier();
+    let partial = workgroupUniformLoad(&result.pair.refinement);
+    let selected = mark_originals(partial,faces,temp,sides,op,ctx);
+    if ctx.index == 0u { result.pair.classification = selected; }
+    storageBarrier();
+    return workgroupUniformLoad(&result.pair);
+}
+
 // Restrict this entry point to one materialized output per input pair.
 // The staged XOR convention may need two output slots. Keep the counts
 // and reports authoritative, even on a failed reuse of the same slot.
@@ -103,9 +132,19 @@ public fn mesh_boolean(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Su
         ids: Candidates, cuts: Cuts, faces: Splits, links: Links, labels: Words,
         temp: Scratch, sides: Sides, selection: Selection, origins: Origins, scratch: Scratch,
         positions: Positions, indices: Words, counts: Counts, ctx: WorkgroupContext) -> Result {
+    @if(!bench_first_only)
     let pair = prepare_pair(index,jobs,surfaces,triangles,features,nodes,checks,limits,
         ids,cuts,faces,links,labels,temp,sides,ctx);
+    @if(bench_first_only)
+    let pair = selected_pair(index,jobs,surfaces,triangles,features,nodes,checks,limits,
+        ids,cuts,faces,temp,sides,selection.operation,ctx);
     let mesh = select_pair(index,arrayLength(jobs),surfaces,pair.classification,faces,sides,
         selection,origins,scratch,positions,indices,counts,ctx);
-    return Result(pair,mesh);
+    @if(bench_first_only) {
+        // Deliberately do not expose a reusable classification.
+        var consumed = pair;
+        consumed.classification.status = 2u;
+        return Result(consumed,mesh);
+    }
+    @if(!bench_first_only) { return Result(pair,mesh); }
 }

@@ -345,6 +345,12 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
         }
         @if(bench_survivors) {
             if size < 3u || votes == 0u || votes == 3u { return false; }
+            @if(bench_first_only) {
+                let vertices = used & 7u;
+                if ((*p).labels & (vertices << 3u)) != 0u { return false; }
+                (*p).labels |= vertices << 3u;
+                if votes == 2u { (*p).labels |= vertices; }
+            }
             if votes == 1u {
                 skipped += size-2u;
                 continue;

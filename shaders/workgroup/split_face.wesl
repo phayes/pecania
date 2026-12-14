@@ -40,7 +40,8 @@ public const WEIGHTS = 5u;
 const_assert false;
 
 // Diagnostics share one reserved word per face.
-@if((bench_gap_audit && bench_path_counts) || ((bench_gap_audit || bench_path_counts) &&
+@if((bench_first_only && (bench_gap_audit || bench_path_counts)) ||
+    (bench_gap_audit && bench_path_counts) || ((bench_first_only || bench_gap_audit || bench_path_counts) &&
     (bench_index_audit || bench_force_index || bench_paths_trace || bench_turn_audit ||
      bench_thin_trace || bench_split_trace || bench_split_cost)))
 const_assert false;
@@ -462,6 +463,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         }
         if fault == 0u {
             out.count = pieces.count;
+            @if(bench_first_only) { out.reserved = p.labels; }
             @if(bench_index_audit || bench_force_index)
             { out.reserved = g.repairs; }
             @if(bench_gap_audit) {

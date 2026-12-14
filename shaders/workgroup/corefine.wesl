@@ -310,7 +310,10 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
         pair.visits >= 0x53454c01u && pair.visits <= 0x53454c04u {
         out.reserved = pair.visits;
     }
-    @if(bench_split_cost || bench_split_subset || bench_survivors) {
+    @if(bench_first_only && (!bench_survivors || !fused_boolean || !packed_split))
+    { out.status = RESOURCE; }
+    @if(bench_first_only) if out.status == SPLIT { out.status = 0x53454c31u; }
+    @if(bench_split_cost || bench_split_subset || (bench_survivors && !bench_first_only)) {
         out.status = RESOURCE;
         out.pieces_a = 0u;
         out.pieces_b = 0u;
