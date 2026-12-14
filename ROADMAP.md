@@ -50,7 +50,8 @@ writing a shader. Both paths use the same public WESL functions. The
 ## What I'd like to do next
 
 **Next is [Phase 3.8, faster direct mesh Booleans](#phase-38-faster-direct-mesh-booleans).**
-Carry connectivity through the cut. On the [bunny and teapot](docs/boolean_corefinement_study.md),
+The goal is to **beat CGAL on a single Boolean**. On the
+[bunny and teapot](docs/boolean_corefinement_study.md),
 finding the intersections took 3 ms. Splitting faces, finding neighbors
 and classifying fragments took 184 ms. Start by measuring the work on
 live fragments and reconstructing links from source adjacency. Keep one
@@ -1005,6 +1006,12 @@ validation. [Design, evidence and acceptance tests](docs/roadmap_boolean_effort.
 
 ### Phase 3.8 Faster direct mesh Booleans
 
+**Beat CGAL on one warm bunny minus teapot difference.** The fastest
+[measured CGAL result](docs/boolean_corefinement_study.md#what-cgal-actually-did)
+was 3.66 ms. MopMesh Fast took 190.41 ms. Treat 10 ms as an intermediate
+milestone. [Remeasure both on the same machine](docs/roadmap_boolean_corefinement.md#beating-cgal)
+and report Fast, Verified and batch throughput separately.
+
 **Build the neighbors as we split the mesh.** Keep the prepared inputs,
 exact feature identities and shared pair for all four selections. Replace
 the all-triples turn table and global neighbor search on ordinary cuts.
@@ -1035,7 +1042,7 @@ are open. The earlier prototypes are controls.
 - [ ] **3.8g. [Reduce verification work](docs/roadmap_boolean_corefinement.md#38g-independent-contact-verification).**
   Measure the verified default separately. Require proof before omitting any contact.
 - [ ] **3.8h. [Integrate and decide](docs/roadmap_boolean_corefinement.md#38h-integration-and-promotion).**
-  Compare latency, batch throughput, storage, refusals and region fidelity.
+  Compare single-pair wall time with CGAL. Check throughput, storage, refusals and region fidelity.
   Publish the measured policy in Rust and WESL.
 
 ### Checkpoint B

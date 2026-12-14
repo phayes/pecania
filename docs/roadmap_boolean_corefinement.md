@@ -1,5 +1,9 @@
 # Phase 3.8. Faster direct mesh Booleans
 
+**The goal is to beat CGAL on a single Boolean.** Start with the
+[bunny minus teapot comparison](#beating-cgal). Reaching 10 ms is an
+intermediate milestone.
+
 **Carry connectivity through the cut.** Split a shared source edge once,
 triangulate only the affected faces and keep their neighbors as we go.
 Use the resulting seam to classify ordinary crossings. Reserve expensive
@@ -11,6 +15,29 @@ motivate the design. They cover one real difference. The steps below
 are proposed work. Use CGAL to understand algorithms and compare results.
 Write the implementation independently in MopMesh and Nibe. Do not copy
 CGAL code, translate its implementation or require it to run MopMesh.
+
+## Beating CGAL
+
+Measure median wall time for one warm `bunny,teapot,3,x` difference
+at zero tolerance. The [best CGAL median](boolean_corefinement_study.md#what-cgal-actually-did)
+was 3.66 ms with exact predicates and double constructions. Exact
+constructions took 3.83 ms in the same release. Closing the gap from
+190.41 ms in Fast requires roughly a 52× speedup.
+
+- Rerun both kernels on both recorded CGAL revisions alongside MopMesh
+  Fast and Verified with wide rows. Use the same machine and identical
+  placed inputs. Repeat with timing order reversed. A win
+  requires a reproducibly lower median than the fastest correct CGAL
+  configuration. Report close results within run-to-run noise as ties.
+- Keep the [study's timing boundaries](boolean_corefinement_study.md#cost-of-one-difference).
+  Start with resident operands. Include CGAL's working copies and
+  indexed host result, and MopMesh's fresh planning, submission, indexed
+  GPU result and blocking report readback. Include required retries.
+  Report preparation and any transfer to a common host format separately.
+- Check the intended region and mesh properties independently outside
+  timing. A refusal or incorrect solid cannot win. State which policy
+  won and on which fixture. Track Verified latency and batch throughput
+  separately from Fast single-pair latency.
 
 ## What callers keep
 
@@ -87,11 +114,17 @@ contacts are disabled. Retain the owner's validity check, seam order,
 winding, duplicate detection and failure witnesses. Compare all active
 records bit for bit, including after buffer reuse with poisoned padding.
 
-Reproduce the known-triangle diagnostic only as a cost control. It
-measured 11.77 ms even with the answer supplied. To pursue a 10 ms
-single-pair stretch target we must also reduce the cost of collecting,
-rounding, checking and storing the split. No latency target relaxes a
-geometric requirement.
+Measure the entire operation against CGAL from the first baseline.
+Candidate search and cuts took 3.11 ms. Selection and indexing took 1.92 ms.
+Those two stage medians alone sum to more than CGAL's whole difference.
+Profile candidate traversal, cut construction, output compaction and
+host overhead alongside the three most expensive stages. The 1.55 ms
+gap between wall and GPU medians warrants a separate measurement.
+Pair those timings per trial and measure a minimal dispatch with the
+same planning and readback before treating any cost as fixed.
+
+Reproduce the known-triangle diagnostic only as a cost control. Its
+11.77 ms includes collecting, rounding, checking and storing the split.
 
 ### 3.8b Prepared adjacency and cut paths
 
@@ -377,5 +410,6 @@ WESL functions and bindings, report decoders, scratch sizing, examples
 and independent consumers together. Keep a benchmark reference without
 a second compatibility API. Record negative results, the chosen
 schedule and remaining bottleneck for [Checkpoint B](refactor_plan.md#checkpoint-b-choose-the-first-device-workload).
-The 10 ms goal is a stretch target for one warm Fast difference from
-prepared operands, separate from the verified and batched targets.
+Repeat the [single-pair comparison](#beating-cgal) on the production
+path. If CGAL remains faster, report the gap and the next measured
+bottleneck. A throughput win counts separately.
