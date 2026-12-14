@@ -81,11 +81,18 @@ points are introduced. See [CGAL's corefinement contract](https://doc.cgal.org/l
 and [mesh arrangements](https://www.cs.columbia.edu/cg/mesh-arrangements/mesh-arrangements-for-solid-geometry-siggraph-2016-compressed-zhou-et-al.pdf)
 for the shared subdivision problem.
 
+The deferred splitter tries a [cut path walk](boolean_cut_paths.md)
+on faces with open transverse paths. It extracts the same ranked
+diagonals from simple cells. The complete array of orientation
+signs is needed only on fallback. The standalone strict splitter
+retains the original arrangement.
+
 Round the exact positions [once](cut_constructions.md). Reject collapsed
 positions, degenerate pieces and changes of projected orientation.
 If a child fails the triangle frame or orientation check, a face with
 at least five vertices and no coplanar area overlap can try a different
-triangulation. The same lane reuses the exact turn table. It can flip
+triangulation. The same lane uses the exact turn table or the two
+incident triangles recorded for each path diagonal. It can flip
 only an unconstrained interior diagonal in a strictly convex quadrilateral.
 Use the rounded positions to score each triangle by its squared ratio of
 shortest altitude to longest side. A failed frame scores zero. A flip

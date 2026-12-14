@@ -391,6 +391,114 @@ fn schedule() {
 }
 
 #[test]
+#[ignore = "strict Metal, diagnose the split in a single compiled kernel"]
+fn split_cost() {
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    let (d, q) = super::super::super::super::super::device();
+    let timer = Timer::new(&d);
+    let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
+    let jobs = [PairJob::new(0, 1, 1, 1)];
+    let ids = app::storage(&d, "jobs", &jobs[0].words());
+    let layout = SplitLayout::Wide;
+    let base = ["width128", "packed_split", "bench_split_cost"];
+    for variant in ["table", "walk"] {
+        let mut flags = base.to_vec();
+        if variant == "walk" {
+            flags.extend(["path_split", "bench_paths_trace"]);
+        }
+        let lab = Lab {
+            runtime: control(&d, layout, Mode::Fast, &flags),
+            d: d.clone(),
+            q: q.clone(),
+        };
+        let src = prepare(&lab, &shapes, &jobs);
+        let cuts = src.solid.intersections(&ids, 1, src.candidates).unwrap();
+        let split = cuts
+            .corefine_with_options(
+                src.slots,
+                BooleanOptions {
+                    effort: 0.,
+                    layout: Some(layout),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut e = d.create_command_encoder(&Default::default());
+        cuts.encode(&mut e);
+        assert_eq!(app::finish(&d, &q, e, &[cuts.reports()])[4], 2);
+        for round in 0..10 {
+            for step in 0..7u32 {
+                // Only this disposable test plan overrides the visit count.
+                let stop = (round + step) % 7;
+                q.write_buffer(cuts.reports(), 44, bytemuck::bytes_of(&stop));
+                let start = timer.start();
+                let mut e = d.create_command_encoder(&Default::default());
+                let result = split.benchmark_split(&mut e);
+                let report = app::finish(&d, &q, e, &[result]);
+                let timing = timer.stop(&lab, start, true);
+                assert_eq!(report[4], 5);
+                if round != 0 {
+                    println!("COST,{variant},{stop},{:.6}", timing.split);
+                }
+                if round == 0 && stop == 0 {
+                    let raw = read(&lab, &[split.faces()]);
+                    let stride = layout.face_bytes() as usize / 4;
+                    let mut solved = 0;
+                    let mut max = 0;
+                    for r in raw.chunks_exact(stride) {
+                        assert_eq!(r[stride - 2], 1);
+                        if r[stride - 1] != 0 {
+                            solved += 1;
+                            max = max.max(r[stride - 4]);
+                        }
+                    }
+                    println!("SOLVED,{variant},{solved},{max}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, compare cut cycles with full subdivision"]
+fn paths() {
+    measure(
+        [
+            ("table", Mode::Fast, &["width128", "packed_split"][..]),
+            (
+                "rebuild",
+                Mode::Fast,
+                &[
+                    "width128",
+                    "packed_split",
+                    "path_split",
+                    "bench_full_repair",
+                ][..],
+            ),
+            (
+                "direct64",
+                Mode::Fast,
+                &["width64", "packed_split", "path_split"][..],
+            ),
+            ("direct", Mode::Fast, &[][..]),
+            (
+                "direct256",
+                Mode::Fast,
+                &["width256", "packed_split", "path_split"][..],
+            ),
+            ("table", Mode::Verified, &["width128", "packed_split"][..]),
+            ("direct", Mode::Verified, &[][..]),
+        ],
+        &[],
+        false,
+    );
+}
+
+#[test]
 #[ignore = "strict Metal, partition ordered work and cooperate on representative rays"]
 fn lanes() {
     measure(

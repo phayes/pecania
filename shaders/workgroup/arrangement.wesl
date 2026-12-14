@@ -66,6 +66,7 @@ public struct Graph {
     rank: array<u32,VERTICES>,
     @if(!bench_old_graph) before: array<u32,VERTICES>,
     @if(bench_turn_audit) counts: vec2u,
+    @if(bench_split_cost) stop: u32,
 }
 
 // Only split_blocks supplies a grid. Standalone callers can pass
@@ -78,8 +79,8 @@ public struct TurnGrid {
 
 // Lexicographic 3D order is common to every overlapping face. It
 // also orders any collinear chain regardless of the projection axis.
-fn prepare(p: ptr<function,Patch>, g: ptr<function,Graph>, axis: u32,
-           grid: ptr<function,TurnGrid>) -> bool {
+public fn order_points(p: ptr<function,Patch>, g: ptr<function,Graph>,
+                       grid: ptr<function,TurnGrid>) -> bool {
     let n = (*p).n;
     for (var i = 0u; i < n; i++) {
         var j = i;
@@ -105,9 +106,16 @@ fn prepare(p: ptr<function,Patch>, g: ptr<function,Graph>, axis: u32,
         }
         (*g).order[j] = i;
     }
+    for (var i = 0u; i < n; i++) { (*g).rank[(*g).order[i]] = i; }
+    return true;
+}
+
+fn prepare(p: ptr<function,Patch>, g: ptr<function,Graph>, axis: u32,
+           grid: ptr<function,TurnGrid>) -> bool {
+    let n = (*p).n;
+    if !order_points(p,g,grid) { return false; }
     var prefix = 0u;
     for (var i = 0u; i < n; i++) {
-        (*g).rank[(*g).order[i]] = i;
         @if(!bench_old_graph) {
             (*g).before[(*g).order[i]] = prefix;
             prefix |= 1u << (*g).order[i];
@@ -220,7 +228,7 @@ fn opposite(g: ptr<function,Graph>, i: u32, j: u32) -> u32 {
 
 // A permutation-independent score for this triple. It only ranks
 // diagonals. All children still have to pass the original predicates.
-fn quality(p: ptr<function,array<vec3f,VERTICES>>, i: u32, j: u32, k: u32) -> f32 {
+public fn quality(p: ptr<function,array<vec3f,VERTICES>>, i: u32, j: u32, k: u32) -> f32 {
     let a = min(i,min(j,k));
     let c = max(i,max(j,k));
     let frame = triangle_frame((*p)[a],(*p)[i+j+k-a-c],(*p)[c]);
@@ -271,6 +279,7 @@ public fn arrange_grid(p: ptr<function,Patch>, axis: u32, g: ptr<function,Graph>
     let n = (*p).n;
     if n < 3u || n > VERTICES || axis > 2u { return 0u; }
     if !prepare(p,g,axis,grid) { return 0u; }
+    @if(bench_split_cost) if (*g).stop == 3u { return 0u; }
     var boundary = 0u;
     for (var i = 0u; i < n; i++) {
         boundary += u32((*p).masks[i] != 7u);
@@ -288,6 +297,7 @@ public fn arrange_grid(p: ptr<function,Patch>, axis: u32, g: ptr<function,Graph>
         }
     }
     // Complete the graph to a maximal noncrossing straight-line graph.
+    @if(bench_split_cost) if (*g).stop == 4u { return 0u; }
     var degree = 0u;
     for (var i = 0u; i < n; i++) { degree += countOneBits((*g).edges[i]); }
     let target_degree = 2u*(3u*n-3u-boundary);

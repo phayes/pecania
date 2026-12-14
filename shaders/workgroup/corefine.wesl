@@ -282,5 +282,12 @@ public fn corefine(index: u32, surfaces: Prepared, triangles: Surface,
         out.pieces_a = na;
         out.pieces_b = nb;
     }
+    // Stage timings use the visit count as a stop code. Even a full
+    // execution of this instrumented pipeline publishes no split.
+    @if(bench_split_cost) {
+        out.status = RESOURCE;
+        out.pieces_a = 0u;
+        out.pieces_b = 0u;
+    }
     return out;
 }

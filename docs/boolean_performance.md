@@ -254,3 +254,44 @@ on every trial.
 |---|---:|---:|---:|
 | Fast | 26.18 (25.49–30.32) | 28.84 (28.02–48.08) | 104.65 (102.77–122.66) |
 | Verified | 118.83 (117.19–134.95) | 121.09 (119.64–134.95) | 475.17 (470.48–497.06) |
+
+## 3.8d. Open paths and local repair
+
+Run `profile::split_cost` on a disposable plan. Its diagnostic shader
+always returns a resource failure with zero pieces. Change the stop
+code in the input visit counter after the cuts are complete. Within
+one compiled kernel, nine warm GPU medians for the table splitter
+were 1.67 ms through collection, 2.44 through rounding and weights,
+7.51 through the turn table, 8.26 through the constraints, 10.72
+through the diagonals, 12.15 through emission and 15.02 including
+child checks and possible repair. The partial kernels omit some
+stores. Use these cumulative times to locate costs, and measure
+full construction separately.
+
+In `profile::paths`, rebuilding the graph when a rounded triangle
+failed cost **more** than the original arrangement. Of the 187 cut
+faces, 175 succeeded directly. None of those had more than 12 corners.
+[Reusing incident triangles](boolean_cut_paths.md) for repair kept
+the reference diagonal choices and avoided that second construction.
+Two blocks of seven differences gave these medians in milliseconds.
+
+| Split schedule | Fast wall | Fast split | Verified wall |
+|---|---:|---:|---:|
+| Table, 128 | 26.19 | 15.36 | 118.71 |
+| Walk, rebuild on retry, 128 | 31.16 | 20.52 | — |
+| Walk, local repair, 64 | 25.69 | 15.10 | — |
+| Walk, local repair, 128 | 24.35 | 13.77 | 117.30 |
+| Walk, local repair, 256 | 23.20 | 12.57 | — |
+
+The `profile::parallel::paths_batched` run matched the original
+candidate, cut, split, link, label, side and indexed output records
+for all 134 placements in each layout. The compact / wide batch
+totals were 600 / 781 ms with the table, 536 / 650 with local
+repair and 128 lanes, and 553 / 663 at 256. For 32 small boxes,
+20-trial medians were 4.31 / 4.61, 4.36 / 4.68 and 5.54 / 6.09 ms
+respectively. Keep the 128-lane split for both layouts.
+
+The production rerun measured 24.16 ms Fast (23.82–25.72) and
+116.38 ms Verified (115.60–118.99). The diagnostic walk handled
+all 187 cut faces including the 31-corner face when allowed to
+repair against the recorded incident triangles.

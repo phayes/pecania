@@ -129,6 +129,17 @@ fn lanes_batched() {
     ]);
 }
 
+#[test]
+#[ignore = "strict Metal, compare path cells with complete arrangements"]
+fn paths_batched() {
+    compare_batches(&[
+        &["width128", "packed_split"],
+        &["width64", "packed_split", "path_split"],
+        &["width128", "packed_split", "path_split"],
+        &["width256", "packed_split", "path_split"],
+    ]);
+}
+
 fn compare_batches(variants: &[&[&str]; 4]) {
     let (d, q) = super::super::super::super::super::super::device();
     let timer = Timer::new(&d);
@@ -144,16 +155,18 @@ fn compare_batches(variants: &[&[&str]; 4]) {
             q: q.clone(),
         });
         for_batches(&cases, |id, chunk, boxes, shapes, jobs| {
-            let mut reference = None;
+            let mut reference: Option<Vec<u32>> = None;
             let inputs = labs.each_ref().map(|lab| {
                 let mut src = prepare(lab, &shapes, &jobs);
                 src.candidates = chunk.iter().map(|c| c.2).max().unwrap();
                 let (_, record) = batch(lab, &timer, &src, &jobs, layout, true);
                 if let Some(want) = &reference {
-                    assert!(
-                        *want == record,
-                        "{layout:?} batch {id} changed reports or live rows"
-                    );
+                    if *want != record {
+                        let first = record.iter().zip(want).position(|(v, w)| v != w);
+                        panic!(
+                            "{layout:?} batch {id} changed reports or live rows at word {first:?}"
+                        );
+                    }
                 } else {
                     reference = Some(record);
                 }
@@ -193,7 +206,7 @@ fn bitmap_limit() {
     let code = app::shader_features(
         concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
         "kernels::prepared_corefine",
-        &["deferred_quality", "packed_split"],
+        &["deferred_quality", "packed_split", "path_split"],
     );
     let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("row fallback"),

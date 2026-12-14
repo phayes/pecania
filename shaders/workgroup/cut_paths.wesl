@@ -1,0 +1,283 @@
+// The open transverse case. Each boundary interval lies in one cell
+// and every cut path is traversed twice, in opposite directions.
+// Recover the original lexicographic diagonals without a table of
+// all triples. Any unsupported cell falls back to the full arrangement.
+import super::arrangement::{Patch,Graph,Pieces,TurnGrid,VERTICES,PIECES,order_points,quality};
+import super::turn_filter::certified_turn;
+import super::rational::projected_turn;
+
+struct Cell {
+    axis: u32,
+    sign: i32,
+    ring: array<u32,VERTICES>,
+    sorted: array<u32,PIECES>,
+    count: u32,
+}
+
+fn turn(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>, cell: ptr<function,Cell>,
+        i: u32, j: u32, k: u32) -> i32 {
+    if ((*p).masks[i] | (*p).masks[j] | (*p).masks[k]) != 7u { return 0i; }
+    let fast = certified_turn((*grid).xy[i],(*grid).xy[j],(*grid).xy[k]);
+    if fast != 0i { return fast*(*cell).sign; }
+    let s = projected_turn((*p).exact[i],(*p).exact[j],(*p).exact[k],(*cell).axis);
+    return s*(*cell).sign;
+}
+
+fn after(bits: u32, i: u32) -> u32 {
+    let high = bits & (0xfffffffeu << i);
+    return firstTrailingBit(select(bits,high,high != 0u));
+}
+
+// The pivot is the least vertex. Every collinear vertex before the
+// tip therefore blocks the open segment. Test the remaining boundary
+// edges for proper intersection. The caller has checked the pivot wedge.
+fn clear_segment(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<function,TurnGrid>,
+                 cell: ptr<function,Cell>, bits: u32, pivot: u32, tip: u32) -> bool {
+    let i = (*cell).ring[pivot];
+    let j = (*cell).ring[tip];
+    var x = i;
+    var sx = 0i;
+    var pos = after(bits,pivot);
+    for (var step = 0u; step < VERTICES; step++) {
+        if pos == pivot { return true; }
+        let y = (*cell).ring[pos];
+        var sy = 0i;
+        if pos != tip {
+            sy = turn(p,grid,cell,i,j,y);
+            if sy == 0i && (*g).rank[y] < (*g).rank[j] { return false; }
+        }
+        if sx*sy < 0i {
+            let a = turn(p,grid,cell,x,y,i);
+            let b = turn(p,grid,cell,x,y,j);
+            if a*b < 0i { return false; }
+        }
+        x = y;
+        sx = sy;
+        pos = after(bits,pos);
+    }
+    return false;
+}
+
+// The general emitter orders triples by increasing (min, middle, max)
+// then winds the two larger indices to agree with the parent.
+fn append(cell: ptr<function,Cell>, a: u32, b: u32, c: u32) -> bool {
+    let low = min(a,min(b,c));
+    let high = max(a,max(b,c));
+    let mid = a+b+c-low-high;
+    let second = select(select(a,c,low == b),b,low == a);
+    let key = (low << 11u) | (mid << 6u) | (high << 1u) | u32(second == high);
+    var n = (*cell).count;
+    if n == PIECES { return false; }
+    while n > 0u && (*cell).sorted[n-1u] > key {
+        (*cell).sorted[n] = (*cell).sorted[n-1u];
+        n--;
+    }
+    (*cell).sorted[n] = key;
+    (*cell).count++;
+    return true;
+}
+
+// A subpolygon is an ordered subset of the original ring. All legal
+// chords from its lowest-ranked vertex come before any other chord.
+// They cannot cross each other, so splitting on any one of them keeps
+// the reference triangulation. With no legal chord the pivot is an ear
+// in every triangulation. Each split preserves sum(size - 2).
+fn fill(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<function,TurnGrid>,
+        cell: ptr<function,Cell>, size: u32) -> bool {
+    var stack: array<u32,VERTICES>;
+    stack[0] = 0xffffffffu >> (32u-size);
+    var top = 1u;
+    for (var step = 0u; step < 2u*VERTICES && top > 0u; step++) {
+        top--;
+        let bits = stack[top];
+        var pivot = firstTrailingBit(bits);
+        var rest = bits;
+        while rest != 0u {
+            let v = firstTrailingBit(rest);
+            if (*g).rank[(*cell).ring[v]] < (*g).rank[(*cell).ring[pivot]] { pivot = v; }
+            rest &= rest-1u;
+        }
+        let v = (*cell).ring[pivot];
+        let next = after(bits,pivot);
+        let below = bits & ((1u << pivot)-1u);
+        let prev = firstLeadingBit(select(bits,below,below != 0u));
+        let a = (*cell).ring[next];
+        let b = (*cell).ring[prev];
+        if turn(p,grid,cell,v,a,b) <= 0i { return false; }
+        var arc = (1u << pivot) | (1u << next);
+        var pos = after(bits,next);
+        var divided = false;
+        for (var k = 0u; k < size && pos != prev; k++) {
+            let c = (*cell).ring[pos];
+            if turn(p,grid,cell,v,a,c) > 0i && turn(p,grid,cell,v,c,b) > 0i &&
+                clear_segment(p,g,grid,cell,bits,pivot,pos) {
+                if top+1u >= VERTICES { return false; }
+                stack[top] = arc | (1u << pos);
+                stack[top+1u] = (bits & ~arc) | (1u << pivot);
+                top += 2u;
+                divided = true;
+                break;
+            }
+            arc |= 1u << pos;
+            pos = after(bits,pos);
+        }
+        if !divided {
+            if !append(cell,v,a,b) { return false; }
+            if countOneBits(bits) > 3u {
+                stack[top] = bits & ~(1u << pivot);
+                top++;
+            }
+        }
+    }
+    return top == 0u;
+}
+
+// Build the boundary in parent winding, then consume each directed
+// boundary edge exactly once. A terminal entered from the boundary
+// continues along its constraint. One entered from a cut turns onto
+// the next boundary edge. Skip holes, branches and corner contacts.
+public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<function,TurnGrid>,
+                axis: u32, sign: i32, pieces: ptr<function,Pieces>) -> bool {
+    let n = (*p).n;
+    if n < 5u || n > VERTICES || !(*grid).enabled { return false; }
+    var boundary = 7u;
+    for (var i = 0u; i < n; i++) {
+        let mask = (*p).masks[i];
+        let degree = countOneBits((*p).required[i]);
+        if i < 3u {
+            if degree != 0u { return false; }
+        } else if mask == 7u {
+            if degree != 2u { return false; }
+        } else {
+            if degree != 1u || countOneBits(mask) != 2u { return false; }
+            let j = firstTrailingBit((*p).required[i]);
+            if j >= n || (mask | (*p).masks[j]) != 7u { return false; }
+            boundary |= 1u << i;
+        }
+    }
+    if boundary == 7u || !order_points(p,g,grid) { return false; }
+    var forward: array<u32,VERTICES>;
+    for (var i = 0u; i < 3u; i++) {
+        let j = (i+1u)%3u;
+        let mask = (1u << i) | (1u << j);
+        let reverse = (*g).rank[i] > (*g).rank[j];
+        var a = i;
+        for (var k = 0u; k < n; k++) {
+            let b = (*g).order[select(k,n-1u-k,reverse)];
+            if (*p).masks[b] == mask {
+                forward[a] = b;
+                a = b;
+            }
+        }
+        forward[a] = j;
+    }
+    var cell: Cell;
+    cell.axis = axis;
+    cell.sign = sign;
+    let expected = 2u*n-2u-countOneBits(boundary);
+    var open = boundary;
+    for (var loop_id = 0u; loop_id < n && open != 0u; loop_id++) {
+        let start = firstTrailingBit(open);
+        var v = start;
+        var edge = true;
+        var previous = 0u;
+        var used = 0u;
+        var size = 0u;
+        loop {
+            if v >= n || size >= n || (used & (1u << v)) != 0u { return false; }
+            used |= 1u << v;
+            cell.ring[size] = v;
+            size++;
+            let u = v;
+            if edge {
+                if (open & (1u << u)) == 0u { return false; }
+                open &= ~(1u << u);
+                v = forward[u];
+                edge = (*p).required[v] == 0u;
+            } else {
+                var chain = (*p).required[u];
+                if (*p).masks[u] == 7u { chain &= ~(1u << previous); }
+                if countOneBits(chain) != 1u { return false; }
+                v = firstTrailingBit(chain);
+                edge = (boundary & (1u << v)) != 0u;
+            }
+            previous = u;
+            if v == start && edge { break; }
+        }
+        if size < 3u || !fill(p,g,grid,&cell,size) { return false; }
+    }
+    if open != 0u || cell.count != expected { return false; }
+    write_pieces(p,&cell,pieces);
+    return true;
+}
+
+fn write_pieces(p: ptr<function,Patch>, cell: ptr<function,Cell>, pieces: ptr<function,Pieces>) {
+    for (var k = 0u; k < (*cell).count; k++) {
+        let key = (*cell).sorted[k];
+        let a = key >> 11u;
+        let mid = (key >> 6u) & 31u;
+        let hi = (key >> 1u) & 31u;
+        let b = select(mid,hi,(key & 1u) != 0u);
+        let c = mid+hi-b;
+        let flags = (((*p).required[a] >> b) & 1u)
+                  | ((((*p).required[b] >> c) & 1u) << 1u)
+                  | ((((*p).required[c] >> a) & 1u) << 2u);
+        (*pieces).triangles[k] = vec4u(a,b,c,flags);
+    }
+    (*pieces).count = (*cell).count;
+}
+
+// The path walker leaves the full sign table unused. Reuse each
+// directed entry for the incident triangle and its opposite corner.
+// Store in parent winding. A zero word denotes the outside.
+fn install(g: ptr<function,Graph>, pieces: ptr<function,Pieces>,
+           id: u32, i: u32, j: u32, k: u32) {
+    let ref_id = (id+1u) << 5u;
+    (*g).left[VERTICES*i+j] = ref_id | k;
+    (*g).left[VERTICES*j+k] = ref_id | i;
+    (*g).left[VERTICES*k+i] = ref_id | j;
+    (*pieces).triangles[id] = vec4u(i,j,k,0u);
+}
+
+// Same four sweeps, rank order, exact convexity and strict score as
+// arrangement::repair. Query only the two incident triangles.
+public fn repair_paths(p: ptr<function,Patch>, g: ptr<function,Graph>,
+        grid: ptr<function,TurnGrid>, xyz: ptr<function,array<vec3f,VERTICES>>,
+        axis: u32, sign: i32, pieces: ptr<function,Pieces>) {
+    var cell: Cell;
+    cell.axis = axis;
+    cell.sign = sign;
+    for (var id = 0u; id < (*pieces).count; id++) {
+        let v = (*pieces).triangles[id];
+        install(g,pieces,id,v.x,v.y,v.z);
+    }
+    let n = (*p).n;
+    for (var sweep = 0u; sweep < 4u; sweep++) {
+        var changed = false;
+        for (var u = 0u; u < n; u++) {
+            let i = (*g).order[u];
+            for (var v = u+1u; v < n; v++) {
+                let j = (*g).order[v];
+                let a = (*g).left[VERTICES*i+j];
+                let b = (*g).left[VERTICES*j+i];
+                if a == 0u || b == 0u || ((*p).required[i] & (1u << j)) != 0u { continue; }
+                let k = a & 31u;
+                let l = b & 31u;
+                if turn(p,grid,&cell,k,l,j) <= 0i || turn(p,grid,&cell,l,k,i) <= 0i { continue; }
+                let prior = min(quality(xyz,i,j,k),quality(xyz,j,i,l));
+                if min(quality(xyz,k,l,j),quality(xyz,l,k,i)) <= prior { continue; }
+                (*g).left[VERTICES*i+j] = 0u;
+                (*g).left[VERTICES*j+i] = 0u;
+                install(g,pieces,(a >> 5u)-1u,k,l,j);
+                install(g,pieces,(b >> 5u)-1u,l,k,i);
+                changed = true;
+            }
+        }
+        if !changed { break; }
+    }
+    for (var id = 0u; id < (*pieces).count; id++) {
+        let v = (*pieces).triangles[id];
+        _ = append(&cell,v.x,v.y,v.z);
+    }
+    write_pieces(p,&cell,pieces);
+}

@@ -11,6 +11,12 @@ import super::pair::{Candidates,PairReport};
 import super::intersection::{CUT_UNRESOLVED,CUT_AREA};
 import super::cuts::{Cuts,linked,EDGE_ID};
 import super::arrangement::{Patch,Graph,TurnGrid,include_cut,arrange_grid,repair,emit,VERTICES,PIECES};
+@if(path_split)
+import super::arrangement::Pieces;
+@if(path_split)
+import super::cut_paths::paths;
+@if(path_split && !bench_full_repair)
+import super::cut_paths::repair_paths;
 import super::turn_filter::{exponent,truncate_point,cell_shift,cell};
 @if(compact_first)
 import super::arrangement::{WIDE_VERTICES,WIDE_PIECES};
@@ -22,6 +28,11 @@ public const TOO_DENSE = 2u;
 public const BAD_CONSTRAINT = 3u;
 public const PRECISION = 4u;
 public const WEIGHTS = 5u;
+
+// Retiling reads the full graph's sign masks. The path repair uses
+// that same allocation for incident triangles instead.
+@if(path_split && bench_retile)
+const_assert false;
 
 public struct Corner {
     position: vec3f,
@@ -249,12 +260,19 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     let gathered = collect(&p,side,face,r,ids,cuts,&shared_cell,blocks);
     if gathered != SPLIT_OK { return failed(gathered); }
     var out: FaceSplit;
+    @if(bench_split_cost)
+    if r.visits == 1u {
+        out.status = SPLIT_OK;
+        out.vertices = p.n;
+        return out;
+    }
     let status = materialize(&out,&p,r.units,t);
     @if(bench_split_trace)
     if status == PRECISION { return precision_failure(1u+out.reserved); }
     if status != SPLIT_OK { return failed(status); }
     out.vertices = p.n;
     out.status = SPLIT_OK;
+    @if(bench_split_cost) if r.visits == 2u { return out; }
     if p.n == 3u {
         // Preserve source order and avoid wide predicates away from cuts.
         var flags = 0u;
@@ -287,17 +305,30 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     // Try a different set of unconstrained diagonals only when the
     // initial patch fails. Coplanar cells must agree across operands.
     var g: Graph;
+    @if(bench_split_cost) { g.stop = r.visits; }
     var cells: TurnGrid;
     @if(!bench_exact_turns)
     { turn_grid(&out,axis,&cells); }
-    let expected = arrange_grid(&p,axis,&g,&cells);
+    @if(path_split) var direct: Pieces;
+    @if(path_split) let ready = !shared_cell && paths(&p,&g,&cells,axis,sign,&direct);
+    @if(!path_split) let expected = arrange_grid(&p,axis,&g,&cells);
+    @if(path_split) var expected = 0u;
+    @if(path_split) if !ready { expected = arrange_grid(&p,axis,&g,&cells); }
+    @if(bench_split_cost)
+    if r.visits >= 3u && r.visits <= 5u {
+        for (var k = 0u; k < p.n; k++) { out.reserved ^= g.edges[k] ^ g.left[VERTICES*k]; }
+        return out;
+    }
     @if(!bench_retile) let attempts=2u;
     @if(bench_retile) let attempts=3u;
     for (var attempt = 0u; attempt < attempts; attempt++) {
-        let pieces = emit(&g,p.n,expected);
+        @if(path_split) var pieces = direct;
+        @if(path_split) if expected != 0u || !ready { pieces = emit(&g,p.n,expected); }
+        @if(!path_split) let pieces = emit(&g,p.n,expected);
         @if(bench_thin_trace)
         var thin = 0u;
         if pieces.count == 0u { return failed(BAD_CONSTRAINT); }
+        @if(bench_split_cost) if r.visits == 6u { out.count = pieces.count; return out; }
         var fault = 0u;
         @if(bench_split_trace)
         var fixed = 0u;
@@ -354,6 +385,8 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         }
         if fault == 0u {
             out.count = pieces.count;
+            @if(bench_paths_trace)
+            { out.reserved = u32(ready)*(1u+attempt); }
             @if(bench_turn_audit)
             { out.reserved = g.counts.x | (g.counts.y << 16u); }
             @if(bench_thin_trace)
@@ -365,6 +398,14 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         if attempt == 0u && !shared_cell && p.n >= 5u {
             var xyz: array<vec3f,VERTICES>;
             for (var i = 0u; i < p.n; i++) { xyz[i] = out.corners[i].position; }
+            @if(path_split && !bench_full_repair) if ready {
+                repair_paths(&p,&g,&cells,&xyz,axis,sign,&direct);
+                continue;
+            }
+            @if(path_split && bench_full_repair) if ready {
+                expected = arrange_grid(&p,axis,&g,&cells);
+                if expected == 0u { return failed(BAD_CONSTRAINT); }
+            }
             repair(&g,p.n,&xyz);
             continue;
         }
