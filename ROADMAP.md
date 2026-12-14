@@ -427,18 +427,34 @@ reasoning, the open decisions and what "done" means for each phase.
   [known issues](#the-slow-cavity-migration-test).
 
 [niffer](https://github.com/phayes/niffer) tests WESL functions in
-`tests/niffer/` at 1, 3, 64, 128 and 256 lanes. [Its configuration](niffer.toml)
-resolves both dependencies from Cargo. Run `niffer check` to compile the
+`tests/niffer/` at 1, 3, 64, 128 and 256 lanes. [The WESL manifest](wesl.toml)
+points to sibling Nibe and workgroup checkouts. Run `niffer check` to compile the
 tests and `niffer test` to execute them.
 
-The existing GPU tests stay in Rust. A niffer 0.1.0 test is one workgroup
-over `u32` buffers that start as one repeated word, and its result is a
-returned value. Each existing GPU test needs at least one thing outside
-that: host data uploaded to buffers, several workgroups or passes driven by
-the Rust host API, whole buffers compared with a CPU model, or a Rust error
-path. niffer also cannot attach a buffer to a binding that a library module
-declares, such as `topology::patch_map`'s `maps`, so the legacy modules with
-their own bindings cannot be tested through it.
+### Proposed WESL-first cleanup
+
+1. **Move shader assertions to Niffer.** Start with projection, grid
+   predicates and quadrics. Preserve independent reference results as
+   small fixtures before deleting Rust models. Extend the existing WESL
+   tests where they already cover part of a case. Use `@buffer`, `@setup`
+   and `@dispatch` for construction, edits and validation across passes.
+   Delete duplicate Rust cases as each replacement passes on the GPU.
+2. **Separate allocation from construction.** Make `BatchLayout::empty`
+   compute offsets and scratch sizes from capacities without `BatchPlan`.
+   Switch examples and host tests to `GpuBatch::allocate_empty`,
+   `TriangleBuilder` and GPU validation. Check build failures before use.
+3. **Remove CPU mesh processing.** Drop `Batch`, `MeshView`, relation
+   building, CPU topology validation and traversal. Keep layout checks,
+   buffer management, dispatch and report decoding in optional Rust bindings.
+   The frozen patch runtime depends on `Mesh` and `MeshBuilder`. Retiring
+   it with the CPU API would supersede the Phase 4 retention rule above.
+   Check shader imports before pruning patch modules.
+4. **Simplify packaging and verification.** Make the WESL package the
+   default build. Keep Rust coverage for package linkage, binding layouts,
+   submission and readback. Move compatible consumer shaders to Niffer's
+   `[compile]` checks. Preserve feature-specific checks and Tint validation.
+   Replace the hard-coded Rust harness count in `tools/check.py` as cases
+   migrate, and remove obsolete examples, benchmarks and documentation.
 
 ### Refactor phase 1 — Workgroup-tier core, flips: complete on Metal
 

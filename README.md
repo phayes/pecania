@@ -2156,22 +2156,21 @@ cargo test --locked --all-features --doc
 The GPU suite runs in release mode. A debug build makes the
 [migration tests](ROADMAP.md#the-slow-cavity-migration-test) impractically slow.
 
-Tests of single WESL functions live in `tests/niffer/` and run with
-[niffer](https://github.com/phayes/niffer), which is installed from its own
-checkout with `cargo install --path .`. The [launcher](tools/run_niffer.py)
-uses Cargo's locked dependencies and finds Nibe's shaders at its
-repository root, two levels above the crate. Each `test_*` function in a
-`*.test.wesl` file states its expected return value with `@expects(...)`;
-[`niffer.toml`](niffer.toml) holds the settings. Use these for functions that
-take their buffers as arguments or use none. The tests of the Rust API, which
-upload meshes and compare results with CPU models, stay in Rust.
+Shader tests live in `tests/niffer/`. Install [Niffer](https://github.com/phayes/niffer)
+from its checkout with `cargo install --path .`. Clone [Nibe](https://github.com/phayes/nibe)
+and [workgroup](https://github.com/phayes/workgroup) alongside MOPMesh as
+`../nibe` and `../workgroup`. Niffer reads those paths from [`wesl.toml`](wesl.toml)
+and uses each checkout's shader root. Cargo builds still use the versions
+in `Cargo.lock`, which can differ from local sources.
+
+Each `test_*` function in a `*.test.wesl` file states its expected return value
+with `@expects(...)`. [`niffer.toml`](niffer.toml) holds the test settings.
+Use Niffer for shader behavior and Rust for host API checks such as
+buffer binding and asynchronous readback.
 
 ```sh
-python3 tools/run_niffer.py check   # compile the WESL tests without a GPU
-```
-
-```sh
-python3 tools/run_niffer.py test    # run them on the GPU
+niffer check   # compile the WESL tests without a GPU
+niffer test    # run them on the GPU
 ```
 
 See the [roadmap](ROADMAP.md) for priorities, the [technical design](MOPMesh_Technical_Design.md)

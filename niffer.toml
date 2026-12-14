@@ -1,7 +1,6 @@
 # Settings for niffer (https://github.com/phayes/niffer), which runs the WESL
 # function tests under `tests/niffer/` on a GPU. Run `niffer check` to compile
-# them and `niffer test` to run them. The library's source root comes from
-# `wesl.toml`.
+# them and `niffer test` to run them. Source paths come from `wesl.toml`.
 
 # Tests import library functions with the prefix `mopmesh::`.
 [library]
@@ -10,11 +9,6 @@ name = "mopmesh"
 # Test files live outside `shaders/`, which is packaged whole for consumers.
 [tests]
 dirs = ["tests/niffer"]
-
-# Test the same shader packages that Cargo links into the runtime.
-[packages]
-nibe_gpu = { cargo = "nibe_gpu" }
-workgroup = { cargo = "workgroup" }
 
 # Lane tests run at every size listed. No larger optional sizes: 256 lanes is
 # the most one workgroup holds at WebGPU's default limits.
