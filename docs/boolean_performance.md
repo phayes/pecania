@@ -2324,3 +2324,72 @@ ranked staged result in both modes for all four operations. On the
 mixed analytic jobs, changing diagonals changed two contact counts
 (2,496 to 2,416 and 6,448 to 6,048) and two classification test
 counts (62 to 58 and 87 to 81). The remaining report fields agreed.
+
+## Classify unseeded shells in one-shot experiments
+
+The original transverse experiment needs a vote from a cut on every
+connected component. CGAL classifies patches without enough local
+information using a side query. Manifold rejects points outside
+the solid bounds before winding queries. Trueform seeds a domain
+and propagates inclusion to its neighbors. Try one symbolic parity
+probe per untouched component without votes. The highest original
+face ID wins a deterministic atomic election after seeding ends.
+Conflicting votes remain failures. Reuse the existing traversal over
+the opposite prepared surface. No additional bindings are required.
+
+Only `bench_unseeded` inside the experimental one-shot shader
+enables these probes. Reject point or area contacts before probing.
+On a mixed job, require a gap between **every** unseeded face box
+and **every** parent of a cut face on both operands. Those parent
+boxes enclose all their rounded children. The additional margin is
+eight representable steps on each side. This is conservative and
+makes no allowance for early welding, automatic movement or extra
+cleanup. A separation failure calls for full subdivision. No general
+embedding, output validation or equivalence guarantee follows.
+
+With `bench_gap_labels`, zero contacts and a strict gap greater than
+16 steps between the two BVH root boxes also allow skipping unions
+and queries. At a smaller gap with zero cuts there are no moving
+faces and both component probes still run. The bypass only applies
+to classification. Discovery and subdivision remain in these timings.
+
+Use `profile::fusion::early::component_guards` to test nested,
+mixed and disconnected shells, cavities, stale inputs, touching,
+very small gaps and capacity failures. The lane-local limits are
+262,144 each for node visits, candidate tests and clearance scan
+rows. A limit, ambiguous crossing or inconsistent component cancels
+the whole job with zero published counts. Work limits can depend
+on lane count. The private report records queries and triangle
+tests. It does not distinguish budget exhaustion from ambiguity.
+The caller gets no reusable classification.
+
+Across 134 placements and four operations, compare to the original
+lexicographic Fast results. The first version without clearance
+restored 88 of 148 missing matches. With clearance, 40 survive.
+An overlapping box does not establish that anything actually moved.
+Prefer the conservative refusal here.
+
+| Experimental one-shot | Compact | Wide |
+|---|---:|---:|
+| Both paths emitted | 320 | 384 |
+| Only the complete Fast path emitted | 44 | 64 |
+| Only the one-shot path emitted | 4 | 8 |
+| Neither emitted | 168 | 80 |
+| One-shot passed all seven checks | 214 | 242 |
+| One-shot failed quality alone | 110 | 150 |
+
+There were no unresolved checks, lost successes or lost diagnostic
+flags on common outputs. All 32 box controls also passed in each
+layout. The 40 gains each needed one probe. Independent integer
+triangle tests and region audits found no far discrepancies over
+7,756 samples, and 148 differences in the same number of near
+samples. Audit the 12 one-shot outputs refused by the original
+Fast control separately. They all failed quality, with no far and
+84 near mismatches out of 2,364 samples in each band. They are
+not a gain in usable coverage.
+
+On the locked bunny and teapot the new checks run even though no
+extra component needs seeding. Two 16-sample subtraction runs with
+256 lanes, subgroups, fine cut ranges and cached rounding cost
+5.70 and 5.75 ms without the probes and 5.95 and 5.81 with them.
+This is a coverage experiment. Keep it out of the default pipeline.

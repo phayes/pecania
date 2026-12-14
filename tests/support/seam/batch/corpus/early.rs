@@ -383,6 +383,10 @@ fn ear_recovery_batches() {
     selected_batches("EAR_RETRY_BATCH", RETRY);
 }
 
+// A Result starts with two 16-word reports before ClassificationReport.
+const PROBE_COUNT: usize = 32 + 9;
+const PROBE_TESTS: usize = 32 + 12;
+
 fn selected_batches(tag: &str, flags: &[&str]) {
     use super::super::super::super::differences::{corpus_cases, for_batches};
     if std::env::var_os("MOPMESH_CORPUS").is_none() {
@@ -392,9 +396,18 @@ fn selected_batches(tag: &str, flags: &[&str]) {
     let lab = device();
     for layout in [SplitLayout::Compact, SplitLayout::Wide] {
         let early = selected(&lab, layout, flags);
-        let original = flags
-            .contains(&"bench_ear_retry")
-            .then(|| selected(&lab, layout, &[]));
+        let original = flags.contains(&"bench_ear_retry").then(|| {
+            if flags.contains(&"bench_unseeded") {
+                let base = flags
+                    .iter()
+                    .copied()
+                    .filter(|f| !matches!(*f, "bench_unseeded" | "bench_gap_labels"))
+                    .collect::<Vec<_>>();
+                selected(&lab, layout, &base)
+            } else {
+                selected(&lab, layout, &[])
+            }
+        });
         let full = Kernels::new(&lab, layout, true, 256);
         let mut summary = [[0u32; 10]; 4];
         let stride = layout.face_bytes() as usize / 4;
@@ -437,7 +450,13 @@ fn selected_batches(tag: &str, flags: &[&str]) {
                     if let Some(previous) = &control {
                         let prior = &previous[RESULT * i..][..RESULT];
                         assert_eq!(&prior[..4], &jobs[i].words());
-                        if admitted {
+                        if flags.contains(&"bench_unseeded") {
+                            assert!(
+                                ok || prior[53] != 2,
+                                "lost {} {layout:?} {op:?}",
+                                chunk[i].0
+                            );
+                        } else if admitted {
                             assert_eq!(ok, prior[53] == 2, "{layout:?} {op:?} {}", chunk[i].0);
                         }
                     }
@@ -469,6 +488,44 @@ fn selected_batches(tag: &str, flags: &[&str]) {
                     let quality = check[i];
                     assert_eq!(&counts[i * 2..][..2], &[r[56], r[55]]);
                     assert_eq!((quality.vertices, quality.faces), (r[56], r[55]));
+                    if flags.contains(&"bench_unseeded") {
+                        assert_eq!(quality.unresolved, Checks::empty());
+                        assert!(!quality.failed.intersects(Checks::SOLID));
+                        let prior = &control.as_ref().unwrap()[i * RESULT..][..RESULT];
+                        if prior[53] != 2 || !admitted {
+                            let ids = read(&lab, &[&b.indices]);
+                            let shape = Shape {
+                                xyz: right[12 * i * cap as usize..][..4 * r[56] as usize]
+                                    .as_chunks::<4>()
+                                    .0
+                                    .iter()
+                                    .map(|p| p.map(f32::from_bits))
+                                    .collect(),
+                                faces: ids[3 * i * cap as usize..][..3 * r[55] as usize]
+                                    .as_chunks::<3>()
+                                    .0
+                                    .to_vec(),
+                            };
+                            sat::check(&shape);
+                            let [lhs, rhs] = &chunk[i].1;
+                            let check = sat::audit::audit(lhs, rhs, &shape, op).unwrap();
+                            println!(
+                                "PROBED,{layout:?},{op:?},{},{admitted},{},{},{},{},{},{},{},{},{},{}",
+                                prior[53] != 2,
+                                r[PROBE_COUNT],
+                                r[PROBE_TESTS],
+                                check.probes,
+                                check.missed,
+                                check.near_probes,
+                                check.near_missed,
+                                check.ambiguous,
+                                chunk[i].0,
+                                quality.failed.bits(),
+                                d[20]
+                            );
+                            assert!(check.agrees_at_far_samples(), "{check:?}");
+                        }
+                    }
                     stats[4] += u32::from(quality.passed().contains(Checks::ALL));
                     stats[5] += u32::from(quality.failed.intersects(Checks::SOLID));
                     stats[6] += u32::from(quality.failed.intersects(Checks::QUALITY));
@@ -480,6 +537,9 @@ fn selected_batches(tag: &str, flags: &[&str]) {
                             quality.failed, quality.unresolved
                         );
                         continue;
+                    }
+                    if flags.contains(&"bench_unseeded") {
+                        assert!(quality.passed().contains(baseline[i].passed()));
                     }
                     if (baseline[i].passed().bits() & !quality.passed().bits()) != 0 {
                         stats[9] += 1;
@@ -949,4 +1009,224 @@ fn row_side_limits() {
             }
         }
     }
+}
+
+#[test]
+#[ignore = "strict Metal, missing votes, whole-surface gaps and nested shells"]
+fn component_guards() {
+    let lab = device();
+    let block = |lo, hi| Shape::default().block(lo, hi, false);
+    let shifted = |steps| f32::from_bits(10f32.to_bits() + steps);
+    let a = block([8.; 3], [10.; 3]);
+    let extra = a.clone().block([15.; 3], [16.; 3], false);
+    let mixed = a.clone().block([10.25; 3], [10.5; 3], false);
+    let near = a
+        .clone()
+        .block([shifted(1), 9.5, 9.5], [10.5, 9.75, 9.75], false);
+    // A separate component of A lies just inside a cut parent of B,
+    // with ample space to every parent of A. Exercise both orders.
+    let inside_y = f32::from_bits(8.8125f32.to_bits() + 1);
+    let cross = a
+        .clone()
+        .block([10.25, inside_y, 9.5], [10.5, 9.125, 9.75], false);
+    let mut cavity = a.clone().block([8.125; 3], [8.75; 3], false);
+    for face in &mut cavity.faces[12..] {
+        face.swap(1, 2);
+    }
+    let shapes = [
+        a,
+        block([8.3125, 8.8125, 9.3125], [11.25, 11.625, 10.875]),
+        block([8.25; 3], [8.5; 3]),
+        block([12.; 3], [13.; 3]),
+        extra,
+        block([10., 8., 8.], [11., 10., 10.]),
+        block([shifted(16), 8., 8.], [11., 10., 10.]),
+        block([shifted(17), 8., 8.], [11., 10., 10.]),
+        block([shifted(1), 8., 8.], [11., 10., 10.]),
+        mixed,
+        cavity,
+        near,
+        block([10.; 3], [11.; 3]),
+        block([10., 10., 8.], [11., 11., 10.]),
+        cross,
+    ];
+    let jobs = [
+        PairJob::new(0, 2, 1, 1),
+        PairJob::new(0, 1, 1, 1),
+        PairJob::new(0, 3, 1, 1),
+        PairJob::new(0, 1, 2, 1),
+        PairJob::new(4, 1, 1, 1),
+        PairJob::new(0, 0, 1, 1),
+        PairJob::new(2, 0, 1, 1),
+        PairJob::new(0, 5, 1, 1),
+        PairJob::new(0, 6, 1, 1),
+        PairJob::new(0, 7, 1, 1),
+        PairJob::new(0, 8, 1, 1),
+        PairJob::new(9, 1, 1, 1),
+        PairJob::new(1, 9, 1, 1),
+        PairJob::new(10, 2, 1, 1),
+        PairJob::new(11, 1, 1, 1),
+        PairJob::new(0, 12, 1, 1),
+        PairJob::new(0, 13, 1, 1),
+        PairJob::new(14, 1, 1, 1),
+        PairJob::new(1, 14, 1, 1),
+    ];
+    let src = prepare(&lab, &shapes, &jobs);
+    for layout in [SplitLayout::Compact, SplitLayout::Wide] {
+        let full =
+            Kernels::with_features(&lab, layout, true, 256, &["local_links", "fine_cut_ranges"]);
+        let base = [RETRY, &["bench_unseeded", "fine_cut_ranges"]].concat();
+        let trials = [
+            &[][..],
+            &["bench_gap_labels"][..],
+            &["bench_gap_labels", "bench_no_queries"][..],
+            &["bench_gap_labels", "bench_row_sides"][..],
+            &["bench_gap_labels", "bench_row_sides", "bench_row_sizes"][..],
+            &["bench_gap_labels", "bench_no_tests"][..],
+            &["bench_gap_labels", "bench_short_clearance"][..],
+        ]
+        .map(|extra| selected(&lab, layout, &[base.as_slice(), extra].concat()));
+        let p = Pair::new(&lab, &src, &jobs, layout);
+        let run = |k: &Kernels, op: Op, cap: u32| {
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            let out = p.encode(&lab, k, &mut e, op, cap, None);
+            app::finish(
+                &lab.d,
+                &lab.q,
+                e,
+                &[
+                    &out.reports,
+                    &out.counts,
+                    &out.positions,
+                    &out.indices,
+                    &out.origins,
+                ],
+            )
+        };
+        for op in OPS {
+            const CAP: usize = 96;
+            let old = run(&full, op, CAP as u32);
+            let mut needs_test = vec![false; jobs.len()];
+            let short = run(&trials[1], op, 1);
+            assert!(
+                short[RESULT * jobs.len()..][..2 * jobs.len()]
+                    .iter()
+                    .all(|&v| v == 0)
+            );
+            for (t, k) in trials.iter().enumerate() {
+                for i in [8, 11, 12] {
+                    let b = &p.bindings[i];
+                    lab.q.write_buffer(b, 0, &vec![0xff; b.size() as usize]);
+                }
+                let result = run(k, op, CAP as u32);
+                let (reports, mesh) = result.split_at(RESULT * jobs.len());
+                let prior = &old[reports.len()..];
+                for (i, r) in reports.as_chunks::<RESULT>().0.iter().enumerate() {
+                    let disjoint = t != 0 && matches!(i, 2 | 9);
+                    let seeded = i == 1;
+                    if t == 1 {
+                        needs_test[i] = r[PROBE_TESTS] > 0;
+                        if matches!(i, 0 | 6 | 11..=13) {
+                            assert!(needs_test[i]);
+                        }
+                    }
+                    if matches!(i, 14 | 17 | 18) {
+                        assert_eq!(r[20], 0x53454c31, "job {i} must reach clearance");
+                    }
+                    let allowed = !matches!(i, 3 | 5 | 7 | 14..=18)
+                        && (t != 2 || disjoint || seeded)
+                        && (t != 5 || !needs_test[i])
+                        && (t != 6 || !matches!(i, 4 | 11 | 12));
+                    assert_eq!(&r[..4], &jobs[i].words());
+                    assert_ne!(r[36], 1);
+                    assert_eq!(r[53] == 2, allowed, "{layout:?} {op:?} t{t} i{i} {r:?}");
+                    if !allowed {
+                        assert_eq!(mesh[2 * i..][..2], [0, 0]);
+                        continue;
+                    }
+                    let reference = &old[RESULT * i..][..RESULT];
+                    assert_eq!(r[48..64], reference[48..64]);
+                    assert_eq!(
+                        r[PROBE_COUNT],
+                        if disjoint || seeded {
+                            0
+                        } else if matches!(i, 4 | 11 | 12) {
+                            1
+                        } else if i == 13 {
+                            3
+                        } else {
+                            2
+                        }
+                    );
+                    assert_eq!(mesh[2 * i..][..2], prior[2 * i..][..2]);
+                    let (v, f) = (r[56] as usize, r[55] as usize);
+                    if matches!(i, 1 | 4 | 11 | 12) {
+                        let words = |raw: &[u32]| {
+                            let mut pts = raw[2 * jobs.len() + 12 * CAP * i..][..4 * v]
+                                .as_chunks::<4>()
+                                .0
+                                .to_vec();
+                            pts.sort_unstable();
+                            pts
+                        };
+                        assert_eq!(words(mesh), words(prior));
+                        let ix = 2 * jobs.len() + 12 * CAP * jobs.len() + 3 * CAP * i;
+                        let shape = Shape {
+                            xyz: mesh[2 * jobs.len() + 12 * CAP * i..][..4 * v]
+                                .as_chunks::<4>()
+                                .0
+                                .iter()
+                                .map(|p| p.map(f32::from_bits))
+                                .collect(),
+                            faces: mesh[ix..][..3 * f].as_chunks::<3>().0.to_vec(),
+                        };
+                        sat::check(&shape);
+                        let sample = sat::audit::audit(
+                            &shapes[r[0] as usize],
+                            &shapes[r[1] as usize],
+                            &shape,
+                            op,
+                        )
+                        .unwrap();
+                        assert!(sample.agrees_at_far_samples(), "{sample:?}");
+                    } else {
+                        let mut offset = 2 * jobs.len();
+                        for (stride, n) in [(12 * CAP, 4 * v), (3 * CAP, 3 * f), (CAP, f)] {
+                            let first = offset + i * stride;
+                            assert_eq!(mesh[first..][..n], prior[first..][..n]);
+                            offset += jobs.len() * stride;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, timing and checks on the original intersecting pair"]
+fn component_cost() {
+    for (tag, extra) in [
+        ("BASE", &[][..]),
+        ("PROBE", &["bench_unseeded", "bench_gap_labels"][..]),
+    ] {
+        let flags = [
+            RETRY,
+            &["subgroups", "fine_cut_ranges", "bench_cache_rounding"][..],
+            extra,
+        ]
+        .concat();
+        compare_selected(&format!("EARLY_COMPONENT_{tag}"), &flags);
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, component recovery on all selected solids"]
+fn component_batches() {
+    let flags = [
+        RETRY,
+        &["fine_cut_ranges", "bench_unseeded", "bench_gap_labels"],
+    ]
+    .concat();
+    selected_batches("COMPONENT_BATCH", &flags);
 }

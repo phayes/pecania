@@ -72,7 +72,7 @@ public fn prepare_pair(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Su
     return workgroupUniformLoad(&result.pair);
 }
 
-// Isolated cost experiment. Only transverse, fully seeded jobs,
+// Isolated cost experiment. Only transverse or untouched components,
 // without independent embedding, linking or validation.
 @if(bench_first_only)
 fn selected_pair(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Surface,
@@ -93,7 +93,7 @@ fn selected_pair(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Surface,
     if ctx.index == 0u { result.pair.refinement = split; }
     storageBarrier();
     let partial = workgroupUniformLoad(&result.pair.refinement);
-    let selected = mark_originals(partial,faces,temp,sides,op,ctx);
+    let selected = mark_originals(partial,faces,temp,sides,op,surfaces,triangles,nodes,resolved,ctx);
     if ctx.index == 0u { result.pair.classification = selected; }
     storageBarrier();
     return workgroupUniformLoad(&result.pair);

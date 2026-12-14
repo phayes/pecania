@@ -10,7 +10,15 @@ import super::arrangement::PIECES;
 import super::corefine::RefinementReport;
 import super::layout::{INVALID,attribute_rows_fit};
 import super::boolean::{INTERSECTION,DIFFERENCE,REVERSE_DIFFERENCE};
+import super::prepared::{Prepared,Nodes};
+import super::projection::Surface;
+import super::pair::PairReport;
+@if(bench_unseeded)
+import super::component_probe::{Budget,probe,separated,clearance};
 alias Scratch = ptr<storage,array<atomic<u32>>,read_write>;
+
+@if((bench_gap_labels || bench_no_queries || bench_no_tests || bench_short_clearance) && !bench_unseeded)
+const_assert false;
 
 @if((bench_row_sides && (!bench_first_only || !fused_boolean)) || (bench_row_sizes && !bench_row_sides))
 const_assert false;
@@ -63,12 +71,12 @@ fn keys(r: RefinementReport, f: u32, faces: Splits) -> vec3u {
 }
 
 // The temporary layout uses 3N atomic parents followed by 3N
-// votes. Each slot is disjoint from every other pair. An untouched
-// component with no seam seeds (such as a nested shell) cannot be
-// classified by this method.
+// votes. Each slot is disjoint from every other pair. Components
+// with no seam seeds need separate probes or a full rebuild.
 @if(bench_first_only && fused_boolean)
 public fn mark_originals(r: RefinementReport, faces: Splits, temp: Scratch, sides: Sides,
-        op: u32, ctx: WorkgroupContext) -> ClassificationReport {
+        op: u32, surfaces:Prepared, triangles:Surface, nodes:Nodes, cuts:PairReport,
+        ctx: WorkgroupContext) -> ClassificationReport {
     var c: ClassificationReport;
     c.job = r.job;
     c.capacity = r.capacity;
@@ -83,10 +91,31 @@ public fn mark_originals(r: RefinementReport, faces: Splits, temp: Scratch, side
                 min(arrayLength(faces), min(arrayLength(temp)/6u, arrayLength(sides)/side_stride))) {
         n = r.faces_a+r.faces_b;
     }
+    let rows=n;
+    @if(bench_gap_labels)
+    if n!=0u && cuts.segments==0u && cuts.points==0u && cuts.areas==0u &&
+            separated((*surfaces)[r.job.a],(*surfaces)[r.job.b],nodes){
+        // Every original is outside the other solid. Bypass all
+        // unions only on a strict whole-surface gap. Never infer
+        // this from an empty intersection curve.
+        n=0u;
+    }
     let base = 6u*r.base;
     let votes = base+3u*n;
     let lane = ctx.index;
     var bad = 0u;
+    @if(bench_gap_labels) if rows!=n {
+        for(var i=lane;i<rows;i+=WORKGROUP_SIZE){
+            let row=r.base+i;
+            if keys(r,i,faces).x==INVALID || (*faces)[row].reserved!=0u ||
+                    (*faces)[row].vertices!=3u || (*faces)[row].count!=1u {
+                bad=1u;
+                continue;
+            }
+            @if(bench_row_sizes) { (*sides)[row]=OUTSIDE | 4u; }
+            @if(!bench_row_sizes) { (*sides)[row*side_stride]=OUTSIDE; }
+        }
+    }
     for (var v = lane; v < 3u*n; v += WORKGROUP_SIZE) {
         atomicStore(&(*temp)[base+v],v);
         atomicStore(&(*temp)[votes+v],0u);
@@ -115,6 +144,53 @@ public fn mark_originals(r: RefinementReport, faces: Splits, temp: Scratch, side
         }
     }
     storageBarrier();
+    @if(bench_unseeded) {
+        // The low two bits contain all votes. Only roots without
+        // votes ever receive a face. All candidates propose a real
+        // untouched face on the same component. Pick the last.
+        var budget=Budget(262144u,262144u,0u);
+        @if(bench_no_queries) {budget.visits=0u;}
+        @if(bench_no_tests) {budget.tests=0u;}
+        let tests=budget.tests;
+        @if(!bench_short_clearance) var comparisons=262144u;
+        @if(bench_short_clearance) var comparisons=select(0u,n-1u,n>0u);
+        for (var i=lane;i<n;i+=WORKGROUP_SIZE) {
+            if (*faces)[r.base+i].reserved!=0u {continue;}
+            let ids=keys(r,i,faces);
+            if ids.x==INVALID {bad=1u;continue;}
+            let v=root(temp,base,ids.x);
+            if v==INVALID {bad=1u;continue;}
+            if (atomicLoad(&(*temp)[votes+v])&3u)==0u{
+                // An untouched face must stay away from any moving
+                // boundary on either operand. Pay this conservative
+                // test only for unseeded components of mixed jobs.
+                if cuts.points!=0u || cuts.areas!=0u ||
+                        (cuts.segments!=0u && !clearance(faces,r.base,i,n,&comparisons)) {
+                    bad=1u;
+                    continue;
+                }
+                atomicMax(&(*temp)[votes+v],(i+1u)<<2u);
+            }
+        }
+        storageBarrier();
+        for(var v=lane;v<3u*n;v+=WORKGROUP_SIZE){
+            let packed=atomicLoad(&(*temp)[votes+v]);
+            if packed<4u {continue;}
+            let i=(packed>>2u)-1u;
+            if i>=n {bad=1u;continue;}
+            let b=i>=r.faces_a;
+            let local=select(i,i-r.faces_a,b);
+            let owner=(*surfaces)[select(r.job.a,r.job.b,b)];
+            let other=(*surfaces)[select(r.job.b,r.job.a,b)];
+            let side=probe((*triangles)[owner.capture.base+local],other,nodes,triangles,&budget);
+            if side==0u {bad=1u;continue;}
+            let want=op==INTERSECTION || (op==DIFFERENCE && b) || (op==REVERSE_DIFFERENCE && !b);
+            atomicStore(&(*temp)[votes+v],1u+u32((side==INSIDE)==want));
+        }
+        storageBarrier();
+        c.queries=reduce_sum_u32(budget.queries,ctx);
+        c.tests=reduce_sum_u32(tests-budget.tests,ctx);
+    }
     for (var i = lane; i < n; i += WORKGROUP_SIZE) {
         let row = r.base+i;
         let changed = (*faces)[row].reserved != 0u;
@@ -143,7 +219,7 @@ public fn mark_originals(r: RefinementReport, faces: Splits, temp: Scratch, side
     }
     let failed = reduce_sum_u32(bad,ctx);
     let missing = scratch_max_missing(ctx);
-    if n != 0u && failed == 0u && missing == 0u {
+    if rows != 0u && failed == 0u && missing == 0u {
         c.status = CLASSIFIED;
         // Private handoff to one matching selector in this dispatch.
         @if(bench_row_sides && !bench_row_sizes) { c.rounds=0x53494400u | op; }
