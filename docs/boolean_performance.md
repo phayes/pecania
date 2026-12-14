@@ -3549,3 +3549,136 @@ at least one immediate use of complete Fast and no late retry in that
 batch. Counting won only ten of the 24 batches with late retries.
 The one-shot path still needs real throughput and worst-case latency
 measurements before automatic use. This changes no public policy.
+
+## Mixed batch latency and sustained throughput
+
+Use [`stream_load`](../tests/support/seam/batch/corpus/throughput.rs)
+on strict Metal with 256 lanes and 32-lane subgroups. As in Manifold's
+prepared one-operation control, start with resident input meshes. As
+in the CGAL and Trueform comparisons, count each requested indexed
+result. No reused classifications. Each workgroup makes its own
+subtraction, including an independent candidate traversal. Repeat
+operands across jobs to control for shape. No CPU comparison here.
+
+- **Bunny** repeats the single prepared subtraction. Full uses
+  complete Fast. Direct tries one-shot with ordinary recovery.
+  One, Eighth, Half and All force one, one eighth, half and every
+  job to retry after successful indexing. Rotate which jobs take
+  that path by 37 places per sample. Eighth and Half distribute
+  retries evenly. Forced variants include the mask upload. At
+  eight pairs One and Eighth both force one retry.
+- **Mixed** repeats eight real requests in order. The left operand
+  is the bunny throughout. The right operand and placement are
+  teapot X and Y, Spot X, Bob X, Blub X, and Cable X, Y and Z.
+  Five succeed directly. The plain trial retries three, including
+  one refusal. Count uses the corner decision. Two go straight to
+  complete construction including that refusal. One still retries
+  late. Full succeeds on seven. The wider [mixed comparison](#count-corners-while-constructing-the-crossings)
+  uses all 134 placements.
+- Keep each output in its own buffers through the last report.
+  The binding limit on face storage is 128 MiB. Use one dispatch
+  of eight or a sequence of 16-job dispatches. Each pair stays
+  in one dispatch. Reuse the same scratch in FIFO queue order.
+  Keep two independent sets of all the output buffers including
+  indexing scratch, query resolves and readback. Verify all live
+  vertices, indices and donors in both sets on warmup. Compare
+  every report, refusal, count and first-position witness with
+  the corresponding isolated operation on every measured call,
+  adjusting only the batch offsets.
+- Wall latency includes encoding, one submission and a synchronous
+  map of reports, witnesses, counts and timestamp results. GPU
+  time sums compute pass timestamps. Take 20 samples after two
+  warmups per policy. Rotate and alternate trial order. The p95
+  is the 19th sorted latency. Use the same buffers to time
+  a separate report and count read without computation.
+- For throughput issue eight batches with up to **two in flight**
+  and repeat in reverse policy order. Submit the next batch when
+  its buffer set is available. Include encoding, queue fill,
+  readback and drain. Run comparisons after the timer stops.
+  Report successful operations per second. Mixed rates charge
+  all eight requests to the time for the seven completed meshes.
+  Dividing by 0.875 gives the mixed rate including refusals.
+
+Times in milliseconds. Allocation measures host buffer and binding
+creation once per fixture and size. The memory columns are sums
+of visible buffer lengths including both sets of output buffers.
+Exclude compiled pipeline state, query objects, driver allocations,
+temporary copies for the untimed audits and reference data. The
+read column is the median for the separate copy and map test.
+
+| Fixture | Pairs | Width | Prepared MiB | Shared MiB | Both banks MiB | Allocate ms | Read ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Bunny | 8 | 8 | 0.33 | 63.45 | 5.01 | 0.32 | 0.22 |
+| Bunny | 32 | 16 | 0.33 | 126.89 | 20.04 | 0.41 | 0.22 |
+| Bunny | 128 | 16 | 0.33 | 126.89 | 80.14 | 1.03 | 0.24 |
+| Bunny | 512 | 16 | 0.33 | 126.89 | 320.56 | 3.02 | 0.32 |
+| Mixed | 8 | 8 | 2.02 | 64.85 | 5.01 | 0.35 | 0.24 |
+| Mixed | 32 | 16 | 2.02 | 129.70 | 20.04 | 0.29 | 0.23 |
+| Mixed | 128 | 16 | 2.02 | 129.70 | 80.14 | 0.89 | 0.25 |
+| Mixed | 512 | 16 | 2.02 | 129.70 | 320.56 | 3.33 | 0.28 |
+
+| Fixture | Pairs | Policy | Median ms | p95 ms | GPU ms | Meshes/s forward | Meshes/s reverse |
+|---|---:|---|---:|---:|---:|---:|---:|
+| Bunny | 8 | Direct | 10.99 | 11.67 | 10.50 | 777 | 784 |
+| Bunny | 8 | One | 16.38 | 17.45 | 15.81 | 554 | 552 |
+| Bunny | 8 | Eighth | 16.61 | 17.85 | 15.90 | 557 | 553 |
+| Bunny | 8 | Half | 23.62 | 24.56 | 23.00 | 345 | 340 |
+| Bunny | 8 | All | 24.26 | 25.22 | 23.66 | 334 | 334 |
+| Bunny | 8 | Full | 17.23 | 17.98 | 16.76 | 478 | 478 |
+| Bunny | 32 | Direct | 20.96 | 21.89 | 20.39 | 1,575 | 1,590 |
+| Bunny | 32 | One | 26.68 | 28.36 | 25.91 | 1,316 | 1,331 |
+| Bunny | 32 | Eighth | 32.98 | 34.55 | 31.99 | 1,135 | 1,151 |
+| Bunny | 32 | Half | 46.79 | 49.97 | 46.07 | 708 | 716 |
+| Bunny | 32 | All | 47.64 | 49.94 | 46.97 | 703 | 703 |
+| Bunny | 32 | Full | 33.96 | 35.50 | 33.41 | 963 | 991 |
+| Bunny | 128 | Direct | 81.15 | 83.60 | 79.90 | 1,604 | 1,599 |
+| Bunny | 128 | One | 86.04 | 88.39 | 84.79 | 1,534 | 1,522 |
+| Bunny | 128 | Eighth | 128.51 | 131.35 | 127.21 | 1,158 | 1,151 |
+| Bunny | 128 | Half | 182.24 | 187.40 | 180.98 | 720 | 700 |
+| Bunny | 128 | All | 186.38 | 191.85 | 184.74 | 695 | 695 |
+| Bunny | 128 | Full | 131.47 | 133.49 | 130.15 | 988 | 988 |
+| Bunny | 512 | Direct | 322.47 | 329.57 | 318.07 | 1,551 | 1,582 |
+| Bunny | 512 | One | 327.56 | 334.45 | 324.05 | 1,531 | 1,607 |
+| Bunny | 512 | Eighth | 510.79 | 540.87 | 507.25 | 1,107 | 1,158 |
+| Bunny | 512 | Half | 728.31 | 747.90 | 724.46 | 715 | 721 |
+| Bunny | 512 | All | 746.23 | 763.89 | 741.62 | 707 | 704 |
+| Bunny | 512 | Full | 525.06 | 537.33 | 520.43 | 952 | 983 |
+| Mixed | 8 | Direct | 20.25 | 20.70 | 19.79 | 355 | 359 |
+| Mixed | 8 | Count | 18.06 | 18.46 | 17.59 | 400 | 398 |
+| Mixed | 8 | Full | 18.53 | 18.74 | 18.10 | 390 | 387 |
+| Mixed | 32 | Direct | 39.23 | 39.69 | 38.65 | 721 | 721 |
+| Mixed | 32 | Count | 34.94 | 35.59 | 34.41 | 807 | 809 |
+| Mixed | 32 | Full | 36.19 | 36.76 | 35.64 | 779 | 780 |
+| Mixed | 128 | Direct | 155.37 | 156.07 | 154.26 | 722 | 722 |
+| Mixed | 128 | Count | 138.58 | 139.20 | 137.47 | 813 | 812 |
+| Mixed | 128 | Full | 143.84 | 144.28 | 142.67 | 782 | 781 |
+| Mixed | 512 | Direct | 628.82 | 642.06 | 624.33 | 708 | 706 |
+| Mixed | 512 | Count | 562.72 | 568.86 | 557.90 | 802 | 796 |
+| Mixed | 512 | Full | 579.72 | 584.68 | 575.55 | 765 | 770 |
+
+On the bunny the direct plateau with this dispatch width was about
+1,550–1,600 meshes per second at 32–512 requests. A single forced
+retry had the largest effect at eight, where it cost about half
+the direct time again. At 512, the medians were 322.47 ms direct,
+327.56 with one retry and 525.06 complete Fast. One retry per
+eight still won at 512, but forcing half the jobs to retry cut
+throughput below full construction. The crossover falls between
+tested mixes and can depend on the device and workload. The GPU times track
+the measured latency closely. The two banks plus shared scratch and
+inputs took 447.8 MiB at that size.
+
+In the mixed stream the highest throughput measured with Count
+was 813 meshes per second at 128. At 512, Count delivered 796–802,
+Full 765–770 and Direct 706–708. A high proportion of late retries
+can still make Direct the slowest schedule. The 512-slot mixed
+run reserved 452.3 MiB across the measured buffers. Neither workload
+improved further at 512. This establishes a plateau for these
+dispatch widths and repeated inputs on one adapter only.
+
+Both warmup passes, 720 latency samples and 72 eight-batch streams
+matched the isolated controls. The full test followed
+`stream_smoke` on 8 and 32 jobs. Include code preparation and
+buffer lifetime in any comparison to the fresh-call timings.
+The rate here uses existing bindings and amortizes repeated input
+access. No comparison to a CPU batch or guarantee for new shapes
+follows from this experiment.

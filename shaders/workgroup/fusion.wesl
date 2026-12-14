@@ -206,7 +206,9 @@ public fn select_pair(index: u32, count: u32, surfaces: Prepared,
     !bench_one_marks || !local_links || bench_row_sides || bench_table_borrow ||
     bench_ear_retry || bench_shared_trace || bench_paths_only))
 const_assert false;
-@if((bench_force_recovery || bench_mixed_recovery || bench_route_events) && !bench_one_retry)
+@if(bench_stream_recovery)
+@group(0) @binding(21) var<storage,read> forced_jobs:array<u32>;
+@if((bench_force_recovery || bench_mixed_recovery || bench_route_events || bench_stream_recovery) && !bench_one_retry)
 const_assert false;
 @if(bench_one_retry)
 fn try_fast(index:u32, jobs:Jobs, surfaces:Prepared, triangles:Surface,
@@ -273,6 +275,8 @@ fn try_fast(index:u32, jobs:Jobs, surfaces:Prepared, triangles:Surface,
                 result.mesh=checked;
                 @if(bench_force_recovery) {result.mesh.status=0u;}
                 @if(bench_mixed_recovery) if index==1u {result.mesh.status=0u;}
+                @if(bench_stream_recovery)
+                if index<arrayLength(&forced_jobs) && forced_jobs[index]!=0u {result.mesh.status=0u;}
             }
         }
         // All reads of the first split end before any retry can write

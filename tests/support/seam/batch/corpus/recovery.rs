@@ -4,6 +4,9 @@ use super::*;
 #[path = "recovery_chains.rs"]
 mod history;
 
+#[path = "throughput.rs"]
+mod throughput;
+
 const DIRECT: u32 = 0x53454c31;
 const COMMON: &[&str] = &[
     "local_links",
