@@ -101,6 +101,84 @@ pub struct CheckedMesh {
     finish: ReportPass<BooleanReport>,
 }
 
+// Identical output limits, allocation and provenance for fused and staged calls.
+pub(super) struct Output {
+    jobs: u32,
+    count: u32,
+    pub cap: u32,
+    pub origins: wgpu::Buffer,
+    pub points: wgpu::Buffer,
+    pub triangles: wgpu::Buffer,
+    pub sizes: wgpu::Buffer,
+}
+
+impl Output {
+    pub fn new(
+        device: &wgpu::Device,
+        jobs: u32,
+        operation: BooleanOp,
+        capacity: u32,
+    ) -> Result<Self, SetupError> {
+        let limits = device.limits();
+        let outputs = u64::from(jobs) * u64::from(operation.slots());
+        require(
+            "Boolean outputs",
+            outputs,
+            u64::from(limits.max_compute_workgroups_per_dimension),
+        )?;
+        let count = outputs as u32;
+        let cap = capacity.max(1);
+        require("Boolean faces per output", u64::from(cap), 65536)?;
+        let slots = outputs.max(1) * u64::from(cap);
+        require("Boolean positions", slots, storage_limit(&limits) / 48)?;
+        let origins = storage(device, "source pieces", 4 * slots);
+        let points = storage(device, "Boolean positions", 48 * slots);
+        let triangles = storage(device, "Boolean indices", 12 * slots);
+        let sizes = storage(device, "Boolean mesh counts", 8 * outputs.max(1));
+        Ok(Self {
+            jobs,
+            count,
+            cap,
+            origins,
+            points,
+            triangles,
+            sizes,
+        })
+    }
+
+    pub fn slots(&self) -> u64 {
+        u64::from(self.count.max(1)) * u64::from(self.cap)
+    }
+
+    pub fn finish(
+        self,
+        defaults: &std::sync::Arc<super::Defaults>,
+        policy: super::BooleanPolicy,
+        options: wgpu::Buffer,
+        indexed: wgpu::Buffer,
+        edits: Option<BooleanEdits>,
+    ) -> IndexedMesh {
+        IndexedMesh {
+            defaults: defaults.clone(),
+            count: self.count,
+            cap: self.cap,
+            points: self.points,
+            triangles: self.triangles,
+            sizes: self.sizes,
+            generation: super::checks::generation(),
+            source: BooleanSource {
+                layout: policy.layout,
+                jobs: self.jobs,
+                options,
+                origins: self.origins,
+                indexed,
+                edits,
+                policy,
+            },
+        }
+    }
+}
+
 impl PreparedPair {
     /// Construct indexed triangles. Capacity counts faces per output slot.
     /// XOR reserves two slots. No output validation or topology allocation.
@@ -155,26 +233,14 @@ impl PreparedPair {
     ) -> Result<BooleanPass, SetupError> {
         let defaults = &self.defaults;
         let device = &defaults.device;
-        let limits = device.limits();
-        let jobs = self.pass.len();
-        let outputs = u64::from(jobs) * u64::from(operation.slots());
-        require(
-            "Boolean outputs",
-            outputs,
-            u64::from(limits.max_compute_workgroups_per_dimension),
-        )?;
-        let count = outputs as u32;
-        let cap = capacity.max(1);
-        require("Boolean faces per output", u64::from(cap), 65536)?;
-        let slots = outputs.max(1) * u64::from(cap);
-        require("Boolean positions", slots, storage_limit(&limits) / 48)?;
-        let origins = storage(device, "source pieces", 4 * slots);
-        let options = params(device, &[operation as u32, cap]);
+        let output = Output::new(device, self.pass.len(), operation, capacity)?;
+        let count = output.count;
+        let options = params(device, &[operation as u32, output.cap]);
         let select = Stage::Select
             .split_kernel(defaults, self.layout())?
             .bind_rows(
                 count,
-                outputs,
+                u64::from(count),
                 [
                     input("source captures", &self.descriptors),
                     input("classification", self.reports()),
@@ -182,31 +248,28 @@ impl PreparedPair {
                     input("neighbors", &self.links),
                     input("membership", self.sides()),
                     input("Boolean operation", &options),
-                    input("source pieces", &origins),
+                    input("source pieces", &output.origins),
                 ],
                 None,
                 None,
             )?;
-        let points = storage(device, "Boolean positions", 48 * slots);
-        let triangles = storage(device, "Boolean indices", 12 * slots);
-        let sizes = storage(device, "Boolean mesh counts", 8 * outputs.max(1));
         let index = Stage::Index
             .split_kernel(defaults, self.layout())?
             .bind_rows(
                 count,
-                outputs,
+                u64::from(count),
                 [
                     input("selection", select.reports()),
                     input("split faces", self.faces()),
-                    input("source pieces", &origins),
+                    input("source pieces", &output.origins),
                     Input {
                         name: "corner buckets",
                         buffer: None,
-                        bytes: 16 * slots,
+                        bytes: 16 * output.slots(),
                     },
-                    input("points", &points),
-                    input("indices", &triangles),
-                    input("counts", &sizes),
+                    input("points", &output.points),
+                    input("indices", &output.triangles),
+                    input("counts", &output.sizes),
                 ],
                 None,
                 None,
@@ -219,10 +282,10 @@ impl PreparedPair {
         let (cleanup, edits) = if let Some((options, attributes)) = cleanup {
             let buffers = super::cleanup::Buffers {
                 indexed: index.reports(),
-                points: &points,
-                triangles: &triangles,
-                sizes: &sizes,
-                origins: &origins,
+                points: &output.points,
+                triangles: &output.triangles,
+                sizes: &output.sizes,
+                origins: &output.origins,
             };
             let (pass, edits) = CleanupPass::new(self, count, options, attributes, buffers)?;
             (Some(pass), Some(edits))
@@ -237,24 +300,7 @@ impl PreparedPair {
             select,
             index,
             cleanup,
-            mesh: IndexedMesh {
-                defaults: defaults.clone(),
-                count,
-                cap,
-                points,
-                triangles,
-                sizes,
-                generation: super::checks::generation(),
-                source: BooleanSource {
-                    layout: self.layout(),
-                    jobs,
-                    options,
-                    origins,
-                    indexed: report,
-                    edits,
-                    policy,
-                },
-            },
+            mesh: output.finish(defaults, policy, options, report, edits),
         })
     }
 }

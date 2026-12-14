@@ -27,7 +27,9 @@ import super::split_face::{FaceSplit,SPLIT_OK,split_face};
 @if(bench_width_hint || compact_first || retry_dense || bench_four_fault || bench_edge_fault)
 import super::split_face::{TOO_DENSE,BAD_CONSTRAINT};
 @if(!bench_linear_scan)
-import super::split_face::{block_stride,split_blocks};
+import super::split_face::{block_stride,split_cells};
+@if(bench_team_ears)
+import super::split_face::split_blocks;
 @if(packed_split)
 import super::split_face::original_row;
 @if(packed_split)
@@ -312,6 +314,17 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
         features: ptr<storage,array<FaceFeatures>,read>, pair: PairReport,
         ids: Candidates, cuts: Cuts, output: ptr<storage,array<FaceSplit>,read_write>,
         ctx: WorkgroupContext) -> RefinementReport {
+    return split_for_operation(index,jobs,surfaces,triangles,features,pair,ids,cuts,output,0u,ctx);
+}
+
+// Internal handoff only. A selected result must never authorize
+// verification, classification or another choice on a partial split.
+public const SELECTED_CELLS = 0x53454c31u;
+
+public fn split_for_operation(index: u32, jobs: u32, surfaces: Prepared, triangles: Surface,
+        features: ptr<storage,array<FaceFeatures>,read>, pair: PairReport,
+        ids: Candidates, cuts: Cuts, output: ptr<storage,array<FaceSplit>,read_write>,
+        operation: u32, ctx: WorkgroupContext) -> RefinementReport {
     let capacity = arrayLength(output)/max(1u,jobs);
     let rows = min(arrayLength(triangles),arrayLength(features));
     var out = start(index,jobs,surfaces,pair,rows,min(arrayLength(ids),arrayLength(cuts)),capacity);
@@ -430,8 +443,8 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
             @if(fine_cut_ranges)
             { detail = select(0u,bank(split_base,i),detailed); }
             @if(!bench_linear_scan)
-            let f = split_blocks(side,face,(*triangles)[row],(*features)[row],r,ids,cuts,
-                                 atomicLoad(&buckets[split_base+i%bins]));
+            let f = split_cells(side,face,(*triangles)[row],(*features)[row],r,ids,cuts,
+                                 atomicLoad(&buckets[split_base+i%bins]),operation);
             @if(fine_cut_ranges) { detail=0u; }
             (*output)[out.base+i] = f;
             @if(bench_team_ears) if f.status==PENDING {continue;}
@@ -539,8 +552,11 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
     }
     @if(bench_first_only && (!bench_survivors || !fused_boolean || !packed_split))
     { out.status = RESOURCE; }
-    @if(bench_first_only && !bench_one_retry) if out.status == SPLIT { out.status = 0x53454c31u; }
-    @if(bench_one_retry) if out.status==SPLIT && pair.visits!=0u {out.status=0x53454c31u;}
+    @if(bench_first_only && !one_shot) if out.status == SPLIT { out.status = SELECTED_CELLS; }
+    @if(one_shot) if out.status == SPLIT && operation != 0u {
+        out.status = SELECTED_CELLS;
+        out.reserved = operation;
+    }
     @if(bench_split_cost || bench_split_subset || (bench_survivors && !bench_first_only)) {
         out.status = RESOURCE;
         out.pieces_a = 0u;

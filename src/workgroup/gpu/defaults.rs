@@ -148,7 +148,7 @@ impl Runtime {
             #[cfg(feature = "workgroup-bench")]
             fixed_validation: false,
             narrow_validation: Default::default(),
-            prepared: Default::default(),
+            prepared: std::array::from_fn(|_| Default::default()),
             project_vertices: OnceLock::new(),
             publish_projection: OnceLock::new(),
             relax_start: OnceLock::new(),

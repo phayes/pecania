@@ -623,7 +623,7 @@ fn crossing_order(r: RefinementReport, faces: Splits, task: vec4u) -> i32 {
 
 // One-shot selections have only one incident triangle per operand.
 // Require a transverse crossing with its original order.
-@if(bench_one_seams)
+@if(one_shot || bench_one_seams)
 public fn selected_crossing(r:RefinementReport, faces:Splits, a:u32, b:u32, axis:u32)->bool {
     let order=crossing_order(r,faces,vec4u(a,b,axis,0u));
     return order==1i || order== -1i;

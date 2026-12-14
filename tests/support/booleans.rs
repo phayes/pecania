@@ -8,6 +8,9 @@ use mopmesh::workgroup::{
     Checks, MeshCheckReport, PairJob, SplitPolicy, gpu::Preparation,
 };
 
+#[path = "boolean_one.rs"]
+pub(crate) mod one;
+
 // The hash should address exactly the ordered pairs in the union
 // of each vertex's incident triangles, including coincident twins.
 pub(crate) fn directed_pairs(faces: &[u32], layout: mopmesh::workgroup::SplitLayout) -> u32 {
@@ -1268,6 +1271,7 @@ fn encode_pair_matches_explicit_passes() {
     );
     for (src, options) in [
         (&*checked, BooleanOptions::default()),
+        (&*checked, BooleanOptions::fast()),
         (
             &geometry,
             BooleanOptions {
@@ -1323,9 +1327,21 @@ fn encode_pair_matches_explicit_passes() {
             Op::Union,
             Op::Xor,
         ] {
-            let select = |pair: &PreparedPair| {
+            let select = |pair: &PreparedPair, single: bool| {
                 let mut e = d.create_command_encoder(&Default::default());
-                let result = pair.construct(op, 96).unwrap().encode(&mut e);
+                let result = if single {
+                    let one = src
+                        .intersections(&jobs, 3, 256)
+                        .unwrap()
+                        .encode_one(&mut e, 24, options, op, 96)
+                        .unwrap();
+                    // The default WebGPU binding limit selects staged execution.
+                    assert!(!one.is_single_dispatch());
+                    assert_eq!(one.faces().size(), pair.faces().size());
+                    one.into_mesh()
+                } else {
+                    pair.construct(op, 96).unwrap().encode(&mut e)
+                };
                 let data = app::finish(
                     &d,
                     &q,
@@ -1360,7 +1376,9 @@ fn encode_pair_matches_explicit_passes() {
                 }
                 live
             };
-            assert_eq!(select(&prepared), select(&original));
+            let expected = select(&original, false);
+            assert_eq!(select(&prepared, false), expected);
+            assert_eq!(select(&prepared, true), expected);
         }
     }
 }

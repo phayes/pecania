@@ -6,6 +6,10 @@ The [3.7 study](boolean_corefinement_study.md) records the original costs.
 
 ## Prepared Boolean results
 
+For one Fast subtraction the [public one-shot path](#production-one-shot-fast)
+measured **5.68 ms** with subgroups and **5.88–5.93 ms** portable.
+The staged rows below remain the reference for reusable selections.
+
 `BooleanOptions` now defaults to `BooleanTriangulation::Ranked`.
 For the [same prepared M1 Max benchmark](#cpu-controls), use wide
 storage and choose Fast or Verified explicitly. The default effort
@@ -3202,7 +3206,8 @@ region was selected.
 ### Retry from the same cuts inside one dispatch
 
 The [caller-owned experiment](../shaders/workgroup/fusion.wesl)
-`bench_one_retry` makes a single Fast selection. Keep the original
+The original `bench_one_retry` trial now uses `one_shot` with
+`bench_recovery_control` for instrumentation. Keep the original
 candidate report and immutable cut rows including the private crossing
 direction and cached endpoint conversions. The first attempt uses
 the **complete splitter's ranked order** on the retained loops.
@@ -3773,3 +3778,82 @@ trace. The trace alone cannot assign a cause to the wall time.
 These results cover complete wide Fast subtraction. The separate
 `team_split`, `team_cost` and `team_pairs` timing harnesses remain
 unmeasured here. No production or one-shot schedule changed.
+
+## Production one-shot Fast
+
+The [Rust call](mesh_booleans.md#construct-one-result) chooses a
+[dedicated entry point](../shaders/kernels/prepared_one.wesl) before
+subdivision. Use the early event and corner-count checks with the
+conservative frame guard. The retry uses the original job and candidate
+limits. A partial split cannot be retained. The public shader returns
+only the mesh report, and Rust also retains the face records for donor
+interpolation. The [schedule](boolean_dispatch.md#when-a-single-operation-is-known)
+falls back to the staged implementation on smaller devices.
+
+On the M1 Max, [`production_batches`](../tests/support/seam/batch/corpus/production.rs)
+ran all four operations for 134 placements from the research corpus.
+Each row below covers 536 requests per collective implementation.
+Portable and 32-lane subgroup counts matched. Every 64-byte mesh report
+matched the corresponding complete Fast call at the same layout.
+All 128 separate box controls succeeded in each configuration.
+
+| Layout | Successful requests | Passed six solid checks | Passed all seven |
+|---|---:|---:|---:|
+| Compact | 364 | 364 | 251 |
+| Wide | 452 | 452 | 286 |
+
+Check every successful real output against the control flags, donor
+positions in winding order and independent region samples. There were
+no failed solid checks, lost flags or distant membership disagreements.
+Near-contact samples can still differ and Fast omits independent
+fragment contact verification. No containment guarantee follows.
+[`production_guards`](../tests/support/boolean_one.rs) also compares
+piece counts. A transverse pair discarded cells, a coplanar pair
+retained its complete split and a stale job in the batch failed.
+The eight-binding test checks staged parity including XOR.
+
+The [repeated-cut driver](../tests/support/seam/batch/corpus/recovery_chains.rs)
+replayed the public call against the guarded diagnostic control on
+both layouts and both collective implementations. It matched the
+live mesh and origin words and used the production donor rows for
+attribute transfer. Four sequences completed nine cuts apiece. The
+fifth retained the known precision refusal at its seventh cut.
+
+Run `production_cost` with the locked research inputs. The table
+measures a prepared bunny minus teapot on wide rows, in milliseconds.
+Start before creating the encoder and the intersection plan. Charge
+fresh allocations, recording and submission through a blocking mesh
+report read. Compare `encode_pair` followed by one construction against
+`encode_one`. Alternate the recording order, discard two warmups per
+path and report the median and range of the next 24 measurements.
+Audit the first mesh from each path outside the timer. Both passed
+all seven checks and the independent contact and distant region tests.
+
+| Run | Collectives | Complete Fast | Automatic Fast | Reduction |
+|---|---|---:|---:|---:|
+| 1 | Portable | 8.58 (8.04–9.53) | 5.93 (5.47–7.30) | 30.8% |
+| 1 | Subgroups | 8.26 (8.01–8.68) | 5.68 (5.42–5.99) | 31.3% |
+| 2 | Portable | 8.44 (8.11–9.20) | 5.88 (5.53–6.50) | 30.3% |
+| 2 | Subgroups | 8.18 (8.01–8.66) | 5.68 (5.52–6.02) | 30.6% |
+
+The staged control uses portable kernels on both devices. Subgroups
+in the table describe the automatic path. Fresh calls saved about
+30–31% here. The 5.68 ms subgroup result remains 1.91 ms above the
+3.77 ms CGAL control. Use the retained pair for four operations.
+The earlier mixed-batch measurements used a different frame policy.
+
+### Follow-up on the public path
+
+Use `encode_one` as the production measurement and `encode_pair`
+followed by one selection as the complete control. Keep instrumentation
+for forced retries separate from the shipped schedule.
+
+1. Repeat [mixed batches and sustained throughput](#mixed-batch-latency-and-sustained-throughput)
+   with the public allocation, frame guard and readback contract. Measure
+   time through the slowest report and bytes retained for donors.
+2. Reduce the cost of late recovery on those jobs. Trace discarded work,
+   complete split, linking, classification and indexing. Compare portable
+   workgroups and supported subgroups.
+3. Address the [oversized rows](boolean_one_shot_study.md) using separate
+   source-key and ring limits. Preserve input epochs, donor identity,
+   requested region, capacity diagnostics and the full Fast control.

@@ -123,6 +123,11 @@ def shaders():
             if not exports or missing:
                 raise RuntimeError(f"Missing WGSL in {directory}: {sorted(missing)}")
             for path in exports:
+                # Tint requires the subgroup directive. The pinned Naga
+                # enables it via device features and rejects the directive.
+                # Adapt only the temporary Tint input, as Nibe does.
+                if directory == flat and path.name.endswith("_subgroups.wgsl"):
+                    path.write_bytes(b"enable subgroups;\n" + path.read_bytes())
                 run("tint", "--format", "wgsl", "-o", os.devnull, path)
             print(f"Tint accepted {len(exports)} {directory.name} exports.", flush=True)
 

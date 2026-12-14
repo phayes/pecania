@@ -2,7 +2,7 @@
 use super::*;
 
 #[path = "recovery_chains.rs"]
-mod history;
+pub(super) mod history;
 
 #[path = "throughput.rs"]
 mod throughput;
@@ -14,17 +14,7 @@ const COMMON: &[&str] = &[
     "ranked_ears",
     "boundary_order",
 ];
-const DISPATCH: &[&str] = &[
-    "bench_survivors",
-    "bench_first_only",
-    "bench_one_retry",
-    "bench_one_seams",
-    "bench_one_fans",
-    "bench_one_marks",
-    "bench_unseeded",
-    "bench_gap_labels",
-    "bench_cache_rounding",
-];
+const DISPATCH: &[&str] = &["one_shot", "bench_recovery_control"];
 
 fn plan(lab: &Lab, layout: SplitLayout, extra: &[&str], mode: Option<&[&str]>) -> Kernels {
     let mut flags = [COMMON, extra].concat();

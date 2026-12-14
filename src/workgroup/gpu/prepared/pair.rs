@@ -3,6 +3,8 @@ use super::{
     solid::PreparedGeometry, storage, storage_limit,
 };
 use crate::workgroup::{PairJob, PairReport, SplitLayout, SplitPolicy};
+mod one;
+pub use one::BooleanResult;
 mod seam;
 pub use seam::{SeamPair, SeamReport, SeamStatus};
 
@@ -18,6 +20,9 @@ pub struct Intersections {
     features: wgpu::Buffer,
     solid_reports: wgpu::Buffer,
     nodes: wgpu::Buffer,
+    jobs: wgpu::Buffer,
+    capacity: u32,
+    visits: u32,
     candidates: ReportPass<PairReport>,
     exact: ReportPass<PairReport>,
     pairs: wgpu::Buffer,
@@ -250,6 +255,9 @@ impl PackedSolids {
             features: self.features.clone(),
             solid_reports: self.reports.clone(),
             nodes: self.nodes.clone(),
+            jobs: jobs.clone(),
+            capacity,
+            visits,
             candidates,
             exact,
             pairs,
@@ -362,6 +370,17 @@ pub struct BooleanPolicy {
 }
 
 impl BooleanOptions {
+    /// Ranked Fast without independent contact verification. Use 32 corners
+    /// per source face. Set layout to Compact to trade coverage for memory.
+    /// A closed output can still represent the wrong region.
+    pub fn fast() -> Self {
+        Self {
+            effort: 0.,
+            layout: Some(SplitLayout::Wide),
+            ..Default::default()
+        }
+    }
+
     pub fn policy(self) -> Result<BooleanPolicy, SetupError> {
         if !(0.0..=1.0).contains(&self.effort) {
             return Err(SetupError::InvalidEffort);
@@ -487,6 +506,23 @@ impl Intersections {
         self.refinement(face_capacity, policy, true, Some(config))
     }
 
+    fn allocate_faces(
+        &self,
+        face_capacity: u32,
+        layout: SplitLayout,
+    ) -> Result<(u64, wgpu::Buffer), SetupError> {
+        let count = self.exact.len();
+        let slots = u64::from(count.max(1)) * u64::from(face_capacity.max(1));
+        let device = &self.defaults.device;
+        require(
+            "refinement slots",
+            slots,
+            (storage_limit(&device.limits()) / layout.face_bytes()).min(u64::from(u32::MAX)),
+        )?;
+        let faces = storage(device, "split faces", slots * layout.face_bytes());
+        Ok((slots, faces))
+    }
+
     fn refinement(
         &self,
         face_capacity: u32,
@@ -540,14 +576,8 @@ impl Intersections {
             return Err(SetupError::IncompatibleBenchmarkLayout);
         }
         let count = self.exact.len();
-        let slots = u64::from(count.max(1)) * u64::from(face_capacity.max(1));
         let device = &defaults.device;
-        require(
-            "refinement slots",
-            slots,
-            (storage_limit(&device.limits()) / layout.face_bytes()).min(u64::from(u32::MAX)),
-        )?;
-        let faces = storage(device, "split faces", slots * layout.face_bytes());
+        let (slots, faces) = self.allocate_faces(face_capacity, layout)?;
         let bindings = [
             input("descriptors", &self.descriptors),
             input("triangles", &self.triangles),

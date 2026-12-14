@@ -14,6 +14,39 @@ in one dispatch](boolean_dispatch.md). Keep the classification for
 subsequent selections. The staged Rust path below supports the same
 reuse with fewer bindings per pass.
 
+## Construct one result
+
+Use the same prepared geometry and job buffer as in the setup below.
+Specify the operation before refinement. The first capacity bounds
+candidate pairs, the second covers both sources together, and the last
+limits output triangles per slot.
+
+```rust
+use mopmesh::workgroup::{BooleanOp, gpu::BooleanOptions};
+
+let result = geometry.intersections(&jobs, 1, 1024)?
+    .encode_one(&mut encoder, 512, BooleanOptions::fast(), BooleanOp::Difference, 1024)?;
+```
+
+[`BooleanOptions::fast()`](../src/workgroup/gpu/prepared/pair.rs)
+selects ranked diagonals, zero cleanup, wide rows and no independent
+contact verification. Set `layout: Some(SplitLayout::Compact)` to limit
+storage. Existing effort and layout settings keep their meaning.
+`Default::default()` still requests compact Verified.
+
+Ranked Fast automatically uses [one-shot construction](boolean_dispatch.md#when-a-single-operation-is-known)
+where supported. On a device with the default eight storage bindings
+the same call records staged passes. Check `result.is_single_dispatch()`
+to inspect the schedule. Read `result.reports()` before consuming the
+geometry. `result.faces()` supplies the source rows for `result.origins()`.
+Only referenced pieces are available for interpolation. After cleanup
+use the corner donors in `result.edits()`. Call `result.into_mesh()` to
+release the donor rows. Capture and validation work on either handle.
+
+Fast can select the wrong region even if the mesh passes solid checks.
+Keep the default verification for inputs where omitted contacts matter.
+For separate selections or stage reports, use the reusable API below.
+
 ## Record the passes
 
 ```rust

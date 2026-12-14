@@ -21,8 +21,8 @@ use crate::workgroup::{
     BoxJob, BoxReport, ContactReport, PointJob, PreparedReport, QueryHit, RayHit, RayJob,
 };
 pub use pair::{
-    BooleanOptions, BooleanPolicy, BooleanTriangulation, Intersections, PackedSolids, PreparedPair,
-    Refinement, SeamPair, SeamReport, SeamStatus,
+    BooleanOptions, BooleanPolicy, BooleanResult, BooleanTriangulation, Intersections,
+    PackedSolids, PreparedPair, Refinement, SeamPair, SeamReport, SeamStatus,
 };
 pub use solid::{PreparedGeometry, PreparedSolid};
 use std::sync::Arc;
@@ -40,6 +40,8 @@ pub(super) enum Stage {
     Solid,
     Distance,
     Candidates,
+    One,
+    OneSubgroups,
     Cuts,
     Corefine,
     Verify,
@@ -78,6 +80,7 @@ pub(super) struct SplitKernels {
     fixed_split: bool,
     first: Pipeline<ReportKernel>,
     retry: Pipeline<ReportKernel>,
+    one_wide: Pipeline<ReportKernel>,
     corefine: Pipeline<ReportKernel>,
     verify: Pipeline<ReportKernel>,
     classify: Pipeline<ReportKernel>,
@@ -486,6 +489,8 @@ impl Stage {
         }
         let cache = &defaults.split_variants;
         let (cell, source) = match self {
+            Self::One => (&cache.one_wide, split_source!("one_wide")),
+            Self::OneSubgroups => (&cache.one_wide, split_source!("one_wide_subgroups")),
             Self::Corefine => (&cache.corefine, split_source!("corefine_wide")),
             Self::Verify => (&cache.verify, split_source!("verify_wide")),
             Self::Classify => (&cache.classify, split_source!("classify_wide")),
@@ -562,6 +567,7 @@ impl Stage {
             Self::Verify => "prepared_verify",
             Self::Corefine => "prepared_corefine",
             Self::Cuts => "prepared_cuts",
+            Self::One | Self::OneSubgroups => "prepared_one",
             Self::Candidates => "prepared_candidates",
             Self::Distance => "prepared_distance",
             Self::Solid => "prepared_solid",
@@ -573,6 +579,8 @@ impl Stage {
             Self::Distance => {
                 include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_distance.wgsl"))
             }
+            Self::One => split_source!("one"),
+            Self::OneSubgroups => split_source!("one_subgroups"),
             Self::Candidates => {
                 include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_candidates.wgsl"))
             }
@@ -636,6 +644,7 @@ impl Stage {
             Self::Verify => 5,
             Self::Corefine => 8,
             Self::Cuts => 8,
+            Self::One | Self::OneSubgroups => 20,
             Self::Candidates => 8,
             Self::Distance => 7,
             Self::Solid => 7,
@@ -675,6 +684,8 @@ impl Stage {
                 | Self::Verify
                 | Self::MeshChecks
                 | Self::Candidates
+                | Self::One
+                | Self::OneSubgroups
                 | Self::Cuts
                 | Self::Classify
                 | Self::Index

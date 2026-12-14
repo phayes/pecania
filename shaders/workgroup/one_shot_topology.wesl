@@ -1,4 +1,4 @@
-// Benchmark only. Validate the closed, directed link of each vertex
+// Validate the closed, directed link of each vertex
 // before returning a one-shot result. No pair-wide evidence is implied.
 import workgroup::context::{WorkgroupContext,WORKGROUP_SIZE};
 import workgroup::scratch::scratch_max_missing;
@@ -6,7 +6,7 @@ import nibe_gpu::collectives::reduce::reduce_max_u32;
 import super::boolean::{BooleanReport,Origins,INDEXED,NON_MANIFOLD,RESOURCE,WORK_LIMIT,STITCH_MISMATCH};
 import super::layout::INVALID;
 import super::split_face::Splits;
-@if(bench_one_marks)
+@if(one_shot || bench_one_marks)
 import super::verify_split::{piece_face,piece_local,REVERSED};
 @if(bench_fan_fault)
 import super::boolean::{DIFFERENCE,INTERSECTION,REVERSE_DIFFERENCE,UNION};
@@ -28,7 +28,7 @@ fn turn(i:u32, step:u32)->u32 {
 
 // The outgoing edge of a reversed triangle was the original incoming
 // edge. Recover its barrier bit and source without loading any points.
-@if(bench_one_marks)
+@if(one_shot || bench_one_marks)
 fn mark(r:BooleanReport, faces:Splits, origins:Origins, s:Range, i:u32)->u32 {
     let origin=(*origins)[s.first+i/3u];
     let f=piece_face(origin);
@@ -69,7 +69,7 @@ fn fan(r:BooleanReport, faces:Splits, origins:Origins, ids:Words, temp:Scratch,
             d=atomicLoad(&(*temp)[s.links+d]);
         }
         if degree<3u || next==INVALID || next==c {return NON_MANIFOLD;}
-        @if(bench_one_marks) {
+        @if(one_shot || bench_one_marks) {
             let a=mark(r,faces,origins,s,c);
             let b=mark(r,faces,origins,s,turn(next,2u));
             // Transverse crossings change operands. All other edges

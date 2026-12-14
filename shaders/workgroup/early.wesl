@@ -1,4 +1,4 @@
-// Benchmark only, one selection from transverse cut cells.
+// One Fast selection from transverse cut cells.
 // Union only original vertices on uncut faces. Cut faces already
 // have all their original boundary intervals labelled.
 import workgroup::context::{WorkgroupContext,WORKGROUP_SIZE};
@@ -7,21 +7,21 @@ import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import super::classification::{CLASSIFIED,ClassificationReport,Sides,INSIDE,OUTSIDE};
 import super::split_face::{Splits,corner_key};
 import super::arrangement::PIECES;
-import super::corefine::RefinementReport;
+import super::corefine::{RefinementReport,SELECTED_CELLS};
 import super::layout::{INVALID,attribute_rows_fit};
 import super::boolean::{INTERSECTION,DIFFERENCE,REVERSE_DIFFERENCE};
 import super::prepared::{Prepared,Nodes};
 import super::projection::Surface;
 import super::pair::PairReport;
-@if(bench_unseeded)
+@if(one_shot || bench_unseeded)
 import super::component_probe::{Budget,probe,separated,clearance};
-@if(bench_one_seams)
+@if(one_shot || bench_one_seams)
 import super::pair::Candidates;
-@if(bench_one_seams)
+@if(one_shot || bench_one_seams)
 import super::cuts::Cuts;
-@if(bench_one_seams)
+@if(one_shot || bench_one_seams)
 import super::intersection::CUT_SEGMENT;
-@if(bench_one_seams)
+@if(one_shot || bench_one_seams)
 import super::verify_split::{piece_id,selected_crossing};
 alias Scratch = ptr<storage,array<atomic<u32>>,read_write>;
 
@@ -36,7 +36,7 @@ const_assert PIECES < 64u;
 
 // Parents strictly decrease. The compare-exchange on an observed
 // root alone allows other lanes to link it concurrently. Any failure
-// to converge invalidates this trial and requires a fresh full split.
+// to converge invalidates this attempt and requires a fresh full split.
 fn root(temp: Scratch, base: u32, start: u32) -> u32 {
     var v = start;
     for (var step = 0u; step < 128u; step++) {
@@ -81,7 +81,7 @@ fn keys(r: RefinementReport, f: u32, faces: Splits) -> vec3u {
 // The temporary layout uses 3N atomic parents followed by 3N
 // votes. Each slot is disjoint from every other pair. Components
 // with no seam seeds need separate probes or a full rebuild.
-@if(bench_first_only && fused_boolean)
+@if((one_shot || bench_first_only) && fused_boolean)
 public fn mark_originals(r: RefinementReport, faces: Splits, temp: Scratch, sides: Sides,
         op: u32, surfaces:Prepared, triangles:Surface, nodes:Nodes, cuts:PairReport,
         ctx: WorkgroupContext) -> ClassificationReport {
@@ -94,18 +94,20 @@ public fn mark_originals(r: RefinementReport, faces: Splits, temp: Scratch, side
     // Jobs can be on different attempts concurrently. A retry uses
     // PIECES words per source row. Even a six-word direct attempt
     // must start inside that same job's full allocation.
-    @if(bench_one_retry) let temp_stride=PIECES;
-    @if(!bench_one_retry) let temp_stride=6u;
+    @if(one_shot) let temp_stride=PIECES;
+    @if(!one_shot) let temp_stride=6u;
     @if(bench_row_sides) let side_stride=1u;
     @if(!bench_row_sides) let side_stride=PIECES;
-    if r.status == 0x53454c31u && r.reserved == (0x53454c00u | op) && r.faces_a <= 65536u && r.faces_b <= 65536u &&
+    @if(one_shot) let expected = op;
+    @if(!one_shot) let expected = 0x53454c00u | op;
+    if r.status == SELECTED_CELLS && r.reserved == expected && r.faces_a <= 65536u && r.faces_b <= 65536u &&
             r.faces_a+r.faces_b <= r.capacity && op >= 1u && op <= 4u &&
             attribute_rows_fit(r.base,r.faces_a+r.faces_b,
                 min(arrayLength(faces), min(arrayLength(temp)/temp_stride, arrayLength(sides)/side_stride))) {
         n = r.faces_a+r.faces_b;
     }
     let rows=n;
-    @if(bench_gap_labels)
+    @if(one_shot || bench_gap_labels)
     if n!=0u && cuts.segments==0u && cuts.points==0u && cuts.areas==0u &&
             separated((*surfaces)[r.job.a],(*surfaces)[r.job.b],nodes){
         // Every original is outside the other solid. Bypass all
@@ -117,7 +119,7 @@ public fn mark_originals(r: RefinementReport, faces: Splits, temp: Scratch, side
     let votes = base+3u*n;
     let lane = ctx.index;
     var bad = 0u;
-    @if(bench_gap_labels) if rows!=n {
+    @if(one_shot || bench_gap_labels) if rows!=n {
         for(var i=lane;i<rows;i+=WORKGROUP_SIZE){
             let row=r.base+i;
             if keys(r,i,faces).x==INVALID || (*faces)[row].reserved!=0u ||
@@ -157,7 +159,7 @@ public fn mark_originals(r: RefinementReport, faces: Splits, temp: Scratch, side
         }
     }
     storageBarrier();
-    @if(bench_unseeded) {
+    @if(one_shot || bench_unseeded) {
         // The low two bits contain all votes. Only roots without
         // votes ever receive a face. All candidates propose a real
         // untouched face on the same component. Pick the last.
@@ -247,7 +249,7 @@ public fn mark_originals(r: RefinementReport, faces: Splits, temp: Scratch, side
 // Only the retained half of each transverse seam is available.
 // Look for exactly one marked edge with the two construction keys.
 // Return its piece, corner IDs in cut order, and direction.
-@if(bench_one_seams)
+@if(one_shot || bench_one_seams)
 fn halfedge(faces:Splits, row:u32, key_a:vec2u, key_b:vec2u) -> vec4u {
     var found=vec4u(INVALID);
     for (var i=0u;i<(*faces)[row].count;i++){
@@ -272,7 +274,7 @@ fn halfedge(faces:Splits, row:u32, key_a:vec2u, key_b:vec2u) -> vec4u {
 // Exactly two retained incident pieces, one on either operand.
 // Compare on the original grid and after rounding. This is weaker
 // than linking both halves and never authorizes a complete pair.
-@if(bench_one_seams)
+@if(one_shot || bench_one_seams)
 fn seam_ok(r:RefinementReport, faces:Splits, ids:Candidates, cuts:Cuts, at:u32, op:u32)->bool {
     let job=(*ids)[at];
     if job.x>=r.faces_a || job.y>=r.faces_b {return false;}
@@ -301,12 +303,12 @@ fn seam_ok(r:RefinementReport, faces:Splits, ids:Candidates, cuts:Cuts, at:u32, 
     return selected_crossing(r,faces,piece_id(job.x,left.x),piece_id(r.faces_a+job.y,right.x),axis);
 }
 
-@if(bench_one_seams)
+@if(one_shot || bench_one_seams)
 public fn check_seams(r:RefinementReport, faces:Splits, ids:Candidates, cuts:Cuts, pair:PairReport,
         op:u32, ctx:WorkgroupContext) -> bool {
     var bad=0u;
     var visits=262144u;
-    if r.status==0x53454c31u {
+    if r.status==SELECTED_CELLS {
         for(var i=ctx.index; i<pair.count; i+=WORKGROUP_SIZE){
             let at=pair.base+i;
             if (*cuts)[at].count==0u {continue;}

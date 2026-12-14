@@ -1087,10 +1087,16 @@ original cuts. Compact remains the default for lower memory use.
 
 ### Combine two solid meshes
 
-Use [direct mesh Booleans](docs/mesh_booleans.md) to compute union,
-intersection, either difference or XOR from a classified pair.
+For [one indexed result](docs/mesh_booleans.md#construct-one-result),
+call `cuts.encode_one(&mut encoder, source_capacity, options, operation, output_capacity)`.
+`BooleanOptions::fast()` uses wide rows and automatically runs eligible
+jobs in [one dispatch](docs/boolean_dispatch.md#when-a-single-operation-is-known).
+The default options keep contact verification enabled.
+
+For several operations, use `cuts.encode_pair` once and call
 [`pair.construct`](docs/mesh_booleans.md#use-the-indexed-mesh)
-returns an indexed triangle mesh. Choose [which properties to check](docs/mesh_validation.md)
+for each union, intersection, difference or XOR.
+Choose [which properties to check](docs/mesh_validation.md)
 with `mesh.validate(Checks::MANIFOLD | Checks::CLOSED | Checks::SELF_INTERSECTION)`.
 Reuse a result via `mesh.prepare_geometry()?.encode(&mut encoder)`.
 [Validate the capture](docs/mesh_validation.md#prepare-indexed-geometry-for-another-operation)

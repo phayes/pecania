@@ -306,12 +306,12 @@ fn validate_with(wgsl: &str, capabilities: naga::valid::Capabilities) {
 
 #[cfg(any(feature = "workgroup-gpu", feature = "patch-gpu"))]
 #[test]
-fn all_linked_runtime_shaders_are_portable_wgsl() {
+fn all_linked_runtime_shaders_match_required_capabilities() {
     let shaders: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/runtime_shaders.rs"));
     // Guard against a dropped output hidden by an old include in OUT_DIR.
     let patch = if cfg!(feature = "patch-gpu") { 29 } else { 0 };
     let workgroup = if cfg!(feature = "workgroup-gpu") {
-        102
+        106
     } else {
         0
     };
@@ -319,7 +319,12 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
     for &(name, wgsl) in shaders {
         assert!(names.insert(name), "duplicate runtime shader {name}");
         eprintln!("Checking {name}");
-        validate(wgsl);
+        match name {
+            "flat_prepared_one_subgroups.wgsl" | "flat_prepared_one_wide_subgroups.wgsl" => {
+                validate_with(wgsl, naga::valid::Capabilities::SUBGROUP);
+            }
+            _ => validate(wgsl),
+        }
     }
     assert_eq!(names.len(), patch + workgroup);
     for name in [
@@ -334,6 +339,10 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
         "flat_relax_start.wgsl",
         "flat_relax_step.wgsl",
         "flat_surface_capture.wgsl",
+        "flat_prepared_one.wgsl",
+        "flat_prepared_one_wide.wgsl",
+        "flat_prepared_one_subgroups.wgsl",
+        "flat_prepared_one_wide_subgroups.wgsl",
         "flat_prepared_begin.wgsl",
         "flat_prepared_gather.wgsl",
         "flat_prepared_plan.wgsl",

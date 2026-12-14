@@ -3,10 +3,10 @@
 // until it takes ownership. Each side has 8192 possible buckets.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import super::cut_ranges::buckets;
-@if(bench_route_count)
+@if((one_shot && !bench_recovery_control) || bench_route_count)
 import super::arrangement::VERTICES;
 
-@if(!bench_route_edges || !bench_route_events || !bench_one_retry || shared_boolean_scratch || !packed_split)
+@if((bench_recovery_control && (!bench_route_edges || !bench_route_events)) || !one_shot || shared_boolean_scratch || !packed_split)
 const_assert false;
 
 var<workgroup> reason:atomic<u32>;
@@ -21,13 +21,13 @@ public fn begin(lane:u32){
 // First bitmap records a segment with both endpoints interior.
 // Second records a segment with a boundary endpoint. Collisions can
 // hide an isolated loop but never create one in a complete bucket.
-@if(!bench_route_count)
+@if(bench_recovery_control && !bench_route_count)
 fn record(face:u32, offset:u32, shared_mask:u32){
     let bucket=offset+((face>>5u)&255u)+select(512u,0u,shared_mask==7u);
     atomicOr(&buckets[bucket],1u<<(face&31u));
 }
 
-@if(!bench_route_count)
+@if(bench_recovery_control && !bench_route_count)
 public fn segment(pair:vec2u, a:u32, b:u32, vote:u32){
     if vote==0u {atomicOr(&reason,1u);}
     record(pair.x,0u,a);
@@ -38,7 +38,7 @@ public fn segment(pair:vec2u, a:u32, b:u32, vote:u32){
 // triangle edge appears once on that face. An interior key on
 // the other mesh's edge appears twice. Accumulate twice the
 // number of distinct added keys. Keep the boundary bit above it.
-@if(bench_route_count)
+@if((one_shot && !bench_recovery_control) || bench_route_count)
 fn add_hits(i:u32,ends:u32){
     let shift=8u*(i%4u);
     let amount=2u+ends;
@@ -51,7 +51,7 @@ fn add_hits(i:u32,ends:u32){
     if ends!=0u {atomicOr(&buckets[i/4u],128u<<shift);}
 }
 
-@if(bench_route_count)
+@if((one_shot && !bench_recovery_control) || bench_route_count)
 public fn count_segment(pair:vec2u, a:u32, rows:u32, u:vec2u, v:vec2u, vote:u32){
     if vote==0u {atomicOr(&reason,1u);return;}
     // Larger jobs keep the vote and event checks and normal recovery.
@@ -62,7 +62,7 @@ public fn count_segment(pair:vec2u, a:u32, rows:u32, u:vec2u, v:vec2u, vote:u32)
 
 public fn finish(ctx:WorkgroupContext)->u32{
     workgroupBarrier();
-    @if(bench_route_count)
+    @if((one_shot && !bench_recovery_control) || bench_route_count)
     for(var i=ctx.index;i<1024u;i+=WORKGROUP_SIZE){
         let data=atomicLoad(&buckets[i]);
         if data==0u {continue;}
@@ -71,7 +71,7 @@ public fn finish(ctx:WorkgroupContext)->u32{
             if hits!=0u && hits<128u {atomicOr(&reason,2u);}
         }
     }
-    @if(!bench_route_count)
+    @if(bench_recovery_control && !bench_route_count)
     for(var i=ctx.index;i<512u;i+=WORKGROUP_SIZE){
         let interior=atomicLoad(&buckets[i]);
         let edge=atomicLoad(&buckets[512u+i]);
@@ -86,7 +86,7 @@ public fn finish(ctx:WorkgroupContext)->u32{
         // Once a counter overflowed the layout, byte carries can
         // obscure a neighbor's boundary flag. Use the width diagnosis
         // alone in preference to any order-dependent secondary reason.
-        @if(bench_route_count) if (decision&4u)!=0u {decision=4u;}
+        @if((one_shot && !bench_recovery_control) || bench_route_count) if (decision&4u)!=0u {decision=4u;}
     }
     return workgroupUniformLoad(&decision);
 }

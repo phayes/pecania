@@ -6,16 +6,16 @@ import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32};
 import super::layout::{INVALID,attribute_rows_fit};
 import super::prepared::{Prepared,FaceFeatures};
 import super::layout::packed_edge;
-@if(bench_route_edges)
+@if((one_shot && !bench_recovery_control) || bench_route_edges)
 import super::direct_eligibility::begin;
-@if(bench_route_edges && !bench_route_count)
+@if(bench_recovery_control && bench_route_edges && !bench_route_count)
 import super::direct_eligibility::segment;
-@if(bench_route_count)
+@if((one_shot && !bench_recovery_control) || bench_route_count)
 import super::direct_eligibility::count_segment;
 @if(bench_narrow_stats)
 import super::local_span::visit;
 import super::projection::Surface;
-@if(bench_cache_rounding)
+@if(one_shot || bench_cache_rounding)
 import super::rational::rounded_point;
 @if(bench_cache_projection)
 import super::projection::project_triangle;
@@ -75,7 +75,7 @@ public fn construct_candidates(index: u32, surfaces: Prepared, triangles: Surfac
         candidates: PairReport, pairs: Candidates, capacity: u32,
         features: ptr<storage,array<FaceFeatures>,read>,
         cuts: ptr<storage,array<TriangleCut>,read_write>, ctx: WorkgroupContext) -> PairReport {
-    @if(bench_route_edges) {begin(ctx.index);}
+    @if((one_shot && !bench_recovery_control) || bench_route_edges) {begin(ctx.index);}
     var r = candidates;
     var fault = 0u;
     // A final report cannot authorize this pass. Preserve only the
@@ -110,10 +110,10 @@ public fn construct_candidates(index: u32, surfaces: Prepared, triangles: Surfac
                     }
                     if fault != 0u { break; }
                     // Private to this dispatch. Two unused vertex records
-                    // hold endpoint conversions. Slot 2 still belongs to
-                    // the directed survivor experiment. Neither result
-                    // authorizes a repair or bypasses exact incidence.
-                    @if(bench_cache_rounding)
+                    // hold endpoint conversions. Slot 2 holds the directed
+                    // crossing vote. Neither result authorizes a repair
+                    // or bypasses exact incidence.
+                    @if(one_shot || bench_cache_rounding)
                     if c.kind==CUT_SEGMENT && c.count==2u {
                         for(var j=0u;j<2u;j++) {
                             let p=rounded_point(c.vertices[j].point,r.units);
@@ -127,12 +127,12 @@ public fn construct_candidates(index: u32, surfaces: Prepared, triangles: Surfac
                             }
                         }
                     }
-                    @if(bench_route_count) if c.kind==CUT_SEGMENT {
+                    @if((one_shot && !bench_recovery_control) || bench_route_count) if c.kind==CUT_SEGMENT {
                         count_segment(ids,a.faces,a.faces+b.faces,
                             vec2u(c.vertices[0].on_a,c.vertices[0].on_b),
                             vec2u(c.vertices[1].on_a,c.vertices[1].on_b),c.vertices[2].on_a);
                     }
-                    @if(bench_route_edges && !bench_route_count) if c.kind==CUT_SEGMENT {
+                    @if(bench_recovery_control && bench_route_edges && !bench_route_count) if c.kind==CUT_SEGMENT {
                         segment(ids,c.vertices[0].on_a&c.vertices[1].on_a,
                             c.vertices[0].on_b&c.vertices[1].on_b,c.vertices[2].on_a);
                     }

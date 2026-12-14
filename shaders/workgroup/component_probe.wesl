@@ -1,4 +1,4 @@
-// Test only. Fill missing component labels on an immutable prepared
+// Fill missing component labels on an immutable prepared
 // operand. A component without votes contains no incident cut face.
 // Classify on the original surface, before rounding and with zero
 // cleanup. Any ambiguity or budget failure invalidates this selection.

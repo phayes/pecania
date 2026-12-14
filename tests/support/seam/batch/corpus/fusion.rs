@@ -10,6 +10,9 @@ mod complete;
 #[path = "early.rs"]
 mod early;
 
+#[path = "production.rs"]
+mod production;
+
 #[path = "recovery.rs"]
 mod recovery;
 

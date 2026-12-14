@@ -9,7 +9,8 @@ inside the call. No host intervention or other workgroup is needed.
 The example reads the position at the first output index before
 returning, including when another lane wrote the vertex.
 
-For repeated operations, keep a prepared pair. The first call returns
+For [one Fast result](#when-a-single-operation-is-known), pass the operation
+up front. For repeated operations, keep a prepared pair. The first call returns
 its classification even if the selected mesh needed a larger capacity.
 The example's `select_again` entry point uses the same pair later.
 From Rust, [`Intersections::encode_pair`](mesh_booleans.md#record-the-passes)
@@ -20,54 +21,57 @@ adaptive retry and devices with fewer bindings.
 
 ## When a single operation is known
 
-A one-dispatch call to `mesh_boolean` already works. It builds both
-sides of the subdivision, verifies or links them, and can return a
-reusable classification. The [one-shot experiment](boolean_performance.md#store-a-single-choice-per-original-row)
-uses a different algorithm. It walks the boundaries of both sides but
-triangulates just the requested cells. A result from that experiment
-cannot be reused or treated as `Linked`.
+Use [`Intersections::encode_one`](../src/workgroup/gpu/prepared/pair/one.rs)
+for a single indexed result. The operation is known **before** splitting.
+For ranked Fast with zero tolerance, the Rust runtime chooses the
+[one-shot kernel](../shaders/kernels/prepared_one.wesl) on capable devices.
+A workgroup walks both sides of each crossing and triangulates only the
+cells it needs. The final `BooleanReport` authorizes one indexed output.
+The donor rows remain available for attribute interpolation. They cannot
+authorize another choice, a linked subdivision or contact verification.
 
-The first production candidate is a direct Fast call with one indexed
-result, ranked ears, no optional cleanup and ordinary transverse cuts.
-Keep `encode_pair`, `prepare_pair` and the existing `mesh_boolean`
-contract reusable. A caller requesting Verified needs contact evidence
-even for omitted cells. A final solid check alone cannot establish
-[region agreement](boolean_design.md#check-the-intended-region).
-Keep the default effort on compact Verified.
+A workgroup uses the complete Fast construction on point or area events,
+unsupported crossing votes, or a detected interior loop or oversized row.
+The early capacity test covers up to 4,096 source faces. Larger jobs
+still check every limit during construction. An ambiguous component,
+weak frame on a selected cut, unmatched seam, invalid vertex fan or
+failed indexing causes a complete retry from the same immutable cuts.
+Only the last attempt publishes its result. Both attempts use the same
+job stride and reserve the complete scratch allocation. A late retry
+can be slower than starting with the full construction.
 
-The [in-dispatch retry trial](boolean_performance.md#retry-from-the-same-cuts-inside-one-dispatch)
-now checks the complete selected vertex fans, verifies the donor marks
-and retries a failed selection using the unchanged cuts. This is still a
-benchmark feature. It reserves the complete pair's scratch. Use the same
-per-job stride for both attempts even when only six words per source row
-are live on the first. Different workgroups can be in different stages
-of the same call.
+Fast omits independent fragment contact checks. An indexed output can
+represent the wrong region. The direct frame guard controls retries.
+Complete Fast may still produce a thin triangle. Request final validation
+when needed. See [the output checks](mesh_validation.md) and
+[the comparison with other libraries](boolean_one_shot_study.md).
 
-The [coverage comparison](boolean_performance.md#check-one-shot-coverage-against-ranked-fast)
-shows why both successful and refused attempts need scrutiny.
-Four checks should precede automatic dispatch.
+Use a job buffer of exactly 16 bytes per job and a device with at least
+20 storage bindings per compute stage and per group. The runtime uses
+the largest supported width of 256, 128 or 64 lanes and selects Nibe
+subgroup collectives when the device enables `wgpu::Features::SUBGROUP`.
+An oversized job buffer, insufficient device limits, Verified, XOR,
+positive tolerance or lexicographic order select the staged Rust path.
+`BooleanResult::is_single_dispatch()` reports the plan before submission.
+It includes jobs recovered within that dispatch.
 
-1. Require the same current input evidence and epochs. Prove that the
-   surviving source edges close with one reversed neighbor and the
-   cut marks agree. Check construction keys, rounded positions,
-   orientation, [crossing order](corefinement.md) and directed votes.
-   Justify any omitted test that can affect the surviving region.
-2. Route unsupported geometry, ambiguous components or a failed proof
-   to the complete path before publishing a result. Reuse intact cuts
-   only if they match the original request. A short or failed slot
-   leaves zero live counts and the correct diagnostic. Keep the
-   fallback in the caller's workgroup for a single-dispatch guarantee.
-   Measure the space needed for both paths.
-3. Compare the actual dispatcher with ranked Fast using both layouts,
-   all four operations, near-contact adversaries and the repeated-cut
-   chains. Check winding, contacts, region probes, donor attributes,
-   all seven validation flags and refusal witnesses. Account for any
-   new success as well as a lost one.
-4. Charge the guards, allocation and fallback to the end-to-end cost.
-   Measure common jobs, worst-case retries and mixed batches with
-   portable collectives and supported subgroups. Use the
-   [promotion criteria](roadmap_boolean_corefinement.md#38h-integration-and-promotion)
-   to decide which workloads benefit.
+For a caller-owned shader, enable `one_shot` together with
+`fused_boolean`, `linked_only`, `deferred_quality`, `local_links`,
+`packed_split`, `path_split`, `fine_cut_ranges`, `ranked_ears` and
+`boundary_order`. Call `fusion::mesh_boolean_one` with the same arguments
+as `mesh_boolean` below. It returns a `BooleanReport` directly. Only
+union, intersection and the two directions of difference are supported.
+Use the full-size scratch in the table below and reserve another 32
+workgroup bytes for early routing. At 256 lanes the totals are 13,648
+bytes portable and 13,696 with subgroups. Use the standard private
+bitmap and neighbor index. Shared atomic scratch is unsupported here.
+In the Rust kernel binding 18 starts with `Selection` followed by
+`PairLimits`. Binding 19 is a 64-byte mesh report per job. The example
+for repeated selections uses a different options and report layout.
+
+Keep `encode_pair`, `prepare_pair` and `mesh_boolean` for repeated
+selections. They build a reusable classification. The default effort
+remains compact Verified.
 
 ## Call inside your own shader
 

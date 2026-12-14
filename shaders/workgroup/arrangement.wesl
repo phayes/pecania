@@ -37,13 +37,14 @@ public struct Patch {
     exact: array<RationalPoint,VERTICES>,
     masks: array<u32,VERTICES>,
     required: array<u32,VERTICES>,
-    @if(bench_survivors) selected: array<u32,VERTICES>,
-    @if(bench_survivors) complete: bool,
-    @if(bench_first_only) labels: u32,
+    @if(one_shot || bench_survivors) selected: array<u32,VERTICES>,
+    @if(one_shot || bench_survivors) complete: bool,
+    @if(one_shot) operation: u32,
+    @if(one_shot || bench_first_only) labels: u32,
     @if(bench_ear_retry || ranked_ears) original_order: bool,
     @if(bench_team_ears) team:bool,
     @if(bench_four_audit || bench_edge_audit) rank_mismatch: bool,
-    @if(bench_cache_rounding) endpoint: array<u32,VERTICES>,
+    @if(one_shot || bench_cache_rounding) endpoint: array<u32,VERTICES>,
 }
 
 fn equal_hit(a: RationalPoint, b: RationalPoint) -> bool {

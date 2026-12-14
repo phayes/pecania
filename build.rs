@@ -196,6 +196,10 @@ fn main() {
             "verify",
             &["indexed_verify", "adaptive_verify", "wide_split"],
         ),
+        ("one", "one", &[]),
+        ("one_wide", "one", &["wide_split"]),
+        ("one_subgroups", "one", &["subgroups"]),
+        ("one_wide_subgroups", "one", &["wide_split", "subgroups"]),
         ("corefine_first", "corefine", &["compact_first"]),
         ("corefine_retry", "corefine", &["wide_split", "retry_dense"]),
         ("corefine_wide", "corefine", &["wide_split"]),
@@ -348,10 +352,26 @@ fn main() {
         if read_only {
             options.features.set("mesh_read_only", true);
         }
-        for (_, _, features) in variants
+        for (_, kernel, features) in variants
             .iter()
             .filter(|(suffix, _, _)| name == format!("flat_prepared_{suffix}"))
         {
+            if *kernel == "one" {
+                for feature in [
+                    "fused_boolean",
+                    "one_shot",
+                    "linked_only",
+                    "deferred_quality",
+                    "local_links",
+                    "packed_split",
+                    "path_split",
+                    "fine_cut_ranges",
+                    "ranked_ears",
+                    "boundary_order",
+                ] {
+                    options.features.set(feature, true);
+                }
+            }
             for feature in *features {
                 options.features.set(*feature, true);
             }

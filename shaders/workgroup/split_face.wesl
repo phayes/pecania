@@ -13,7 +13,7 @@ import super::triangle::point_supported;
 import super::prepared::FaceFeatures;
 import super::contact::{grid_face,grid_coordinates,face_units,planar,GridFace};
 import super::rational::{grid_corner,rounded_point};
-@if(bench_cache_rounding)
+@if(one_shot || bench_cache_rounding)
 import super::rational::RoundedPoint;
 @if(bench_cache_projection)
 import super::projection::Projection;
@@ -44,7 +44,7 @@ const_assert false;
 @if(bench_ear_retry && (!bench_cell_ears || bench_lex_split || bench_retile || !deferred_quality))
 const_assert false;
 
-@if(bench_survivors && ((!bench_paths_only && !bench_one_retry) || !path_split || bench_general_events))
+@if(bench_survivors && ((!bench_paths_only && !one_shot) || !path_split || bench_general_events))
 const_assert false;
 
 public const SPLIT_OK = 1u;
@@ -165,17 +165,17 @@ fn collect(p: ptr<function,Patch>, side: u32, face: u32, r: PairReport,
         // the same key, coordinate, incidence and capacity checks.
         @if(path_split && !bench_general_events)
         if (*cuts)[row].kind == CUT_SEGMENT && (*cuts)[row].count == 2u {
-            @if(bench_cache_rounding) let first_a=(*p).n;
+            @if(one_shot || bench_cache_rounding) let first_a=(*p).n;
             let a = (*cuts)[row].vertices[0];
             let i = include_indexed(p,a.key,select(a.on_a,a.on_b,side == 1u),a.point,&lookup);
             if i == VERTICES { return TOO_DENSE; }
             if i == INVALID { return BAD_CONSTRAINT; }
-            @if(bench_cache_rounding) let first_b=(*p).n;
+            @if(one_shot || bench_cache_rounding) let first_b=(*p).n;
             let b = (*cuts)[row].vertices[1];
             let j = include_indexed(p,b.key,select(b.on_a,b.on_b,side == 1u),b.point,&lookup);
             if j == VERTICES { return TOO_DENSE; }
             if j == INVALID || i == j { return BAD_CONSTRAINT; }
-            @if(bench_cache_rounding) {
+            @if(one_shot || bench_cache_rounding) {
                 // Use only the record which installed p.exact. An
                 // equal point from another plane may have a different
                 // denominator and must not change a range refusal.
@@ -183,13 +183,12 @@ fn collect(p: ptr<function,Patch>, side: u32, face: u32, r: PairReport,
                 if i==first_a { (*p).endpoint[i]=2u*k+1u; }
                 if j==first_b { (*p).endpoint[j]=2u*k+2u; }
             }
-            @if(bench_survivors) if !(*p).complete {
+            @if(one_shot || bench_survivors) if !(*p).complete {
                 let direction = (*cuts)[row].vertices[2].on_a;
                 if direction < 1u || direction > 2u || (*cuts)[row].coplanar != 0u ||
                     ((*p).required[i] & (1u << j)) != 0u { return BAD_CONSTRAINT; }
-                // Benchmark only. The operation replaces visits in the
-                // completed cut report before this isolated dispatch.
-                let op = r.visits ^ 0x53454c00u;
+                @if(one_shot) let op = (*p).operation;
+                @if(!one_shot) let op = r.visits ^ 0x53454c00u;
                 if op < 1u || op > 4u { return BAD_CONSTRAINT; }
                 let inside = (direction == 2u) != (side == 1u);
                 let want = op == 2u || (op == 3u && side == 1u) || (op == 4u && side == 0u);
@@ -201,7 +200,7 @@ fn collect(p: ptr<function,Patch>, side: u32, face: u32, r: PairReport,
             continue;
         }
         let c = (*cuts)[row];
-        @if(bench_survivors) if !(*p).complete && c.count != 0u { return BAD_CONSTRAINT; }
+        @if(one_shot || bench_survivors) if !(*p).complete && c.count != 0u { return BAD_CONSTRAINT; }
         if c.count > 6u || c.kind == CUT_UNRESOLVED { return BAD_CONSTRAINT; }
         if c.kind == CUT_AREA { *shared_cell = true; }
         var indices: array<u32,6>;
@@ -268,11 +267,11 @@ fn materialize(out: ptr<function,FaceSplit>, p: ptr<function,Patch>, units: vec3
             (*out).corners[i] = Corner(pos[i],key.x,w,key.y);
             continue;
         }
-        @if(!bench_cache_rounding)
+        @if(!one_shot && !bench_cache_rounding)
         let rounded = rounded_point((*p).exact[i],units);
-        @if(bench_cache_rounding) let ref_id=(*p).endpoint[i];
-        @if(bench_cache_rounding) var rounded:RoundedPoint;
-        @if(bench_cache_rounding) {
+        @if(one_shot || bench_cache_rounding) let ref_id=(*p).endpoint[i];
+        @if(one_shot || bench_cache_rounding) var rounded:RoundedPoint;
+        @if(one_shot || bench_cache_rounding) {
             if ref_id==0u {
                 rounded=rounded_point((*p).exact[i],units);
             } else {
@@ -422,6 +421,13 @@ const_assert false;
 
 public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
                 r: PairReport, ids: Candidates, cuts: Cuts, blocks: u32) -> FaceSplit {
+    return split_cells(side,face,t,f,r,ids,cuts,blocks,0u);
+}
+
+// Zero builds both sides. An explicit operation keeps the selected
+// cells only. Neither choice changes the candidate visit count.
+public fn split_cells(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
+                r: PairReport, ids: Candidates, cuts: Cuts, blocks: u32, operation: u32) -> FaceSplit {
     // This diagnostic always returns RESOURCE from corefine.
     // The top bit of visits belongs to the row-complement selector.
     @if(bench_ranked_cost) let stop=(r.visits>>27u)&15u;
@@ -429,9 +435,10 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     if !grid.ok || any(f.vertices >= vec3u(EDGE_ID)) { return failed(BAD_CONSTRAINT); }
     var p: Patch;
     p.n = 3u;
-    // A zero visit tag is private to the complete retry. Neither
-    // pass mutates the candidate report stored by the caller.
-    @if(bench_one_retry) {p.complete=r.visits==0u;}
+    @if(one_shot) {
+        p.operation = operation;
+        p.complete = operation == 0u;
+    }
     for (var k = 0u; k < 3u; k++) {
         p.key[k] = vec2u(INVALID);
         p.key[k][side] = f.vertices[k];
@@ -524,7 +531,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
             }
             @if(bench_shared_trace) { out.reserved=2u; }
             if checked_cells(&out,&direct,axis,sign) {
-                @if(bench_one_retry) {out.reserved=p.labels;}
+                @if(one_shot) {out.reserved=p.labels;}
                 @if(bench_shared_trace) { out.reserved=1u; }
                 // The stress control also runs the original order and
                 // repair on every eligible row, including this success.
@@ -540,7 +547,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         // partially constructed diagonal and triangle before retry.
         g=Graph();
         direct=Pieces();
-        @if(bench_one_retry) {p.labels=0u;}
+        @if(one_shot) {p.labels=0u;}
     }
     @if(bench_ranked_cost) if stop!=0u {return out;}
     @if(ranked_ears) let ready = p.original_order && paths(&p,&g,&cells,axis,sign,&direct);
@@ -552,7 +559,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     @if(!path_split) let expected = arrange_grid(&p,axis,&g,&cells);
     @if(bench_fine_audit && bench_paths_only) if cells.mismatch { return failed(7u); }
     @if(bench_paths_only) if !ready { return failed(BAD_CONSTRAINT); }
-    @if(bench_one_retry) if !p.complete && !ready {return failed(BAD_CONSTRAINT);}
+    @if(one_shot) if !p.complete && !ready {return failed(BAD_CONSTRAINT);}
     @if(path_split && !bench_paths_only) var expected = 0u;
     @if(path_split && !bench_paths_only) if !ready { expected = arrange_grid(&p,axis,&g,&cells); }
     @if(bench_split_cost)
@@ -577,7 +584,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         if pieces.count == 0u { return failed(BAD_CONSTRAINT); }
         @if(bench_split_cost) if r.visits == 6u { out.count = pieces.count; return out; }
         var fault = 0u;
-        @if(bench_one_frame) var weak_frame=false;
+        @if((one_shot && !bench_recovery_control) || bench_one_frame) var weak_frame=false;
         @if(bench_split_trace)
         var fixed = 0u;
         @if(bench_split_trace)
@@ -601,7 +608,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
                     let raw = predicate_triangle(a,b,c);
                     if raw.kind == HIT && child_turn(raw,axis) == sign {
                         reason = 0u;
-                        @if(bench_one_frame) {weak_frame=true;}
+                        @if((one_shot && !bench_recovery_control) || bench_one_frame) {weak_frame=true;}
                         @if(bench_thin_trace) { thin++; }
                     }
                 }
@@ -640,10 +647,10 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         if fault == 0u {
             // Test the frame guard after the usual attempts. Never
             // choose different diagonals just to pass this experiment.
-            @if(bench_one_frame && !bench_one_retry) if weak_frame {return failed(4u);}
-            @if(bench_one_frame && bench_one_retry) if !p.complete && weak_frame {return failed(4u);}
+            @if(bench_one_frame && !one_shot) if weak_frame {return failed(4u);}
+            @if(one_shot && (!bench_recovery_control || bench_one_frame)) if !p.complete && weak_frame {return failed(4u);}
             out.count = pieces.count;
-            @if(bench_first_only) { out.reserved = p.labels; }
+            @if(one_shot || bench_first_only) { out.reserved = p.labels; }
             // Record the successful attempt beside the three votes
             // without disturbing any live corner or triangle.
             @if(bench_ear_witness) { out.reserved |= attempt << 6u; }

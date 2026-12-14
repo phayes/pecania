@@ -17,16 +17,18 @@ import super::graph_table::borrowed;
 import super::graph_table::traffic_counts;
 import super::classification::{ClassificationReport,classify_faces,Sides,CLASSIFIED};
 import super::selection::{Selection,select_classified};
-@if(bench_first_only)
+@if(one_shot || bench_first_only)
 import super::early::mark_originals;
-@if(bench_one_seams)
+@if(one_shot || bench_one_seams)
 import super::early::check_seams;
-@if(bench_one_fans)
+@if(one_shot || bench_one_fans)
 import super::one_shot_topology::check_fans;
 import super::boolean::{Origins,BooleanReport};
-@if(bench_one_retry)
-import super::boolean::INDEXED;
-@if(bench_route_edges)
+@if(one_shot)
+import super::boolean::{INDEXED,REVERSE_DIFFERENCE,UNION};
+@if(one_shot)
+import super::corefine::{SELECTED_CELLS,split_for_operation};
+@if((one_shot && !bench_recovery_control) || bench_route_edges)
 import super::direct_eligibility::finish as route;
 import super::index_faces::index_selection;
 @if(bench_narrow_stats)
@@ -34,7 +36,7 @@ import super::local_span::{clear,report,route};
 @if(bench_narrow_stats && (!subgroups || !local_links || bench_first_only))
 const_assert false;
 
-@if(((bench_one_seams || bench_one_frame) && (!bench_first_only || !linked_only)) || (bench_one_fault && !bench_one_seams))
+@if(((bench_one_seams || bench_one_frame) && !one_shot && (!bench_first_only || !linked_only)) || (bench_one_fault && !bench_one_seams))
 const_assert false;
 
 @if((bench_one_fans && !bench_one_seams) || (bench_one_marks && !bench_one_fans) ||
@@ -136,7 +138,7 @@ public fn prepare_pair(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Su
 
 // Isolated cost experiment. Only transverse or untouched components,
 // without independent embedding, linking or validation.
-@if(bench_first_only)
+@if(bench_first_only && !one_shot)
 fn selected_pair(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Surface,
         features: Features, nodes: Nodes, checks: Solids, limits: PairLimits,
         ids: Candidates, cuts: Cuts, faces: Splits, temp: Scratch, sides: Sides,
@@ -198,19 +200,21 @@ public fn select_pair(index: u32, count: u32, surfaces: Prepared,
     return workgroupUniformLoad(&result.mesh);
 }
 
-// The complete retry is a Fast experiment with full-size bindings.
+// One Fast result. Reserve complete storage for the retry.
 // Every job retains its original cuts. Both attempts use a single
 // ranked splitter and a single indexer. Only verified votes from the
 // first attempt or fresh links from the second may reach selection.
-@if(bench_one_retry && (!bench_first_only || !bench_survivors || !ranked_ears ||
-    !bench_one_marks || !local_links || bench_row_sides || bench_table_borrow ||
+@if(one_shot && (!fused_boolean || !ranked_ears || !linked_only || !deferred_quality ||
+    !path_split || !packed_split || !local_links || shared_boolean_scratch ||
+    bench_first_only || bench_survivors || bench_general_events || bench_linear_scan ||
+    bench_row_sides || bench_table_borrow || bench_team_ears ||
     bench_ear_retry || bench_shared_trace || bench_paths_only))
 const_assert false;
 @if(bench_stream_recovery)
 @group(0) @binding(21) var<storage,read> forced_jobs:array<u32>;
-@if((bench_force_recovery || bench_mixed_recovery || bench_route_events || bench_stream_recovery) && !bench_one_retry)
+@if((bench_recovery_control || bench_force_recovery || bench_mixed_recovery || bench_route_events || bench_stream_recovery) && !one_shot)
 const_assert false;
-@if(bench_one_retry)
+@if(one_shot)
 fn try_fast(index:u32, jobs:Jobs, surfaces:Prepared, triangles:Surface,
         features:Features, nodes:Nodes, checks:Solids, limits:PairLimits,
         ids:Candidates, cuts:Cuts, faces:Splits, links:Links, labels:Words,
@@ -229,27 +233,26 @@ fn try_fast(index:u32, jobs:Jobs, surfaces:Prepared, triangles:Surface,
     var reason=0u;
     // Only skip the first pass for known unsupported events. This
     // decision never authorizes selection and cannot skip the retry.
-    @if(bench_route_edges) let blocked=route(ctx);
-    @if(bench_route_edges) if blocked!=0u {reason=0x70000000u | blocked;}
-    @if(bench_route_events) if resolved.points!=0u || resolved.areas!=0u {reason=0x60000000u;}
-    let start=u32(reason!=0u);
+    @if((one_shot && !bench_recovery_control) || bench_route_edges) let blocked=route(ctx);
+    @if((one_shot && !bench_recovery_control) || bench_route_edges) if blocked!=0u {reason=0x70000000u | blocked;}
+    @if((one_shot && !bench_recovery_control) || bench_route_events) if resolved.points!=0u || resolved.areas!=0u {reason=0x60000000u;}
+    let start=u32(reason!=0u || op<UNION || op>REVERSE_DIFFERENCE);
     for(var attempt=start;attempt<2u;attempt++){
-        // A private copy carries the selection tag. Zero tells the
-        // splitter to reconstruct both sides from the untouched cuts.
-        var request=resolved;
-        request.visits=select(0x53454c00u | op,0u,attempt==1u);
-        let split=split_intersections(index,count,surfaces,triangles,features,request,ids,cuts,faces,ctx);
+        // Start over from immutable cuts for the complete attempt.
+        let operation=select(op,0u,attempt==1u);
+        let split=split_for_operation(index,count,surfaces,triangles,features,resolved,
+            ids,cuts,faces,operation,ctx);
         if ctx.index==0u {result.pair.refinement=split;}
         storageBarrier();
         var report=workgroupUniformLoad(&result.pair.refinement);
         if attempt==0u {
             let ok=check_seams(report,faces,ids,cuts,resolved,op,ctx);
-            if report.status!=0x53454c31u {
+            if report.status!=SELECTED_CELLS {
                 reason=0x10000000u | ((report.reason&255u)<<20u) | (report.first&0xfffffu);
             }
             if !ok {
                 reason=0x20000000u;
-                report.status=0x5345414du;
+                report.status=0u;
                 report.pieces_a=0u;
                 report.pieces_b=0u;
             }
@@ -286,12 +289,26 @@ fn try_fast(index:u32, jobs:Jobs, surfaces:Prepared, triangles:Surface,
         if outcome==INDEXED {break;}
         if attempt==0u && reason==0u {reason=0x50000000u;}
     }
-    var output=workgroupUniformLoad(&result);
-    // The consumed classification cannot be reused. In this trial
-    // its rounds field records the first decline or forced replay.
-    output.pair.classification.status=2u;
-    output.pair.classification.rounds=reason;
-    return output;
+    @if(bench_recovery_control) {
+        // Only the profiling harness reads the internal decline reason.
+        var output=workgroupUniformLoad(&result);
+        output.pair.classification.status=2u;
+        output.pair.classification.rounds=reason;
+        return output;
+    }
+    @if(!bench_recovery_control) {return workgroupUniformLoad(&result);}
+}
+
+// The only reusable output of this call is the indexed mesh and its
+// donors. No partial refinement or classification leaves the workgroup.
+@if(one_shot)
+public fn mesh_boolean_one(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Surface,
+        features: Features, nodes: Nodes, checks: Solids, limits: PairLimits,
+        ids: Candidates, cuts: Cuts, faces: Splits, links: LinkArg, labels: Words,
+        temp: Scratch, sides: Sides, selection: Selection, origins: Origins, scratch: Scratch,
+        positions: Positions, indices: Words, counts: Counts, ctx: WorkgroupContext) -> BooleanReport {
+    return try_fast(index,jobs,surfaces,triangles,features,nodes,checks,limits,ids,cuts,
+        faces,links,labels,temp,sides,selection,origins,scratch,positions,indices,counts,ctx).mesh;
 }
 
 @if(fused_boolean)
@@ -300,19 +317,19 @@ public fn mesh_boolean(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Su
         ids: Candidates, cuts: Cuts, faces: Splits, links: LinkArg, labels: Words,
         temp: Scratch, sides: Sides, selection: Selection, origins: Origins, scratch: Scratch,
         positions: Positions, indices: Words, counts: Counts, ctx: WorkgroupContext) -> Result {
-    @if(bench_one_retry)
+    @if(bench_recovery_control)
     return try_fast(index,jobs,surfaces,triangles,features,nodes,checks,limits,ids,cuts,
         faces,links,labels,temp,sides,selection,origins,scratch,positions,indices,counts,ctx);
-    @if(!bench_first_only)
+    @if(!bench_recovery_control && !bench_first_only)
     let pair = prepare_pair(index,jobs,surfaces,triangles,features,nodes,checks,limits,
         ids,cuts,faces,links,labels,temp,sides,ctx);
-    @if(bench_first_only && !bench_one_retry)
+    @if(bench_first_only)
     let pair = selected_pair(index,jobs,surfaces,triangles,features,nodes,checks,limits,
         ids,cuts,faces,temp,sides,selection.operation,ctx);
-    @if(!bench_one_retry)
+    @if(!bench_recovery_control)
     let mesh = select_pair(index,arrayLength(jobs),surfaces,pair.classification,faces,sides,
         selection,origins,scratch,positions,indices,counts,ctx);
-    @if(bench_first_only && !bench_one_retry) {
+    @if(bench_first_only) {
         // Deliberately do not expose a reusable classification.
         var consumed = pair;
         consumed.classification.status = 2u;
@@ -324,5 +341,5 @@ public fn mesh_boolean(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Su
         }
         @if(!bench_one_fans) {return Result(consumed,mesh);}
     }
-    @if(!bench_first_only) { return Result(pair,mesh); }
+    @if(!bench_recovery_control && !bench_first_only) { return Result(pair,mesh); }
 }

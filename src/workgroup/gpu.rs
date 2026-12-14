@@ -51,9 +51,9 @@ pub use prepared::{
 };
 pub use prepared::{
     BooleanAttributes, BooleanCleanup, BooleanEdits, BooleanOptions, BooleanPass, BooleanPolicy,
-    BooleanSource, BooleanTriangulation, CheckedMesh, CleanupReport, FieldOutput, FieldPass,
-    Imported, IndexedMesh, IndexedPreparation, Intersections, PreparedGeometry, PreparedPair,
-    PreparedSolid, Refinement, SeamPair, SeamReport, SeamStatus, SolidPreparation,
+    BooleanResult, BooleanSource, BooleanTriangulation, CheckedMesh, CleanupReport, FieldOutput,
+    FieldPass, Imported, IndexedMesh, IndexedPreparation, Intersections, PreparedGeometry,
+    PreparedPair, PreparedSolid, Refinement, SeamPair, SeamReport, SeamStatus, SolidPreparation,
 };
 mod readback;
 mod relax;
@@ -667,7 +667,9 @@ impl Operation {
                 super::RefinementReport::BYTES / 4
             }
             Self::Prepared(prepared::Stage::Classify) => super::ClassificationReport::BYTES / 4,
-            Self::Prepared(prepared::Stage::Select) => super::BooleanReport::BYTES / 4,
+            Self::Prepared(
+                prepared::Stage::Select | prepared::Stage::One | prepared::Stage::OneSubgroups,
+            ) => super::BooleanReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Cleanup) => CleanupReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Index | prepared::Stage::Repack) => {
                 super::BooleanReport::BYTES / 4
@@ -717,6 +719,15 @@ impl Operation {
                 | prepared::Stage::Zip,
             ) => 48 + (4 * u64::from(lanes)).next_multiple_of(16),
             Self::Prepared(prepared::Stage::MeshChecks) => 80,
+            Self::Prepared(stage @ (prepared::Stage::One | prepared::Stage::OneSubgroups)) => {
+                // Cut bitmap, neighbor index, phase reports, route and scratch broadcasts.
+                let subgroup = if matches!(stage, prepared::Stage::OneSubgroups) {
+                    48
+                } else {
+                    0
+                };
+                4096 + 8192 + 256 + 32 + 48 + subgroup + (4 * u64::from(lanes)).next_multiple_of(16)
+            }
             Self::Prepared(prepared::Stage::Corefine) => {
                 // 1024 candidate block masks in addition to the reductions.
                 4096 + 32 + (4 * u64::from(lanes)).next_multiple_of(16)
@@ -768,6 +779,8 @@ impl Operation {
                 | prepared::Stage::Cuts
                 | prepared::Stage::Corefine
                 | prepared::Stage::Verify
+                | prepared::Stage::One
+                | prepared::Stage::OneSubgroups
                 | prepared::Stage::Select
                 | prepared::Stage::Match
                 | prepared::Stage::Zip
@@ -1279,6 +1292,8 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Prepared(prepared::Stage::XorCaptures),
         Operation::Prepared(prepared::Stage::XorChecks),
         Operation::Prepared(prepared::Stage::MeshChecks),
+        Operation::Prepared(prepared::Stage::One),
+        Operation::Prepared(prepared::Stage::OneSubgroups),
         Operation::Prepared(prepared::Stage::Index),
         Operation::Prepared(prepared::Stage::Select),
         Operation::Prepared(prepared::Stage::Classify),
@@ -1314,7 +1329,12 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         let module = naga::front::wgsl::parse_str(op.source()).unwrap();
         let info = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::empty(),
+            match op {
+                Operation::Prepared(prepared::Stage::OneSubgroups) => {
+                    naga::valid::Capabilities::SUBGROUP
+                }
+                _ => naga::valid::Capabilities::empty(),
+            },
         )
         .validate(&module)
         .unwrap();

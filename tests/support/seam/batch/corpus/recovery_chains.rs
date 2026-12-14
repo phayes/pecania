@@ -5,7 +5,12 @@ use super::*;
 use crate::{chain, trials::volume};
 use mopmesh::workgroup::Batch;
 
-fn weights(layout: SplitLayout, raw: &[u32], origins: &[u32], shape: &Shape) -> Vec<[[f64; 3]; 3]> {
+pub(in super::super) fn weights(
+    layout: SplitLayout,
+    raw: &[u32],
+    origins: &[u32],
+    shape: &Shape,
+) -> Vec<[[f64; 3]; 3]> {
     let stride = layout.face_bytes() as usize / 4;
     let at = 8 * layout.corners() as usize;
     origins
@@ -68,6 +73,47 @@ fn replay(
         let trial = (variant != 0).then(|| run(lab, &p, k, op, cap));
         let result = trial.as_ref().unwrap_or(&reference);
         let r = result.report(0);
+        // Compare the guarded control with the automatic public path, including
+        // failures. Use the public donor rows for the attribute transfer below.
+        let published = if variant == 2 {
+            let input = app::storage(&lab.d, "history job", &jobs[0].words());
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            let options = BooleanOptions {
+                layout: Some(layout),
+                ..BooleanOptions::fast()
+            };
+            let value = src
+                .solid
+                .intersections(&input, 1, src.candidates)
+                .unwrap()
+                .encode_one(&mut e, src.slots, options, op, cap)
+                .unwrap();
+            assert!(value.is_single_dispatch());
+            let raw = app::finish(
+                &lab.d,
+                &lab.q,
+                e,
+                &[
+                    value.reports(),
+                    value.positions(),
+                    value.triangles(),
+                    value.origins(),
+                ],
+            );
+            assert_eq!(raw[..16], r[48..64]);
+            if r[53] == 2 {
+                let (positions, rest) = raw[16..].split_at(12 * cap as usize);
+                let (triangles, origins) = rest.split_at(3 * cap as usize);
+                let v = 4 * r[56] as usize;
+                let t = r[55] as usize;
+                assert!(positions[..v] == result.xyz[..v]);
+                assert!(triangles[..3 * t] == result.ids[..3 * t]);
+                assert!(origins[..t] == result.origins[..t]);
+            }
+            Some(value)
+        } else {
+            None
+        };
         let direct = r[20] == DIRECT;
         if variant == 1 {
             // Can we predict a declined direct attempt from the
@@ -130,7 +176,8 @@ fn replay(
             chain::carved_membership(&shape, vol, step, &centers);
         }
         let origins = &result.origins[..shape.faces.len()];
-        let rows = read(lab, &[&p.bindings[8]]);
+        let donor = published.as_ref().map_or(&p.bindings[8], |m| m.faces());
+        let rows = read(lab, &[donor]);
         let coords = weights(layout, &rows, origins, &shape);
         let (next, error) = chain::transfer_indexed(
             &shape,
@@ -172,7 +219,8 @@ fn indexed_history() {
         for layout in [SplitLayout::Compact, SplitLayout::Wide] {
             let control = plan(&lab, layout, flags, None);
             let normal = plan(&lab, layout, flags, Some(&[]));
-            let guarded = plan(&lab, layout, flags, Some(&["bench_one_frame"]));
+            let marked = [COUNTED, &["bench_one_frame"]].concat();
+            let guarded = plan(&lab, layout, flags, Some(&marked));
             let events = plan(&lab, layout, flags, Some(EVENTS));
             let edges = plan(&lab, layout, flags, Some(EDGES));
             for (variant, k) in [&control, &normal, &guarded, &events, &edges]
