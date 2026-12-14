@@ -11,7 +11,7 @@ import super::contact::grid_face;
 import super::cuts::Cuts;
 import super::projection::Surface;
 import super::rational::grid_corner;
-import super::split_face::{FaceSplit,Splits,original_row,materialize,turn_grid,orientation,checked_cells,SPLIT_OK};
+import super::split_face::{FaceSplit,Splits,store_original,materialize,turn_grid,orientation,checked_cells,SPLIT_OK};
 
 fn connect(p:ptr<function,Patch>,i:u32,j:u32)->bool {
     if i==j || (*p).selected[i]!=0u {return false;}
@@ -112,7 +112,7 @@ fn cut_face(p:ptr<function,Patch>,first:u32,side:u32,t:Table,pair:PairReport,
 }
 
 // Set original IDs for every face, before the cut rows are compacted.
-public fn originals(t:Table,pair:PairReport,faces_a:u32,i:u32,row:u32,cut:bool,
+public fn originals(t:Table,faces_a:u32,i:u32,row:u32,cut:bool,weights:bool,
         triangles:Surface,features:Features,labels:Words,mapping:Words,faces:Splits)->bool {
     let index=source(t,faces_a,i);
     let f=(*features)[index];
@@ -130,7 +130,10 @@ public fn originals(t:Table,pair:PairReport,faces_a:u32,i:u32,row:u32,cut:bool,
         return true;
     }
     if keep!=7u {return false;}
-    return original_row(side,(*triangles)[index],f,pair.units,faces,row)==SPLIT_OK;
+    // Candidate generation proved the grid conversion. The vertex pass
+    // checked all three feature IDs against the smaller per-mesh bound.
+    store_original(side,(*triangles)[index],f,faces,row,weights);
+    return true;
 }
 
 public fn build_row(t:Table,pair:PairReport,faces_a:u32,i:u32,row:u32,op:u32,weights:bool,

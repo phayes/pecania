@@ -4,7 +4,7 @@ use mopmesh::{
     wgpu,
     workgroup::{
         BooleanOp as Op, BooleanReport, BooleanStatus as Status, PairJob, SplitLayout,
-        gpu::{BooleanOptions, BooleanTriangulation, Intersections, Runtime},
+        gpu::{BooleanOptions, BooleanTriangulation, Intersections, Runtime, SetupError},
     },
 };
 
@@ -110,6 +110,19 @@ fn guards(boundary: bool) {
         let input = upload(&lab, &jobs);
         let n = jobs.len() as u32;
         let cuts = |count| src.solid.intersections(&input, count, 256).unwrap();
+        // Creating a one-shot plan must not compile or bind the
+        // standalone candidate and cut passes.
+        let counters = || {
+            let hal = lab.d.get_internal_counters().hal;
+            (hal.compute_pipelines.read(), hal.bind_groups.read())
+        };
+        let before = counters();
+        assert!(matches!(
+            src.solid.intersections(src.solid.reports(), 1, 256),
+            Err(SetupError::AliasedBuffers)
+        ));
+        let mut workspace = cuts(n).into_workspace();
+        assert_eq!(counters(), before);
         for layout in [SplitLayout::Compact, SplitLayout::Wide] {
             let fast = options(layout);
             let mut e = lab.d.create_command_encoder(&Default::default());
@@ -141,14 +154,20 @@ fn guards(boundary: bool) {
                     assert!(actual.is_single_dispatch());
                     assert_eq!(actual.policy(), fast.policy().unwrap());
                     let want = pair.construct(op, cap).unwrap().encode(&mut e);
-                    let geo = boundary
-                        .then(|| cuts(n).encode_geometry(&mut e, 24, fast, op, cap).unwrap());
+                    // Overwrite all reused scratch before inspecting either result.
+                    let reused =
+                        boundary.then(|| workspace.encode_one(&mut e, 24, fast, op, cap).unwrap());
+                    let geo = boundary.then(|| {
+                        workspace
+                            .encode_geometry(&mut e, 24, fast, op, cap)
+                            .unwrap()
+                    });
                     let raw = app::finish(&lab.d, &lab.q, e, &[actual.reports(), want.reports()]);
                     let (left, right) = raw.split_at(16 * jobs.len());
                     assert_eq!(left, right);
                     let rows = reports(left, layout);
                     assert_eq!(rows[6].status, Status::NoPair);
-                    if let Some(geo) = geo {
+                    if let (Some(geo), Some(reused)) = (geo, reused) {
                         let read = |buffer| {
                             app::finish(
                                 &lab.d,
@@ -158,6 +177,9 @@ fn guards(boundary: bool) {
                             )
                         };
                         assert_eq!(read(geo.reports()), left);
+                        assert!(reused.is_single_dispatch());
+                        assert_eq!(read(reused.reports()), left);
+                        assert_ne!(reused.faces(), actual.faces());
                         // The thin transverse pair must keep identical geometry
                         // with and without the parent interpolation weights.
                         if cap == 96 {
@@ -208,6 +230,7 @@ fn guards(boundary: bool) {
                             }
                         }
                         let data = read(actual.faces());
+                        assert!(read(reused.faces()) == data, "workspace donors changed");
                         let stride = layout.face_bytes() as usize / 4;
                         for (i, r) in rows.iter().enumerate() {
                             if r.status != Status::Indexed {
@@ -220,12 +243,12 @@ fn guards(boundary: bool) {
                                 "{op:?} {i}"
                             );
                         }
-                        for (x, y, scale) in [
-                            (actual.positions(), geo.positions(), 12),
-                            (actual.triangles(), geo.triangles(), 3),
-                            (actual.origins(), geo.origins(), 1),
+                        for (x, y, z, scale) in [
+                            (actual.positions(), geo.positions(), reused.positions(), 12),
+                            (actual.triangles(), geo.triangles(), reused.triangles(), 3),
+                            (actual.origins(), geo.origins(), reused.origins(), 1),
                         ] {
-                            let (a, b) = (read(x), read(y));
+                            let (a, b, c) = (read(x), read(y), read(z));
                             for (i, r) in rows.iter().enumerate() {
                                 if r.status != Status::Indexed {
                                     continue;
@@ -237,6 +260,7 @@ fn guards(boundary: bool) {
                                     scale * r.faces
                                 } as usize;
                                 assert_eq!(a[start..start + len], b[start..start + len]);
+                                assert_eq!(a[start..start + len], c[start..start + len]);
                             }
                         }
                     }
@@ -298,6 +322,48 @@ fn guards(boundary: bool) {
                     }
                 }
             }
+            if boundary {
+                // Change both the jobs and the per-job face stride within a
+                // single submission. No earlier output may observe the edits.
+                let mut changed = jobs;
+                changed.swap(0, 6);
+                let replacement = upload(&lab, &changed);
+                let original = upload(&lab, &jobs);
+                let mut e = lab.d.create_command_encoder(&Default::default());
+                let mut run = |e: &mut wgpu::CommandEncoder, slots| {
+                    workspace
+                        .encode_geometry(e, slots, fast, Op::Difference, 96)
+                        .unwrap()
+                };
+                let first = run(&mut e, 26);
+                let short = run(&mut e, 23);
+                e.copy_buffer_to_buffer(&replacement, 0, &input, 0, input.size());
+                let second = run(&mut e, 24);
+                e.copy_buffer_to_buffer(&original, 0, &input, 0, input.size());
+                let third = run(&mut e, 24);
+                let data = app::finish(
+                    &lab.d,
+                    &lab.q,
+                    e,
+                    &[
+                        first.reports(),
+                        short.reports(),
+                        second.reports(),
+                        third.reports(),
+                    ],
+                );
+                let rows = reports(&data, layout);
+                let n = jobs.len();
+                assert_eq!(rows[0].status, Status::Indexed);
+                assert_eq!(rows[6].status, Status::NoPair);
+                assert_ne!(rows[n].status, Status::Indexed);
+                assert_eq!(rows[2 * n].status, Status::NoPair);
+                assert_eq!(rows[2 * n + 6].status, Status::Indexed);
+                assert_eq!(rows[3 * n].status, Status::Indexed);
+                assert_eq!(rows[3 * n + 6].status, Status::NoPair);
+                assert_eq!(rows[1].source_base, 26);
+                assert_eq!(rows[3 * n + 1].source_base, 24);
+            }
             for (count, op, opts) in [
                 (1, Op::Union, fast),
                 (n, Op::Xor, fast),
@@ -327,7 +393,11 @@ fn guards(boundary: bool) {
                 ),
             ] {
                 let mut e = lab.d.create_command_encoder(&Default::default());
-                let actual = encode(cuts(count), &mut e, 24, opts, op, 96).unwrap();
+                let actual = if boundary && count == n {
+                    workspace.encode_one(&mut e, 24, opts, op, 96).unwrap()
+                } else {
+                    encode(cuts(count), &mut e, 24, opts, op, 96).unwrap()
+                };
                 assert!(!actual.is_single_dispatch());
                 let control = cuts(count).encode_pair(&mut e, 24, opts).unwrap();
                 let want = control.construct(op, 96).unwrap().encode(&mut e);

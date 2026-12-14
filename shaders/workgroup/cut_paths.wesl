@@ -366,7 +366,16 @@ fn fill_ears(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>,
     // Rank with projected preview cells. Both dimensions fit in
     // [0,32767]. Scores may be tied or inaccurate without changing
     // the acceptance criteria. A negative score only delays a tip.
+    @if(!one_shot || bench_cells || bench_four_scores)
     var priorities: array<f32,VERTICES>;
+    // Scan all 32 possible tips in eight vectors. The determinant is
+    // bounded by the longest squared edge, so -2 is below every score.
+    // Removed and blocked tips stay inactive until marked dirty again.
+    @if(one_shot && !bench_cells && !bench_four_scores)
+    var grouped: array<vec4f,8>;
+    @if(one_shot && !bench_cells && !bench_four_scores) {
+        for (var i=0u; i<8u; i++) { grouped[i]=vec4f(-2.0); }
+    }
     var wake: array<u32,VERTICES>;
     var ready = 0u;
     var dirty = bits;
@@ -426,15 +435,30 @@ fn fill_ears(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>,
             dirty &= dirty-1u;
             let a = before(bits,i);
             let c = after(bits,i);
-            priorities[i] = ear_priority(grid,cell,a,i,c);
+            var priority = ear_priority(grid,cell,a,i,c);
             @if(bench_ear_both || ranked_ears) if count == 4u {
-                priorities[i] = min(priorities[i],ear_priority(grid,cell,a,c,after(bits,c)));
+                priority = min(priority,ear_priority(grid,cell,a,c,after(bits,c)));
             }
+            @if(!one_shot || bench_cells || bench_four_scores) { priorities[i]=priority; }
+            @if(one_shot && !bench_cells && !bench_four_scores) { grouped[i>>2u][i&3u]=priority; }
         }
         var found = false;
         while ready != 0u {
             var tip = firstTrailingBit(ready);
-            @if(!bench_first_ear) {
+            @if(one_shot && !bench_cells && !bench_four_scores) {
+                let lo=max(max(grouped[0],grouped[1]),max(grouped[2],grouped[3]));
+                let hi=max(max(grouped[4],grouped[5]),max(grouped[6],grouped[7]));
+                let m=max(lo,hi);
+                let best=vec4f(max(max(m.x,m.y),max(m.z,m.w)));
+                // First group, then first component. This preserves the
+                // ascending scalar scan's exact tie order, including zero.
+                var j=tip>>2u;
+                while j<7u && !any(grouped[j]==best) {j++;}
+                let matches=select(vec4u(),vec4u(1u,2u,4u,8u),grouped[j]==best);
+                tip=4u*j+firstTrailingBit(matches.x|matches.y|matches.z|matches.w);
+                grouped[j][tip&3u]=-2.0;
+            }
+            @if(!bench_first_ear && (!one_shot || bench_cells || bench_four_scores)) {
                 var rest = ready & (ready-1u);
                 while rest != 0u {
                     let j = firstTrailingBit(rest);

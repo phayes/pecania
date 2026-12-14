@@ -1175,6 +1175,66 @@ fn arena_limits() {
 }
 
 #[test]
+#[ignore = "strict Metal, two one-shot calls around caller-held scratch"]
+fn one_shot_arena() {
+    let lab = subgroup_device();
+    let shapes = [
+        Shape::default().block([0.; 3], [2.; 3], false),
+        Shape::default().block([1., 0.5, 0.25], [3., 2.5, 2.25], false),
+        Shape::default().block([1., 0., 0.], [3., 2., 2.], false),
+    ];
+    // Transverse, coplanar recovery, stale capture.
+    let jobs = [
+        PairJob::new(0, 1, 1, 1),
+        PairJob::new(0, 2, 1, 1),
+        PairJob::new(0, 1, 2, 1),
+    ];
+    let src = prepare(&lab, &shapes, &jobs);
+    let pair = Pair::new(&lab, &src, &jobs, SplitLayout::Wide);
+    for short in ["", "bench_atomic_short", "bench_ordinary_short"] {
+        let mut flags = vec![
+            "one_shot",
+            "ranked_ears",
+            "boundary_order",
+            "fine_cut_ranges",
+            "local_links",
+            "shared_boolean_scratch",
+            "compact_link_heads",
+            "bench_arena_caller",
+            "bench_arena_one",
+            "subgroups",
+        ];
+        if !short.is_empty() {
+            flags.push(short);
+        }
+        let k = Kernels::with_features(&lab, SplitLayout::Wide, true, 256, &flags);
+        let mut e = lab.d.create_command_encoder(&Default::default());
+        let out = pair.encode(&lab, &k, &mut e, Op::Difference, 96, None);
+        let data = app::finish(&lab.d, &lab.q, e, &[&out.reports, &out.counts]);
+        let (rows, counts) = data.split_at(RESULT * jobs.len());
+        for (i, row) in rows.as_chunks::<RESULT>().0.iter().enumerate() {
+            let success = short.is_empty() && i < 2;
+            assert_eq!(row[53] == 2, success, "{short} job {i}");
+            assert_eq!(
+                row[64..68],
+                [
+                    u32::from(short == "bench_atomic_short"),
+                    u32::from(short == "bench_ordinary_short"),
+                    1,
+                    row[53]
+                ]
+            );
+            if success {
+                assert!(row[55] > 0);
+                assert_eq!(counts[2 * i..2 * i + 2], [row[56], row[55]]);
+            } else {
+                assert_eq!(counts[2 * i..2 * i + 2], [0, 0]);
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore = "strict Metal, nonzero caller offset with paired incident heads"]
 fn packed_offsets() {
     arena_checks(true, &[]);

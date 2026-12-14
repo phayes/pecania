@@ -2,7 +2,7 @@
 use super::super::{
     IndexedMesh, Input, ReportPass, SetupError, Stage, boolean::Output, input, params,
 };
-use super::{BooleanOptions, BooleanPolicy, BooleanTriangulation, Intersections, PairJob};
+use super::{BooleanOptions, BooleanPolicy, BooleanTriangulation, Intersections, PairJob, storage};
 use crate::workgroup::{BooleanOp, BooleanReport};
 
 /// Indexed output and the donor triangles used by its origins. The
@@ -82,13 +82,12 @@ impl Intersections {
         operation: BooleanOp,
         output_capacity: u32,
     ) -> Result<BooleanResult, SetupError> {
-        self.construct_one(
+        self.into_workspace().encode_one(
             encoder,
             face_capacity,
             options,
             operation,
             output_capacity,
-            Construction::Boundary,
         )
     }
 
@@ -103,7 +102,7 @@ impl Intersections {
         operation: BooleanOp,
         output_capacity: u32,
     ) -> Result<BooleanResult, SetupError> {
-        self.construct_one(
+        self.into_workspace().construct_one(
             encoder,
             face_capacity,
             options,
@@ -129,15 +128,13 @@ impl Intersections {
         operation: BooleanOp,
         output_capacity: u32,
     ) -> Result<IndexedMesh, SetupError> {
-        self.construct_one(
+        self.into_workspace().encode_geometry(
             encoder,
             face_capacity,
             options,
             operation,
             output_capacity,
-            Construction::Geometry,
         )
-        .map(BooleanResult::into_mesh)
     }
 
     // Keep the private route tag available to the corpus test. The rows
@@ -152,7 +149,7 @@ impl Intersections {
         operation: BooleanOp,
         output_capacity: u32,
     ) -> Result<(IndexedMesh, wgpu::Buffer, bool), SetupError> {
-        let result = self.construct_one(
+        let result = self.into_workspace().construct_one(
             encoder,
             face_capacity,
             options,
@@ -163,39 +160,14 @@ impl Intersections {
         Ok((result.mesh, result.faces, result.single_dispatch))
     }
 
-    fn construct_one(
-        self,
-        encoder: &mut wgpu::CommandEncoder,
-        face_capacity: u32,
-        options: BooleanOptions,
-        operation: BooleanOp,
-        output_capacity: u32,
-        construction: Construction,
-    ) -> Result<BooleanResult, SetupError> {
-        let policy = options.policy()?;
-        if let Some(stage) = self.one_stage(policy, operation) {
-            return self.fused(
-                encoder,
-                face_capacity,
-                policy,
-                operation,
-                output_capacity,
-                (stage, construction),
-            );
+    /// Retain temporary storage for ordered Boolean operations on this job buffer.
+    /// Every call reads the current jobs and recomputes the intersections.
+    /// For several selections on the same cuts use [Self::encode_pair].
+    pub fn into_workspace(self) -> BooleanWorkspace {
+        BooleanWorkspace {
+            plan: self,
+            scratch: Default::default(),
         }
-
-        // Finish all setup, including optional editing, before recording.
-        let split = self.corefine_with_options(face_capacity, options)?;
-        let pair = split.classify()?;
-        let output = pair.construct(operation, output_capacity)?;
-        self.encode(encoder);
-        split.encode(encoder);
-        pair.encode(encoder);
-        Ok(BooleanResult {
-            mesh: output.encode(encoder),
-            faces: pair.faces,
-            single_dispatch: false,
-        })
     }
 
     fn one_stage(&self, policy: BooleanPolicy, operation: BooleanOp) -> Option<Stage> {
@@ -208,7 +180,7 @@ impl Intersections {
         }
         // The shader divides shared buffers by arrayLength(jobs).
         // A larger caller-owned allocation can describe a staged prefix.
-        if self.jobs.size() != u64::from(self.exact.len()) * PairJob::BYTES as u64 {
+        if self.jobs.size() != u64::from(self.count) * PairJob::BYTES as u64 {
             return None;
         }
         #[cfg(feature = "workgroup-bench")]
@@ -234,9 +206,127 @@ impl Intersections {
             && stage.fits(&limits, super::super::DEFAULT_LANES, 0))
         .then_some(stage)
     }
+}
+
+/// Reuse temporary GPU storage across ordered operations on the same prepared
+/// input bindings and job buffer. Candidate capacity and job count are fixed.
+/// Fused calls grow temporary tables as needed. Geometry-only calls also
+/// reuse split rows while their byte size stays the same. Earlier results,
+/// including donor faces, retain independent storage.
+///
+/// Submit on one queue in order. Keep jobs and capture epochs in sync.
+/// Use encoder copies for updates between calls in one submission.
+/// Intermediate face pairs and cuts are overwritten on every call.
+#[derive(Debug)]
+pub struct BooleanWorkspace {
+    plan: Intersections,
+    scratch: Scratch,
+}
+
+#[derive(Debug, Default)]
+struct Scratch {
+    geometry_rows: Option<wgpu::Buffer>,
+    neighbors: Option<wgpu::Buffer>,
+    regions: Option<wgpu::Buffer>,
+    temp: Option<wgpu::Buffer>,
+    membership: Option<wgpu::Buffer>,
+    buckets: Option<wgpu::Buffer>,
+}
+
+// A table is smaller than the already checked split rows or output
+// positions. Only their minimum lengths matter to the shader.
+fn temporary<'a>(
+    device: &wgpu::Device,
+    slot: &'a mut Option<wgpu::Buffer>,
+    name: &'static str,
+    size: u64,
+) -> Input<'a> {
+    if slot.as_ref().is_some_and(|b| b.size() < size) {
+        *slot = None;
+    }
+    input(
+        name,
+        slot.get_or_insert_with(|| storage(device, name, size)),
+    )
+}
+
+impl BooleanWorkspace {
+    /// As [Intersections::encode_one], with reusable temporary storage.
+    pub fn encode_one(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        face_capacity: u32,
+        options: BooleanOptions,
+        operation: BooleanOp,
+        output_capacity: u32,
+    ) -> Result<BooleanResult, SetupError> {
+        self.construct_one(
+            encoder,
+            face_capacity,
+            options,
+            operation,
+            output_capacity,
+            Construction::Boundary,
+        )
+    }
+
+    /// As [Intersections::encode_geometry], without retaining donor rows.
+    pub fn encode_geometry(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        face_capacity: u32,
+        options: BooleanOptions,
+        operation: BooleanOp,
+        output_capacity: u32,
+    ) -> Result<IndexedMesh, SetupError> {
+        self.construct_one(
+            encoder,
+            face_capacity,
+            options,
+            operation,
+            output_capacity,
+            Construction::Geometry,
+        )
+        .map(BooleanResult::into_mesh)
+    }
+
+    fn construct_one(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        face_capacity: u32,
+        options: BooleanOptions,
+        operation: BooleanOp,
+        output_capacity: u32,
+        construction: Construction,
+    ) -> Result<BooleanResult, SetupError> {
+        let policy = options.policy()?;
+        if let Some(stage) = self.plan.one_stage(policy, operation) {
+            return self.fused(
+                encoder,
+                face_capacity,
+                policy,
+                operation,
+                output_capacity,
+                (stage, construction),
+            );
+        }
+
+        // Finish all setup, including optional editing, before recording.
+        let split = self.plan.corefine_with_options(face_capacity, options)?;
+        let pair = split.classify()?;
+        let output = pair.construct(operation, output_capacity)?;
+        self.plan.encode(encoder);
+        split.encode(encoder);
+        pair.encode(encoder);
+        Ok(BooleanResult {
+            mesh: output.encode(encoder),
+            faces: pair.faces,
+            single_dispatch: false,
+        })
+    }
 
     fn fused(
-        self,
+        &mut self,
         encoder: &mut wgpu::CommandEncoder,
         face_capacity: u32,
         policy: BooleanPolicy,
@@ -244,49 +334,68 @@ impl Intersections {
         output_capacity: u32,
         (stage, construction): (Stage, Construction),
     ) -> Result<BooleanResult, SetupError> {
-        let device = &self.defaults.device;
-        let count = self.exact.len();
+        let plan = &self.plan;
+        let device = &plan.defaults.device;
+        let count = plan.count;
         let layout = policy.layout;
-        let (rows, faces) = self.allocate_faces(face_capacity, layout)?;
+        let rows = plan.face_slots(face_capacity, layout)?;
         let output = Output::new(device, count, operation, output_capacity)?;
         let config = [
             operation as u32,
             output.cap,
-            self.capacity,
-            self.visits,
+            plan.capacity,
+            plan.visits,
             u32::from(construction == Construction::Boundary),
         ];
         let (kernel, words) = match construction {
             #[cfg(feature = "workgroup-bench")]
-            Construction::Cells => (stage.cell_kernel(&self.defaults, layout)?, &config[..4]),
-            _ => (stage.split_kernel(&self.defaults, layout)?, &config[..]),
+            Construction::Cells => (stage.cell_kernel(&plan.defaults, layout)?, &config[..4]),
+            _ => (stage.split_kernel(&plan.defaults, layout)?, &config[..]),
         };
         let options = params(device, words);
-        let words = rows * u64::from(layout.pieces()) * 4;
-        let temporary = |name, bytes| Input {
-            name,
-            buffer: None,
-            bytes,
+        let table_bytes = rows * u64::from(layout.pieces()) * 4;
+        let s = &mut self.scratch;
+        // The kernel derives each job's face stride from this binding's
+        // length. A larger previous allocation would change that stride.
+        let bytes = rows * layout.face_bytes();
+        let allocate = || storage(device, "split faces", bytes);
+        let faces = if construction == Construction::Geometry {
+            if s.geometry_rows.as_ref().is_some_and(|b| b.size() != bytes) {
+                s.geometry_rows = None;
+            }
+            s.geometry_rows.get_or_insert_with(allocate).clone()
+        } else {
+            allocate()
         };
         let pass: ReportPass<BooleanReport> = kernel.bind_rows(
             count,
             u64::from(count),
             [
-                input("pair jobs", &self.jobs),
-                input("descriptors", &self.descriptors),
-                input("triangles", &self.triangles),
-                input("features", &self.features),
-                input("BVH nodes", &self.nodes),
-                input("solid reports", &self.solid_reports),
-                input("face pairs", &self.pairs),
-                input("triangle cuts", &self.cuts),
+                input("pair jobs", &plan.jobs),
+                input("descriptors", &plan.descriptors),
+                input("triangles", &plan.triangles),
+                input("features", &plan.features),
+                input("BVH nodes", &plan.nodes),
+                input("solid reports", &plan.solid_reports),
+                input("face pairs", &plan.pairs),
+                input("triangle cuts", &plan.cuts),
                 input("split faces", &faces),
-                temporary("piece neighbors", rows * layout.link_bytes()),
-                temporary("piece regions", words),
-                temporary("contraction scratch", words),
-                temporary("piece membership", words),
+                temporary(
+                    device,
+                    &mut s.neighbors,
+                    "piece neighbors",
+                    rows * layout.link_bytes(),
+                ),
+                temporary(device, &mut s.regions, "piece regions", table_bytes),
+                temporary(device, &mut s.temp, "contraction scratch", table_bytes),
+                temporary(device, &mut s.membership, "piece membership", table_bytes),
                 input("source pieces", &output.origins),
-                temporary("corner buckets", 16 * output.slots()),
+                temporary(
+                    device,
+                    &mut s.buckets,
+                    "corner buckets",
+                    16 * output.slots(),
+                ),
                 input("points", &output.points),
                 input("indices", &output.triangles),
                 input("counts", &output.sizes),
@@ -298,7 +407,7 @@ impl Intersections {
         pass.encode(encoder);
         Ok(BooleanResult {
             mesh: output.finish(
-                &self.defaults,
+                &plan.defaults,
                 policy,
                 options,
                 pass.reports().clone(),

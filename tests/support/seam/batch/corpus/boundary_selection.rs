@@ -6,6 +6,16 @@ use crate::booleans::one::{DIRECT_BOUNDARY, options, reports, upload};
 #[test]
 #[ignore = "strict Metal, f32 public prepared difference on the research pair"]
 fn boundary_cost() {
+    measure(false);
+}
+
+#[test]
+#[ignore = "strict Metal, compare fresh and reused storage on the research pair"]
+fn workspace_cost() {
+    measure(true);
+}
+
+fn measure(reuse: bool) {
     let Some(root) = std::env::var_os("MOPMESH_CORPUS")
         .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
     else {
@@ -21,32 +31,55 @@ fn boundary_cost() {
         let lab = if groups { subgroup_device() } else { device() };
         let input = upload(&lab, &jobs);
         let src = prepare(&lab, &shapes, &jobs);
+        let plan = || src.solid.intersections(&input, 1, src.candidates).unwrap();
+        let mut workspace = reuse.then(|| plan().into_workspace());
+        let modes = if reuse { 4 } else { 3 };
         let mut reference = None;
         for turn in 0..26 {
-            for offset in 0..3 {
-                let k = (turn + offset) % 3;
-                let mode = if turn % 2 == 0 { k } else { 2 - k };
+            for offset in 0..modes {
+                let k = (turn + offset) % modes;
+                let mode = usize::from(reuse) + if turn % 2 == 0 { k } else { modes - 1 - k };
+                let live_buffers = || lab.d.get_internal_counters().hal.buffers.read();
+                let before = (reuse && turn == 1).then(live_buffers);
                 let start = Instant::now();
                 let mut e = lab.d.create_command_encoder(&Default::default());
-                let plan = src.solid.intersections(&input, 1, src.candidates).unwrap();
                 let mut donors = None;
                 let output = match mode {
-                    0 => plan
+                    0 => plan()
                         .benchmark_cells(&mut e, src.slots, opts, op, 4096)
                         .unwrap()
                         .into_mesh(),
-                    1 => {
-                        let result = plan.encode_one(&mut e, src.slots, opts, op, 4096).unwrap();
+                    1 | 3 => {
+                        let result = if mode == 1 {
+                            plan().encode_one(&mut e, src.slots, opts, op, 4096)
+                        } else {
+                            workspace
+                                .as_mut()
+                                .unwrap()
+                                .encode_one(&mut e, src.slots, opts, op, 4096)
+                        }
+                        .unwrap();
                         assert!(result.is_single_dispatch());
                         if turn == 0 {
                             donors = Some(result.faces().clone());
                         }
                         result.into_mesh()
                     }
-                    _ => plan
+                    2 => plan()
+                        .encode_geometry(&mut e, src.slots, opts, op, 4096)
+                        .unwrap(),
+                    _ => workspace
+                        .as_mut()
+                        .unwrap()
                         .encode_geometry(&mut e, src.slots, opts, op, 4096)
                         .unwrap(),
                 };
+                if let Some(before) = before {
+                    println!(
+                        "WORKSPACE_BUFFERS,{groups},{mode},{}",
+                        live_buffers() - before
+                    );
+                }
                 let raw = app::finish(&lab.d, &lab.q, e, &[output.reports()]);
                 let ms = start.elapsed().as_secs_f64() * 1000.;
                 let r = reports(&raw, layout)[0];
@@ -80,8 +113,10 @@ fn boundary_cost() {
                             &origins[..r.faces as usize],
                             &shape,
                         );
+                    }
+                    if mode == 1 {
                         reference = Some(record);
-                    } else if mode == 2 {
+                    } else if mode >= 2 {
                         assert!(
                             Some(record) == reference,
                             "geometry and donor paths diverged"
@@ -89,7 +124,8 @@ fn boundary_cost() {
                     }
                 }
                 if turn >= 2 {
-                    println!("BOUNDARY_MS,{groups},{mode},{turn},{ms:.6}");
+                    let name = if reuse { "WORKSPACE_MS" } else { "BOUNDARY_MS" };
+                    println!("{name},{groups},{mode},{turn},{ms:.6}");
                 }
             }
         }

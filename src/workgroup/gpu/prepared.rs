@@ -21,8 +21,8 @@ use crate::workgroup::{
     BoxJob, BoxReport, ContactReport, PointJob, PreparedReport, QueryHit, RayHit, RayJob,
 };
 pub use pair::{
-    BooleanOptions, BooleanPolicy, BooleanResult, BooleanTriangulation, Intersections,
-    PackedSolids, PreparedPair, Refinement, SeamPair, SeamReport, SeamStatus,
+    BooleanOptions, BooleanPolicy, BooleanResult, BooleanTriangulation, BooleanWorkspace,
+    Intersections, PackedSolids, PreparedPair, Refinement, SeamPair, SeamReport, SeamStatus,
 };
 pub use solid::{PreparedGeometry, PreparedSolid};
 use std::sync::Arc;

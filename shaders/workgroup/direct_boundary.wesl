@@ -108,7 +108,7 @@ public fn construct(index:u32,jobs:u32,r:RefinementReport,p:PairReport,
     for(var i=ctx.index;i<n;i+=WORKGROUP_SIZE){
         let cut=atomicLoad(&(*temp)[t.head+i])!=INVALID;
         active_rows+=u32(cut);
-        if !originals(t,p,r.faces_a,i,r.base+i,cut,triangles,features,labels,mapping,faces) {
+        if !originals(t,r.faces_a,i,r.base+i,cut,weights,triangles,features,labels,mapping,faces) {
             bad=true;
         }
     }

@@ -7,7 +7,7 @@ import super::layout::{INVALID,attribute_rows_fit};
 import super::prepared::{Prepared,FaceFeatures};
 import super::layout::packed_edge;
 @if((one_shot && !bench_recovery_control) || bench_route_edges)
-import super::direct_eligibility::begin;
+import super::direct_eligibility::{begin,finish};
 @if(bench_recovery_control && bench_route_edges && !bench_route_count)
 import super::direct_eligibility::segment;
 @if((one_shot && !bench_recovery_control) || bench_route_count)
@@ -75,13 +75,17 @@ public fn construct_candidates(index: u32, surfaces: Prepared, triangles: Surfac
         candidates: PairReport, pairs: Candidates, capacity: u32,
         features: ptr<storage,array<FaceFeatures>,read>,
         cuts: ptr<storage,array<TriangleCut>,read_write>, ctx: WorkgroupContext) -> PairReport {
-    @if((one_shot && !bench_recovery_control) || bench_route_edges) {begin(ctx.index);}
     var r = candidates;
     var fault = 0u;
     // A final report cannot authorize this pass. Preserve only the
     // known refusals from candidate generation.
     if r.status != CANDIDATES && (r.status < STALE || r.status > RESOURCE) {
         r.status = RESOURCE;
+    }
+    @if((one_shot && !bench_recovery_control) || bench_route_edges)
+    if !begin(ctx) {
+        if r.status == CANDIDATES { r.status = RESOURCE; }
+        return r;
     }
     if r.status == CANDIDATES {
         if !pair_current(r.job,surfaces) { r.status = STALE; }
@@ -145,6 +149,8 @@ public fn construct_candidates(index: u32, surfaces: Prepared, triangles: Surfac
             }
         }
     }
+    @if((one_shot && !bench_recovery_control) || bench_route_edges)
+    if !finish(ctx) { fault=1u; }
     let points = reduce_sum_u32(r.points,ctx);
     let segments = reduce_sum_u32(r.segments,ctx);
     let areas = reduce_sum_u32(r.areas,ctx);

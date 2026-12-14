@@ -51,9 +51,10 @@ pub use prepared::{
 };
 pub use prepared::{
     BooleanAttributes, BooleanCleanup, BooleanEdits, BooleanOptions, BooleanPass, BooleanPolicy,
-    BooleanResult, BooleanSource, BooleanTriangulation, CheckedMesh, CleanupReport, FieldOutput,
-    FieldPass, Imported, IndexedMesh, IndexedPreparation, Intersections, PreparedGeometry,
-    PreparedPair, PreparedSolid, Refinement, SeamPair, SeamReport, SeamStatus, SolidPreparation,
+    BooleanResult, BooleanSource, BooleanTriangulation, BooleanWorkspace, CheckedMesh,
+    CleanupReport, FieldOutput, FieldPass, Imported, IndexedMesh, IndexedPreparation,
+    Intersections, PreparedGeometry, PreparedPair, PreparedSolid, Refinement, SeamPair, SeamReport,
+    SeamStatus, SolidPreparation,
 };
 mod readback;
 mod relax;
@@ -720,13 +721,13 @@ impl Operation {
             ) => 48 + (4 * u64::from(lanes)).next_multiple_of(16),
             Self::Prepared(prepared::Stage::MeshChecks) => 80,
             Self::Prepared(stage @ (prepared::Stage::One | prepared::Stage::OneSubgroups)) => {
-                // Cut bitmap, neighbor index, phase reports, route and scratch broadcasts.
+                // Routing, the cut bitmap and the compact neighbor index share one arena.
                 let subgroup = if matches!(stage, prepared::Stage::OneSubgroups) {
                     48
                 } else {
                     0
                 };
-                4096 + 8192 + 256 + 32 + 48 + subgroup + (4 * u64::from(lanes)).next_multiple_of(16)
+                4096 + 32 + 256 + 32 + 48 + subgroup + (4 * u64::from(lanes)).next_multiple_of(16)
             }
             Self::Prepared(prepared::Stage::Corefine) => {
                 // 1024 candidate block masks in addition to the reductions.
@@ -770,6 +771,9 @@ impl Operation {
     fn config(self, lanes: u32) -> WorkgroupConfig {
         let config = WorkgroupConfig::linear(lanes);
         match self {
+            Self::Prepared(prepared::Stage::One | prepared::Stage::OneSubgroups) => config
+                .with_scratch_words(lanes)
+                .with_atomic_scratch_words(1024),
             Self::Prepared(
                 prepared::Stage::Gather
                 | prepared::Stage::Classify
@@ -779,8 +783,6 @@ impl Operation {
                 | prepared::Stage::Cuts
                 | prepared::Stage::Corefine
                 | prepared::Stage::Verify
-                | prepared::Stage::One
-                | prepared::Stage::OneSubgroups
                 | prepared::Stage::Select
                 | prepared::Stage::Match
                 | prepared::Stage::Zip
@@ -883,18 +885,12 @@ impl ReportKernel {
         )
     }
 
-    // The opt-in experiments can have extra storage bindings or a
-    // shared prefix table even though their report layout is unchanged.
-    fn with_layout(
-        device: &wgpu::Device,
-        op: Operation,
+    fn check_limits(
+        limits: &wgpu::Limits,
         lanes: u32,
-        source: &str,
-        overrides: &[(&str, f64)],
         bindings: u64,
         shared_bytes: u64,
-    ) -> Result<Self, SetupError> {
-        let limits = device.limits();
+    ) -> Result<(), SetupError> {
         if lanes == 0 {
             return Err(SetupError::ZeroLanes);
         }
@@ -927,7 +923,21 @@ impl ReportKernel {
             "non-sampler bindings",
             bindings,
             u64::from(limits.max_non_sampler_bindings),
-        )?;
+        )
+    }
+
+    // The opt-in experiments can have extra storage bindings or a
+    // shared prefix table even though their report layout is unchanged.
+    fn with_layout(
+        device: &wgpu::Device,
+        op: Operation,
+        lanes: u32,
+        source: &str,
+        overrides: &[(&str, f64)],
+        bindings: u64,
+        shared_bytes: u64,
+    ) -> Result<Self, SetupError> {
+        Self::check_limits(&device.limits(), lanes, bindings, shared_bytes)?;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(op.entry()),
             source: wgpu::ShaderSource::Wgsl(source.into()),

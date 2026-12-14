@@ -151,7 +151,7 @@ impl Intersections {
         attributes: Option<&[BooleanAttributes]>,
     ) -> Result<SeamPair, SetupError> {
         let fallback = self.corefine(face_capacity)?;
-        let count = self.candidates.len();
+        let count = self.count;
         let groups = u64::from(count);
         let d = &self.defaults.device;
         let slots = fallback.faces().size() / Refinement::FACE_BYTES;
@@ -160,7 +160,10 @@ impl Intersections {
         require("early seam workspace", bytes, limit)?;
         let work = storage(d, "early seam workspace", bytes);
         let settings = params(d, &options.words(snap_distance, slots, attributes, limit)?);
-        let headers = input("private candidate reports", self.candidates.reports());
+        let headers = input(
+            "private candidate reports",
+            self.stages().candidates.reports(),
+        );
         let descs = input("descriptors", &self.descriptors);
         let plan = Stage::Match.kernel(&self.defaults)?.bind_rows(
             count,
@@ -225,7 +228,7 @@ impl SeamPair {
         self.finish(e)
     }
     fn propose(&self, e: &mut wgpu::CommandEncoder) {
-        self.intersections.candidates.encode(e);
+        self.intersections.stages().candidates.encode(e);
         self.plan.encode(e);
         self.zip.encode(e);
     }
@@ -246,17 +249,14 @@ impl SeamPair {
     ) -> &PreparedPair {
         // The experimental passes derive the dispatch count from the
         // physical reports. A zero-job binding still has one dummy row.
-        assert!(!self.intersections.candidates.is_empty());
-        assert_eq!(
-            self.intersections.candidates.len(),
-            self.fallback.split.len()
-        );
+        assert!(self.intersections.count != 0);
+        assert_eq!(self.intersections.count, self.fallback.split.len());
         assert!(self.fallback.eligible_contacts.is_none());
         self.propose(e);
         residual(
             e,
             [
-                self.intersections.candidates.reports(),
+                self.intersections.stages().candidates.reports(),
                 self.intersections.faces(),
                 self.reports(),
                 self.fallback.faces(),
@@ -274,11 +274,8 @@ impl SeamPair {
         e: &mut wgpu::CommandEncoder,
         stages: impl FnOnce(&mut wgpu::CommandEncoder, &Intersections, &Refinement, &wgpu::Buffer),
     ) -> &PreparedPair {
-        assert!(!self.intersections.candidates.is_empty());
-        assert_eq!(
-            self.intersections.candidates.len(),
-            self.fallback.split.len()
-        );
+        assert!(self.intersections.count != 0);
+        assert_eq!(self.intersections.count, self.fallback.split.len());
         assert!(self.fallback.eligible_contacts.is_none());
         assert!(!self.fallback.benchmark_index_bound());
         self.propose(e);
@@ -288,7 +285,7 @@ impl SeamPair {
         &self.pair
     }
     fn finish(&self, e: &mut wgpu::CommandEncoder) -> &PreparedPair {
-        self.intersections.exact.encode(e);
+        self.intersections.stages().exact.encode(e);
         self.fallback.encode(e);
         self.resolve.encode(e);
         self.pair.encode(e);

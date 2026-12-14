@@ -59,10 +59,23 @@ For a caller-owned shader, enable `one_shot` together with
 `boundary_order`. Call `fusion::mesh_boolean_one` with the same arguments
 as `mesh_boolean` below. It returns a `BooleanReport` directly. Only
 union, intersection and the two directions of difference are supported.
-Use the full-size scratch in the table below and reserve another 32
-workgroup bytes for early routing. At 256 lanes the totals are 13,648
-bytes portable and 13,696 with subgroups. Use the standard private
-bitmap and neighbor index. Shared atomic scratch is unsupported here.
+Rust enables `shared_boolean_scratch` and `compact_link_heads`.
+To match it, use the [shared arena configuration](#share-workgroup-memory-with-the-caller)
+below. Routing, splitting and neighbor verification take turns using
+1,024 atomic words. At 256 lanes the linked one-shot kernel uses 5,488
+workgroup bytes portable and 5,536 with subgroups, including 32 bytes
+for routing. Add space for any allocations held across the call.
+Without the two features a caller-owned shader still uses separate
+arrays and needs 13,648 or 13,696 bytes, respectively.
+
+When reusing the same bindings twice inside one dispatch, put a
+storage barrier between calls and follow the uniform call contract.
+On the M1 Max, Metal rejected a test with two inlined copies of the
+full one-shot function because it exceeded the shader stack limit.
+The [caller test](../examples/shaders/workgroup_fused.wesl) uses one
+call site in a uniform loop with a runtime bound. The linked workgroup
+byte counts above do not include per-invocation stack space.
+
 In the Rust kernel binding 18 starts with `Selection` followed by
 `PairLimits` and a u32 weight flag. The Rust pipeline enables
 `optional_weights` for this fifth word. Without this feature the WESL
@@ -183,7 +196,7 @@ the caller keeps across the call. Add those live regions to the word
 counts and check the device limit. The library allocates from the
 stack ends. No fixed base offset, clearing or setup is required.
 
-| At 256 lanes with subgroups | Ordinary words | Atomic words | Total workgroup bytes |
+| Reusable pair at 256 lanes with subgroups | Ordinary words | Atomic words | Total workgroup bytes |
 |---|---:|---:|---:|
 | Separate arrays, default | 256 | 0 | 13,664 |
 | `shared_boolean_scratch` | 256 | 2,048 | 9,600 |
@@ -197,7 +210,8 @@ let config = workgroup::config::WorkgroupConfig::linear(256)
 ```
 
 At other supported widths W, substitute W for 256 ordinary words.
-Subtract 48 bytes without subgroups. The smaller table keeps full
+Add 32 bytes for one-shot. Subtract 48 bytes without subgroups.
+The smaller table keeps full
 32-bit handles and looks up more candidates. Every comparison still
 checks both key words. Both layouts keep the same per-lane work bound
 and exhaustive fallback. Measure both for your workload. See the

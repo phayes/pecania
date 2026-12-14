@@ -20,6 +20,8 @@ import mopmesh::workgroup::verify_split::Neighbors;
 import mopmesh::workgroup::selection::Selection;
 import mopmesh::workgroup::boolean::INDEXED;
 import mopmesh::workgroup::fusion::{Result,mesh_boolean,select_pair};
+@if(bench_arena_one)
+import mopmesh::workgroup::fusion::mesh_boolean_one;
 
 struct Options {
     limits: PairLimits,
@@ -70,10 +72,24 @@ fn witness(index: u32, r: Result) -> Output {
     return Output(r,first);
 }
 
-@compute @workgroup_size(WORKGROUP_SIZE)
-fn subtract_or_combine(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+fn construct(job:u32,ctx:WorkgroupContext)->Result {
     @if(!bench_table_borrow) let link_ref=&links;
     @if(bench_table_borrow) let link_ref=0u;
+    @if(bench_arena_one) {
+        var r:Result;
+        r.mesh=mesh_boolean_one(job,&jobs,&surfaces,&triangles,&features,&nodes,&checks,
+            options.limits,&ids,&cuts,&faces,link_ref,&labels,&temp,&sides,options.selection,
+            &origins,&scratch,&positions,&indices,&counts,ctx);
+        return r;
+    }
+    @if(!bench_arena_one)
+    return mesh_boolean(job,&jobs,&surfaces,&triangles,&features,&nodes,&checks,
+        options.limits,&ids,&cuts,&faces,link_ref,&labels,&temp,&sides,options.selection,
+        &origins,&scratch,&positions,&indices,&counts,ctx);
+}
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn subtract_or_combine(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     // Test caller. Hold both prefixes, initialize the entire remaining
     // atomic region with garbage, then use identical bindings twice.
     @if(bench_arena_caller)
@@ -90,14 +106,17 @@ fn subtract_or_combine(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3
         }
         if !atomic_scratch_release(tail,ctx) { return; }
     }
+    // Keep one call site. Inlining two complete one-shot programs can
+    // exceed Metal's stack limit. Every live batch has at least one job.
+    var r:Result;
+    @if(!bench_arena_caller) { r = construct(group.x,ctx); }
+    @if(bench_arena_caller) var first_status = 0u;
     @if(bench_arena_caller)
-    let prior = mesh_boolean(group.x,&jobs,&surfaces,&triangles,&features,&nodes,&checks,
-        options.limits,&ids,&cuts,&faces,link_ref,&labels,&temp,&sides,options.selection,
-        &origins,&scratch,&positions,&indices,&counts,ctx);
-    @if(bench_arena_caller) { storageBarrier(); }
-    let r = mesh_boolean(group.x,&jobs,&surfaces,&triangles,&features,&nodes,&checks,
-        options.limits,&ids,&cuts,&faces,link_ref,&labels,&temp,&sides,options.selection,
-        &origins,&scratch,&positions,&indices,&counts,ctx);
+    for (var i=0u; i<min(2u,1u+arrayLength(&jobs)); i++) {
+        r = construct(group.x,ctx);
+        if i == 0u { first_status = r.mesh.status; }
+        storageBarrier();
+    }
     @if(bench_arena_caller) {
         var ok = true;
         for (var i=0u;i<7u;i++) {
@@ -107,7 +126,7 @@ fn subtract_or_combine(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3
         let stack = scratch_release(b,ctx);
         let atom = atomic_scratch_release(a,ctx);
         let report = vec4u(atomic_scratch_max_missing(ctx),scratch_max_missing(ctx),
-            u32(ok && stack && atom),prior.mesh.status);
+            u32(ok && stack && atom),first_status);
         if ctx.index == 0u && group.x < arrayLength(&outputs) {
             outputs[group.x] = Output(r,bitcast<vec4f>(report));
         }

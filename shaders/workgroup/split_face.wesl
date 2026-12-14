@@ -438,8 +438,23 @@ public fn original_row(side: u32, t: SourceTriangle, f: FaceFeatures, units: vec
         (*output)[row] = failed(BAD_CONSTRAINT);
         return BAD_CONSTRAINT;
     }
+    store_original(side,t,f,output,row,true);
+    return SPLIT_OK;
+}
+
+// Direct selection has already checked the common grid and bounded all
+// three feature IDs. The independent splitter checks them above.
+@if(packed_split)
+public fn store_original(side:u32,t:SourceTriangle,f:FaceFeatures,
+        output:ptr<storage,array<FaceSplit>,read_write>,row:u32,weights:bool) {
     let v = array(t.a,t.b,t.c);
     for (var j = 0u; j < 3u; j++) {
+        // The geometry-only path needs the position for its stitch check.
+        // Keep the identity weights and donor keys implicit in that case.
+        if !weights {
+            (*output)[row].corners[j].position = v[j];
+            continue;
+        }
         var w = vec3f();
         w[j] = 1.0;
         var key = vec2u(INVALID);
@@ -451,7 +466,6 @@ public fn original_row(side: u32, t: SourceTriangle, f: FaceFeatures, units: vec
     (*output)[row].count = 1u;
     (*output)[row].status = SPLIT_OK;
     (*output)[row].reserved = 0u;
-    return SPLIT_OK;
 }
 
 // Internal to corefinement. All candidates for this face must have

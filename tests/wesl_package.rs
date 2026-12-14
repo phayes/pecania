@@ -106,7 +106,13 @@ fn caller_owned_one_shot_preserves_four_word_options() {
     for package in mopmesh::shader_packages() {
         resolver.add_package(package);
     }
-    for groups in [false, true] {
+    for (groups, shared, compact) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, true, true),
+        (true, true, true),
+    ] {
         let mut compiler = wesl::Compiler::default();
         for flag in [
             "fused_boolean",
@@ -123,6 +129,11 @@ fn caller_owned_one_shot_preserves_four_word_options() {
             compiler.options.features.set(flag, true);
         }
         compiler.options.features.set("subgroups", groups);
+        compiler
+            .options
+            .features
+            .set("shared_boolean_scratch", shared);
+        compiler.options.features.set("compact_link_heads", compact);
         let wgsl = compiler
             .with_resolver(&resolver)
             .compile_module(&"mopmesh::kernels::prepared_one".parse().unwrap())

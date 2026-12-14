@@ -83,6 +83,27 @@ retry storage.
 See [direct boundary construction](boolean_boundary_selection.md)
 for the algorithm, caller-owned shaders, limitations and timings.
 
+## Reuse temporary storage
+
+For repeated operations on changing inputs, keep a `BooleanWorkspace`
+with the same prepared bindings, job buffer, job count and candidate
+capacity. Create it once and reuse it across frames.
+
+```rust
+let mut workspace = geometry.intersections(&jobs, 1, 1024)?.into_workspace();
+// After updating the captures and corresponding job epochs each frame
+let mesh = workspace.encode_geometry(
+    &mut encoder, 512, BooleanOptions::fast(), BooleanOp::Difference, 1024,
+)?;
+```
+
+Each call recomputes intersections. Fused calls reuse temporary buffers
+and keep output storage independent. `workspace.encode_one` also keeps
+each result's donor rows available for later attribute transfer. Submit
+in order on the same queue. To change jobs between calls in one command
+buffer, encode a buffer copy between them. For multiple selections on
+unchanged inputs, `encode_pair` reuses the actual subdivision.
+
 ## Record the passes
 
 ```rust

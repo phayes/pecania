@@ -29,7 +29,7 @@ import super::boolean::{INDEXED,REVERSE_DIFFERENCE,UNION};
 @if(one_shot)
 import super::corefine::{SELECTED_CELLS,split_for_operation};
 @if((one_shot && !bench_recovery_control) || bench_route_edges)
-import super::direct_eligibility::finish as route;
+import super::direct_eligibility::route;
 import super::index_faces::index_selection;
 @if(one_shot && !bench_cells)
 import super::corefine::{start as preflight,SPLIT};
@@ -211,7 +211,7 @@ public fn select_pair(index: u32, count: u32, surfaces: Prepared,
 // ranked splitter and a single indexer. Only verified votes from the
 // first attempt or fresh links from the second may reach selection.
 @if(one_shot && (!fused_boolean || !ranked_ears || !linked_only || !deferred_quality ||
-    !path_split || !packed_split || !local_links || shared_boolean_scratch ||
+    !path_split || !packed_split || !local_links ||
     bench_first_only || bench_survivors || bench_general_events || bench_linear_scan ||
     bench_row_sides || bench_table_borrow || bench_team_ears ||
     bench_ear_retry || bench_shared_trace || bench_paths_only))
@@ -239,7 +239,7 @@ fn try_fast(index:u32, jobs:Jobs, surfaces:Prepared, triangles:Surface,
     var reason=0u;
     // Only skip the first pass for known unsupported events. This
     // decision never authorizes selection and cannot skip the retry.
-    @if((one_shot && !bench_recovery_control) || bench_route_edges) let blocked=route(ctx);
+    @if((one_shot && !bench_recovery_control) || bench_route_edges) let blocked=route();
     @if((one_shot && !bench_recovery_control) || bench_route_edges) if blocked!=0u {reason=0x70000000u | blocked;}
     @if((one_shot && !bench_recovery_control) || bench_route_events) if resolved.points!=0u || resolved.areas!=0u {reason=0x60000000u;}
     @if(one_shot && !bench_cells)

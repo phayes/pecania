@@ -39,13 +39,18 @@ reusable `encode_pair` retain complete construction.
 4. [Triangulate the cycles](../shaders/workgroup/cut_paths.wesl).
    Emit a triangle after its turn check. For a quad, rank both diagonals
    by the weaker child and check both turns before accepting a split.
-   Longer rings use ranked ear clipping. If a child fails its frame
+   Longer rings fitting a regular row use ranked ear clipping. Each lane
+   scans up to 32 scores in eight four-component vectors. The first matching
+   component of the first matching vector gives the same tip as the
+   ascending scalar scan on tied scores. If a child fails its frame
    or stored turn check, [search for another triangulation](../shaders/workgroup/boundary_repair.wesl)
    of that source row. Leave the vertices, constraints and other rows
    untouched.
 5. [Emit the indexed result](../shaders/workgroup/direct_boundary.wesl).
    Scan the piece counts and write the preassigned IDs directly. Geometry
-   calls omit barycentric projection for cut corners. Attribute calls
+   calls omit barycentric projection for cut corners. On uncut faces
+   they retain the original positions for the stitch check and skip
+   writing donor keys and identity weights. Attribute calls
    keep the donor weights. Both check stored positions, turns, seam
    agreement and closed, marked vertex fans before returning success.
 
@@ -446,6 +451,64 @@ It does not measure sustained queue throughput, individual GPU stage
 times or behavior on other architectures. Keep near-surface differences,
 the known analytic refusal and device coverage visible in future comparisons.
 
+## One-shot storage and ear selection
+
+The Rust one-shot kernels now [share the atomic arena](boolean_dispatch.md#share-workgroup-memory-with-the-caller).
+With 256 lanes and subgroups the linked workgroup footprint fell
+from 13,696 to 5,536 bytes. Global buffers still reserve the full
+recovery path. A fresh one-shot plan skips the separate candidate
+and intersection pipelines, their bind groups and intermediate
+reports. Staged consumers create those resources on first use.
+
+During development, a Metal timestamp comparison on the M1 Max
+isolated the shader changes from allocation and readback costs.
+All variants used the shared arena, 256 lanes, 32-lane subgroups
+and wide rows. The comparison checked reports, live positions,
+indices and origins against the scalar implementation on the
+prepared bunny subtraction and the same 452 operations as the
+wide timing cohort. Times are GPU milliseconds, with 28 readings
+per subtraction and four sums of 60 dispatches for the cohort.
+
+| Variant | Subtraction with donors | Subtraction geometry | Cohort with donors | Cohort geometry |
+| --- | ---: | ---: | ---: | ---: |
+| Scalar scan, full uncut rows | 4.684 | 4.527 | 571.57 | 559.62 |
+| Scalar scan, skip unused donor fields | 4.686 | 4.532 | 569.97 | 557.45 |
+| Vector scan, full uncut rows | 4.586 | 4.422 | 568.38 | 557.12 |
+| Vector scan, skip unused donor fields | 4.586 | 4.428 | 567.63 | 552.69 |
+
+The vector scan saved about 0.10 ms on the single subtraction.
+Skipping unused donor fields reduces writes on geometry calls.
+Small differences in the cohort totals need confirmation on other
+hardware. A separate trial of caching the full grid during candidate
+generation saved less than 0.5% across the donor cohort. Retaining
+one best ear per eight tips also had little effect. Both experiments
+were removed. The public timing test below includes host overhead.
+
+### Prepared subtraction with a reusable workspace
+
+The public `workspace_cost` comparison used three runs of 24 warm
+calls per method on the same M1 Max. These are the pooled median
+milliseconds for one prepared bunny minus teapot operation, including
+recording, submission and a blocking report read. Each job had 1,024
+candidate slots, wide source rows and room for 4,096 output faces.
+
+| Collectives | Fresh donors | Workspace donors | Fresh geometry | Workspace geometry |
+| --- | ---: | ---: | ---: | ---: |
+| Portable | 5.540 | 5.321 | 5.371 | 5.107 |
+| Subgroups | 5.440 | 5.208 | 5.274 | 5.004 |
+
+On the warm call the backend reported 15 additional live buffers
+for either fresh plan, eight for workspace donors and seven for
+workspace geometry. All four paths returned 781 vertices and 1,562
+triangles, with zero distant and three near-surface disagreements
+in 194 samples of each kind. The 3.5 ms latency goal remains open.
+
+The separate `boundary_common_cost` sweep uses fresh plans for
+all 452 matched operations. With subgroups, the six-round median
+fell from 774.09 to 741.78 ms with donors and from 760.55 to
+724.79 ms for geometry. These before and after runs were separate.
+The original cell control moved from 1,419.99 to 1,426.49 ms.
+
 ## Reproduce on Metal
 
 Use the existing [corpus setup](boolean_boolmesh_study.md) and opt in to
@@ -454,7 +517,7 @@ the Stanford research inputs. Run correctness separately from timing.
 ```sh
 MOPMESH_CORPUS=prior_art/boolean-corpus MOPMESH_STANFORD_RESEARCH=1 \
 cargo test --locked --release --features workgroup-bench --test flat_cuts \
-  -- --ignored --nocapture --test-threads=1 cell_guards \
+  -- --ignored --nocapture --test-threads=1 cell_guards fusion::one_shot_arena \
      production_guards production::production_batches production::boundary_replay \
      production::cell_batches production::geometry_batches \
      boundary_selection::boundary_pages boundary_selection::overflow_placements \
@@ -463,6 +526,7 @@ cargo test --locked --release --features workgroup-bench --test flat_cuts \
 MOPMESH_CORPUS=prior_art/boolean-corpus MOPMESH_STANFORD_RESEARCH=1 \
 cargo test --locked --release --features workgroup-bench --test flat_cuts \
   -- --ignored --nocapture --test-threads=1 boundary_selection::boundary_cost \
+     boundary_selection::workspace_cost \
      boundary_selection::boundary_common_cost boundary_selection::boundary_compact_cost
 ```
 
@@ -473,3 +537,11 @@ and 2 is `encode_geometry`. The untimed `BOUNDARY_AUDIT` lines record
 the vertex and triangle counts, then the disagreement and sample counts
 for distant and near-surface probes. `BOUNDARY_SWEEP_MS` reports the
 six sums for each method and choice of collectives.
+
+`workspace_cost` rotates four methods on the same prepared subtraction.
+Methods 1 and 2 start with fresh storage. Methods 3 and 4 repeat them
+with one [workspace](mesh_booleans.md#reuse-temporary-storage). All
+four recompute the intersections. `WORKSPACE_MS` includes recording,
+submission and a blocking report read. `WORKSPACE_BUFFERS` measures
+the change in live backend buffers while recording a warm call, before
+allocating readback storage.

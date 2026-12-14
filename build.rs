@@ -375,6 +375,8 @@ fn main() {
                 for feature in [
                     "fused_boolean",
                     "one_shot",
+                    "shared_boolean_scratch",
+                    "compact_link_heads",
                     "linked_only",
                     "deferred_quality",
                     "local_links",

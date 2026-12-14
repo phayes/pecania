@@ -4,7 +4,7 @@ use super::{
 };
 use crate::workgroup::{PairJob, PairReport, SplitLayout, SplitPolicy};
 mod one;
-pub use one::BooleanResult;
+pub use one::{BooleanResult, BooleanWorkspace};
 mod seam;
 pub use seam::{SeamPair, SeamReport, SeamStatus};
 
@@ -23,8 +23,8 @@ pub struct Intersections {
     jobs: wgpu::Buffer,
     capacity: u32,
     visits: u32,
-    candidates: ReportPass<PairReport>,
-    exact: ReportPass<PairReport>,
+    count: u32,
+    stages: std::sync::OnceLock<IntersectionStages>,
     pairs: wgpu::Buffer,
     cuts: wgpu::Buffer,
 }
@@ -209,45 +209,34 @@ impl PackedSolids {
             slots.max(1),
             (limit / Intersections::CUT_BYTES).min(u64::from(u32::MAX)),
         )?;
+        // Preserve setup errors even if the caller later chooses a fused kernel.
+        // Only the caller's jobs can alias another input to the candidate
+        // pass. The exact pass has no caller-supplied bindings.
+        for buffer in [
+            &self.descriptors,
+            &self.triangles,
+            &self.nodes,
+            &self.reports,
+        ] {
+            if buffer == jobs {
+                return Err(SetupError::AliasedBuffers);
+            }
+        }
+        for stage in [Stage::Candidates, Stage::Cuts] {
+            let width = stage.lanes(&limits);
+            super::ReportKernel::check_limits(
+                &limits,
+                width,
+                stage.slots(),
+                super::Operation::Prepared(stage).workgroup_bytes(width),
+            )?;
+        }
         let pairs = storage(device, "face pairs", slots.max(1) * 8);
         let cuts = storage(
             device,
             "triangle cuts",
             slots.max(1) * Intersections::CUT_BYTES,
         );
-        let budget = params(device, &[capacity, visits]);
-        let descs = input("descriptors", &self.descriptors);
-        let triangles = input("triangles", &self.triangles);
-        let candidates = Stage::Candidates.kernel(defaults)?.bind_rows(
-            count,
-            n,
-            [
-                descs,
-                triangles,
-                input("BVH nodes", &self.nodes),
-                input("solid reports", &self.reports),
-                Input::bound("pair jobs", jobs, bytes),
-                input("pair limits", &budget),
-                input("face pairs", &pairs),
-            ],
-            None,
-            None,
-        )?;
-        let exact = Stage::Cuts.kernel(defaults)?.bind_rows(
-            count,
-            n,
-            [
-                descs,
-                triangles,
-                input("candidate reports", candidates.reports()),
-                input("face pairs", &pairs),
-                input("pair limits", &budget),
-                input("source features", &self.features),
-                input("triangle cuts", &cuts),
-            ],
-            None,
-            None,
-        )?;
         Ok(Intersections {
             defaults: defaults.clone(),
             descriptors: self.descriptors.clone(),
@@ -258,15 +247,70 @@ impl PackedSolids {
             jobs: jobs.clone(),
             capacity,
             visits,
-            candidates,
-            exact,
+            count,
+            stages: std::sync::OnceLock::new(),
             pairs,
             cuts,
         })
     }
 }
 
+#[derive(Debug)]
+struct IntersectionStages {
+    candidates: ReportPass<PairReport>,
+    exact: ReportPass<PairReport>,
+}
+
 impl Intersections {
+    // A one-shot call consumes the inputs directly. Only a staged consumer
+    // needs these pipelines, two bind groups, limits and intermediate reports.
+    fn stages(&self) -> &IntersectionStages {
+        self.stages.get_or_init(|| {
+            self.bind_stages()
+                .expect("intersection limits, sizes and aliases checked at construction")
+        })
+    }
+
+    fn bind_stages(&self) -> Result<IntersectionStages, SetupError> {
+        let count = self.count;
+        let n = u64::from(count);
+        let bytes = u64::from(count.max(1)) * PairJob::BYTES as u64;
+        let budget = params(&self.defaults.device, &[self.capacity, self.visits]);
+        let descs = input("descriptors", &self.descriptors);
+        let triangles = input("triangles", &self.triangles);
+        let candidates = Stage::Candidates.kernel(&self.defaults)?.bind_rows(
+            count,
+            n,
+            [
+                descs,
+                triangles,
+                input("BVH nodes", &self.nodes),
+                input("solid reports", &self.solid_reports),
+                Input::bound("pair jobs", &self.jobs, bytes),
+                input("pair limits", &budget),
+                input("face pairs", &self.pairs),
+            ],
+            None,
+            None,
+        )?;
+        let exact = Stage::Cuts.kernel(&self.defaults)?.bind_rows(
+            count,
+            n,
+            [
+                descs,
+                triangles,
+                input("candidate reports", candidates.reports()),
+                input("face pairs", &self.pairs),
+                input("pair limits", &budget),
+                input("source features", &self.features),
+                input("triangle cuts", &self.cuts),
+            ],
+            None,
+            None,
+        )?;
+        Ok(IntersectionStages { candidates, exact })
+    }
+
     #[cfg(feature = "workgroup-bench")]
     #[doc(hidden)]
     pub fn benchmark_residual(
@@ -274,21 +318,23 @@ impl Intersections {
         e: &mut wgpu::CommandEncoder,
         filter: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::Buffer, &wgpu::Buffer),
     ) {
-        assert_eq!(self.candidates.len(), self.exact.len());
-        filter(e, self.candidates.reports(), self.faces());
-        self.exact.encode(e);
+        let stages = self.stages();
+        assert_eq!(stages.candidates.len(), stages.exact.len());
+        filter(e, stages.candidates.reports(), self.faces());
+        stages.exact.encode(e);
     }
     /// Storage stride of a WESL TriangleCut.
     pub const CUT_BYTES: u64 = 496;
     pub fn encode(&self, e: &mut wgpu::CommandEncoder) {
-        self.candidates.encode(e);
-        self.exact.encode(e);
+        let stages = self.stages();
+        stages.candidates.encode(e);
+        stages.exact.encode(e);
     }
     pub fn reports(&self) -> &wgpu::Buffer {
-        self.exact.reports()
+        self.stages().exact.reports()
     }
     pub fn prepare_readback(&self) -> Result<ReportReadback<PairReport>, SetupError> {
-        self.exact.prepare_readback()
+        self.stages().exact.prepare_readback()
     }
     /// Pairs of u32 local face IDs, A then B, indexed by report.base + i.
     pub fn faces(&self) -> &wgpu::Buffer {
@@ -506,12 +552,8 @@ impl Intersections {
         self.refinement(face_capacity, policy, true, Some(config))
     }
 
-    fn allocate_faces(
-        &self,
-        face_capacity: u32,
-        layout: SplitLayout,
-    ) -> Result<(u64, wgpu::Buffer), SetupError> {
-        let count = self.exact.len();
+    fn face_slots(&self, face_capacity: u32, layout: SplitLayout) -> Result<u64, SetupError> {
+        let count = self.count;
         let slots = u64::from(count.max(1)) * u64::from(face_capacity.max(1));
         let device = &self.defaults.device;
         require(
@@ -519,8 +561,7 @@ impl Intersections {
             slots,
             (storage_limit(&device.limits()) / layout.face_bytes()).min(u64::from(u32::MAX)),
         )?;
-        let faces = storage(device, "split faces", slots * layout.face_bytes());
-        Ok((slots, faces))
+        Ok(slots)
     }
 
     fn refinement(
@@ -575,9 +616,10 @@ impl Intersections {
         {
             return Err(SetupError::IncompatibleBenchmarkLayout);
         }
-        let count = self.exact.len();
+        let count = self.count;
         let device = &defaults.device;
-        let (slots, faces) = self.allocate_faces(face_capacity, layout)?;
+        let slots = self.face_slots(face_capacity, layout)?;
+        let faces = storage(device, "split faces", slots * layout.face_bytes());
         let bindings = [
             input("descriptors", &self.descriptors),
             input("triangles", &self.triangles),
