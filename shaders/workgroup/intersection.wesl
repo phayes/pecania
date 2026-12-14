@@ -1,8 +1,16 @@
 // Exact intersection of two independent triangles. See docs/cut_constructions.md.
-import nibe_gpu::geom::predicates::{orient2d_grid,orient3d_grid};
+import nibe_gpu::geom::predicates::orient2d_grid;
+@if(!bench_narrow)
+import nibe_gpu::geom::predicates::orient3d_grid;
+@if(bench_narrow)
+import super::local_span::orient as orient3d_grid;
+@if(bench_narrow_pair)
+import super::local_span::{fits,choose};
 import nibe_gpu::math::integer::wide::{sign_i128,I128};
 import super::contact::{GridFace,compatible,face_axis,grid_face,planar};
 import super::projection::SourceTriangle;
+@if(bench_narrow_pair)
+import super::contact::{lower,upper};
 import super::rational::{
     RationalPoint,grid_corner,plane_value,line_value,edge_crossing,compare_points,
 };
@@ -246,11 +254,20 @@ public fn triangle_cut(a: SourceTriangle, b: SourceTriangle, units: vec3u) -> Tr
     out.kind = NO_CUT;
     var s: vec3i;
     var t: vec3i;
-    @if(!bench_keep_planes) {
+    @if(bench_narrow_pair && !bench_keep_planes) {
+        let small=fits(min(lower(u),lower(v)),max(upper(u),upper(v)));
+        for(var i=0u;i<3u;i++){
+            s[i]=choose(u.p[0],u.p[1],u.p[2],v.p[i],small);
+            t[i]=choose(v.p[0],v.p[1],v.p[2],u.p[i],small);
+        }
+    }
+    @if(!bench_keep_planes && !bench_narrow_pair) {
         for (var i = 0u; i < 3u; i++) {
             s[i] = orient3d_grid(u.p[0],u.p[1],u.p[2],v.p[i]);
             t[i] = orient3d_grid(v.p[0],v.p[1],v.p[2],u.p[i]);
         }
+    }
+    @if(!bench_keep_planes) {
         if disjoint(s) || disjoint(t) { return out; }
         out.coplanar = u32(all(s == vec3i()));
         if !pierce(&out,u,v,false) { return unresolved(); }

@@ -1,9 +1,20 @@
 // Exact incidence tests on the stored corners. See docs/triangle_contact.md.
-import nibe_gpu::geom::predicates::{orient2d_grid, orient3d_grid};
+import nibe_gpu::geom::predicates::orient2d_grid;
+@if(!bench_narrow)
+import nibe_gpu::geom::predicates::orient3d_grid;
+@if(bench_narrow)
+import super::local_span::orient as orient3d_grid;
+@if(bench_narrow_pair)
+import super::local_span::{fits,choose};
 @if(bench_segment_contacts)
 import nibe_gpu::geom::triangle::triangle_segment_crossing_grid;
 import super::dyadic::{grid_point, grid_units, span_fits};
 import super::projection::{HIT, SourceTriangle};
+@if(bench_narrow_stats)
+import super::local_span::jump;
+
+@if((bench_narrow19 || bench_narrow_pair || bench_narrow_stats || bench_narrow_guard) && !bench_narrow)
+const_assert false;
 
 public const DISJOINT = 1u;
 public const ADJACENT = 2u;
@@ -59,10 +70,13 @@ public fn compatible(a: GridFace,b: GridFace) -> bool {
     return a.ok && b.ok && span_fits(min(lower(a),lower(b)),max(upper(a),upper(b)));
 }
 
-fn sides(a: GridFace, b: GridFace) -> vec3i {
+fn sides(a: GridFace, b: GridFace, small:bool) -> vec3i {
     var result: vec3i;
     for (var i = 0u; i < 3u; i++) {
-        result[i] = orient3d_grid(a.p[0],a.p[1],a.p[2],b.p[i]);
+        @if(bench_narrow_pair)
+        {result[i]=choose(a.p[0],a.p[1],a.p[2],b.p[i],small);}
+        @if(!bench_narrow_pair)
+        {result[i] = orient3d_grid(a.p[0],a.p[1],a.p[2],b.p[i]);}
     }
     return result;
 }
@@ -105,6 +119,7 @@ fn excludes(a: GridFace, b: GridFace, axis: u32) -> bool {
 // space of [a-o, b-o, o-c, o-d]. Include zeros for boundary contacts.
 @if(!bench_segment_contacts)
 fn vertex_contact(o: vec3i, a: vec3i, b: vec3i, c: vec3i, d: vec3i) -> u32 {
+    @if(bench_narrow_stats) {jump(0u);}
     let sc = orient3d_grid(o,a,b,c);
     let sd = orient3d_grid(o,a,b,d);
     if sc*sd > 0i { return ADJACENT; }
@@ -138,13 +153,15 @@ fn vertex_contact(o: vec3i, a: vec3i, b: vec3i, c: vec3i, d: vec3i) -> u32 {
 // Reversing both gives the other inequality. See triangle_contact.md.
 @if(!bench_segment_contacts)
 fn interval_contact(a: GridFace, b: GridFace) -> u32 {
-    let sb = sides(a,b);
+    @if(bench_narrow_pair) let small=fits(min(lower(a),lower(b)),max(upper(a),upper(b)));
+    @if(!bench_narrow_pair) let small=false;
+    let sb = sides(a,b,small);
     if separated(sb) { return DISJOINT; }
     if all(sb == vec3i()) {
         let axis = face_axis(a.p[0],a.p[1],a.p[2]);
         return select(COPLANAR_CONTACT,DISJOINT,excludes(a,b,axis) || excludes(b,a,axis));
     }
-    let sa = sides(b,a);
+    let sa = sides(b,a,small);
     if separated(sa) { return DISJOINT; }
     let i = cuts_at(sa);
     let j = cuts_at(sb);
@@ -190,6 +207,7 @@ public fn triangle_contact(a: SourceTriangle, b: SourceTriangle, av: vec3u, bv: 
         let q = u.p[(ai + 2u) % 3u];
         let r = u.p[ai];
         let s = v.p[bi];
+        @if(bench_narrow_stats) {jump(4u);}
         if orient3d_grid(p,q,r,s) != 0i { return ADJACENT; }
         let axis = face_axis(p,q,r);
         let x = planar(p,axis);
@@ -207,8 +225,10 @@ public fn triangle_contact(a: SourceTriangle, b: SourceTriangle, av: vec3u, bv: 
     }
     @if(!bench_segment_contacts) return interval_contact(u,v);
     @if(bench_segment_contacts) {
-        let side = sides(u,v);
-        if separated(side) || separated(sides(v,u)) { return DISJOINT; }
+        @if(bench_narrow_pair) let small=fits(min(lower(u),lower(v)),max(upper(u),upper(v)));
+        @if(!bench_narrow_pair) let small=false;
+        let side = sides(u,v,small);
+        if separated(side) || separated(sides(v,u,small)) { return DISJOINT; }
         let contact = select(CONTACT,COPLANAR_CONTACT,all(side == vec3i()));
         // For one common vertex only an opposite edge can establish
         // *additional* intersection. Check both directions for containment.

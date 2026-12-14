@@ -2710,3 +2710,83 @@ and 7.99, 8.09 and 8.23, 8.06 and 8.13 ms respectively. Verified
 took 14.19 and 14.10 with the cursor, 14.18 and 14.28 with sixteen.
 Keep the production cursor. Even without overflow the complete fused
 job lost time and the staged improvement failed to repeat.
+
+### Choose exact 3D signs by local grid span
+
+The `bench_narrow` trial keeps every coordinate, range check and cut
+construction. It uses unsigned maxima minus minima per axis. For four
+points with largest span below 2²⁰, each signed difference fits an i32
+and each of the six triple products has magnitude less than 2⁶⁰.
+Their absolute sum is less than 6 × 2⁶⁰ < 2⁶³. Widen the first multiply
+and accumulate in signed I64. Otherwise use the original I128 predicate.
+The `bench_narrow_pair` variant shares a conservative six-point box for
+up to six plane signs. Other signs still use four points each.
+
+`local_spans` agreed with an independent Rust i128 determinant and guard
+on 10,476 inputs including zeros, both sides of both thresholds and
+translations near both signed limits. The 19- and 20-bit guards accepted
+4,744 and 8,124 inputs. All 148 words on each of 2,088 triangle pairs
+matched for both widths with and without sharing.
+
+The untimed `span_trace` shader checks each narrow result against I128.
+It verifies contiguous groups of 32 lanes on this adapter. Group each
+call by subgroup, sweep iteration and sign site. A mixed group includes
+both widths among the active lanes. These are route counts. The harness
+cannot measure hardware branch serialization or predication.
+
+| Bits | Check | Narrow cuts / 12,138 | Mixed plane sites / 186 | Narrow contacts / 105,556 | Mixed contact sites |
+|---:|---|---:|---:|---:|---:|
+| 19 | Per sign | 11,147 | 108 | 95,344 | 4,125 / 13,505 |
+| 19 | Shared | 10,525 | 126 | 91,901 | 4,707 / 13,489 |
+| 20 | Per sign | 12,138 | 0 | 105,520 | 27 / 13,495 |
+| 20 | Shared | 12,138 | 0 | 105,482 | 41 / 13,509 |
+
+Plane sites cover 5,934 signs on 989 candidates. Contact sites cover
+all signs on 37,291 unordered jobs using ranked ears. The first trace
+assertion used 37,886 from the other order. Correcting that count gave
+zero sign mismatches and zero overflows. All five ray signs used I64.
+
+Two rotated `span_cost` runs, 28 samples per cell, wide rows on the
+bunny and teapot. Values in milliseconds are medians. The guard
+controls keep I128 on both branches and use an even permutation to
+keep the test live. They include the cost of that dispatch and any
+compiler changes. No additional buffers are required for timing.
+
+| Guard | Fast wall | Verified wall | Verified GPU cuts | Verified GPU verification |
+|---|---:|---:|---:|---:|
+| Always I128 | 8.20 / 8.18 | 14.53 / 14.35 | .510 / .515 | 7.49 / 7.47 |
+| Per sign 19 | 8.23 / 8.16 | 14.85 / 14.70 | .545 / .540 | 7.89 / 7.84 |
+| Shared 19 | 8.15 / 8.12 | 14.74 / 14.81 | .537 / .536 | 7.80 / 7.86 |
+| Per sign 20 | 8.21 / 8.10 | 13.71 / 13.57 | .475 / .478 | 6.79 / 6.77 |
+| Shared 20 | 8.16 / 8.11 | 13.64 / 13.45 | .473 / .478 | 6.70 / 6.69 |
+| Per sign guard only | 8.26 / 8.15 | 14.79 / 14.71 | .539 / .537 | 7.89 / 7.81 |
+| Shared guard only | 8.23 / 8.22 | 14.59 / 14.57 | .532 / .530 | 7.77 / 7.72 |
+
+In the repeat, Verified ranged from 13.99 to 14.89 ms on I128 and
+13.19 to 14.23 ms on shared 20. The Fast ranges overlapped at
+7.90–8.61 and 7.86–9.12 ms. Guard-only wall outliers reached 36.66 ms.
+The change in mixed groups helps explain the reversal at 20 bits.
+
+Fused `span_pairs` matched four live indexed outputs and reports.
+Two 16-sample runs measured Verified one at 15.62 / 15.57 ms with
+I128, 14.99 / 14.82 per sign and 14.92 / 14.72 shared. Four took
+16.54 / 16.44, 15.88 / 15.70 and 15.72 / 15.66. Fast one took
+8.63 / 8.48, 8.53 / 8.53 and 8.60 / 8.51. Four took 9.66 / 9.50,
+9.57 / 9.42 and 9.44 / 9.48. One Fast I128 four-output trial took
+28.41 ms. Both variants used 20 bits.
+
+Two `span_batches` runs matched active records and refusals across 134
+placements plus 32 box jobs, both layouts and modes. Wide totals for
+134 placements with 128 split lanes (mean of two passes per run) were
+370 / 370 ms Fast with I128 and 373 / 370 shared 20. Verified took
+1,098 / 1,096 and 1,083 / 1,081 ms. The repeat's 32 wide box jobs
+took 8.30 vs 7.77 ms Verified. Separated operands took 5.66 vs 5.35 ms
+Verified. A single pair of wide boxes took 2.21 vs 2.23 ms Verified.
+
+The first compact batch had a startup outlier on the I128 control
+in both runs. The first run also overlapped the end of an audit during
+startup. The repeat had 57.5 vs 23.0 ms on that first Verified batch,
+accounting for more than the total difference of 812 vs 797 ms.
+In the last two compact batches the guard cost 2–4 ms per batch.
+Treat wide Verified as the promotion candidate. Keep a full-width
+control and check the production route separately.

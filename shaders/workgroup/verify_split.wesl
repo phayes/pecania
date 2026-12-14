@@ -1,6 +1,8 @@
 // Validate the rounded embedding before any fragment can be selected.
 // One lane owns each fragment and writes both its edges and its twin.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
+@if(bench_narrow_stats)
+import super::local_span::visit;
 import workgroup::scratch::scratch_max_missing;
 @if(shared_boolean_scratch && local_links && deferred_quality)
 import workgroup::scratch::{atomic_scratch as heads,atomic_scratch_acquire,atomic_scratch_release};
@@ -982,6 +984,7 @@ fn contact_pass(r: RefinementReport, faces: Splits,
             for (var j = lane; j < count; j += WORKGROUP_SIZE) {
                 let slot = begin+j;
                 let pair = (*output)[r.base+slot/PIECES].links[slot%PIECES].xy;
+                @if(bench_narrow_stats) {visit(16u+j/WORKGROUP_SIZE,5u);}
                 if !contact_job(r,faces,pair) { failed = 1u; break; }
                 *tests += 2u;
             }

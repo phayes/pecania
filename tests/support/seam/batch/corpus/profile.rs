@@ -2112,3 +2112,49 @@ fn stacked_load() {
         }
     }
 }
+
+#[test]
+#[ignore = "strict Metal, per-sign versus shared plane guard at two exact thresholds"]
+fn span_cost() {
+    let base = &["collective256", "bench_ranked_core"][..];
+    let a = &[base, &["bench_narrow", "bench_narrow19"]].concat()[..];
+    let b = &[base, &["bench_narrow"]].concat()[..];
+    let c = &[b, &["bench_narrow_pair"]].concat()[..];
+    let d = &[a, &["bench_narrow_pair"]].concat()[..];
+    let g = &[b, &["bench_narrow_guard"]].concat()[..];
+    let h = &[c, &["bench_narrow_guard"]].concat()[..];
+    measure(
+        [
+            ("wide", Mode::Fast, base),
+            ("local19", Mode::Fast, a),
+            ("local20", Mode::Fast, b),
+            ("pair19", Mode::Fast, d),
+            ("pair20", Mode::Fast, c),
+            ("guard", Mode::Fast, g),
+            ("guardpair", Mode::Fast, h),
+            ("wide", Mode::Verified, base),
+            ("local19", Mode::Verified, a),
+            ("local20", Mode::Verified, b),
+            ("pair19", Mode::Verified, d),
+            ("pair20", Mode::Verified, c),
+            ("guard", Mode::Verified, g),
+            ("guardpair", Mode::Verified, h),
+        ],
+        &[],
+        false,
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, verify exact width dispatch on every active row and refusal"]
+fn span_batches() {
+    let base = &["collective128", "bench_ranked_core"][..];
+    let a = &[base, &["bench_narrow", "bench_narrow19"]].concat()[..];
+    let b = &[base, &["bench_narrow"]].concat()[..];
+    let c = &[b, &["bench_narrow_pair"]].concat()[..];
+    let d = &[a, &["bench_narrow_pair"]].concat()[..];
+    for mode in [Mode::Fast, Mode::Verified] {
+        println!("RANK_ORDER,{mode:?}");
+        parallel::measure_batches(&[base, a, b, c, d], mode);
+    }
+}

@@ -6,6 +6,8 @@ import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32};
 import super::layout::{INVALID,attribute_rows_fit};
 import super::prepared::{Prepared,FaceFeatures};
 import super::layout::packed_edge;
+@if(bench_narrow_stats)
+import super::local_span::visit;
 import super::projection::Surface;
 @if(bench_cache_rounding)
 import super::rational::rounded_point;
@@ -91,6 +93,7 @@ public fn construct_candidates(index: u32, surfaces: Prepared, triangles: Surfac
                     if ids.x >= a.faces || ids.y >= b.faces { fault = 1u; break; }
                     let u = (*triangles)[a.base+ids.x];
                     let v = (*triangles)[b.base+ids.y];
+                    @if(bench_narrow_stats) {visit(i/WORKGROUP_SIZE,0u);}
                     var c = triangle_cut(u,v,r.units);
                     for (var j = 0u; j < c.count; j++) {
                         let x = feature_id((*features)[a.base+ids.x],ids.x,c.vertices[j].on_a);

@@ -1,4 +1,8 @@
 import mopmesh::workgroup::projection::source_triangle;
+@if(bench_narrow)
+import mopmesh::workgroup::local_span::{orient,local};
+@if(bench_narrow)
+import nibe_gpu::geom::predicates::orient3d_grid;
 import mopmesh::workgroup::orientation::crosses_probe;
 import mopmesh::workgroup::intersection::triangle_cut;
 import mopmesh::workgroup::rational::{RationalPoint,rounded_point,ordered_output,projected_turn,short_turn};
@@ -120,4 +124,22 @@ fn probe(@builtin(global_invocation_id) pos: vec3u) {
     let a = source_triangle(job.a[0].xyz,job.a[1].xyz,job.a[2].xyz);
     let b = source_triangle(job.b[0].xyz,job.b[1].xyz,job.b[2].xyz);
     crossings[i] = crosses_probe(a,b,job.units.x);
+}
+
+@if(bench_narrow)
+@group(0) @binding(8) var<storage,read> tetra: array<array<vec4i,4>>;
+@if(bench_narrow)
+@group(0) @binding(9) var<storage,read_write> signs: array<vec4i>;
+
+@if(bench_narrow)
+@compute @workgroup_size(64)
+fn span_sign(@builtin(global_invocation_id) pos:vec3u){
+    let i=pos.x;
+    if i>=arrayLength(&tetra){return;}
+    let t=tetra[i];
+    let a=t[0].xyz;
+    let b=t[1].xyz;
+    let c=t[2].xyz;
+    let d=t[3].xyz;
+    signs[i]=vec4i(orient(a,b,c,d),orient3d_grid(a,b,c,d),i32(local(a,b,c,d)),1i);
 }

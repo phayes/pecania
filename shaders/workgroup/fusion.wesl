@@ -17,6 +17,10 @@ import super::selection::{Selection,select_classified};
 import super::early::mark_originals;
 import super::boolean::{Origins,BooleanReport};
 import super::index_faces::index_selection;
+@if(bench_narrow_stats)
+import super::local_span::{clear,report,route};
+@if(bench_narrow_stats && (!subgroups || !local_links || bench_first_only))
+const_assert false;
 
 public struct Pair {
     cuts: PairReport,
@@ -54,7 +58,9 @@ public fn prepare_pair(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Su
     if ctx.index == 0u { result.pair.cuts = found; }
     storageBarrier();
     let candidates = workgroupUniformLoad(&result.pair.cuts);
+    @if(bench_narrow_stats) {clear();}
     let pair = construct_candidates(index,surfaces,triangles,candidates,ids,limits.capacity,features,cuts,ctx);
+    @if(bench_narrow_stats) let cut_signs=report();
     if ctx.index == 0u { result.pair.cuts = pair; }
     storageBarrier();
     let resolved = workgroupUniformLoad(&result.pair.cuts);
@@ -63,10 +69,29 @@ public fn prepare_pair(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Su
     storageBarrier();
     let split_report = workgroupUniformLoad(&result.pair.refinement);
     let verified = verify_faces(index,count,surfaces,split_report,faces,links,true,true,ctx);
+    @if(bench_narrow_stats) let contacts=report();
     if ctx.index == 0u { result.pair.refinement = verified; }
     storageBarrier();
     let verified_report = workgroupUniformLoad(&result.pair.refinement);
     let classified = classify_faces(index,count,surfaces,verified_report,faces,links,labels,temp,sides,ctx);
+    @if(bench_narrow_stats) {
+        // This single-job diagnostic owns temporary classification
+        // storage only after all lanes have finished using it.
+        let rays=report();
+        let rank=subgroupExclusiveAdd(1u);
+        storageBarrier();
+        let base=208u*ctx.index;
+        if count==1u && index==0u && base+208u<=arrayLength(temp) {
+            let group=vec4u(ctx.subgroup_size,ctx.subgroup_id,rank,ctx.index);
+            for(var i=0u;i<4u;i++){
+                atomicStore(&(*temp)[base+i],group[i]);
+                atomicStore(&(*temp)[base+4u+i],cut_signs[i]);
+                atomicStore(&(*temp)[base+8u+i],contacts[i]);
+                atomicStore(&(*temp)[base+12u+i],rays[i]);
+            }
+            for(var i=0u;i<192u;i++){atomicStore(&(*temp)[base+16u+i],route(i));}
+        }
+    }
     if ctx.index == 0u { result.pair.classification = classified; }
     storageBarrier();
     return workgroupUniformLoad(&result.pair);

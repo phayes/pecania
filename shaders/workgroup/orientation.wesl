@@ -2,7 +2,11 @@
 // The symbolic test point is interior to the face even at large
 // translations. See docs/solid_queries.md for the sign construction.
 import nibe_gpu::geom::box::Box_3d_f32;
-import nibe_gpu::geom::predicates::{orient2d_grid,orient3d_grid};
+import nibe_gpu::geom::predicates::orient2d_grid;
+@if(!bench_narrow)
+import nibe_gpu::geom::predicates::orient3d_grid;
+@if(bench_narrow)
+import super::local_span::orient as orient3d_grid;
 import nibe_gpu::spatial::bvh::{bvh_node_count,bvh_overlap,bvh_overlap_step};
 import super::contact::{GridFace,compatible,face_axis,face_units,grid_face,planar};
 import super::prepared::{PreparedDesc,Nodes};

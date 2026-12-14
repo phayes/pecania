@@ -59,6 +59,7 @@ fn run_with(shader: &str, data: &[u32], rows: usize, width: usize, features: &[&
         "order" => 2,
         "turn" | "filter_turn" | "filter_short" => 4,
         "probe" => 6,
+        "span_sign" => 8,
         _ => unreachable!(),
     };
     let pass = kernel.bind(&[(base, &args), (base + 1, &result)]);
@@ -903,6 +904,92 @@ fn crossing_table_words() {
                 .zip(actual.as_chunks::<148>().0.iter()),
         ) {
             assert_eq!(got, want, "{case:?} {flags:?}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, full-grid i128 signs and cutoff selection"]
+fn local_spans() {
+    let mut cases = Vec::new();
+    let mut state = 731_977u64;
+    for n in [
+        1i128,
+        (1 << 19) - 1,
+        1 << 19,
+        (1 << 19) + 1,
+        (1 << 20) - 1,
+        1 << 20,
+        (1 << 20) + 1,
+        (1 << 30) - 1,
+        i32::MAX as i128,
+    ] {
+        for offset in [i32::MIN as i128, -(n / 2), i32::MAX as i128 - n] {
+            let shift = |points: [P; 4]| points.map(|p| p.map(|v| v + offset));
+            for v in [
+                [[0; 3], [n, n, 0], [n, 0, n], [0, n, n]],
+                [[0; 3], [n, n, 0], [0, n, n], [n, 0, n]],
+                [[0; 3], [n, n, 0], [0, n, 0], [n, 0, 0]],
+                [[0; 3], [n, n - 1, 0], [n - 1, (n - 2).max(0), 0], [0, 0, 1]],
+            ] {
+                cases.push(shift(v));
+            }
+            for _ in 0..384 {
+                let mut v = [[0; 3]; 4];
+                for x in v.iter_mut().flatten() {
+                    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    *x = i128::from(state >> 16) % (n + 1);
+                }
+                cases.push(shift(v));
+            }
+        }
+    }
+    let mut rows = Vec::new();
+    for t in &cases {
+        for p in t {
+            rows.extend(p.map(|v| i32::try_from(v).unwrap() as u32));
+            rows.push(0);
+        }
+    }
+    for bits in [19, 20] {
+        let mut flags = vec!["bench_narrow"];
+        if bits == 19 {
+            flags.push("bench_narrow19");
+        }
+        let raw = run_with("span_sign", &rows, cases.len(), 4, &flags);
+        let mut hits = 0;
+        for (points, result) in cases.iter().zip(raw.as_chunks::<4>().0) {
+            let [a, b, c, d] = *points;
+            let delta = |p: P| [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+            let [x, y, z] = delta(b);
+            let [r, s, t] = delta(c);
+            let [u, v, w] = delta(d);
+            let sign =
+                (x * (s * w - t * v) - y * (r * w - t * u) + z * (r * v - s * u)).signum() as i32;
+            let small = (0..3).all(|k| {
+                let axis = points.map(|p| p[k]);
+                axis.iter().max().unwrap() - axis.iter().min().unwrap() < 1 << bits
+            });
+            hits += usize::from(small);
+            assert_eq!(
+                result.map(|v| v as i32),
+                [sign, sign, i32::from(small), 1],
+                "{bits} {points:?}"
+            );
+        }
+        println!("SPAN_SIGNS,{bits},{hits},{}", cases.len());
+        for pair in [false, true] {
+            if pair {
+                flags.push("bench_narrow_pair");
+            }
+            let mut triangles = Vec::new();
+            let cases = suite();
+            for case in &cases {
+                case.pack(&mut triangles);
+            }
+            let expected = run("check", &triangles, cases.len(), 148);
+            let actual = run_with("check", &triangles, cases.len(), 148, &flags);
+            assert!(expected == actual, "{flags:?}");
         }
     }
 }

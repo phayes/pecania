@@ -791,3 +791,145 @@ fn stacked_pairs() {
         ],
     );
 }
+
+#[test]
+#[ignore = "strict Metal, count exact width choices on ordered hardware subgroups"]
+fn span_trace() {
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    let lab = subgroup_device();
+    let layout = SplitLayout::Wide;
+    let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
+    let jobs = [PairJob::new(0, 1, 1, 1)];
+    let src = prepare(&lab, &shapes, &jobs);
+    for bits in [19, 20] {
+        for shared in [false, true] {
+            let mut opts = vec![
+                "local_links",
+                "fine_cut_ranges",
+                "ranked_ears",
+                "boundary_order",
+                "subgroups",
+                "bench_narrow",
+                "bench_narrow_stats",
+            ];
+            if bits == 19 {
+                opts.push("bench_narrow19");
+            }
+            if shared {
+                opts.push("bench_narrow_pair");
+            }
+            let k = Kernels::with_features(&lab, layout, false, 256, &opts);
+            let pair = Pair::new(&lab, &src, &jobs, layout);
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            let out = pair.encode(&lab, &k, &mut e, Op::Difference, 4096, None);
+            let raw = app::finish(&lab.d, &lab.q, e, &[&out.reports, &pair.bindings[11]]);
+            assert_eq!(raw[53], 2);
+            assert_eq!(raw[5], 989);
+            // The ranked triangulation uses 37,291 unordered jobs.
+            // The original lexicographic run used 37,886.
+            assert_eq!(raw[30], 74_582);
+            let lanes = raw[RESULT..][..208 * 256].as_chunks::<208>().0;
+            for (i, v) in lanes.iter().enumerate() {
+                assert_eq!(&v[..4], &[32, (i / 32) as u32, (i % 32) as u32, i as u32]);
+                for base in [4, 8, 12] {
+                    assert_eq!(
+                        &v[base + 2..base + 4],
+                        &[0, 0],
+                        "lane {i} sign audit or trace exceeded"
+                    );
+                }
+            }
+            // Compare choices at the same sweep iteration and static
+            // sign site within the measured hardware subgroup. No claim
+            // about physical divergence counters or compiler predication.
+            for (base, stage, rows) in [
+                (4, "cuts", 16..32),
+                (8, "contacts", 32..208),
+                (12, "rays", 0..0),
+            ] {
+                let total = lanes.iter().map(|v| v[base]).sum::<u32>();
+                let small = lanes.iter().map(|v| v[base + 1]).sum::<u32>();
+                let mut groups = 0;
+                let mut mixed = 0;
+                let mut packed = 0;
+                let mut sampled = [0u32; 2];
+                for subgroup in lanes.as_chunks::<32>().0 {
+                    for row in rows.clone() {
+                        let mut narrow = 0;
+                        let mut wide = 0;
+                        for v in subgroup {
+                            let active = v[row] & 65535;
+                            let route = v[row] >> 16;
+                            assert_eq!(route & !active, 0);
+                            narrow |= route;
+                            wide |= active & !route;
+                            sampled[0] += active.count_ones();
+                            sampled[1] += route.count_ones();
+                        }
+                        groups += (wide | narrow).count_ones();
+                        mixed += (wide & narrow).count_ones();
+                        packed += (narrow & !wide).count_ones();
+                    }
+                }
+                if stage == "cuts" {
+                    assert_eq!(sampled[0], 6 * 989);
+                }
+                if stage == "contacts" {
+                    assert_eq!(sampled, [total, small]);
+                }
+                println!(
+                    "SPAN_TRACE,{bits},{shared},{stage},{total},{small},{},{},{groups},{mixed},{packed}",
+                    sampled[0], sampled[1]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, complete ranked pairs with 20-bit exact signs"]
+fn span_pairs() {
+    compare_ranked(
+        "SPAN_PAIR",
+        &[
+            &[],
+            &["bench_narrow"],
+            &["bench_narrow", "bench_narrow_pair"],
+        ],
+    );
+}
+
+#[test]
+fn span_link() {
+    let code = app::shader_features(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/examples/shaders"),
+        "workgroup_fused",
+        &[
+            "fused_boolean",
+            "deferred_quality",
+            "packed_split",
+            "path_split",
+            "wide_split",
+            "local_links",
+            "fine_cut_ranges",
+            "ranked_ears",
+            "boundary_order",
+            "subgroups",
+            "bench_narrow",
+            "bench_narrow_stats",
+            "bench_narrow_pair",
+        ],
+    );
+    let ir = naga::front::wgsl::parse_str(&code)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&ir)
+    .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
+}
