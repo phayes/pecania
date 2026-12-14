@@ -8,6 +8,29 @@ use mopmesh::workgroup::{
     Checks, MeshCheckReport, PairJob, SplitPolicy, gpu::Preparation,
 };
 
+// The hash should address exactly the ordered pairs in the union
+// of each vertex's incident triangles, including coincident twins.
+pub(crate) fn directed_pairs(faces: &[u32], layout: mopmesh::workgroup::SplitLayout) -> u32 {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut stars = BTreeMap::<[u32; 2], Vec<(usize, usize)>>::new();
+    let mut pairs = BTreeSet::new();
+    let stride = layout.face_bytes() as usize / 4;
+    let offset = layout.corners() as usize * 8;
+    for (i, row) in faces.chunks_exact(stride).enumerate() {
+        for j in 0..row[stride - 3] as usize {
+            for &corner in &row[offset + j * 4..][..3] {
+                let v = &row[8 * corner as usize..];
+                let star = stars.entry([v[3], v[7]]).or_default();
+                for &prior in star.iter() {
+                    pairs.insert((prior, (i, j)));
+                }
+                star.push((i, j));
+            }
+        }
+    }
+    2 * pairs.len() as u32
+}
+
 fn report(w: &[u32]) -> BooleanReport {
     BooleanReport::from_bytes(bytemuck::cast_slice(&w[..16]))
         .unwrap_or_else(|| panic!("{:?}", &w[..16]))
@@ -769,7 +792,7 @@ fn contact_and_quality_controls() {
         (SplitPolicy::Compact, true),
         (SplitPolicy::Wide, true),
     ];
-    let mut controls = Vec::new();
+    let mut controls: Vec<Vec<u32>> = Vec::new();
     for (index, rt) in [Runtime::new(&d), Runtime::with_contact_reuse(&d)]
         .into_iter()
         .enumerate()
@@ -845,7 +868,15 @@ fn contact_and_quality_controls() {
             assert_eq!(pair.policy().verify_contacts, !fast);
             if fast {
                 let mut any = false;
-                for words in compare[..requests.len() * 16].as_chunks_mut::<16>().0 {
+                let e = d.create_command_encoder(&Default::default());
+                let faces = app::finish(&d, &q, e, &[split.faces()]);
+                let stride = policy.layout().face_bytes() as usize / 4;
+                for (i, words) in compare[..requests.len() * 16]
+                    .as_chunks_mut::<16>()
+                    .0
+                    .iter_mut()
+                    .enumerate()
+                {
                     if words[4] == 9 {
                         let r = mopmesh::workgroup::RefinementReport::from_bytes_with_layout(
                             bytemuck::cast_slice(words),
@@ -853,7 +884,15 @@ fn contact_and_quality_controls() {
                         )
                         .unwrap();
                         assert_eq!(r.status, mopmesh::workgroup::RefinementStatus::Linked);
-                        words[4] = 8; // compare all other fields against full verification
+                        let start = r.base as usize * stride;
+                        let len = r.faces.iter().sum::<u32>() as usize * stride;
+                        let incident = directed_pairs(&faces[start..][..len], policy.layout());
+                        let scan = controls[case - 5][16 * i + 14];
+                        assert!(incident <= scan);
+                        assert_eq!(r.checks, incident);
+                        // Compare every other field against full verification.
+                        words[4] = 8;
+                        words[14] = scan;
                         any = true;
                     }
                 }

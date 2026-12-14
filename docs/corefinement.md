@@ -135,7 +135,44 @@ Each lane then scans at most 256 faces. The existing budget of
 262,144 candidate rows per lane for these scans still charges every
 range, including those the index lets the lane skip.
 
-Verification assigns consecutive live fragments cyclically to the
+### Link index for Fast
+
+The Rust topology-only variant can [index incident triangles](../shaders/workgroup/verify_split.wesl)
+without allocating a second buffer. Each lane counts its fragments
+during preflight. A prefix sum assigns one temporary record per live
+fragment, striped across the unused ends of the neighbor rows. If the
+widest row has M children and there are N rows, at most N × (PIECES − M)
+records fit. The live neighbor writes cannot alias this scratch.
+
+The workgroup inserts each of a triangle's three corner keys into
+one of 2,048 buckets. The head array takes 8 KiB. The temporary
+record holds three next pointers and the original fragment ID. After
+workgroup and storage barriers, lanes visit these records cyclically.
+Every candidate must match the full key. Check the position even
+for a single shared key. Process a shared edge or twin exactly once
+in each direction, at the first matching corner of the owner.
+Preflight already proved that each triangle has three distinct keys.
+The ordinary barrier, reverse, twin, winding and crossing tests still
+apply. Insertion order cannot change a valid unique link.
+
+This suffices for topology because a pair with no shared key cannot
+contribute to these tests. It cannot certify contact between unrelated
+triangles. Verified retains its independent geometric checks.
+A successful indexed report counts directed pairs sharing at least
+one key. Keep the scan's admission test on the fragment count.
+Limit actual chain visits to 262,144 and comparisons to 32,768 per
+lane. If storage is short, a chain exceeds budget or any check fails,
+run the scan for the whole job on the immutable split to obtain its
+verdict and witnesses. No partial table authorizes classification.
+Devices with too little workgroup storage for the index use the scan
+at their original lane count. A single full row also forces the scan.
+Many unrelated overlapping triangles can thus hit the scan's comparison
+limit on one device and fit the indexed pass on another. Check the
+report before consuming any links.
+
+### Scan and independent contacts
+
+The scan assigns consecutive live fragments cyclically to the
 lanes of one group. The Rust verifier prefers 256 lanes, falling back
 to 128 or 64 according to device limits. The rest of the pipeline
 retains its existing widths. These per-lane limits intentionally depend
@@ -149,7 +186,7 @@ strictly separated source boxes, charging all skipped children against
 the visit budget. Test surviving fragment boxes before loading their
 feature keys. Retain touching boxes and comparisons within one face.
 
-The report counts directed comparisons after both box tests, with a
+The scan report counts directed comparisons after both box tests, with a
 limit of 32,768 per lane. Both directions check keys, positions,
 directed links, barriers and crossing order. Only the smaller fragment
 ID evaluates exact triangle contact. Coincident twins use their own

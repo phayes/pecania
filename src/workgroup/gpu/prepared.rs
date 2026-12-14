@@ -134,14 +134,27 @@ pub(super) fn effort_kernels(
     Ok(())
 }
 
+// One atomic head per bucket in verify_split.wesl.
+const LINK_INDEX_BYTES: u64 = 2048 * 4;
+
 impl Stage {
+    // Retain the same width and admission budgets on low-memory devices.
+    fn has_link_index(self, limits: &wgpu::Limits) -> bool {
+        matches!(self, Self::Verify)
+            && Operation::Prepared(self).workgroup_bytes(self.lanes(limits)) + LINK_INDEX_BYTES
+                <= u64::from(limits.max_compute_workgroup_storage_size)
+    }
+
     fn link_kernel(
         self,
         defaults: &Defaults,
         layout: SplitLayout,
     ) -> Result<&ReportKernel, SetupError> {
         let wide = layout == SplitLayout::Wide;
+        let local = self.has_link_index(&defaults.device.limits());
         let src = match (self, wide) {
+            (Self::Verify, false) if local => split_source!("verify_incident"),
+            (Self::Verify, true) if local => split_source!("verify_incident_wide"),
             (Self::Verify, false) => split_source!("verify_linked"),
             (Self::Verify, true) => split_source!("verify_linked_wide"),
             (Self::Classify, false) => split_source!("classify_linked"),
@@ -150,6 +163,25 @@ impl Stage {
         };
         let cell = &defaults.split_variants.linked[usize::from(wide)]
             [usize::from(matches!(self, Self::Classify))];
+        if local {
+            let device = &defaults.device;
+            let lanes = self.lanes(&device.limits());
+            let op = Operation::Prepared(self);
+            return cell
+                .get_or_init(|| {
+                    ReportKernel::with_layout(
+                        device,
+                        op,
+                        lanes,
+                        src,
+                        &[],
+                        op.slots(),
+                        op.workgroup_bytes(lanes) + LINK_INDEX_BYTES,
+                    )
+                })
+                .as_ref()
+                .map_err(Clone::clone);
+        }
         self.specialize(defaults, cell, src)
     }
 
@@ -409,6 +441,23 @@ impl Stage {
 fn validation_width(max_faces: u32, meshes: usize) -> u32 {
     let ceiling = if meshes > 6 { 128 } else { 256 };
     max_faces.clamp(DEFAULT_LANES, ceiling).next_power_of_two()
+}
+
+#[test]
+fn link_index_fits_without_narrowing_the_group() {
+    let mut limits = wgpu::Limits::default();
+    let stage = Stage::Verify;
+    let op = Operation::Prepared(stage);
+    for width in [256, 128, 64] {
+        limits.max_compute_workgroup_size_x = width;
+        limits.max_compute_workgroup_storage_size =
+            (op.workgroup_bytes(width) + LINK_INDEX_BYTES) as u32;
+        assert!(stage.has_link_index(&limits));
+        assert!(!Stage::Classify.has_link_index(&limits));
+        limits.max_compute_workgroup_storage_size -= 1;
+        assert!(!stage.has_link_index(&limits));
+        assert_eq!(stage.lanes(&limits), width);
+    }
 }
 
 #[test]

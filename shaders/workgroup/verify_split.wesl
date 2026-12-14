@@ -89,7 +89,7 @@ public fn fragment(faces: Splits, row: u32, part: u32) -> Fragment {
 // Keep the same HIT tag and positions, including invalid partners:
 // source_triangle requires at least the predicate_triangle guards.
 // No projection frame is needed for grid-only crossing order tests.
-@if(linked_only && deferred_quality && !bench_floor && !bench_full_partner)
+@if(linked_only && deferred_quality && (local_links || (!bench_floor && !bench_full_partner)))
 fn link_partner(faces: Splits, row: u32, part: u32) -> Fragment {
     let v = (*faces)[row].pieces[part];
     let a = (*faces)[row].corners[v.x];
@@ -443,12 +443,144 @@ fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32, early: bool,
     }
     @if(bench_fragment_probe)
     if probe_stage == 0u { return result; }
-    if any(result.links.xyz == vec3u(INVALID)) { result.fault = BAD_EDGE; }
+    result.fault = finish_links(result,a.flags);
+    return result;
+}
+
+fn finish_links(result: Check, flags: u32) -> u32 {
+    if any(result.links.xyz == vec3u(INVALID)) { return BAD_EDGE; }
     // Only an interior diagonal of a coincident cell can be shared
     // across operands without being marked as a barrier.
-    else if (result.along & a.flags) != a.flags ||
-            (result.links.w == INVALID && result.along != a.flags) { result.fault = UNMATCHED; }
-    return result;
+    if (result.along & flags) != flags ||
+            (result.links.w == INVALID && result.along != flags) { return UNMATCHED; }
+    return 0u;
+}
+
+// Only the topology pass can exclude partners by key. Even a single
+// common corner matters for cracks. Index all three, then visit a pair
+// at its first common owner corner. The bucket is never an identity.
+@if(local_links && linked_only && deferred_quality)
+var<workgroup> heads: array<atomic<u32>,2048>;
+
+// Untimed tests put every key in one chain, then reduce one resource
+// at a time. Never change the scan used for recovery.
+@if(bench_link_limits)
+@id(1004) override LIMIT_CASE: u32 = 0u;
+
+@if(local_links && linked_only && deferred_quality)
+fn bucket(key: vec2u) -> u32 {
+    @if(bench_link_limits) { return 0u; }
+    @if(!bench_link_limits)
+    return ((key.x*2654435761u) ^ (key.y*2246822519u)) >> 21u;
+}
+
+// One record per live fragment striped over the unused ends of the
+// neighbor rows. xyz are next pointers, w is the original piece ID.
+@if(local_links && linked_only && deferred_quality)
+fn spare(n: u32, ordinal: u32) -> u32 {
+    return piece_id(ordinal%n,PIECES-1u-ordinal/n);
+}
+
+@if(local_links && linked_only && deferred_quality)
+fn link_incident(r: RefinementReport, faces: Splits,
+        output: ptr<storage,array<Neighbors>,read_write>, owner: u32,
+        visits: ptr<function,u32>, tests: ptr<function,u32>) -> bool {
+    let i = piece_face(owner);
+    let k = piece_local(owner);
+    let a = fragment(faces,r.base+i,k);
+    if a.t.kind != HIT { return false; }
+    let p = array(a.t.a,a.t.b,a.t.c);
+    var result = Check(vec4u(INVALID),0u,0u,INVALID);
+    for (var x = 0u; x < 3u; x++) {
+        let key = a.keys[x];
+        var node = atomicLoad(&heads[bucket(key)]);
+        while node != INVALID {
+            if *visits == 0u { return false; }
+            *visits -= 1u;
+            let slot = node >> 2u;
+            let y = node & 3u;
+            let item = (*output)[r.base+piece_face(slot)].links[piece_local(slot)];
+            node = item[y];
+            let other = item.w;
+            if other == owner { continue; }
+            let j = piece_face(other);
+            let row = r.base+j;
+            let v = (*faces)[row].pieces[piece_local(other)];
+            let corner = (*faces)[row].corners[v[y]];
+            if any(key != corner_key(corner)) { continue; }
+            if any(p[x] != corner.position) { return false; }
+            let u = corner_key((*faces)[row].corners[v[(y+1u)%3u]]);
+            let w = corner_key((*faces)[row].corners[v[(y+2u)%3u]]);
+            let first = all(u == a.keys[0]) || all(w == a.keys[0]);
+            let second = all(u == a.keys[1]) || all(w == a.keys[1]);
+            if (x > 0u && first) || (x > 1u && second) { continue; }
+            @if(bench_link_limits)
+            if LIMIT_CASE == 3u && *tests >= 1u { return false; }
+            if *tests >= min(32768u,INVALID/WORKGROUP_SIZE) { return false; }
+            *tests += 1u;
+            // A lone shared corner has no edge or winding constraint.
+            if !second && any(u != a.keys[2]) && any(w != a.keys[2]) { continue; }
+            let b = link_partner(faces,row,piece_local(other));
+            let same = (i < r.faces_a) == (j < r.faces_a);
+            if compare(a,b,owner,other,same,faces,vec2u(r.base+i,row),&result) != 0u {
+                return false;
+            }
+        }
+    }
+    if finish_links(result,a.flags) != 0u { return false; }
+    (*output)[r.base+i].links[k] = result.links;
+    return true;
+}
+
+@if(local_links && linked_only && deferred_quality)
+fn incident_pass(r: RefinementReport, faces: Splits,
+        output: ptr<storage,array<Neighbors>,read_write>, enabled: bool,
+        owned: u32, widest: u32, tests: ptr<function,u32>, ctx: WorkgroupContext) -> bool {
+    let n = r.faces_a+r.faces_b;
+    var width = reduce_max_u32(widest,ctx);
+    @if(bench_link_limits)
+    if LIMIT_CASE == 1u { width = PIECES; }
+    let range = inclusive_scan_sum_total(owned,ctx);
+    let missing = scratch_max_missing(ctx);
+    let ok = enabled && missing == 0u && n != 0u && range.total <= (PIECES-width)*n;
+    for (var i = ctx.index; i < 2048u; i += WORKGROUP_SIZE) {
+        atomicStore(&heads[i],INVALID);
+    }
+    workgroupBarrier();
+    if ok {
+        var cursor = range.through-owned;
+        for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) {
+            let row = r.base+i;
+            for (var k = 0u; k < (*faces)[row].count; k++) {
+                let slot = spare(n,cursor);
+                let v = (*faces)[row].pieces[k];
+                var item = vec4u(0u,0u,0u,piece_id(i,k));
+                for (var x = 0u; x < 3u; x++) {
+                    let h = bucket(corner_key((*faces)[row].corners[v[x]]));
+                    item[x] = atomicExchange(&heads[h],(slot << 2u) | x);
+                }
+                (*output)[r.base+piece_face(slot)].links[piece_local(slot)] = item;
+                cursor++;
+            }
+        }
+    }
+    workgroupBarrier();
+    storageBarrier();
+    var failed = u32(!ok);
+    if ok {
+        var visits = 262144u;
+        @if(bench_link_limits)
+        if LIMIT_CASE == 2u { visits = 1u; }
+        for (var i = ctx.index; i < range.total; i += WORKGROUP_SIZE) {
+            let slot = spare(n,i);
+            let owner = (*output)[r.base+piece_face(slot)].links[piece_local(slot)].w;
+            if !link_incident(r,faces,output,owner,&visits,tests) { failed = 1u; break; }
+        }
+    }
+    // Only publish success for the whole pair. Repeat the original
+    // traversal on any doubt to retain its deterministic fault witness.
+    storageBarrier();
+    return reduce_sum_u32(failed,ctx) == 0u;
 }
 
 // Test a shared row offset table on the measured inputs only. Larger
@@ -474,6 +606,8 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
     var escaped = INVALID;
     var na = 0u;
     var nb = 0u;
+    @if(local_links && linked_only && deferred_quality)
+    var widest = 0u;
     if r.status == SPLIT {
         if !pair_current(r.job,surfaces) { r.status = STALE; }
         else if r.base != index*capacity || r.capacity != capacity || r.faces_a > 65536u ||
@@ -501,6 +635,8 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
                 if (*faces)[row].status != SPLIT_OK || n < 3u || n > VERTICES ||
                     m == 0u || m > PIECES { fault = 1u; break; }
                 if i < r.faces_a { na += m; } else { nb += m; }
+                @if(local_links && linked_only && deferred_quality)
+                { widest = max(widest,m); }
                 @if(reuse_contacts)
                 { record(r,surfaces,faces,i); }
                 if !contained(faces,row,n) { escaped = min(escaped,i); }
@@ -579,6 +715,12 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
     var first = INVALID;
     var second = INVALID;
     var tests = 0u;
+    @if(local_links && linked_only && deferred_quality)
+    let done = incident_pass(r,faces,output,r.status == SPLIT && crack == INVALID,
+        na+nb,widest,&tests,ctx);
+    @if(!local_links || !linked_only || !deferred_quality)
+    let done = false;
+    if !done { tests = 0u; }
     @if(bench_piece_prefix)
     var ordinal = ctx.index;
     @if(bench_piece_prefix)
@@ -600,7 +742,7 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
     var exhausted = 0u;
     if r.status == SPLIT && crack != INVALID {
         first = (crack << 10u) | CRACK;
-    } else if r.status == SPLIT {
+    } else if r.status == SPLIT && !done {
         // Move each lane's cursor to its own next live piece before
         // entering the expensive comparison. Keeping comparisons inside
         // a shared loop over source rows serializes sparsely cut inputs.

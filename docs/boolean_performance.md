@@ -90,7 +90,7 @@ geometry. Both numbers include scheduling and driver variability.
 
 `COUNTS` records layout, construction status, source rows, rows with
 extra corners, maximum corners, live pieces, maximum pieces per split
-lane, tree visits, candidates, segments, directed box survivors, inferred
+lane, tree visits, candidates, segments, directed comparisons, inferred
 independent tests, rays, ray tests and live and reserved bytes for split
 faces, links and classification. The independent test count assumes
 the successful exhaustive schedule, no source reuse and one evaluation
@@ -143,3 +143,31 @@ outputs for four operations, agreed across every variant. A separate
 audit checked every shortened comparison against its exact counterpart.
 Fast had no cleanup pass, so the audit read the counters directly from
 the original split rows.
+
+## 3.8c. Link by shared corner
+
+Run the driver with `corpus::design::profile::links`. The
+[workgroup index](corefinement.md#link-index-for-fast) keeps the same
+triangle rows and selection API. Times are medians in ms, in two
+blocks of three differences each.
+
+| Mode | Difference (range) | Verify stage | Directed pairs |
+|---|---:|---:|---:|
+| Fast scan | 85.20 (84.78–86.47) | 32.97 | 75,772 |
+| Fast indexed | 58.47 (58.23–59.36) | 6.07 | 49,782 |
+| Verified | 151.55 (150.57–153.15) | 98.90 | 75,772 |
+
+Fast took 58.47 and 58.48 ms in the two blocks. The scan's count
+excludes box misses, including most of the 9,250,722 directed
+visits. The index counts pairs with matching keys. Indexed linking
+preserved the scan's live records through all four operations and
+the poisoned replay. Compact boxes took 2.69 ms with the scan and
+2.30 with the index. The next cost to address is splitting at 41.37 ms.
+
+The compact and wide controls corrupt span, position, key, barrier
+and winding in turn, then restore the original data. The scan and
+index agreed on all five failure reports. A CPU set union independently
+counted the incident pairs on the box suite. Run
+`corpus::design::profile::incident_limits` to force all keys into one
+bucket on 64 lanes. This also checks whole-job scan recovery for no
+spare rows, exhausted visits and exhausted comparison budgets.

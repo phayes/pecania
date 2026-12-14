@@ -227,6 +227,21 @@ fn main() {
             &["deferred_quality", "linked_only", "wide_split"],
         ),
         (
+            "verify_incident",
+            "verify",
+            &["deferred_quality", "linked_only", "local_links"],
+        ),
+        (
+            "verify_incident_wide",
+            "verify",
+            &[
+                "deferred_quality",
+                "linked_only",
+                "local_links",
+                "wide_split",
+            ],
+        ),
+        (
             "classify_linked",
             "classify",
             &["deferred_quality", "linked_only"],

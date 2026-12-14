@@ -126,8 +126,9 @@ pub struct RefinementReport {
     pub capacity: u32,
     pub faces: [u32; 2],
     pub pieces: [u32; 2],
-    /// Directed comparisons after the box filter. Both directions check
-    /// topology. The lower fragment ID owns the exact contact predicate.
+    /// Directed comparisons after filtering by shared corner (indexed
+    /// links) or overlapping boxes (scan). Both directions check topology.
+    /// For Verified the lower fragment ID owns the exact contact predicate.
     /// On failure a lane can stop early, so the count can vary by schedule.
     pub checks: u32,
     /// Other face relative to base when a comparison failed.

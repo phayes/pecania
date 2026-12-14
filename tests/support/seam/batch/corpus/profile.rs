@@ -119,9 +119,9 @@ fn control(device: &wgpu::Device, layout: SplitLayout, mode: Mode, flags: &[&str
     .unwrap()
 }
 
-// Keep the same keys but make a high-numbered partner fail its span
-// check. A lower-numbered owner may observe this failure first.
-fn corrupted_partner(case: &Fixture<'_>) -> RefinementReport {
+// Compare clean and deliberately damaged rows, including faults
+// detected by the reverse owner first. Reuse the same allocations.
+fn link_reports(case: &Fixture<'_>, incident: bool) -> Vec<RefinementReport> {
     let lab = case.lab;
     let src = &case.source;
     let jobs = app::storage(&lab.d, "pair", &PairJob::new(0, 1, 1, 1).words());
@@ -135,23 +135,132 @@ fn corrupted_partner(case: &Fixture<'_>) -> RefinementReport {
     let mut e = lab.d.create_command_encoder(&Default::default());
     cuts.encode(&mut e);
     split.benchmark_split(&mut e);
-    let mut faces = app::finish(&lab.d, &lab.q, e, &[split.faces()]);
+    let original = app::finish(&lab.d, &lab.q, e, &[split.faces()]);
     let stride = case.layout.face_bytes() as usize / 4;
-    let row = faces
-        .chunks_exact_mut(stride)
-        .rfind(|r| r[stride - 4] == 3)
+    let mut reports = vec![];
+    for fault in 0..=6 {
+        let mut faces = original.clone();
+        let offset = case.layout.corners() as usize * 8;
+        let row = faces
+            .chunks_exact_mut(stride)
+            .rfind(|r| r[stride - 4] == 3)
+            .unwrap();
+        match fault {
+            0 | 6 => (),
+            1 => {
+                row.copy_within(0..3, 8);
+                row.copy_within(0..3, 16);
+            }
+            2 => row[0] ^= 1,                  // crack, one representable step
+            3 => row[7] ^= 1 << 21,            // missing endpoint
+            4 => row[offset + 3] ^= 1,         // barrier
+            5 => row.swap(offset, offset + 1), // winding
+            _ => unreachable!(),
+        }
+        lab.q
+            .write_buffer(split.faces(), 0, bytemuck::cast_slice(&faces));
+        let mut e = lab.d.create_command_encoder(&Default::default());
+        split.benchmark_verify(&mut e);
+        let raw = app::finish(&lab.d, &lab.q, e, &[split.reports()]);
+        let r = RefinementReport::from_bytes_with_layout(bytemuck::cast_slice(&raw), case.layout)
+            .unwrap();
+        if fault == 0 || fault == 6 {
+            assert_eq!(r.status, R::Linked);
+            if incident {
+                assert_eq!(
+                    r.checks,
+                    crate::booleans::directed_pairs(&original, case.layout)
+                );
+            }
+        } else {
+            assert!(r.failure.is_some() && r.pieces == [0, 0], "{fault} {r:?}");
+            reports.push(r);
+        }
+    }
+    reports
+}
+
+#[test]
+#[ignore = "strict Metal, force collisions and whole-job retries"]
+fn incident_limits() {
+    use workgroup::config::WorkgroupConfig;
+    let (d, q) = super::super::super::super::super::device();
+    let layout = SplitLayout::Compact;
+    let lab = Lab {
+        runtime: control(&d, layout, Mode::Fast, &["bench_scan_links"]),
+        d,
+        q,
+    };
+    let cube = |l, h| Shape::default().block([l; 3], [h; 3], false);
+    let job = PairJob::new(0, 1, 1, 1);
+    let src = prepare(&lab, &[cube(8., 10.), cube(9., 11.)], &[job]);
+    let jobs = app::storage(&lab.d, "pair", &job.words());
+    let cuts = src.solid.intersections(&jobs, 1, src.candidates).unwrap();
+    let split = cuts
+        .corefine_with_options(
+            src.slots,
+            BooleanOptions {
+                effort: 0.,
+                layout: Some(layout),
+                ..Default::default()
+            },
+        )
         .unwrap();
-    row.copy_within(0..3, 8);
-    row.copy_within(0..3, 16);
-    lab.q
-        .write_buffer(split.faces(), 0, bytemuck::cast_slice(&faces));
     let mut e = lab.d.create_command_encoder(&Default::default());
+    cuts.encode(&mut e);
+    let prior = split.benchmark_split(&mut e);
     split.benchmark_verify(&mut e);
-    let raw = app::finish(&lab.d, &lab.q, e, &[split.reports()]);
-    let r =
-        RefinementReport::from_bytes_with_layout(bytemuck::cast_slice(&raw), case.layout).unwrap();
-    assert!(r.failure.is_some() && r.pieces == [0, 0], "{r:?}");
-    r
+    let scan = app::finish(&lab.d, &lab.q, e, &[split.reports(), split.links()]);
+    let faces = read(&lab, &[split.faces()]);
+    let incident = crate::booleans::directed_pairs(&faces, layout);
+    assert!(incident < scan[14]);
+    let code = app::shader_features(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
+        "kernels::prepared_verify",
+        &[
+            "linked_only",
+            "deferred_quality",
+            "local_links",
+            "bench_link_limits",
+        ],
+    );
+    let module = lab.d.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("incident stress"),
+        source: wgpu::ShaderSource::Wgsl(code.into()),
+    });
+    for case in 0..4 {
+        let kernel = app::Kernel::specialized(
+            &lab.d,
+            &module,
+            "prepared_verify",
+            Some(WorkgroupConfig::linear(64).with_scratch_words(64)),
+            &[("1004", f64::from(case))],
+        );
+        let pass = kernel.bind(&[
+            (0, src.solid.surface().descriptors()),
+            (1, prior),
+            (2, split.faces()),
+            (3, split.links()),
+            (4, split.reports()),
+        ]);
+        let mut e = lab.d.create_command_encoder(&Default::default());
+        e.clear_buffer(split.links(), 0, None);
+        pass.encode(&mut e, 1u32);
+        let raw = app::finish(&lab.d, &lab.q, e, &[split.reports(), split.links()]);
+        let mut expected = scan[..16].to_vec();
+        if case == 0 {
+            expected[14] = incident;
+        }
+        assert_eq!(raw[..16], expected, "case {case}");
+        for (i, row) in faces
+            .chunks_exact(layout.face_bytes() as usize / 4)
+            .enumerate()
+        {
+            let offset = 16 + i * layout.pieces() as usize * 4;
+            let live = offset..offset + row[row.len() - 3] as usize * 4;
+            assert_eq!(raw[live.clone()], scan[live], "case {case} row {i}");
+        }
+    }
 }
 
 #[test]
@@ -202,8 +311,22 @@ fn turns() {
             ),
             ("current", Mode::Verified, &[][..]),
         ],
-        &[],
+        &["bench_scan_links"],
         true,
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, compare incident keys with the all-pairs scan"]
+fn links() {
+    measure(
+        [
+            ("scan", Mode::Fast, &["bench_scan_links"][..]),
+            ("verified", Mode::Verified, &[][..]),
+            ("incident", Mode::Fast, &[][..]),
+        ],
+        &[],
+        false,
     );
 }
 
@@ -264,7 +387,10 @@ fn measure<const N: usize>(
             });
             let mut reference = None;
             if *cap == 96 {
-                assert_eq!(corrupted_partner(&cases[0]), corrupted_partner(&cases[2]));
+                assert_eq!(
+                    link_reports(&cases[0], false),
+                    link_reports(&cases[2], variants[2].0 == "incident")
+                );
             }
             for ((variant, mode, _), case) in variants.iter().zip(&cases) {
                 println!("CONTROL,{name},{variant},{mode:?}");
