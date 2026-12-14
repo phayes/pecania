@@ -238,9 +238,12 @@ impl Experiment {
             (&classified, split.reports(), None)
         };
         let out = match mode {
-            Mode::Clean(options, data) => pair.select_with_cleanup(op, capacity, options, data),
-            _ => pair.select(op, capacity),
+            Mode::Clean(options, data) => pair.construct_with_cleanup(op, capacity, options, data),
+            _ => pair.construct(op, capacity),
         }
+        .unwrap()
+        .encode(&mut e)
+        .prepare_solid()
         .unwrap()
         .encode(&mut e);
         let mut buffers = vec![

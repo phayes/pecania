@@ -75,8 +75,8 @@ public fn corner(faces: Splits, source_base: u32, origin: u32, k: u32) -> Corner
     return (*faces)[row].corners[t[j]];
 }
 
-// Only for the unmodified reports of a single preview dispatch.
-// An indexed candidate authorizes display, never prepared solid use.
+// Only for the unmodified reports of a single construction dispatch.
+// Indexed geometry carries no solid certificate.
 fn displayable(r: BooleanReport) -> bool {
     return r.status == INDEXED && r.epoch == 0u && r.build == 0u && r.solid == 0u &&
         r.job.epoch_a != 0u && r.job.epoch_b != 0u &&
@@ -86,7 +86,7 @@ fn displayable(r: BooleanReport) -> bool {
         (r.faces == 0u) == (r.vertices == 0u) && r.vertices <= 3u*r.faces;
 }
 
-public fn preview_ready(rows: Reports, slot: u32) -> bool {
+public fn mesh_ready(rows: Reports, slot: u32) -> bool {
     if slot >= arrayLength(rows) { return false; }
     let a = (*rows)[slot];
     if !displayable(a) { return false; }

@@ -25,9 +25,9 @@ import super::split_face::predicate_triangle;
 import super::arrangement::{VERTICES,PIECES};
 
 public const VERIFIED = 8u;
-@if(bench_links)
+@if(bench_links || linked_only)
 public const READY = 9u; // linked, geometric contact tests omitted
-@if(!bench_links)
+@if(!bench_links && !linked_only)
 public const READY = VERIFIED;
 public const BAD_EDGE = 6u;
 public const CRACK = 7u;
@@ -229,7 +229,7 @@ fn compare(a: Fragment, b: Fragment, owner: u32, other: u32, same: bool, faces: 
         contact_calls++;
         trace[trace_slot].y |= 0x80000000u;
     }
-    @if(!bench_links)
+    @if(!bench_links && !linked_only)
     {
         let relation = triangle_contact(a.t,b.t,vec3u(0u,1u,2u),ids,true);
         if relation == UNRESOLVED { return UNKNOWN; }

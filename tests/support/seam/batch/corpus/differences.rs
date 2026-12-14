@@ -134,7 +134,10 @@ pub(super) fn measure(
     let classified = lab.classify_with(src, policy, &mut e);
     let out = classified
         .pair
-        .select(Op::Difference, cap)
+        .construct(Op::Difference, cap)
+        .unwrap()
+        .encode(&mut e)
+        .prepare_solid()
         .unwrap()
         .encode(&mut e);
     let raw = app::finish(&lab.d, &lab.q, e, &[out.reports()]);

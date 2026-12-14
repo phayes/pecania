@@ -975,10 +975,11 @@ validation. [Design, evidence and acceptance tests](docs/roadmap_boolean_effort.
 
 **Remaining work in one workgroup per job per stage**
 
-- [ ] **3.7f.** [Return an ordinary mesh](docs/roadmap_boolean_effort.md#37f-construction).
-  Replace preview and automatically checked entry points in Rust and
-  WESL without compatibility wrappers. Expose construction effort and
-  independent tolerance. Measure the fast path with diagonal repair.
+- [x] **3.7f.** [Return an ordinary mesh](docs/mesh_booleans.md#choose-construction-work).
+  Replaced preview and automatically checked entry points without
+  compatibility wrappers. Effort below 0.25 skips independent fragment
+  contact checks. All settings retain diagonal repair. Setting a positive
+  tolerance enables short-edge cleanup.
 - [ ] **3.7g.** [Make mesh validation composable](docs/roadmap_boolean_effort.md#37g-mesh-validation).
   Support bitwise check selection, per-check results and witnesses.
   Require an explicit request for a solid certificate.

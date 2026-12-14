@@ -45,7 +45,7 @@ fn direct_operations_on_the_same_classification() {
     split.encode(&mut e);
     pair.encode(&mut e);
     let pieces = app::finish(&d, &q, e, &[pair.faces()]);
-    assert!(pair.select(Op::Union, u32::MAX).is_err());
+    assert!(pair.construct(Op::Union, u32::MAX).is_err());
     let cap = 192usize;
     for op in [
         Op::Union,
@@ -55,7 +55,13 @@ fn direct_operations_on_the_same_classification() {
         Op::Xor,
     ] {
         let mut e = d.create_command_encoder(&Default::default());
-        let result = pair.select(op, cap as u32).unwrap().encode(&mut e);
+        let result = pair
+            .construct(op, cap as u32)
+            .unwrap()
+            .encode(&mut e)
+            .prepare_solid()
+            .unwrap()
+            .encode(&mut e);
         let raw = app::finish(
             &d,
             &q,
@@ -74,11 +80,11 @@ fn direct_operations_on_the_same_classification() {
         let (vertices, rest) = rest.split_at(count * cap * 12);
         let (indices, rest) = rest.split_at(count * cap * 3);
         let (origins, topology) = rest.split_at(count * cap);
-        // A preview has no solid certificate. Validate after a separate
+        // An indexed mesh has no solid certificate. Validate after a separate
         // submission and compare every report and every live row.
         let mut e = d.create_command_encoder(&Default::default());
-        let candidate = pair.preview(op, cap as u32).unwrap().encode(&mut e);
-        let preview = app::finish(
+        let candidate = pair.construct(op, cap as u32).unwrap().encode(&mut e);
+        let indexed = app::finish(
             &d,
             &q,
             e,
@@ -89,7 +95,7 @@ fn direct_operations_on_the_same_classification() {
                 candidate.origins(),
             ],
         );
-        let (pending, data) = preview.split_at(count * 16);
+        let (pending, data) = indexed.split_at(count * 16);
         for job in pending.chunks_exact(slots * 16) {
             let decoded = job
                 .as_chunks::<16>()
@@ -97,9 +103,9 @@ fn direct_operations_on_the_same_classification() {
                 .iter()
                 .map(|row| report(row))
                 .collect::<Vec<_>>();
-            assert!(BooleanReport::preview_ready(&decoded));
+            assert!(BooleanReport::mesh_ready(&decoded));
             if slots == 2 {
-                assert!(!BooleanReport::preview_ready(&decoded[..1]));
+                assert!(!BooleanReport::mesh_ready(&decoded[..1]));
             }
         }
         for (i, w) in pending.as_chunks::<16>().0.iter().enumerate() {
@@ -119,7 +125,7 @@ fn direct_operations_on_the_same_classification() {
             }
         }
         let mut e = d.create_command_encoder(&Default::default());
-        let validated = candidate.validate().unwrap().encode(&mut e);
+        let validated = candidate.prepare_solid().unwrap().encode(&mut e);
         let delayed = app::finish(&d, &q, e, &[validated.reports()]);
         assert_eq!(delayed, reports);
         let batch = Batch::from_words(topology.to_vec()).unwrap();
@@ -331,7 +337,13 @@ fn provenance(policy: SplitPolicy) {
     cuts.encode(&mut e);
     split.encode(&mut e);
     pair.encode(&mut e);
-    let trial = pair.select(Op::Difference, 12).unwrap().encode(&mut e);
+    let trial = pair
+        .construct(Op::Difference, 12)
+        .unwrap()
+        .encode(&mut e)
+        .prepare_solid()
+        .unwrap()
+        .encode(&mut e);
     let initial = app::finish(&d, &q, e, &[trial.reports(), trial.batch().mesh()]);
     let mut reports = initial[..64]
         .as_chunks::<16>()
@@ -391,7 +403,10 @@ fn provenance(policy: SplitPolicy) {
     });
     let mut e = d.create_command_encoder(&Default::default());
     let result = pair
-        .select(Op::Difference, capacity)
+        .construct(Op::Difference, capacity)
+        .unwrap()
+        .encode(&mut e)
+        .prepare_solid()
         .unwrap()
         .encode(&mut e);
     app::Kernel::new(&d, &module, "transfer", None)
@@ -477,7 +492,13 @@ fn provenance(policy: SplitPolicy) {
     );
     check_solid(&block, &b, Op::Difference, &triangles);
     let mut e = d.create_command_encoder(&Default::default());
-    let xor = pair.select(Op::Xor, capacity).unwrap().encode(&mut e);
+    let xor = pair
+        .construct(Op::Xor, capacity)
+        .unwrap()
+        .encode(&mut e)
+        .prepare_solid()
+        .unwrap()
+        .encode(&mut e);
     let both = app::finish(&d, &q, e, &[xor.reports(), xor.batch().mesh()]);
     reports = [report(&both), report(&both[16..])].to_vec();
     assert_eq!(reports[0].status, S::Valid);
@@ -520,37 +541,43 @@ fn provenance(policy: SplitPolicy) {
     );
     let smaller = reports[0].faces.min(reports[1].faces);
     assert!(smaller < capacity);
-    // A prematurely validated preview has no indexed rows to publish.
+    // Construction was never submitted. An explicit solid request must refuse.
     let mut unsubmitted = d.create_command_encoder(&Default::default());
     let candidate = pair
-        .preview(Op::Difference, capacity)
+        .construct(Op::Difference, capacity)
         .unwrap()
         .encode(&mut unsubmitted);
     drop(unsubmitted);
     let mut e = d.create_command_encoder(&Default::default());
-    let invalid = candidate.validate().unwrap().encode(&mut e);
+    let invalid = candidate.prepare_solid().unwrap().encode(&mut e);
     let raw = app::finish(&d, &q, e, &[invalid.reports()]);
     assert_eq!(report(&raw).status, S::Resource);
     // Only the second XOR slot fits. Validation must retire both.
     let mut e = d.create_command_encoder(&Default::default());
-    let candidate = pair.preview(Op::Xor, smaller).unwrap().encode(&mut e);
-    let draw = app::storage(&d, "one-sided preview", &[[u32::MAX; 2]; 8]);
-    preview_counter(&d)
+    let candidate = pair.construct(Op::Xor, smaller).unwrap().encode(&mut e);
+    let draw = app::storage(&d, "one-sided indexed", &[[u32::MAX; 2]; 8]);
+    mesh_counter(&d)
         .bind(&[(0, candidate.reports()), (1, &draw)])
         .encode(&mut e, 8);
     let readback = app::finish(&d, &q, e, &[candidate.reports(), &draw]);
     let (pending, display) = readback.split_at(8 * 16);
     assert_eq!(&display[..4], &[0; 4]);
-    assert!(!BooleanReport::preview_ready(&[
+    assert!(!BooleanReport::mesh_ready(&[
         report(pending),
         report(&pending[16..])
     ]));
     assert_eq!(report(pending).status, S::Capacity);
     assert_eq!(report(&pending[16..]).status, S::Indexed);
     let mut e = d.create_command_encoder(&Default::default());
-    let short = candidate.validate().unwrap().encode(&mut e);
+    let short = candidate.prepare_solid().unwrap().encode(&mut e);
     solid.surface().encode(&mut e);
-    let stale = pair.select(Op::Union, capacity).unwrap().encode(&mut e);
+    let stale = pair
+        .construct(Op::Union, capacity)
+        .unwrap()
+        .encode(&mut e)
+        .prepare_solid()
+        .unwrap()
+        .encode(&mut e);
     let raw = app::finish(
         &d,
         &q,
@@ -690,19 +717,19 @@ fn indexing_propagates_a_fan_visit_refusal() {
     assert_eq!(fail.capacity, 1);
 }
 
-fn preview_counter(d: &mopmesh::wgpu::Device) -> app::Kernel {
+fn mesh_counter(d: &mopmesh::wgpu::Device) -> app::Kernel {
     let module = d.create_shader_module(mopmesh::wgpu::ShaderModuleDescriptor {
-        label: Some("preview counts"),
+        label: Some("indexed counts"),
         source: mopmesh::wgpu::ShaderSource::Wgsl(
             app::shader_features(
                 concat!(env!("CARGO_MANIFEST_DIR"), "/examples/shaders"),
-                "workgroup_preview",
+                "workgroup_indexed",
                 &[],
             )
             .into(),
         ),
     });
-    app::Kernel::new(d, &module, "preview_counts", None)
+    app::Kernel::new(d, &module, "indexed_counts", None)
 }
 
 // The default split, a deferred split and source reuse must agree on
@@ -725,11 +752,13 @@ fn contact_and_quality_controls() {
         .collect::<Vec<_>>();
     requests.push(PairJob::new(0, 1, 2, 1).words());
     let ids = app::storage(&d, "pairs", &requests);
-    let counts = preview_counter(&d);
+    let counts = mesh_counter(&d);
     let cases = [
         (SplitPolicy::Compact, false),
         (SplitPolicy::Wide, false),
         (SplitPolicy::Adaptive, false),
+        (SplitPolicy::Compact, true),
+        (SplitPolicy::Wide, true),
         (SplitPolicy::Compact, true),
         (SplitPolicy::Wide, true),
     ];
@@ -750,7 +779,17 @@ fn contact_and_quality_controls() {
         cuts.encode(&mut e);
         q.submit([e.finish()]);
         for (case, (policy, late)) in cases.into_iter().enumerate() {
-            let split = if late {
+            let fast = case >= 5;
+            let split = if fast {
+                cuts.corefine_with_options(
+                    48,
+                    mopmesh::workgroup::gpu::BooleanOptions {
+                        effort: 0.,
+                        layout: Some(policy.layout()),
+                        ..Default::default()
+                    },
+                )
+            } else if late {
                 cuts.corefine_for_selection(48, policy.layout())
             } else {
                 cuts.corefine_with_policy(48, policy)
@@ -761,11 +800,63 @@ fn contact_and_quality_controls() {
             split.encode(&mut e);
             pair.encode(&mut e);
             let mut compare = app::finish(&d, &q, e, &[split.reports(), pair.reports()]);
+            if case == 0 && index == 0 {
+                use mopmesh::workgroup::gpu::{BooleanCleanup, BooleanOptions};
+                let split = cuts
+                    .corefine_with_options(
+                        48,
+                        BooleanOptions {
+                            tolerance: 0.05,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                let pair = split.classify().unwrap();
+                let mut e = d.create_command_encoder(&Default::default());
+                split.encode(&mut e);
+                pair.encode(&mut e);
+                let limit = |short_edge| BooleanCleanup {
+                    short_edge,
+                    ..Default::default()
+                };
+                assert!(
+                    pair.construct_with_cleanup(Op::Difference, 192, limit(0.06), None)
+                        .is_err()
+                );
+                let automatic = pair.construct(Op::Difference, 192).unwrap().encode(&mut e);
+                let smaller = pair
+                    .construct_with_cleanup(Op::Difference, 192, limit(0.01), None)
+                    .unwrap()
+                    .encode(&mut e);
+                let explicit = smaller.prepare_solid().unwrap().encode(&mut e);
+                assert_eq!(pair.policy().tolerance, 0.05);
+                assert_eq!(automatic.policy().cleanup, Some(limit(0.05)));
+                assert_eq!(smaller.policy().tolerance, 0.01);
+                assert_eq!(smaller.policy(), explicit.policy());
+                q.submit([e.finish()]);
+            }
+            assert_eq!(pair.policy().verify_contacts, !fast);
+            if fast {
+                let mut any = false;
+                for words in compare[..requests.len() * 16].as_chunks_mut::<16>().0 {
+                    if words[4] == 9 {
+                        let r = mopmesh::workgroup::RefinementReport::from_bytes_with_layout(
+                            bytemuck::cast_slice(words),
+                            policy.layout(),
+                        )
+                        .unwrap();
+                        assert_eq!(r.status, mopmesh::workgroup::RefinementStatus::Linked);
+                        words[4] = 8; // compare all other fields against full verification
+                        any = true;
+                    }
+                }
+                assert!(any);
+            }
             for op in [Op::Difference, Op::Xor, Op::Union] {
                 let mut e = d.create_command_encoder(&Default::default());
-                let p = pair.preview(op, 192).unwrap().encode(&mut e);
+                let p = pair.construct(op, 192).unwrap().encode(&mut e);
                 let rows = p.reports().clone();
-                let out = p.validate().unwrap().encode(&mut e);
+                let out = p.prepare_solid().unwrap().encode(&mut e);
                 let n = op.slots() as usize;
                 let slots = requests.len() * n;
                 let draw = app::storage(&d, "counts", &vec![[u32::MAX; 2]; slots]);
@@ -786,16 +877,16 @@ fn contact_and_quality_controls() {
                         .unwrap()
                     })
                     .collect::<Vec<_>>();
-                let (preview, checked) = statuses.split_at(n * requests.len());
-                for (slot, row) in preview.iter().enumerate() {
+                let (indexed, checked) = statuses.split_at(n * requests.len());
+                for (slot, row) in indexed.iter().enumerate() {
                     let job = slot / n * n;
-                    let ready = BooleanReport::preview_ready(&preview[job..job + n]);
+                    let ready = BooleanReport::mesh_ready(&indexed[job..job + n]);
                     assert_eq!(
                         &display[2 * slot..][..2],
                         &[ready as u32, if ready { 3 * row.faces } else { 0 }]
                     );
                 }
-                assert!(!BooleanReport::preview_ready(&preview[n * jobs.len()..]));
+                assert!(!BooleanReport::mesh_ready(&indexed[n * jobs.len()..]));
                 assert!(
                     checked[n * jobs.len()..]
                         .iter()
@@ -806,7 +897,7 @@ fn contact_and_quality_controls() {
             }
             if index == 0 {
                 if late {
-                    assert_eq!(compare, controls[case - 3]);
+                    assert_eq!(compare, controls[if fast { case - 5 } else { case - 3 }]);
                 }
                 controls.push(compare);
             } else {
@@ -863,9 +954,9 @@ fn discard_only_unselected_slivers() {
         Op::Difference,
     ] {
         let mut e = lab.d.create_command_encoder(&Default::default());
-        let preview = pair.preview(op, 96).unwrap().encode(&mut e);
-        let pending = preview.reports().clone();
-        let out = preview.validate().unwrap().encode(&mut e);
+        let indexed = pair.construct(op, 96).unwrap().encode(&mut e);
+        let pending = indexed.reports().clone();
+        let out = indexed.prepare_solid().unwrap().encode(&mut e);
         let rows = app::finish(
             &lab.d,
             &lab.q,
@@ -879,7 +970,7 @@ fn discard_only_unselected_slivers() {
         );
         let p = report(&rows);
         let r = report(&rows[16..]);
-        assert!(BooleanReport::preview_ready(&[p]), "{p:?}");
+        assert!(BooleanReport::mesh_ready(&[p]), "{p:?}");
         let (xyz, tri) = rows[32..].split_at(12 * 96);
         let shape = Shape {
             xyz: xyz.as_chunks::<4>().0[..p.vertices as usize]

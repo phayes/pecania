@@ -27,7 +27,7 @@ Run verification and classification once on each pair. Reuse the result
 for union, intersection and both directed differences, as in
 [CGAL's shared corefinement](https://doc.cgal.org/latest/PMP_Boolean_operations/).
 Each selection produces an indexed candidate before topology construction
-and solid validation. See [the preview API](mesh_booleans.md#preview-and-defer-validation).
+and solid validation. See [the indexed mesh API](mesh_booleans.md#use-the-indexed-mesh).
 
 ## Outcomes
 

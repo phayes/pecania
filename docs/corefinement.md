@@ -23,8 +23,10 @@ The [Rust handle](../src/workgroup/gpu/prepared/pair.rs) records
 [verify](../shaders/kernels/prepared_verify.wesl), each one workgroup
 per job with one free scratch word per lane. The optional
 [adaptive policy](boolean_width.md) inserts a GPU retry before
-verification. Only a final
-`RefinementStatus::Verified` authorizes access. Bind `split.reports()`
+verification. `RefinementReport::matches` requires a verified split.
+The [fast policy](mesh_booleans.md#choose-construction-work) reports
+`Linked` instead. Check `linked_to` for current links on either path.
+Do not infer a checked embedding from links alone. Bind `split.reports()`
 as 64-byte [RefinementReport](../shaders/workgroup/corefine.wesl) rows
 or use `split.prepare_readback()`. A failure exposes zero pieces, even
 if individual work slots hold triangles.

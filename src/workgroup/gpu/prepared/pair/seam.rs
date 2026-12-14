@@ -202,7 +202,8 @@ impl Intersections {
             None,
             None,
         )?;
-        let pair = fallback.classification(resolve.reports())?;
+        let mut pair = fallback.classification(resolve.reports())?;
+        pair.policy.early_match = Some((snap_distance, options));
         Ok(SeamPair {
             intersections: self,
             #[cfg(feature = "workgroup-bench")]

@@ -52,7 +52,7 @@ fn downstream_shader_can_link_packaged_library() {
         "workgroup_prepared",
         "workgroup_curves",
         "workgroup_boolean",
-        "workgroup_preview",
+        "workgroup_indexed",
         "workgroup_sign_comparison",
         "workgroup_remeshing",
         "workgroup_simplification",
@@ -137,7 +137,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
     // Guard against a dropped output hidden by an old include in OUT_DIR.
     let patch = if cfg!(feature = "patch-gpu") { 29 } else { 0 };
     let workgroup = if cfg!(feature = "workgroup-gpu") {
-        88
+        92
     } else {
         0
     };
@@ -189,6 +189,10 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
         "flat_prepared_verify_reuse_wide.wgsl",
         "flat_prepared_verify_reuse_deferred.wgsl",
         "flat_prepared_verify_reuse_deferred_wide.wgsl",
+        "flat_prepared_verify_linked.wgsl",
+        "flat_prepared_verify_linked_wide.wgsl",
+        "flat_prepared_classify_linked.wgsl",
+        "flat_prepared_classify_linked_wide.wgsl",
         "flat_prepared_corefine_deferred.wgsl",
         "flat_prepared_corefine_deferred_wide.wgsl",
         "flat_prepared_verify_deferred.wgsl",
@@ -259,7 +263,7 @@ fn workgroup_consumers_are_valid_wgsl() {
         "workgroup",
         "insert",
         "split",
-        "workgroup_preview",
+        "workgroup_indexed",
     ] {
         let wgsl = compiler
             .compile_module(&format!("package::{name}").parse().unwrap())

@@ -361,8 +361,20 @@ fn mixed_batch() {
         .match_seams(src.slots, SNAP, policy(), Some(&rows))
         .unwrap();
     let pair = early.encode(&mut e);
-    let diff = pair.select(Op::Difference, 1400).unwrap().encode(&mut e);
-    let union = pair.select(Op::Union, 1400).unwrap().encode(&mut e);
+    let diff = pair
+        .construct(Op::Difference, 1400)
+        .unwrap()
+        .encode(&mut e)
+        .prepare_solid()
+        .unwrap()
+        .encode(&mut e);
+    let union = pair
+        .construct(Op::Union, 1400)
+        .unwrap()
+        .encode(&mut e)
+        .prepare_solid()
+        .unwrap()
+        .encode(&mut e);
     let raw = app::finish(
         &lab.d,
         &lab.q,

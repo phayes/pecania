@@ -93,6 +93,8 @@ pub enum RefinementStatus {
     Failed,
     WorkLimit,
     Verified,
+    /// Topology only. Independent fragment contact checks were omitted.
+    Linked,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,7 +114,7 @@ pub enum RefinementFault {
 }
 
 /// Subdivision diagnostics. Both sides use one range of source
-/// face slots, with A first. Only Verified authorizes reading pieces.
+/// face slots, with A first. Linked authorizes classification only. Verified also checks contacts.
 /// The matched splitter checks stored child winding before the verifier
 /// checks embedding and incidence. With corefine_for_selection, pieces
 /// can be too thin to use for projection or remeshing.
@@ -138,6 +140,14 @@ impl RefinementReport {
     /// Check for a verified result and both live captures in this batch.
     pub fn matches(self, slots: &[super::PreparedReport]) -> bool {
         self.status == RefinementStatus::Verified && self.job.current(slots)
+    }
+
+    /// Current adjacency and twin links, with or without verified contacts.
+    pub fn linked_to(self, slots: &[super::PreparedReport]) -> bool {
+        matches!(
+            self.status,
+            RefinementStatus::Verified | RefinementStatus::Linked
+        ) && self.job.current(slots)
     }
 
     /// Decode using the default compact split layout.
@@ -175,6 +185,7 @@ impl RefinementReport {
             6 => Failed,
             7 => WorkLimit,
             8 => Verified,
+            9 => Linked,
             _ => return None,
         };
         base.checked_add(capacity)?;
@@ -185,12 +196,14 @@ impl RefinementReport {
         {
             return None;
         }
-        if matches!(status, Split | Verified | Capacity | Failed | WorkLimit)
-            && (ea == 0 || eb == 0 || (na + nb > capacity) != (status == Capacity))
+        if matches!(
+            status,
+            Split | Verified | Linked | Capacity | Failed | WorkLimit
+        ) && (ea == 0 || eb == 0 || (na + nb > capacity) != (status == Capacity))
         {
             return None;
         }
-        if matches!(status, Split | Verified) {
+        if matches!(status, Split | Verified | Linked) {
             if !(na..=na * layout.pieces()).contains(&pa)
                 || !(nb..=nb * layout.pieces()).contains(&pb)
             {

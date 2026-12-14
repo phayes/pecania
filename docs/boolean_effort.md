@@ -1,6 +1,11 @@
 # How much checking does a mesh Boolean need?
 
-**Keep the diagonal repair. Offer previews at indexing. Check triangle
+In these 3.7a–e measurements, “preview” means construction through
+indexing. “Checked” includes solid preparation. See the
+[current API](mesh_booleans.md) for independent calls. Reproduce the
+original CLI and CSV mode labels at `3a31568`.
+
+**Keep the diagonal repair. Check triangle
 quality on the selected output when an intermediate sliver would have
 stopped the whole job.** On 134 real placements the last change took
 compact A minus B from 51 to 66 checked results. Using wide storage

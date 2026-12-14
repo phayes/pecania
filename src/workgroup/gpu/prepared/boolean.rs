@@ -1,4 +1,4 @@
-//! Select into a fresh allocation. Completion gates each job on validation.
+//! Construct indexed triangles. Only an explicit request prepares solid geometry.
 use super::cleanup::{BooleanAttributes, BooleanCleanup, BooleanEdits, CleanupPass};
 use super::{
     BatchLayout, DEFAULT_LANES, Input, Preparation, PreparedPair, PreparedSolid, ReportPass,
@@ -9,64 +9,57 @@ use crate::workgroup::{
     gpu::{BatchScratch, BuildPass, GpuBatch, Positions, TriangleBuilder},
 };
 
-/// A prepared one-shot Boolean. Each trial owns an empty destination.
+/// Record selection, indexing, and any requested seam edits.
 #[derive(Debug)]
-#[must_use = "call encode to build and check this operation"]
+#[must_use = "record construction before using the mesh"]
 pub struct BooleanPass {
-    construct: Construction,
-    validate: BooleanValidation,
-}
-
-#[derive(Debug)]
-struct Construction {
     select: ReportPass<BooleanReport>,
     index: ReportPass<BooleanReport>,
     cleanup: Option<CleanupPass>,
+    mesh: IndexedMesh,
 }
 
-/// Select and index a display candidate without allocating validation
-/// scratch, building half-edges or certifying the result.
+/// An immutable batch of indexed triangles. Counts and indices are local
+/// to each slot. Unchecked geometry can have defects. Inspect the producer
+/// reports before consuming any slot, including both slots of an XOR.
 #[derive(Debug)]
-#[must_use = "record the preview before using the candidate"]
-pub struct BooleanPreviewPass {
-    construct: Construction,
-    candidate: BooleanCandidate,
+pub struct IndexedMesh<S = BooleanSource> {
+    pub(super) defaults: std::sync::Arc<super::Defaults>,
+    pub(super) count: u32,
+    pub(super) cap: u32,
+    pub(super) points: wgpu::Buffer,
+    pub(super) triangles: wgpu::Buffer,
+    pub(super) sizes: wgpu::Buffer,
+    pub(super) source: S,
 }
 
-/// Indexed triangles awaiting optional validation. Treat every returned
-/// buffer as immutable. Only slots with BooleanStatus::Indexed are complete.
-/// For XOR both slots must be Indexed before using either one. Even then
-/// the candidate can have open boundaries or unwanted contacts.
+/// Per-operation metadata, kept separate from mesh validity.
 #[derive(Debug)]
-pub struct BooleanCandidate {
-    defaults: std::sync::Arc<super::Defaults>,
+pub struct BooleanSource {
     layout: SplitLayout,
     jobs: u32,
-    count: u32,
-    cap: u32,
     options: wgpu::Buffer,
-    points: wgpu::Buffer,
-    triangles: wgpu::Buffer,
     origins: wgpu::Buffer,
-    sizes: wgpu::Buffer,
-    indexed: wgpu::Buffer,
+    pub(super) indexed: wgpu::Buffer,
     edits: Option<BooleanEdits>,
+    policy: super::BooleanPolicy,
 }
 
-/// Build and certify the very same indexed data as a preview.
+/// Build connectivity and check a Boolean result on request.
 #[derive(Debug)]
-#[must_use = "record the validation after the preview"]
-pub struct BooleanValidation {
+#[must_use = "record after mesh construction"]
+pub struct SolidPreparation {
     prefix: wgpu::Buffer,
     build: BuildPass,
     check: PreparedSolid,
-    output: BooleanOutput,
+    output: CheckedMesh,
 }
 
 /// Result meshes and their provenance. Consume only slots whose
 /// [BooleanReport] is valid. Failed slots have no live elements.
 #[derive(Debug)]
-pub struct BooleanOutput {
+pub struct CheckedMesh {
+    policy: super::BooleanPolicy,
     layout: SplitLayout,
     batch: GpuBatch,
     positions: Positions,
@@ -77,49 +70,48 @@ pub struct BooleanOutput {
 }
 
 impl PreparedPair {
-    /// Select a regularized mesh Boolean. Capacity counts faces per
-    /// output slot, with a minimum allocation of one. XOR reserves
-    /// two slots per job. Reuse the prepared pair across operations.
-    pub fn select(&self, operation: BooleanOp, capacity: u32) -> Result<BooleanPass, SetupError> {
-        self.preview(operation, capacity)?.checked()
-    }
-
-    /// Select an indexed candidate. The ordinary split, fragment checks
-    /// and classification still apply. Use [Self::select] for checked solids.
-    pub fn preview(
+    /// Construct indexed triangles. Capacity counts faces per output slot.
+    /// XOR reserves two slots. No output validation or topology allocation.
+    pub fn construct(
         &self,
         operation: BooleanOp,
         capacity: u32,
-    ) -> Result<BooleanPreviewPass, SetupError> {
-        self.selection(operation, capacity, None)
+    ) -> Result<BooleanPass, SetupError> {
+        self.construct_with_attributes(operation, capacity, None)
     }
 
-    /// For early snapping use Intersections::match_seams before encoding
-    /// the intersection plan. This method makes later, single-round edits before
-    /// building or certifying it. The original splits remain reusable. Pass
-    /// source attributes in FaceSplit row order to guard discontinuities.
-    /// Read BooleanOutput::edits for the actual corner donors. A refused
-    /// result can be retried with select on this same classified pair.
-    pub fn select_with_cleanup(
+    /// Protect per-corner attributes when the policy allows seam cleanup.
+    pub fn construct_with_attributes(
+        &self,
+        operation: BooleanOp,
+        capacity: u32,
+        attributes: Option<&[BooleanAttributes]>,
+    ) -> Result<BooleanPass, SetupError> {
+        let cleanup = (self.policy.tolerance > 0.).then_some((
+            BooleanCleanup {
+                short_edge: self.policy.tolerance,
+                ..Default::default()
+            },
+            attributes,
+        ));
+        self.selection(operation, capacity, cleanup)
+    }
+
+    /// Explicit local edit controls for a pair built without a motion policy.
+    /// Read edits().corners() for the actual attribute donors.
+    pub fn construct_with_cleanup(
         &self,
         operation: BooleanOp,
         capacity: u32,
         options: BooleanCleanup,
         attributes: Option<&[BooleanAttributes]>,
     ) -> Result<BooleanPass, SetupError> {
-        self.preview_with_cleanup(operation, capacity, options, attributes)?
-            .checked()
-    }
-
-    /// Apply the same selected-boundary edits as [Self::select_with_cleanup]
-    /// before indexing is finalized. Keep the per-corner donor table.
-    pub fn preview_with_cleanup(
-        &self,
-        operation: BooleanOp,
-        capacity: u32,
-        options: BooleanCleanup,
-        attributes: Option<&[BooleanAttributes]>,
-    ) -> Result<BooleanPreviewPass, SetupError> {
+        if self.configured
+            && (options.short_edge > self.policy.tolerance
+                || options.simplify_distance > self.policy.tolerance)
+        {
+            return Err(SetupError::InvalidTolerance);
+        }
         self.selection(operation, capacity, Some((options, attributes)))
     }
 
@@ -128,7 +120,7 @@ impl PreparedPair {
         operation: BooleanOp,
         capacity: u32,
         cleanup: Option<(BooleanCleanup, Option<&[BooleanAttributes]>)>,
-    ) -> Result<BooleanPreviewPass, SetupError> {
+    ) -> Result<BooleanPass, SetupError> {
         let defaults = &self.defaults;
         let device = &defaults.device;
         let limits = device.limits();
@@ -187,6 +179,11 @@ impl PreparedPair {
                 None,
                 None,
             )?;
+        let mut policy = self.policy;
+        policy.cleanup = cleanup.map(|(options, _)| options);
+        policy.tolerance = policy
+            .cleanup
+            .map_or(0., |c| c.short_edge.max(c.simplify_distance));
         let (cleanup, edits) = if let Some((options, attributes)) = cleanup {
             let buffers = super::cleanup::Buffers {
                 indexed: index.reports(),
@@ -204,38 +201,41 @@ impl PreparedPair {
             .as_ref()
             .map_or(index.reports(), |p| p.repack.reports());
         let report = indexed.clone();
-        Ok(BooleanPreviewPass {
-            construct: Construction {
-                select,
-                index,
-                cleanup,
-            },
-            candidate: BooleanCandidate {
+        Ok(BooleanPass {
+            select,
+            index,
+            cleanup,
+            mesh: IndexedMesh {
                 defaults: defaults.clone(),
-                layout: self.layout(),
-                jobs,
                 count,
                 cap,
-                options,
                 points,
                 triangles,
-                origins,
                 sizes,
-                indexed: report,
-                edits,
+                source: BooleanSource {
+                    layout: self.layout(),
+                    jobs,
+                    options,
+                    origins,
+                    indexed: report,
+                    edits,
+                    policy,
+                },
             },
         })
     }
 }
 
-impl BooleanCandidate {
-    /// Per-corner provenance and diagnostics for an edited preview.
-    pub fn edits(&self) -> Option<&BooleanEdits> {
-        self.edits.as_ref()
+impl<S> IndexedMesh<S> {
+    /// Number of output slots. Inspect the producer reports for live counts.
+    pub fn len(&self) -> u32 {
+        self.count
     }
-
-    pub fn layout(&self) -> SplitLayout {
-        self.layout
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+    pub fn capacity(&self) -> u32 {
+        self.cap
     }
     /// Four f32s per vertex. Slot i starts at 3 * capacity * i vertices.
     pub fn positions(&self) -> &wgpu::Buffer {
@@ -245,19 +245,32 @@ impl BooleanCandidate {
     pub fn triangles(&self) -> &wgpu::Buffer {
         &self.triangles
     }
-    /// Same source piece IDs as [BooleanOutput::origins].
+}
+impl IndexedMesh {
+    /// Settings that produced this mesh. Independent of any output checks.
+    pub fn policy(&self) -> super::BooleanPolicy {
+        self.source.policy
+    }
+    pub fn edits(&self) -> Option<&BooleanEdits> {
+        self.source.edits.as_ref()
+    }
+    pub fn layout(&self) -> SplitLayout {
+        self.source.layout
+    }
+    /// Same source piece IDs as [CheckedMesh::origins].
     pub fn origins(&self) -> &wgpu::Buffer {
-        &self.origins
+        &self.source.origins
     }
     /// One BooleanReport per slot. Ignore counts unless the slot is Indexed.
     pub fn reports(&self) -> &wgpu::Buffer {
-        &self.indexed
+        &self.source.indexed
     }
 
-    /// Stage candidate reports using this split layout. Check both slots for XOR.
+    /// Stage construction reports using this split layout. Check both slots for XOR.
     pub fn prepare_readback(&self) -> Result<ReportReadback<BooleanReport>, SetupError> {
-        let reader = ReportReadback::for_rows(&self.defaults.device, &self.indexed, self.count)?;
-        Ok(match self.layout {
+        let reader =
+            ReportReadback::for_rows(&self.defaults.device, &self.source.indexed, self.count)?;
+        Ok(match self.layout() {
             SplitLayout::Compact => reader,
             SplitLayout::Wide => reader.with_decoder(|slot| {
                 BooleanReport::from_bytes_with_layout(slot, SplitLayout::Wide)
@@ -265,24 +278,15 @@ impl BooleanCandidate {
         })
     }
 
-    /// Allocate validation resources only if requested. Record and submit
-    /// this after the original preview, without intervening buffer edits.
-    pub fn validate(self) -> Result<BooleanValidation, SetupError> {
-        let Self {
-            defaults,
-            layout: format,
-            jobs,
-            count,
-            cap,
-            options,
-            points,
-            triangles,
-            origins,
-            sizes: mesh_sizes,
-            indexed,
-            edits: provenance,
-        } = self;
+    /// Explicitly request topology, capture and solid checks. The indexed
+    /// data must stay immutable through submission and remain available on
+    /// refusal. Only slots with a Valid final report authorize solid use.
+    pub fn prepare_solid(&self) -> Result<SolidPreparation, SetupError> {
+        let defaults = &self.defaults;
         let device = &defaults.device;
+        let cap = self.cap;
+        let count = self.count;
+        let source = &self.source;
         let limits = device.limits();
         let sizes = Counts {
             faces: cap,
@@ -299,76 +303,55 @@ impl BooleanCandidate {
             .get_or_init(|| TriangleBuilder::new(device, DEFAULT_LANES))
             .as_ref()
             .map_err(Clone::clone)?
-            .for_batch(&batch, &mesh_sizes, &triangles)?;
-        let positions = batch.positions(&points)?;
+            .for_batch(&batch, &self.sizes, &self.triangles)?;
+        let positions = batch.positions(&self.points)?;
         let check = batch.prepare_solid(&positions, Preparation::new(cap))?;
-        let finish = Stage::Certify.kernel(&defaults)?.bind_rows(
+        let finish = Stage::Certify.kernel(defaults)?.bind_rows(
             count,
-            u64::from(jobs),
+            u64::from(source.jobs),
             [
                 input("mesh", batch.mesh()),
-                input("indexed", &indexed),
+                input("indexed", &source.indexed),
                 input("build", build.reports()),
                 input("solid", check.reports()),
-                input("Boolean operation", &options),
+                input("Boolean operation", &source.options),
             ],
             None,
             None,
         )?;
-        Ok(BooleanValidation {
+        Ok(SolidPreparation {
             prefix,
             build,
             check,
-            output: BooleanOutput {
-                layout: format,
+            output: CheckedMesh {
+                policy: self.policy(),
+                layout: source.layout,
                 batch,
                 positions,
-                triangles,
-                origins,
-                edits: provenance,
+                triangles: self.triangles.clone(),
+                origins: source.origins.clone(),
+                edits: source.edits.clone(),
                 finish,
             },
         })
     }
 }
 
-impl Construction {
-    fn encode(self, e: &mut wgpu::CommandEncoder) {
+impl BooleanPass {
+    pub fn encode(self, e: &mut wgpu::CommandEncoder) -> IndexedMesh {
         self.select.encode(e);
         self.index.encode(e);
         if let Some(cleanup) = self.cleanup {
             cleanup.plan.encode(e);
             cleanup.repack.encode(e);
         }
+        self.mesh
     }
 }
 
-impl BooleanPreviewPass {
-    fn checked(self) -> Result<BooleanPass, SetupError> {
-        Ok(BooleanPass {
-            construct: self.construct,
-            validate: self.candidate.validate()?,
-        })
-    }
-
-    /// Record only selection and indexing. No readback is required.
-    pub fn encode(self, e: &mut wgpu::CommandEncoder) -> BooleanCandidate {
-        self.construct.encode(e);
-        self.candidate
-    }
-}
-
-impl BooleanPass {
-    /// Record selection through final validation without readback.
-    pub fn encode(self, e: &mut wgpu::CommandEncoder) -> BooleanOutput {
-        self.construct.encode(e);
-        self.validate.encode(e)
-    }
-}
-
-impl BooleanValidation {
+impl SolidPreparation {
     /// Record topology construction and all final solid checks.
-    pub fn encode(self, e: &mut wgpu::CommandEncoder) -> BooleanOutput {
+    pub fn encode(self, e: &mut wgpu::CommandEncoder) -> CheckedMesh {
         let result = self.output;
         e.copy_buffer_to_buffer(&self.prefix, 0, result.batch.mesh(), 0, self.prefix.size());
         self.build.encode(e);
@@ -381,7 +364,11 @@ impl BooleanValidation {
     }
 }
 
-impl BooleanOutput {
+impl CheckedMesh {
+    /// Construction evidence is independent of solid validation.
+    pub fn policy(&self) -> super::BooleanPolicy {
+        self.policy
+    }
     pub fn layout(&self) -> SplitLayout {
         self.layout
     }

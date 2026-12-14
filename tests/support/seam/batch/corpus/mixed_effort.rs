@@ -39,9 +39,13 @@ fn mixed_effort() {
             let cap = if boxes { 96 } else { src.slots + 4096 };
             let mut e = lab.d.create_command_encoder(&Default::default());
             let c = lab.classify_with(&src, *policy, &mut e);
-            let candidate = c.pair.preview(Op::Difference, cap).unwrap().encode(&mut e);
+            let candidate = c
+                .pair
+                .construct(Op::Difference, cap)
+                .unwrap()
+                .encode(&mut e);
             let pending = candidate.reports().clone();
-            let output = candidate.validate().unwrap().encode(&mut e);
+            let output = candidate.prepare_solid().unwrap().encode(&mut e);
             let raw = app::finish(
                 &lab.d,
                 &lab.q,
@@ -78,7 +82,7 @@ fn mixed_effort() {
                     assert_ne!(r.status, S::Valid);
                     continue;
                 }
-                assert!(BooleanReport::preview_ready(&[p]));
+                assert!(BooleanReport::mesh_ready(&[p]));
                 let slot = cap as usize * i;
                 let xyz = pos[slot * 12..].as_chunks::<4>().0[..p.vertices as usize]
                     .iter()
@@ -235,7 +239,7 @@ fn shipped() {
                 split.encode(&mut e);
                 pair.encode(&mut e);
                 let preview = if limit > 0. {
-                    pair.preview_with_cleanup(
+                    pair.construct_with_cleanup(
                         Op::Difference,
                         cap,
                         BooleanCleanup {
@@ -245,12 +249,12 @@ fn shipped() {
                         None,
                     )
                 } else {
-                    pair.preview(Op::Difference, cap)
+                    pair.construct(Op::Difference, cap)
                 }
                 .unwrap()
                 .encode(&mut e);
                 let index = preview.reports().clone();
-                let result = checked.then(|| preview.validate().unwrap().encode(&mut e));
+                let result = checked.then(|| preview.prepare_solid().unwrap().encode(&mut e));
                 if let Some(t) = start {
                     let raw = app::finish(
                         &d,
@@ -301,7 +305,7 @@ fn shipped() {
                         assert_ne!(v.status, S::Valid);
                         continue;
                     }
-                    assert!(BooleanReport::preview_ready(&[p]));
+                    assert!(BooleanReport::mesh_ready(&[p]));
                     let start = i * cap as usize;
                     let shape = Shape {
                         xyz: points[start * 12..].as_chunks::<4>().0[..p.vertices as usize]

@@ -50,7 +50,10 @@ fn timed(lab: &Lab, timer: &Timer, src: &Operands, cap: u32, reference: &Choice)
     let compact = lab.classify(src, false, &mut e);
     let out = compact
         .pair
-        .select(Op::Difference, cap)
+        .construct(Op::Difference, cap)
+        .unwrap()
+        .encode(&mut e)
+        .prepare_solid()
         .unwrap()
         .encode(&mut e);
     let raw = app::finish(&lab.d, &lab.q, e, &[out.reports(), compact.split.reports()]);
@@ -62,7 +65,10 @@ fn timed(lab: &Lab, timer: &Timer, src: &Operands, cap: u32, reference: &Choice)
         let expanded = compact.retry_wide(src.slots, &mut e);
         let out = expanded
             .pair
-            .select(Op::Difference, cap)
+            .construct(Op::Difference, cap)
+            .unwrap()
+            .encode(&mut e)
+            .prepare_solid()
             .unwrap()
             .encode(&mut e);
         app::finish(&lab.d, &lab.q, e, &[out.reports()])

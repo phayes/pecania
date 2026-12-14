@@ -45,7 +45,7 @@ pub enum BooleanStatus {
 }
 
 /// A single output slot. Only Valid authorizes using a checked mesh.
-/// On a BooleanCandidate, Indexed permits reading preview data only.
+/// Indexed marks complete geometry without a solid certificate.
 /// Never use one half of a failed XOR.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BooleanReport {
@@ -68,9 +68,9 @@ pub struct BooleanReport {
 
 impl BooleanReport {
     pub const BYTES: usize = 64;
-    /// Given exactly the contiguous reports for one preview job, can all
+    /// Given exactly the contiguous reports for one construction job, can all
     /// its slots be displayed? Does not authorize solid or topology queries.
-    pub fn preview_ready(rows: &[Self]) -> bool {
+    pub fn mesh_ready(rows: &[Self]) -> bool {
         let Some(first) = rows.first() else {
             return false;
         };

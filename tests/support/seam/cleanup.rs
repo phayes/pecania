@@ -280,7 +280,7 @@ fn cleanup_batch(policy: mopmesh::workgroup::SplitPolicy) {
     src.solid.encode(&mut e);
     let set = lab.classify_with(&src, policy, &mut e);
     let p = &set.pair;
-    let select = |options, attrs| p.select_with_cleanup(Op::Difference, 1400, options, attrs);
+    let select = |options, attrs| p.construct_with_cleanup(Op::Difference, 1400, options, attrs);
     let mut attrs = vec![BooleanAttributes::default(); 2 * src.slots as usize];
     for (i, a) in attrs[src.slots as usize..].iter_mut().enumerate() {
         a.group = i as u32;
@@ -310,10 +310,19 @@ fn cleanup_batch(policy: mopmesh::workgroup::SplitPolicy) {
     bad[0].uv[2][1] = f32::NAN;
     assert!(select(short(4), Some(&bad)).is_err());
     let run = || select(short(4), Some(&attrs)).unwrap();
-    let a = run().encode(&mut e);
-    let exact = p.select(Op::Difference, 1400).unwrap().encode(&mut e);
+    let a = run().encode(&mut e).prepare_solid().unwrap().encode(&mut e);
+    let exact = p
+        .construct(Op::Difference, 1400)
+        .unwrap()
+        .encode(&mut e)
+        .prepare_solid()
+        .unwrap()
+        .encode(&mut e);
     assert!(exact.edits().is_none());
-    let b = run().encode(&mut e);
+    assert_eq!(exact.policy().cleanup, None);
+    assert_eq!(a.policy().cleanup, Some(short(4)));
+    assert_eq!(a.policy().tolerance, short(4).short_edge);
+    let b = run().encode(&mut e).prepare_solid().unwrap().encode(&mut e);
     let mut bufs = vec![exact.reports()];
     for o in [&a, &b] {
         let edits = o.edits().unwrap();

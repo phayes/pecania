@@ -7,7 +7,7 @@ use mopmesh::{
         Batch, BooleanOp, BooleanReport, BooleanStatus, ClassificationReport, PairJob, PairReport,
         RefinementReport, SplitPolicy,
         gpu::{
-            BooleanOutput, Intersections, Positions, Preparation, PreparedPair, PreparedSolid,
+            CheckedMesh, Intersections, Positions, Preparation, PreparedPair, PreparedSolid,
             Refinement, Runtime,
         },
     },
@@ -220,7 +220,7 @@ impl Lab {
         capacity: u32,
         mut e: wgpu::CommandEncoder,
         with_origins: bool,
-    ) -> (Vec<Output>, BooleanOutput) {
+    ) -> (Vec<Output>, CheckedMesh) {
         assert_ne!(op, BooleanOp::Xor);
         let Classified {
             jobs,
@@ -229,7 +229,13 @@ impl Lab {
             pair,
         } = set;
         let jobs = *jobs;
-        let out = pair.select(op, capacity).unwrap().encode(&mut e);
+        let out = pair
+            .construct(op, capacity)
+            .unwrap()
+            .encode(&mut e)
+            .prepare_solid()
+            .unwrap()
+            .encode(&mut e);
         let format = split.layout();
         assert_eq!(format, pair.layout());
         assert_eq!(format, out.layout());

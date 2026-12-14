@@ -6,11 +6,10 @@ motion to allow. Construction ends once the indexed result is complete.
 The caller alone decides whether, when and what to validate.
 
 [Phase 3.7 is open](../ROADMAP.md#phase-37-boolean-effort-and-optional-validation).
-Steps a–e produced the [measurements](boolean_effort.md) and the
-[current API](mesh_booleans.md). Steps f–j below replace that API in
-Rust and WESL. Remove the preview mode, automatically checked Boolean
-calls and associated public types. Update consumers in the same change.
-There is no compatibility layer or deprecation period.
+Steps a–e produced the [initial measurements](boolean_effort.md).
+Step f replaced the first implementation with [indexed mesh
+construction](mesh_booleans.md). It removed preview mode and automatic
+final validation in Rust and WESL without compatibility wrappers.
 
 ## Caller experience
 

@@ -7,7 +7,7 @@ use super::{BooleanCleanup, early, volume};
 use crate::trials::Operands;
 use mopmesh::workgroup::{
     PairReport, PairStatus,
-    gpu::{BooleanOutput, Intersections, Refinement, SeamPair},
+    gpu::{CheckedMesh, Intersections, Refinement, SeamPair},
 };
 
 #[path = "batch/corpus.rs"]
@@ -65,7 +65,7 @@ fn read(
     lab: &Lab,
     e: wgpu::CommandEncoder,
     plan: &SeamPair,
-    out: &BooleanOutput,
+    out: &CheckedMesh,
     jobs: &[PairJob],
 ) -> Vec<Row> {
     let raw = app::finish(
@@ -208,7 +208,7 @@ impl<'a> Attempt<'a> {
         }
     }
 
-    fn encode(&self, e: &mut wgpu::CommandEncoder, src: &Operands, op: Op) -> BooleanOutput {
+    fn encode(&self, e: &mut wgpu::CommandEncoder, src: &Operands, op: Op) -> CheckedMesh {
         let pair = match &self.extra {
             Schedule::Local => self.plan.encode(e),
             Schedule::Mixed(passes, buffers) => self.plan.benchmark_loops(e, |e, buffers_in| {
@@ -219,7 +219,12 @@ impl<'a> Attempt<'a> {
                 self.plan.pair()
             }
         };
-        pair.select(op, src.slots + 1400).unwrap().encode(e)
+        pair.construct(op, src.slots + 1400)
+            .unwrap()
+            .encode(e)
+            .prepare_solid()
+            .unwrap()
+            .encode(e)
     }
 
     fn run(&self, lab: &Lab, src: &Operands, jobs: &[PairJob], op: Op) -> Vec<Row> {

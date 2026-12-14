@@ -5,9 +5,7 @@ pub use cleanup::{BooleanAttributes, BooleanCleanup, BooleanEdits, CleanupReport
 mod compose;
 pub use compose::{BlendPass, ClosedFields, ClosingPass, ComposedFields, SampledFields};
 mod field;
-pub use boolean::{
-    BooleanCandidate, BooleanOutput, BooleanPass, BooleanPreviewPass, BooleanValidation,
-};
+pub use boolean::{BooleanPass, BooleanSource, CheckedMesh, IndexedMesh, SolidPreparation};
 pub use field::{FieldOutput, FieldPass};
 mod solid;
 use super::{
@@ -19,7 +17,8 @@ use crate::workgroup::{
     BoxJob, BoxReport, ContactReport, PointJob, PreparedReport, QueryHit, RayHit, RayJob,
 };
 pub use pair::{
-    Intersections, PackedSolids, PreparedPair, Refinement, SeamPair, SeamReport, SeamStatus,
+    BooleanOptions, BooleanPolicy, Intersections, PackedSolids, PreparedPair, Refinement, SeamPair,
+    SeamReport, SeamStatus,
 };
 pub use solid::PreparedSolid;
 use std::sync::Arc;
@@ -62,6 +61,7 @@ use crate::workgroup::SplitLayout;
 
 #[derive(Debug, Default)]
 pub(super) struct SplitKernels {
+    linked: [[Pipeline<ReportKernel>; 2]; 2],
     deferred: [[Pipeline<ReportKernel>; 3]; 2],
     first: Pipeline<ReportKernel>,
     retry: Pipeline<ReportKernel>,
@@ -107,6 +107,24 @@ pub(super) fn effort_kernels(
 }
 
 impl Stage {
+    fn link_kernel(
+        self,
+        defaults: &Defaults,
+        layout: SplitLayout,
+    ) -> Result<&ReportKernel, SetupError> {
+        let wide = layout == SplitLayout::Wide;
+        let src = match (self, wide) {
+            (Self::Verify, false) => split_source!("verify_linked"),
+            (Self::Verify, true) => split_source!("verify_linked_wide"),
+            (Self::Classify, false) => split_source!("classify_linked"),
+            (Self::Classify, true) => split_source!("classify_linked_wide"),
+            _ => unreachable!(),
+        };
+        let cell = &defaults.split_variants.linked[usize::from(wide)]
+            [usize::from(matches!(self, Self::Classify))];
+        self.specialize(defaults, cell, src)
+    }
+
     fn deferred_kernel(
         self,
         defaults: &Defaults,

@@ -50,9 +50,9 @@ pub use prepared::{
     PreparedStorage, PreparedSurface, SampledFields,
 };
 pub use prepared::{
-    BooleanAttributes, BooleanCandidate, BooleanCleanup, BooleanEdits, BooleanOutput, BooleanPass,
-    BooleanPreviewPass, BooleanValidation, CleanupReport, FieldOutput, FieldPass, Intersections,
-    PreparedPair, PreparedSolid, Refinement, SeamPair, SeamReport, SeamStatus,
+    BooleanAttributes, BooleanCleanup, BooleanEdits, BooleanOptions, BooleanPass, BooleanPolicy,
+    BooleanSource, CheckedMesh, CleanupReport, FieldOutput, FieldPass, IndexedMesh, Intersections,
+    PreparedPair, PreparedSolid, Refinement, SeamPair, SeamReport, SeamStatus, SolidPreparation,
 };
 mod readback;
 mod relax;
@@ -103,11 +103,18 @@ pub enum SetupError {
         available: u64,
     },
     /// A buffer is missing the STORAGE usage.
-    NotStorage { resource: &'static str },
+    NotStorage {
+        resource: &'static str,
+    },
     /// A relocation or readback buffer lacks the required copy usage.
-    MissingCopyUsage { resource: &'static str },
+    MissingCopyUsage {
+        resource: &'static str,
+    },
     /// Bindings must consist of whole u32 words.
-    PartialWord { resource: &'static str, bytes: u64 },
+    PartialWord {
+        resource: &'static str,
+        bytes: u64,
+    },
     /// Two roles that must not alias refer to the same buffer.
     AliasedBuffers,
     /// A compute workgroup must contain at least one lane.
@@ -117,11 +124,15 @@ pub enum SetupError {
     /// This query requires both an index and original corner identities.
     MissingPreparedCapabilities,
     /// A reference surface needs one source mesh per working mesh, in the same order.
-    SurfaceCount { expected: usize, supplied: usize },
+    SurfaceCount {
+        expected: usize,
+        supplied: usize,
+    },
     /// The smoothing factor must be finite and in [0, 1].
     InvalidFactor,
     /// A relaxation tolerance must be finite and nonnegative.
     InvalidTolerance,
+    InvalidEffort,
     /// A simplification weight must be finite and within the shader's range.
     InvalidScalarWeight,
     /// A remeshing length must be in [2⁻³⁰, 2³⁰].
@@ -129,7 +140,10 @@ pub enum SetupError {
     /// A sampled distance threshold must be positive, finite and normal.
     InvalidDistance,
     /// A batch requires exactly one target per mesh.
-    TargetCount { expected: usize, supplied: usize },
+    TargetCount {
+        expected: usize,
+        supplied: usize,
+    },
     /// A crease threshold must be finite and between 0 and 180 degrees.
     InvalidAngle,
     /// A publication range is reversed or extends beyond the batch.
@@ -180,6 +194,7 @@ impl fmt::Display for SetupError {
                 write!(f, "expected {expected} mesh targets, got {supplied}")
             }
             Self::InvalidAngle => f.write_str("crease angle must be in [0, 180] degrees"),
+            Self::InvalidEffort => write!(f, "Boolean effort must be in [0, 1]"),
             Self::InvalidTolerance => {
                 f.write_str("relaxation tolerance must be finite and nonnegative")
             }

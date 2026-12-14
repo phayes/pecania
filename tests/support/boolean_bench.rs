@@ -114,7 +114,7 @@ fn machine(
     tools: &PreparedSolid,
     slot: u32,
     mut e: wgpu::CommandEncoder,
-) -> (Output, mopmesh::workgroup::gpu::BooleanOutput, u64) {
+) -> (Output, mopmesh::workgroup::gpu::CheckedMesh, u64) {
     let both = left.pack_with(tools, &mut e).unwrap();
     let job = app::storage(
         &lab.d,

@@ -66,7 +66,7 @@ struct ResultRow {
 
 fn evaluate(lab: &Lab, c: &Classified, policy: Policy, op: Op, cap: u32) -> ResultRow {
     let mut e = lab.d.create_command_encoder(&Default::default());
-    let pending = c.pair.preview(op, cap).unwrap().encode(&mut e);
+    let pending = c.pair.construct(op, cap).unwrap().encode(&mut e);
     finish_candidate(lab, policy, e, pending)
 }
 
@@ -74,10 +74,10 @@ fn finish_candidate(
     lab: &Lab,
     policy: Policy,
     mut e: mopmesh::wgpu::CommandEncoder,
-    pending: mopmesh::workgroup::gpu::BooleanCandidate,
+    pending: mopmesh::workgroup::gpu::IndexedMesh,
 ) -> ResultRow {
     let index = pending.reports().clone();
-    let checked = pending.validate().unwrap().encode(&mut e);
+    let checked = pending.prepare_solid().unwrap().encode(&mut e);
     let mut buffers = vec![
         &index,
         checked.reports(),
@@ -319,10 +319,21 @@ fn timed(
     let c = lab.classify_with(src, policy, &mut e);
     let cap = expected[0].capacity;
     let raw = if checked {
-        let out = c.pair.select(Op::Difference, cap).unwrap().encode(&mut e);
+        let out = c
+            .pair
+            .construct(Op::Difference, cap)
+            .unwrap()
+            .encode(&mut e)
+            .prepare_solid()
+            .unwrap()
+            .encode(&mut e);
         app::finish(&lab.d, &lab.q, e, &[out.reports()])
     } else {
-        let out = c.pair.preview(Op::Difference, cap).unwrap().encode(&mut e);
+        let out = c
+            .pair
+            .construct(Op::Difference, cap)
+            .unwrap()
+            .encode(&mut e);
         app::finish(&lab.d, &lab.q, e, &[out.reports()])
     };
     let sample = timer.stop(lab, start, false);
@@ -453,10 +464,14 @@ fn never_certify_links() {
         }
         let mut e = lab.d.create_command_encoder(&Default::default());
         let c = lab.classify_with(&src, policy, &mut e);
-        let candidate = c.pair.preview(Op::Difference, 128).unwrap().encode(&mut e);
+        let candidate = c
+            .pair
+            .construct(Op::Difference, 128)
+            .unwrap()
+            .encode(&mut e);
         let mut reader = candidate.prepare_readback().unwrap();
         reader.encode(&mut e).unwrap();
-        let result = candidate.validate().unwrap().encode(&mut e);
+        let result = candidate.prepare_solid().unwrap().encode(&mut e);
         let raw = app::finish(
             &lab.d,
             &lab.q,
@@ -464,7 +479,7 @@ fn never_certify_links() {
             &[c.split.reports(), result.reports(), result.batch().mesh()],
         );
         let rows = pollster::block_on(reader.readback()).unwrap();
-        assert!(BooleanReport::preview_ready(&rows));
+        assert!(BooleanReport::mesh_ready(&rows));
         assert_eq!(raw[4], 9);
         let row = decode(&raw[16..], policy);
         assert_eq!((row.status, row.solid, row.epoch), (S::Indexed, 1, 0));
@@ -614,7 +629,7 @@ fn trim_slivers() {
                 let mut e = lab.d.create_command_encoder(&Default::default());
                 let candidate = c
                     .pair
-                    .preview_with_cleanup(Op::Difference, cap, options, None)
+                    .construct_with_cleanup(Op::Difference, cap, options, None)
                     .unwrap()
                     .encode(&mut e);
                 let result = finish_candidate(&lab, policy, e, candidate);
@@ -768,7 +783,7 @@ fn frame_controls() {
                 let mut e = lab.d.create_command_encoder(&Default::default());
                 let candidate = c
                     .pair
-                    .preview_with_cleanup(
+                    .construct_with_cleanup(
                         Op::Difference,
                         cap,
                         BooleanCleanup {
@@ -823,7 +838,11 @@ fn frame_controls() {
                 let t = Instant::now();
                 let mut e = lab.d.create_command_encoder(&Default::default());
                 let c = lab.classify_with(&src, policy, &mut e);
-                let pending = c.pair.preview(Op::Difference, cap).unwrap().encode(&mut e);
+                let pending = c
+                    .pair
+                    .construct(Op::Difference, cap)
+                    .unwrap()
+                    .encode(&mut e);
                 let first = app::finish(&lab.d, &lab.q, e, &[pending.reports()]);
                 let display = ms(t);
                 assert_eq!(decode(&first, policy), base.indexed);
@@ -834,7 +853,7 @@ fn frame_controls() {
                 assert_eq!(raw, first);
                 let t = Instant::now();
                 let mut e = lab.d.create_command_encoder(&Default::default());
-                let checked = pending.validate().unwrap().encode(&mut e);
+                let checked = pending.prepare_solid().unwrap().encode(&mut e);
                 let raw = app::finish(&lab.d, &lab.q, e, &[checked.reports()]);
                 let validation = ms(t);
                 assert_eq!(decode(&raw, policy), base.checked);
@@ -972,9 +991,9 @@ fn public_selection_quality() {
                 .enumerate()
                 {
                     let mut e = lab.d.create_command_encoder(&Default::default());
-                    let candidate = pair.preview(op, cap).unwrap().encode(&mut e);
+                    let candidate = pair.construct(op, cap).unwrap().encode(&mut e);
                     let index = candidate.reports().clone();
-                    let out = candidate.validate().unwrap().encode(&mut e);
+                    let out = candidate.prepare_solid().unwrap().encode(&mut e);
                     let words = app::finish(
                         &lab.d,
                         &lab.q,
@@ -994,7 +1013,7 @@ fn public_selection_quality() {
                     for (j, (_, ab, _)) in chunk.iter().enumerate() {
                         let p = decode(&reports[16 * j..], policy);
                         let checked = decode(&reports[16 * (j + jobs.len())..], policy);
-                        if !BooleanReport::preview_ready(&[p]) {
+                        if !BooleanReport::mesh_ready(&[p]) {
                             assert_ne!(checked.status, S::Valid);
                             continue;
                         }

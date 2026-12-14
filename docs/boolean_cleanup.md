@@ -4,7 +4,7 @@ For the acceleration path see [early snapping and seam matching](boolean_matchin
 This page covers the separate, later cleanup on a selected boundary.
 As of 3.6l, this pass only contracts edges to existing endpoints. The
 snap radius moved out of `BooleanCleanup` into the second argument to
-`match_seams`. Omit it from late cleanup. A plain `select` skips cleanup.
+`match_seams`. Omit it from late cleanup. A plain `construct` skips cleanup.
 
 Use this option to remove short cuts and reduce seam detail before
 building and checking the result. The default [Boolean](mesh_booleans.md)
@@ -20,15 +20,16 @@ let options = BooleanCleanup {
     max_normal_change_degrees: 10.,
     ..Default::default()
 };
-let result = pair.select_with_cleanup(
+let result = pair.construct_with_cleanup(
     BooleanOp::Difference, 4096, options, None,
 )?.encode(&mut encoder);
 let edits = result.edits().unwrap();
+let checked = result.prepare_solid()?.encode(&mut encoder);
 ```
 
 The numbers are illustrative. Distances use the input coordinate system.
-Supply `Some(&rows)` to protect attributes. Use `select_with_cleanup` with
-default options for diagnostics without any edits. Use `select` to skip
+Supply `Some(&rows)` to protect attributes. Use `construct_with_cleanup` with
+default options for diagnostics without any edits. Use `construct` to skip
 both additional passes and their allocations.
 
 ## Where it runs
@@ -129,7 +130,7 @@ magnitude. These requirements apply to padding rows too.
 The usual GPU builder and full solid certification run on the actual
 edited coordinates. Only `BooleanStatus::Valid` authorizes mesh or donor
 access. Check both slots for XOR. On refusal the published mesh is empty.
-To recover, issue plain `select` on the same prepared pair. This retry is
+To recover, issue plain `construct` on the same prepared pair. This retry is
 explicit. If the pair came from [early matching](boolean_matching.md),
 plain selection keeps those earlier edits. Recreate the ordinary pair
 from the original captures to retry without any edits.

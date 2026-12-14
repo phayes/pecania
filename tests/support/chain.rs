@@ -9,7 +9,7 @@ use mopmesh::{
     wgpu,
     workgroup::{
         BooleanOp as Op, BooleanStatus as S, PairJob,
-        gpu::{BooleanOutput, Preparation, PreparedSolid},
+        gpu::{CheckedMesh, Preparation, PreparedSolid},
     },
 };
 
@@ -20,7 +20,7 @@ pub(super) fn source(lab: &Lab, shapes: &[Shape], e: &mut wgpu::CommandEncoder) 
     src
 }
 pub(super) fn recapture(
-    out: &BooleanOutput,
+    out: &CheckedMesh,
     faces: u32,
     e: &mut wgpu::CommandEncoder,
 ) -> PreparedSolid {

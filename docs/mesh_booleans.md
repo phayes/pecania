@@ -3,7 +3,7 @@
 Given two oriented solids, build a fresh indexed boundary for the
 regularized union, intersection, difference or symmetric difference.
 All geometry stays in meshes. Intersection needs positive volume.
-A valid empty result succeeds. A non-manifold result fails explicitly.
+A valid empty result succeeds. Construction alone can return an open or self-intersecting mesh.
 Each operation on the same prepared pair reuses its cuts and labels.
 For dense cuts, [choose a wider split or a GPU retry](boolean_width.md).
 For large spatially ordered pairs, [adaptive verification](boolean_adaptive.md)
@@ -19,7 +19,7 @@ use mopmesh::workgroup::{BooleanOp, PairJob, gpu::Preparation};
 let jobs = storage(&device, "A and B", &[PairJob::new(0, 1, 1, 1).words()]);
 let solid = gpu.prepare_solid(&positions, Preparation::new(256))?;
 let cuts = solid.intersections(&jobs, 1, 1024)?;
-let split = cuts.corefine(512)?;
+let split = cuts.corefine_with_options(512, Default::default())?;
 let pair = split.classify()?;
 
 positions.mark_written(&mut encoder);
@@ -28,13 +28,13 @@ cuts.encode(&mut encoder);
 split.encode(&mut encoder);
 pair.encode(&mut encoder);
 
-let union = pair.select(BooleanOp::Union, 1024)?.encode(&mut encoder);
-let hole = pair.select(BooleanOp::Difference, 1024)?.encode(&mut encoder);
+let union = pair.construct(BooleanOp::Union, 1024)?.encode(&mut encoder);
+let hole = pair.construct(BooleanOp::Difference, 1024)?.encode(&mut encoder);
 ```
 
 To try [early snapping and seam matching](boolean_matching.md), consume
 the unencoded intersection plan with `cuts.match_seams(...)` instead.
-Its `encode` returns a classified pair for the same `select` calls.
+Its `encode` returns a classified pair for the same `construct` calls.
 This is the path that can avoid exact cutting and fragment verification.
 
 See the [full Metal test](../tests/support/booleans.rs) for setup,
@@ -50,7 +50,42 @@ published mesh and call `pack_with`.
 
 ## Choose construction work
 
-The default `cuts.corefine(source_capacity)` checks the altitude of
+Use `cuts.corefine_with_options(source_capacity, options)` before
+classification. The [policy](../src/workgroup/gpu/prepared/pair.rs)
+applies to one dispatch. Inspect `pair.policy()` for the plan and
+`mesh.policy()` for the effective cleanup. Early matching has separate
+permissions. Its seam reports identify jobs that bypassed full cutting.
+The options path uses a scan even on an adaptive runtime. Use
+`corefine_with_policy` for strict intermediate quality and adaptive BVH
+traversal, or `Runtime::with_contact_reuse` for reuse on verified scans.
+
+```rust
+use mopmesh::workgroup::gpu::BooleanOptions;
+let options = BooleanOptions { effort: 0.5, tolerance: 0.0, ..Default::default() };
+```
+
+| Effort | Split storage | Independent fragment contact checks |
+|---|---|---|
+| 0 to below 0.25 | Compact | Omitted |
+| 0.25 to below 0.75 | Compact | Verified |
+| 0.75 through 1 | Wide | Verified |
+
+The default is 0.5. Set `layout` or `verify_contacts` to `Some(...)`
+to override that choice. **Omitting contacts can produce the wrong
+region even when the selected surface passes every solid check.**
+The fast verifier reports `Linked` (9). It retains links, cut consistency,
+stored orientation and diagonal repair. WESL callers compile corefinement,
+verification and classification with `deferred_quality`, adding
+`linked_only` to verification and classification for fast construction.
+Keep `wide_split` consistent across every consumer when using wide rows.
+
+A positive tolerance requests one round of short-edge cleanup after
+selection. It limits eligible seam edge length in mesh units. Zero
+disables motion. The supported positive range is 2⁻³⁰ through 2³⁰.
+Use `construct_with_attributes` to protect materials, normals and UVs.
+The distance limits local edits and gives no global region error bound.
+
+The lower-level `cuts.corefine(source_capacity)` checks the altitude of
 every triangle on both sides of the split. A skinny child that would
 disappear from your selection can stop the whole pair. To keep those
 children for predicates and require the full quality threshold when
@@ -92,25 +127,24 @@ the first 4,096 source rows of each job, with A first. Rows beyond
 that range always take the full test. Reuse is an alternative
 to adaptive BVH traversal. See [the measured tradeoffs](boolean_effort.md).
 
-## Preview and defer validation
+## Use the indexed mesh
 
-Use `preview` to stop after indexing. It retains the usual fragment
-checks and classification. It skips the allocation and construction
-of output topology and all final solid checks until requested.
+`construct` stops after indexing and any requested seam edits. No
+output topology or solid checks are allocated or run automatically.
 
 ```rust
-let candidate = pair.preview(BooleanOp::Difference, 1024)?.encode(&mut encoder);
-// Optionally submit, inspect the preview, then record on a later encoder.
-let checked = candidate.validate()?.encode(&mut encoder);
+let mesh = pair.construct(BooleanOp::Difference, 1024)?.encode(&mut encoder);
+// Only if the application needs a solid.
+let checked = mesh.prepare_solid()?.encode(&mut encoder);
 ```
 
-Use `candidate.prepare_readback()` and pass the rows for one job to
-`BooleanReport::preview_ready`. On the GPU bind the original reports
-array and use `mopmesh::workgroup::boolean::preview_ready(&reports, slot)`
-as in [the WESL example](../examples/shaders/workgroup_preview.wesl).
-Read a `BooleanCandidate` slot only if its own report says `Indexed`.
+Use `mesh.prepare_readback()` and pass the rows for one job to
+`BooleanReport::mesh_ready`. On the GPU bind the original reports
+array and use `mopmesh::workgroup::boolean::mesh_ready(&reports, slot)`
+as in [the WESL example](../examples/shaders/workgroup_indexed.wesl).
+Read an `IndexedMesh` slot only if its own report says `Indexed`.
 For XOR require both reports to say `Indexed`, including an empty second
-slot. An indexed candidate can be open or self-intersecting. It has no
+slot. An indexed mesh can be open or self-intersecting. It has no
 solid certificate and cannot serve as a prepared input. The GPU exposes
 four floats per position, three local indices per triangle and one
 source piece ID per triangle. For slot i the first vertex is
@@ -118,12 +152,12 @@ source piece ID per triangle. For slot i the first vertex is
 live counts from a refused slot.
 
 Treat the positions, triangles, origins and reports as immutable. Submit
-the preview before validation if using separate command buffers. Validation
-consumes the handle, reuses its buffers and produces the same checked
-output as `select`. Validate a fresh preview after a geometry change.
+construction before validation when using separate command buffers.
+Preparation borrows the mesh. The original indexed data remains
+available even if solid preparation fails.
 
-For a single round of seam edits, use `preview_with_cleanup` or
-`select_with_cleanup` on the same classified pair. Supply the
+For explicit seam controls use `construct_with_cleanup` on a pair
+made with `corefine` or `corefine_for_selection`. Supply the
 [attribute rows](boolean_cleanup.md) when those seams need protection.
 Use `edits()` to get the optional edit record, then `corners()` for the donors.
 The code below assumes a model with no additional attributes.
@@ -134,10 +168,10 @@ let cleanup = BooleanCleanup {
     short_edge: max_cut_length, // in mesh units, chosen by the caller
     ..Default::default()
 };
-let edited = pair.preview_with_cleanup(
+let edited = pair.construct_with_cleanup(
     BooleanOp::Difference, output_capacity, cleanup, None,
 )?.encode(&mut encoder);
-let checked = edited.validate()?.encode(&mut encoder);
+let checked = edited.prepare_solid()?.encode(&mut encoder);
 ```
 
 Each call starts from the original selection. This edits the already
@@ -147,13 +181,12 @@ deviation from the intended Boolean region.
 
 ## Use the checked result
 
-`PreparedPair::select` returns a [one-shot pass](../src/workgroup/gpu/prepared/boolean.rs).
-Its `encode` consumes the pass and returns a new `BooleanOutput`.
-No host readback is required between steps. Check `reports()` as
-[64-byte BooleanReport rows](../src/workgroup/boolean.rs) or use
-`prepare_readback()`. Each report corresponds to one output mesh.
-Only `Valid` authorizes reading output. Keep the last successful
-allocation until a replacement succeeds.
+Explicit `mesh.prepare_solid()?.encode(&mut encoder)` returns a
+[`CheckedMesh`](../src/workgroup/gpu/prepared/boolean.rs). Check
+`reports()` as [64-byte BooleanReport rows](../src/workgroup/boolean.rs)
+or use `prepare_readback()`. Only `Valid` authorizes reading a checked
+slot. The certificate applies to the geometry. Check `policy()` and the
+refinement report separately for the construction work performed.
 
 - `batch()` is the new GPU topology and `positions()` its position field.
   Position rows are `vec4f(x,y,z,1)`. Use the field's reports for later
@@ -206,8 +239,7 @@ In this form, return A minus B and B minus A as two independent
 solids. Do not weld them together. Otherwise choose `Joined`, cancel
 all coincident pieces, reverse the inside pieces and leave the second
 slot empty. This handles flush face contact, nesting and identical
-inputs. The form decision applies to the whole job. The final mesh
-checks are required in both cases.
+inputs. The form decision applies to the whole job. Explicit solid preparation checks both slots together.
 
 ## Stitching and attributes
 
@@ -230,7 +262,7 @@ For a different finish on cavity walls, change the material on reversed
 cutter pieces.
 
 For optional [in-pipeline cleanup](boolean_cleanup.md), use
-`pair.select_with_cleanup(op, capacity, options, attributes)`. This
+`pair.construct_with_cleanup(op, capacity, options, attributes)`. This
 edits the selected, welded boundary before building it. In this mode
 `origins()` identifies the surviving face. Use `edits().unwrap().corners()`
 for the actual donor and interpolation weights at each output corner.

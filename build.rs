@@ -215,6 +215,26 @@ fn main() {
             "verify",
             &["reuse_contacts", "deferred_quality", "wide_split"],
         ),
+        (
+            "verify_linked",
+            "verify",
+            &["deferred_quality", "linked_only"],
+        ),
+        (
+            "verify_linked_wide",
+            "verify",
+            &["deferred_quality", "linked_only", "wide_split"],
+        ),
+        (
+            "classify_linked",
+            "classify",
+            &["deferred_quality", "linked_only"],
+        ),
+        (
+            "classify_linked_wide",
+            "classify",
+            &["deferred_quality", "linked_only", "wide_split"],
+        ),
         ("corefine_deferred", "corefine", &["deferred_quality"]),
         ("verify_deferred", "verify", &["deferred_quality"]),
         ("classify_deferred", "classify", &["deferred_quality"]),

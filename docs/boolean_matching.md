@@ -47,8 +47,10 @@ let plan = solid.intersections(&jobs, 1, 4096)?.match_seams(
     None,
 )?;
 let pair = plan.encode(&mut encoder);
-let hole = pair.select(BooleanOp::Difference, 7000)?.encode(&mut encoder);
-let union = pair.select(BooleanOp::Union, 7000)?.encode(&mut encoder);
+let hole = pair.construct(BooleanOp::Difference, 7000)?.encode(&mut encoder);
+let checked_hole = hole.prepare_solid()?.encode(&mut encoder);
+let union = pair.construct(BooleanOp::Union, 7000)?.encode(&mut encoder);
+let checked_union = union.prepare_solid()?.encode(&mut encoder);
 ```
 
 The capacities and tolerances are examples. In 3.6l, pass the snap radius

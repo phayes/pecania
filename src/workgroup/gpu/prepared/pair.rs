@@ -293,13 +293,88 @@ impl Intersections {
 
 use crate::workgroup::RefinementReport;
 
+/// Cost policy for one batch of ordered pairs. Geometry checks on the
+/// output are always a separate, explicit request.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BooleanOptions {
+    /// [0, 1]. Below 0.25, omit independent post-split contact tests.
+    /// This can select the wrong region even on a closed, embedded output.
+    /// At 0.75 and above, spend memory on 32 instead of 24 corners.
+    pub effort: f32,
+    /// Maximum short seam edge to collapse in one round, in mesh units.
+    /// Zero disables all motion. This is not a global surface-error bound.
+    pub tolerance: f32,
+    /// Override the layout chosen by effort (e.g. to cap memory).
+    pub layout: Option<SplitLayout>,
+    /// Explicit override for the independent fragment predicates.
+    pub verify_contacts: Option<bool>,
+}
+
+impl Default for BooleanOptions {
+    fn default() -> Self {
+        Self {
+            effort: 0.5,
+            tolerance: 0.,
+            layout: None,
+            verify_contacts: None,
+        }
+    }
+}
+
+/// Effective per-dispatch decisions, available without a GPU readback.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BooleanPolicy {
+    pub layout: SplitLayout,
+    /// Fallback policy when early matching is enabled. Check the seam
+    /// report to see which jobs actually required normal cuts.
+    pub verify_contacts: bool,
+    /// The runtime enabled adaptive traversal (possibly falling back to scan).
+    pub adaptive_verification: bool,
+    /// Reuse contacts whose unchanged inputs can be proved.
+    pub reuse_contacts: bool,
+    /// On a pair, the configured limit. On a result, the largest selected
+    /// cleanup distance. Early matching has a separate travel permission.
+    pub tolerance: f32,
+    pub early_match: Option<(f32, super::BooleanCleanup)>,
+    pub cleanup: Option<super::BooleanCleanup>,
+    pub deferred_quality: bool,
+    pub adaptive_retry: bool,
+}
+
+impl BooleanOptions {
+    pub fn policy(self) -> Result<BooleanPolicy, SetupError> {
+        if !(0.0..=1.0).contains(&self.effort) {
+            return Err(SetupError::InvalidEffort);
+        }
+        if self.tolerance != 0. && !(2f32.powi(-30)..=2f32.powi(30)).contains(&self.tolerance) {
+            return Err(SetupError::InvalidTolerance);
+        }
+        Ok(BooleanPolicy {
+            layout: self.layout.unwrap_or(if self.effort >= 0.75 {
+                SplitLayout::Wide
+            } else {
+                SplitLayout::Compact
+            }),
+            verify_contacts: self.verify_contacts.unwrap_or(self.effort >= 0.25),
+            adaptive_verification: false,
+            reuse_contacts: false,
+            tolerance: self.tolerance,
+            early_match: None,
+            cleanup: None,
+            deferred_quality: true,
+            adaptive_retry: false,
+        })
+    }
+}
+
 /// Subdivision into matching triangles. Keep the intersection handle
 /// and input snapshots unchanged while consuming the split faces.
 #[derive(Debug)]
 #[must_use = "encode the subdivision before reading split faces"]
 pub struct Refinement {
     layout: SplitLayout,
-    deferred: bool,
+    policy: BooleanPolicy,
+    configured: bool,
     retry: Option<ReportPass<RefinementReport>>,
     defaults: std::sync::Arc<super::Defaults>,
     descriptors: wgpu::Buffer,
@@ -327,7 +402,7 @@ impl Intersections {
         face_capacity: u32,
         policy: SplitPolicy,
     ) -> Result<Refinement, SetupError> {
-        self.refinement(face_capacity, policy, false)
+        self.refinement(face_capacity, policy, false, None)
     }
 
     /// Defer the triangle altitude requirement until the output is selected.
@@ -345,7 +420,22 @@ impl Intersections {
             SplitLayout::Compact => SplitPolicy::Compact,
             SplitLayout::Wide => SplitPolicy::Wide,
         };
-        self.refinement(face_capacity, policy, true)
+        self.refinement(face_capacity, policy, true, None)
+    }
+
+    /// Apply the batch policy before splitting. Classification remains
+    /// reusable across operations. The same policy drives seam cleanup.
+    pub fn corefine_with_options(
+        &self,
+        face_capacity: u32,
+        options: BooleanOptions,
+    ) -> Result<Refinement, SetupError> {
+        let config = options.policy()?;
+        let policy = match config.layout {
+            SplitLayout::Compact => SplitPolicy::Compact,
+            SplitLayout::Wide => SplitPolicy::Wide,
+        };
+        self.refinement(face_capacity, policy, true, Some(config))
     }
 
     fn refinement(
@@ -353,9 +443,21 @@ impl Intersections {
         face_capacity: u32,
         policy: SplitPolicy,
         deferred: bool,
+        config: Option<BooleanPolicy>,
     ) -> Result<Refinement, SetupError> {
         let defaults = &self.defaults;
         let layout = policy.layout();
+        let mut effective = config.unwrap_or(BooleanPolicy {
+            layout,
+            verify_contacts: true,
+            adaptive_verification: false,
+            reuse_contacts: false,
+            tolerance: 0.,
+            early_match: None,
+            cleanup: None,
+            deferred_quality: deferred,
+            adaptive_retry: policy == SplitPolicy::Adaptive,
+        });
         #[cfg(feature = "workgroup-bench")]
         if deferred
             && (defaults.effort_layout.is_some()
@@ -427,7 +529,16 @@ impl Intersections {
         let eligible_contacts = defaults
             .contact_experiment
             .then(|| storage(device, "eligible contacts", u64::from(count.max(1)) * 4));
-        let verify = if let Some(cache) = &defaults.reuse_verifier {
+        let verify = if !effective.verify_contacts {
+            Stage::Verify.link_kernel(defaults, layout)?.bind_rows(
+                count,
+                count.into(),
+                inputs,
+                None,
+                None,
+            )?
+        } else if let Some(cache) = &defaults.reuse_verifier {
+            effective.reuse_contacts = true;
             let op = super::Operation::Prepared(Stage::Verify);
             const MASK_BYTES: u64 = 512;
             let lanes = Stage::Verify.lanes_reserving(&device.limits(), MASK_BYTES);
@@ -476,6 +587,7 @@ impl Intersections {
                 None,
             )?
         } else if let Some(kernel) = self.indexed_verifier(defaults, face_capacity, layout)? {
+            effective.adaptive_verification = true;
             let [a, b, c, d] = inputs;
             kernel.bind_rows(
                 count,
@@ -517,7 +629,8 @@ impl Intersections {
         };
         Ok(Refinement {
             layout,
-            deferred,
+            policy: effective,
+            configured: config.is_some(),
             retry,
             defaults: defaults.clone(),
             descriptors: self.descriptors.clone(),
@@ -655,6 +768,8 @@ use crate::workgroup::ClassificationReport;
 #[derive(Debug)]
 #[must_use = "encode before reading the classification"]
 pub struct PreparedPair {
+    pub(super) policy: BooleanPolicy,
+    pub(super) configured: bool,
     layout: SplitLayout,
     pub(super) defaults: std::sync::Arc<super::Defaults>,
     pub(super) descriptors: wgpu::Buffer,
@@ -667,7 +782,7 @@ pub struct PreparedPair {
 
 impl Refinement {
     /// Classify a single seed per noncoincident region. Requires a
-    /// verified split and both original snapshots at the same epochs.
+    /// complete links and both original snapshots at the same epochs.
     pub fn classify(&self) -> Result<PreparedPair, SetupError> {
         self.classification(self.reports())
     }
@@ -680,7 +795,9 @@ impl Refinement {
             (self.faces.size() / self.layout.face_bytes()) * u64::from(self.layout.pieces()) * 4;
         let labels = storage(device, "piece regions", bytes);
         let sides = storage(device, "piece membership", bytes);
-        let kernel = if self.deferred {
+        let kernel = if !self.policy.verify_contacts {
+            Stage::Classify.link_kernel(&self.defaults, self.layout)?
+        } else if self.policy.deferred_quality {
             Stage::Classify.deferred_kernel(&self.defaults, self.layout)?
         } else {
             Stage::Classify.split_kernel(&self.defaults, self.layout)?
@@ -705,6 +822,8 @@ impl Refinement {
             None,
         )?;
         Ok(PreparedPair {
+            policy: self.policy,
+            configured: self.configured,
             layout: self.layout,
             defaults: self.defaults.clone(),
             descriptors: self.descriptors.clone(),
@@ -718,6 +837,9 @@ impl Refinement {
 }
 
 impl PreparedPair {
+    pub fn policy(&self) -> BooleanPolicy {
+        self.policy
+    }
     pub fn layout(&self) -> SplitLayout {
         self.layout
     }
@@ -752,5 +874,61 @@ impl PreparedPair {
     /// A [crate::workgroup::Side] per live piece in label order.
     pub fn sides(&self) -> &wgpu::Buffer {
         &self.sides
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+    #[test]
+    fn effort_and_permission_are_independent() {
+        for (effort, verify_contacts, layout) in [
+            (0., false, SplitLayout::Compact),
+            (0.25, true, SplitLayout::Compact),
+            (0.5, true, SplitLayout::Compact),
+            (0.75, true, SplitLayout::Wide),
+            (1., true, SplitLayout::Wide),
+        ] {
+            let p = BooleanOptions {
+                effort,
+                ..Default::default()
+            }
+            .policy()
+            .unwrap();
+            assert_eq!(
+                (p.verify_contacts, p.layout, p.tolerance),
+                (verify_contacts, layout, 0.)
+            );
+        }
+        for bad in [-1., f32::NAN, f32::INFINITY] {
+            assert!(
+                BooleanOptions {
+                    effort: bad,
+                    ..Default::default()
+                }
+                .policy()
+                .is_err()
+            );
+            assert!(
+                BooleanOptions {
+                    tolerance: bad,
+                    ..Default::default()
+                }
+                .policy()
+                .is_err()
+            );
+        }
+        let p = BooleanOptions {
+            effort: 1.,
+            layout: Some(SplitLayout::Compact),
+            verify_contacts: Some(false),
+            tolerance: 0.1,
+        }
+        .policy()
+        .unwrap();
+        assert_eq!(
+            (p.verify_contacts, p.layout, p.tolerance),
+            (false, SplitLayout::Compact, 0.1)
+        );
     }
 }

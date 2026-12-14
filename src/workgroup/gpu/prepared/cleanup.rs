@@ -6,10 +6,10 @@ use crate::workgroup::{BooleanReport, report::decode_words};
 
 /// Independent lengths in input units. Zero disables that operation.
 /// With Intersections::match_seams, match on the original solids before
-/// cuts and classify once for every operation. With select_with_cleanup
+/// cuts and classify once for every operation. With construct_with_cleanup
 /// edit the selected boundary in one isolated round (split XOR trace-only).
 /// These are local controls, not a bound on changes to solid membership.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BooleanCleanup {
     /// Allow removal of short cut segments up to this length.
     pub short_edge: f32,
@@ -216,7 +216,7 @@ impl CleanupReport {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct BooleanEdits {
     reports: wgpu::Buffer,
     corners: wgpu::Buffer,
