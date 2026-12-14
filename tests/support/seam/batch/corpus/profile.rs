@@ -5,6 +5,9 @@ use mopmesh::workgroup::{
     gpu::{Intersections, Refinement, Runtime, benchmark},
 };
 
+#[path = "chords.rs"]
+mod chords;
+
 #[path = "parallel.rs"]
 mod parallel;
 

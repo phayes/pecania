@@ -1166,6 +1166,11 @@ fn flat_export_wgsl() {
     write("flat_projection.wgsl", &link_test_shader("flat_projection"));
     write("flat_contact.wgsl", &link_test_shader("flat_contact"));
     write("flat_cuts.wgsl", &link_test_shader("flat_cuts"));
+    write("flat_chords.wgsl", &link_test_shader("flat_chords"));
+    write(
+        "flat_chord_capture.wgsl",
+        &link_test_shader("flat_chord_capture"),
+    );
     write("flat_preview.wgsl", &link_test_shader("flat_preview"));
     write("flat_repair.wgsl", &link_test_shader("flat_repair"));
     write("flat_tolerance.wgsl", &link_test_shader("flat_tolerance"));
@@ -1244,6 +1249,28 @@ fn flat_export_wgsl() {
 /// Links a test shader as a downstream crate would:
 /// against MOPMesh and both shader dependencies.
 pub(crate) fn link_test_shader(name: &str) -> String {
+    link_test_features(name, &[])
+}
+
+#[test]
+fn chord_subgroups_link_and_validate() {
+    for flags in [
+        &["subgroups"][..],
+        &["subgroups", "bench_queue", "bench_sign_audit"][..],
+    ] {
+        let source = link_test_features("flat_chords", flags);
+        assert!(source.contains("subgroupBallot("));
+        let module = naga::front::wgsl::parse_str(&source).unwrap();
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::SUBGROUP,
+        )
+        .validate(&module)
+        .unwrap();
+    }
+}
+
+fn link_test_features(name: &str, flags: &[&str]) -> String {
     let mut resolver = wesl::resolver::StandardResolver::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/shaders"
@@ -1252,8 +1279,22 @@ pub(crate) fn link_test_shader(name: &str) -> String {
         resolver.add_package(package);
     }
     let mut compiler = wesl::Compiler::default();
+    for &flag in flags {
+        compiler.options.features.set(flag, true);
+    }
     // Export portable variants. The Metal tests additionally cover
     // native narrow storage and half-precision arithmetic.
+    if name == "flat_chord_capture" {
+        for f in [
+            "wide_split",
+            "path_split",
+            "deferred_quality",
+            "bench_paths_only",
+            "bench_chord_capture",
+        ] {
+            compiler.options.features.set(f, true);
+        }
+    }
     if name == "flat_preview" {
         for f in [
             "bench_packed_preview",

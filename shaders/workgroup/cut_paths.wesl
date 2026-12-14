@@ -8,6 +8,8 @@ import super::repair_index::{Index,insert,erase,lookup};
 @if(bench_trial_index && !bench_paths_only)
 import super::arrangement::{arrange_grid,repair,emit};
 import super::rational::projected_turn;
+@if(bench_chord_capture)
+import super::chord_probe::{begin_record,record_query};
 @if(bench_short_turns)
 import super::rational::short_turn;
 @if(bench_half_visibility) enable f16;
@@ -42,6 +44,13 @@ fn turn(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>, cell: ptr<function
     let s = projected_turn((*p).exact[i],(*p).exact[j],(*p).exact[k],(*cell).axis);
     @if(bench_path_counts && bench_count_zeros) { (*grid).path_counts.y += u32(s == 0i); }
     return s*(*cell).sign;
+}
+
+fn visible_chord(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<function,TurnGrid>,
+        cell: ptr<function,Cell>, bits: u32, pivot: u32, tip: u32) -> bool {
+    let ok = clear_segment(p,g,grid,cell,bits,pivot,tip);
+    @if(bench_chord_capture) { record_query(bits,pivot,tip,ok,&(*cell).ring); }
+    return ok;
 }
 
 fn after(bits: u32, i: u32) -> u32 {
@@ -244,7 +253,7 @@ fn fill(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<function,TurnG
             let c = (*cell).ring[pos];
             let tip = vec2u(1u << pos,1u << (*g).rank[c]);
             if turn(p,grid,cell,v,a,c) > 0i && turn(p,grid,cell,v,c,b) > 0i &&
-                clear_segment(p,g,grid,cell,bits,pivot,pos) {
+                visible_chord(p,g,grid,cell,bits,pivot,pos) {
                 if top+1u >= VERTICES { return false; }
                 stack[top] = arc | tip;
                 stack[top+1u] = (vec2u(bits,order) & ~arc) | head;
@@ -407,6 +416,7 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
         }
     }
     if boundary == 7u || !order_points(p,g,grid) { return false; }
+    @if(bench_chord_capture) { begin_record(p,g,grid,axis); }
     var forward: array<u32,VERTICES>;
     for (var i = 0u; i < 3u; i++) {
         let j = (i+1u)%3u;

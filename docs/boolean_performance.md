@@ -1538,3 +1538,61 @@ The guarded repeat matched the corpus and the forced fallback
 controls. Full split medians in the same order were 7.46, 7.54,
 8.20, 7.49, 7.61 and 8.10 ms. Thus even the small initial change
 from assigning ranges did not repeat on this pair.
+
+## Test a diagonal across one subgroup
+
+[CGAL](boolean_corefinement_study.md) uses projected signs to walk
+constraints, [Manifold](boolean_manifold_study.md) filters potential
+ear blockers and [Trueform](boolean_trueform_study.md) treats exact
+crossings separately from approximate work. Freeze the diagonal
+visibility requests from the real transverse splitter before changing
+their schedule. The trace records the preview and exact points, ranks,
+masks and the live ring for every query. It also records the walker's
+decision. No replay result goes back into the split.
+
+`profile::chords::visibility` captured 596 queries across 187 affected
+faces. Face 571 alone had 59. Replay the sequence in one workgroup of
+32. For one candidate, each active ring position owns a boundary
+edge, reads its neighbors and endpoints with `subgroupShuffle` and
+votes for rejection with `subgroupBallot`. A full subgroup supplies
+32 active invocation IDs. Inactive ring positions stay in every
+collective and contribute no geometry. The shader uses the portable
+serial loop on other subgroup layouts. The CPU checks the masks,
+indices, ranks and preview ranges before replay. Capture checks each
+piece against the production triangulation. See the
+[WGSL subgroup built-ins](https://www.w3.org/TR/WGSL/#subgroup-builtin-functions).
+
+The queue packs the uncertain signs of up to four turns per edge.
+Build four ballot masks and assign one sign per worker by population
+count. Shuffle operands to the workers, then shuffle results back.
+Resolve before voting. On overflow, use inline exact evaluation for
+the whole query. No global queue or atomic reservations. This strategy
+can resolve two extra signs when either of the first two was uncertain.
+The serial control stops on the first blocker. A second serial pass
+visits every eligible edge for direct mask comparisons.
+
+| Visibility only, GPU ms | Face 571 | All queries |
+|---|---:|---:|
+| Serial, stop on first blocker | 0.450 | 2.057 |
+| Serial, all blockers | 0.545 | 2.218 |
+| Subgroup, inline | 0.132 | 1.026 |
+| Subgroup, bounded queue | 0.148 | 1.421 |
+
+Medians of two rotating blocks of eight. The 596 queries used
+3,899 of 19,072 possible ring positions. 251 were quadrilaterals.
+Only 356 edges survived the endpoint, rank and box tests. The
+exhaustive schedules identified the same 61 blockers. Of 95 tested
+edges on 571, 28 blocked. The ordinary serial walk stopped after 18
+blocking edges on that face. No exact sign was needed for its
+visibility decisions. Across all queries, the inline version needed
+three exact signs, the queue six. Forcing exact turns exhausted the
+32-entry queue once. Zero capacity with forced exact work triggered
+167 inline replays including 29 on face 571.
+
+The trace occupies 19,076 words per face including space for 512
+queries. The test checks for overflow. It measures a fixed request
+stream, excluding capture, candidate generation, ear emission and
+repair. In particular the serial control here does **not** process
+multiple faces simultaneously. These timings cannot be subtracted
+from the full split. Test the inline idea in a live schedule before
+drawing conclusions about end-to-end performance.
