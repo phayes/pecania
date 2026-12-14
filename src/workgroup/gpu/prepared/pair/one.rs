@@ -26,6 +26,8 @@ impl std::ops::Deref for BooleanResult {
 impl BooleanResult {
     /// Source rows for attribute interpolation. Only read pieces referenced
     /// by live origins. Use the layout and source base in the mesh report.
+    /// The reserved word is private scratch. It can retain selection bits
+    /// on the direct path and must be ignored on every path.
     pub fn faces(&self) -> &wgpu::Buffer {
         &self.faces
     }

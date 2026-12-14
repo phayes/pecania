@@ -284,7 +284,9 @@ fn seam_ok(r:RefinementReport, faces:Splits, ids:Candidates, cuts:Cuts, at:u32, 
     let last=(*cuts)[at].vertices[1].key;
     var direction=(*cuts)[at].vertices[2].on_a;
     @if(bench_one_fault) if r.base!=0u {
-        if op==INTERSECTION {first=last;}
+        // An absent key, distinct from either real endpoint. Exercise
+        // the halfedge lookup rather than the zero-length check.
+        if op==INTERSECTION {first=vec2u(INVALID);}
         if op==DIFFERENCE {direction=3u-direction;}
     }
     if all(first==last) || direction<1u || direction>2u {return false;}
@@ -296,7 +298,9 @@ fn seam_ok(r:RefinementReport, faces:Splits, ids:Candidates, cuts:Cuts, at:u32, 
         (right.w!=0u)!=(!inside==(op==INTERSECTION || op==DIFFERENCE)) {return false;}
     var start=(*faces)[a].corners[left.y].position;
     let end=(*faces)[a].corners[left.z].position;
-    @if(bench_one_fault) if r.base!=0u && op==REVERSE_DIFFERENCE {start=end;}
+    // Both boxes lie in [0,3]. Keep the edge nondegenerate and
+    // force its first endpoint to disagree across operands.
+    @if(bench_one_fault) if r.base!=0u && op==REVERSE_DIFFERENCE {start.x+=8.0;}
     if all(start==end) || any(start!=(*faces)[b].corners[right.y].position) ||
         any(end!=(*faces)[b].corners[right.z].position) {return false;}
     let axis=select(select(2u,1u,start.y!=end.y),0u,start.x!=end.x);

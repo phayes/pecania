@@ -909,33 +909,38 @@ fn span_pairs() {
 
 #[test]
 fn span_link() {
-    let code = app::shader_features(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/examples/shaders"),
-        "workgroup_fused",
-        &[
-            "fused_boolean",
-            "deferred_quality",
-            "packed_split",
-            "path_split",
-            "wide_split",
-            "local_links",
-            "fine_cut_ranges",
-            "ranked_ears",
-            "boundary_order",
-            "subgroups",
-            "bench_narrow",
-            "bench_narrow_stats",
-            "bench_narrow_pair",
-        ],
-    );
-    let ir = naga::front::wgsl::parse_str(&code)
+    let base = [
+        "fused_boolean",
+        "deferred_quality",
+        "packed_split",
+        "path_split",
+        "wide_split",
+        "local_links",
+        "fine_cut_ranges",
+        "ranked_ears",
+        "boundary_order",
+        "subgroups",
+        "bench_narrow",
+    ];
+    for extra in [
+        &["bench_narrow_stats", "bench_narrow_pair"][..],
+        &["bench_narrow_stats", "bench_narrow19"],
+        &["bench_narrow_guard"],
+    ] {
+        let code = app::shader_features(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/examples/shaders"),
+            "workgroup_fused",
+            &[&base, extra].concat(),
+        );
+        let ir = naga::front::wgsl::parse_str(&code)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&ir)
         .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
-    naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::all(),
-    )
-    .validate(&ir)
-    .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
+    }
 }
 
 #[test]

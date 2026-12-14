@@ -50,7 +50,7 @@ enum Ring {
 fn ring_matcher(device: &wgpu::Device, mode: Ring) -> Runtime {
     let mut flags = vec!["bench_global", "bench_keep_fraction"];
     if matches!(mode, Ring::Narrow) {
-        flags.push("bench_narrow");
+        flags.push("bench_narrow_snap");
     }
     if matches!(mode, Ring::Inner) {
         flags.push("bench_inner");

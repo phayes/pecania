@@ -58,9 +58,10 @@ public fn reserve(n:u32)->bool {
 
 public fn submitted(lane:u32)->u32 {
     workgroupBarrier();
-    if lane==0u {requested=atomicLoad(&tickets);}
-    let total=workgroupUniformLoad(&requested);
-    let live=min(total,limit);
+    // A private limit is not a uniform expression. Cap the count before
+    // broadcasting it, since the caller uses it to guard barriers.
+    if lane==0u {requested=min(atomicLoad(&tickets),limit);}
+    let live=workgroupUniformLoad(&requested);
     limit=0u;
     return live;
 }

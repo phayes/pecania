@@ -479,6 +479,14 @@ impl Stage {
         )
     }
 
+    pub(super) fn wide_one_source(self) -> &'static str {
+        match self {
+            Self::One => split_source!("one_wide"),
+            Self::OneSubgroups => split_source!("one_wide_subgroups"),
+            _ => unreachable!("only one-shot stages use wide one-shot shaders"),
+        }
+    }
+
     fn split_kernel(
         self,
         defaults: &Defaults,
@@ -489,8 +497,7 @@ impl Stage {
         }
         let cache = &defaults.split_variants;
         let (cell, source) = match self {
-            Self::One => (&cache.one_wide, split_source!("one_wide")),
-            Self::OneSubgroups => (&cache.one_wide, split_source!("one_wide_subgroups")),
+            Self::One | Self::OneSubgroups => (&cache.one_wide, self.wide_one_source()),
             Self::Corefine => (&cache.corefine, split_source!("corefine_wide")),
             Self::Verify => (&cache.verify, split_source!("verify_wide")),
             Self::Classify => (&cache.classify, split_source!("classify_wide")),

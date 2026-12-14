@@ -91,6 +91,49 @@ impl Run {
     }
 }
 
+// Exercise the exact routing and frame policy used by production_guards.
+// The diagnostic status distinguishes true recovery from early routing.
+#[test]
+#[ignore = "strict Metal, successful late recovery without external meshes"]
+fn thin_recovery() {
+    let shapes = [
+        Shape::default().block([0.; 3], [2.; 3], false),
+        crate::booleans::one::thin_overlap(),
+    ];
+    let jobs = [PairJob::new(0, 1, 1, 1)];
+    for groups in [false, true] {
+        let lab = if groups { subgroup_device() } else { device() };
+        let flags = if groups { &["subgroups"][..] } else { &[] };
+        let src = prepare(&lab, &shapes, &jobs);
+        for layout in [SplitLayout::Compact, SplitLayout::Wide] {
+            let pair = Pair::new(&lab, &src, &jobs, layout);
+            let full = plan(&lab, layout, flags, None);
+            let unguarded = plan(&lab, layout, flags, Some(COUNTED));
+            let counted = plan(
+                &lab,
+                layout,
+                flags,
+                Some(&[COUNTED, &["bench_one_frame"]].concat()),
+            );
+            for op in OPS {
+                let reference = run(&lab, &pair, &full, op, 96);
+                // Code 4 alone also covers ordinary precision refusals.
+                // The identical split must succeed with the frame guard off.
+                let direct = run(&lab, &pair, &unguarded, op, 96);
+                assert_eq!(direct.report(0)[46], 0);
+                assert_eq!(direct.report(0)[20], DIRECT);
+                let actual = run(&lab, &pair, &counted, op, 96);
+                let report = actual.report(0);
+                assert_eq!(report[46] >> 20, 0x104); // initial split, frame refusal
+                assert_eq!(report[53], 2);
+                assert!(actual.checks[0].passed().contains(Checks::SOLID));
+                assert_eq!(actual.checks[0].failed, Checks::QUALITY);
+                actual.same_retry(&reference, 0, 96);
+            }
+        }
+    }
+}
+
 #[test]
 #[ignore = "strict Metal, one dispatch with clean, failed, stale and short slots"]
 fn mixed_recovery() {
@@ -160,8 +203,8 @@ fn mixed_recovery() {
             assert_ne!(b.report(5)[53], 2);
             if cap == 96 {
                 assert_eq!(b.report(0)[20], DIRECT);
-                assert_ne!(b.report(1)[20], DIRECT);
-                assert_ne!(b.report(2)[20], DIRECT);
+                assert_eq!(b.report(1)[46] >> 28, 5); // forced after indexing
+                assert_eq!(b.report(2)[46] >> 28, 6); // coplanar, before split
             } else {
                 assert_ne!(b.report(0)[53], 2);
             }
@@ -461,6 +504,58 @@ fn recovery_throughput() {
     }
 }
 
+#[test]
+#[ignore = "strict Metal, detect scratch overlap between adjacent jobs"]
+fn recovery_scratch() {
+    let lab = device();
+    let shapes = [
+        Shape::default().block([0.; 3], [2.; 3], false),
+        Shape::default().block([1., 0.5, 0.25], [3., 2.5, 2.25], false),
+    ];
+    // Alternate stale and live slots so a write into the preceding
+    // or following slot is visible even without concurrent execution.
+    let jobs: [_; 9] =
+        std::array::from_fn(|i| PairJob::new(0, 1, if i % 2 == 0 { 2 } else { 1 }, 1));
+    let src = prepare(&lab, &shapes, &jobs);
+    for layout in [SplitLayout::Compact, SplitLayout::Wide] {
+        let slots = Pair::new(&lab, &src, &jobs, layout);
+        let scratch = &slots.bindings[11];
+        let stride = src.slots as usize * layout.pieces() as usize;
+        for force in [false, true] {
+            let flags = if force {
+                &["bench_force_recovery"][..]
+            } else {
+                &[]
+            };
+            let k = plan(&lab, layout, &[], Some(flags));
+            lab.q
+                .write_buffer(scratch, 0, &vec![0xa5; scratch.size() as usize]);
+            let a = run(&lab, &slots, &k, Op::Difference, 96);
+            let data = read(&lab, &[scratch]);
+            assert_eq!(data.len(), stride * jobs.len());
+            for (i, range) in data.chunks_exact(stride).enumerate() {
+                let used = if i % 2 == 0 {
+                    assert_ne!(a.report(i)[53], 2);
+                    0
+                } else {
+                    assert_eq!(a.report(i)[53], 2);
+                    assert_eq!(a.report(i)[46] >> 28, if force { 5 } else { 0 });
+                    assert_ne!(range[0], 0xa5a5_a5a5);
+                    if force {
+                        stride
+                    } else {
+                        6 * src.slots as usize
+                    }
+                };
+                assert!(
+                    range[used..].iter().all(|&word| word == 0xa5a5_a5a5),
+                    "scratch outside job {i}, {layout:?}, forced {force}"
+                );
+            }
+        }
+    }
+}
+
 // With a six-word scratch stride, a concurrent direct attempt could
 // overwrite the first job's complete retry in this mixed batch.
 #[test]
@@ -476,36 +571,6 @@ fn recovery_repeat() {
     let direct = plan(&lab, layout, &[], Some(&[]));
     let guarded = plan(&lab, layout, &[], Some(&["bench_one_frame"]));
     let forced = plan(&lab, layout, &[], Some(&["bench_force_recovery"]));
-    // A stale first job must never be written by any other workgroup.
-    // Live direct attempts may touch only the first 6N words of their
-    // full slot. This detects an incorrect stride without a timing race.
-    let shapes = [
-        Shape::default().block([0.; 3], [2.; 3], false),
-        Shape::default().block([1., 0.5, 0.25], [3., 2.5, 2.25], false),
-    ];
-    let mut jobs = [PairJob::new(0, 1, 1, 1); 8];
-    jobs[0] = PairJob::new(0, 1, 2, 1);
-    let src = prepare(&lab, &shapes, &jobs);
-    let slots = Pair::new(&lab, &src, &jobs, layout);
-    let scratch = &slots.bindings[11];
-    lab.q
-        .write_buffer(scratch, 0, &vec![0xa5; scratch.size() as usize]);
-    let a = run(&lab, &slots, &direct, Op::Difference, 96);
-    let data = read(&lab, &[scratch]);
-    for (i, range) in data.chunks_exact(data.len() / jobs.len()).enumerate() {
-        let used = if i == 0 {
-            assert_ne!(a.report(i)[53], 2);
-            0
-        } else {
-            assert_eq!(a.report(i)[20], DIRECT);
-            assert_ne!(range[0], 0xa5a5_a5a5);
-            6 * 24
-        };
-        assert!(
-            range[used..].iter().all(|&word| word == 0xa5a5_a5a5),
-            "scratch outside job {i}"
-        );
-    }
     let cases = corpus_cases();
     let mut visited = false;
     for_batches(&cases, |id, chunk, _, shapes, jobs| {
@@ -644,6 +709,16 @@ fn route_batches() {
                     }
                 }
             });
+            // Events alone route no transverse pairs. The edge proof
+            // must save ten whole pairs, across all four operations.
+            assert_eq!(totals[0][1..3], [0, 0]);
+            assert_eq!(totals[1][1..3], [0, 40]);
+            assert_eq!(totals[0][0], totals[1][0]);
+            assert_eq!(totals[0][3], totals[1][3] + 40);
+            for counts in totals {
+                assert_eq!(counts[..4].iter().sum::<u32>(), 536);
+                assert_eq!(counts[4], 128);
+            }
             println!("ROUTE_BATCHES,{groups},{layout:?},{totals:?}");
         }
     }
@@ -803,9 +878,23 @@ fn count_batches() {
             src.candidates = chunk.iter().map(|c| c.2).max().unwrap();
             let cap = src.slots + 4096;
             let pair = Pair::new(&lab, &src, &jobs, layout);
+            let mut routing = None;
             for op in OPS {
                 let a = run(&lab, &pair, &normal, op, cap);
                 let b = run(&lab, &pair, &counted, op, cap);
+                // Width, boundary and event decisions precede selection.
+                // Require all operations to follow the audited cut decision.
+                let early = (0..jobs.len())
+                    .map(|i| {
+                        let reason = b.report(i)[46];
+                        if reason >> 28 >= 6 { reason } else { 0 }
+                    })
+                    .collect::<Vec<_>>();
+                if let Some(expected) = &routing {
+                    assert_eq!(&early, expected, "{layout:?} {op:?}");
+                } else {
+                    routing = Some(early);
+                }
                 if matches!(op, Op::Difference) {
                     let (n, m, k) = audit_counts(&lab, &pair, layout, &b);
                     if !boxes {

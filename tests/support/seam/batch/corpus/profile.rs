@@ -128,11 +128,7 @@ fn control(device: &wgpu::Device, layout: SplitLayout, mode: Mode, flags: &[&str
     if flags.is_empty() {
         return Runtime::new(device);
     }
-    let mut flags = flags.to_vec();
-    flags.push("deferred_quality");
-    if layout == SplitLayout::Wide {
-        flags.push("wide_split");
-    }
+    // Candidate-only controls are independent of verification and split layout.
     if let Some(width) = flags[0].strip_prefix("search") {
         let source = app::shader_features(
             concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
@@ -140,6 +136,11 @@ fn control(device: &wgpu::Device, layout: SplitLayout, mode: Mode, flags: &[&str
             &flags[1..],
         );
         return benchmark::candidate_experiment(device, width.parse().unwrap(), &source).unwrap();
+    }
+    let mut flags = flags.to_vec();
+    flags.push("deferred_quality");
+    if layout == SplitLayout::Wide {
+        flags.push("wide_split");
     }
     if let Some(width) = flags[0].strip_prefix("collective") {
         let sources = [
@@ -1439,6 +1440,8 @@ fn candidate_limits() {
             &[width, "bench_walk_8"][..],
             &[width, "bench_walk_stack", "bench_walk_overflow"][..],
             &[width, "bench_walk_stack", "bench_walk_small"][..],
+            // Make a successful cursor replay observable as a failure.
+            &[width, "bench_walk_stack", "bench_walk_required"][..],
             &[width, "bench_walk_stack"][..],
             &[width][..],
         ] {
@@ -2060,6 +2063,31 @@ fn stacked_load() {
     let ids = app::storage(&d, "jobs", &jobs[0].words());
     let mut reference = None;
     for w in ["search64", "search128", "search256"] {
+        let search = |flags: &[&str]| {
+            let lab = Lab {
+                runtime: control(&d, SplitLayout::Wide, Mode::Fast, flags),
+                d: d.clone(),
+                q: q.clone(),
+            };
+            let operands = prepare(&lab, &shapes, &jobs);
+            let cuts = operands.solid.intersections(&ids, 1, 4096).unwrap();
+            let mut e = d.create_command_encoder(&Default::default());
+            cuts.encode(&mut e);
+            let raw = app::finish(&d, &q, e, &[cuts.reports(), cuts.faces()]);
+            assert_eq!(raw[4], 2);
+            assert_eq!(raw[5], 989);
+            raw
+        };
+        // Keep the visit count in both reports. Requiring the stack
+        // prevents a replay from masking an error in the comparison.
+        let mut cursor = search(&[w]);
+        assert!(cursor == search(&[w, "bench_walk_stack", "bench_walk_required"]));
+        cursor[11] = 0;
+        if let Some(ref old) = reference {
+            assert!(cursor == *old);
+        } else {
+            reference = Some(cursor.clone());
+        }
         for (depth, flags) in [
             (
                 0,
@@ -2081,18 +2109,7 @@ fn stacked_load() {
             ),
             (16, &[w, "bench_walk_stack", "bench_walk_audit"][..]),
         ] {
-            let lab = Lab {
-                runtime: control(&d, SplitLayout::Wide, Mode::Fast, flags),
-                d: d.clone(),
-                q: q.clone(),
-            };
-            let operands = prepare(&lab, &shapes, &jobs);
-            let cuts = operands.solid.intersections(&ids, 1, 4096).unwrap();
-            let mut e = d.create_command_encoder(&Default::default());
-            cuts.encode(&mut e);
-            let mut raw = app::finish(&d, &q, e, &[cuts.reports(), cuts.faces()]);
-            assert_eq!(raw[4], 2);
-            assert_eq!(raw[5], 989);
+            let mut raw = search(flags);
             let audit = std::mem::take(&mut raw[11]);
             let lanes = w.strip_prefix("search").unwrap().parse::<u32>().unwrap();
             assert_eq!(audit >> 16, lanes);
@@ -2104,11 +2121,7 @@ fn stacked_load() {
             } else if depth == 16 {
                 assert_eq!(replays, 0);
             }
-            if let Some(ref old) = reference {
-                assert!(raw == *old);
-            } else {
-                reference = Some(raw);
-            }
+            assert!(raw == cursor);
         }
     }
 }

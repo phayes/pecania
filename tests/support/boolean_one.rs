@@ -30,6 +30,12 @@ pub(crate) fn reports(data: &[u32], layout: SplitLayout) -> Vec<BooleanReport> {
         .collect()
 }
 
+// This transverse cut retains a sliver. Its frame fails the first
+// attempt even though its orientation permits complete Fast to index it.
+pub(crate) fn thin_overlap() -> Shape {
+    Shape::default().block([2. - 1. / 65536., 0.5, 0.25], [3., 2.5, 2.25], false)
+}
+
 #[test]
 #[ignore = "requires 20 storage bindings, checks public Fast and staged fallbacks"]
 fn production_guards() {
@@ -59,10 +65,12 @@ fn production_guards() {
             Shape::default().block([1., 0., 0.], [3., 2., 2.], false),
             Shape::default().block([0.25; 3], [1.; 3], false),
             Shape::default().block([3.; 3], [4.; 3], false),
+            thin_overlap(),
         ];
         let jobs = [
             PairJob::new(0, 1, 1, 1),
             PairJob::new(0, 2, 1, 1),
+            PairJob::new(0, 5, 1, 1),
             PairJob::new(0, 3, 1, 1),
             PairJob::new(0, 4, 1, 1),
             PairJob::new(0, 1, 2, 1),
@@ -116,9 +124,9 @@ fn production_guards() {
                     let (left, right) = raw.split_at(16 * jobs.len());
                     assert_eq!(left, right);
                     let rows = reports(left, layout);
-                    assert_eq!(rows[4].status, Status::NoPair);
+                    assert_eq!(rows[5].status, Status::NoPair);
                     if cap == 96 {
-                        assert!(rows[..4].iter().all(|r| r.status == Status::Indexed));
+                        assert!(rows[..5].iter().all(|r| r.status == Status::Indexed));
                         // A fused dispatch that always replays would also match
                         // the reports. Check the actual per-row piece counts.
                         let pieces = |faces| {
@@ -130,16 +138,41 @@ fn production_guards() {
                                 &[faces],
                             )
                             .chunks_exact(stride)
-                            .take(48)
+                            .take(72)
                             .map(|r| r[stride - 3])
                             .collect::<Vec<_>>()
                         };
                         let complete = pieces(pair.faces());
                         let selected = pieces(actual.faces());
-                        // Transverse job discards cells. The coplanar job
-                        // must recover with its full subdivision intact.
+                        // Job zero discards cells. The coplanar job starts
+                        // complete, while the thin one retries after a split.
                         assert!(selected[..24].iter().sum::<u32>() < complete[..24].iter().sum());
                         assert_eq!(selected[24..], complete[24..]);
+
+                        // Live geometry and provenance of the successful retry
+                        // must come from the second attempt, even on dirty rows.
+                        let r = rows[2];
+                        assert!(r.faces > 0 && r.vertices > 0);
+                        for (a, b, stride, len) in [
+                            (
+                                actual.positions(),
+                                want.positions(),
+                                12 * cap,
+                                4 * r.vertices,
+                            ),
+                            (actual.triangles(), want.triangles(), 3 * cap, 3 * r.faces),
+                            (actual.origins(), want.origins(), cap, r.faces),
+                        ] {
+                            let both = app::finish(
+                                &lab.d,
+                                &lab.q,
+                                lab.d.create_command_encoder(&Default::default()),
+                                &[a, b],
+                            );
+                            let (a, b) = both.split_at(both.len() / 2);
+                            let live = (2 * stride) as usize..(2 * stride + len) as usize;
+                            assert_eq!(a[live.clone()], b[live]);
+                        }
                     } else {
                         assert_eq!(rows[0].status, Status::Capacity);
                     }

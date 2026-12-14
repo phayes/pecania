@@ -20,7 +20,7 @@ pub(super) fn single(d: &wgpu::Device, widths: [u32; 2]) -> Runtime {
         super::super::variants(
             SHADERS,
             name,
-            &["bench_no_ring", "bench_narrow", "bench_single"],
+            &["bench_no_ring", "bench_narrow_snap", "bench_single"],
         )
     };
     benchmark::seam_experiment(
@@ -38,11 +38,11 @@ pub(super) fn with_widths(d: &wgpu::Device, rounds: Option<u32>, widths: [u32; 2
     // device() also checks this for the ordinary control pipelines.
     assert!(mopmesh::geometry_pipeline_options(&[]).metal_strict_math);
     let features: &[&str] = if rounds.is_some() {
-        &["bench_no_ring", "bench_narrow", "bench_rounds"]
+        &["bench_no_ring", "bench_narrow_snap", "bench_rounds"]
     } else {
         &[
             "bench_no_ring",
-            "bench_narrow",
+            "bench_narrow_snap",
             "bench_single",
             "bench_loops",
         ]

@@ -1256,7 +1256,9 @@ impl<R> ReportPass<R> {
 
 #[test]
 fn workgroup_limits_match_specialized_linked_shaders() {
-    for op in [
+    let wide = [prepared::Stage::One, prepared::Stage::OneSubgroups]
+        .map(|stage| (Operation::Prepared(stage), stage.wide_one_source()));
+    let operations = [
         Operation::Validate(Default::default()),
         Operation::Inspect(Default::default()),
         Operation::Summarize,
@@ -1325,8 +1327,13 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Remesh(remesh::Stage::Decide),
         Operation::Remesh(remesh::Stage::Save),
         Operation::Remesh(remesh::Stage::Finish),
-    ] {
-        let module = naga::front::wgsl::parse_str(op.source()).unwrap();
+    ];
+    for (op, source) in operations
+        .into_iter()
+        .map(|op| (op, op.source()))
+        .chain(wide)
+    {
+        let module = naga::front::wgsl::parse_str(source).unwrap();
         let info = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             match op {

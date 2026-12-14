@@ -126,6 +126,24 @@ impl Flight {
             + self.timer.resolve.size()
             + self.readback.size()
     }
+    // A different policy already wrote the same mesh to these slots.
+    // On each untimed audit, force every live output to be written anew.
+    fn poison(&self, lab: &Lab) {
+        let invalid = vec![0xff; self.tiles[0].output.positions.size() as usize];
+        for tile in &self.tiles {
+            let out = &tile.output;
+            for b in [
+                &out.positions,
+                &out.indices,
+                &out.origins,
+                &out.counts,
+                &out.reports,
+            ] {
+                lab.q.write_buffer(b, 0, &invalid[..b.size() as usize]);
+            }
+        }
+    }
+
     fn submit(
         &self,
         lab: &Lab,
@@ -358,6 +376,9 @@ fn measure(
                 policies.len() - 1 - j
             }];
             let flight = &banks[turn % 2];
+            if turn < 2 {
+                flight.poison(lab);
+            }
             let start = Instant::now();
             let ticket = flight.submit(lab, width, policy, turn, false);
             let raw = flight.collect(lab, ticket);

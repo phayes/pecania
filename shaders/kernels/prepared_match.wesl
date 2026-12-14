@@ -227,8 +227,8 @@ fn discover(i:u32,j:u32)->u32 {
 // Both vertices can travel snap. Keep the
 // unchanged individual budgets in project_pair and final staging.
 fn radius_squared()->f32 {
-    @if(!bench_narrow) return 4.*options.snap*options.snap;
-    @if(bench_narrow) return options.snap*options.snap;
+    @if(!bench_narrow_snap) return 4.*options.snap*options.snap;
+    @if(bench_narrow_snap) return options.snap*options.snap;
 }
 
 fn vote(i:u32,j:u32,filtered:bool) {

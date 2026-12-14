@@ -3,6 +3,8 @@
 The [3.8 plan](roadmap_boolean_corefinement.md) defines the goal. Each
 comparison starts with two prepared meshes at the same placement.
 The [3.7 study](boolean_corefinement_study.md) records the original costs.
+The [BoolMesh f32 comparison](boolean_boolmesh_study.md) reruns
+one-shot and staged Fast alongside the fourth CPU reference.
 
 ## Prepared Boolean results
 
@@ -2727,6 +2729,11 @@ and accumulate in signed I64. Otherwise use the original I128 predicate.
 The `bench_narrow_pair` variant shares a conservative six-point box for
 up to six plane signs. Other signs still use four points each.
 
+The snap-radius experiments now use `bench_narrow_snap`. Between
+the span experiment and this rename, `bench_narrow` also enabled
+the narrower sign calculation in those builds. Earlier timings of
+that combination cannot isolate the cost of changing the radius.
+
 `local_spans` agreed with an independent Rust i128 determinant and guard
 on 10,476 inputs including zeros, both sides of both thresholds and
 translations near both signed limits. The 19- and 20-bit guards accepted
@@ -3205,8 +3212,8 @@ region was selected.
 
 ### Retry from the same cuts inside one dispatch
 
-The [caller-owned experiment](../shaders/workgroup/fusion.wesl)
-The original `bench_one_retry` trial now uses `one_shot` with
+The original [caller-owned `bench_one_retry` trial](../shaders/workgroup/fusion.wesl)
+now uses `one_shot` with
 `bench_recovery_control` for instrumentation. Keep the original
 candidate report and immutable cut rows including the private crossing
 direction and cached endpoint conversions. The first attempt uses
@@ -3455,7 +3462,7 @@ edge mask. Renaming the argument allowed the Naga and Metal trials.
 
 Both runs avoided most of the cost of attempting an unsupported
 selection on slab and carved. The extra edge test made little
-difference on the bunny. The confidence to dispatch automatically
+difference on the bunny and teapot. The confidence to dispatch automatically
 depends on how these jobs interact in a real batch.
 
 ### Count corners while constructing the crossings
@@ -3586,7 +3593,12 @@ operands across jobs to control for shape. No CPU comparison here.
   in one dispatch. Reuse the same scratch in FIFO queue order.
   Keep two independent sets of all the output buffers including
   indexing scratch, query resolves and readback. Verify all live
-  vertices, indices and donors in both sets on warmup. Compare
+  vertices, indices and donors in both sets on warmup. The review
+  added invalid sentinels before each warmup so one policy cannot
+  reuse another policy's output unnoticed. The timing samples below
+  predate this extra warmup check. A separate correctness replay
+  with sentinels passed all 720 latency samples and 72 streams through
+  512 jobs. Compare
   every report, refusal, count and first-position witness with
   the corresponding isolated operation on every measured call,
   adjusting only the batch offsets.
@@ -3754,6 +3766,14 @@ records of the ranked control for four outputs. The initial
 WESL parse caught a reserved identifier for the row header. All
 three scheduling variants passed the Naga check after renaming it.
 
+The review moved the slot cap before the workgroup broadcast so all
+lanes receive a uniform count at the storage barrier. Strict Tint
+still rejects the experimental `bench_team_ears` variants. Its
+subgroup uniformity check cannot prove that every lane in a subgroup
+takes the same exit from the clipping loop. Treat these schedules as
+Naga and Metal experiments only. The production one-shot shader
+excludes this feature.
+
 [`team_batches`](../tests/support/seam/batch/corpus/complete.rs)
 compares wide Fast subtraction at seven corners in the 17 real
 batches, then reverses operands and repeats. Check all live records
@@ -3810,6 +3830,12 @@ fragment contact verification. No containment guarantee follows.
 [`production_guards`](../tests/support/boolean_one.rs) also compares
 piece counts. A transverse pair discarded cells, a coplanar pair
 retained its complete split and a stale job in the batch failed.
+Two boxes overlapping by `2^-16` along x force a late retry.
+The [instrumented replay](../tests/support/seam/batch/corpus/recovery.rs)
+checks that the same operation succeeds directly with the frame guard
+off, retries with it on and passes the six solid checks. The public
+call matches the complete Fast positions, triangles and donor IDs for
+all four operations. The thin triangles still fail the quality check.
 The eight-binding test checks staged parity including XOR.
 
 The [repeated-cut driver](../tests/support/seam/batch/corpus/recovery_chains.rs)
