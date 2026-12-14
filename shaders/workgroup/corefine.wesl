@@ -86,14 +86,13 @@ public struct RefinementReport {
 
 public alias Refinements = ptr<storage,array<RefinementReport>,read>;
 
-fn start(index: u32, surfaces: Prepared, prior: Reports, rows: u32, slots: u32,
+fn start(index: u32, jobs: u32, surfaces: Prepared, p: PairReport, rows: u32, slots: u32,
          capacity: u32) -> RefinementReport {
     var r: RefinementReport;
     r.first = INVALID;
     r.second = INVALID;
     r.status = RESOURCE;
-    if index >= arrayLength(prior) { return r; }
-    let p = (*prior)[index];
+    if index >= jobs { return r; }
     r.job = p.job;
     r.base = index*capacity;
     r.capacity = capacity;
@@ -151,9 +150,18 @@ public fn corefine(index: u32, surfaces: Prepared, triangles: Surface,
         features: ptr<storage,array<FaceFeatures>,read>, prior: Reports,
         ids: Candidates, cuts: Cuts, output: ptr<storage,array<FaceSplit>,read_write>,
         ctx: WorkgroupContext) -> RefinementReport {
-    let capacity = arrayLength(output)/max(1u,arrayLength(prior));
+    var pair: PairReport;
+    if index < arrayLength(prior) { pair = (*prior)[index]; }
+    return split_intersections(index,arrayLength(prior),surfaces,triangles,features,pair,ids,cuts,output,ctx);
+}
+
+public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangles: Surface,
+        features: ptr<storage,array<FaceFeatures>,read>, pair: PairReport,
+        ids: Candidates, cuts: Cuts, output: ptr<storage,array<FaceSplit>,read_write>,
+        ctx: WorkgroupContext) -> RefinementReport {
+    let capacity = arrayLength(output)/max(1u,jobs);
     let rows = min(arrayLength(triangles),arrayLength(features));
-    var out = start(index,surfaces,prior,rows,min(arrayLength(ids),arrayLength(cuts)),capacity);
+    var out = start(index,jobs,surfaces,pair,rows,min(arrayLength(ids),arrayLength(cuts)),capacity);
     @if(packed_split)
     let queued = out.faces_a+out.faces_b <= 16384u;
     @if(packed_split) {
@@ -165,7 +173,7 @@ public fn corefine(index: u32, surfaces: Prepared, triangles: Surface,
     }
     @if(!bench_linear_scan) {
         if out.status == SPLIT {
-            let job = (*prior)[index];
+            let job = pair;
             // start bounded count by 262144. The bit index is <32.
             let stride = block_stride(job.count);
             for (var k = ctx.index; k < job.count; k += WORKGROUP_SIZE) {
@@ -189,7 +197,7 @@ public fn corefine(index: u32, surfaces: Prepared, triangles: Surface,
     @if(bench_width_hint || compact_first) var veto=0u;
     @if(retry_dense) var prefix = true;
     if out.status == SPLIT {
-        let r = (*prior)[index];
+        let r = pair;
         let a = (*surfaces)[r.job.a].capture;
         let b = (*surfaces)[r.job.b].capture;
         let n = a.faces+b.faces;

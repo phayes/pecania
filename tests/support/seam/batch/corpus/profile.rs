@@ -8,6 +8,9 @@ use mopmesh::workgroup::{
 #[path = "parallel.rs"]
 mod parallel;
 
+#[path = "fusion.rs"]
+mod fusion;
+
 pub(super) fn inspect(
     lab: &Lab,
     cuts: &Intersections,

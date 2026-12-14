@@ -48,7 +48,10 @@ public struct ClassificationReport {
 }
 
 public alias Classifications = ptr<storage,array<ClassificationReport>,read>;
+@if(!fused_boolean)
 public alias Sides = ptr<storage,array<u32>,read>;
+@if(fused_boolean)
+public alias Sides = ptr<storage,array<u32>,read_write>;
 
 public fn offset(id: u32) -> u32 {
     return piece_face(id)*PIECES+piece_local(id);
@@ -171,16 +174,22 @@ fn contract(faces: Splits, links: Links, r: RefinementReport, owned: u32, pieces
 
 public fn classify(index: u32, surfaces: Prepared, prior: Refinements, faces: Splits, links: Links,
                    labels: Labels, temp: Temporary, sides: Labels, ctx: WorkgroupContext) -> ClassificationReport {
+    var r: RefinementReport;
+    if index < arrayLength(prior) { r = (*prior)[index]; }
+    return classify_faces(index,arrayLength(prior),surfaces,r,faces,links,labels,temp,sides,ctx);
+}
+
+public fn classify_faces(index: u32, jobs: u32, surfaces: Prepared, r: RefinementReport,
+                   faces: Splits, links: Links, labels: Labels, temp: Temporary, sides: Labels,
+                   ctx: WorkgroupContext) -> ClassificationReport {
     var out: ClassificationReport;
     out.first = INVALID;
     out.status = RESOURCE;
-    var r: RefinementReport;
-    if index < arrayLength(prior) {
-        r = (*prior)[index];
+    if index < jobs {
         out.job = r.job;
         out.base = r.base;
         out.capacity = r.capacity;
-        let cap = arrayLength(faces)/arrayLength(prior);
+        let cap = arrayLength(faces)/jobs;
         let rows = min(arrayLength(links),min(arrayLength(labels),min(arrayLength(temp),arrayLength(sides)))/PIECES);
         if r.status != READY { out.status = NO_SPLIT; }
         else if !pair_current(r.job,surfaces) { out.status = STALE; }

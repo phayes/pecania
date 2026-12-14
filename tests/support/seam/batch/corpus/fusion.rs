@@ -1,0 +1,596 @@
+//! Caller-owned WESL entry point. Exercise both the fused call and
+//! additional selections with the original pair and separate outputs.
+use super::*;
+use std::time::Instant;
+use workgroup::config::WorkgroupConfig;
+
+const RESULT: usize = 68;
+fn device() -> Lab {
+    let instance = wgpu::Instance::default();
+    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+    assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
+    println!(
+        "FUSION_STORAGE_LIMIT,{}",
+        adapter.limits().max_storage_buffers_per_shader_stage
+    );
+    let (d, q) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_features: wgpu::Features::TIMESTAMP_QUERY,
+        required_limits: wgpu::Limits {
+            max_storage_buffers_per_shader_stage: 20,
+            ..Default::default()
+        },
+        ..Default::default()
+    }))
+    .unwrap();
+    Lab {
+        runtime: Runtime::new(&d),
+        d,
+        q,
+    }
+}
+
+struct Kernels {
+    first: app::Kernel,
+    again: app::Kernel,
+    layout: SplitLayout,
+    fast: bool,
+}
+
+impl Kernels {
+    fn new(lab: &Lab, layout: SplitLayout, fast: bool, width: u32) -> Self {
+        let start = Instant::now();
+        let mut flags = vec![
+            "fused_boolean",
+            "deferred_quality",
+            "packed_split",
+            "path_split",
+        ];
+        if fast {
+            flags.extend(["linked_only", "local_links"]);
+        }
+        if layout == SplitLayout::Wide {
+            flags.push("wide_split");
+        }
+        let source = app::shader_features(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/examples/shaders"),
+            "workgroup_fused",
+            &flags,
+        );
+        let module = lab.d.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("caller"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        let kernel = |name| {
+            app::Kernel::new(
+                &lab.d,
+                &module,
+                name,
+                Some(WorkgroupConfig::linear(width).with_scratch_words(width)),
+            )
+        };
+        let first = kernel("subtract_or_combine");
+        let again = kernel("select_again");
+        println!(
+            "FUSION_COMPILE,{layout:?},{fast},{width},{:.2}",
+            start.elapsed().as_secs_f64() * 1000.
+        );
+        Self {
+            first,
+            again,
+            layout,
+            fast,
+        }
+    }
+}
+
+fn buffer(lab: &Lab, bytes: u64) -> wgpu::Buffer {
+    lab.d.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Boolean caller storage"),
+        size: bytes.max(4),
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+struct Pair {
+    bindings: Vec<wgpu::Buffer>,
+    count: u32,
+    candidates: u32,
+}
+impl Pair {
+    fn new(lab: &Lab, src: &Operands, jobs: &[PairJob], layout: SplitLayout) -> Self {
+        let count = jobs.len() as u32;
+        let n = u64::from(count);
+        let slots = u64::from(src.slots) * n;
+        let candidates = src.candidates.max(1);
+        let surface = src.solid.surface();
+        let ids = app::storage(
+            &lab.d,
+            "jobs",
+            &jobs.iter().map(|j| j.words()).collect::<Vec<_>>(),
+        );
+        let words = slots * u64::from(layout.pieces()) * 4;
+        let cuts = u64::from(candidates) * n;
+        let bindings = vec![
+            ids,
+            surface.descriptors().clone(),
+            surface.triangles().clone(),
+            surface.features().unwrap().clone(),
+            surface.nodes().clone(),
+            src.solid.reports().clone(),
+            buffer(lab, 8 * cuts),
+            buffer(lab, Intersections::CUT_BYTES * cuts),
+            buffer(lab, layout.face_bytes() * slots),
+            buffer(lab, layout.link_bytes() * slots),
+            buffer(lab, words),
+            buffer(lab, words),
+            buffer(lab, words),
+        ];
+        Self {
+            bindings,
+            count,
+            candidates,
+        }
+    }
+    fn encode(
+        &self,
+        lab: &Lab,
+        kernels: &Kernels,
+        encoder: &mut wgpu::CommandEncoder,
+        op: Op,
+        cap: u32,
+        previous: Option<&wgpu::Buffer>,
+    ) -> Output {
+        let n = u64::from(self.count);
+        let m = n * u64::from(cap);
+        let args = app::storage(
+            &lab.d,
+            "options",
+            &[self.candidates, 262144u32, op as u32, cap],
+        );
+        let output = Output {
+            origins: buffer(lab, 4 * m),
+            positions: buffer(lab, 48 * m),
+            indices: buffer(lab, 12 * m),
+            counts: buffer(lab, 8 * n),
+            reports: buffer(lab, 4 * RESULT as u64 * n),
+        };
+        let temp = buffer(lab, 16 * m);
+        let mut bindings: Vec<_> = self
+            .bindings
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| previous.is_none() || matches!(i, 1 | 8 | 12))
+            .map(|(i, b)| (i as u32, b))
+            .collect();
+        bindings.extend([
+            (13, &output.origins),
+            (14, &temp),
+            (15, &output.positions),
+            (16, &output.indices),
+            (17, &output.counts),
+            (18, &args),
+        ]);
+        let kernel = if let Some(reports) = previous {
+            bindings.extend([(19, reports), (20, &output.reports)]);
+            &kernels.again
+        } else {
+            bindings.push((19, &output.reports));
+            &kernels.first
+        };
+        kernel.bind(&bindings).encode(encoder, self.count);
+        output
+    }
+}
+
+struct Output {
+    origins: wgpu::Buffer,
+    positions: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    counts: wgpu::Buffer,
+    reports: wgpu::Buffer,
+}
+
+#[test]
+#[ignore = "strict Metal, one custom dispatch followed by three reused selections"]
+fn fused_boxes() {
+    let lab = device();
+    for layout in [SplitLayout::Compact, SplitLayout::Wide] {
+        for fast in [true, false] {
+            for width in [64, 128, 256] {
+                let kernels = Kernels::new(&lab, layout, fast, width);
+                check_boxes(&lab, &kernels);
+            }
+        }
+    }
+}
+
+fn check_boxes(lab: &Lab, kernels: &Kernels) {
+    let cube = |l, h| Shape::default().block([l; 3], [h; 3], false);
+    let shapes = [cube(8., 10.), cube(9., 11.)];
+    let jobs = [
+        PairJob::new(0, 1, 2, 1), // stale slot followed by two live jobs
+        PairJob::new(0, 1, 1, 1),
+        PairJob::new(1, 0, 1, 1),
+    ];
+    let src = prepare(lab, &shapes, &jobs);
+    let mut pair = Pair::new(lab, &src, &jobs, kernels.layout);
+    let mut encoder = lab.d.create_command_encoder(&Default::default());
+    // Insufficient output capacity must leave the classified pair
+    // reusable. The fourth operation only needs one materialized slot.
+    let first = pair.encode(lab, kernels, &mut encoder, OPS[0], 1, None);
+    let rest = OPS
+        .iter()
+        .map(|&op| pair.encode(lab, kernels, &mut encoder, op, 96, Some(&first.reports)))
+        .collect::<Vec<_>>();
+    let outputs = std::iter::once(&first).chain(&rest).collect::<Vec<_>>();
+    let raw = app::finish(
+        &lab.d,
+        &lab.q,
+        encoder,
+        &outputs
+            .iter()
+            .flat_map(|o| [&o.reports, &o.counts])
+            .collect::<Vec<_>>(),
+    );
+    let n = jobs.len();
+    for (operation, words) in raw.chunks_exact((RESULT + 2) * n).enumerate() {
+        let (rows, counts) = words.split_at(RESULT * n);
+        for (i, r) in rows.as_chunks::<RESULT>().0.iter().enumerate() {
+            let sizes = &counts[i * 2..][..2];
+            if i == 0 {
+                assert_eq!((r[4], r[20], r[36], r[53]), (3, 2, 2, 4));
+                assert_eq!(sizes, [0, 0]);
+            } else {
+                assert_eq!(
+                    (r[4], r[20], r[36]),
+                    (2, if kernels.fast { 9 } else { 8 }, 1)
+                );
+                assert_eq!(r[..48], raw[i * RESULT..][..48]);
+                if operation == 0 {
+                    assert_eq!(r[53], 6);
+                    assert_eq!(sizes, [0, 0]);
+                } else {
+                    let (v, f) = [(14, 24), (8, 12), (20, 36), (14, 24)][operation - 1];
+                    assert_eq!(r[52], OPS[operation - 1] as u32);
+                    assert_eq!(r[53], 2);
+                    assert_eq!(sizes, [v, f]);
+                }
+            }
+        }
+    }
+    // A repeat in a later submission can rely solely on retained rows.
+    // Destroy construction scratch, then check a second valid result.
+    for i in [6, 7, 9, 10, 11] {
+        let b = &pair.bindings[i];
+        lab.q.write_buffer(b, 0, &vec![0xff; b.size() as usize]);
+    }
+    let again = |op| {
+        let mut e = lab.d.create_command_encoder(&Default::default());
+        let out = pair.encode(lab, kernels, &mut e, op, 96, Some(&first.reports));
+        app::finish(&lab.d, &lab.q, e, &[&out.reports, &out.counts])
+    };
+    let retry = again(OPS[0]);
+    assert_eq!(retry, raw[(RESULT + 2) * n..][..(RESULT + 2) * n]);
+    let invalid = again(Op::Xor);
+    assert_eq!([invalid[53], invalid[RESULT + 53]], [7, 7]);
+    assert_eq!(invalid[RESULT + 52], Op::Xor as u32);
+    assert!(invalid[RESULT * n..].iter().all(|v| *v == 0));
+    // A classification from another slot has the right epochs and
+    // capacity, but the wrong base. Never expose that slot's output.
+    let replace = |job: usize| {
+        lab.q.write_buffer(
+            &first.reports,
+            4 * (RESULT + 32) as u64,
+            bytemuck::cast_slice(&raw[RESULT * job + 32..][..16]),
+        )
+    };
+    replace(2);
+    let swapped = again(OPS[1]);
+    assert_eq!([swapped[RESULT + 53], swapped[2 * RESULT + 53]], [7, 2]);
+    assert_eq!(&swapped[RESULT * n + 2..][..4], [0, 0, 8, 12]);
+    replace(1);
+    // A plausible base does not authorize walking into the next slot.
+    // Also check an overflowing combined face count.
+    for counts in [[src.slots, 1], [u32::MAX, 2]] {
+        lab.q.write_buffer(
+            &first.reports,
+            4 * (RESULT + 38) as u64,
+            bytemuck::cast_slice(&counts),
+        );
+        let invalid = again(OPS[1]);
+        assert_eq!([invalid[RESULT + 53], invalid[2 * RESULT + 53]], [7, 2]);
+        assert_eq!(&invalid[RESULT * n + 2..][..4], [0, 0, 8, 12]);
+    }
+    replace(1);
+    // Recapture invalidates the old pair, including both input orders.
+    let mut desc = read(lab, &[&pair.bindings[1]]);
+    desc[13] += 1;
+    lab.q
+        .write_buffer(&pair.bindings[1], 0, bytemuck::cast_slice(&desc));
+    let stale = again(OPS[2]);
+    assert_eq!([stale[RESULT + 53], stale[2 * RESULT + 53]], [5, 5]);
+    assert!(stale[RESULT * n..].iter().all(|v| *v == 0));
+    desc[13] -= 1;
+    lab.q
+        .write_buffer(&pair.bindings[1], 0, bytemuck::cast_slice(&desc));
+    // Reuse the poisoned buffers with too few candidates, then recover.
+    let candidates = pair.candidates;
+    for limit in [1, candidates] {
+        pair.candidates = limit;
+        let mut e = lab.d.create_command_encoder(&Default::default());
+        let out = pair.encode(lab, kernels, &mut e, OPS[2], 96, None);
+        let r = app::finish(&lab.d, &lab.q, e, &[&out.reports, &out.counts]);
+        if limit == 1 {
+            assert_eq!([r[RESULT + 4], r[RESULT + 53]], [6, 4]);
+            assert!(r[RESULT * n..].iter().all(|v| *v == 0));
+        } else {
+            assert_eq!(r, raw[3 * (RESULT + 2) * n..][..(RESULT + 2) * n]);
+        }
+    }
+}
+
+fn trial(k: &Kernels, case: &Fixture<'_>, n: usize, verified: &Trial, inspect: bool) -> f64 {
+    let lab = case.lab;
+    let start = Instant::now();
+    let pair = Pair::new(lab, &case.source, &[PairJob::new(0, 1, 1, 1)], k.layout);
+    let mut e = lab.d.create_command_encoder(&Default::default());
+    let mut outputs = vec![pair.encode(lab, k, &mut e, OPS[0], case.cap, None)];
+    for &op in &OPS[1..n] {
+        outputs.push(pair.encode(lab, k, &mut e, op, case.cap, Some(&outputs[0].reports)));
+    }
+    let raw = app::finish(
+        &lab.d,
+        &lab.q,
+        e,
+        &outputs.iter().map(|o| &o.reports).collect::<Vec<_>>(),
+    );
+    let elapsed = start.elapsed().as_secs_f64() * 1000.;
+    let mut record = Vec::new();
+    assert_eq!(raw[20], if k.fast { 9 } else { 8 });
+    assert_eq!(raw[36], 1);
+    if inspect {
+        let b = &pair.bindings;
+        let rows = read(lab, &[&b[8], &b[9], &b[10], &b[12]]);
+        let (faces, rest) = rows.split_at(b[8].size() as usize / 4);
+        let (links, rest) = rest.split_at(b[9].size() as usize / 4);
+        let (labels, sides) = rest.split_at(b[10].size() as usize / 4);
+        record = live_rows(k.layout, faces, links, labels, sides);
+        record.extend_from_slice(&raw[..16]);
+        record.extend_from_slice(&read(lab, &[&b[6]])[..2 * raw[5] as usize]);
+        record.extend_from_slice(&raw[32..48]);
+    }
+    for (i, output) in outputs.iter().enumerate() {
+        let r = &raw[RESULT * i..][..RESULT];
+        assert_eq!(&r[..48], &raw[..48]);
+        assert_eq!(&r[48..64], &verified.terminal[16 * i..][..16]);
+        if inspect {
+            let data = read(
+                lab,
+                &[
+                    &output.counts,
+                    &output.positions,
+                    &output.indices,
+                    &output.origins,
+                ],
+            );
+            assert_eq!(data[..2], [r[56], r[55]]);
+            let (xyz, rest) = data[2..].split_at(12 * case.cap as usize);
+            let (ids, origins) = rest.split_at(3 * case.cap as usize);
+            if r[55] != 0 {
+                let first = 4 * ids[0] as usize;
+                assert_eq!(&r[64..], &xyz[first..first + 4]);
+            } else {
+                assert_eq!(r[64..], [0; 4]);
+            }
+            record.extend_from_slice(&r[48..64]);
+            record.extend_from_slice(&xyz[..4 * r[56] as usize]);
+            record.extend_from_slice(&ids[..3 * r[55] as usize]);
+            record.extend_from_slice(&origins[..r[55] as usize]);
+        }
+    }
+    if inspect && record != verified.record {
+        assert_eq!(record.len(), verified.record.len());
+        let i = record
+            .iter()
+            .zip(&verified.record)
+            .position(|(a, b)| a != b)
+            .unwrap();
+        panic!(
+            "{} first mismatched active word {i}, got {} expected {}",
+            case.name, record[i], verified.record[i]
+        );
+    }
+    elapsed
+}
+
+#[test]
+#[ignore = "strict Metal, compare one fused dispatch with seven staged dispatches"]
+fn fused_profile() {
+    let lab = device();
+    let timer = Timer::new(&lab.d);
+    let cube = |l, h| Shape::default().block([l; 3], [h; 3], false);
+    let mut fixtures = vec![(
+        "boxes",
+        [cube(8., 10.), cube(9., 11.)],
+        SplitLayout::Compact,
+        96,
+    )];
+    if let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    {
+        let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
+        fixtures.push(("teapot", shapes, SplitLayout::Wide, 4096));
+    }
+    for (name, shapes, layout, cap) in fixtures {
+        let case = Fixture {
+            lab: &lab,
+            timer: &timer,
+            name,
+            profile: Some(&shapes),
+            source: prepare(&lab, &shapes, &[PairJob::new(0, 1, 1, 1)]),
+            cap,
+            layout,
+        };
+        let widths = [64, 128, 256];
+        for mode in [Mode::Fast, Mode::Verified] {
+            let reference = case.attempt(mode, 4, true);
+            let kernels = widths.map(|width| Kernels::new(&lab, layout, mode == Mode::Fast, width));
+            for k in &kernels {
+                trial(k, &case, 4, &reference, true);
+            }
+            for round in 0..18 {
+                for j in 0..8 {
+                    let i = (j + round) % 8;
+                    let i = if round < 9 { i } else { 7 - i };
+                    let n = if i < 4 { 1 } else { 4 };
+                    let w = i % 4;
+                    let width = if w == 3 { 0 } else { widths[w] };
+                    let ms = if w == 3 {
+                        case.attempt(mode, n, false).stages[0]
+                    } else {
+                        trial(&kernels[w], &case, n, &reference, false)
+                    };
+                    if round % 9 >= 2 {
+                        println!("FUSED,{name},{mode:?},{width},{n},{round},{ms:.6}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, compare one dispatch with staged batches and all refusals"]
+fn fused_batches() {
+    use super::super::super::differences::{corpus_cases, for_batches};
+    let lab = device();
+    let timer = Timer::new(&lab.d);
+    let cases = if std::env::var_os("MOPMESH_CORPUS").is_some() {
+        corpus_cases()
+    } else {
+        Vec::new()
+    };
+    for layout in [SplitLayout::Compact, SplitLayout::Wide] {
+        let kernels = Kernels::new(&lab, layout, true, 256);
+        for_batches(&cases, |id, chunk, boxes, shapes, jobs| {
+            let mut src = prepare(&lab, &shapes, &jobs);
+            src.candidates = chunk.iter().map(|x| x.2).max().unwrap();
+            let (_, reference) = parallel::batch(&lab, &timer, &src, &jobs, layout, true);
+            let run = |inspect| {
+                let start = Instant::now();
+                let pair = Pair::new(&lab, &src, &jobs, layout);
+                let mut e = lab.d.create_command_encoder(&Default::default());
+                let out = pair.encode(
+                    &lab,
+                    &kernels,
+                    &mut e,
+                    Op::Difference,
+                    src.slots + 4096,
+                    None,
+                );
+                let raw = app::finish(&lab.d, &lab.q, e, &[&out.reports]);
+                let time = start.elapsed().as_secs_f64() * 1000.;
+                let column = |i: usize| {
+                    raw.as_chunks::<RESULT>()
+                        .0
+                        .iter()
+                        .flat_map(|r| r[16 * i..][..16].iter().copied())
+                        .collect::<Vec<_>>()
+                };
+                let mut record = column(3);
+                assert_eq!(record, reference[..16 * jobs.len()]);
+                if inspect {
+                    let b = &pair.bindings;
+                    parallel::append_live(
+                        &lab,
+                        layout,
+                        &mut record,
+                        &[column(1), column(2)].concat(),
+                        &column(0),
+                        [
+                            &b[6],
+                            &b[7],
+                            &b[8],
+                            &b[9],
+                            &b[10],
+                            &b[12],
+                            &out.positions,
+                            &out.indices,
+                            &out.origins,
+                        ],
+                    );
+                    if reference != record {
+                        let index = reference.iter().zip(&record).position(|(a, b)| a != b);
+                        panic!("batch {id} {layout:?} changed word {index:?}");
+                    }
+                }
+                time
+            };
+            run(true);
+            for round in 0..if boxes { 12 } else { 2 } {
+                let staged = || {
+                    parallel::batch(&lab, &timer, &src, &jobs, layout, false)
+                        .0
+                        .wall
+                };
+                let (a, b) = if (round + id) % 2 == 0 {
+                    (staged(), run(false))
+                } else {
+                    let b = run(false);
+                    (staged(), b)
+                };
+                println!("F_BATCH,{id},{layout:?},{boxes},{round},{a:.5},{b:.5}");
+            }
+        });
+    }
+}
+
+// Time an additional selection in its own submission, with fresh
+// outputs, no host inspection of the pair and no allocated neighbors.
+#[test]
+#[ignore = "strict Metal, incremental latency with a retained classification"]
+fn retained_selection() {
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    let lab = device();
+    let jobs = [PairJob::new(0, 1, 1, 1)];
+    let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
+    let src = prepare(&lab, &shapes, &jobs);
+    let kernels = Kernels::new(&lab, SplitLayout::Wide, true, 256);
+    let pair = Pair::new(&lab, &src, &jobs, kernels.layout);
+    let mut encoder = lab.d.create_command_encoder(&Default::default());
+    let first = pair.encode(&lab, &kernels, &mut encoder, OPS[0], 4096, None);
+    let reports = first.reports;
+    let raw = app::finish(&lab.d, &lab.q, encoder, &[&reports]);
+    assert_eq!(raw[53], 2);
+    for i in [0, 6, 7, 9, 10, 11] {
+        pair.bindings[i].destroy();
+    }
+    let bytes = pair.bindings[8].size() + pair.bindings[12].size() + reports.size();
+    println!("RETAINED_BYTES,{},{}", src.slots, bytes);
+    for round in 0..26 {
+        for j in 0..OPS.len() {
+            let op = OPS[(round + j) % OPS.len()];
+            let start = Instant::now();
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            let out = pair.encode(&lab, &kernels, &mut e, op, 4096, Some(&reports));
+            let words = app::finish(&lab.d, &lab.q, e, &[&out.reports]);
+            let ms = start.elapsed().as_secs_f64() * 1000.;
+            assert_eq!(words[..48], raw[..48]);
+            assert_eq!(words[53], 2);
+            assert_eq!(words[52], op as u32);
+            if op == OPS[0] {
+                assert_eq!(words, raw);
+            }
+            if round >= 5 {
+                println!("RETAINED,{},{round},{ms:.6}", op as u32);
+            }
+        }
+    }
+}

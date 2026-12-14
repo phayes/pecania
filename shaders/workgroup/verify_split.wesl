@@ -61,7 +61,10 @@ public struct Neighbors {
     links: array<vec4u,PIECES>,
 }
 
+@if(!fused_boolean)
 public alias Links = ptr<storage,array<Neighbors>,read>;
+@if(fused_boolean)
+public alias Links = ptr<storage,array<Neighbors>,read_write>;
 public const REVERSED = 0x80000000u;
 
 public fn piece_id(face: u32, piece: u32) -> u32 { return (face << 6u) | piece; }
@@ -601,7 +604,14 @@ public fn verify_scheduled(index: u32, surfaces: Prepared, prior: Refinements, f
     r.first = INVALID;
     r.second = INVALID;
     if index < arrayLength(prior) { r = (*prior)[index]; }
-    let capacity = arrayLength(faces)/max(1u,arrayLength(prior));
+    return verify_faces(index,arrayLength(prior),surfaces,r,faces,output,striped,early,ctx);
+}
+
+public fn verify_faces(index: u32, jobs: u32, surfaces: Prepared, prior: RefinementReport, faces: Splits,
+        output: ptr<storage,array<Neighbors>,read_write>, striped: bool, early: bool,
+        ctx: WorkgroupContext) -> RefinementReport {
+    var r = prior;
+    let capacity = arrayLength(faces)/max(1u,jobs);
     var fault = 0u;
     var escaped = INVALID;
     var na = 0u;

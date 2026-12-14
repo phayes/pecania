@@ -946,6 +946,19 @@ pub(super) fn link_example(name: &str, read_only: bool) -> String {
     }
     let mut compiler = wesl::Compiler::default();
     compiler.options.features.set("mesh_read_only", read_only);
+    if name == "workgroup_fused" {
+        for feature in [
+            "fused_boolean",
+            "deferred_quality",
+            "packed_split",
+            "path_split",
+            "wide_split",
+            "linked_only",
+            "local_links",
+        ] {
+            compiler.options.features.set(feature, true);
+        }
+    }
     compiler
         .with_resolver(resolver)
         .compile_module(&format!("package::{name}").parse().unwrap())

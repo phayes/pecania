@@ -60,7 +60,16 @@ fn evidence(lab: &Lab, pair: &PreparedPair) -> Vec<u32> {
     let (faces, raw) = raw.split_at(pair.faces().size() as usize / 4);
     let (links, raw) = raw.split_at(pair.links().size() as usize / 4);
     let (labels, sides) = raw.split_at(pair.labels().size() as usize / 4);
-    let layout = pair.layout();
+    live_rows(pair.layout(), faces, links, labels, sides)
+}
+
+fn live_rows(
+    layout: SplitLayout,
+    faces: &[u32],
+    links: &[u32],
+    labels: &[u32],
+    sides: &[u32],
+) -> Vec<u32> {
     let stride = layout.face_bytes() as usize / 4;
     let mut record = vec![];
     for (i, row) in faces.chunks_exact(stride).enumerate() {

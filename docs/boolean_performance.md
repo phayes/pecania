@@ -295,3 +295,74 @@ The production rerun measured 24.16 ms Fast (23.82–25.72) and
 116.38 ms Verified (115.60–118.99). The diagnostic walk handled
 all 187 cut faces including the 31-corner face when allowed to
 repair against the recorded incident triangles.
+
+## One dispatch in a caller's shader
+
+Run `profile::fusion::fused_profile` on strict Metal. The
+[workgroup entry point](boolean_dispatch.md) builds its first
+indexed result in one dispatch. For four results, make three
+additional selection dispatches against the retained pair, each
+with separate output storage. Use one submission. Compare the
+staged Rust pipeline with its independent stage widths. Include
+fresh plans and blocking readbacks, 272 bytes per fused output
+including all stage reports and a sampled vertex versus the
+64-byte terminal report per staged output. The staged harness
+also records timestamps, resolved outside the wall timer.
+
+Before timing, compare active split rows, links, labels, sides,
+candidate IDs, classification, origins, indices, positions,
+vertex and triangle counts and terminal reports for all four
+operations. Require the staged meshes to pass the independent
+checks. Then run two rotating blocks with two warmups and seven
+measurements per configuration, reversing the second block.
+Medians in milliseconds on bunny and teapot follow.
+
+| Schedule | Fast one | Fast four | Verified one | Verified four |
+|---|---:|---:|---:|---:|
+| Staged | 24.24 | 26.68 | 117.24 | 119.57 |
+| Fused, 64 lanes | 48.34 | 54.31 | 331.64 | 332.57 |
+| Fused, 128 lanes | 33.27 | 36.46 | 201.78 | 201.89 |
+| Fused, 256 lanes | 24.61 | 26.55 | 132.71 | 134.63 |
+
+The staged Fast difference ranged from 23.73 to 24.84 ms and
+the fused 256-lane version from 24.22 to 55.19 ms. Both block
+medians favored staged on one. Fast four was close. Fusion costs
+more for Verified. For compact boxes, one Fast difference took
+2.44 ms staged and 2.14–2.20 across the fused widths. Preparing
+both fused pipelines, including WESL linking, took 4.66–5.56
+seconds on the initial run. Precompile and reuse the pipelines.
+
+Run `profile::fusion::fused_batches` to compare 256-lane Fast
+against the staged reference on 134 placements. The sum of the
+17 two-run means was 535 versus 552 ms compact and 647 versus
+684 ms wide (staged then fused). For 32 box jobs, medians of 12
+runs were 4.66 versus 5.87 ms compact and 4.66 versus 6.31 wide.
+Fused and staged matched all reports and live records at both
+layouts, including refusals. Offer fusion for composition. Keep
+the staged Rust defaults.
+
+### Selecting again
+
+The first comparison above retained neighbors. The final single-slot
+entry point releases them after classification. The
+`profile::fusion::retained_selection` test destroys the candidate,
+cut, job, label, neighbor and temporary buffers. For 2,150 wide face
+slots, the example keeps 4,773,272 bytes of faces, sides and first
+report in addition to the immutable descriptors. This saves
+2,029,600 bytes of neighbors. In an isolated repeat at 256 lanes,
+with a Fast pair, each additional operation gets fresh storage, a
+submission and blocking report readback. Rotate all four, warm up
+five times, then measure 21 times each.
+
+| Additional selection | Median ms | Range ms |
+|---|---:|---:|
+| A minus B | 1.02 | 0.95–1.22 |
+| B minus A | 0.97 | 0.93–1.40 |
+| Union | 1.29 | 1.22–1.42 |
+| Intersection | 0.74 | 0.68–0.84 |
+
+These are incremental costs. The initial operation still pays for
+preparing the pair. The final entry points passed the same output
+and batch comparisons. `fused_boxes` covers refusals, slot identity,
+stale captures and reuse after scratch poisoning at all three widths
+and both layouts in both modes.

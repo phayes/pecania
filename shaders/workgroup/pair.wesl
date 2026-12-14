@@ -33,7 +33,10 @@ public struct PairReport {
 }
 
 public alias Reports = ptr<storage,array<PairReport>,read>;
+@if(!fused_boolean)
 public alias Candidates = ptr<storage,array<vec2u>,read>;
+@if(fused_boolean)
+public alias Candidates = ptr<storage,array<vec2u>,read_write>;
 
 public fn certified(d: PreparedDesc, cert: SolidReport) -> bool {
     if d.status == EMPTY && d.capture.faces == 0u {

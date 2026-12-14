@@ -1,6 +1,8 @@
 // Dispatch once per output mesh. XOR has two slots for each job.
 // Both workgroups make the same whole-job decision about joining.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
+@if(fused_boolean)
+import super::stripe::stripe;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
@@ -79,7 +81,10 @@ fn needs_split(r: ClassificationReport, faces: Splits, links: Links, lane: u32,
 fn choose(r: ClassificationReport, faces: Splits, sides: Sides, op: u32, lane: u32,
           ids: Output, emit: bool, start: u32) -> u32 {
     var n = 0u;
-    for (var i = lane; i < r.faces_a+r.faces_b; i += WORKGROUP_SIZE) {
+    @if(fused_boolean) let rows = stripe(lane,r.faces_a+r.faces_b);
+    @if(fused_boolean) let range = vec3u(rows.first,rows.end,rows.step);
+    @if(!fused_boolean) let range = vec3u(lane,r.faces_a+r.faces_b,WORKGROUP_SIZE);
+    for (var i = range.x; i < range.y; i += range.z) {
         let row = r.base+i;
         for (var k = 0u; k < (*faces)[row].count; k++) {
             let s = (*sides)[row*PIECES+k];
@@ -94,23 +99,41 @@ fn choose(r: ClassificationReport, faces: Splits, sides: Sides, op: u32, lane: u
 
 public fn select_faces(index: u32, surfaces: Prepared, prior: Classifications, faces: Splits,
     links: Links, sides: Sides, params: Selection, ids: Output, ctx: WorkgroupContext) -> BooleanReport {
+    let job = select(index,index/2u,params.operation == XOR);
+    var r: ClassificationReport;
+    if job < arrayLength(prior) { r = (*prior)[job]; }
+    let rows = min(arrayLength(faces),min(arrayLength(links),arrayLength(sides)/PIECES));
+    let out = check_selection(index,job,arrayLength(prior),surfaces,r,rows,params,ids);
+    var split = 0u;
+    var visits = 0u;
+    if out.status == SELECTED && params.operation == XOR {
+        split = u32(needs_split(r,faces,links,ctx.index,&visits));
+    }
+    let divide = reduce_sum_u32(split,ctx);
+    let over = reduce_sum_u32(u32(visits > 262144u),ctx);
+    return emit_selection(index,out,r,faces,sides,ids,divide,over,ctx);
+}
+
+// Single-slot selections no longer need neighbors after classification.
+@if(fused_boolean)
+public fn select_classified(index: u32, jobs: u32, surfaces: Prepared, r: ClassificationReport,
+    faces: Splits, sides: Sides, params: Selection, ids: Output, ctx: WorkgroupContext) -> BooleanReport {
+    let rows = min(arrayLength(faces),arrayLength(sides)/PIECES);
+    let out = check_selection(index,index,select(0u,jobs,params.operation < XOR),surfaces,r,rows,params,ids);
+    return emit_selection(index,out,r,faces,sides,ids,0u,0u,ctx);
+}
+
+fn check_selection(index: u32, job: u32, jobs: u32, surfaces: Prepared, r: ClassificationReport,
+        rows: u32, params: Selection, ids: Output) -> BooleanReport {
     var out: BooleanReport;
     out.status = RESOURCE;
     out.capacity = params.capacity;
     out.operation = params.operation;
-    let both = params.operation == XOR;
-    let job = select(index,index/2u,both);
-    let second = both && (index & 1u) != 0u;
-    var r: ClassificationReport;
-    var split = 0u;
-    var visits = 0u;
     let cap = params.capacity;
     let first = index*cap;
-    if job < arrayLength(prior) && params.operation >= UNION && params.operation <= XOR &&
+    if job < jobs && params.operation >= UNION && params.operation <= XOR &&
         cap != 0u && index <= INVALID/cap && attribute_rows_fit(first,cap,arrayLength(ids)) {
-        r = (*prior)[job];
         out.job = r.job;
-        let rows = min(arrayLength(faces),min(arrayLength(links),arrayLength(sides)/PIECES));
         if r.status != CLASSIFIED { out.status = NO_PAIR; }
         else if !pair_current(r.job,surfaces) { out.status = STALE; }
         else if attribute_rows_fit(r.base,r.faces_a+r.faces_b,rows) {
@@ -118,12 +141,19 @@ public fn select_faces(index: u32, surfaces: Prepared, prior: Classifications, f
             out.source_base = r.base;
             out.faces_a = r.faces_a;
             out.faces_b = r.faces_b;
-            if both { split = u32(needs_split(r,faces,links,ctx.index,&visits)); }
         }
     }
-    let divide = reduce_sum_u32(split,ctx);
-    let over = reduce_sum_u32(u32(visits > 262144u),ctx);
-    var op = params.operation;
+    return out;
+}
+
+fn emit_selection(index: u32, request: BooleanReport, r: ClassificationReport, faces: Splits,
+    sides: Sides, ids: Output, divide: u32, over: u32, ctx: WorkgroupContext) -> BooleanReport {
+    var out = request;
+    let cap = out.capacity;
+    let first = index*cap;
+    let both = out.operation == XOR;
+    let second = both && (index & 1u) != 0u;
+    var op = out.operation;
     if both && divide != 0u { op = select(DIFFERENCE,REVERSE_DIFFERENCE,second); }
     let active_slot = !second || divide != 0u;
     var n = 0u;

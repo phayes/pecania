@@ -10,7 +10,10 @@ import super::projection::Surface;
 import super::intersection::{CutVertex,TriangleCut,triangle_cut,CUT_POINT,CUT_SEGMENT,CUT_AREA,CUT_UNRESOLVED};
 import super::pair::{PairReport,Reports,Candidates,pair_current,CANDIDATES,INTERSECTIONS,STALE,RANGE,RESOURCE};
 
+@if(!fused_boolean)
 public alias Cuts = ptr<storage,array<TriangleCut>,read>;
+@if(fused_boolean)
+public alias Cuts = ptr<storage,array<TriangleCut>,read_write>;
 
 // Two bits of kind and 30 bits of original mesh-local ID. A missing
 // side will identify a vertex off the intersection in corefinement.
@@ -47,8 +50,16 @@ public fn construct_cuts(index: u32, surfaces: Prepared, triangles: Surface,
     var r: PairReport;
     r.status = RESOURCE;
     r.first_unresolved = INVALID;
-    var fault = 0u;
     if index < arrayLength(prior) { r = (*prior)[index]; }
+    return construct_candidates(index,surfaces,triangles,r,pairs,capacity,features,cuts,ctx);
+}
+
+public fn construct_candidates(index: u32, surfaces: Prepared, triangles: Surface,
+        candidates: PairReport, pairs: Candidates, capacity: u32,
+        features: ptr<storage,array<FaceFeatures>,read>,
+        cuts: ptr<storage,array<TriangleCut>,read_write>, ctx: WorkgroupContext) -> PairReport {
+    var r = candidates;
+    var fault = 0u;
     // A final report cannot authorize this pass. Preserve only the
     // known refusals from candidate generation.
     if r.status != CANDIDATES && (r.status < STALE || r.status > RESOURCE) {

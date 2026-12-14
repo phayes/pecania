@@ -9,6 +9,11 @@ For dense cuts, [choose a wider split or a GPU retry](boolean_width.md).
 For large spatially ordered pairs, [adaptive verification](boolean_adaptive.md)
 can reduce the cost of checking the split. These choices are independent.
 
+For a caller-owned workgroup shader, [construct and consume the mesh
+in one dispatch](boolean_dispatch.md). Keep the classification for
+subsequent selections. The staged Rust path below supports the same
+reuse with fewer bindings per pass.
+
 ## Record the passes
 
 ```rust

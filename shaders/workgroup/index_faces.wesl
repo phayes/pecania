@@ -21,13 +21,21 @@ fn at(faces: Splits, origins: Origins, start: u32, base: u32, i: u32) -> Corner 
 public fn index_faces(index: u32, prior: Reports, faces: Splits, origins: Origins, temp: Scratch,
     positions: ptr<storage,array<vec4f>,read_write>, indices: ptr<storage,array<u32>,read_write>,
     counts: ptr<storage,array<vec2u>,read_write>, ctx: WorkgroupContext) -> BooleanReport {
+    var input_report: BooleanReport;
+    if index < arrayLength(prior) { input_report = (*prior)[index]; }
+    return index_selection(index,arrayLength(prior),input_report,faces,origins,temp,positions,indices,counts,ctx);
+}
+
+public fn index_selection(index: u32, jobs: u32, prior: BooleanReport, faces: Splits, origins: Origins,
+    temp: Scratch, positions: ptr<storage,array<vec4f>,read_write>, indices: ptr<storage,array<u32>,read_write>,
+    counts: ptr<storage,array<vec2u>,read_write>, ctx: WorkgroupContext) -> BooleanReport {
     var r: BooleanReport;
     r.status = RESOURCE;
-    let cap = arrayLength(origins)/max(1u,arrayLength(prior));
+    let cap = arrayLength(origins)/max(1u,jobs);
     let first = index*cap;
     var n = 0u;
-    if index < arrayLength(prior) {
-        r = (*prior)[index];
+    if index < jobs {
+        r = prior;
         if index >= arrayLength(counts) { r.status = RESOURCE; }
         else if r.status == SELECTED {
             if r.capacity != cap || r.faces > cap || cap == 0u ||

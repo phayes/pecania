@@ -58,7 +58,10 @@ public struct FaceSplit {
     reserved: u32,
 }
 
+@if(!fused_boolean)
 public alias Splits = ptr<storage,array<FaceSplit>,read>;
+@if(fused_boolean)
+public alias Splits = ptr<storage,array<FaceSplit>,read_write>;
 
 public fn corner_key(c: Corner) -> vec2u {
     return vec2u(c.a,c.b);

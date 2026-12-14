@@ -2,7 +2,7 @@
 use super::super::super::differences::{corpus_cases, for_batches};
 use super::*;
 
-fn batch(
+pub(super) fn batch(
     lab: &Lab,
     timer: &Timer,
     src: &Operands,
@@ -39,72 +39,105 @@ fn batch(
     let mut record = app::finish(&lab.d, &lab.q, e, &[mesh.reports()]);
     let sample = timer.stop(lab, start, false);
     if inspect {
-        let stride = layout.face_bytes() as usize / 4;
-        let offset = layout.corners() as usize * 8;
         let reports = read(lab, &[split.reports(), pair.reports()]);
-        let faces = read(lab, &[split.faces()]);
-        let links = read(lab, &[split.links()]);
-        let labels = read(lab, &[pair.labels()]);
-        let sides = read(lab, &[pair.sides()]);
         let cut_reports = read(lab, &[cuts.reports()]);
-        let candidates = read(lab, &[cuts.faces()]);
-        let contacts = read(lab, &[cuts.cuts()]);
-        let positions = read(lab, &[mesh.positions()]);
-        let indices = read(lab, &[mesh.triangles()]);
-        let origins = read(lab, &[mesh.origins()]);
-        record.extend_from_slice(&reports);
-        record.extend_from_slice(&cut_reports);
-        for j in 0..jobs.len() {
-            let c = &cut_reports[16 * j..][..16];
-            if c[4] == 2 {
-                // INTERSECTIONS
-                for i in c[6] as usize..(c[6] + c[5]) as usize {
-                    record.extend_from_slice(&candidates[2 * i..][..2]);
-                    // Six 20-word vertices, then count, kind and
-                    // coplanarity. Exclude unused vertices and padding.
-                    let cut = &contacts[124 * i..][..124];
-                    record.extend_from_slice(&cut[120..123]);
-                    record.extend_from_slice(&cut[..20 * cut[120] as usize]);
-                }
+        append_live(
+            lab,
+            layout,
+            &mut record,
+            &reports,
+            &cut_reports,
+            [
+                cuts.faces(),
+                cuts.cuts(),
+                split.faces(),
+                split.links(),
+                pair.labels(),
+                pair.sides(),
+                mesh.positions(),
+                mesh.triangles(),
+                mesh.origins(),
+            ],
+        );
+    }
+    (sample, record)
+}
+
+pub(super) fn append_live(
+    lab: &Lab,
+    layout: SplitLayout,
+    record: &mut Vec<u32>,
+    reports: &[u32],
+    cut_reports: &[u32],
+    buffers: [&wgpu::Buffer; 9],
+) {
+    let stride = layout.face_bytes() as usize / 4;
+    let offset = layout.corners() as usize * 8;
+    let [
+        candidates,
+        contacts,
+        faces,
+        links,
+        labels,
+        sides,
+        positions,
+        indices,
+        origins,
+    ] = buffers.map(|b| read(lab, &[b]));
+    let count = cut_reports.len() / 16;
+    assert_eq!(record.len(), 16 * count);
+    assert_eq!(reports.len(), 32 * count);
+    record.extend_from_slice(reports);
+    record.extend_from_slice(cut_reports);
+    for j in 0..count {
+        let c = &cut_reports[16 * j..][..16];
+        if c[4] == 2 {
+            // INTERSECTIONS
+            for i in c[6] as usize..(c[6] + c[5]) as usize {
+                record.extend_from_slice(&candidates[2 * i..][..2]);
+                // Six 20-word vertices, then count, kind and
+                // coplanarity. Exclude unused vertices and padding.
+                let cut = &contacts[124 * i..][..124];
+                record.extend_from_slice(&cut[120..123]);
+                record.extend_from_slice(&cut[..20 * cut[120] as usize]);
             }
-            let result = BooleanReport::from_bytes_with_layout(
-                bytemuck::cast_slice(&record[16 * j..][..16]),
-                layout,
-            )
-            .unwrap();
-            if result.status == Status::Indexed {
-                let base = j * result.capacity as usize;
-                record.extend_from_slice(&positions[12 * base..][..4 * result.vertices as usize]);
-                record.extend_from_slice(&indices[3 * base..][..3 * result.faces as usize]);
-                record.extend_from_slice(&origins[base..][..result.faces as usize]);
-            }
-            let r = RefinementReport::from_bytes_with_layout(
-                bytemuck::cast_slice(&reports[16 * j..][..16]),
-                layout,
-            )
-            .unwrap();
-            let ready = reports[16 * (jobs.len() + j) + 4] == 1;
-            if r.status != R::Linked {
-                assert!(!ready);
-                assert_eq!(r.pieces, [0, 0]);
-                continue;
-            }
-            for i in r.base..r.base + r.faces[0] + r.faces[1] {
-                let row = &faces[i as usize * stride..][..stride];
-                let n = row[stride - 3] as usize;
-                let first = i as usize * layout.pieces() as usize;
-                record.extend_from_slice(&row[stride - 4..]);
-                record.extend_from_slice(&row[..8 * row[stride - 4] as usize]);
-                record.extend_from_slice(&row[offset..][..4 * n]);
-                record.extend_from_slice(&links[4 * first..][..4 * n]);
-                if ready {
-                    record.extend_from_slice(&labels[first..][..n]);
-                    record.extend_from_slice(&sides[first..][..n]);
-                }
+        }
+        let result = BooleanReport::from_bytes_with_layout(
+            bytemuck::cast_slice(&record[16 * j..][..16]),
+            layout,
+        )
+        .unwrap();
+        if result.status == Status::Indexed {
+            let base = j * result.capacity as usize;
+            record.extend_from_slice(&positions[12 * base..][..4 * result.vertices as usize]);
+            record.extend_from_slice(&indices[3 * base..][..3 * result.faces as usize]);
+            record.extend_from_slice(&origins[base..][..result.faces as usize]);
+        }
+        let r = RefinementReport::from_bytes_with_layout(
+            bytemuck::cast_slice(&reports[16 * j..][..16]),
+            layout,
+        )
+        .unwrap();
+        let ready = reports[16 * (count + j) + 4] == 1;
+        if r.status != R::Linked {
+            assert!(!ready);
+            assert_eq!(r.pieces, [0, 0]);
+            continue;
+        }
+        for i in r.base..r.base + r.faces[0] + r.faces[1] {
+            let row = &faces[i as usize * stride..][..stride];
+            let n = row[stride - 3] as usize;
+            let first = i as usize * layout.pieces() as usize;
+            record.extend_from_slice(&row[stride - 4..]);
+            record.extend_from_slice(&row[..8 * row[stride - 4] as usize]);
+            record.extend_from_slice(&row[offset..][..4 * n]);
+            record.extend_from_slice(&links[4 * first..][..4 * n]);
+            if ready {
+                record.extend_from_slice(&labels[first..][..n]);
+                record.extend_from_slice(&sides[first..][..n]);
             }
         }
     }
-    (sample, record)
 }
 
 #[test]

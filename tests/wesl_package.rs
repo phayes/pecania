@@ -100,6 +100,38 @@ fn downstream_shader_can_link_packaged_library() {
     }
 }
 
+#[test]
+fn caller_owned_booleans_link_with_both_layouts_and_verifiers() {
+    for wide in [false, true] {
+        for fast in [false, true] {
+            let mut resolver = wesl::resolver::StandardResolver::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/examples/shaders"
+            ));
+            for package in mopmesh::shader_packages() {
+                resolver.add_package(package);
+            }
+            let mut compiler = wesl::Compiler::default();
+            for feature in [
+                "fused_boolean",
+                "deferred_quality",
+                "packed_split",
+                "path_split",
+            ] {
+                compiler.options.features.set(feature, true);
+            }
+            compiler.options.features.set("wide_split", wide);
+            compiler.options.features.set("linked_only", fast);
+            compiler.options.features.set("local_links", fast);
+            let compiled = compiler
+                .with_resolver(resolver)
+                .compile_module(&"package::workgroup_fused".parse().unwrap())
+                .unwrap();
+            validate(&compiled.to_string());
+        }
+    }
+}
+
 fn compile_consumer(name: &str, read_only: bool) -> String {
     let mut resolver = wesl::resolver::StandardResolver::new(concat!(
         env!("CARGO_MANIFEST_DIR"),

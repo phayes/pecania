@@ -1,0 +1,111 @@
+// One workgroup, one pair. Use the fused_boolean WESL feature to
+// bind intermediate arrays read-write throughout the caller's shader.
+// All lanes call each function together on identical arguments.
+import workgroup::context::WorkgroupContext;
+import super::prepared::{Prepared,Nodes,FaceFeatures};
+import super::projection::Surface;
+import super::solid::Solids;
+import super::pair::{PairJob,PairReport,Candidates};
+import super::candidates::{PairLimits,pair_candidates};
+import super::cuts::{Cuts,construct_candidates};
+import super::split_face::Splits;
+import super::corefine::{RefinementReport,split_intersections};
+import super::verify_split::{Links,verify_faces};
+import super::classification::{ClassificationReport,classify_faces,Sides,CLASSIFIED};
+import super::selection::{Selection,select_classified};
+import super::boolean::{Origins,BooleanReport};
+import super::index_faces::index_selection;
+
+public struct Pair {
+    cuts: PairReport,
+    refinement: RefinementReport,
+    classification: ClassificationReport,
+}
+
+public struct Result {
+    pair: Pair,
+    mesh: BooleanReport,
+}
+
+alias Jobs = ptr<storage,array<PairJob>,read>;
+alias Features = ptr<storage,array<FaceFeatures>,read>;
+alias Words = ptr<storage,array<u32>,read_write>;
+alias Scratch = ptr<storage,array<atomic<u32>>,read_write>;
+alias Positions = ptr<storage,array<vec4f>,read_write>;
+alias Counts = ptr<storage,array<vec2u>,read_write>;
+
+// Replicate the staged lane-zero publication without a report buffer.
+// A uniform load also lets the caller put collectives under the returned
+// status check. The workgroup context and all writes belong to one pair.
+var<workgroup> result: Result;
+
+// Phase transitions transfer reports by value. Every producer
+// completes its storage writes before the next phase reads them.
+// Never use row contents as authorization after a refusal.
+@if(fused_boolean)
+public fn prepare_pair(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Surface,
+        features: Features, nodes: Nodes, checks: Solids, limits: PairLimits,
+        ids: Candidates, cuts: Cuts, faces: Splits, links: Links,
+        labels: Words, temp: Scratch, sides: Sides, ctx: WorkgroupContext) -> Pair {
+    let count = arrayLength(jobs);
+    let found = pair_candidates(index,jobs,surfaces,triangles,nodes,checks,limits,ids,ctx);
+    if ctx.index == 0u { result.pair.cuts = found; }
+    storageBarrier();
+    let candidates = workgroupUniformLoad(&result.pair.cuts);
+    let pair = construct_candidates(index,surfaces,triangles,candidates,ids,limits.capacity,features,cuts,ctx);
+    if ctx.index == 0u { result.pair.cuts = pair; }
+    storageBarrier();
+    let resolved = workgroupUniformLoad(&result.pair.cuts);
+    let split = split_intersections(index,count,surfaces,triangles,features,resolved,ids,cuts,faces,ctx);
+    if ctx.index == 0u { result.pair.refinement = split; }
+    storageBarrier();
+    let split_report = workgroupUniformLoad(&result.pair.refinement);
+    let verified = verify_faces(index,count,surfaces,split_report,faces,links,true,true,ctx);
+    if ctx.index == 0u { result.pair.refinement = verified; }
+    storageBarrier();
+    let verified_report = workgroupUniformLoad(&result.pair.refinement);
+    let classified = classify_faces(index,count,surfaces,verified_report,faces,links,labels,temp,sides,ctx);
+    if ctx.index == 0u { result.pair.classification = classified; }
+    storageBarrier();
+    return workgroupUniformLoad(&result.pair);
+}
+
+// Restrict this entry point to one materialized output per input pair.
+// The staged XOR convention may need two output slots. Keep the counts
+// and reports authoritative, even on a failed reuse of the same slot.
+@if(fused_boolean)
+public fn select_pair(index: u32, count: u32, surfaces: Prepared,
+        prior: ClassificationReport, faces: Splits, sides: Sides,
+        selection: Selection, origins: Origins, scratch: Scratch, positions: Positions,
+        indices: Words, counts: Counts, ctx: WorkgroupContext) -> BooleanReport {
+    let stride = arrayLength(faces)/max(1u,count);
+    let matches = prior.status != CLASSIFIED ||
+        (prior.base == index*stride && prior.capacity == stride &&
+         prior.faces_a <= stride && prior.faces_b <= stride-prior.faces_a);
+    let valid = matches &&
+        selection.capacity <= 65536u && selection.capacity == arrayLength(origins)/max(1u,count);
+    // An empty job range follows the ordinary resource failure path,
+    // without silently changing the operation reported to the caller.
+    let choice = select_classified(index,select(0u,count,valid),surfaces,prior,faces,
+        sides,selection,origins,ctx);
+    if ctx.index == 0u { result.mesh = choice; }
+    storageBarrier();
+    let selected = workgroupUniformLoad(&result.mesh);
+    let mesh = index_selection(index,count,selected,faces,origins,scratch,positions,indices,counts,ctx);
+    if ctx.index == 0u { result.mesh = mesh; }
+    storageBarrier();
+    return workgroupUniformLoad(&result.mesh);
+}
+
+@if(fused_boolean)
+public fn mesh_boolean(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Surface,
+        features: Features, nodes: Nodes, checks: Solids, limits: PairLimits,
+        ids: Candidates, cuts: Cuts, faces: Splits, links: Links, labels: Words,
+        temp: Scratch, sides: Sides, selection: Selection, origins: Origins, scratch: Scratch,
+        positions: Positions, indices: Words, counts: Counts, ctx: WorkgroupContext) -> Result {
+    let pair = prepare_pair(index,jobs,surfaces,triangles,features,nodes,checks,limits,
+        ids,cuts,faces,links,labels,temp,sides,ctx);
+    let mesh = select_pair(index,arrayLength(jobs),surfaces,pair.classification,faces,sides,
+        selection,origins,scratch,positions,indices,counts,ctx);
+    return Result(pair,mesh);
+}

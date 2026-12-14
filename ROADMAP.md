@@ -1019,12 +1019,11 @@ was 3.66 ms. MopMesh Fast took 190.41 ms. Treat 10 ms as an intermediate
 milestone. [Remeasure both on the same machine](docs/roadmap_boolean_corefinement.md#beating-cgal)
 and report Fast, Verified and batch throughput separately.
 
-**Support two ways to compose Booleans.** Provide a callable WESL
-function for a complete indexed result inside a caller's workgroup
-in one dispatch. Let callers who want multiple results keep a
-prepared pair and select again without repeating intersection,
-subdivision or classification. Test fusion alongside workgroup
-scheduling, even while the single-result target is still out of reach.
+**Support two ways to compose Booleans.** [One WESL call](docs/boolean_dispatch.md)
+now produces a complete indexed result inside a caller's workgroup
+in one dispatch. A retained pair supports multiple selections without
+repeating intersection, subdivision or classification. Continue to
+compare the two schedules as the geometry algorithms change.
 
 **Build the neighbors as we split the mesh.** Keep the prepared inputs,
 consistent feature identities and reusable pair data. Replace

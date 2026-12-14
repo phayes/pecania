@@ -1,0 +1,122 @@
+# One Boolean dispatch or a retained pair
+
+Use the [caller-owned WESL example](../examples/shaders/workgroup_fused.wesl)
+to construct and consume an indexed Boolean in one dispatch. One
+linear workgroup owns one ordered pair of **already prepared** solid
+snapshots. Candidate traversal, cut construction, subdivision, linking
+or verification, classification, selection and indexing all run
+inside the call. No host intervention or other workgroup is needed.
+The example reads the position at the first output index before
+returning, including when another lane wrote the vertex.
+
+For repeated operations, keep a prepared pair. The first call returns
+its classification even if the selected mesh needed a larger capacity.
+The example's `select_again` entry point uses the same pair later.
+From Rust the existing [staged API](mesh_booleans.md#record-the-passes)
+also shares one `PreparedPair` between multiple `construct` calls.
+Keep the staged path for XOR, tolerance cleanup, early seam matching,
+adaptive retry and devices with fewer bindings.
+
+## Call inside your own shader
+
+Link [the fusion module](../shaders/workgroup/fusion.wesl) with
+`fused_boolean`. This feature gives intermediate storage pointers
+read-write access within the shader. Compile the existing read-only
+consumers separately. Use `deferred_quality`, `packed_split` and
+`path_split` for the measured production split. Add `wide_split` for
+32 corners per source triangle. Compact supports 24. The default
+verifier checks independent contacts. To omit them explicitly use
+`linked_only` and `local_links` together. This faster choice can
+miss an invalid embedding. Neither mode validates the final solid.
+
+```wgsl
+// In a caller's compute entry point. Declarations are in the example.
+let r = mesh_boolean(group.x, &jobs, &surfaces, &triangles, &features,
+    &nodes, &checks, options.limits, &ids, &cuts, &faces, &links,
+    &labels, &temp, &sides, options.selection, &origins, &scratch,
+    &positions, &indices, &counts, ctx);
+if r.mesh.status == INDEXED {
+    // All lanes can now access the live output.
+}
+```
+
+All lanes call together with the same job index, options and bindings.
+Supply the current workgroup context with at least one free scratch
+word per lane. All arrays occupy disjoint storage. Each job has its
+own candidate, face and output ranges. Keep the same capacities across
+the batch. Storage barriers order handoffs within the group. Lane zero
+publishes each stage's report to workgroup memory, followed by a
+uniform load. No group can read a neighbor's result in this dispatch.
+
+Call `prepare_pair` alone to defer the operation choice. It takes
+the arguments through `sides` followed by `ctx`. To select in this or
+a later dispatch, supply the original slot, job count, live descriptors,
+the corresponding `pair.classification`, faces and sides to
+`select_pair`, followed by the output arguments starting at
+`options.selection`. Change the operation and output capacity freely.
+Bind fresh output storage to keep earlier results. If replacing a
+result, finish all group reads of that storage before writing it again.
+
+Use the same immutable capture, pair allocation, feature flags and
+layout across selections. The descriptor epochs and split base are
+checked. A matching epoch cannot identify a different allocation.
+Preparing into the same face or side storage invalidates every
+previous report for it, even if the new preparation fails. After
+changing either source or placement, rebuild the pair.
+
+## Sizes and limits
+
+The [Metal test](../tests/support/seam/batch/corpus/fusion.rs) requests
+20 storage bindings per compute stage for the first dispatch. The
+second entry point uses 11, including one for the original reports
+and one for its own. Each uses automatic pipeline layout. The example
+has two entry points with different bindings. Supply
+[the strict pipeline options](numerical_contract.md#compile-a-custom-pipeline).
+For width W equal to 64, 128 or 256, allow 48 + 4W bytes for scratch
+and broadcast, 4,096 for the splitter and 256 for report handoffs.
+Fast local linking adds 8,192 bytes. The total at W = 256 is 13,616
+bytes Fast and 5,424 Verified, before any caller additions. Account
+for the additional memory used by the caller's kernel.
+
+Use N jobs, C candidate slots per job, F combined source face slots
+per job and M output triangles per job. Use nonzero bindings and
+1 ≤ M ≤ 65,536. Use P = 43 for compact or 59 for wide. All counts
+and ranges must fit in `u32` and in the device binding limit.
+
+| Bindings in example | Required size in bytes |
+|---|---:|
+| 0, jobs | 16N |
+| 1–5, prepared data | Use the matching descriptors, triangle, feature, BVH and solid buffers |
+| 6, 7, candidate IDs and cuts | 8NC and 496NC |
+| 8, split faces | 1,472NF compact or 1,984NF wide |
+| 9, links | 16NFP |
+| 10–12, labels, temporary, sides | 4NFP each |
+| 13, 14, origins and indexing scratch | 4NM and 16NM |
+| 15, 16, positions and indices | 48NM and 12NM |
+| 17, vertex and face counts | 8N |
+| 18, shared options | 16 |
+| 19, 20, first and subsequent reports | 272N each |
+
+After construction, keep 1, 8, 12 and the classification row per
+job for later selection. This costs 1,644NF + 64N bytes compact
+or 2,220NF + 64N wide, excluding existing descriptors. The neighbor
+buffer can be released. Keep any original attributes needed for
+transfer. The example retains the entire first report. Bind it
+read-write at 19 even though selection only reads it. Supply a
+separate writable report at 20. Each record
+has four 64-byte rows for cuts, refinement, classification and mesh,
+then a 16-byte position. The output indices are slot-local. The
+first position and index elements of slot i are both at 3iM.
+
+Options contain C, visits per lane per BVH walk (normally 262,144),
+operation and M. Use 1 for union, 2 for intersection, 3 for A minus B
+and 4 for B minus A. Only `INDEXED` authorizes geometry. A successful
+empty mesh has zero counts. On failure the counts are cleared where
+bound, and prior payload bytes are invalid. Inspect the preceding
+rows for the first failure. Capacity exhaustion during selection
+leaves an otherwise usable classification. An earlier failure
+requires a new preparation. Per-lane admission limits mean a job
+may require a wider group to complete.
+
+The [timings](boolean_performance.md) compare the same resident
+operands and all four outputs. The fused route is opt-in.

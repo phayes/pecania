@@ -42,7 +42,10 @@ public struct BooleanReport {
 }
 
 public alias Reports = ptr<storage,array<BooleanReport>,read>;
+@if(!fused_boolean)
 public alias Origins = ptr<storage,array<u32>,read>;
+@if(fused_boolean)
+public alias Origins = ptr<storage,array<u32>,read_write>;
 
 fn member(op: u32, a: bool, b: bool) -> bool {
     switch op {

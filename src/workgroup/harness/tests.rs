@@ -1204,6 +1204,7 @@ fn flat_export_wgsl() {
         ("workgroup_prepared", false),
         ("workgroup_curves", false),
         ("workgroup_boolean", false),
+        ("workgroup_fused", false),
         ("workgroup_indexed", false),
         ("workgroup_mesh_checks", false),
         ("workgroup_sign_comparison", false),
