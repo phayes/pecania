@@ -3123,3 +3123,19 @@ part of a build, so use the repeat to judge the cost.
 Use the paired edges as the starting point for additional topology
 checks. Keep frame quality independently selectable. A full fallback
 and recovery on unsupported jobs are outside these measurements.
+
+### Compare rounded exports and diagnose refusals
+
+The [native comparison](boolean_one_shot_study.md) checks 3,216
+indexed outputs against the same six solid flags and separate frame
+quality check. All six native configurations returned 536 meshes.
+Between 534 and 535 per configuration passed all six solid checks
+at `f32`. Between 243 and 396 passed frame quality as well. Face
+identity and coordinate conversion affect the comparison.
+
+The wide ranked Fast control declined 21 of 134 pairs. The
+[per-face trace](boolean_one_shot_study.md#why-wide-fast-declined-21-pairs)
+found 19 first failures at the row capacity and two turned children
+after rounding. Only 40 of 207,072 rows crossed the wide limit. Include
+an oversized-row control when evaluating the complete fallback. These
+runs measure coverage outside timing.

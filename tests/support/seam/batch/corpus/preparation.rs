@@ -2,6 +2,9 @@
 use super::*;
 use mopmesh::workgroup::gpu::{PreparedGeometry, PreparedSolid};
 
+#[path = "exports.rs"]
+mod exports;
+
 struct Arrays {
     points: wgpu::Buffer,
     ids: wgpu::Buffer,

@@ -8,7 +8,7 @@ use mopmesh::{
 use std::collections::BTreeSet;
 use workgroup::config::WorkgroupConfig;
 
-fn sizes(pair: PairReport, n: usize, a: usize, ids: &[u32], cuts: &[u32]) -> Vec<usize> {
+pub(super) fn sizes(pair: PairReport, n: usize, a: usize, ids: &[u32], cuts: &[u32]) -> Vec<usize> {
     let mut sets = vec![BTreeSet::new(); n];
     for k in pair.base as usize..(pair.base + pair.count) as usize {
         let faces = [ids[2 * k] as usize, a + ids[2 * k + 1] as usize];

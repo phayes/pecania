@@ -299,7 +299,8 @@ const_assert false;
 const_assert false;
 
 @if(ranked_ears && (bench_ear_witness || bench_exact_turns || bench_gap_check || bench_fine_audit || bench_gap_audit ||
-    bench_path_counts || bench_paths_trace || bench_thin_trace || bench_split_trace ||
+    bench_path_counts || bench_paths_trace || bench_thin_trace ||
+    (bench_split_trace && (bench_shared_trace || bench_ranked_cost || bench_shared_force)) ||
     bench_turn_audit || bench_force_index || bench_index_audit || bench_chord_capture ||
     bench_repair_capture || bench_cache_audit || bench_full_repair || bench_trial_index))
 const_assert false;

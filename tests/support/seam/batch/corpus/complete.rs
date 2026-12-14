@@ -1025,3 +1025,112 @@ fn device_table_pairs() {
 fn contact_width_pairs() {
     compare_ranked("CONTACT_WIDTH", &[&[], &["local_contact_signs"]]);
 }
+
+// Trace the first failure of the complete pair on the very inputs
+// exported for the native comparison. The diagnostic splitter scans
+// past an error, so check the production witness independently.
+#[test]
+#[ignore = "strict Metal, first refusal in the ranked wide Fast control"]
+fn ranked_declines() {
+    use super::super::super::super::{
+        differences::{corpus_cases, for_batches},
+        trace::sizes,
+    };
+    if std::env::var_os("MOPMESH_CORPUS").is_none() {
+        return;
+    }
+    let cases = corpus_cases();
+    let lab = device();
+    let layout = SplitLayout::Wide;
+    let full = kernels(&lab, layout, true, true);
+    let traced = Kernels::with_features(
+        &lab,
+        layout,
+        true,
+        256,
+        &[
+            "local_links",
+            "fine_cut_ranges",
+            "ranked_ears",
+            "boundary_order",
+            "bench_split_trace",
+        ],
+    );
+    let stride = layout.face_bytes() as usize / 4;
+    let mut failures = 0;
+    for_batches(&cases, |_, chunk, boxes, shapes, jobs| {
+        if boxes {
+            return;
+        }
+        let mut src = prepare(&lab, &shapes, &jobs);
+        src.candidates = chunk.iter().map(|c| c.2).max().unwrap();
+        let pair = Pair::new(&lab, &src, &jobs, layout);
+        let [control, study] = [&full, &traced].map(|kernel| {
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            let out = pair.encode(&lab, kernel, &mut e, Op::Difference, src.slots + 4096, None);
+            app::finish(&lab.d, &lab.q, e, &[&out.reports, &out.counts])
+        });
+        let raw = read(&lab, &[&pair.bindings[6], &pair.bindings[7]]);
+        let (ids, cuts) = raw.split_at(2 * pair.candidates as usize * jobs.len());
+        let faces = read(&lab, &[&pair.bindings[8]]);
+        for (i, c) in chunk.iter().enumerate() {
+            let a = &control[i * RESULT..][..RESULT];
+            let b = &study[i * RESULT..][..RESULT];
+            assert_eq!(a[..16], b[..16]);
+            assert_eq!(
+                [a[20], a[27], a[28], a[36], a[53]],
+                [b[20], b[27], b[28], b[36], b[53]],
+                "{}",
+                c.0
+            );
+            let cuts_report = PairReport::from_bytes(bytemuck::cast_slice(&a[..16])).unwrap();
+            assert_eq!(a[4], 2, "requires complete intersections for {}", c.0);
+            let n = (a[23] + a[24]) as usize;
+            let widths = sizes(cuts_report, n, a[23] as usize, ids, cuts);
+            let peak = *widths.iter().max().unwrap();
+            let capacity = layout.corners() as usize;
+            let over = widths.iter().filter(|&&k| k > capacity).count();
+            let excess = widths
+                .iter()
+                .map(|&k| k.saturating_sub(capacity))
+                .sum::<usize>();
+            println!("PATCH_SIZE,{},{n},{peak},{over},{excess}", c.0);
+            if a[53] == 2 {
+                assert_eq!(over, 0);
+                continue;
+            }
+            if a[20] == 6 && a[28] == 2 {
+                assert!(widths[a[27] as usize] > capacity);
+            }
+            failures += 1;
+            let counts = jobs.len() * RESULT + 2 * i;
+            assert_eq!(control[counts..counts + 2], [0, 0]);
+            assert_eq!(study[counts..counts + 2], [0, 0]);
+            let trace = if b[20] == 6 && b[27] < b[23] + b[24] {
+                let end = (b[21] + b[27] + 1) as usize * stride;
+                assert_eq!(faces[end - 2], b[28]);
+                faces[end - 1]
+            } else {
+                0
+            };
+            if c.0 == "teapot,blub,3,y" {
+                assert_eq!([b[27], b[28], trace], [1986, 4, 6 | (1 << 16)]);
+            }
+            println!(
+                "DECLINE,{},{},{},{},{},{},{},{},{},{},{}",
+                c.0,
+                b[4],
+                b[20],
+                b[27],
+                b[28],
+                b[36],
+                b[53],
+                trace & 255,
+                (trace >> 8) & 255,
+                trace >> 16,
+                b[23]
+            );
+        }
+    });
+    println!("DECLINES,{failures},{}", cases.len());
+}
