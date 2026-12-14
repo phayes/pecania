@@ -1709,3 +1709,61 @@ averaged 417 ms Fast and 1,256 ms Verified, versus 403 and 1,162
 staged. Wide boxes took 4.73 and 11.07 ms versus 3.54 and 8.62.
 Keep packing experimental. The smaller table saved the same memory
 and packing did not consistently improve both verification modes.
+
+## Reserve crossing checks by subgroup
+
+In the [CGAL](boolean_corefinement_study.md) intersection builder the
+pair of faces identifies the work. [Manifold](boolean_manifold_study.md)
+counts and scans face contributions before filling output edges and
+[Trueform](boolean_trueform_study.md) separates offsets from parallel
+emission. For the seam proof queue in `pair_edge`, ownership stays
+with the directed edge. Only the ticket allocation can change order.
+
+The experimental `bench_group_requests` schedule gathers up to two
+requests per fragment in two private four-word records. Each lane
+enters a uniform loop including the padded final round. Synchronize
+after the incident walks. Take a ballot for each request position.
+Only complete 32-lane groups use the low mask word. The first active
+invocation reserves the combined count, as in Nibe's allocation
+collective. Each participant counts earlier set bits. Place the
+second set after the first. Individual requests beyond two per
+fragment use ordinary atomic adds. Other subgroup widths keep
+individual reservations throughout.
+
+Recheck participation on every round before authorizing a store.
+Broadcast a one-based reservation after a second barrier. A zero
+broadcast cannot authorize any staged write. Every request outside
+the queue's capacity receives the same inline order check as before.
+Compare the workgroup sum of issued requests with the ticket counter
+and reduce all lane failures before draining the queue. Dropped
+reservations may leave holes even when the totals agree. A missing
+lane, counter mismatch or bad crossing invalidates the entire pass
+and invokes reference recovery. This affects temporary work order
+only. Deterministic failure witnesses come from the original scan.
+
+The first prototype sampled the active set once before the loop.
+On the measured device it issued 892 requests using 123 atomic
+reservations instead of 892. Zero and single-entry queues preserved
+these counts. The timings for that prototype excluded the additional
+participation and ticket checks. Only the guarded version is retained.
+
+In the guarded run the counts held, including with packed heads and with
+crossing seeds. Mixing individual requests and ballots took 533 reservations.
+Forced rejection and a lost broadcast each reproduced the complete reference
+report, including 75,772 checks after box filtering. Corruption tests
+preserved the first witness in both layouts.
+
+| Fused, 256 lanes, median ms | Fast one | Fast four | Verified one | Verified four |
+|---|---:|---:|---:|---:|
+| Portable | 13.41 | 14.04 | 20.28 | 21.32 |
+| Nibe subgroups | 13.10 | 14.08 | 20.22 | 21.17 |
+| Add request ballots | 13.63 | 14.77 | 22.27 | 23.24 |
+| Ballots with packed, shared heads | 13.95 | 14.50 | 20.98 | 21.89 |
+
+Two blocks of eight timed samples per entry. Both guarded variants matched
+staged results on the 134 placements in both layouts and the 32-box batch
+in both verification modes. With ballots alone, the summed two-run mean
+over 17 compact batches was 352 ms fused vs 342 ms staged in Fast, and
+1,021 vs 903 ms in Verified. The corresponding wide totals were 420 vs
+402 and 1,341 vs 1,164 ms. Reducing atomic traffic this way costs more
+than it saves on this device. Keep individual reservations by default.

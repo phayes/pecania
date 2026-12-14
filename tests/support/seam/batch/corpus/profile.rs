@@ -470,22 +470,91 @@ fn links() {
 #[test]
 #[ignore = "strict Metal, crossing-order rejection during queued verification"]
 fn edge_witness() {
+    let (d, q) = super::super::super::super::super::device();
+    check_edge_witness(
+        &d,
+        &q,
+        &[
+            &["verify"][..],
+            &[][..],
+            &["verify4", "local_links", "bench_link_limits"][..],
+            &["verify5", "local_links", "bench_link_limits"][..],
+        ],
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, coalesced crossing rejection during overflow and inline recovery"]
+fn reservation_witness() {
+    let lab = fusion::subgroup_device();
+    check_edge_witness(
+        &lab.d,
+        &lab.q,
+        &[
+            &["verify"][..],
+            &[
+                "verify",
+                "local_links",
+                "subgroups",
+                "bench_group_requests",
+                "bench_group_probe",
+            ][..],
+            &[
+                "verify",
+                "local_links",
+                "subgroups",
+                "bench_group_requests",
+                "bench_group_probe",
+                "compact_link_heads",
+                "bench_packed_heads",
+            ][..],
+            &[
+                "verify",
+                "local_links",
+                "subgroups",
+                "bench_group_requests",
+                "bench_group_probe",
+                "bench_group_empty",
+            ][..],
+            &[
+                "verify",
+                "local_links",
+                "subgroups",
+                "bench_group_requests",
+                "bench_group_probe",
+                "bench_group_single",
+            ][..],
+            &[
+                "verify",
+                "local_links",
+                "subgroups",
+                "bench_group_requests",
+                "bench_group_probe",
+                "bench_group_lost",
+            ][..],
+            &[
+                "verify",
+                "local_links",
+                "subgroups",
+                "bench_group_requests",
+                "bench_group_probe",
+                "bench_group_mixed",
+            ][..],
+        ],
+    );
+}
+
+fn check_edge_witness(d: &wgpu::Device, q: &wgpu::Queue, variants: &[&[&str]]) {
     use crate::corefine::rings;
     use mopmesh::workgroup::RefinementFault;
-    let (d, q) = super::super::super::super::super::device();
     let job = PairJob::new(0, 1, 1, 1);
     let h = 8_388_640.;
     let shapes = [rings(h, true), rings(h, false)];
     for layout in [SplitLayout::Compact, SplitLayout::Wide] {
         let mut reference = None;
-        for flags in [
-            &["verify"][..],
-            &[][..],
-            &["verify4", "local_links", "bench_link_limits"][..],
-            &["verify5", "local_links", "bench_link_limits"][..],
-        ] {
+        for &flags in variants {
             let lab = Lab {
-                runtime: control(&d, layout, Mode::Fast, flags),
+                runtime: control(d, layout, Mode::Fast, flags),
                 d: d.clone(),
                 q: q.clone(),
             };
@@ -505,7 +574,12 @@ fn edge_witness() {
             let mut e = lab.d.create_command_encoder(&Default::default());
             cuts.encode(&mut e);
             split.encode(&mut e);
-            let raw = app::finish(&lab.d, &lab.q, e, &[split.reports()]);
+            let mut raw = app::finish(&lab.d, &lab.q, e, &[split.reports()]);
+            if flags.contains(&"bench_group_probe") {
+                assert_ne!(raw[15], 0, "expected a grouped crossing before recovery");
+                println!("GROUP_WITNESS,{layout:?},{}", raw[15]);
+                raw[15] = 0;
+            }
             let r = RefinementReport::from_bytes_with_layout(bytemuck::cast_slice(&raw), layout)
                 .unwrap();
             assert_eq!(r.status, R::Failed);

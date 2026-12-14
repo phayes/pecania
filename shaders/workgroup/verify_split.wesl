@@ -9,6 +9,8 @@ import workgroup::arena::allocation_ok;
 import nibe_gpu::collectives::reduce::{reduce_min_u32,reduce_sum_u32,reduce_max_u32,reduce_min_f32,reduce_max_f32};
 import nibe_gpu::geom::box::{Box_3d_f32,box_overlaps_3d_f32};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
+@if(bench_group_requests)
+import nibe_gpu::collectives::broadcast::broadcast_u32;
 import nibe_gpu::spatial::bvh::{Bvh,BvhNode,bvh_node_count,bvh_overlap,bvh_overlap_step};
 import super::prepared::{INDEX,prepared_status};
 import super::triangle::point_supported;
@@ -31,6 +33,11 @@ import super::arrangement::{VERTICES,PIECES};
 import super::packed_heads::{EMPTY_HALF,fits,head_half,replace_half};
 
 @if(bench_packed_heads && (!compact_link_heads || !local_links || !deferred_quality || bench_corner_scan))
+const_assert false;
+
+@if(bench_group_requests && (!subgroups || !local_links || !deferred_quality || bench_corner_scan))
+const_assert false;
+@if((bench_group_disabled || bench_group_counts || bench_group_empty || bench_group_single || bench_group_probe || bench_group_reject || bench_group_lost || bench_group_mixed) && !bench_group_requests)
 const_assert false;
 
 public const VERIFIED = 8u;
@@ -612,6 +619,73 @@ fn crossing_order(r: RefinementReport, faces: Splits, task: vec4u) -> i32 {
     return select(2i,before,crossing(a.t,b.t,task.z) == before);
 }
 
+// An A fragment can request multiple crossing proofs. Cache the
+// first two for one ballot per position. Excess requests (and all
+// requests on other layouts) take the ordinary atomic path, with
+// the same immediate exact check when the storage queue is full.
+@if(bench_group_requests)
+var<private> waiting: array<vec4u,2>;
+@if(bench_group_requests)
+var<private> staged: u32;
+@if(bench_group_requests)
+var<private> together: bool;
+@if(bench_group_counts)
+var<private> reservations: u32;
+@if(bench_group_requests)
+var<private> requests_issued: u32;
+@if(bench_group_probe)
+var<private> grouped_total:u32;
+
+@if(local_links && deferred_quality && !bench_corner_scan)
+fn submit_crossing(r: RefinementReport, faces: Splits, output:ptr<storage,array<Neighbors>,read_write>,
+        task:vec4u, first_task:u32, capacity:u32, index:u32) -> bool {
+    if index >= capacity { return crossing_order(r,faces,task) != 2i; }
+    let job = spare(r.faces_a+r.faces_b,first_task+index);
+    (*output)[r.base+piece_face(job)].links[piece_local(job)] = task;
+    return true;
+}
+
+@if(bench_group_requests)
+fn submit_group(r:RefinementReport,faces:Splits,output:ptr<storage,array<Neighbors>,read_write>,
+        first:u32,capacity:u32,ctx:WorkgroupContext) -> bool {
+    // Reconverge after the data-dependent incident walks, then take
+    // a fresh census. Never write a ticket if participation changed.
+    workgroupBarrier();
+    var present = subgroupBallot(true);
+    @if(bench_group_reject) { present.x &= 0xfffffffeu; }
+    let full = ctx.subgroup_size==32u && all(present==vec4u(INVALID,0u,0u,0u));
+    let rank = subgroupExclusiveAdd(1u);
+    let leader = subgroupBroadcastFirst(ctx.index);
+    let a = subgroupBallot(staged>0u).x;
+    let b = subgroupBallot(staged>1u).x;
+    let n = countOneBits(a);
+    let count = n+countOneBits(b);
+    // One-based, so a missing leader cannot be mistaken for the
+    // first ticket. The 262144 visits per lane bound precludes wrap.
+    var base = 0u;
+    if full && ctx.index==leader && count > 0u {
+        base = 1u+atomicAdd(&heads[head_base+TASK_COUNTER],count);
+        @if(bench_group_counts) { reservations++; }
+    }
+    workgroupBarrier();
+    var claim = subgroupBroadcastFirst(base);
+    @if(bench_group_lost) { claim=0u; }
+    @if(bench_group_probe) { grouped_total+=staged; }
+    if !full || claim==0u { return staged==0u; }
+    let start = claim-1u;
+    let earlier = (1u << (rank&31u))-1u;
+    var ok = true;
+    if staged>0u {
+        let i = start+countOneBits(a&earlier);
+        if !submit_crossing(r,faces,output,waiting[0],first,capacity,i) { ok=false; }
+    }
+    if staged>1u {
+        let i = start+n+countOneBits(b&earlier);
+        if !submit_crossing(r,faces,output,waiting[1],first,capacity,i) { ok=false; }
+    }
+    return ok;
+}
+
 @if(local_links && deferred_quality && !bench_corner_scan)
 fn pair_edge(r: RefinementReport, faces: Splits,
         output: ptr<storage,array<Neighbors>,read_write>, owner: u32,
@@ -676,16 +750,22 @@ fn pair_edge(r: RefinementReport, faces: Splits,
                         result.links.w = other | select(0u,REVERSED,reverse);
                     }
                 } else if i < r.faces_a {
-                    let index = atomicAdd(&heads[head_base+TASK_COUNTER],1u);
                     @if(bench_seeds)
                     let code = x | (edge << 2u) | (u32(p[next][axis] > p[x][axis]) << 4u) |
                                (u32(reverse) << 5u) | (((a.flags >> x) & 1u) << 6u);
                     @if(!bench_seeds) let code = 0u;
                     let task = vec4u(owner,other,axis,code);
-                    if index < capacity {
-                        let job = spare(r.faces_a+r.faces_b,first_task+index);
-                        (*output)[r.base+piece_face(job)].links[piece_local(job)] = task;
-                    } else if crossing_order(r,faces,task) == 2i { return false; }
+                    @if(bench_group_requests) { requests_issued++; }
+                    @if(bench_group_requests && !bench_group_mixed) let slots=2u;
+                    @if(bench_group_requests && bench_group_mixed) let slots=1u;
+                    @if(bench_group_requests) if together && staged<slots {
+                        waiting[staged]=task;
+                        staged++;
+                        continue;
+                    }
+                    let index = atomicAdd(&heads[head_base+TASK_COUNTER],1u);
+                    @if(bench_group_counts) { reservations++; }
+                    if !submit_crossing(r,faces,output,task,first_task,capacity,index) { return false; }
                 }
             }
         }
@@ -965,6 +1045,34 @@ fn incident_pass(r: RefinementReport, faces: Splits,
     @if(!bench_corner_scan && bench_link_limits)
     if LIMIT_CASE >= 4u { capacity = min(capacity,LIMIT_CASE-4u); }
     @if(bench_seeds && bench_seed_inline) { capacity = 0u; }
+    @if(bench_group_requests) {
+        @if(bench_group_empty) { capacity=0u; }
+        @if(bench_group_single) { capacity=min(capacity,1u); }
+        // Keep every invocation in these collectives, including idle
+        // tail lanes and lanes that have already failed. Only full
+        // 32-lane groups may use the low word of a ballot as a rank.
+        let occupied = subgroupBallot(true);
+        together = ctx.subgroup_size == 32u && all(occupied == vec4u(INVALID,0u,0u,0u));
+        @if(bench_group_disabled) { together = false; }
+        requests_issued = 0u;
+        @if(bench_group_counts) { reservations = 0u; }
+        @if(bench_group_probe) { grouped_total = 0u; }
+        let count = broadcast_u32(select(0u,range.total,ok),0u,ctx);
+        var visits = 262144u;
+        @if(bench_link_limits)
+        if LIMIT_CASE == 2u { visits = 1u; }
+        for (var first=0u;first<count;first+=WORKGROUP_SIZE) {
+            let i=first+ctx.index;
+            staged=0u;
+            if i<count && failed==0u {
+                let slot=spare(n,i);
+                let owner=(*output)[r.base+piece_face(slot)].links[piece_local(slot)].w;
+                if !pair_edge(r,faces,output,owner,range.total,capacity,&visits,tests) { failed=1u; }
+            }
+            if !submit_group(r,faces,output,range.total,capacity,ctx) { failed=1u; }
+        }
+    }
+    @if(!bench_group_requests)
     if ok {
         var visits = 262144u;
         @if(bench_link_limits)
@@ -983,7 +1091,19 @@ fn incident_pass(r: RefinementReport, faces: Splits,
         storageBarrier();
         // A dense row can leave space for the index alone. Any jobs
         // beyond the queue were checked in place by their A owner.
-        let tasks = min(capacity,atomicLoad(&heads[head_base+TASK_COUNTER]));
+        let ticket_count = atomicLoad(&heads[head_base+TASK_COUNTER]);
+        @if(bench_group_requests) {
+            // Failure after reservation can leave holes even when
+            // counts agree. Never read the queue in that case.
+            let issued = reduce_sum_u32(requests_issued,ctx);
+            let incomplete_tasks = reduce_sum_u32(failed,ctx);
+            let unavailable = scratch_max_missing(ctx);
+            if incomplete_tasks!=0u || issued!=ticket_count || unavailable!=0u {
+                ok=false;
+                failed=1u;
+            }
+        }
+        let tasks = min(capacity,ticket_count);
         if ok {
             for (var q = ctx.index; q < tasks; q += WORKGROUP_SIZE) {
                 let slot = spare(n,range.total+q);
@@ -1178,6 +1298,14 @@ public fn verify_faces(index: u32, jobs: u32, surfaces: Prepared, prior: Refinem
     let embedding = true;
     @if(local_links && deferred_quality)
     let done = incident_pass(r,faces,output,eligible && embedding,na+nb,width,&tests,ctx);
+    @if(bench_group_probe) { r.reserved=reduce_sum_u32(grouped_total,ctx); }
+    @if(bench_group_counts) {
+        let added = reduce_sum_u32(reservations,ctx);
+        let requested = reduce_sum_u32(requests_issued,ctx);
+        if done && requested == atomicLoad(&heads[head_base+TASK_COUNTER]) && requested<65536u {
+            r.reserved = (added<<16u) | requested;
+        }
+    }
     @if(local_links && deferred_quality && !linked_only)
     { tests = contact_tests; }
     @if(shared_boolean_scratch && local_links && deferred_quality) {

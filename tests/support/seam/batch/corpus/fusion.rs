@@ -556,6 +556,17 @@ fn check_boxes(lab: &Lab, kernels: &Kernels) {
     }
 }
 
+// The exhaustive schedule charges every visit against its work
+// budget, but its check counter excludes disjoint bounding boxes.
+fn scan_report(case: &Fixture<'_>) -> Vec<u32> {
+    let lab = case.lab;
+    let pair = Pair::new(lab, &case.source, &[PairJob::new(0, 1, 1, 1)], case.layout);
+    let scan = Kernels::with_features(lab, case.layout, true, 256, &[]);
+    let mut e = lab.d.create_command_encoder(&Default::default());
+    let out = pair.encode(lab, &scan, &mut e, OPS[0], case.cap, None);
+    app::finish(&lab.d, &lab.q, e, &[&out.reports])
+}
+
 fn trial(k: &Kernels, case: &Fixture<'_>, n: usize, verified: &Trial, inspect: bool) -> f64 {
     let lab = case.lab;
     let start = Instant::now();
@@ -586,7 +597,6 @@ fn trial(k: &Kernels, case: &Fixture<'_>, n: usize, verified: &Trial, inspect: b
         let (labels, sides) = rest.split_at(b[10].size() as usize / 4);
         record = live_rows(k.layout, faces, links, labels, sides);
         if let Some(heads) = k.audit_heads {
-            // A recovery scan counts every directed pair.
             let total = raw[25] + raw[26];
             if raw[30] == crate::booleans::directed_pairs(faces, k.layout) {
                 let actual = if heads == 2046 && total > 16384 {
@@ -596,7 +606,7 @@ fn trial(k: &Kernels, case: &Fixture<'_>, n: usize, verified: &Trial, inspect: b
                 };
                 chain_load(faces, k.layout, actual);
             } else {
-                assert_eq!(u64::from(raw[30]), u64::from(total) * u64::from(total - 1));
+                assert_eq!(raw[16..32], scan_report(case)[16..32]);
                 println!("ARENA_REPLAY,{heads},{total}");
             }
         }
@@ -1309,5 +1319,132 @@ fn packed_batches() {
             ],
             mode,
         );
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, compare per-crossing and subgroup ticket reservations"]
+fn reservation_cost() {
+    compare_fused(
+        "RESERVATIONS",
+        [
+            (256, "portable", &[][..]),
+            (256, "subgroups", &["subgroups"][..]),
+            (256, "ballot", &["subgroups", "bench_group_requests"][..]),
+            (
+                256,
+                "both",
+                &[
+                    "subgroups",
+                    "bench_group_requests",
+                    "shared_boolean_scratch",
+                    "compact_link_heads",
+                    "bench_packed_heads",
+                ][..],
+            ),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, compare the reference on all placements including refused jobs"]
+fn reservation_batches() {
+    for mode in [Mode::Fast, Mode::Verified] {
+        for packed in [false, true] {
+            let mut flags = vec!["subgroups", "local_links", "bench_group_requests"];
+            if packed {
+                flags.extend([
+                    "shared_boolean_scratch",
+                    "compact_link_heads",
+                    "bench_packed_heads",
+                ]);
+            }
+            println!("GROUP_CASE,{mode:?},{packed}");
+            compare_mode_batches(&flags, mode);
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, count reservations and force queue overflow and layout fallback"]
+fn reservation_guards() {
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    let lab = subgroup_device();
+    let timer = Timer::new(&lab.d);
+    let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
+    let jobs = [PairJob::new(0, 1, 1, 1)];
+    let layout = SplitLayout::Wide;
+    let case = Fixture {
+        lab: &lab,
+        timer: &timer,
+        name: "teapot",
+        profile: Some(&shapes),
+        source: prepare(&lab, &shapes, &jobs),
+        cap: 4096,
+        layout,
+    };
+    let reference = case.attempt(Mode::Fast, 4, true);
+    let pair = Pair::new(&lab, &case.source, &jobs, layout);
+    let mut expected = None;
+    let mut normal_adds = 0;
+    for tag in [
+        "bench_group_disabled",
+        "",
+        "bench_group_empty",
+        "bench_group_single",
+        "bench_group_reject",
+        "bench_group_lost",
+        "bench_group_mixed",
+        "packed",
+        "seeds",
+    ] {
+        let mut flags = vec![
+            "local_links",
+            "subgroups",
+            "bench_group_requests",
+            "bench_group_counts",
+        ];
+        match tag {
+            "packed" => flags.extend([
+                "shared_boolean_scratch",
+                "compact_link_heads",
+                "bench_packed_heads",
+            ]),
+            "seeds" => flags.extend(["bench_seeds", "bench_seed_audit"]),
+            "" => {}
+            _ => flags.push(tag),
+        }
+        let k = Kernels::with_features(&lab, layout, true, 256, &flags);
+        trial(&k, &case, 4, &reference, true);
+        let mut e = lab.d.create_command_encoder(&Default::default());
+        let out = pair.encode(&lab, &k, &mut e, Op::Difference, case.cap, None);
+        let data = app::finish(&lab.d, &lab.q, e, &[&out.reports]);
+        assert_eq!(data[53], 2);
+        if matches!(tag, "bench_group_reject" | "bench_group_lost") {
+            let control = scan_report(&case);
+            assert_eq!(data[..64], control[..64]);
+            println!("GROUP_RECOVERY,{tag},{}", data[30]);
+            continue;
+        }
+        let requests = data[31] & 65535;
+        let adds = data[31] >> 16;
+        assert!(adds > 0);
+        assert_eq!(requests, *expected.get_or_insert(requests));
+        println!("GROUP_GUARD,{tag},{requests},{adds}");
+        if tag.is_empty() {
+            normal_adds = adds;
+        }
+        if tag == "bench_group_mixed" {
+            assert!(adds > normal_adds && normal_adds > 0);
+        }
+        if tag == "bench_group_disabled" {
+            assert_eq!(adds, requests);
+        } else {
+            assert!(adds < requests);
+        }
     }
 }
