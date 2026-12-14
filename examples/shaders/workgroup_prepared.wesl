@@ -1,13 +1,13 @@
 // Read the closest triangle's original corner IDs, normal and area.
 // Dispatch one invocation per point after the prepared surface is built.
-import mopmesh::workgroup::prepared::{
+import pecania::workgroup::prepared::{
     PreparedDesc, FaceFeatures, PointJob, FEATURES, INDEX,
     nearest, feature_mask, normal_area, prepared_status, snapshot_matches,
 };
-import mopmesh::workgroup::layout::mesh_desc;
-import mopmesh::workgroup::smooth::VertexReport;
-import mopmesh::workgroup::projection::{HIT, EMPTY, SourceTriangle, RESOURCE};
-import mopmesh::workgroup::spatial::surface_bounds;
+import pecania::workgroup::layout::mesh_desc;
+import pecania::workgroup::smooth::VertexReport;
+import pecania::workgroup::projection::{HIT, EMPTY, SourceTriangle, RESOURCE};
+import pecania::workgroup::spatial::surface_bounds;
 import nibe_gpu::spatial::bvh::BvhNode;
 
 struct Pick {

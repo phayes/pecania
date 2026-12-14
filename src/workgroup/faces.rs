@@ -1,6 +1,6 @@
 use super::BatchLayout;
 
-/// One row of the `mopmesh::kernels::faces` geometry output.
+/// One row of the `pecania::kernels::faces` geometry output.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FaceGeometry {
     /// Average of the three vertex positions.

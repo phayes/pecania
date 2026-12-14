@@ -1,5 +1,5 @@
-// A downstream kernel that links MOPMesh's package and Nibe's together: a
-// MOPMesh helper, a Nibe workgroup collective that uses shared workgroup
+// A downstream kernel that links Pecania's package and Nibe's together: a
+// Pecania helper, a Nibe workgroup collective that uses shared workgroup
 // scratch, and a storage-pointer function from Nibe's `collections::device`.
 //
 // Each invocation takes one word of `values` (zero past the end), sets bit
@@ -12,7 +12,7 @@ import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import nibe_gpu::collections::device::bitset::bitset_try_set;
-import mopmesh::parallel::grid::flat_group;
+import pecania::parallel::grid::flat_group;
 
 @group(0) @binding(0) var<storage, read> values: array<u32>;
 @group(0) @binding(1) var<storage, read_write> flags: array<atomic<u32>>;

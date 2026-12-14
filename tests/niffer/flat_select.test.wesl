@@ -2,11 +2,11 @@
 // small mesh, decided by `flip_select` with every lane cooperating, at each
 // workgroup size.
 import workgroup::context::WorkgroupContext;
-import mopmesh::workgroup::layout::{mesh_desc, flip_claim_words, flip_edit_words};
-import mopmesh::workgroup::quad::{
+import pecania::workgroup::layout::{mesh_desc, flip_claim_words, flip_edit_words};
+import pecania::workgroup::quad::{
     FLIP_PENDING, FLIP_SELECTED, FLIP_JOINED, FLIP_LOST_CLAIM, FLIP_RETRY, quad_of,
 };
-import mopmesh::workgroup::select::{
+import pecania::workgroup::select::{
     FlipState, FlipCandidate, FlipScratch, flip_scratch, flip_bid, flip_select,
     set_flip_candidate,
 };

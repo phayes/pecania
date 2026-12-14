@@ -17,7 +17,7 @@ def block(path, language):
 
 
 def check(root):
-    library = root / "mopmesh"
+    library = root / "pecania"
     listed = subprocess.check_output(
         ["cargo", "package", "--list", "--allow-dirty", "--locked"], cwd=ROOT, text=True
     ).splitlines()
@@ -53,5 +53,5 @@ def check(root):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="mopmesh-consumer-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="pecania-consumer-") as tmp:
         check(Path(tmp))

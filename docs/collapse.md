@@ -130,7 +130,7 @@ between the winners. Recompute offers in the next round.
 
 Use one unique slot per directed offer. For one direction per edge this
 can be the original local edge number, or its `edit_slot` in a completed
-[priority order](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/edit_priority.md). Use `INVALID` to skip an offer.
+[priority order](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/edit_priority.md). Use `INVALID` to skip an offer.
 A smaller slot wins. Keep the same offers, slots and mesh until the
 entire round has finished.
 

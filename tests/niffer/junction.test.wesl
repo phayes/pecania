@@ -5,7 +5,7 @@ import examples::junction_result::{
     NO_REPORT, APPLIED, CONTENDED, NEEDS_CAPACITY, STALE_REQUEST, NOT_SUPPORTED,
     SURFACE_ROLLED_BACK, INVALID_SURFACE, REVISION_EXHAUSTED,
 };
-import mopmesh::workgroup::layout::INVALID;
+import pecania::workgroup::layout::INVALID;
 
 const Q = SplitRequest(2u,4u,9u,27u);
 

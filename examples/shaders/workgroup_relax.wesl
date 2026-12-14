@@ -2,9 +2,9 @@
 // ordinary scratch word per lane. Dispatch one group per mesh. Keep
 // all bindings stable except the alternating rows and their parity.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import mopmesh::workgroup::smooth::{VertexReport, begin_normals, laplacian};
-import mopmesh::workgroup::layout::mesh_desc_checked_rows;
-import mopmesh::workgroup::relax::{
+import pecania::workgroup::smooth::{VertexReport, begin_normals, laplacian};
+import pecania::workgroup::layout::mesh_desc_checked_rows;
+import pecania::workgroup::relax::{
     Goal, RelaxationReport, until, taubin, start_relaxation, advance_relaxation,
     finish_relaxation, relaxation_matches, CONVERGED,
 };

@@ -145,7 +145,7 @@ impl State {
 /// error handling there.
 ///
 /// ```no_run
-/// use mopmesh::{wgpu, workgroup::{SummaryReport, gpu::SummaryPass}};
+/// use pecania::{wgpu, workgroup::{SummaryReport, gpu::SummaryPass}};
 /// async fn read(device: &wgpu::Device, queue: &wgpu::Queue, pass: &SummaryPass)
 ///     -> Result<Vec<SummaryReport>, Box<dyn std::error::Error>> {
 ///     let mut copy = pass.prepare_readback()?;

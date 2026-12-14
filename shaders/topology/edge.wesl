@@ -1,4 +1,4 @@
-// Mark missing faces and vertices with 0xffffffff, matching Rust's mopmesh::gpu::INVALID_ID.
+// Mark missing faces and vertices with 0xffffffff, matching Rust's pecania::gpu::INVALID_ID.
 // These values are sentinels, not valid indices into mesh data.
 public const INVALID_FACE: u32 = 0xffffffffu;
 public const INVALID_VERTEX: u32 = 0xffffffffu;

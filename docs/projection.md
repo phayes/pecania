@@ -16,7 +16,7 @@ corners. The second binds these prepared rows for reading. A query lane
 can then project any number of points independently.
 
 ```wesl
-import mopmesh::workgroup::projection::{SourceTriangle, project_point, HIT};
+import pecania::workgroup::projection::{SourceTriangle, project_point, HIT};
 
 @group(0) @binding(0) var<storage, read> original: array<SourceTriangle>;
 

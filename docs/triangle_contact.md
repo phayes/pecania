@@ -44,7 +44,7 @@ The wide Verified sweep enables `local_contact_signs`. The same WESL
 feature works with caller-owned buffers. All grid admission checks above
 still apply. Only the integer width used to evaluate the 3D determinant
 changes. See [the implementation](../shaders/workgroup/local_span.wesl)
-and [timings](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_performance.md#choose-exact-3d-signs-by-local-grid-span).
+and [timings](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_performance.md#choose-exact-3d-signs-by-local-grid-span).
 
 If the four points span less than 2²⁰ grid steps on each axis, each
 of the six signed triple products has magnitude below 2⁶⁰. Even the

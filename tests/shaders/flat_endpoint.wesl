@@ -1,6 +1,6 @@
 // One small reference mesh per group. Replay a known sequence of
 // accepted merges, then evaluate every requested directed pair.
-import mopmesh::workgroup::endpoint::{
+import pecania::workgroup::endpoint::{
     Cluster, endpoint, add_incident_face, merge_endpoints, endpoint_cost, valid_cluster,
 };
 

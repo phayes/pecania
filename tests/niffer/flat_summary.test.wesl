@@ -1,8 +1,8 @@
 // Summaries can feed a later collective without storage or a new dispatch.
-import mopmesh::workgroup::summary::{
+import pecania::workgroup::summary::{
     SummaryReport, summarize_mesh, SUMMARY_READY, SUMMARY_REFUSED, SUMMARY_INSUFFICIENT_SCRATCH,
 };
-import mopmesh::workgroup::layout::set_mesh_revision;
+import pecania::workgroup::layout::set_mesh_revision;
 import package::flat_support::build_mesh;
 import workgroup::context::{WorkgroupContext, WORKGROUP_SIZE};
 import workgroup::scratch::{SCRATCH_SIZE, scratch_acquire, scratch_release, scratch_max_missing};

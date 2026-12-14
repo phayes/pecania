@@ -13,10 +13,10 @@ import nibe_gpu::spatial::bvh::{
 import nibe_gpu::spatial::bvh_build::{
     BvhItem,BvhBranch,bvh_item,bvh_build_plan,bvh_refit,
 };
-import mopmesh::workgroup::layout::{mesh_desc,INVALID};
-import mopmesh::workgroup::query::face_corners;
-import mopmesh::workgroup::prepared::{projection_bounds,triangle_bounds};
-import mopmesh::workgroup::projection::{SourceTriangle,HIT,source_triangle,project_triangle};
+import pecania::workgroup::layout::{mesh_desc,INVALID};
+import pecania::workgroup::query::face_corners;
+import pecania::workgroup::prepared::{projection_bounds,triangle_bounds};
+import pecania::workgroup::projection::{SourceTriangle,HIT,source_triangle,project_triangle};
 
 @group(0) @binding(0) var<storage,read> mesh: array<u32>;
 @group(0) @binding(1) var<storage,read> original: array<vec4f>;

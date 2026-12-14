@@ -1,7 +1,7 @@
 import package::flat_support::{build_mesh, find_edge};
 import workgroup::context::WorkgroupContext;
-import mopmesh::workgroup::layout::{mesh_desc, INVALID};
-import mopmesh::workgroup::segment::{
+import pecania::workgroup::layout::{mesh_desc, INVALID};
+import pecania::workgroup::segment::{
     SegmentState, recover_segment_grid, SEGMENT_MORE, SEGMENT_OK, SEGMENT_LOCKED, SEGMENT_TARGET,
 };
 

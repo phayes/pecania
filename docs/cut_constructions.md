@@ -3,9 +3,9 @@
 ## WESL use
 
 ```wesl
-import mopmesh::workgroup::contact::face_units;
-import mopmesh::workgroup::intersection::{triangle_cut,CUT_UNRESOLVED};
-import mopmesh::workgroup::rational::{compare_points,ordered_output,ORDER_OK};
+import pecania::workgroup::contact::face_units;
+import pecania::workgroup::intersection::{triangle_cut,CUT_UNRESOLVED};
+import pecania::workgroup::rational::{compare_points,ordered_output,ORDER_OK};
 
 // For two captured SourceTriangle rows in one isolated query
 let units = min(face_units(a),face_units(b));
@@ -56,7 +56,7 @@ as long as every coordinate still fits. Do not compare results from
 different frames. A refusal invalidates the whole dependent operation.
 
 This exact intersection primitive never snaps its inputs. The higher-level
-[Boolean precision policy](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_precision.md) governs what construction
+[Boolean precision policy](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_precision.md) governs what construction
 may do with the resulting events. Each zero or normal f32 input has
 magnitude at most 2³⁰ and its magnitude in grid units must be strictly
 less than 2³¹. Check that the full span on each axis in every test
@@ -138,7 +138,7 @@ strict majority or on an odd tie. This works from either side and
 does not depend on a floating division error bound. Apply the
 original carry, exponent and sign rules, including refusals.
 
-The [two-cut regression](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_mopmesh_sdf.md#36b-robust-intersection-predicates-and-constructions)
+The [two-cut regression](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_mopmesh_sdf.md#36b-robust-intersection-predicates-and-constructions)
 requires an explicit precision failure when two different ordered
 points would both become (1.25, 0, 0). Use `compare_points` for exact
 identity and order, then `ordered_output` to check a proposed pair.

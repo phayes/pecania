@@ -1,4 +1,4 @@
-import mopmesh::geometry::triangle::{triangle_area, triangle_area_vector, triangle_normal, normalize_or_zero};
+import pecania::geometry::triangle::{triangle_area, triangle_area_vector, triangle_normal, normalize_or_zero};
 
 // This downstream shader chooses its own bindings and entry point.
 @group(0) @binding(0) var<storage, read_write> output: array<f32>;

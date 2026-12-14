@@ -1,9 +1,9 @@
 // Application-owned analysis. One group per mesh, mesh_read_only,
 // and at least WORKGROUP_SIZE free ordinary scratch words.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import mopmesh::workgroup::layout::mesh_desc_checked_rows;
-import mopmesh::workgroup::smooth::{VertexReport, POSITIONS_READY};
-import mopmesh::workgroup::analysis::{
+import pecania::workgroup::layout::mesh_desc_checked_rows;
+import pecania::workgroup::smooth::{VertexReport, POSITIONS_READY};
+import pecania::workgroup::analysis::{
     AnalysisReport, analyze_mesh, analysis_matches, frozen_locks_ready,
     begin_analysis, measure_faces, classify_vertex, finish_analysis,
 };

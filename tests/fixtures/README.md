@@ -1,6 +1,6 @@
 # Independent WESL test fixtures
 
-These are raw u32 words for Niffer. Float values and negative integers retain their bit patterns. The expected values came from the independent [reference tests at 530c591](https://github.com/phayes/mopmesh/tree/530c591e800ca2d48ffa13793ec75b6e2917f971/tests) before the CPU code was removed. To extend a fixture, compute the new answer independently and keep the field order used by its WESL reader. GPU output alone cannot establish the expected answer.
+These are raw u32 words for Niffer. Float values and negative integers retain their bit patterns. The expected values came from the independent [reference tests at 530c591](https://github.com/phayes/pecania/tree/530c591e800ca2d48ffa13793ec75b6e2917f971/tests) before the CPU code was removed. To extend a fixture, compute the new answer independently and keep the field order used by its WESL reader. GPU output alone cannot establish the expected answer.
 
 | File | Reference at that revision | Coverage and packing |
 | --- | --- | --- |

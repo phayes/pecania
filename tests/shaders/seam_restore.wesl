@@ -2,8 +2,8 @@
 // NO_PAIR and leaves face and neighbor storage alone.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import mopmesh::workgroup::seam::{SeamReport,NEEDS_RESIDUAL,MATCHED,INCOMPLETE};
-import mopmesh::workgroup::corefine::RefinementReport;
+import pecania::workgroup::seam::{SeamReport,NEEDS_RESIDUAL,MATCHED,INCOMPLETE};
+import pecania::workgroup::corefine::RefinementReport;
 
 @group(0) @binding(0) var<storage,read_write> plans: array<SeamReport>;
 @group(0) @binding(1) var<storage,read> first: array<RefinementReport>;

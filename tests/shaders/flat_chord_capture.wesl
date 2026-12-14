@@ -1,13 +1,13 @@
 // Capture the actual chord sequence during the ordinary locked split.
 @if(bench_chord_capture)
-import mopmesh::workgroup::chord_probe::{capture_slot,captures};
+import pecania::workgroup::chord_probe::{capture_slot,captures};
 @if(bench_repair_capture)
-import mopmesh::workgroup::repair_probe::{capture_slot,captures};
-import mopmesh::workgroup::projection::SourceTriangle;
-import mopmesh::workgroup::prepared::FaceFeatures;
-import mopmesh::workgroup::intersection::TriangleCut;
-import mopmesh::workgroup::pair::PairReport;
-import mopmesh::workgroup::split_face::{split_face,SPLIT_OK,FaceSplit};
+import pecania::workgroup::repair_probe::{capture_slot,captures};
+import pecania::workgroup::projection::SourceTriangle;
+import pecania::workgroup::prepared::FaceFeatures;
+import pecania::workgroup::intersection::TriangleCut;
+import pecania::workgroup::pair::PairReport;
+import pecania::workgroup::split_face::{split_face,SPLIT_OK,FaceSplit};
 
 @group(0) @binding(1) var<storage,read> requested: array<vec4u>;
 @group(0) @binding(2) var<storage,read> sources: array<SourceTriangle>;

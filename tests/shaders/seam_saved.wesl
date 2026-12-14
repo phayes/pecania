@@ -1,6 +1,6 @@
 // After zip the match workspace can hold one 128-byte proposal per
 // source row. Only unchanged triangulations are eligible for merging.
-import mopmesh::workgroup::split_face::Corner;
+import pecania::workgroup::split_face::Corner;
 public struct SavedFace {
     corners: array<Corner,3>,
     pieces: array<vec4u,1>,

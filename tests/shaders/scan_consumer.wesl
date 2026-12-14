@@ -1,4 +1,4 @@
-import mopmesh::parallel::scan::exclusive_scan_64;
+import pecania::parallel::scan::exclusive_scan_64;
 
 // A downstream collective uses its own binding and entry-point names.
 @group(0) @binding(0) var<storage, read_write> output: array<vec2<u32>>;

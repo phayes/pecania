@@ -1,10 +1,10 @@
 // Single-pair diagnostics only. No output report binding.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import mopmesh::workgroup::prepared::PreparedDesc;
-import mopmesh::workgroup::corefine::RefinementReport;
-import mopmesh::workgroup::split_face::FaceSplit;
-import mopmesh::workgroup::verify_split::{verify,Neighbors,probe_begin,probe_read};
+import pecania::workgroup::prepared::PreparedDesc;
+import pecania::workgroup::corefine::RefinementReport;
+import pecania::workgroup::split_face::FaceSplit;
+import pecania::workgroup::verify_split::{verify,Neighbors,probe_begin,probe_read};
 
 @group(0) @binding(0) var<storage,read> descs: array<PreparedDesc>;
 @group(0) @binding(1) var<storage,read> prior: array<RefinementReport>;

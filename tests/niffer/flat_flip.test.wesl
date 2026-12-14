@@ -1,9 +1,9 @@
 // Exercise the public three-phase API, including every lane's report.
 import workgroup::context::{WorkgroupContext, WORKGROUP_SIZE};
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
-import mopmesh::workgroup::layout::{mesh_desc, set_mesh_revision, edge_vertices, face_vertices, INVALID};
-import mopmesh::workgroup::validate::{ValidationState, validate_mesh, VALIDATION_OK};
-import mopmesh::workgroup::flip::{
+import pecania::workgroup::layout::{mesh_desc, set_mesh_revision, edge_vertices, face_vertices, INVALID};
+import pecania::workgroup::validate::{ValidationState, validate_mesh, VALIDATION_OK};
+import pecania::workgroup::flip::{
     FlipBatch, FlipState, FlipReport, FLIP_COMMITTED, FLIP_REFUSED_LAYOUT, FLIP_STALE,
     flip_begin, flip_begin_at, flip_offer, flip_request, flip_select, flip_select_with,
     flip_selected, flip_apply_one, flip_end, flip_corners,

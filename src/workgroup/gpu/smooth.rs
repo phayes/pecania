@@ -365,7 +365,7 @@ impl GpuBatch {
     /// both directions without intermediate readback.
     ///
     /// ```no_run
-    /// use mopmesh::{wgpu, workgroup::gpu::{GpuBatch, SetupError, Smoothing}};
+    /// use pecania::{wgpu, workgroup::gpu::{GpuBatch, SetupError, Smoothing}};
     /// fn record(batch: &GpuBatch, a: &wgpu::Buffer, b: &wgpu::Buffer,
     ///           locks: &wgpu::Buffer, encoder: &mut wgpu::CommandEncoder)
     ///           -> Result<(), SetupError> {

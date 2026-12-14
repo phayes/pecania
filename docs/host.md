@@ -4,16 +4,16 @@ For the [count shader](../README.md#count-one-mesh-per-workgroup), place the app
 
 ```toml
 [dependencies]
-mopmesh = { path = "../mopmesh" }
+pecania = { path = "../pecania" }
 wesl = "0.6.0"
 ```
 
-Compile the application module with the same package instances for MOPMesh, Nibe and workgroup. This links WGSL without opening a device.
+Compile the application module with the same package instances for Pecania, Nibe and workgroup. This links WGSL without opening a device.
 
 ```rust
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut resolver = wesl::resolver::StandardResolver::new("shaders");
-    for package in mopmesh::shader_packages() {
+    for package in pecania::shader_packages() {
         resolver.add_package(package);
     }
     let mut compiler = wesl::Compiler::default();
@@ -29,7 +29,7 @@ Use the same override names and values in the pipeline. The [example pipeline he
 
 ## Build a mesh on the GPU
 
-Enable `features = ["workgroup-gpu"]` on the `mopmesh` dependency. Use `mopmesh::wgpu` to keep device and buffer types consistent. The [summary example](../examples/summary.rs) runs this sequence for two meshes in one submission.
+Enable `features = ["workgroup-gpu"]` on the `pecania` dependency. Use `pecania::wgpu` to keep device and buffer types consistent. The [summary example](../examples/summary.rs) runs this sequence for two meshes in one submission.
 
 1. Choose `Counts` capacities for each mesh. Reserve up to three edges per triangle when the exact count is unknown. Use `BatchLayout::empty` for size planning and `GpuBatch::allocate_empty` or `Runtime::allocate_empty` to initialize the header and descriptors.
 2. Supply distinct storage buffers for counts and triangles. Write one pair of u32 vertex and face counts per mesh in dispatch order. Place three local vertex IDs per face at word offset `3 * face_base`. Include space for spare face rows between meshes.

@@ -1,7 +1,7 @@
-use mopmesh::workgroup::{BatchLayout, Counts, FaultKind, INVALID};
+use pecania::workgroup::{BatchLayout, Counts, FaultKind, INVALID};
 #[test]
 fn summary_decoding_checks_slots_and_accounts_for_isolated_vertices() {
-    use mopmesh::workgroup::SummaryReport;
+    use pecania::workgroup::SummaryReport;
     let Some(SummaryReport::Ready(s)) = SummaryReport::from_words(&[1, 0, 37, 3, 2, 3, 1, 3])
     else {
         panic!("summary")
@@ -43,7 +43,7 @@ fn summary_decoding_checks_slots_and_accounts_for_isolated_vertices() {
 
 #[test]
 fn mapped_report_bytes_are_little_endian_and_need_one_complete_slot() {
-    use mopmesh::workgroup::{FlipReport, SummaryReport, ValidationReport};
+    use pecania::workgroup::{FlipReport, SummaryReport, ValidationReport};
     fn check<T: std::fmt::Debug + Eq>(words: &[u32], result: T, decode: fn(&[u8]) -> Option<T>) {
         let mut bytes = vec![0xff]; // No alignment assumption on mapped bytes.
         bytes.extend(words.iter().flat_map(|w| w.to_le_bytes()));
@@ -84,7 +84,7 @@ fn mapped_report_bytes_are_little_endian_and_need_one_complete_slot() {
 
 #[test]
 fn flip_reports_distinguish_a_noop_from_refusal_and_reject_wrapping_totals() {
-    use mopmesh::workgroup::FlipReport;
+    use pecania::workgroup::FlipReport;
     for slot in [
         [0; 7],
         [1, 0, 0, u32::MAX, 1, 0, 0],
@@ -107,7 +107,7 @@ fn flip_reports_distinguish_a_noop_from_refusal_and_reject_wrapping_totals() {
 
 #[test]
 fn legalization_reports_distinguish_refusal_progress_and_convergence() {
-    use mopmesh::workgroup::{GridError, LegalizationReport as Report};
+    use pecania::workgroup::{GridError, LegalizationReport as Report};
     for slot in [
         [0; 6],
         [4, 1, 0, 0, 0, 0],
@@ -138,7 +138,7 @@ fn legalization_reports_distinguish_refusal_progress_and_convergence() {
 
 #[test]
 fn empty_layout_and_build_report_decoding() {
-    use mopmesh::workgroup::{BatchLayout, BuildReport};
+    use pecania::workgroup::{BatchLayout, BuildReport};
     let caps = Counts {
         vertices: 4,
         edges: 5,
@@ -171,7 +171,7 @@ fn empty_layout_and_build_report_decoding() {
 }
 #[test]
 fn preflight_checks_the_actual_binding_and_dispatch_limits() {
-    use mopmesh::{
+    use pecania::{
         wgpu,
         workgroup::gpu::{GpuBatch, SetupError},
     };

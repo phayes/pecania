@@ -5,7 +5,7 @@
 ### Migration plan before the API change
 
 The current `prepare_solid` API combines capture and validation.
-[Phase 3.8](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_boolean_corefinement.md#explicit-geometry-validation)
+[Phase 3.8](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_boolean_corefinement.md#explicit-geometry-validation)
 plans to separate these steps. Signed distance queries will still
 require a validated solid.
 

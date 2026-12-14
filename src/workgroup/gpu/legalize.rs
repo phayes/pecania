@@ -111,7 +111,7 @@ pub struct GridLegalizer(ReportKernel);
 pub type LegalizationPass = ReportPass<LegalizationReport>;
 
 impl GridLegalizer {
-    /// Linked `mopmesh::kernels::legalize` shader. Entry `legalize`.
+    /// Linked `pecania::kernels::legalize` shader. Entry `legalize`.
     /// Override 1000 sets the pass limit and defaults to 16.
     pub const WGSL: &'static str = include_str!(concat!(env!("OUT_DIR"), "/flat_legalize.wgsl"));
 

@@ -1,11 +1,11 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import mopmesh::workgroup::layout::INVALID;
-import mopmesh::workgroup::compact::{
+import pecania::workgroup::layout::INVALID;
+import pecania::workgroup::compact::{
     begin_deletions, mark_deleted, finish_deletions, move_source, move_destination,
 };
-import mopmesh::workgroup::retire::{handle_table, can_move_handles, move_handles};
+import pecania::workgroup::retire::{handle_table, can_move_handles, move_handles};
 
 @group(0) @binding(0) var<storage, read_write> cases: array<u32>;
 @group(0) @binding(1) var<storage, read_write> result: array<u32>;

@@ -1,5 +1,5 @@
 //! Native example helpers for device creation and final readback.
-use mopmesh::wgpu;
+use pecania::wgpu;
 
 pub fn device() -> Result<(wgpu::Device, wgpu::Queue), Box<dyn std::error::Error>> {
     device_with_limits(wgpu::Limits::default())

@@ -1,4 +1,4 @@
-import mopmesh::workgroup::contours::{Cell, contours, CUBES, SINGULAR, compare_products};
+import pecania::workgroup::contours::{Cell, contours, CUBES, SINGULAR, compare_products};
 import package::flat_exact::{advance, draw};
 import workgroup::context::WORKGROUP_SIZE;
 

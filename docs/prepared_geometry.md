@@ -11,8 +11,8 @@ data and spatial index.
 
 This guide covers [3.6a](../ROADMAP.md#what-to-work-on-next)
 and the [3.5c reference surface](projection.md). See the
-[Metal measurements](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/prepared_benchmark.md) for when to add an index.
-The [phase plan](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_mopmesh_sdf.md) covers cutting and extraction.
+[Metal measurements](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/prepared_benchmark.md) for when to add an index.
+The [phase plan](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_mopmesh_sdf.md) covers cutting and extraction.
 
 ## Query a snapshot
 
@@ -26,7 +26,7 @@ targets the first capture of mesh zero. Set `max_distance_squared` to
 restrict the search. A point exactly at the limit qualifies.
 
 ```rust
-use mopmesh::workgroup::gpu::Preparation;
+use pecania::workgroup::gpu::Preparation;
 
 let options = Preparation::new(4096).with_features().with_index();
 let sizes = options.storage(gpu.layout());
@@ -58,11 +58,11 @@ The [application shader](../examples/shaders/workgroup_prepared.wesl)
 shows how to use the buffers without reading back. Compile with
 [strict Metal math](numerical_contract.md).
 
-The [original GPU checks](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/flat_prepared.rs) compared the BVH with a
+The [original GPU checks](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/flat_prepared.rs) compared the BVH with a
 scan and a double-precision reference. They cover skipped faces, ties,
 an exact limit, nonzero offsets, stale jobs and a failed recapture.
 The index uses equal keys in face order. See [solid queries](solid_queries.md)
-for containment and signing, and the [benchmark](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/prepared_benchmark.md)
+for containment and signing, and the [benchmark](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/prepared_benchmark.md)
 for experimental build orders and snapshot layouts.
 
 ### Refresh after moving vertices
@@ -95,7 +95,7 @@ For current geometry, compare `report.matches(&live_desc, positions)`
 or WESL `snapshot_matches` using the latest position report and live
 descriptor **for the same mesh and allocation**. An old generation
 fails even if the topology revision is unchanged. Check the requested
-epoch separately. [The GPU test](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/support/prepared_refit.rs)
+epoch separately. [The GPU test](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/support/prepared_refit.rs)
 compares node words with a full rebuild across ten captures and checks
 that unrelated meshes in the batch can still refit.
 
@@ -178,7 +178,7 @@ face ID in a newly compacted mesh.
 
 ## Compare snapshot layouts
 
-The public layout keeps expanded triangles. The [indexed trial](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/prepared_benchmark.md#isolate-the-representation)
+The public layout keeps expanded triangles. The [indexed trial](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/prepared_benchmark.md#isolate-the-representation)
 uses a 16-byte row per face (three vertex IDs and flags) and shared
 16-byte position rows copied at capture time. It saves space at
 the cost of slower nearest queries. See the [three-mesh-bvh WebGPU accessors](https://github.com/gkjohnson/three-mesh-bvh/blob/master/WEBGPU_API.md).
@@ -197,8 +197,8 @@ pointers to library functions. Only the application or packaged kernel
 declares bindings. No change to the packed `MeshWords` topology is needed.
 
 ```wesl
-import mopmesh::workgroup::surface::SurfaceReport;
-import mopmesh::workgroup::projection::SourceTriangle;
+import pecania::workgroup::surface::SurfaceReport;
+import pecania::workgroup::projection::SourceTriangle;
 import nibe_gpu::spatial::bvh::{Bvh, BvhNode};
 
 struct PreparedDesc {
@@ -325,7 +325,7 @@ sorting, scratch, source buffers, reports and query output.
 
 ### Earlier prototype evidence
 
-An isolated WESL consumer using MOPMesh `9d12535` and Nibe `97f8c66`
+An isolated WESL consumer using Pecania `9d12535` and Nibe `97f8c66`
 linked and passed Naga validation. The storage strides above match the
 compiled layouts. A five-binding Metal smoke test generated triangles,
 built and fitted a two-leaf tree, then selected face IDs. It checked
@@ -353,7 +353,7 @@ per-query results separate from per-mesh preparation status.
 Distinguish bounding-box overlap, actual surface intersection and solid
 overlap. A fully enclosed cutter can have zero crossing pairs and still
 remove material. Keep two-mesh cuts and labels in a separate
-[prepared pair](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_mopmesh_sdf.md#36d-region-classification-and-direct-mesh-booleans)
+[prepared pair](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_mopmesh_sdf.md#36d-region-classification-and-direct-mesh-booleans)
 so a fixed operand is reusable with different cutters.
 
 Bound traversal, pair counts and output storage. Report incomplete work
@@ -362,7 +362,7 @@ meshes usable and allow a retry with larger buffers.
 
 ### Optional preparation for tolerant cuts
 
-For the [3.6d experiment](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_mopmesh_sdf.md#tolerance-aware-direct-booleans),
+For the [3.6d experiment](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_mopmesh_sdf.md#tolerance-aware-direct-booleans),
 compare on-demand refinement against preparing coarser meshes for repeated
 cuts. Keep the full snapshot. Try separate buffers for coarse triangles,
 their source patch IDs, conservative deviation bounds and local feature
@@ -394,9 +394,9 @@ version lacks the BVH modules.
   Make a conservative box for each usable source triangle. Preserve the
   mesh-local face ID in each `BvhItem` even when sorting. Use separate
   item and node ranges and a `bvh_view` per mesh.
-- Use equal keys in face order. The [benchmark](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/prepared_benchmark.md#separate-tree-construction-from-job-order)
+- Use equal keys in face order. The [benchmark](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/prepared_benchmark.md#separate-tree-construction-from-job-order)
   compares sorting on unsigned
-  Morton keys from `bvh_item` using one scene box per mesh. MOPMesh
+  Morton keys from `bvh_item` using one scene box per mesh. Pecania
   supplies ordering, storage, dispatches and the mapping back to faces.
   Separately compare input, Morton and BVH leaf order for query dispatch.
   Count node visits and primitive tests, include sorting and scattering
@@ -430,7 +430,7 @@ version lacks the BVH modules.
   distances. A skipped invalid row must never turn a refusal into success.
 - For containment, enumerate all relevant ray candidates. A closest-hit
   query that tightens the upper bound would discard later crossings.
-  MOPMesh owns triangle tests, shared-edge and vertex rules, cavity
+  Pecania owns triangle tests, shared-edge and vertex rules, cavity
   orientation and explicit on-surface or unresolved results.
   [Topology inspection](../examples/shaders/workgroup_inspection.wesl) alone
   cannot establish a nondegenerate, consistently oriented solid without
@@ -438,8 +438,8 @@ version lacks the BVH modules.
 - Reproduce Nibe's [Metal endpoint cases](https://github.com/phayes/nibe/blob/97f8c66/docs/known_issues.md#metal-bvh-endpoint-hits)
   on each target compiler and GPU. With strict Metal math on the
   pinned fork, both constant-value controls still produced ID 0
-  instead of 3, including with nodes read from storage. The [MOPMesh
-  tests](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/flat_prepared.rs) compute distances from captured
+  instead of 3, including with nodes read from storage. The [Pecania
+  tests](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/flat_prepared.rs) compute distances from captured
   triangles and pass the inclusive-limit and tie checks. This does
   not resolve the constant-value issue. Check grazing rays, ties,
   empty trees and nonzero offsets.
@@ -461,7 +461,7 @@ and per-face orientation checks in the context of all nested shells.
 3. Enumerate self-overlap candidates once per unordered pair. Exclude
    the expected shared vertex or edge from the contact test. Still
    detect adjacent triangles overlapping beyond that shared feature.
-   Share triangle contact tests with [3.6b](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_mopmesh_sdf.md#36b-robust-intersection-predicates-and-constructions).
+   Share triangle contact tests with [3.6b](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_mopmesh_sdf.md#36b-robust-intersection-predicates-and-constructions).
 4. Check component orientation against nesting, including shells around
    cavities. Return affected feature IDs and distinguish an unchecked
    property from one that passed. Allow explicitly trusted input, and
@@ -476,7 +476,7 @@ construction and ordering, then 3.6c builds the curves and splits faces.
 The [current classifier](solid_queries.md#crossing-rule) uses exact
 projected edge signs and symbolic tie breaking. Use the same call
 for containment and signed distance. See the [pseudonormal
-comparison](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/solid_queries.md#compare-nearest-feature-signs).
+comparison](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/solid_queries.md#compare-nearest-feature-signs).
 
 For a point, find the closest surface feature and distance. Return zero
 on the boundary, negative inside and positive outside. Specify the
@@ -499,7 +499,7 @@ Direct cuts still need their own coplanar and contact rules.
 **Example.** To blend a prepared mesh with an analytic sphere, evaluate
 both distances at each requested point in a common coordinate frame.
 Apply Nibe's smooth union and pass that value to the
-[extractor](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_mopmesh_sdf.md#36e-compare-surface-extractors).
+[extractor](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_mopmesh_sdf.md#36e-compare-surface-extractors).
 Test batched queries and a custom WESL evaluator. Count the actual
 samples and temporary storage. Extraction may visit every grid point,
 but it need not retain a separate volume of distances for the mesh.

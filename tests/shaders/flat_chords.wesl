@@ -1,8 +1,8 @@
 // Isolated visibility checks from a real walk. Each live entry
 // describes a single chord. Only original, active queries are timed.
-import mopmesh::workgroup::chord_probe::{Trace,LIMIT};
-import mopmesh::workgroup::rational::projected_turn;
-import mopmesh::workgroup::turn_filter::certified_turn;
+import pecania::workgroup::chord_probe::{Trace,LIMIT};
+import pecania::workgroup::rational::projected_turn;
+import pecania::workgroup::turn_filter::certified_turn;
 import workgroup::context::WorkgroupContext;
 
 @group(0) @binding(0) var<storage,read> traces: array<Trace>;

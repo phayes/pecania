@@ -137,7 +137,7 @@ impl GpuBatch {
     /// Growth assumes valid topology, and does not repair untrusted rows.
     ///
     /// ```no_run
-    /// use mopmesh::{ElementKind, workgroup::{Counts, gpu::{AttributeCopy, GpuBatch, GrowthError}}, wgpu};
+    /// use pecania::{ElementKind, workgroup::{Counts, gpu::{AttributeCopy, GpuBatch, GrowthError}}, wgpu};
     /// fn grow(encoder: &mut wgpu::CommandEncoder,
     ///         gpu: &GpuBatch, capacities: &[Counts], positions: &wgpu::Buffer,
     ///         larger: &wgpu::Buffer) -> Result<GpuBatch, GrowthError> {

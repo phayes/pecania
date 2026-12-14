@@ -3,7 +3,7 @@
 // also derives and checks all membership masks. Test-only inputs.
 // See verify_repair() for compulsory host validation before binding.
 // The plan and all referenced traces are immutable after validation.
-import mopmesh::workgroup::repair_probe::{Log,REQUESTS,pack};
+import pecania::workgroup::repair_probe::{Log,REQUESTS,pack};
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 @if(bench_shared_masks)
 import workgroup::scratch::{scratch,scratch_acquire,scratch_release};

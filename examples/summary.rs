@@ -1,6 +1,6 @@
 //! Topology in, one summary per mesh out. Native Rust, no application shader.
 //! cargo run --release --features workgroup-gpu --example summary
-use mopmesh::{
+use pecania::{
     wgpu,
     workgroup::{
         BuildReport, Counts, SummaryReport,

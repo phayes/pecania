@@ -4,7 +4,7 @@
 // Only the second dispatch can publish a normal report.
 import workgroup::context::{WorkgroupContext, WORKGROUP_SIZE};
 import nibe_gpu::collectives::reduce::reduce_max_u32;
-import mopmesh::workgroup::smooth::{
+import pecania::workgroup::smooth::{
     VertexReport, POSITIONS_READY, VERTEX_NO_SCRATCH, begin_normals,
     normal_vertex, vertex_result, finish_normals,
 };

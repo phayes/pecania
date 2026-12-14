@@ -3,8 +3,8 @@
 // `flat_support::build_mesh`.
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_max_missing;
-import mopmesh::workgroup::layout::mesh_desc;
-import mopmesh::workgroup::reduce::mesh_topology_counts;
+import pecania::workgroup::layout::mesh_desc;
+import pecania::workgroup::reduce::mesh_topology_counts;
 import package::flat_support::{build_mesh, grid_triangles};
 
 @group(1) @binding(0) var<storage, read_write> mesh: array<u32>;

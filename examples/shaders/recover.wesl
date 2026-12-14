@@ -2,9 +2,9 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import mopmesh::workgroup::layout::{INVALID, mesh_desc_checked_rows, set_mesh_revision};
-import mopmesh::workgroup::validate::{ValidationReport, VALIDATION_OK};
-import mopmesh::workgroup::segment::{SegmentResult, SegmentState, SEGMENT_INVALID, recover_segment_grid};
+import pecania::workgroup::layout::{INVALID, mesh_desc_checked_rows, set_mesh_revision};
+import pecania::workgroup::validate::{ValidationReport, VALIDATION_OK};
+import pecania::workgroup::segment::{SegmentResult, SegmentState, SEGMENT_INVALID, recover_segment_grid};
 
 struct Request {
     ends: vec2u,

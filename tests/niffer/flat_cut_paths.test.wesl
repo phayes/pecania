@@ -1,11 +1,11 @@
 // Compare the open-cell shortcut to exact arrangement and winding.
-import mopmesh::workgroup::arrangement::{Graph,Patch,Pieces,TurnGrid,VERTICES,arrange,emit,repair,triangulate};
-import mopmesh::workgroup::arrangement::{CutIndex,include_cut,include_indexed};
-import mopmesh::workgroup::layout::INVALID;
-import mopmesh::workgroup::rational::grid_corner;
-import mopmesh::workgroup::cut_paths::{paths,repair_paths};
+import pecania::workgroup::arrangement::{Graph,Patch,Pieces,TurnGrid,VERTICES,arrange,emit,repair,triangulate};
+import pecania::workgroup::arrangement::{CutIndex,include_cut,include_indexed};
+import pecania::workgroup::layout::INVALID;
+import pecania::workgroup::rational::grid_corner;
+import pecania::workgroup::cut_paths::{paths,repair_paths};
 
-import mopmesh::workgroup::turn_filter::fine_turn;
+import pecania::workgroup::turn_filter::fine_turn;
 
 @expects(0u)
 fn test_fine_filter_uses_both_words_and_an_inclusive_error_bound() -> u32 {

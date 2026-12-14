@@ -1,5 +1,5 @@
-import mopmesh::workgroup::layout::{empty_mesh_desc, INVALID};
-import mopmesh::workgroup::draw::{DrawIndexed, mesh_draw};
+import pecania::workgroup::layout::{empty_mesh_desc, INVALID};
+import pecania::workgroup::draw::{DrawIndexed, mesh_draw};
 
 fn zero(d: DrawIndexed) -> bool {
     return d.index_count == 0u && d.instance_count == 0u && d.first_index == 0u

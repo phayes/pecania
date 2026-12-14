@@ -13,7 +13,7 @@ for the current mesh. Omit optional methods for zero masks, one chart or
 projection without sampled distance checks.
 
 ```rust
-use mopmesh::workgroup::gpu::Remeshing;
+use pecania::workgroup::gpu::Remeshing;
 
 let source = gpu.positions(&points)?;
 let original = gpu.capture_surface(&source, 4096)?;
@@ -50,7 +50,7 @@ counts or the live GPU descriptor after editing.
 | Stop | Action |
 |---|---|
 | `Stationary`, `Budget` | Use the last accepted mesh. The zero-round budget copies the validated input with its derived constraints. |
-| `NeedCapacity` | Use the last accepted mesh or [grow and retry](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/examples/remesh_surface.rs). `required_capacity()` includes the blocked split. Preserve any larger existing capacities. |
+| `NeedCapacity` | Use the last accepted mesh or [grow and retry](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/examples/remesh_surface.rs). `required_capacity()` includes the blocked split. Preserve any larger existing capacities. |
 | `Unsafe`, `Deviation`, `SampleLimit` | The trial failed a motion, distance or size check. The previous accepted mesh remains usable, including the input when no trial succeeded. |
 | `BadInput`, `BadReference`, `Stale`, `Resource`, `Exhausted` | Discard the output of this mesh. Check geometry, capture, versions, storage and counters. |
 
@@ -171,7 +171,7 @@ Allow one scratch word per lane. See the [test shader](../tests/shaders/flat_rem
 for a complete set of bindings.
 
 ```wesl
-import mopmesh::workgroup::remesh::{choose_edit, split_long, SELECTED};
+import pecania::workgroup::remesh::{choose_edit, split_long, SELECTED};
 
 // All lanes, one group per mesh, with a shared target h.
 let split = choose_edit(&mesh, m, &points, &ids, &pins, &segments, split_long(h), ctx);
@@ -198,7 +198,7 @@ longest squared side. The dot product must exceed the sum of each error
 times the opposite vector length plus their product. This conservative
 margin grows relative to the normal on thin triangles. It can reject a
 safe near-perpendicular turn. A raw positive f32 dot accepted a reversed
-face on Metal in the [regression fixture](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/support/remesh_gpu.rs).
+face on Metal in the [regression fixture](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/support/remesh_gpu.rs).
 
 After committing a split, refresh the bindings and choose again with
 `collapse_short(h, inserted)`, where `inserted` is the new local vertex
@@ -241,7 +241,7 @@ relax and project the resulting vertices, check the new faces and decide
 whether to publish the trial.
 
 Use the [consumer shader](../tests/shaders/flat_remesh_trial.wesl) and
-[Metal test](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/support/remesh_trial.rs) as a pair. Use one
+[Metal test](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/support/remesh_trial.rs) as a pair. Use one
 workgroup per mesh with at least one scratch word per lane. Submit the
 following dispatches in order, keeping the same buffers and exclusive
 access to each working mesh. No CPU decisions or readbacks are needed
@@ -317,7 +317,7 @@ topology trial, use the [motion pass](../shaders/workgroup/remesh_motion.wesl)
 to decide whether the updated topology and new positions can be used
 together. The [consumer shader](../tests/shaders/flat_remesh_motion.wesl)
 shows the dispatches and bindings. It pairs with the
-[Metal test](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/support/remesh_motion.rs).
+[Metal test](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/support/remesh_motion.rs).
 
 1. Initialize one 64-byte `Evaluation` per mesh from the completed
    `Trial` and the original `SurfaceReport`. Use `projected_trial(t, s)`

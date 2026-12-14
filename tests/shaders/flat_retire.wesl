@@ -1,4 +1,4 @@
-import mopmesh::workgroup::retire::{
+import pecania::workgroup::retire::{
     retire_rows, source_row, remaining_row, handle_table, retire_handles,
 };
 struct Case {

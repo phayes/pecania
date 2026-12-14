@@ -1,6 +1,6 @@
 // One independent lane per source triangle or sample. Bind the prepared
 // buffer for reading in a later dispatch only.
-import mopmesh::workgroup::projection::{
+import pecania::workgroup::projection::{
     SourceTriangle, Projection, source_triangle, project_point,
 };
 

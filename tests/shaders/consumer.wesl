@@ -1,13 +1,13 @@
-import mopmesh::core::handle::{VertexHandle, same_vertex};
-import mopmesh::topology::directed_edge::{directed_start, directed_end};
-import mopmesh::topology::face::face_vertices;
-import mopmesh::topology::csr::{row_from_count, row_length};
-import mopmesh::geometry::triangle::triangle_centroid;
-import mopmesh::topology::edge::{other_edge_face, other_edge_vertex, INVALID_FACE, INVALID_VERTEX};
-import mopmesh::topology::face::{face_edge_slot, face_vertex_slot, opposite_vertex, INVALID_SLOT};
-import mopmesh::build::exact::{is_finite_position, has_coincident_corners};
-import mopmesh::build::edge_group::{empty_edge_group, edge_group_add, edge_group_error_corner};
-import mopmesh::build::morton::{morton_code_30, morton_cell};
+import pecania::core::handle::{VertexHandle, same_vertex};
+import pecania::topology::directed_edge::{directed_start, directed_end};
+import pecania::topology::face::face_vertices;
+import pecania::topology::csr::{row_from_count, row_length};
+import pecania::geometry::triangle::triangle_centroid;
+import pecania::topology::edge::{other_edge_face, other_edge_vertex, INVALID_FACE, INVALID_VERTEX};
+import pecania::topology::face::{face_edge_slot, face_vertex_slot, opposite_vertex, INVALID_SLOT};
+import pecania::build::exact::{is_finite_position, has_coincident_corners};
+import pecania::build::edge_group::{empty_edge_group, edge_group_add, edge_group_error_corner};
+import pecania::build::morton::{morton_code_30, morton_cell};
 
 // This downstream shader chooses its own bindings and entry point.
 @group(0) @binding(0) var<storage, read_write> output: array<u32>;

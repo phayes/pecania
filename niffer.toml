@@ -2,9 +2,9 @@
 # function tests under `tests/niffer/` on a GPU. Run `niffer check` to compile
 # them and `niffer test` to run them. Source paths come from `wesl.toml`.
 
-# Tests import library functions with the prefix `mopmesh::`.
+# Tests import library functions with the prefix `pecania::`.
 [library]
-name = "mopmesh"
+name = "pecania"
 
 # Test files live outside `shaders/`, which is packaged whole for consumers.
 [tests]

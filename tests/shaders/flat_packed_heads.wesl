@@ -1,5 +1,5 @@
 import workgroup::context::WORKGROUP_SIZE;
-import mopmesh::workgroup::verify_split::head_probe;
+import pecania::workgroup::verify_split::head_probe;
 @group(0) @binding(0) var<storage,read_write> links: array<vec4u>;
 
 @compute @workgroup_size(WORKGROUP_SIZE)

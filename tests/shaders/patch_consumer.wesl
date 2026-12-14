@@ -1,7 +1,7 @@
-import mopmesh::topology::patch::{
+import pecania::topology::patch::{
     FACE, RECORDS_WORD, PATCH_LANES, record_offset, decode_record, used_offset, face_edge_offset,
 };
-import mopmesh::topology::patch_staging::{
+import pecania::topology::patch_staging::{
     clear_staged_edges, stage_face_edge, staged_edge_faces,
 };
 

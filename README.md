@@ -1,6 +1,10 @@
-# MOPMesh
+# Pecania
 
-MOPMesh is a WESL package for building, querying and editing triangle meshes on the GPU. Import functions from [`mopmesh::workgroup`](shaders/workgroup) into your own shader, or use the [compute entry points](shaders/kernels). The application owns the buffers and decides when to publish results.
+<p align="center">
+  <img src="misc/logo/pecania.svg" width="320" alt="Pecania logo depicting the Ojiig fisher constellation as a triangular mesh">
+</p>
+
+Pecania is a WESL package for building, querying and editing triangle meshes on the GPU. Import functions from [`pecania::workgroup`](shaders/workgroup) into your own shader, or use the [compute entry points](shaders/kernels). The application owns the buffers and decides when to publish results.
 
 ## Count one mesh per workgroup
 
@@ -9,7 +13,7 @@ Save this as `shaders/count.wesl` in a consumer project. Link with `mesh_read_on
 ```wesl
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import mopmesh::workgroup::summary::{SummaryReport, summarize_mesh};
+import pecania::workgroup::summary::{SummaryReport, summarize_mesh};
 
 @group(0) @binding(0) var<storage, read_write> results: array<SummaryReport>;
 @group(0) @binding(1) var<storage, read> mesh: array<u32>;
@@ -26,7 +30,7 @@ Every lane participates in the collective. One lane writes the report. Check `su
 
 ## Use the package
 
-Register `mopmesh`, `nibe_gpu` and `workgroup` with the same resolver. The checkout's [wesl.toml](wesl.toml) points to sibling Nibe and workgroup projects. The [Cargo registration example](docs/host.md) uses the versions resolved by Cargo and works without the GPU bindings.
+Register `pecania`, `nibe_gpu` and `workgroup` with the same resolver. The checkout's [wesl.toml](wesl.toml) points to sibling Nibe and workgroup projects. The [Cargo registration example](docs/host.md) uses the versions resolved by Cargo and works without the GPU bindings.
 
 The shaders pass storage pointers to functions. Use the [pinned wgpu and Naga fork](Cargo.toml) or a compatible compiler. Initialize workgroup memory, specialize a single shared lane count and configure [strict arithmetic on Metal](docs/numerical_contract.md).
 
@@ -42,7 +46,7 @@ During edits, one workgroup owns each mesh. Give it disjoint topology, claim, ed
 
 ## Test shaders
 
-Use [Niffer](https://github.com/phayes/niffer) with per-module compile variants, typed storage fixtures and strict Metal math. For local development, keep `mopmesh`, `niffer`, `nibe` and `workgroup` side by side. From this checkout run
+Use [Niffer](https://github.com/phayes/niffer) with per-module compile variants, typed storage fixtures and strict Metal math. For local development, keep `pecania`, `niffer`, `nibe` and `workgroup` side by side. From this checkout run
 
 ```sh
 cargo install --locked --path ../niffer

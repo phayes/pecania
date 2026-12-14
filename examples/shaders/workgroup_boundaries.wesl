@@ -1,8 +1,8 @@
 // Application-owned boundary extraction. Link with mesh_read_only and
 // one free ordinary scratch word per lane. One linear group per mesh.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import mopmesh::workgroup::layout::{INVALID, attribute_rows_fit, mesh_desc_checked_rows};
-import mopmesh::workgroup::boundary::{
+import pecania::workgroup::layout::{INVALID, attribute_rows_fit, mesh_desc_checked_rows};
+import pecania::workgroup::boundary::{
     BoundaryLink, BoundaryReport, BOUNDARY_REFUSED, BOUNDARY_READY, boundary_loops, boundaries_current,
 };
 

@@ -4,14 +4,14 @@ import package::flat_support::build_mesh;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::spatial::bvh::BvhNode;
 import nibe_gpu::spatial::bvh_build::{BvhItem, BvhBranch};
-import mopmesh::workgroup::smooth::{VertexReport, position_slot, mark_written};
-import mopmesh::workgroup::projection::{SourceTriangle, HIT, EMPTY, BAD_INPUT, RESOURCE};
-import mopmesh::workgroup::surface::{SurfaceReport, capture_surface};
-import mopmesh::workgroup::prepare::{Reservation, begin_snapshot, gather_surface, plan_surface, fit_surface};
-import mopmesh::workgroup::prepared::{
+import pecania::workgroup::smooth::{VertexReport, position_slot, mark_written};
+import pecania::workgroup::projection::{SourceTriangle, HIT, EMPTY, BAD_INPUT, RESOURCE};
+import pecania::workgroup::surface::{SurfaceReport, capture_surface};
+import pecania::workgroup::prepare::{Reservation, begin_snapshot, gather_surface, plan_surface, fit_surface};
+import pecania::workgroup::prepared::{
     PreparedDesc, FaceFeatures, PointJob, nearest, feature_mask, STALE, INDEX, FEATURES, prepared_status,
 };
-import mopmesh::workgroup::spatial::{BoxJob, overlaps, RayJob, raycast, CAPACITY};
+import pecania::workgroup::spatial::{BoxJob, overlaps, RayJob, raycast, CAPACITY};
 
 @group(1) @binding(0) var<storage,read_write> mesh: array<u32>;
 @group(1) @binding(1) var<storage,read_write> tris: array<u32>;

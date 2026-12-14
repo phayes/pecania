@@ -1,11 +1,11 @@
 // Test-only control. Fuse the three face queries over the static patch
 // layout, using the same Nibe functions and output format as FaceQuery.
-import mopmesh::topology::patch::FACE;
-import mopmesh::topology::patch_arena::{
+import pecania::topology::patch::FACE;
+import pecania::topology::patch_arena::{
     patch_count, patch_record, slot_end, slot_active, slot_owned,
     face_edge, edge_vertices, global_vertex, global_face,
 };
-import mopmesh::parallel::grid::flat_group;
+import pecania::parallel::grid::flat_group;
 import nibe_gpu::geom::triangle::{triangle_centroid_3d, triangle_area_3d, triangle_normal};
 
 @group(0) @binding(0) var<storage, read> positions: array<vec4f>;

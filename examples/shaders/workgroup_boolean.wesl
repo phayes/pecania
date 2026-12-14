@@ -1,12 +1,12 @@
 // Transfer per-corner texture coordinates and face material IDs.
 // One workgroup per output slot. Use the original immutable pair,
 // the matching source attributes, and a freshly validated Boolean.
-import mopmesh::workgroup::prepared::PreparedDesc;
-import mopmesh::workgroup::pair::pair_current;
-import mopmesh::workgroup::boolean::{BooleanReport,VALID,corner};
-import mopmesh::workgroup::verify_split::piece_face;
-import mopmesh::workgroup::split_face::FaceSplit;
-import mopmesh::workgroup::layout::attribute_rows_fit;
+import pecania::workgroup::prepared::PreparedDesc;
+import pecania::workgroup::pair::pair_current;
+import pecania::workgroup::boolean::{BooleanReport,VALID,corner};
+import pecania::workgroup::verify_split::piece_face;
+import pecania::workgroup::split_face::FaceSplit;
+import pecania::workgroup::layout::attribute_rows_fit;
 
 struct Style {
     uv: array<vec2f,3>,

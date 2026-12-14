@@ -1,11 +1,11 @@
 // Consume direct intersections without choosing a Boolean operation.
 // One group per job. Reserve one Links per candidate slot, including
 // unused capacity. A vec4u contains the two endpoint keys (xy and zw).
-import mopmesh::workgroup::prepared::PreparedDesc;
-import mopmesh::workgroup::pair::{PairReport,INTERSECTIONS,pair_current};
-import mopmesh::workgroup::intersection::TriangleCut;
-import mopmesh::workgroup::cuts::linked;
-import mopmesh::workgroup::layout::{INVALID,attribute_rows_fit};
+import pecania::workgroup::prepared::PreparedDesc;
+import pecania::workgroup::pair::{PairReport,INTERSECTIONS,pair_current};
+import pecania::workgroup::intersection::TriangleCut;
+import pecania::workgroup::cuts::linked;
+import pecania::workgroup::layout::{INVALID,attribute_rows_fit};
 
 struct Links {
     edges: array<vec4u,6>,

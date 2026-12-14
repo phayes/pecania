@@ -1,4 +1,4 @@
-import mopmesh::workgroup::qem::{
+import pecania::workgroup::qem::{
     GridQuadric, vertex_quadric, plane_quadric, add_quadrics, quadric_cost, quadric_fits,
 };
 

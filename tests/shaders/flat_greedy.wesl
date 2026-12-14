@@ -2,11 +2,11 @@
 // the diagnostic dispatch and the number of edit rounds.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import mopmesh::workgroup::layout::{INVALID, mesh_desc_checked_rows, edge_rows_fit};
-import mopmesh::workgroup::collapse::{collapse_offer, COLLAPSE_ALLOWED};
-import mopmesh::workgroup::endpoint::endpoint_cost;
-import mopmesh::workgroup::validate::ValidationReport;
-import mopmesh::workgroup::simplify::{
+import pecania::workgroup::layout::{INVALID, mesh_desc_checked_rows, edge_rows_fit};
+import pecania::workgroup::collapse::{collapse_offer, COLLAPSE_ALLOWED};
+import pecania::workgroup::endpoint::endpoint_cost;
+import pecania::workgroup::validate::ValidationReport;
+import pecania::workgroup::simplify::{
     Face, Vertex, Job, BAD_INPUT, simplification_allowed,
     simplification, concurrent, simplification_words,
     start_simplification, simplify_one, simplify_batch,

@@ -67,7 +67,7 @@ def kernels():
 
 
 def shaders():
-    with tempfile.TemporaryDirectory(prefix="mopmesh-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="pecania-") as tmp:
         folder = Path(tmp) / "niffer"
         run("niffer", "check")
         run("niffer", "export-wgsl", folder)

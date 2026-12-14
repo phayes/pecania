@@ -25,7 +25,7 @@ Use [`Intersections::encode_one`](../src/workgroup/gpu/prepared/pair/one.rs)
 for a single indexed result. The operation is known **before** splitting.
 For ranked Fast with zero tolerance, the Rust runtime chooses the
 [one-shot kernel](../shaders/kernels/prepared_one.wesl) on capable devices.
-Each workgroup [classifies source vertices](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_boundary_selection.md),
+Each workgroup [classifies source vertices](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_boundary_selection.md),
 assembles retained loops and triangulates the selected surface. It
 can keep islands, cut holes and use spare rows for large faces. The
 final `BooleanReport` authorizes one indexed output. Donor rows supply
@@ -105,7 +105,7 @@ of its cuts. Unsupported
 paths go to the general arrangement. Failed ears and bad stored
 children retry with the original order in the same invocation.
 No extra buffers, motion or dispatch are required.
-The [extra masks](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_lookup.md#finer-rows-in-the-unused-bitmap-tail)
+The [extra masks](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_lookup.md#finer-rows-in-the-unused-bitmap-tail)
 fit the existing splitter allocation. Omit `fine_cut_ranges` for the
 coarser scan at all sizes. Add `wide_split` for
 32 corners per source triangle. Compact supports 24. The default
@@ -164,7 +164,7 @@ changing either source or placement, rebuild the pair.
 
 ## Sizes and limits
 
-The [Metal test](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/support/seam/batch/corpus/fusion.rs) requests
+The [Metal test](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/support/seam/batch/corpus/fusion.rs) requests
 20 storage bindings per compute stage for the first dispatch. The
 second entry point uses 11, including one for the original reports
 and one for its own. Each uses automatic pipeline layout. The example
@@ -216,7 +216,7 @@ The smaller table keeps full
 checks both key words. Both layouts keep the same per-lane work bound
 and exhaustive fallback. Measure both for your workload. See the
 [compiled size checks](../tests/package.rs) and
-[measurements](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_performance.md#share-atomic-scratch).
+[measurements](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_performance.md#share-atomic-scratch).
 
 With 1,024 words the contact sweep needs W ≤ 341. Beyond that
 it falls back to the exhaustive scan. Use 64, 128 or 256 lanes.
@@ -270,7 +270,7 @@ leaves an otherwise usable classification. An earlier failure
 requires a new preparation. Per-lane admission limits mean a job
 may require a wider group to complete.
 
-The [timings](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_performance.md) compare the same resident
+The [timings](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_performance.md) compare the same resident
 operands and all four outputs. The fused route is opt-in.
 
 ## Retain only changed rows

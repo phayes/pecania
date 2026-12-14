@@ -1,14 +1,14 @@
 import workgroup::context::WorkgroupContext;
 import package::flat_support::build_mesh;
-import mopmesh::workgroup::layout::{mesh_desc, set_mesh_revision};
-import mopmesh::workgroup::smooth::{
+import pecania::workgroup::layout::{mesh_desc, set_mesh_revision};
+import pecania::workgroup::smooth::{
     VertexReport, position_slot, mark_written, positions_ready, normal_vertex,
     smooth_mesh, laplacian, tangential, VERTEX_INCOMPLETE, VERTEX_STALE,
 };
-import mopmesh::workgroup::analysis::{
+import pecania::workgroup::analysis::{
     AnalysisReport, analyze_mesh, analysis_matches, frozen_locks_ready, BOUNDARY, CALLER_LOCK,
 };
-import mopmesh::workgroup::curvature::{
+import pecania::workgroup::curvature::{
     VertexCurvature, CotangentWeight, measure_curvature, curvature_matches,
     CURVATURE_INTERIOR, CURVATURE_BOUNDARY, CURVATURE_ISOLATED, WEIGHT_INTERIOR, WEIGHT_BOUNDARY,
 };

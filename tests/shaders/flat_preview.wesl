@@ -1,7 +1,7 @@
 // Exhaust one axis with all 15-bit values. Exercise both orientations
 // of the boxes and differences of one, two and 2,047 coarse cells.
-import mopmesh::workgroup::arrangement::{TurnGrid,pack_preview,preview};
-import mopmesh::workgroup::cut_paths::{coarse_gap,gap_stats};
+import pecania::workgroup::arrangement::{TurnGrid,pack_preview,preview};
+import pecania::workgroup::cut_paths::{coarse_gap,gap_stats};
 @group(0) @binding(0) var<storage,read_write> result: array<u32>;
 
 fn run(i: i32) -> u32 {

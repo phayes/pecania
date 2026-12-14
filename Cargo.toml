@@ -1,10 +1,10 @@
 [package]
-name = "mopmesh"
+name = "pecania"
 version = "0.1.0"
 edition = "2024"
 license = "BSD-2-Clause"
 description = "Triangle mesh processing with WESL workgroup kernels and optional wgpu bindings"
-repository = "https://github.com/phayes/mopmesh"
+repository = "https://github.com/phayes/pecania"
 include = ["/src/**", "/shaders/**", "/build.rs", "/wesl.toml", "/LICENSE", "/THIRD_PARTY_NOTICES", "/README.md"]
 
 [features]

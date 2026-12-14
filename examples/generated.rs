@@ -4,7 +4,7 @@
 mod render;
 #[path = "support/workgroup.rs"]
 mod support;
-use mopmesh::{
+use pecania::{
     wgpu::{self, BufferUsages as Usage},
     workgroup::{
         BuildFailure, BuildReport, Counts, INVALID, ValidationReport,

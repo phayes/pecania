@@ -1,10 +1,10 @@
 // Checks the binding-free connectivity helpers on literal records.
-import mopmesh::topology::directed_edge::{directed_start, directed_end};
-import mopmesh::topology::edge::{
+import pecania::topology::directed_edge::{directed_start, directed_end};
+import pecania::topology::edge::{
     INVALID_FACE, empty_edge_faces, append_edge_face, edge_face_count, is_boundary_edge,
     other_edge_face, other_edge_vertex,
 };
-import mopmesh::topology::face::{
+import pecania::topology::face::{
     face_contains_edge, face_edge_slot, opposite_vertex, face_vertex_slot, face_vertices,
 };
 

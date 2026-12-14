@@ -1,9 +1,9 @@
 // Check nonzero bases and all pairs of rotations of the two faces.
-import mopmesh::workgroup::layout::{
+import pecania::workgroup::layout::{
     empty_mesh_desc, attribute_rows_fit, vertex_rows_fit, edge_rows_fit, face_rows_fit, corner_rows_fit,
 };
-import mopmesh::workgroup::quad::Quad;
-import mopmesh::workgroup::policy::{flip_rows, flip_corners, FlipProtection, flip_allowed};
+import pecania::workgroup::quad::Quad;
+import pecania::workgroup::policy::{flip_rows, flip_corners, FlipProtection, flip_allowed};
 
 @expects(1u)
 fn test_live_attribute_prefix_can_be_empty_or_end_before_capacity() -> u32 {

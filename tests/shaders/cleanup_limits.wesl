@@ -1,4 +1,4 @@
-import mopmesh::workgroup::edit_guards::within_travel;
+import pecania::workgroup::edit_guards::within_travel;
 
 @group(0) @binding(0) var<storage,read> pairs: array<vec4f>;
 @group(0) @binding(1) var<storage,read_write> accept: array<u32>;

@@ -23,7 +23,7 @@ stage, including final certification.
   workgroup memory. Fall back to a smaller width as needed. Setup fails
   if even 64 cannot run. Cache each stage and width separately on the
   runtime.
-- [Fragment verification](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_verification.md) already used the
+- [Fragment verification](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_verification.md) already used the
   widest supported group up to 256 lanes per pair. It keeps that policy.
   Classification still uses 64. No shader, predicate or tolerance changed.
 

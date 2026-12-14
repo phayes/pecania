@@ -669,21 +669,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
-name = "mopmesh"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "futures-channel",
- "naga",
- "nibe_gpu",
- "pollster",
- "wesl",
- "wesl-core",
- "wgpu",
- "workgroup",
-]
-
-[[package]]
 name = "naga"
 version = "31.0.0"
 source = "git+https://github.com/phayes/wgpu?rev=ba116ff27b49ae2f2a50069fc5096b26d9cca651#ba116ff27b49ae2f2a50069fc5096b26d9cca651"
@@ -883,6 +868,21 @@ name = "pastey"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
+
+[[package]]
+name = "pecania"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "futures-channel",
+ "naga",
+ "nibe_gpu",
+ "pollster",
+ "wesl",
+ "wesl-core",
+ "wgpu",
+ "workgroup",
+]
 
 [[package]]
 name = "pin-project-lite"

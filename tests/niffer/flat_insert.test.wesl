@@ -1,7 +1,7 @@
-import mopmesh::workgroup::layout::{
+import pecania::workgroup::layout::{
     INVALID, mesh_desc, mesh_desc_checked_rows, set_mesh_growth, set_edge_face, set_edge_vertices,
 };
-import mopmesh::workgroup::insert::{
+import pecania::workgroup::insert::{
     insert_offer, insert_initialize, insert_commit, strictly_inside_grid, insert_allowed,
 };
 

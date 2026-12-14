@@ -1,7 +1,7 @@
 // The same stable edit keys are admitted at every workgroup size.
 // Ranks use a subrange of caller storage with canaries on either side.
-import mopmesh::workgroup::layout::{MeshDesc, INVALID, empty_mesh_desc};
-import mopmesh::workgroup::growth::{
+import pecania::workgroup::layout::{MeshDesc, INVALID, empty_mesh_desc};
+import pecania::workgroup::growth::{
     GrowthRows, GrowthRoom, growth_limit, reserve_growth, growth_rows, growth_bindings,
     GROWTH_VERTEX_CAPACITY, GROWTH_EDGE_CAPACITY, GROWTH_FACE_CAPACITY,
     GROWTH_VERTEX_VALUES, GROWTH_EDGE_VALUES, GROWTH_FACE_VALUES, GROWTH_RECORDS,

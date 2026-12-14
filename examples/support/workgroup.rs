@@ -1,7 +1,7 @@
 //! Application-side wgpu plumbing for custom workgroup shaders.
 #[path = "buffers.rs"]
 mod buffers;
-use mopmesh::wgpu;
+use pecania::wgpu;
 use wgpu::util::DeviceExt;
 use workgroup::config::WorkgroupConfig;
 
@@ -40,7 +40,7 @@ pub fn shader(name: &str) -> String {
         env!("CARGO_MANIFEST_DIR"),
         "/examples/shaders"
     ));
-    for package in mopmesh::shader_packages() {
+    for package in pecania::shader_packages() {
         resolver.add_package(package);
     }
     wesl::Compiler::default()
@@ -92,7 +92,7 @@ impl Pass {
             entry_point: Some(name),
             layout: None,
             cache: None,
-            compilation_options: mopmesh::geometry_pipeline_options(&constants),
+            compilation_options: pecania::geometry_pipeline_options(&constants),
         });
         let entries: Vec<_> = buffers
             .iter()

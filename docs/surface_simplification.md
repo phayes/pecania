@@ -9,7 +9,7 @@ and move them with the [dense vertex rows](collapse.md#dense-rows-and-long-lived
 Use only clusters returned by the module.
 
 ```wesl
-import mopmesh::workgroup::endpoint::{
+import pecania::workgroup::endpoint::{
     endpoint, add_incident_face, valid_cluster, endpoint_cost, merge_endpoints,
     preserves_orientation,
 };
@@ -67,7 +67,7 @@ at query time. Rejected bids need only two evaluations.
 
 ## Use the WESL simplifier
 
-Import [`mopmesh::workgroup::simplify`](../shaders/workgroup/simplify.wesl).
+Import [`pecania::workgroup::simplify`](../shaders/workgroup/simplify.wesl).
 The library declares no bindings. The [application shader](../tests/shaders/flat_greedy.wesl)
 shows entry points for initialization, diagnostics and edits.
 Its optional `mark_contour` pass sets pins directly from the terrain's
@@ -202,7 +202,7 @@ within both budgets. Both modes follow the same protection, scoring,
 placement and compaction rules.
 
 ```rust
-use mopmesh::workgroup::gpu::Simplification;
+use pecania::workgroup::gpu::Simplification;
 
 // Two meshes, different targets, at most 32 collapses on each.
 let source = gpu.positions(&points)?;
@@ -257,7 +257,7 @@ normals.encode(&mut encoder);
   32-byte input row. Concurrent
   selection additionally reserves 3V + 8E + 2F words per mesh from the
   capacities capped at supported live counts. The original
-  [timing study](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/simplification_comparison.md) excludes the topology
+  [timing study](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/simplification_comparison.md) excludes the topology
   copy, validation and output pass.
 
 The [Open3D decimation API](https://www.open3d.org/docs/latest/python_api/open3d.geometry.TriangleMesh.html#open3d.geometry.TriangleMesh.simplify_quadric_decimation)

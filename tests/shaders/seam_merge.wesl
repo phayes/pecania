@@ -2,10 +2,10 @@
 // residual cut propagating into a claimed star must force a full retry.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import mopmesh::workgroup::layout::INVALID;
-import mopmesh::workgroup::seam::{SeamReport,NEEDS_RESIDUAL};
-import mopmesh::workgroup::corefine::{RefinementReport,SPLIT};
-import mopmesh::workgroup::split_face::{FaceSplit,corner_key,SPLIT_OK};
+import pecania::workgroup::layout::INVALID;
+import pecania::workgroup::seam::{SeamReport,NEEDS_RESIDUAL};
+import pecania::workgroup::corefine::{RefinementReport,SPLIT};
+import pecania::workgroup::split_face::{FaceSplit,corner_key,SPLIT_OK};
 import super::seam_saved::{SavedFace,saved_start};
 @group(0) @binding(0) var<storage,read> plans: array<SeamReport>;
 @if(!bench_shared) @group(0) @binding(1) var<storage,read> proposed: array<FaceSplit>;

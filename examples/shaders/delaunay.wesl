@@ -5,13 +5,13 @@
 //
 // Group 0 holds positions. `topology::flip_pass` supplies group 1 and handles
 // conflicts, mesh updates and each edge's status.
-import mopmesh::topology::flip_pass::{
+import pecania::topology::flip_pass::{
     flip_patch_count, flip_patch, flip_edge_end, flip_stage, flip_candidate, flip_request,
     flip_finish, flip_has_corners,
 };
-import mopmesh::topology::patch_staging::STAGED_EDGES;
-import mopmesh::topology::patch::PATCH_LANES;
-import mopmesh::parallel::grid::flat_group;
+import pecania::topology::patch_staging::STAGED_EDGES;
+import pecania::topology::patch::PATCH_LANES;
+import pecania::parallel::grid::flat_group;
 
 @group(0) @binding(0) var<storage, read> positions: array<vec4<f32>>;
 

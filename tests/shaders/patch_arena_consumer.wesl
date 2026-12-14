@@ -1,8 +1,8 @@
-import mopmesh::topology::patch::PATCH_LANES;
-import mopmesh::topology::patch_arena::{patch_count, patch_record};
-import mopmesh::topology::patch_staging::{STAGED_EDGES, staged_edge_faces};
-import mopmesh::topology::patch_edge_staging::{patch_edge_end, stage_patch_edges};
-import mopmesh::topology::edge::edge_face_count;
+import pecania::topology::patch::PATCH_LANES;
+import pecania::topology::patch_arena::{patch_count, patch_record};
+import pecania::topology::patch_staging::{STAGED_EDGES, staged_edge_faces};
+import pecania::topology::patch_edge_staging::{patch_edge_end, stage_patch_edges};
+import pecania::topology::edge::edge_face_count;
 
 // Example of a shader that reads patches through the library's group-1
 // bindings and keeps group 0 for its own output.

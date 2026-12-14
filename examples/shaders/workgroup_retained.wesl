@@ -3,20 +3,20 @@
 // Use start to build and select in one dispatch, then again to reuse.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import mopmesh::workgroup::prepared::{PreparedDesc,FaceFeatures};
-import mopmesh::workgroup::projection::SourceTriangle;
-import mopmesh::workgroup::split_face::FaceSplit;
-import mopmesh::workgroup::arrangement::PIECES;
-import mopmesh::workgroup::boolean::{BooleanReport,INDEXED,RESOURCE,corner};
-import mopmesh::workgroup::selection::Selection;
-import mopmesh::workgroup::fusion::{Result,prepare_pair};
+import pecania::workgroup::prepared::{PreparedDesc,FaceFeatures};
+import pecania::workgroup::projection::SourceTriangle;
+import pecania::workgroup::split_face::FaceSplit;
+import pecania::workgroup::arrangement::PIECES;
+import pecania::workgroup::boolean::{BooleanReport,INDEXED,RESOURCE,corner};
+import pecania::workgroup::selection::Selection;
+import pecania::workgroup::fusion::{Result,prepare_pair};
 import nibe_gpu::spatial::bvh::BvhNode;
-import mopmesh::workgroup::solid::SolidReport;
-import mopmesh::workgroup::pair::PairJob;
-import mopmesh::workgroup::candidates::PairLimits;
-import mopmesh::workgroup::intersection::TriangleCut;
-import mopmesh::workgroup::verify_split::Neighbors;
-import mopmesh::workgroup::sparse_pair::{RetainedPair,retain_pair,select_retained,retained_corner};
+import pecania::workgroup::solid::SolidReport;
+import pecania::workgroup::pair::PairJob;
+import pecania::workgroup::candidates::PairLimits;
+import pecania::workgroup::intersection::TriangleCut;
+import pecania::workgroup::verify_split::Neighbors;
+import pecania::workgroup::sparse_pair::{RetainedPair,retain_pair,select_retained,retained_corner};
 
 struct Previous {
     result: Result,

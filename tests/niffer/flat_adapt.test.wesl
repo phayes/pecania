@@ -1,14 +1,14 @@
 import workgroup::context::WorkgroupContext;
-import mopmesh::workgroup::layout::{mesh_desc, INVALID, face_vertices};
-import mopmesh::workgroup::validate::{
+import pecania::workgroup::layout::{mesh_desc, INVALID, face_vertices};
+import pecania::workgroup::validate::{
     ValidationRules, ValidationState, validate_mesh_with_rules, VALIDATION_OK,
 };
-import mopmesh::workgroup::simplify::{
+import pecania::workgroup::simplify::{
     Job, Vertex, Face, simplification, start_simplification, simplify_one, simplify_batch,
     concurrent, simplification_words, REACHED, CONSTRAINED, STALE, RESOURCE,
 };
-import mopmesh::workgroup::remesh::{choose_edit, split_long, SELECTED, NO_EDIT, BAD_INPUT};
-import mopmesh::workgroup::legalize::{
+import pecania::workgroup::remesh::{choose_edit, split_long, SELECTED, NO_EDIT, BAD_INPUT};
+import pecania::workgroup::legalize::{
     GridState, legalize_mesh, GRID_BUDGET, GRID_CONVERGED, REFUSED_DEGENERATE,
 };
 import package::flat_support::{build_mesh, find_edge};

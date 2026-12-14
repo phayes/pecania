@@ -1,5 +1,5 @@
 //! A 64 by 8 render target with one 8 by 8 cell per mesh.
-use mopmesh::wgpu::{self, BufferUsages as Usage};
+use pecania::wgpu::{self, BufferUsages as Usage};
 pub fn render(
     device: &wgpu::Device,
     encoder: &mut wgpu::CommandEncoder,

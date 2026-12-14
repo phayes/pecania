@@ -1,10 +1,10 @@
-// Checks that tests can use Nibe beside MOPMesh: a workgroup collective that
+// Checks that tests can use Nibe beside Pecania: a workgroup collective that
 // follows the run's workgroup size, and a function that takes a pointer to a
 // storage buffer. The WGSL compiler must support unrestricted pointers.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import nibe_gpu::collections::device::bitset::bitset_try_set;
-import mopmesh::topology::edge::edge_face_count;
+import pecania::topology::edge::edge_face_count;
 
 // One bit per lane, for up to 256 lanes.
 @group(1) @binding(0) var<storage, read_write> flags: array<atomic<u32>>;
@@ -16,10 +16,10 @@ fn test_reduce_sums_lane_indices(ctx: WorkgroupContext) -> bool {
     return reduce_sum_u32(ctx.index, ctx) == expected;
 }
 
-// A MOPMesh value feeds a Nibe collective: each lane contributes the two
+// A Pecania value feeds a Nibe collective: each lane contributes the two
 // faces of an interior edge.
 @expects(true)
-fn test_reduce_sums_a_mopmesh_value(ctx: WorkgroupContext) -> bool {
+fn test_reduce_sums_a_pecania_value(ctx: WorkgroupContext) -> bool {
     let faces = edge_face_count(vec2(ctx.index, ctx.index + 1u));
     return reduce_sum_u32(faces, ctx) == 2u * WORKGROUP_SIZE;
 }

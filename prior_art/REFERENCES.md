@@ -8,10 +8,10 @@ is approved for direct ports. Use the others for ideas and comparison.
 
 | Reference | Checkout | Study |
 |---|---|---|
-| CGAL | `/opt/cgal` | [Local refinement and adjacency](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_corefinement_study.md) |
-| Manifold | `/opt/manifold` | [Classify before triangulating](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_manifold_study.md) |
-| Trueform | `/opt/trueform` | [Reusable arrangement](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_trueform_study.md) |
-| [BoolMesh 0.2.3](https://github.com/komietty/boolmesh/tree/951372ea556fd5418e7087dc6f728cb3f4bb4768) | `/opt/boolmesh` | [Single-precision Rust implementation and timings](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_boolmesh_study.md) |
+| CGAL | `/opt/cgal` | [Local refinement and adjacency](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_corefinement_study.md) |
+| Manifold | `/opt/manifold` | [Classify before triangulating](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_manifold_study.md) |
+| Trueform | `/opt/trueform` | [Reusable arrangement](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_trueform_study.md) |
+| [BoolMesh 0.2.3](https://github.com/komietty/boolmesh/tree/951372ea556fd5418e7087dc6f728cb3f4bb4768) | `/opt/boolmesh` | [Single-precision Rust implementation and timings](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_boolmesh_study.md) |
 
 BoolMesh is MPL-2.0. The historical comparison used a separate executable.
 

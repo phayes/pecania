@@ -20,7 +20,7 @@ public fn same_position(a: vec3<u32>, b: vec3<u32>) -> bool {
 }
 
 // True if two of a triangle's corner positions are equal, which makes the
-// triangle degenerate under MOPMesh's rule. Collinear corners are not.
+// triangle degenerate under Pecania's rule. Collinear corners are not.
 public fn has_coincident_corners(a: vec3<u32>, b: vec3<u32>, c: vec3<u32>) -> bool {
     return same_position(a, b) || same_position(b, c) || same_position(a, c);
 }

@@ -32,7 +32,7 @@ pub struct TriangleBuilder(ReportKernel);
 pub type BuildPass = ReportPass<BuildReport>;
 
 impl TriangleBuilder {
-    /// Linked `mopmesh::kernels::build` shader with entry point `build`.
+    /// Linked `pecania::kernels::build` shader with entry point `build`.
     /// Requires at least one ordinary scratch word per lane.
     pub const WGSL: &'static str = include_str!(concat!(env!("OUT_DIR"), "/flat_build.wgsl"));
 

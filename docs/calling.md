@@ -1,7 +1,7 @@
 # WESL calling conventions
 
-Use `mopmesh::workgroup` for functions that compose inside a shader and
-`mopmesh::kernels` for ready-made entry points. New whole-mesh operations
+Use `pecania::workgroup` for functions that compose inside a shader and
+`pecania::kernels` for ready-made entry points. New whole-mesh operations
 use a verb and `_mesh`. Pass storage pointers explicitly and put the
 unchanged entry-point `ctx` last when required. Mesh indices identify
 descriptors. Vertex, edge and face IDs are local to that mesh.
@@ -63,7 +63,7 @@ collectives, use a uniform decision such as Nibe's `broadcast_u32` from
 lane zero. The [shader tests](../tests/niffer/flat_summary.test.wesl) exercise
 that branch and reuse the entire scratch allocation.
 
-**Flip.** Import [`mopmesh::workgroup::flip`](../shaders/workgroup/flip.wesl)
+**Flip.** Import [`pecania::workgroup::flip`](../shaders/workgroup/flip.wesl)
 for one pass with your own rule and attribute transfer. Give one group
 exclusive write access to each edited mesh. Validate the layout and
 topology first. For vertex and edge capacities V and E reserve

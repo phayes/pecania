@@ -1,7 +1,7 @@
-import mopmesh::workgroup::projection::{SourceTriangle, source_triangle};
-import mopmesh::workgroup::contact::triangle_contact;
-import mopmesh::workgroup::intersection::triangle_cut;
-import mopmesh::workgroup::rational::{grid_corner, compare_points, rounded_point};
+import pecania::workgroup::projection::{SourceTriangle, source_triangle};
+import pecania::workgroup::contact::triangle_contact;
+import pecania::workgroup::intersection::triangle_cut;
+import pecania::workgroup::rational::{grid_corner, compare_points, rounded_point};
 import workgroup::context::WORKGROUP_SIZE;
 
 struct Face {

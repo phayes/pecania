@@ -3,13 +3,13 @@
 A Boolean returns an [indexed mesh](mesh_booleans.md#use-the-indexed-mesh).
 Use the construction report to decide whether the buffers contain a result.
 You can render, edit or discard it without allocating validation scratch.
-Checks use the stored geometry. A [precision-scale change](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_precision.md)
+Checks use the stored geometry. A [precision-scale change](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_precision.md)
 can close a gap and still pass every check. Test the intended region
 separately when the distinction matters.
 To check selected properties on the unchanged result, record a pass.
 
 ```rust
-use mopmesh::workgroup::{Checks, CheckResult};
+use pecania::workgroup::{Checks, CheckResult};
 
 let wanted = Checks::MANIFOLD | Checks::CLOSED | Checks::SELF_INTERSECTION;
 let pass = mesh.validate(wanted)?;
@@ -41,7 +41,7 @@ Re-import changed buffers. The tag can wrap and grants no authority.
 
 ## Reading a report
 
-[Request flags](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_boolean_effort.md#37g-mesh-validation) independently.
+[Request flags](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_boolean_effort.md#37g-mesh-validation) independently.
 `MANIFOLD` checks all vertex fans, including unused vertices.
 `CLOSED` counts faces per edge. `WINDING` checks local direction and
 allows boundaries. An open disk can pass both manifold and winding checks.
@@ -113,7 +113,7 @@ Unsupported positions can still permit topological verdicts.
 
 The [WESL API](../shaders/workgroup/checks.wesl) exposes the same flags,
 `validate` and `passed`. See the [GPU consumer](../examples/shaders/workgroup_mesh_checks.wesl)
-and [original raw buffer tests](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/support/mesh_checks.rs).
+and [original raw buffer tests](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/support/mesh_checks.rs).
 
 ## Prepare indexed geometry for another operation
 

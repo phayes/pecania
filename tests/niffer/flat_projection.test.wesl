@@ -1,5 +1,5 @@
 import workgroup::context::{WorkgroupContext, WORKGROUP_SIZE};
-import mopmesh::workgroup::projection::{
+import pecania::workgroup::projection::{
     source_triangle, project_triangle, SourceTriangle, HIT, EMPTY, BAD_INPUT, project_point, LIMIT, RESOURCE,
 };
 

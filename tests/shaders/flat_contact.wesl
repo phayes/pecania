@@ -1,5 +1,5 @@
-import mopmesh::workgroup::projection::source_triangle;
-import mopmesh::workgroup::contact::triangle_contact;
+import pecania::workgroup::projection::source_triangle;
+import pecania::workgroup::contact::triangle_contact;
 
 struct Face {
     a: vec3f, x: u32,

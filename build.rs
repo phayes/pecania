@@ -10,14 +10,14 @@ fn main() {
         crate_name: "workgroup_crate",
         ..workgroup::workgroup::PACKAGE
     };
-    wesl::package::PackageBuilder::new("mopmesh")
+    wesl::package::PackageBuilder::new("pecania")
         .add_packages([&nibe_gpu::nibe_gpu::PACKAGE, &WORKGROUP_FOR_CODEGEN])
         .scan_toml(".")
-        .expect("scan MOPMesh shader package")
+        .expect("scan Pecania shader package")
         .validate()
-        .expect("validate MOPMesh shader modules")
+        .expect("validate Pecania shader modules")
         .build_artifact()
-        .expect("emit MOPMesh shader package");
+        .expect("emit Pecania shader package");
 
     if std::env::var_os("CARGO_FEATURE_WORKGROUP_GPU").is_none() {
         return;

@@ -1,11 +1,11 @@
 // One linear workgroup per mesh. Link with mesh_read_only and one free
 // ordinary scratch word per lane. The application owns all bindings.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import mopmesh::workgroup::components::{
+import pecania::workgroup::components::{
     ComponentReport, COMPONENTS_READY, COMPONENTS_REFUSED, connected_components, components_current,
 };
-import mopmesh::workgroup::layout::{mesh_desc_checked_rows, attribute_rows_fit};
-import mopmesh::workgroup::query::face_corners;
+import pecania::workgroup::layout::{mesh_desc_checked_rows, attribute_rows_fit};
+import pecania::workgroup::query::face_corners;
 
 @group(0) @binding(0) var<storage, read> mesh: array<u32>;
 @group(0) @binding(1) var<storage, read_write> labels: array<u32>;

@@ -32,8 +32,8 @@ pub struct Legalization {
     pub remaining: u32,
 }
 
-/// One result of the WESL collective `mopmesh::workgroup::legalize::legalize_mesh`
-/// or its packaged entry point `mopmesh::kernels::legalize`. Local legality
+/// One result of the WESL collective `pecania::workgroup::legalize::legalize_mesh`
+/// or its packaged entry point `pecania::kernels::legalize`. Local legality
 /// assumes a planar embedding. The caller must rule out overlaps and intersections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

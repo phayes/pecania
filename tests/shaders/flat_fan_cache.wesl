@@ -8,9 +8,9 @@ import nibe_gpu::collectives::reduce::{reduce_argmax_u32, reduce_sum_vec3f};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import nibe_gpu::geom::triangle::triangle_area_vector;
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;
-import mopmesh::workgroup::layout::{MeshDesc, mesh_desc_checked_rows, INVALID};
-import mopmesh::workgroup::query::{face_corners, vertex_is_boundary};
-import mopmesh::workgroup::smooth::{
+import pecania::workgroup::layout::{MeshDesc, mesh_desc_checked_rows, INVALID};
+import pecania::workgroup::query::{face_corners, vertex_is_boundary};
+import pecania::workgroup::smooth::{
     VertexReport, begin_vertices, normal_vertex, vertex_result,
     POSITIONS_READY, VERTEX_NO_SCRATCH,
 };

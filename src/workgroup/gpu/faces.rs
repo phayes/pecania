@@ -27,7 +27,7 @@ pub struct FaceQuery {
 pub type FacePass = ReportPass<FaceReport>;
 
 impl FaceQuery {
-    /// Linked `mopmesh::kernels::faces` shader. Entries `by_mesh` and `by_job`.
+    /// Linked `pecania::kernels::faces` shader. Entries `by_mesh` and `by_job`.
     pub const WGSL: &'static str = include_str!(concat!(env!("OUT_DIR"), "/flat_faces.wgsl"));
 
     /// Build pipelines for this device and linear workgroup size.

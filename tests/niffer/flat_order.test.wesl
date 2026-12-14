@@ -1,5 +1,5 @@
-import mopmesh::workgroup::layout::INVALID;
-import mopmesh::workgroup::order::{
+import pecania::workgroup::layout::INVALID;
+import pecania::workgroup::order::{
     edit_keys, set_edit_key, sort_edits, edit_slot, edit_item,
 };
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};

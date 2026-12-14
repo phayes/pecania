@@ -1,11 +1,11 @@
-import mopmesh::workgroup::layout::{MeshDesc, INVALID};
-import mopmesh::workgroup::smooth::{VertexReport, POSITIONS_READY};
-import mopmesh::workgroup::simplify::{
+import pecania::workgroup::layout::{MeshDesc, INVALID};
+import pecania::workgroup::smooth::{VertexReport, POSITIONS_READY};
+import pecania::workgroup::simplify::{
     SimplificationReport, simplification_matches,
     simplification, concurrent, simplified, simplification_words,
     ACTIVE, REACHED, CONSTRAINED, BUDGET, BAD_INPUT, RESOURCE, STALE,
 };
-import mopmesh::workgroup::endpoint::{
+import pecania::workgroup::endpoint::{
     Cluster, endpoint, add_incident_face, merge_endpoints, endpoint_cost, valid_cluster,
     preserves_orientation, MAX_WEIGHT, MAX_SAMPLES,
 };

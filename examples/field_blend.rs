@@ -2,7 +2,7 @@
 //! cargo run --release --features workgroup-gpu --example field_blend
 #[path = "support/buffers.rs"]
 mod support;
-use mopmesh::workgroup::{
+use pecania::workgroup::{
     BlendJob, BlendReport, BlendStatus, BooleanOp, Extractor, FieldReport, FieldSource,
     FieldStatus, SampleGrid, gpu::Runtime,
 };

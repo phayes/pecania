@@ -1,4 +1,4 @@
-// A downstream kernel that flips edges of MOPMesh flat meshes with its own
+// A downstream kernel that flips edges of Pecania flat meshes with its own
 // rule and keeps its own attributes up to date. It declares every binding
 // itself, all in group 0, and passes the three library buffers by pointer:
 // eight storage buffers, WebGPU's default limit, and a uniform.
@@ -16,10 +16,10 @@
 // nothing.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import mopmesh::workgroup::layout::{MeshDesc, mesh_desc_checked};
-import mopmesh::workgroup::quad::Quad;
-import mopmesh::workgroup::select::{FlipState, flip_scratch, flip_select};
-import mopmesh::workgroup::batch::{
+import pecania::workgroup::layout::{MeshDesc, mesh_desc_checked};
+import pecania::workgroup::quad::Quad;
+import pecania::workgroup::select::{FlipState, flip_scratch, flip_select};
+import pecania::workgroup::batch::{
     FLIP_FAN_LIMIT, flip_begin, flip_offer, flip_request, flip_candidate_count, flip_selected,
     flip_apply_one, flip_applied, flip_end,
 };

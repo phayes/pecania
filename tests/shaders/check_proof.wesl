@@ -1,10 +1,10 @@
 // Observe eligibility independently of any timing or contact result.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import mopmesh::workgroup::prepared::PreparedDesc;
-import mopmesh::workgroup::corefine::RefinementReport;
-import mopmesh::workgroup::split_face::FaceSplit;
-import mopmesh::workgroup::reuse_contacts::{record,proven};
+import pecania::workgroup::prepared::PreparedDesc;
+import pecania::workgroup::corefine::RefinementReport;
+import pecania::workgroup::split_face::FaceSplit;
+import pecania::workgroup::reuse_contacts::{record,proven};
 
 @group(0) @binding(0) var<storage,read> descs: array<PreparedDesc>;
 @group(0) @binding(1) var<storage,read> reports: array<RefinementReport>;

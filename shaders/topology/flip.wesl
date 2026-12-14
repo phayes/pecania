@@ -152,7 +152,7 @@ public fn flipped_faces(
 // buffers: your kernel applies the list to its own bindings. That lets one
 // kernel test its own condition, pick an edge and flip it in a single
 // dispatch. A complete kernel is tests/shaders/flip_consumer.wesl in the
-// MOPMesh repository. The steps:
+// Pecania repository. The steps:
 //
 //   1. Find the edge's owning patch through the edge owner table, and decode
 //      that patch's record with `decode_record` (topology::patch).

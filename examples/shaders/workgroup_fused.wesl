@@ -9,19 +9,19 @@ import workgroup::scratch::{scratch as ordinary,atomic_scratch,ATOMIC_SCRATCH_SI
 @if(bench_arena_caller)
 import workgroup::arena::allocation_ok;
 import nibe_gpu::spatial::bvh::BvhNode;
-import mopmesh::workgroup::prepared::{PreparedDesc,FaceFeatures};
-import mopmesh::workgroup::projection::SourceTriangle;
-import mopmesh::workgroup::solid::SolidReport;
-import mopmesh::workgroup::pair::PairJob;
-import mopmesh::workgroup::candidates::PairLimits;
-import mopmesh::workgroup::intersection::TriangleCut;
-import mopmesh::workgroup::split_face::FaceSplit;
-import mopmesh::workgroup::verify_split::Neighbors;
-import mopmesh::workgroup::selection::Selection;
-import mopmesh::workgroup::boolean::INDEXED;
-import mopmesh::workgroup::fusion::{Result,mesh_boolean,select_pair};
+import pecania::workgroup::prepared::{PreparedDesc,FaceFeatures};
+import pecania::workgroup::projection::SourceTriangle;
+import pecania::workgroup::solid::SolidReport;
+import pecania::workgroup::pair::PairJob;
+import pecania::workgroup::candidates::PairLimits;
+import pecania::workgroup::intersection::TriangleCut;
+import pecania::workgroup::split_face::FaceSplit;
+import pecania::workgroup::verify_split::Neighbors;
+import pecania::workgroup::selection::Selection;
+import pecania::workgroup::boolean::INDEXED;
+import pecania::workgroup::fusion::{Result,mesh_boolean,select_pair};
 @if(bench_arena_one)
-import mopmesh::workgroup::fusion::mesh_boolean_one;
+import pecania::workgroup::fusion::mesh_boolean_one;
 
 struct Options {
     limits: PairLimits,

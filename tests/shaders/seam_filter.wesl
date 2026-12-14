@@ -4,9 +4,9 @@ public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
-import mopmesh::workgroup::pair::{PairReport,CANDIDATES,RESOURCE};
-import mopmesh::workgroup::seam::{SeamReport,NEEDS_RESIDUAL};
-import mopmesh::workgroup::split_face::FaceSplit;
+import pecania::workgroup::pair::{PairReport,CANDIDATES,RESOURCE};
+import pecania::workgroup::seam::{SeamReport,NEEDS_RESIDUAL};
+import pecania::workgroup::split_face::FaceSplit;
 import super::seam_saved::{SavedFace,saved_start};
 
 @group(0) @binding(0) var<storage,read> source: array<PairReport>;

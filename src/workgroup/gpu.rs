@@ -1035,7 +1035,7 @@ impl ReportKernel {
 pub struct Validator(ReportKernel);
 
 impl Validator {
-    /// Ready-linked, read-only `mopmesh::kernels::validate` with entry point `validate`.
+    /// Ready-linked, read-only `pecania::kernels::validate` with entry point `validate`.
     /// Supply workgroup pipeline constants if creating the pipeline yourself.
     pub const WGSL: &'static str = include_str!(concat!(env!("OUT_DIR"), "/flat_validate.wgsl"));
 
@@ -1095,7 +1095,7 @@ impl Validator {
 pub struct Summarizer(ReportKernel);
 
 impl Summarizer {
-    /// Ready-linked `mopmesh::kernels::summary` with entry point `summarize`.
+    /// Ready-linked `pecania::kernels::summary` with entry point `summarize`.
     /// Supply workgroup pipeline constants if creating the pipeline yourself.
     pub const WGSL: &'static str = include_str!(concat!(env!("OUT_DIR"), "/flat_summary.wgsl"));
 

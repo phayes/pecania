@@ -5,11 +5,11 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import mopmesh::workgroup::layout::{INVALID, MeshDesc, mesh_desc_checked, packed_edge};
-import mopmesh::workgroup::order::{edit_keys, set_edit_key, sort_edits, edit_slot};
-import mopmesh::workgroup::validate::{ValidationReport, VALIDATION_OK};
-import mopmesh::workgroup::growth::{GrowthRows, growth_bindings, reserve_growth, publish_growth};
-import mopmesh::workgroup::split::{
+import pecania::workgroup::layout::{INVALID, MeshDesc, mesh_desc_checked, packed_edge};
+import pecania::workgroup::order::{edit_keys, set_edit_key, sort_edits, edit_slot};
+import pecania::workgroup::validate::{ValidationReport, VALIDATION_OK};
+import pecania::workgroup::growth::{GrowthRows, growth_bindings, reserve_growth, publish_growth};
+import pecania::workgroup::split::{
     SplitOffer, split_cost, strictly_between_grid, split_offer, split_corners,
     split_claim_ordered, split_won_ordered, split_delta, split_initialize, split_commit,
 };

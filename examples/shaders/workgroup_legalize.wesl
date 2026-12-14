@@ -6,10 +6,10 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import mopmesh::workgroup::legalize::{
+import pecania::workgroup::legalize::{
     GridState, LegalizationReport, REFUSED_BINDINGS, legalize_mesh, legalization_committed,
 };
-import mopmesh::workgroup::summary::{SummaryReport, summarize_mesh};
+import pecania::workgroup::summary::{SummaryReport, summarize_mesh};
 
 struct TileResult {
     before: LegalizationReport,

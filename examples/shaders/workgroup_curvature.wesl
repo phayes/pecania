@@ -2,11 +2,11 @@
 // per lane. The application can spend its eighth storage slot on a
 // limit or on a motion mask by choosing the limit in the shader.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import mopmesh::workgroup::smooth::{POSITIONS_READY, VERTEX_REFUSED};
-import mopmesh::workgroup::layout::{mesh_desc_checked_rows, attribute_rows_fit};
-import mopmesh::workgroup::curvature::{CURVATURE_INTERIOR, curvature_matches};
-import mopmesh::workgroup::smooth::VertexReport;
-import mopmesh::workgroup::curvature::{CotangentWeight, VertexCurvature, CurvatureReport, measure_curvature};
+import pecania::workgroup::smooth::{POSITIONS_READY, VERTEX_REFUSED};
+import pecania::workgroup::layout::{mesh_desc_checked_rows, attribute_rows_fit};
+import pecania::workgroup::curvature::{CURVATURE_INTERIOR, curvature_matches};
+import pecania::workgroup::smooth::VertexReport;
+import pecania::workgroup::curvature::{CotangentWeight, VertexCurvature, CurvatureReport, measure_curvature};
 
 @group(0) @binding(0) var<storage, read> mesh: array<u32>;
 @group(0) @binding(1) var<storage, read> source: array<vec4f>;

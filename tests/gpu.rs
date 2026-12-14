@@ -1,8 +1,8 @@
 //! Host-side dispatch, resource lifetime, growth and report readback.
 #[path = "../examples/support/buffers.rs"]
 mod buffers;
-use mopmesh::wgpu::{self, BufferUsages as Usage, util::DeviceExt};
-use mopmesh::workgroup::{
+use pecania::wgpu::{self, BufferUsages as Usage, util::DeviceExt};
+use pecania::workgroup::{
     BuildReport, Counts, DESC_WORDS, GridError, HEADER_WORDS, INVALID, LegalizationReport,
     SummaryReport, ValidationStatus,
     gpu::{GpuBatch, ReadbackError, SetupError, Summarizer, TriangleBuilder},
@@ -249,7 +249,7 @@ fn discard_the_pending_copy_on_a_failed_submission() {
     let gpu = quads(&device, &queue, 1);
     let pass = gpu.summarize().unwrap();
     let mut copy = pass.prepare_readback().unwrap();
-    let record = |copy: &mut mopmesh::workgroup::gpu::ReportReadback<SummaryReport>| {
+    let record = |copy: &mut pecania::workgroup::gpu::ReportReadback<SummaryReport>| {
         let mut encoder = device.create_command_encoder(&Default::default());
         pass.encode(&mut encoder);
         copy.encode(&mut encoder).unwrap();
@@ -291,7 +291,7 @@ fn discard_the_pending_copy_on_a_failed_submission() {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn growth_checks_aliases_then_moves_two_meshes_and_their_attributes() {
-    use mopmesh::{
+    use pecania::{
         ElementKind,
         workgroup::gpu::{AttributeCopy, GrowthError},
     };
@@ -365,7 +365,7 @@ fn growth_checks_aliases_then_moves_two_meshes_and_their_attributes() {
 #[ignore = "requires 20 storage bindings per shader stage"]
 fn boolean_workspace_preserves_earlier_outputs_and_supports_staged_fallback() {
     use BooleanStatus::{Capacity, Indexed, NoPair};
-    use mopmesh::workgroup::{
+    use pecania::workgroup::{
         BooleanOp, BooleanStatus, PairJob,
         gpu::{BooleanOptions, Preparation},
     };

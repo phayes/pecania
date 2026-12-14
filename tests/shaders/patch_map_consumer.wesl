@@ -1,7 +1,7 @@
 // A downstream kernel that runs lookups, sets and erases on an editable
 // mesh's maps through `topology::patch_map`, which binds the maps at
 // group 1, binding 7.
-import mopmesh::topology::patch_map::{map_find, map_set, map_erase};
+import pecania::topology::patch_map::{map_find, map_set, map_erase};
 
 // Five words per operation: code (0 find, 1 set, 2 erase), patch, kind,
 // mesh-wide ID and slot. For `concurrent`: patch, kind, then one ID per lane.

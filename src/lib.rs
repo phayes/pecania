@@ -15,7 +15,7 @@ pub use wgpu;
 /// the pinned wgpu fork. Other backends keep their own arithmetic rules.
 ///
 /// ```
-/// let options = mopmesh::geometry_pipeline_options(&[("lanes", 32.0)]);
+/// let options = pecania::geometry_pipeline_options(&[("lanes", 32.0)]);
 /// assert!(options.metal_strict_math && options.zero_initialize_workgroup_memory);
 /// assert_eq!(options.constants, &[("lanes", 32.0)]);
 /// ```
@@ -39,24 +39,24 @@ pub enum ElementKind {
     Face,
 }
 
-// The WESL module `mopmesh::workgroup` shadows the dependency inside the
+// The WESL module `pecania::workgroup` shadows the dependency inside the
 // generated Rust. Put the alias used by build.rs in the extern prelude.
 extern crate workgroup as workgroup_crate;
 
 // Packaged sources can be linked by downstream WESL compilers independently
-// of the optional bindings. No GPU device or MOPMesh entry point is required.
-wesl_core::wesl_pkg!(pub mopmesh);
+// of the optional bindings. No GPU device or Pecania entry point is required.
+wesl_core::wesl_pkg!(pub pecania);
 
-/// MOPMesh, Nibe and their shared workgroup configuration, ready to register
+/// Pecania, Nibe and their shared workgroup configuration, ready to register
 /// with a WESL resolver. This lets application shaders import all three by
 /// name and use the same workgroup size and scratch memory as the library.
 ///
 /// ```
 /// let mut resolver = wesl::resolver::StandardResolver::new("my_shaders");
-/// for package in mopmesh::shader_packages() {
+/// for package in pecania::shader_packages() {
 ///     resolver.add_package(package);
 /// }
 /// ```
 pub fn shader_packages() -> impl Iterator<Item = &'static wesl_core::StaticPackage> {
-    std::iter::once(&mopmesh::PACKAGE).chain(mopmesh::PACKAGE.dependencies.iter().copied())
+    std::iter::once(&pecania::PACKAGE).chain(pecania::PACKAGE.dependencies.iter().copied())
 }

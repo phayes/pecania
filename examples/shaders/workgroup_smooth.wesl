@@ -2,8 +2,8 @@
 // mesh, and at least WORKGROUP_SIZE ordinary scratch words. Rebind
 // source, destination and both report arrays between steps.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import mopmesh::workgroup::layout::mesh_desc_checked_rows;
-import mopmesh::workgroup::smooth::{
+import pecania::workgroup::layout::mesh_desc_checked_rows;
+import pecania::workgroup::smooth::{
     VertexReport, POSITIONS_READY, smooth_mesh, vertex_normals, normals_match,
     laplacian, tangential, begin_step, smooth_vertex, finish_step, position_slot, mark_written,
 };

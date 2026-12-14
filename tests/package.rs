@@ -1,8 +1,8 @@
 //! Test the generated package against the versions resolved by Cargo.
 use workgroup::config::WorkgroupConfig;
 #[test]
-fn mopmesh_package_depends_on_nibe_and_workgroup() {
-    let mut names: Vec<_> = mopmesh::mopmesh::PACKAGE
+fn pecania_package_depends_on_nibe_and_workgroup() {
+    let mut names: Vec<_> = pecania::pecania::PACKAGE
         .dependencies
         .iter()
         .map(|dependency| dependency.root.name)
@@ -12,7 +12,7 @@ fn mopmesh_package_depends_on_nibe_and_workgroup() {
 
     // The generated Rust also has a child module called `workgroup`.
     // The direct dependency and Nibe must still reference the same static.
-    for package in [&mopmesh::mopmesh::PACKAGE, &nibe_gpu::nibe_gpu::PACKAGE] {
+    for package in [&pecania::pecania::PACKAGE, &nibe_gpu::nibe_gpu::PACKAGE] {
         assert!(
             package
                 .dependencies
@@ -27,7 +27,7 @@ fn link_consumer(name: &str) -> String {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/shaders"
     ));
-    for package in mopmesh::shader_packages() {
+    for package in pecania::shader_packages() {
         resolver.add_package(package);
     }
     wesl::Compiler::default()
@@ -87,7 +87,7 @@ fn consumer_links_with_the_host_scratch_override() {
 #[test]
 fn caller_owned_one_shot_preserves_four_word_options() {
     let mut resolver = wesl::resolver::StandardResolver::new("unused");
-    for package in mopmesh::shader_packages() {
+    for package in pecania::shader_packages() {
         resolver.add_package(package);
     }
     for (groups, shared, compact) in [
@@ -120,7 +120,7 @@ fn caller_owned_one_shot_preserves_four_word_options() {
         compiler.options.features.set("compact_link_heads", compact);
         let wgsl = compiler
             .with_resolver(&resolver)
-            .compile_module(&"mopmesh::kernels::prepared_one".parse().unwrap())
+            .compile_module(&"pecania::kernels::prepared_one".parse().unwrap())
             .unwrap()
             .to_string();
         validate_with(
@@ -161,7 +161,7 @@ fn fused_workgroup_storage_tracks_live_allocations() {
                     env!("CARGO_MANIFEST_DIR"),
                     "/examples/shaders"
                 ));
-                for package in mopmesh::shader_packages() {
+                for package in pecania::shader_packages() {
                     resolver.add_package(package);
                 }
                 let mut compiler = wesl::Compiler::default();
@@ -254,7 +254,7 @@ fn row_masks_require_an_exclusive_bitmap() {
             env!("CARGO_MANIFEST_DIR"),
             "/examples/shaders"
         ));
-        for package in mopmesh::shader_packages() {
+        for package in pecania::shader_packages() {
             resolver.add_package(package);
         }
         let mut compiler = wesl::Compiler::default();

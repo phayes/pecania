@@ -1,8 +1,8 @@
 // An application consuming the Rust pass and its refreshed normals.
 // Link with mesh_read_only. Dispatch one invocation per mesh.
-import mopmesh::workgroup::layout::mesh_desc_checked_rows;
-import mopmesh::workgroup::smooth::{VertexReport, normals_match};
-import mopmesh::workgroup::simplify::{SimplificationReport, simplification_matches};
+import pecania::workgroup::layout::mesh_desc_checked_rows;
+import pecania::workgroup::smooth::{VertexReport, normals_match};
+import pecania::workgroup::simplify::{SimplificationReport, simplification_matches};
 
 @group(0) @binding(0) var<storage,read> mesh: array<u32>;
 @group(0) @binding(1) var<storage,read> positions: array<VertexReport>;

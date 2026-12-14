@@ -1,6 +1,6 @@
 // Test support for the flat mesh tests: builds a one-mesh packed buffer from
 // triangles on the GPU, numbering each edge by its first use.
-import mopmesh::workgroup::layout::{
+import pecania::workgroup::layout::{
     INVALID, MESH_MAGIC, MESH_LAYOUT_VERSION, HEADER_WORDS, DESC_WORDS, MeshWords,
 };
 

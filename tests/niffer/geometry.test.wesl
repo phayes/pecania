@@ -1,6 +1,6 @@
 // Checks the triangle geometry helpers on a right triangle with legs of
 // length 2 in the xy plane, and on collinear corners.
-import mopmesh::geometry::triangle::{
+import pecania::geometry::triangle::{
     triangle_centroid, triangle_area_vector, triangle_normal, triangle_area, normalize_or_zero,
 };
 

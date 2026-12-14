@@ -1,6 +1,6 @@
 // Standalone access tests for the private experimental repair index.
-import mopmesh::workgroup::arrangement::{Pieces,VERTICES,PIECES};
-import mopmesh::workgroup::repair_index::{Index,insert,erase,lookup};
+import pecania::workgroup::arrangement::{Pieces,VERTICES,PIECES};
+import pecania::workgroup::repair_index::{Index,insert,erase,lookup};
 
 @group(0) @binding(0) var<storage,read_write> status: array<u32>;
 

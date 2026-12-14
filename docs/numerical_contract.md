@@ -1,6 +1,6 @@
 # Numerical contract for geometry
 
-Use safe arithmetic when compiling geometry on Metal. MOPMesh's Rust
+Use safe arithmetic when compiling geometry on Metal. Pecania's Rust
 compute pipelines opt in automatically. A WESL caller controls the
 pipeline that compiles the linked shader. The setting covers all linked
 functions in that stage, including Nibe calls.
@@ -12,7 +12,7 @@ as [Cargo.toml](../Cargo.toml). With the `workgroup-gpu` feature enabled,
 pass the specialization constants to the same helper as the runtime.
 
 ```rust
-use mopmesh::{geometry_pipeline_options, wgpu};
+use pecania::{geometry_pipeline_options, wgpu};
 
 fn compile(
     device: &wgpu::Device,
@@ -43,9 +43,9 @@ let options = wgpu::PipelineCompilationOptions {
 ```
 
 Keep workgroup zero-fill enabled for Nibe collectives. The [legacy patch
-runtime](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/patch_runtime.md) retains its existing zero-fill exceptions.
+runtime](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/patch_runtime.md) retains its existing zero-fill exceptions.
 If you cache both modes, include the option in the pipeline key. The
-MOPMesh runtime always uses one mode.
+Pecania runtime always uses one mode.
 
 The [fork](https://github.com/phayes/wgpu/commit/ba116ff27b49ae2f2a50069fc5096b26d9cca651)
 leaves unrelated pipelines at platform defaults. For Naga-generated
@@ -89,7 +89,7 @@ before emitting topology.
 
 ### Direct Boolean working precision
 
-The [Boolean precision policy](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_precision.md) permits automatic
+The [Boolean precision policy](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_precision.md) permits automatic
 resolution of numerical ties and local seam repair at `f32` scale,
 including when the caller requests zero extra cleanup. A repair changes
 the geometry on which the next decision is made. Recheck affected

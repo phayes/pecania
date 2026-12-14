@@ -11,7 +11,7 @@ cuts.encode(&mut encoder);
 split.encode(&mut encoder);
 ```
 
-Start with [an ordered pair of checked solids](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/intersection_curves.md).
+Start with [an ordered pair of checked solids](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/intersection_curves.md).
 Use the same immutable captures, jobs and intersection results throughout.
 Recapturing either surface invalidates the pair. Recheck `pair_current` in WESL or
 `RefinementReport::matches` in Rust on the same descriptors before consuming it later. Use newly allocated
@@ -22,7 +22,7 @@ The [Rust handle](../src/workgroup/gpu/prepared/pair.rs) records
 [split](../shaders/kernels/prepared_corefine.wesl) then
 [verify](../shaders/kernels/prepared_verify.wesl), each one workgroup
 per job with one free scratch word per lane. The optional
-[adaptive policy](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_width.md) inserts a GPU retry before
+[adaptive policy](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_width.md) inserts a GPU retry before
 verification. `RefinementReport::matches` requires a verified split.
 The [fast policy](mesh_booleans.md#choose-construction-work) reports
 `Linked` instead. Check `linked_to` for current links on either path.
@@ -43,7 +43,7 @@ use 1,984 bytes per face and 944 bytes per neighbor row.
 - `split.faces()` contains one 1,472-byte [FaceSplit](../shaders/workgroup/split_face.wesl)
   per slot. Only the first `vertices` corners and `count` pieces are live.
   The first three corners are the original positions in source order.
-  A 32-byte corner holds the rounded position, both [feature IDs](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/intersection_curves.md#shared-curves)
+  A 32-byte corner holds the rounded position, both [feature IDs](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/intersection_curves.md#shared-curves)
   and approximate source barycentric weights. An original vertex away
   from cuts has `INVALID` on the other side. Use the two IDs together
   to stitch pieces within this pair. Interpolate per-corner attributes
@@ -81,7 +81,7 @@ points are introduced. See [CGAL's corefinement contract](https://doc.cgal.org/l
 and [mesh arrangements](https://www.cs.columbia.edu/cg/mesh-arrangements/mesh-arrangements-for-solid-geometry-siggraph-2016-compressed-zhou-et-al.pdf)
 for the shared subdivision problem.
 
-The deferred splitter tries a [cut path walk](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_cut_paths.md)
+The deferred splitter tries a [cut path walk](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_cut_paths.md)
 on faces with open transverse paths. It extracts the same ranked
 diagonals from simple cells. The complete array of orientation
 signs is needed only on fallback. The standalone strict splitter
@@ -98,7 +98,7 @@ Use the rounded positions to score each triangle by its squared ratio of
 shortest altitude to longest side. A failed frame scores zero. A flip
 must strictly improve the lower of the two scores. Stop after four
 sweeps or one unchanged sweep. Re-emit and check every child again.
-The [repair](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_diagonals.md) adds no vertices and moves none.
+The [repair](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_diagonals.md) adds no vertices and moves none.
 Coplanar cells keep the original common ordering on both meshes.
 
 Project back for attribute weights, restoring exact source-edge zeros.
@@ -136,14 +136,14 @@ but whose volume disappears after rounding at a large translation.
 The default splitter allows 24 vertices including the three originals
 and at most 43 pieces on a source face. Wide rows support 32 and 59.
 In the first pass the workgroup
-reads the candidate IDs once to [index occupied ranges](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_lookup.md)
+reads the candidate IDs once to [index occupied ranges](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_lookup.md)
 in 4 KiB of shared memory, in addition to the reduction scratch.
 Each lane then scans at most 256 faces. The existing budget of
 262,144 candidate rows per lane for these scans still charges every
 range, including those the index lets the lane skip.
 
 For `corefine_with_options` and `corefine_for_selection` the splitter
-uses a [queue of affected faces](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_lookup.md#scheduling-the-affected-faces).
+uses a [queue of affected faces](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_lookup.md#scheduling-the-affected-faces).
 The group prefers 256 lanes for a single job with more than 128
 source face slots. It uses 128 for batches and small jobs, falling
 back to 128 or 64 if the device limits require it. Each
@@ -264,7 +264,7 @@ on another lane. That lane may have left other faults unobserved.
 An owner that runs out of checks before reaching a collision can
 therefore yield `WorkLimit` where the old reverse test found a fault.
 Both outcomes clear the piece counts and prevent selection. See the
-[contact-sharing comparison](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/fragment_verification.md#refusals-and-resource-costs).
+[contact-sharing comparison](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/fragment_verification.md#refusals-and-resource-costs).
 
 Both sources must fit the
 [exact arithmetic limits](triangle_contact.md#numerical-contract).
@@ -275,7 +275,7 @@ alongside the block corners exceeds the 31-bit frame. The GPU reports
 `Precision`. Moving the cutter 16 units along x makes this case fit.
 The exact path never silently snaps to a coarser grid.
 
-[Metal fixtures](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/support/corefinement.rs) check coverage in
+[Metal fixtures](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/support/corefinement.rs) check coverage in
 barycentric coordinates, winding, matching positions and barriers,
 reciprocal links, operand reversal, cavities cut through a block,
 four loops, coplanar overlap, both diagonals of a square, disjoint and

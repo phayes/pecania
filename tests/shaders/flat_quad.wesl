@@ -2,10 +2,10 @@
 // turns still have to choose a legal diagonal. The first ring is
 // [0,3,4,5]. Its first tip wins on the square. In the concave
 // variant the same diagonal is blocked by the interior point.
-import mopmesh::workgroup::arrangement::{Patch,Graph,TurnGrid,Pieces};
-import mopmesh::workgroup::rational::grid_corner;
-import mopmesh::workgroup::cut_paths::paths;
-import mopmesh::workgroup::split_face::{FaceSplit,turn_grid};
+import pecania::workgroup::arrangement::{Patch,Graph,TurnGrid,Pieces};
+import pecania::workgroup::rational::grid_corner;
+import pecania::workgroup::cut_paths::paths;
+import pecania::workgroup::split_face::{FaceSplit,turn_grid};
 
 @group(0) @binding(0) var<storage,read_write> result:array<u32>;
 

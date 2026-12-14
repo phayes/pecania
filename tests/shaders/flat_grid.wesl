@@ -1,4 +1,4 @@
-import mopmesh::workgroup::grid::delaunay_grid;
+import pecania::workgroup::grid::delaunay_grid;
 
 struct Case {
     a: vec2i,

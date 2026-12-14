@@ -1,10 +1,10 @@
 // Checks the one-edge fan step and the vertex queries on small meshes built
 // in a setup step by `flat_support::build_mesh`.
-import mopmesh::workgroup::layout::{INVALID, MeshDesc, mesh_desc, edge_vertices};
-import mopmesh::workgroup::fan::{
+import pecania::workgroup::layout::{INVALID, MeshDesc, mesh_desc, edge_vertices};
+import pecania::workgroup::fan::{
     FAN_EDGE_CROSSED, FAN_EDGE_BOUNDARY, FAN_EDGE_BAD_EDGE, FAN_EDGE_BAD_FACE, fan_edge,
 };
-import mopmesh::workgroup::query::{
+import pecania::workgroup::query::{
     VERTEX_FAN_WALKING, VERTEX_FAN_DONE, VERTEX_FAN_BROKEN, VERTEX_FAN_LIMIT, VertexFan,
     vertex_fan_begin, vertex_fan_from_seed, vertex_fan_next, vertex_valence, vertex_is_boundary,
     edge_is_boundary, edge_diamond, face_neighbours, face_corners,

@@ -1,6 +1,6 @@
 # Certifying projected turns from rounding cells
 
-[Phase 3.8](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_boolean_corefinement.md) first measured this filter on
+[Phase 3.8](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_boolean_corefinement.md) first measured this filter on
 the original triangulation. The split dominated the first complete
 profile. Keeping the same set of requested turns lets us compare every
 decision with the homogeneous determinant before trying a different

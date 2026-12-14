@@ -25,7 +25,7 @@ The default `extract` uses 8,192 triangle tests and 262,144 BVH visits.
 The [validation width](boolean_validation.md) depends on output capacity,
 the number of jobs and device limits. A different width can change
 whether the per-lane budget is sufficient.
-The [size probe](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_benchmarks.md#grid-and-topology-limits)
+The [size probe](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_benchmarks.md#grid-and-topology-limits)
 shows a successful retry. Raising the limits cannot repair invalid
 geometry. Require a new `Valid` report before using the retry.
 
