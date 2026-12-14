@@ -2133,3 +2133,120 @@ and 32 boxes in both layouts, including refusals. The guard test
 Use the smaller buffers with one side for single-selection experiments.
 The count optimization did not give a consistent gain. Keep the
 production selectors and reusable-pair formats unchanged.
+
+## Try quality-ranked ears on a complete pair
+
+CGAL builds a constrained triangulation for each intersected face.
+Manifold tries a local choice of diagonal and then ranks ears.
+Trueform retains a shared arrangement and repairs local constraints.
+Test a full reusable subdivision with new interior diagonals,
+independently of the earlier one-shot selection. Walk both sides
+of every supported transverse path, even for one requested output.
+Rank by the same projected quality estimate as in the early test.
+An estimated score never certifies a turn.
+
+A changed row can go straight to linking only if every stored
+triangle has a usable frame and agrees with the source orientation.
+Otherwise discard the tentative graph and pieces and run the ordinary
+walk, repair and general arrangement as needed. Keep shared coplanar
+cells on the original path. The Fast link checks, Verified contact
+pass, propagation, membership queries, selection, interpolation and
+indexing are unchanged.
+
+On the M1 Max, `profile::fusion::complete::complete_cost` builds a
+fresh 256-lane portable pair with fine candidate ranges and local
+links. Time one subtraction or materialize all four outputs, including
+blocking report readback. Use two runs, each with 16 measured samples
+and the second block in reverse order. Medians in milliseconds with
+subtraction ranges.
+
+| Fused | A minus B | All four |
+|---|---:|---:|
+| Fast original | 12.61 (12.31–13.17) / 13.04 (12.66–13.41) | 13.60 / 13.93 |
+| Fast ranked | 8.80 (8.54–9.08) / 9.05 (8.77–9.60) | 9.73 / 9.87 |
+| Verified original | 19.85 (19.66–20.34) / 20.14 (19.72–20.57) | 20.83 / 20.97 |
+| Verified ranked | 15.78 (15.61–16.04) / 15.91 (15.56–16.25) | 16.68 / 16.86 |
+
+The bunny and teapot have 187 affected faces. In both modes 126
+rows changed triangulation or local piece labeling. Their corner
+keys, positions and interpolation weights stayed exact. The comparator
+cancels only opposite, unmarked edges with identical side labels.
+The directed boundaries, flags, output position sets and counts
+matched. All four meshes passed all seven checks, independent
+integer contact tests and 780 far probes. Near the boundary the
+original missed 16 of 780 probes and the alternative missed 14.
+
+The same checks on the directed boundaries and position sets ran
+on all common successes in `complete_batches`. The 134 placements
+gave 364 successful compact and 448 successful wide outputs on the
+reference. Both modes kept all of them and lost no passing check.
+The compact layout passed all seven checks on 251 outputs and
+failed quality alone on 113. Wide passed all seven on 284. Its
+new total of 452 successes includes 168 quality-only failures.
+No solid check failed and no checks were unresolved. Each of the
+32 additional box pairs passed all checks for all operations.
+
+The four extra wide selections came from `teapot,roller,3,y`.
+The reference reported a precision failure on row 1445. Both
+alternatives passed the solid checks, independent contact audit
+and 780 far probes. All four failed quality. Near misses were
+10 for difference, 5 for intersection, 7 for union and 4 for
+reverse difference out of 780 probes across all four. Preserve
+this witness and refuse a change in the set of accepted cases
+without another audit.
+
+The timing table above includes an extra walk on structural
+declines. Only a failed ear fill or a rejected stored triangle
+can benefit from changing the order. In the final version, route
+a structurally unsupported face directly to the general graph.
+Clear the graph and tentative pieces before either fallback.
+The rerun measured 12.77 vs 8.96 ms Fast and 20.15 vs 15.90
+Verified for a fused subtraction. Four took 13.77 vs 9.74 and
+21.11 vs 16.93 ms. On the target, 186 faces passed the ranked
+walk and strict tests, including face 571. One face failed a
+stored check and recovered on the original path.
+
+Force rejection even after the last successful stored check.
+The original and recovered live records matched in both modes
+for the original placement, all four operations. On both layouts,
+all 134 placements and 32 boxes matched the original staged
+subtraction after forcing the fallback. With the new order enabled,
+staged and fused matched each other as well. These checks include
+links, labels, donor data, reports, output positions and indices.
+
+Staged Rust runs with 16 measured samples per configuration.
+The second run includes the structural shortcut. GPU columns
+are split-pass medians. All entries are milliseconds.
+
+| Staged | A minus B | Four outputs | GPU split |
+|---|---:|---:|---:|
+| Fast original | 12.84 (12.33–13.43) / 12.52 (12.19–12.94) | 14.23 / 14.04 | 7.70 / 7.35 |
+| Fast ranked | 8.78 (8.34–9.16) / 8.60 (8.17–9.02) | 10.02 / 9.82 | 3.32 / 3.29 |
+| Verified original | 19.39 (18.50–40.18) / 18.87 (18.41–20.16) | 20.53 / 20.32 | 7.60 / 7.42 |
+| Verified ranked | 14.91 (14.34–21.68) / 14.59 (14.34–14.80) | 16.34 / 15.98 | 3.34 / 3.30 |
+
+Single box subtraction on the repeat took 2.12 vs 1.97 in Fast
+and 2.25 vs 2.13 in Verified. The first ranked Fast box run had
+a 42 ms outlier. Separated inputs took 2.63 vs 2.59 and 5.53 vs
+5.45. In each batch run use 128 lanes, two opposite-order timings
+of each of 17 real batches and 20 timings for 32 boxes together.
+
+| Staged | Mean 134-case total, original | Ranked | 32 boxes original | Ranked |
+|---|---:|---:|---:|---:|
+| Fast compact | 343 / 342 | 319 / 317 | 3.19 / 3.44 | 2.87 / 3.04 |
+| Fast wide | 404 / 403 | 372 / 372 | 3.38 / 3.43 | 2.99 / 3.01 |
+| Verified compact | 915 / 903 | 803 / 797 | 8.39 / 8.54 | 8.21 / 8.25 |
+| Verified wide | 1,156 / 1,150 | 1,100 / 1,102 | 8.82 / 8.48 | 8.79 / 8.35 |
+
+The new diagonals can affect the cost of independent contacts.
+The Verified compact contact total alone dropped from 593 to
+505 ms on the repeat while the 32-box compact median increased
+from 5.20 to 5.36. There is no additional binding or allocation.
+The first uncached fused Fast compile took 5.61 vs 7.67 seconds.
+Do not include pipeline compilation in these warm comparisons.
+
+A separate failure-injection run bypassed the walk on all
+88 five-corner rows and failed the ear fill on face 571.
+Of the remaining rows one failed the strict stored check and 97
+were forced to retry at the end. Both modes reproduced all live
+records from the original algorithm, including the four selections.

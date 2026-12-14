@@ -289,7 +289,21 @@ fn fill(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<function,TurnG
 @if((bench_first_ear && bench_ear_both) || ((bench_first_ear || bench_ear_both) && !bench_cell_ears))
 const_assert false;
 
-@if(bench_cell_ears && (!bench_first_only || bench_fine_turns))
+@if((bench_shared_trace && (!bench_shared_ears || bench_contact_reuse)) ||
+    (bench_shared_force && !bench_shared_ears) ||
+    (bench_shared_branches && (!bench_shared_trace || !bench_shared_force)))
+const_assert false;
+
+@if(bench_shared_ears && (bench_ear_witness || bench_exact_turns || bench_gap_check || bench_fine_audit || bench_gap_audit ||
+    bench_path_counts || bench_paths_trace || bench_thin_trace || bench_split_trace ||
+    bench_turn_audit || bench_force_index || bench_index_audit || bench_chord_capture ||
+    bench_repair_capture || bench_cache_audit || bench_full_repair || bench_trial_index))
+const_assert false;
+
+@if(bench_shared_ears && (!bench_cell_ears || !path_split || bench_first_only || bench_survivors || bench_ear_retry || !deferred_quality || bench_paths_only || bench_retile || bench_lex_split || bench_split_cost || bench_ear_exhaust))
+const_assert false;
+
+@if(bench_cell_ears && ((!bench_first_only && !bench_shared_ears) || bench_fine_turns))
 const_assert false;
 
 @if(bench_cell_ears)
@@ -333,6 +347,8 @@ fn ear_priority(grid: ptr<function,TurnGrid>, cell: ptr<function,Cell>,
 @if(bench_cell_ears)
 fn fill_ears(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>,
              cell: ptr<function,Cell>, size: u32) -> bool {
+    // Inject a real fill decline after entering the dense ring.
+    @if(bench_shared_branches) if (*p).n==31u {return false;}
     var bits = 0xffffffffu >> (32u-size);
     // Rank with projected preview cells. Both dimensions fit in
     // [0,32767]. Scores may be tied or inaccurate without changing
@@ -406,6 +422,8 @@ fn fill_ears(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>,
 public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<function,TurnGrid>,
                 axis: u32, sign: i32, pieces: ptr<function,Pieces>) -> bool {
     let n = (*p).n;
+    // Separately inject an unsupported path before any cell is built.
+    @if(bench_shared_branches) if n==5u {return false;}
     if n < 5u || n > VERTICES || !(*grid).enabled { return false; }
     var boundary = 7u;
     for (var i = 0u; i < n; i++) {
@@ -514,12 +532,17 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
             }
         }
         if size < 3u { return false; }
-        @if(bench_cell_ears && !bench_ear_retry)
+        @if(bench_cell_ears && !bench_ear_retry && !bench_shared_ears)
         if !fill_ears(p,grid,&cell,size) { return false; }
-        @if(bench_ear_retry) {
+        @if(bench_ear_retry || bench_shared_ears) {
             if (*p).original_order {
                 if !fill(p,g,grid,&cell,size) { return false; }
-            } else if !fill_ears(p,grid,&cell,size) { return false; }
+            } else if !fill_ears(p,grid,&cell,size) {
+                // Only a failed triangulation can benefit from a new
+                // order. A structural decline goes to the general graph.
+                @if(bench_shared_ears) { (*p).original_order=true; }
+                return false;
+            }
         }
         @if(!bench_cell_ears)
         if !fill(p,g,grid,&cell,size) { return false; }

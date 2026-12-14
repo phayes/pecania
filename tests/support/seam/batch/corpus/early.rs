@@ -1,7 +1,7 @@
 //! A single-operation diagnostic. There is no reusable arrangement.
 use super::*;
 
-fn check_output(
+pub(super) fn check_output(
     lab: &Lab,
     shapes: &[Shape; 2],
     op: Op,
@@ -335,7 +335,7 @@ fn early_limits() {
 
 // Check the attempted geometry on every finished job, even when
 // the full link and membership passes would have refused it.
-fn diagnostics(lab: &Lab, out: &Output, n: u32, cap: u32) -> Vec<MeshCheckReport> {
+pub(super) fn diagnostics(lab: &Lab, out: &Output, n: u32, cap: u32) -> Vec<MeshCheckReport> {
     let indexed = lab
         .runtime
         .indexed_mesh(&out.positions, &out.indices, &out.counts, n, 3 * cap, cap)

@@ -354,6 +354,33 @@ public fn turn_grid(face: ptr<function,FaceSplit>, axis: u32, grid: ptr<function
     (*grid).enabled = true;
 }
 
+// A complete split retains both sides. A new triangulation can
+// precede the standard walk only if all stored children satisfy its
+// strict first-pass tests. Rebuild in the original order on any
+// uncertainty, including a poor frame acceptable for deferred quality.
+@if(bench_shared_ears)
+fn checked_cells(out:ptr<function,FaceSplit>,pieces:ptr<function,Pieces>,
+                 axis:u32,sign:i32)->bool {
+    if (*pieces).count==0u {return false;}
+    for(var i=0u;i<(*pieces).count;i++){
+        let v=(*pieces).triangles[i];
+        let a=(*out).corners[v.x].position;
+        let b=(*out).corners[v.y].position;
+        let c=(*out).corners[v.z].position;
+        let child=source_triangle(a,b,c);
+        if child.kind!=HIT || child_turn(child,axis)!=sign {return false;}
+    }
+    // Test the worst case. Reject even the final valid child,
+    // then verify that every live output matches the original walk.
+    @if(bench_shared_force) if (*pieces).count!=0u {
+        @if(bench_shared_trace) { (*out).reserved=4u; }
+        return false;
+    }
+    (*out).count=(*pieces).count;
+    for(var i=0u;i<(*pieces).count;i++){(*out).pieces[i]=(*pieces).triangles[i];}
+    return true;
+}
+
 public fn split_face(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
                      r: PairReport, ids: Candidates, cuts: Cuts) -> FaceSplit {
     return split_blocks(side,face,t,f,r,ids,cuts,0xffffffffu);
@@ -454,7 +481,26 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     @if(!bench_exact_turns)
     { turn_grid(&out,axis,&cells); }
     @if(path_split) var direct: Pieces;
-    @if(path_split) let ready = !shared_cell && paths(&p,&g,&cells,axis,sign,&direct);
+    @if(bench_shared_ears)
+    if !shared_cell {
+        @if(bench_shared_trace) { out.reserved=3u; }
+        if paths(&p,&g,&cells,axis,sign,&direct) {
+            @if(bench_shared_trace) { out.reserved=2u; }
+            if checked_cells(&out,&direct,axis,sign) {
+                @if(bench_shared_trace) { out.reserved=1u; }
+                return out;
+            }
+            p.original_order=true;
+        } else {
+            @if(bench_shared_trace) if p.original_order {out.reserved=5u;}
+        }
+        // The preview and the cut records are immutable. Clear every
+        // partially constructed diagonal and triangle before retry.
+        g=Graph();
+        direct=Pieces();
+    }
+    @if(bench_shared_ears) let ready = p.original_order && paths(&p,&g,&cells,axis,sign,&direct);
+    @if(path_split && !bench_shared_ears) let ready = !shared_cell && paths(&p,&g,&cells,axis,sign,&direct);
     @if(bench_gap_check) if cells.stats.z != 0u { return failed(BAD_CONSTRAINT); }
     @if(!path_split) let expected = arrange_grid(&p,axis,&g,&cells);
     @if(bench_fine_audit && bench_paths_only) if cells.mismatch { return failed(7u); }

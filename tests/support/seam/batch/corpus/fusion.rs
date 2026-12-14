@@ -4,6 +4,9 @@ use super::*;
 use std::time::Instant;
 use workgroup::config::WorkgroupConfig;
 
+#[path = "complete.rs"]
+mod complete;
+
 #[path = "early.rs"]
 mod early;
 

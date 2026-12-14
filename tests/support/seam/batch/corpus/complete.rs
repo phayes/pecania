@@ -1,0 +1,616 @@
+//! Compare full, reusable pairs when interior diagonals can differ.
+use super::*;
+use std::collections::BTreeMap;
+
+fn kernels(lab: &Lab, layout: SplitLayout, fast: bool, ears: bool) -> Kernels {
+    let mut flags = vec!["local_links", "fine_cut_ranges"];
+    if ears {
+        flags.extend(["bench_shared_ears", "bench_cell_ears", "bench_ear_both"]);
+    }
+    Kernels::with_features(lab, layout, fast, 256, &flags)
+}
+
+// Keep oriented region boundaries, including each marked edge on
+// either side of a cut. Only unmarked internal edges of the same
+// side may cancel. A reversed boundary is a different result.
+fn boundaries(row: &[u32], sides: &[u32], layout: SplitLayout) -> BTreeMap<(u32, u32, u32), u32> {
+    let mut map = BTreeMap::new();
+    let at = layout.corners() as usize * 8;
+    let n = row[row.len() - 4];
+    let count = row[row.len() - 3] as usize;
+    for (&piece, &side) in row[at..][..4 * count].as_chunks::<4>().0.iter().zip(sides) {
+        assert!((1..=4).contains(&side));
+        for j in 0..3 {
+            let (a, b) = (piece[j], piece[(j + 1) % 3]);
+            assert!(a != b && a < n && b < n);
+            assert_eq!(map.insert((side, a, b), (piece[3] >> j) & 1), None);
+        }
+    }
+    let mut result = BTreeMap::new();
+    for (&(side, a, b), &flag) in &map {
+        if flag != 0 || map.get(&(side, b, a)) != Some(&0) {
+            result.insert((side, a, b), flag);
+        }
+    }
+    result
+}
+
+fn compare_rows(
+    lab: &Lab,
+    layout: SplitLayout,
+    pa: &Pair,
+    pb: &Pair,
+    ra: &[u32],
+    rb: &[u32],
+) -> usize {
+    let get = |p: &Pair| (read(lab, &[&p.bindings[8]]), read(lab, &[&p.bindings[12]]));
+    let (faces_a, sides_a) = get(pa);
+    let (faces_b, sides_b) = get(pb);
+    let stride = layout.face_bytes() as usize / 4;
+    let pieces = layout.pieces() as usize;
+    let mut changed = 0;
+    for (a, b) in ra
+        .as_chunks::<RESULT>()
+        .0
+        .iter()
+        .zip(rb.as_chunks::<RESULT>().0)
+    {
+        assert_eq!(a[..16], b[..16]);
+        if a[36] != 1 || b[36] != 1 {
+            continue;
+        }
+        assert_eq!(a[20..27], b[20..27]);
+        let n = (a[23] + a[24]) as usize;
+        let base = a[21] as usize;
+        for f in base..base + n {
+            let old = &faces_a[f * stride..][..stride];
+            let new = &faces_b[f * stride..][..stride];
+            assert_eq!(old[stride - 4..], new[stride - 4..]);
+            let corners = old[stride - 4] as usize;
+            let count = old[stride - 3] as usize;
+            assert_eq!(old[..8 * corners], new[..8 * corners]);
+            let u = &sides_a[f * pieces..][..count];
+            let v = &sides_b[f * pieces..][..count];
+            let at = 8 * layout.corners() as usize;
+            if old[at..][..4 * count] != new[at..][..4 * count] || u != v {
+                assert_eq!(
+                    boundaries(old, u, layout),
+                    boundaries(new, v, layout),
+                    "boundaries at row {f}"
+                );
+                changed += 1;
+            }
+        }
+    }
+    changed
+}
+
+fn points(raw: &[u32], job: usize, cap: u32, num: u32) -> Vec<[u32; 4]> {
+    let mut v = raw[12 * job * cap as usize..][..4 * num as usize]
+        .as_chunks::<4>()
+        .0
+        .to_vec();
+    v.sort_unstable();
+    v
+}
+
+#[test]
+#[ignore = "strict Metal, compare full classified pairs for one and four operations"]
+fn complete_cost() {
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    let lab = device();
+    let timer = Timer::new(&lab.d);
+    let layout = SplitLayout::Wide;
+    let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
+    let jobs = [PairJob::new(0, 1, 1, 1)];
+    let case = Fixture {
+        lab: &lab,
+        timer: &timer,
+        name: "teapot",
+        profile: Some(&shapes),
+        source: prepare(&lab, &shapes, &jobs),
+        cap: 4096,
+        layout,
+    };
+    for mode in [Mode::Fast, Mode::Verified] {
+        let baseline = case.attempt(mode, 4, true);
+        let candidates = [false, true].map(|ear| kernels(&lab, layout, mode == Mode::Fast, ear));
+        trial(&candidates[0], &case, 4, &baseline, true);
+        let pairs = [false, true].map(|_| Pair::new(&lab, &case.source, &jobs, layout));
+        let mut saved = [None, None];
+        for op in OPS {
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            let out = [0, 1].map(|i| {
+                pairs[i].encode(
+                    &lab,
+                    &candidates[i],
+                    &mut e,
+                    op,
+                    case.cap,
+                    saved[i].as_ref(),
+                )
+            });
+            let raw = app::finish(&lab.d, &lab.q, e, &[&out[0].reports, &out[1].reports]);
+            let (a, b) = raw.split_at(RESULT);
+            assert_eq!(a[48..64], b[48..64]);
+            if saved[0].is_none() {
+                let n = compare_rows(&lab, layout, &pairs[0], &pairs[1], a, b);
+                assert!(n > 0);
+                println!("NEW_CELLS,{mode:?},{n}");
+                saved = [0, 1].map(|i| Some(out[i].reports.clone()));
+            }
+            for i in 0..2 {
+                let report = &raw[i * RESULT..][..RESULT];
+                early::check_output(&lab, &shapes, op, &out[i], case.cap, report);
+            }
+            assert_eq!(
+                points(&read(&lab, &[&out[0].positions]), 0, case.cap, a[56]),
+                points(&read(&lab, &[&out[1].positions]), 0, case.cap, b[56])
+            );
+        }
+        // Every timed trial checks all terminal reports. Diagonals
+        // differ, so geometry is compared above outside the timer.
+        for turn in 0..20 {
+            for j in 0..4 {
+                let i = (turn + j) % 4;
+                let i = if turn < 10 { i } else { 3 - i };
+                let count = if i < 2 { 1 } else { 4 };
+                let ms = trial(&candidates[i % 2], &case, count, &baseline, false);
+                if turn % 10 >= 2 {
+                    println!("COMPLETE_TIME,{mode:?},{},{count},{turn},{ms:.6}", i % 2);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, directed cell boundaries, donor weights and four output checks"]
+fn complete_batches() {
+    use super::super::super::super::differences::{corpus_cases, for_batches};
+    if std::env::var_os("MOPMESH_CORPUS").is_none() {
+        return;
+    }
+    let cases = corpus_cases();
+    let lab = device();
+    for mode in [Mode::Fast, Mode::Verified] {
+        for layout in [SplitLayout::Compact, SplitLayout::Wide] {
+            let shaders = [false, true].map(|ear| kernels(&lab, layout, mode == Mode::Fast, ear));
+            let mut stats = [0u32; 9];
+            let mut changed = 0;
+            for_batches(&cases, |id, chunk, boxes, shapes, jobs| {
+                let mut src = prepare(&lab, &shapes, &jobs);
+                src.candidates = chunk.iter().map(|c| c.2).max().unwrap();
+                let cap = src.slots + 4096;
+                let pairs = [0, 1].map(|_| Pair::new(&lab, &src, &jobs, layout));
+                let mut saved = [None, None];
+                for op in OPS {
+                    let mut e = lab.d.create_command_encoder(&Default::default());
+                    let outputs = [0, 1].map(|i| {
+                        pairs[i].encode(&lab, &shaders[i], &mut e, op, cap, saved[i].as_ref())
+                    });
+                    let raw = app::finish(
+                        &lab.d,
+                        &lab.q,
+                        e,
+                        &[
+                            &outputs[0].reports,
+                            &outputs[1].reports,
+                            &outputs[0].counts,
+                            &outputs[1].counts,
+                        ],
+                    );
+                    let len = jobs.len();
+                    let (reports, counts) = raw.split_at(2 * RESULT * len);
+                    let (left, right) = reports.split_at(RESULT * len);
+                    if saved[0].is_none() {
+                        changed += compare_rows(&lab, layout, &pairs[0], &pairs[1], left, right);
+                        saved = [0, 1].map(|i| Some(outputs[i].reports.clone()));
+                    }
+                    let checks = outputs
+                        .each_ref()
+                        .map(|o| early::diagnostics(&lab, o, len as u32, cap));
+                    let pos = outputs.each_ref().map(|o| read(&lab, &[&o.positions]));
+                    for (i, (a, b)) in left
+                        .as_chunks::<RESULT>()
+                        .0
+                        .iter()
+                        .zip(right.as_chunks::<RESULT>().0)
+                        .enumerate()
+                    {
+                        let ok = a[53] == 2;
+                        let trial = b[53] == 2;
+                        assert_eq!(&a[..4], &jobs[i].words());
+                        assert_eq!(&b[..4], &jobs[i].words());
+                        assert_eq!(a[36] == 1, ok);
+                        assert_eq!(b[36] == 1, trial);
+                        assert!(
+                            trial || !ok,
+                            "lost {mode:?} {layout:?} {op:?} {}",
+                            chunk[i].0
+                        );
+                        if boxes {
+                            assert!(ok && trial);
+                        }
+                        if !boxes {
+                            stats[2 * usize::from(ok) + usize::from(trial)] += 1;
+                        }
+                        for (j, r) in [a, b].into_iter().enumerate() {
+                            let expected = if r[53] == 2 { [r[56], r[55]] } else { [0, 0] };
+                            assert_eq!(counts[2 * (j * len + i)..][..2], expected);
+                        }
+                        if ok != trial {
+                            println!(
+                                "COMPLETE_STATUS,{mode:?},{layout:?},{id},{op:?},{i},{},{},{},{},{},{},{}",
+                                a[20], b[20], a[36], b[36], a[53], b[53], chunk[i].0
+                            );
+                        }
+                        if !trial {
+                            continue;
+                        }
+                        let old = checks[0][i];
+                        let new = checks[1][i];
+                        if boxes {
+                            assert!(new.passed().contains(Checks::ALL));
+                        } else {
+                            stats[4] += u32::from(new.passed().contains(Checks::ALL));
+                            stats[5] += u32::from(new.failed.intersects(Checks::SOLID));
+                            stats[6] += u32::from(new.failed.intersects(Checks::QUALITY));
+                            stats[7] += u32::from(new.unresolved != Checks::empty());
+                        }
+                        assert_eq!(new.unresolved, Checks::empty());
+                        assert!(!new.failed.intersects(Checks::SOLID));
+                        if !ok {
+                            assert_eq!(layout, SplitLayout::Wide);
+                            assert_eq!(chunk[i].0, "teapot,roller,3,y");
+                            assert_eq!([a[20], a[28]], [6, 4]);
+                            let ids = read(&lab, &[&outputs[1].indices]);
+                            let shape = Shape {
+                                xyz: pos[1][12 * i * cap as usize..][..4 * b[56] as usize]
+                                    .as_chunks::<4>()
+                                    .0
+                                    .iter()
+                                    .map(|p| p.map(f32::from_bits))
+                                    .collect(),
+                                faces: ids[3 * i * cap as usize..][..3 * b[55] as usize]
+                                    .as_chunks::<3>()
+                                    .0
+                                    .to_vec(),
+                            };
+                            sat::check(&shape);
+                            let [lhs, rhs] = &chunk[i].1;
+                            let audit = sat::audit::audit(lhs, rhs, &shape, op).unwrap();
+                            println!(
+                                "COMPLETE_EXTRA,{mode:?},{op:?},{:?},{},{},{},{},{},{}",
+                                new.failed,
+                                a[27],
+                                audit.probes,
+                                audit.missed,
+                                audit.near_probes,
+                                audit.near_missed,
+                                audit.ambiguous
+                            );
+                            assert_eq!(a[27], 1445);
+                            assert!(audit.agrees_at_far_samples(), "{audit:?}");
+                            assert_eq!(audit.ambiguous, 0);
+                            let near = match op {
+                                Op::Difference => 10,
+                                Op::ReverseDifference => 4,
+                                Op::Intersection => 5,
+                                Op::Union => 7,
+                                _ => unreachable!(),
+                            };
+                            assert!(audit.near_missed <= near, "{audit:?}");
+                            continue;
+                        }
+                        assert_eq!(a[48..64], b[48..64]);
+                        assert_eq!(
+                            points(&pos[0], i, cap, a[56]),
+                            points(&pos[1], i, cap, b[56])
+                        );
+                        if old.passed().bits() & !new.passed().bits() != 0 {
+                            stats[8] += 1;
+                            println!(
+                                "COMPLETE_REGRESSION,{mode:?},{layout:?},{id},{op:?},{i},{:?},{:?},{}",
+                                old.failed, new.failed, chunk[i].0
+                            );
+                        }
+                    }
+                }
+            });
+            println!("COMPLETE_CORPUS,{mode:?},{layout:?},{changed},{stats:?}");
+            assert!(changed > 0);
+            assert!(
+                stats[6]
+                    <= if layout == SplitLayout::Compact {
+                        113
+                    } else {
+                        168
+                    }
+            );
+            assert_eq!([stats[2], stats[5], stats[7], stats[8]], [0; 4]);
+            let expected = if layout == SplitLayout::Compact {
+                [0, 364]
+            } else {
+                [4, 448]
+            };
+            assert_eq!([stats[1], stats[3]], expected);
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, count strict early accepts and force original-order recovery on all rows"]
+fn complete_recovery() {
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    let lab = device();
+    let timer = Timer::new(&lab.d);
+    let layout = SplitLayout::Wide;
+    let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
+    let jobs = [PairJob::new(0, 1, 1, 1)];
+    let case = Fixture {
+        lab: &lab,
+        timer: &timer,
+        name: "teapot",
+        profile: Some(&shapes),
+        source: prepare(&lab, &shapes, &jobs),
+        cap: 4096,
+        layout,
+    };
+    let mut expected = None;
+    for mode in [Mode::Fast, Mode::Verified] {
+        let baseline = case.attempt(mode, 4, true);
+        for (forced, branches) in [(false, false), (true, false), (true, true)] {
+            let mut opts = vec![
+                "local_links",
+                "fine_cut_ranges",
+                "bench_shared_ears",
+                "bench_cell_ears",
+                "bench_ear_both",
+                "bench_shared_trace",
+            ];
+            if forced {
+                opts.push("bench_shared_force");
+                if branches {
+                    opts.push("bench_shared_branches");
+                }
+            }
+            let k = Kernels::with_features(&lab, layout, mode == Mode::Fast, 256, &opts);
+            let pair = Pair::new(&lab, &case.source, &jobs, layout);
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            let out = pair.encode(&lab, &k, &mut e, Op::Difference, 4096, None);
+            let raw = app::finish(&lab.d, &lab.q, e, &[&out.reports, &pair.bindings[8]]);
+            assert_eq!(raw[53], 2);
+            let stride = layout.face_bytes() as usize / 4;
+            let rows = &raw[RESULT..];
+            let mut visits = [0usize; 6];
+            let mut tags = Vec::new();
+            for row in rows.chunks_exact(stride) {
+                let tag = row[stride - 1] as usize;
+                visits[tag] += 1;
+                if forced {
+                    assert_ne!(tag, 1);
+                } else {
+                    assert_ne!(tag, 4);
+                }
+                tags.push(if tag == 4 { 1 } else { tag });
+            }
+            println!(
+                "COMPLETE_TRACE,{mode:?},{forced},{branches},{visits:?},{}",
+                tags[571]
+            );
+            assert_eq!(visits[1..].iter().sum::<usize>(), 187);
+            if branches {
+                assert!(visits[3] > 0 && visits[5] > 0);
+                assert_eq!(tags[571], 5);
+            } else {
+                assert_eq!(visits[if forced { 4 } else { 1 }], 186);
+                assert_eq!(visits[2], 1);
+                assert_eq!(tags[571], 1);
+                assert_eq!(tags, *expected.get_or_insert_with(|| tags.clone()));
+            }
+            if forced {
+                // Compare every live corner, link, label, donor, triangle and position.
+                trial(&k, &case, 4, &baseline, true);
+            }
+        }
+    }
+}
+
+// Exercise the Rust encoder with both actual splitter widths. The
+// verification, classification, selector and indexer stay unchanged.
+fn staged(lab: &Lab, layout: SplitLayout, mode: Mode, width: &str, ear: bool) -> Lab {
+    let mut flags = vec![width, "packed_split", "path_split", "fine_cut_ranges"];
+    if ear {
+        flags.extend(["bench_shared_ears", "bench_cell_ears", "bench_ear_both"]);
+    }
+    Lab {
+        runtime: control(&lab.d, layout, mode, &flags),
+        d: lab.d.clone(),
+        q: lab.q.clone(),
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, compare staged selection with full geometry and GPU phase costs"]
+fn stage_cost() {
+    let lab = device();
+    let timer = Timer::new(&lab.d);
+    let cube = |l, h| Shape::default().block([l; 3], [h; 3], false);
+    let mut cases = vec![("boxes", [cube(8., 10.), cube(9., 11.)], 96)];
+    if let Some(dir) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    {
+        let shapes = real(Path::new(&dir), "teapot", [0.47, 0.043, -0.029]);
+        let mut separated = shapes.clone();
+        for v in &mut separated[1].xyz {
+            v[0] += 4.;
+        }
+        cases.push(("teapot", shapes, 4096));
+        cases.push(("separated", separated, 4096));
+    }
+    for mode in [Mode::Fast, Mode::Verified] {
+        let layout = SplitLayout::Wide;
+        for (name, shapes, cap) in &cases {
+            let lanes = if *cap > 128 { "width256" } else { "width128" };
+            let labs = [false, true].map(|ear| staged(&lab, layout, mode, lanes, ear));
+            let fixtures = labs.each_ref().map(|l| Fixture {
+                lab: l,
+                timer: &timer,
+                name,
+                profile: Some(shapes),
+                source: prepare(l, shapes, &[PairJob::new(0, 1, 1, 1)]),
+                cap: *cap,
+                layout,
+            });
+            let checks = fixtures.each_ref().map(|f| f.attempt(mode, 4, true));
+            assert_eq!(checks[0].terminal, checks[1].terminal);
+            if *name == "teapot" {
+                assert!(checks[0].record != checks[1].record);
+                let k = kernels(&lab, layout, mode == Mode::Fast, true);
+                trial(&k, &fixtures[1], 4, &checks[1], true);
+            }
+            for turn in 0..20 {
+                for j in 0..4 {
+                    let i = (turn + j) % 4;
+                    let i = if turn < 10 { i } else { 3 - i };
+                    let count = if i < 2 { 1 } else { 4 };
+                    let trial = fixtures[i % 2].attempt(mode, count, false);
+                    assert_eq!(trial.terminal, checks[i % 2].terminal[..16 * count]);
+                    if turn % 10 >= 2 {
+                        let stages = trial.stages.map(|x| format!("{x:.6}")).join(",");
+                        println!(
+                            "EAR_STAGE,{name},{mode:?},{},{count},{turn},{stages}",
+                            i % 2
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, staged alternate diagonals checked against their fused equivalents"]
+fn stage_batches() {
+    use super::super::super::super::differences::{corpus_cases, for_batches};
+    if std::env::var_os("MOPMESH_CORPUS").is_none() {
+        return;
+    }
+    let lab = device();
+    let timer = Timer::new(&lab.d);
+    let cases = corpus_cases();
+    for mode in [Mode::Fast, Mode::Verified] {
+        for layout in [SplitLayout::Compact, SplitLayout::Wide] {
+            let labs = [false, true].map(|ear| staged(&lab, layout, mode, "width128", ear));
+            let fused = kernels(&lab, layout, mode == Mode::Fast, true);
+            let forced = Kernels::with_features(
+                &lab,
+                layout,
+                mode == Mode::Fast,
+                256,
+                &[
+                    "local_links",
+                    "fine_cut_ranges",
+                    "bench_shared_ears",
+                    "bench_cell_ears",
+                    "bench_ear_both",
+                    "bench_shared_force",
+                ],
+            );
+            let mut gains = 0;
+            for_batches(&cases, |id, chunk, boxes, shapes, jobs| {
+                let src = labs.each_ref().map(|l| {
+                    let mut src = prepare(l, &shapes, &jobs);
+                    src.candidates = chunk.iter().map(|c| c.2).max().unwrap();
+                    src
+                });
+                let n = jobs.len();
+                let expected = [0, 1].map(|i| {
+                    parallel::batch_mode(&labs[i], &timer, &src[i], &jobs, layout, true, mode).1
+                });
+                for (choice, k) in [(0, &forced), (1, &fused)] {
+                    let pair = Pair::new(&lab, &src[choice], &jobs, layout);
+                    let mut e = lab.d.create_command_encoder(&Default::default());
+                    let out = pair.encode(
+                        &lab,
+                        k,
+                        &mut e,
+                        Op::Difference,
+                        src[choice].slots + 4096,
+                        None,
+                    );
+                    let raw = app::finish(&lab.d, &lab.q, e, &[&out.reports]);
+                    let column = |i: usize| {
+                        raw.as_chunks::<RESULT>()
+                            .0
+                            .iter()
+                            .flat_map(|r| r[16 * i..][..16].iter().copied())
+                            .collect::<Vec<_>>()
+                    };
+                    let mut record = column(3);
+                    let b = &pair.bindings;
+                    parallel::append_live(
+                        &lab,
+                        layout,
+                        &mut record,
+                        &[column(1), column(2)].concat(),
+                        &column(0),
+                        [
+                            &b[6],
+                            &b[7],
+                            &b[8],
+                            &b[9],
+                            &b[10],
+                            &b[12],
+                            &out.positions,
+                            &out.indices,
+                            &out.origins,
+                        ],
+                    );
+                    if record != expected[choice] {
+                        let first = record
+                            .iter()
+                            .zip(&expected[choice])
+                            .position(|(a, b)| a != b);
+                        panic!(
+                            "staged vs fused {layout:?} {mode:?} {id} variant {choice} word {first:?}"
+                        );
+                    }
+                }
+                for j in 0..n {
+                    let a = &expected[0][16 * j..][..16];
+                    let b = &expected[1][16 * j..][..16];
+                    if a != b {
+                        assert_eq!(layout, SplitLayout::Wide);
+                        assert_eq!(chunk[j].0, "teapot,roller,3,y");
+                        assert_eq!([a[5], b[5]], [4, 2]);
+                        gains += 1;
+                    }
+                }
+                for turn in 0..if boxes { 20 } else { 2 } {
+                    for j in 0..2 {
+                        let i = (turn + id + j) % 2;
+                        let (sample, terminal) = parallel::batch_mode(
+                            &labs[i], &timer, &src[i], &jobs, layout, false, mode,
+                        );
+                        assert_eq!(terminal, expected[i][..16 * n]);
+                        println!(
+                            "EAR_BATCH,{mode:?},{layout:?},{id},{boxes},{n},{turn},{i},{:.6},{:.6},{:.6}",
+                            sample.wall, sample.split, sample.verify
+                        );
+                    }
+                }
+            });
+            assert_eq!(gains, usize::from(layout == SplitLayout::Wide));
+        }
+    }
+}
