@@ -311,18 +311,6 @@ impl Intersections {
         Ok(IntersectionStages { candidates, exact })
     }
 
-    #[cfg(feature = "workgroup-bench")]
-    #[doc(hidden)]
-    pub fn benchmark_residual(
-        &self,
-        e: &mut wgpu::CommandEncoder,
-        filter: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::Buffer, &wgpu::Buffer),
-    ) {
-        let stages = self.stages();
-        assert_eq!(stages.candidates.len(), stages.exact.len());
-        filter(e, stages.candidates.reports(), self.faces());
-        stages.exact.encode(e);
-    }
     /// Storage stride of a WESL TriangleCut.
     pub const CUT_BYTES: u64 = 496;
     pub fn encode(&self, e: &mut wgpu::CommandEncoder) {
@@ -466,10 +454,6 @@ pub struct Refinement {
     descriptors: wgpu::Buffer,
     split: ReportPass<RefinementReport>,
     verify: ReportPass<RefinementReport>,
-    /// Directed contact predicates eligible for reuse, per pair.
-    #[cfg(feature = "workgroup-bench")]
-    #[doc(hidden)]
-    pub eligible_contacts: Option<wgpu::Buffer>,
     links: wgpu::Buffer,
     faces: wgpu::Buffer,
 }
@@ -585,37 +569,6 @@ impl Intersections {
             deferred_quality: deferred,
             adaptive_retry: policy == SplitPolicy::Adaptive,
         });
-        #[cfg(feature = "workgroup-bench")]
-        if let Some(expected) = defaults.boolean_control
-            && (!deferred
-                || (layout, effective.verify_contacts) != expected
-                || (defaults.split_variants.fixed_split
-                    && effective.triangulation != BooleanTriangulation::Lexicographic))
-        {
-            return Err(SetupError::IncompatibleBenchmarkLayout);
-        }
-        #[cfg(feature = "workgroup-bench")]
-        if deferred
-            && (defaults.effort_layout.is_some()
-                || defaults.indexed_experiment.is_some()
-                || defaults.contact_experiment)
-        {
-            return Err(SetupError::IncompatibleBenchmarkLayout);
-        }
-        #[cfg(feature = "workgroup-bench")]
-        if let Some(expected) = defaults.effort_layout
-            && (layout != expected || policy == SplitPolicy::Adaptive)
-        {
-            return Err(SetupError::IncompatibleBenchmarkLayout);
-        }
-        // These benchmark verifiers install a compact-only row layout
-        // and extra bindings. Never pair either with wide face storage.
-        #[cfg(feature = "workgroup-bench")]
-        if layout == SplitLayout::Wide
-            && (defaults.indexed_experiment.is_some() || defaults.contact_experiment)
-        {
-            return Err(SetupError::IncompatibleBenchmarkLayout);
-        }
         let count = self.count;
         let device = &defaults.device;
         let slots = self.face_slots(face_capacity, layout)?;
@@ -662,10 +615,6 @@ impl Intersections {
             input("split faces", &faces),
             input("piece neighbors", &links),
         ];
-        #[cfg(feature = "workgroup-bench")]
-        let eligible_contacts = defaults
-            .contact_experiment
-            .then(|| storage(device, "eligible contacts", u64::from(count.max(1)) * 4));
         let verify = if !effective.verify_contacts {
             Stage::Verify.link_kernel(defaults, layout)?.bind_rows(
                 count,
@@ -741,27 +690,6 @@ impl Intersections {
                 None,
             )?
         } else {
-            #[cfg(feature = "workgroup-bench")]
-            if let Some(eligible) = &eligible_contacts {
-                let [a, b, c, d] = inputs;
-                scan()?.bind_rows(
-                    count,
-                    count.into(),
-                    [
-                        a,
-                        b,
-                        c,
-                        d,
-                        input("solid reports", &self.solid_reports),
-                        input("eligible contacts", eligible),
-                    ],
-                    None,
-                    None,
-                )?
-            } else {
-                scan()?.bind_rows(count, count.into(), inputs, None, None)?
-            }
-            #[cfg(not(feature = "workgroup-bench"))]
             scan()?.bind_rows(count, count.into(), inputs, None, None)?
         };
         Ok(Refinement {
@@ -774,8 +702,6 @@ impl Intersections {
             split,
             faces,
             verify,
-            #[cfg(feature = "workgroup-bench")]
-            eligible_contacts,
             links,
         })
     }
@@ -788,10 +714,6 @@ impl Intersections {
         let fits = |threshold: u32| {
             face_capacity >= threshold && self.triangles.size() / 64 >= u64::from(threshold)
         };
-        #[cfg(feature = "workgroup-bench")]
-        if let Some((threshold, kernel)) = &defaults.indexed_experiment {
-            return Ok(fits(*threshold).then_some(kernel));
-        }
         let Some(cache) = &defaults.adaptive_verifier else {
             return Ok(None);
         };
@@ -840,63 +762,6 @@ impl Refinement {
     pub fn encode(&self, e: &mut wgpu::CommandEncoder) {
         self.encode_split(e);
         self.verify.encode(e);
-    }
-    #[cfg(feature = "workgroup-bench")]
-    #[doc(hidden)]
-    pub fn benchmark_index_bound(&self) -> bool {
-        self.defaults
-            .indexed_experiment
-            .as_ref()
-            .map(|(_, kernel)| kernel)
-            .or_else(|| {
-                self.defaults.adaptive_verifier.as_ref()?[self.layout as usize]
-                    .get()?
-                    .as_ref()
-                    .ok()
-            })
-            .is_some_and(|kernel| self.verify.pipeline == kernel.pipeline)
-    }
-    #[cfg(feature = "workgroup-bench")]
-    #[doc(hidden)]
-    pub fn benchmark_verify(&self, e: &mut wgpu::CommandEncoder) {
-        // A mixed subdivision has moved corners. Never reuse original
-        // contact stamps for those rows.
-        assert_eq!(self.split.len(), self.verify.len());
-        assert!(self.eligible_contacts.is_none());
-        self.verify.encode(e);
-    }
-    /// Keep only immutable inputs for a later diagnostic contact scan.
-    /// This experiment cannot reclassify a pair or certify geometry.
-    #[cfg(feature = "workgroup-bench")]
-    #[doc(hidden)]
-    pub fn benchmark_retain(self) -> RetainedSplit {
-        assert!(self.configured && !self.policy.verify_contacts && self.retry.is_none());
-        RetainedSplit {
-            defaults: self.defaults,
-            layout: self.layout,
-            count: self.split.len(),
-            descriptors: self.descriptors,
-            prior: self.split.reports().clone(),
-            faces: self.faces,
-            link_bytes: self.links.size(),
-        }
-    }
-
-    /// Replay just the adaptive gate on a disposable plan after auditing its result.
-    #[cfg(feature = "workgroup-bench")]
-    #[doc(hidden)]
-    pub fn benchmark_first_attempt(&self, e: &mut wgpu::CommandEncoder) -> &wgpu::Buffer {
-        assert!(self.retry.is_some());
-        self.split.encode(e);
-        self.split.reports()
-    }
-
-    /// Benchmark alternate verifiers against the same subdivision.
-    #[cfg(feature = "workgroup-bench")]
-    #[doc(hidden)]
-    pub fn benchmark_split(&self, e: &mut wgpu::CommandEncoder) -> &wgpu::Buffer {
-        self.encode_split(e);
-        self.split.reports()
     }
     pub fn reports(&self) -> &wgpu::Buffer {
         self.verify.reports()
@@ -1035,62 +900,6 @@ impl PreparedPair {
     /// A [crate::workgroup::Side] per live piece in label order.
     pub fn sides(&self) -> &wgpu::Buffer {
         &self.sides
-    }
-}
-
-/// Private experiment. Consumes the refinement so its commands cannot
-/// be recorded again. Keep the original buffers immutable.
-#[cfg(feature = "workgroup-bench")]
-#[doc(hidden)]
-pub struct RetainedSplit {
-    defaults: std::sync::Arc<super::Defaults>,
-    layout: SplitLayout,
-    count: u32,
-    descriptors: wgpu::Buffer,
-    prior: wgpu::Buffer,
-    faces: wgpu::Buffer,
-    link_bytes: u64,
-}
-
-#[cfg(feature = "workgroup-bench")]
-impl RetainedSplit {
-    /// Bytes beyond the original prepared inputs. No extra copies.
-    pub fn bytes(&self) -> u64 {
-        self.prior.size() + self.faces.size()
-    }
-    /// Fresh neighbor storage on a later diagnostic request.
-    pub fn neighbor_bytes(&self) -> u64 {
-        self.link_bytes
-    }
-    /// Require the original allocation. The verifier checks the capture
-    /// epochs on device. Fresh scratch leaves the original links intact.
-    pub fn diagnose(
-        &self,
-        operands: &super::PreparedSolid,
-    ) -> Result<ReportPass<RefinementReport>, SetupError> {
-        if operands.surface().descriptors() != &self.descriptors
-            || self.defaults.boolean_control.is_some()
-        {
-            return Err(SetupError::IncompatibleBenchmarkLayout);
-        }
-        Stage::Verify
-            .deferred_kernel(&self.defaults, self.layout)?
-            .bind_rows(
-                self.count,
-                self.count.into(),
-                [
-                    input("descriptors", &self.descriptors),
-                    input("split reports", &self.prior),
-                    input("split faces", &self.faces),
-                    Input {
-                        name: "diagnostic neighbors",
-                        buffer: None,
-                        bytes: self.link_bytes,
-                    },
-                ],
-                None,
-                None,
-            )
     }
 }
 

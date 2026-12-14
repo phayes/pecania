@@ -31,8 +31,8 @@ public struct Report {
     first: u32,
 }
 
-// The shared layout and split helpers take a read_write pointer. Tests
-// compare every input word after this read-only pass.
+// The shared layout and split helpers take a read_write pointer.
+// This pass only reads the topology.
 @group(0) @binding(0) var<storage, read_write> mesh: array<u32>;
 @group(0) @binding(1) var<storage, read> rows: array<vec4u>;
 @group(0) @binding(2) var<storage, read> local_checks: array<ValidationReport>;
@@ -41,7 +41,7 @@ public struct Report {
 @group(0) @binding(5) var<storage, read_write> seen: array<atomic<u32>>;
 @group(0) @binding(6) var<storage, read_write> reports: array<Report>;
 
-// Keep in sync with reference::Fault. Repeated copies race only on
+// Repeated copies race only on
 // which lane first sets the bit. All duplicates have the same fault key.
 const RANGE = 0u;
 const DUPLICATE = 1u;

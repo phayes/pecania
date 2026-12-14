@@ -1,9 +1,12 @@
+import mopmesh::workgroup::compact::{begin_deletions, mark_deleted, finish_deletions, move_destination, move_source};
+import mopmesh::workgroup::retire::{can_move_handles, move_handles};
+import nibe_gpu::collectives::broadcast::broadcast_u32;
 import mopmesh::workgroup::layout::INVALID;
 import mopmesh::workgroup::retire::{
     RowRetirement, retire_rows, source_row, remaining_row, ElementHandle, HandleTable,
     handle_table, initialize_handles, row_handle, handle_row, can_retire_handles, can_append_handles, retire_handles,
 };
-import workgroup::context::WorkgroupContext;
+import workgroup::context::{WorkgroupContext, WORKGROUP_SIZE};
 
 @group(1) @binding(0) var<storage, read_write> words: array<u32>;
 
@@ -117,4 +120,47 @@ fn test_saturated_generation_never_returns_to_the_live_prefix(ctx: WorkgroupCont
         && handle_row(&words, grown, 7u, ElementHandle(1u, INVALID - 1u)) == INVALID
         && handle_row(&words, grown, 7u, ElementHandle(1u, INVALID)) == INVALID
         && handle_row(&words, grown, 4u, ElementHandle(4u, 0u)) == 1u);
+}
+
+@group(1) @binding(1) var<storage, read_write> moves: array<u32>;
+
+// Span more than one tile at every lane count. Reuse the scratch after
+// deleting the complementary set. Verify both maps and every generation.
+@buffer(words,771u,0xffffffffu)
+@buffer(moves,516u,0xdeadbeefu)
+@expects(true)
+fn test_compaction_reuse_and_stale_handles(ctx: WorkgroupContext) -> bool {
+    let n = 257u;
+    let t = handle_table(&words,0u,n);
+    initialize_handles(&words,t,0u,ctx);
+    let short = begin_deletions(&moves,3u,n,ctx);
+    let rejected = finish_deletions(&moves,short,ctx);
+    let trial = begin_deletions(&moves,1u,n,ctx);
+    for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) {
+        if i%3u != 0u { mark_deleted(&moves,trial,i); }
+    }
+    let discarded = finish_deletions(&moves,trial,ctx);
+    storageBarrier();
+    let marks = begin_deletions(&moves,1u,n,ctx);
+    for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) {
+        if i%3u == 0u { mark_deleted(&moves,marks,i); }
+    }
+    let plan = finish_deletions(&moves,marks,ctx);
+    let ready = can_move_handles(&words,t,plan,ctx);
+    if broadcast_u32(u32(ready),0u,ctx) == 1u {
+        move_handles(&words,t,&moves,plan,ctx);
+    }
+    if !ready || rejected.ok || !discarded.ok || discarded.after != 86u || plan.after != 171u
+        || moves[0] != 0xdeadbeefu || moves[515] != 0xdeadbeefu { return false; }
+    for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) {
+        let dest = move_destination(&moves,plan,i);
+        let src = move_source(&moves,plan,i);
+        let dead = i%3u == 0u;
+        if dead != (dest == INVALID) || (src == INVALID) != (i >= plan.after) { return false; }
+        if !dead && (move_source(&moves,plan,dest) != i || (i < plan.after && dest != i)) { return false; }
+        if dead && i < plan.after && src != 172u+i/3u+i/6u { return false; }
+        if handle_row(&words,t,plan.after,ElementHandle(i,0u)) != dest { return false; }
+        if handle_row(&words,t,n,ElementHandle(i,u32(dead))) == INVALID { return false; }
+    }
+    return true;
 }

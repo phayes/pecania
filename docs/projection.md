@@ -1,7 +1,7 @@
 # Project onto the original triangles
 
-Phase 3.5c starts with a [WESL point query](../shaders/workgroup/projection.wesl)
-and an [independent double-precision reference](../tests/support/closest.rs).
+The [WESL point query](../shaders/workgroup/projection.wesl) is checked against
+[double-precision results](../tests/niffer/flat_projection.test.wesl).
 The [workgroup pass](../shaders/workgroup/surface.wesl) applies the
 same query to all free vertices and publishes each mesh together.
 
@@ -66,7 +66,7 @@ by the local triangle box before adding the anchor. This keeps small
 increments together on translated faces. An exact corner returns the
 original point. For a query already relative to the first corner,
 `project_relative(t, offset)` returns a point in that same local frame.
-The CPU reference projects onto the plane first. If outside, it minimizes
+The original double-precision reference projected onto the plane first. If outside, it minimized
 over all three sides and chooses the smallest squared distance.
 
 The scan visits faces in ascending order and replaces a hit only at
@@ -104,41 +104,6 @@ these lets the caller transfer per-corner attributes after a projection.
 permits an arbitrary minimizer at a tie. If we later change traversal
 order, keep our source ID as a secondary key and preserve equal-distance
 candidates during pruning.
-
-## Check the query
-
-```sh
-cargo test --locked --release --no-default-features --test flat_projection
-cargo test --locked --release --test flat_projection -- --include-ignored --nocapture
-niffer test flat_projection
-```
-
-The [comparison](../tests/flat_projection.rs) covers the interior,
-all three edges and all three vertices in each corner permutation.
-It includes exact ties, invalid inputs, degenerate faces, spare rows,
-binding overflows, a strict scan limit and 128 neighborhoods of 17
-oblique triangles. The [single-triangle tests](../tests/niffer/flat_projection.test.wesl)
-also cover winding reversal, translated coordinates and the relative
-altitude cutoff.
-
-On an Apple M1 Max with Metal, all 25,515 queries returned the expected
-status, including 25,473 hits. The test requires exact face IDs except
-for 60 queries near shared vertices and edges of a folded fan. For those,
-check that the chosen face is within 10⁻⁶ of the optimal distance relative
-to the fixture scale and compare the result to f64 on that face. For
-144 queries at 1,000 or 1,000,000 edge lengths, require a point on the
-face, valid weights and a relative squared distance error below 10⁻⁶.
-
-For the remaining distance range, these are the largest absolute errors
-observed in each component. Position and squared distance are divided by
-the fixture scale and its square, respectively. The narrow group has an area
-below 0.001 times that square and includes altitude ratios
-near 1/3600. These results apply to the fixtures only.
-
-| Faces | Position | Squared distance | Weight |
-|---|---:|---:|---:|
-| Ordinary | 2.81 × 10⁻⁷ | 8.85 × 10⁻⁷ | 5.93 × 10⁻⁷ |
-| Narrow | 7.46 × 10⁻⁸ | 1.33 × 10⁻⁷ | 1.58 × 10⁻⁴ |
 
 ## Project a whole mesh in WESL
 
@@ -212,21 +177,9 @@ its segments separately during topology edits. The [uniform remeshing
 reference](uniform_remeshing.md) also checks distances in both directions
 to catch shape loss between projected vertices.
 
-The [mixed-batch test](../tests/flat_surface.rs) erases the original
-positions after capture, projects a different working layout and feeds
-the new positions to a normals pass in the same submission. It also
-checks independent failures, replay, older mappings after recapture,
-short bindings, topology changes, scratch exhaustion and retry.
-
-```sh
-cargo test --locked --release --test flat_surface -- --include-ignored
-```
-
 ## Reuse a surface from Rust
 
-The [Rust example](../README.md#project-onto-an-original-surface)
-keeps one captured surface through three iterations. A
-`ReferenceSurface` holds the capture pass and its output. Build it from
+A `ReferenceSurface` holds the capture pass and its output. Build it from
 the original batch with `gpu.capture_surface(&source, face_limit)?`.
 Record `original.encode(&mut encoder)` once while the original positions
 are current. An unrecorded capture has no usable meshes.

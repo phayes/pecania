@@ -5,7 +5,7 @@
 ### Migration plan before the API change
 
 The current `prepare_solid` API combines capture and validation.
-[Phase 3.8](roadmap_boolean_corefinement.md#explicit-geometry-validation)
+[Phase 3.8](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_boolean_corefinement.md#explicit-geometry-validation)
 plans to separate these steps. Signed distance queries will still
 require a validated solid.
 
@@ -148,32 +148,3 @@ a candidate outside the required exact predicate range as unresolved. Reversal a
 
 The approach uses [symbolic perturbation](https://arxiv.org/abs/2212.08226).
 Compare [CGAL's volume orientation tests](https://doc.cgal.org/6.1.1/Polygon_mesh_processing/group__PMP__orientation__grp.html).
-
-The [Metal tests](../tests/flat_solid.rs) check reversed shells,
-an open seam, failed and collapsed inputs, intersecting components,
-nested cavities and a material island. They compare 9,331 signed
-samples with analytic box, cavity, octahedron, disconnected and concave prism
-distances, including rays through edges and vertices. The fixtures
-require exact region matches and absolute distance error below 0.00002
-in their local units.
-
-## Compare nearest-feature signs
-
-The [application shader](../examples/shaders/workgroup_sign_comparison.wesl)
-also estimates the sign from the nearest face, edge or vertex using
-[Bærentzen and Aanæs's angle-weighted pseudonormal](https://orbit.dtu.dk/files/3977815/B%C3%A6rentzen.pdf).
-Use the face normal for an interior projection, sum the two unit
-normals at an edge and weight each incident unit normal by its corner
-angle at a vertex. Compare the normal with the vector from the closest
-point to the query. A positive dot product predicts outside.
-
-This experiment scans captured IDs for incident faces and is limited
-to 256 faces. It declines short normals, small directional cosines,
-boundary samples and failed classifications. The [independent test](../tests/support/sign_comparison.rs)
-uses off-surface points on a box, a cavity, a concave prism and nested
-octahedra. On strict Metal, 644 vertex, 2,574 edge and 3,694 face
-predictions all agreed with the analytic sign. No prediction was
-skipped on these 6,912 points. Feature counts can change with a tied
-nearest point. This comparison measures agreement only. The runtime
-continues to use checked crossings, including when rounded projection
-could have selected the wrong feature.

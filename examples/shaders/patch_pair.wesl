@@ -40,7 +40,7 @@ struct View {
 }
 
 fn view(d: MeshDesc, side: u32) -> View {
-    // Dense Batch::build ranges only. No padded imports in this spike.
+    // Use dense attribute ranges without padding.
     let v = d.vertex_base + d.edge_base + d.face_base;
     let e = v + d.vertex_capacity;
     return View(d, side, vec3u(v, e, e + d.edge_capacity), vec3u(d.vertex_count, d.edge_count, d.face_count));

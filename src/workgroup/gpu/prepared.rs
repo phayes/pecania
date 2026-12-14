@@ -76,13 +76,9 @@ pub(super) struct SplitKernels {
     single: [Pipeline<ReportKernel>; 2],
     // [layout][ordinary or single-job width]. Pipelines are lazy.
     ranked: [[Pipeline<ReportKernel>; 2]; 2],
-    #[cfg(feature = "workgroup-bench")]
-    fixed_split: bool,
     first: Pipeline<ReportKernel>,
     retry: Pipeline<ReportKernel>,
     one_wide: Pipeline<ReportKernel>,
-    #[cfg(feature = "workgroup-bench")]
-    cells: [Pipeline<ReportKernel>; 2],
     corefine: Pipeline<ReportKernel>,
     verify: Pipeline<ReportKernel>,
     classify: Pipeline<ReportKernel>,
@@ -98,230 +94,6 @@ macro_rules! split_source {
 }
 
 mod pair;
-
-/// Override the candidate traversal alone. The collective experiment
-/// sets the splitter width and uses device defaults for this pass.
-#[cfg(feature = "workgroup-bench")]
-pub fn candidate_experiment(
-    device: &wgpu::Device,
-    width: u32,
-    source: &str,
-) -> Result<super::Runtime, SetupError> {
-    let mut runtime = super::Runtime::new(device);
-    let defaults = Arc::get_mut(&mut runtime.0).unwrap();
-    let stage = Stage::Candidates;
-    stage.specialize_at(defaults, &defaults.prepared[stage as usize], source, width)?;
-    Ok(runtime)
-}
-
-/// Specialize only the passes that can widen independently of splitting
-/// and verification. Keep a distinct runtime for each control.
-#[cfg(feature = "workgroup-bench")]
-pub fn lane_experiment(
-    device: &wgpu::Device,
-    layout: SplitLayout,
-    contacts: bool,
-    width: u32,
-    classifier: &str,
-) -> Result<super::Runtime, SetupError> {
-    let mut runtime = super::Runtime::new(device);
-    let defaults = Arc::get_mut(&mut runtime.0).unwrap();
-    defaults.boolean_control = Some((layout, contacts));
-    let w = usize::from(layout == SplitLayout::Wide);
-    let cache = &defaults.split_variants;
-    for stage in [
-        Stage::Candidates,
-        Stage::Cuts,
-        Stage::Index,
-        Stage::Classify,
-    ] {
-        let (cell, source) = match stage {
-            Stage::Index if w == 1 => (&cache.index, split_source!("index_wide")),
-            Stage::Classify if contacts => (&cache.deferred[w][2], classifier),
-            Stage::Classify => (&cache.linked[w][1], classifier),
-            _ => (&defaults.prepared[stage as usize], stage.source()),
-        };
-        stage.specialize_at(defaults, cell, source, width)?;
-    }
-    Ok(runtime)
-}
-
-/// Isolate the splitter. Use the production verifier, classification
-/// and selection kernels for the same layout and contact policy.
-/// Fixed split sources require lexicographic order.
-#[cfg(feature = "workgroup-bench")]
-pub fn deferred_split_experiment(
-    device: &wgpu::Device,
-    layout: SplitLayout,
-    contacts: bool,
-    lanes: u32,
-    source: &str,
-) -> Result<super::Runtime, SetupError> {
-    let mut runtime = super::Runtime::new(device);
-    let defaults = Arc::get_mut(&mut runtime.0).unwrap();
-    defaults.boolean_control = Some((layout, contacts));
-    let wide = usize::from(layout == SplitLayout::Wide);
-    defaults.split_variants.fixed_split = true;
-    let cell = &defaults.split_variants.deferred[wide][0];
-    Stage::Corefine.specialize_at(defaults, cell, source, lanes)?;
-    Ok(runtime)
-}
-
-/// Compare the Nibe subgroup path at fixed launch widths with the
-/// portable kernels. Keep the device, scratch and durable rows identical.
-/// Fixed split sources require lexicographic order.
-#[cfg(feature = "workgroup-bench")]
-pub fn collective_experiment(
-    device: &wgpu::Device,
-    layout: SplitLayout,
-    contacts: bool,
-    split_width: u32,
-    sources: [&str; 7],
-) -> Result<super::Runtime, SetupError> {
-    let mut runtime = super::Runtime::new(device);
-    let defaults = Arc::get_mut(&mut runtime.0).unwrap();
-    defaults.boolean_control = Some((layout, contacts));
-    defaults.split_variants.fixed_split = true;
-    let w = usize::from(layout == SplitLayout::Wide);
-    let cache = &defaults.split_variants;
-    for (stage, source) in [
-        Stage::Candidates,
-        Stage::Cuts,
-        Stage::Corefine,
-        Stage::Verify,
-        Stage::Classify,
-        Stage::Select,
-        Stage::Index,
-    ]
-    .into_iter()
-    .zip(sources)
-    {
-        let cell = match stage {
-            Stage::Corefine => &cache.deferred[w][0],
-            Stage::Verify if contacts => &cache.deferred[w][1],
-            Stage::Verify => &cache.linked[w][0],
-            Stage::Classify if contacts => &cache.deferred[w][2],
-            Stage::Classify => &cache.linked[w][1],
-            Stage::Select if w == 1 => &cache.select,
-            Stage::Index if w == 1 => &cache.index,
-            _ => &defaults.prepared[stage as usize],
-        };
-        let lanes = if matches!(stage, Stage::Corefine) {
-            split_width
-        } else {
-            stage.lanes(&device.limits())
-        };
-        let op = Operation::Prepared(stage);
-        let extra = if matches!(stage, Stage::Verify) {
-            LINK_INDEX_BYTES
-        } else {
-            0
-        };
-        cell.get_or_init(|| {
-            ReportKernel::with_layout(
-                device,
-                op,
-                lanes,
-                source,
-                &[],
-                op.slots(),
-                op.workgroup_bytes(lanes) + extra + 48,
-            )
-        })
-        .as_ref()
-        .map_err(Clone::clone)?;
-    }
-    Ok(runtime)
-}
-
-/// Benchmark only verification, keeping the production
-/// split schedule and all remaining passes unchanged.
-#[cfg(feature = "workgroup-bench")]
-pub fn link_experiment(
-    device: &wgpu::Device,
-    layout: SplitLayout,
-    source: &str,
-    contacts: bool,
-    limit_case: Option<u32>,
-) -> Result<super::Runtime, SetupError> {
-    let mut runtime = super::Runtime::new(device);
-    let defaults = Arc::get_mut(&mut runtime.0).unwrap();
-    defaults.boolean_control = Some((layout, contacts));
-    let wide = usize::from(layout == SplitLayout::Wide);
-    let cache = &defaults.split_variants;
-    let cell = if contacts {
-        &cache.deferred[wide][1]
-    } else {
-        &cache.linked[wide][0]
-    };
-    // Require room for the indexed kernel on every control, even
-    // the scan. A silent device fallback would mask the comparison.
-    let lanes = Stage::Verify.lanes(&device.limits());
-    let op = Operation::Prepared(Stage::Verify);
-    let limit = limit_case.map(|value| ("1004", f64::from(value)));
-    let kernel = ReportKernel::with_layout(
-        device,
-        op,
-        lanes,
-        source,
-        limit.as_slice(),
-        op.slots(),
-        op.workgroup_bytes(lanes) + LINK_INDEX_BYTES,
-    )?;
-    cell.set(Ok(kernel)).expect("fresh runtime");
-    Ok(runtime)
-}
-
-#[cfg(feature = "workgroup-bench")]
-pub(super) fn boolean_kernels(
-    defaults: &mut Defaults,
-    layout: SplitLayout,
-    contacts: bool,
-    sources: [&str; 3],
-) -> Result<(), SetupError> {
-    defaults.split_variants.fixed_split = true;
-    let cache = &defaults.split_variants;
-    let w = usize::from(layout == SplitLayout::Wide);
-    let [split, verify, classify] = sources;
-    Stage::Corefine.specialize(defaults, &cache.deferred[w][0], split)?;
-    for (i, (stage, source)) in [(Stage::Verify, verify), (Stage::Classify, classify)]
-        .into_iter()
-        .enumerate()
-    {
-        let cell = if contacts {
-            &cache.deferred[w][i + 1]
-        } else {
-            &cache.linked[w][i]
-        };
-        stage.specialize(defaults, cell, source)?;
-    }
-    Ok(())
-}
-
-#[cfg(feature = "workgroup-bench")]
-pub(super) fn effort_kernels(
-    defaults: &Defaults,
-    layout: SplitLayout,
-    sources: [&str; 3],
-) -> Result<(), SetupError> {
-    let cache = &defaults.split_variants;
-    for ((stage, wide), source) in [
-        (Stage::Corefine, &cache.corefine),
-        (Stage::Verify, &cache.verify),
-        (Stage::Classify, &cache.classify),
-    ]
-    .into_iter()
-    .zip(sources)
-    {
-        let cell = if layout == SplitLayout::Wide {
-            wide
-        } else {
-            &defaults.prepared[stage as usize]
-        };
-        stage.specialize(defaults, cell, source)?;
-    }
-    Ok(())
-}
 
 // One atomic head per bucket in verify_split.wesl.
 const LINK_INDEX_BYTES: u64 = 2048 * 4;
@@ -391,10 +163,6 @@ impl Stage {
         triangulation: BooleanTriangulation,
     ) -> Result<&ReportKernel, SetupError> {
         let cache = &defaults.split_variants;
-        #[cfg(feature = "workgroup-bench")]
-        if cache.fixed_split {
-            return self.deferred_kernel(defaults, layout);
-        }
         let limits = defaults.device.limits();
         let single = self.single_width(&limits, jobs, capacity);
         if triangulation == BooleanTriangulation::Ranked {
@@ -478,31 +246,6 @@ impl Stage {
             &cells[id],
             source,
             self.deferred_lanes(&defaults.device.limits()),
-        )
-    }
-
-    #[cfg(feature = "workgroup-bench")]
-    pub(super) fn cell_source(self, layout: SplitLayout) -> &'static str {
-        match (self, layout) {
-            (Self::One, SplitLayout::Compact) => split_source!("cells"),
-            (Self::One, SplitLayout::Wide) => split_source!("cells_wide"),
-            (Self::OneSubgroups, SplitLayout::Compact) => split_source!("cells_subgroups"),
-            (Self::OneSubgroups, SplitLayout::Wide) => split_source!("cells_wide_subgroups"),
-            _ => unreachable!("cell benchmark uses a one-shot stage"),
-        }
-    }
-
-    #[cfg(feature = "workgroup-bench")]
-    fn cell_kernel(
-        self,
-        defaults: &Defaults,
-        layout: SplitLayout,
-    ) -> Result<&ReportKernel, SetupError> {
-        let slot = usize::from(layout == SplitLayout::Wide);
-        self.specialize(
-            defaults,
-            &defaults.split_variants.cells[slot],
-            self.cell_source(layout),
         )
     }
 
@@ -744,10 +487,6 @@ impl Stage {
             Self::Solid => 1,
             _ => unreachable!(),
         };
-        #[cfg(feature = "workgroup-bench")]
-        if defaults.fixed_validation {
-            return self.kernel(defaults);
-        }
         let width = preferred.min(self.lanes(&defaults.device.limits()));
         if width == 256 {
             return self.kernel(defaults);
@@ -841,9 +580,12 @@ fn validation_width_respects_device_limits() {
         }
     }
     assert_eq!(Stage::Select.lanes(&wgpu::Limits::default()), 64);
-    let mut limits = wgpu::Limits::default();
-    limits.max_compute_workgroup_storage_size =
-        Operation::Prepared(Stage::Verify).workgroup_bytes(256) as u32 + 511;
+    let mut limits = wgpu::Limits {
+        max_compute_workgroup_storage_size: Operation::Prepared(Stage::Verify).workgroup_bytes(256)
+            as u32
+            + 511,
+        ..Default::default()
+    };
     assert_eq!(Stage::Verify.lanes_reserving(&limits, 512), 128);
     limits.max_compute_workgroup_storage_size += 1;
     assert_eq!(Stage::Verify.lanes_reserving(&limits, 512), 256);

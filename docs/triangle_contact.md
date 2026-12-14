@@ -44,7 +44,7 @@ The wide Verified sweep enables `local_contact_signs`. The same WESL
 feature works with caller-owned buffers. All grid admission checks above
 still apply. Only the integer width used to evaluate the 3D determinant
 changes. See [the implementation](../shaders/workgroup/local_span.wesl)
-and [timings](boolean_performance.md#choose-exact-3d-signs-by-local-grid-span).
+and [timings](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_performance.md#choose-exact-3d-signs-by-local-grid-span).
 
 If the four points span less than 2²⁰ grid steps on each axis, each
 of the six signed triple products has magnitude below 2⁶⁰. Even the
@@ -170,11 +170,4 @@ because exhaustion keeps the last epoch. It requires a nonempty check with all t
 counts zero. An open sheet can pass. Separately validate topology,
 closure and shell orientation before using a solid classifier.
 
-The [Metal test](../tests/flat_contact.rs) uses an independent CPU
-separating-axis test with i128 arithmetic on small integer fixtures.
-It exercises plane-side triples on intersecting coordinate planes and
-checks thousands of shared corners against opposite-segment SAT.
-Cases include one-ULP changes, scale limits, adjacency and permutations.
-A batch test compares counts and first contacts against
-all 4,656 unordered pairs of a 97-face soup. It also checks failed
-slots and repairs a fold between two incident triangles.
+See the [WESL regression tests](../tests/niffer/flat_intersection.test.wesl).

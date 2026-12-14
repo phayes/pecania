@@ -1,6 +1,5 @@
 //! Two unit spheres with a gap of 0.2. Change width independently of cell size.
-//! cargo run --release --example field_blend
-#[allow(dead_code)]
+//! cargo run --release --features workgroup-gpu --example field_blend
 #[path = "support/buffers.rs"]
 mod support;
 use mopmesh::workgroup::{

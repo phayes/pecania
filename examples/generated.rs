@@ -1,5 +1,5 @@
 //! Build, select jobs, edit, validate and render entirely on the GPU.
-//! cargo run --release --example generated
+//! cargo run --release --features workgroup-gpu --example generated
 #[path = "support/render.rs"]
 mod render;
 #[path = "support/workgroup.rs"]
@@ -11,7 +11,7 @@ use mopmesh::{
         gpu::{GpuBatch, TriangleBuilder, Validator},
     },
 };
-use support::{Kernel, storage, take};
+use support::{Pass, storage, take};
 use workgroup::config::WorkgroupConfig;
 
 const MESHES: u32 = 8;
@@ -61,7 +61,13 @@ fn run(test_faults: bool) -> [usize; N] {
         source: wgpu::ShaderSource::Wgsl(support::shader("generated").into()),
     });
     let pass = |entry, bindings: &[(u32, &wgpu::Buffer)]| {
-        Kernel::new(&device, &module, entry, Some(WorkgroupConfig::linear(64))).bind(bindings)
+        Pass::new(
+            &device,
+            &module,
+            entry,
+            WorkgroupConfig::linear(64),
+            bindings,
+        )
     };
     let generate = pass(
         "generate",

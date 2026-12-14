@@ -8,7 +8,7 @@ functions in that stage, including Nibe calls.
 ## Compile a custom pipeline
 
 Use the same [wgpu fork revision](https://github.com/phayes/wgpu/commit/ba116ff27b49ae2f2a50069fc5096b26d9cca651)
-as [Cargo.toml](../Cargo.toml). With either Rust GPU feature enabled,
+as [Cargo.toml](../Cargo.toml). With the `workgroup-gpu` feature enabled,
 pass the specialization constants to the same helper as the runtime.
 
 ```rust
@@ -43,7 +43,7 @@ let options = wgpu::PipelineCompilationOptions {
 ```
 
 Keep workgroup zero-fill enabled for Nibe collectives. The [legacy patch
-runtime](patch_runtime.md) retains its existing zero-fill exceptions.
+runtime](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/patch_runtime.md) retains its existing zero-fill exceptions.
 If you cache both modes, include the option in the pipeline key. The
 MOPMesh runtime always uses one mode.
 
@@ -89,7 +89,7 @@ before emitting topology.
 
 ### Direct Boolean working precision
 
-The [Boolean precision policy](boolean_precision.md) permits automatic
+The [Boolean precision policy](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_precision.md) permits automatic
 resolution of numerical ties and local seam repair at `f32` scale,
 including when the caller requests zero extra cleanup. A repair changes
 the geometry on which the next decision is made. Recheck affected
@@ -97,20 +97,9 @@ incidence, orientation and bounds. Do not guess a predicate sign or
 relax an independent validation test. Exact cut queries retain their
 own arithmetic contracts. The 3.7 baseline predates automatic repair.
 
-[Phase 3.8e](roadmap_boolean_corefinement.md#38e-filtered-predicates-and-nibe)
-proposes a bounded filter between floating estimates and exact rational
-decisions on the chosen geometry. Software wide floats are experimental.
-Check the stored children separately after rounding or repair.
-
-## Verification sweep
-
-Keep this sweep separate from implementing the operations. Compare identical
-inputs with safe arithmetic and platform defaults, using the CPU references
-as the oracle. Record compiler settings, device, input scale and lane count.
-Check topology and hard constraints exactly. Compare distances and accepted
-signs independently of the winning edit order. Include translated fans,
-thin and near-perpendicular triangles, closely spaced sheets, failure
-rollback, mixed batches, capacity changes and reused output buffers.
-Measure GPU time separately with warmed pipelines, equal work and exclusive
-access to the adapter. Revisit earlier throughput results before applying
-them to the strict configuration.
+Niffer sets `metal_strict_math = true` for both setup and test dispatches in
+this checkout. The [exact arithmetic](../tests/niffer/flat_exact.test.wesl),
+[projection](../tests/niffer/flat_projection.test.wesl) and
+[cut fixtures](../tests/niffer/flat_intersection.test.wesl) preserve
+independent answers. Check other adapters separately before assuming
+the same decisions near rounding boundaries.

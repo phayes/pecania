@@ -117,20 +117,3 @@ fn reject_unwritten_and_inconsistent_boundary_data() {
         Some(BoundaryLink::OnLoop { first: 0, next: 0 })
     );
 }
-
-#[test]
-fn cpu_loops_follow_face_winding_and_skip_isolated_vertices() {
-    use super::{AccessError, Batch, MeshInput};
-    let triangles = [[5, 3, 4], [2, 1, 0]];
-    let batch = Batch::build(&[MeshInput::new(7, &triangles)]).unwrap();
-    let mesh = batch.mesh(0).unwrap();
-    assert_eq!(
-        mesh.boundary_loops().unwrap(),
-        [vec![0, 2, 1], vec![3, 4, 5]]
-    );
-    assert_eq!(mesh.boundary_next(6).unwrap(), None);
-    assert!(matches!(
-        mesh.boundary_next(7),
-        Err(AccessError::ElementOutOfRange { .. })
-    ));
-}

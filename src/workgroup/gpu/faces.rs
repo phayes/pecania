@@ -61,7 +61,7 @@ impl FaceQuery {
         self
     }
 
-    /// Use uploaded topology with caller-owned position and geometry
+    /// Use the batch topology with caller-owned position and geometry
     /// buffers. See [Self::prepare] for their required sizes.
     pub fn for_batch(
         &self,

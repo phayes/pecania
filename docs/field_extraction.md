@@ -25,7 +25,7 @@ The default `extract` uses 8,192 triangle tests and 262,144 BVH visits.
 The [validation width](boolean_validation.md) depends on output capacity,
 the number of jobs and device limits. A different width can change
 whether the per-lane budget is sufficient.
-The [size probe](boolean_benchmarks.md#grid-and-topology-limits)
+The [size probe](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_benchmarks.md#grid-and-topology-limits)
 shows a successful retry. Raising the limits cannot repair invalid
 geometry. Require a new `Valid` report before using the retry.
 
@@ -161,89 +161,4 @@ the individual cell and face decisions directly.
    binding with no source metadata can only return an undecodable
    resource sentinel. The runtime allocates the required metadata.
 
-## Validation
-
-[Strict Metal tests](../tests/flat_field.rs) compare all 256 corner
-sign configurations with their complements under varying magnitudes
-against independent CPU face graphs and interval tests. The sufficient
-conditions certify 336 of 512. The remaining 176 give `Uncertain`.
-The 256 equal-magnitude binary masks separately give 136 successes
-and 120 refusals at singular face crossings.
-This is a deliberate stress set. A different distribution of field
-values changes the refusal rate. The face product tests include
-underflow-scale normal inputs and differences of one mantissa product
-unit. Symmetric tunnel tests separately verify two components, a
-singular refusal and one component. The asymmetrical unproved test
-returns no geometry. For each axis an ambiguous shared face switches
-between one and two components, with exact equality refused.
-
-Both methods passed the sphere, torus, disconnected spheres, empty
-and clipped-domain tests. The torus had genus one and the spheres
-genus zero. A sphere of radius 0.1 placed halfway between nodes at
-spacing 0.25 vanished. Halving the spacing of an already sampled
-field by interpolating cannot recover it. The tests also check a
-strided grid, nonzero isovalue, wider padding, short raw bindings,
-invalid neighbors, and growth after a capacity refusal.
-
-## Matched measurements
-
-**Choose Marching Cubes by default.** Both methods returned valid
-solids in all six sphere settings below and improved in both directions
-as the cells got smaller. Cubes kept the lower error and could represent
-the disjoint disks, ambiguous faces and tunnel that single-vertex Nets
-had to refuse. Choose Nets explicitly when its lower memory use, count
-and completion time matter more. Neither method fills an unproved cell.
-No sharp feature or attribute reconstruction is implied.
-
-Apple M1 Max, Metal strict math, release Rust. Use a radius-one sphere
-centered at (4,4,4) on 13³, 21³ or 33³ nodes. The shift is in cells
-on each axis. The first error column samples mesh vertices, edge
-midpoints and centroids against analytic distance. The second takes
-512 Fibonacci sphere samples against the nearest output triangle in
-f64. Both are measured maxima. No bound on arbitrary fields follows.
-
-The two timing columns give median / p95 milliseconds over 21 runs
-after two warmups. Timestamp just the GPU extraction dispatch and
-check the intermediate counts on readback. Time the complete pass
-separately from resident samples through allocation, extraction,
-topology, validation and a single report readback. Size from a prior
-capacity trial outside the timer. Bytes sum the requested GPU buffers
-for the full job at peak, including the input, compact prefix, topology,
-reports, preparation, scratch and report staging. Exclude backing-store
-alignment, pipeline storage and timing instrumentation.
-
-| Cells per radius | Shift | Method | Faces | Mesh → sphere | Sphere → mesh | Bytes | GPU extract | Full job |
-|---:|---:|---|---:|---:|---:|---:|---:|---:|
-| 3 | 0 | Nets | 300 | 0.07184 | 0.07195 | 147276 | 1.28 / 1.28 | 14.4 / 14.9 |
-| 3 | 0 | Cubes | 484 | 0.03794 | 0.03750 | 220900 | 1.48 / 1.75 | 24.2 / 28.1 |
-| 5 | 0 | Nets | 852 | 0.02403 | 0.02286 | 452916 | 4.44 / 4.72 | 38.3 / 38.9 |
-| 5 | 0 | Cubes | 1544 | 0.01449 | 0.01443 | 729808 | 5.01 / 5.33 | 75.6 / 78.2 |
-| 8 | 0 | Nets | 2316 | 0.00942 | 0.00913 | 1358820 | 13.78 / 14.03 | 103.3 / 104.6 |
-| 8 | 0 | Cubes | 4008 | 0.00554 | 0.00554 | 2035832 | 15.50 / 15.92 | 198.5 / 203.3 |
-| 3 | ½ | Nets | 384 | 0.07189 | 0.06687 | 180884 | 1.33 / 1.53 | 15.8 / 16.5 |
-| 3 | ½ | Cubes | 608 | 0.04105 | 0.04093 | 270516 | 1.55 / 1.82 | 27.4 / 28.3 |
-| 5 | ½ | Nets | 960 | 0.02484 | 0.02472 | 496128 | 4.61 / 4.89 | 38.4 / 39.0 |
-| 5 | ½ | Cubes | 1728 | 0.01361 | 0.01377 | 803428 | 5.23 / 5.25 | 82.9 / 83.2 |
-| 8 | ½ | Nets | 2496 | 0.00969 | 0.00949 | 1430840 | 14.75 / 15.10 | 106.6 / 111.4 |
-| 8 | ½ | Cubes | 4160 | 0.00524 | 0.00534 | 2096652 | 16.50 / 16.82 | 205.6 / 209.0 |
-
-The fine grid uses 143,748 bytes for samples and 287,496 for node
-offsets in either method. Most of the full job time comes after or
-outside the extraction kernel. Assigning each lane a consecutive range of
-cells costs more in extraction alone but preserves locality in the
-validation BVH. The 4008-face sphere fell from 341 to 199 ms end to
-end. This change also avoided a work-budget refusal on a 12,888-face
-pair of spheres without raising any validation limit. Increasing cell count affects node
-storage cubically, while the builder and solid checks scale with
-the actual surface and reserved capacity.
-
-The [optional remeshing test](../tests/flat_field.rs) uses step 0.25,
-15³ shifted samples, target length 0.25 and one round. Median additional
-time over five runs after one warmup was 32.3 ms for Nets (624 faces
-before and after) and 69.8 ms for Cubes (1040 to 1038). Both stopped
-at the round budget with valid solids. This includes reference capture
-and a new solid check. Remeshing remains a separate operation.
-
-```sh
-MOPMESH_BENCH=1 cargo test --locked --release --test flat_field -- --include-ignored --nocapture --test-threads=1
-```
+See the [WESL regression tests](../tests/niffer/flat_cells.test.wesl).

@@ -1,22 +1,21 @@
-//! Native example helpers for device creation, upload and final readback.
-use mopmesh::wgpu::{self, util::DeviceExt};
+//! Native example helpers for device creation and final readback.
+use mopmesh::wgpu;
 
 pub fn device() -> Result<(wgpu::Device, wgpu::Queue), Box<dyn std::error::Error>> {
-    let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default()))?;
-    Ok(pollster::block_on(
-        adapter.request_device(&Default::default()),
-    )?)
+    device_with_limits(wgpu::Limits::default())
 }
 
-pub fn storage<T: bytemuck::Pod>(device: &wgpu::Device, name: &str, values: &[T]) -> wgpu::Buffer {
-    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some(name),
-        contents: bytemuck::cast_slice(values),
-        usage: wgpu::BufferUsages::STORAGE
-            | wgpu::BufferUsages::COPY_SRC
-            | wgpu::BufferUsages::COPY_DST,
-    })
+pub fn device_with_limits(
+    required_limits: wgpu::Limits,
+) -> Result<(wgpu::Device, wgpu::Queue), Box<dyn std::error::Error>> {
+    let instance = wgpu::Instance::default();
+    let adapter = pollster::block_on(instance.request_adapter(&Default::default()))?;
+    Ok(pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            required_limits,
+            ..Default::default()
+        },
+    ))?)
 }
 
 /// Append copies, submit once and map the combined output once.
@@ -52,11 +51,4 @@ pub fn finish(
     let words = bytemuck::cast_slice(&readback.slice(..).get_mapped_range()?).to_vec();
     readback.unmap();
     Ok(words)
-}
-
-// All these types have four-byte alignment on the host.
-pub fn take<T: bytemuck::Pod>(words: &mut &[u32], len: usize) -> Vec<T> {
-    let (head, tail) = words.split_at(len * size_of::<T>() / 4);
-    *words = tail;
-    bytemuck::cast_slice(head).to_vec()
 }

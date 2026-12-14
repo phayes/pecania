@@ -1,9 +1,9 @@
 # Edge contraction on a flat surface
 
-Roadmap 2.8 includes single-edge and [parallel contractions](#committing-many-contractions).
+The WESL library supports single-edge and [parallel contractions](#committing-many-contractions).
 Both start with a read-only [collapse offer](../shaders/workgroup/collapse.wesl). It checks
 one edge of an oriented, **simplicial** triangle surface with optional
-boundary and isolated vertices. Run [strict validation](../README.md#require-a-simplicial-surface)
+boundary and isolated vertices. Run [strict validation](calling.md#construct-and-validate)
 on untrusted input first. The ordinary validator permits an
 opposite-winding duplicate face.
 
@@ -35,32 +35,6 @@ The test is symmetric in a and b. It can take work proportional to the
 product of their degrees. Surface orientation, intersection avoidance,
 feature constraints and attribute transfer remain application decisions.
 Topology alone cannot show that a given placement is geometrically safe.
-
-## Independent check
-
-```sh
-cargo test --release --locked --no-default-features --test flat_collapse -- --ignored --nocapture
-```
-
-The [CPU oracle](../tests/flat_collapse.rs) actually substitutes each
-endpoint for the other, drops incident faces and rebuilds all remaining
-triangles. It rejects duplicate unordered triples or a failed manifold
-check and requires one fewer used vertex with unchanged Euler
-characteristic, surface component count and boundary loop count. It
-does not use the local link predicate.
-
-The [shader test](../tests/shaders/flat_collapse.wesl) runs with
-read-only and writable mesh bindings. It covers both orientations,
-changes face order, rotates corners and includes disks, closed spheres,
-cylinders, tori, a puncture, disconnected surfaces, unused capacity
-and isolated vertices. The oracle checks both directions of each edge.
-This is a finite regression corpus. It does not prove geometric validity.
-
-On the M1 Max, both directions agreed on 1,510 edges. The test
-allowed 1,384 and rejected 30 boundary chords, six edges of isolated
-triangles, 78 extra common neighbours and 12 tetrahedron edges. Swapping
-every stored edge's endpoints and reversing both EF slots and the
-corresponding FE and VE bits preserved every decision.
 
 ## Dense rows and long-lived identity
 
@@ -109,23 +83,11 @@ The old handle (0, 0) still fails. Keep these rules in the calling kernel.
   publish live counts. Append only in a later edit. Invalidate cached row
   indices. Track the revision separately from the stable handle.
 
-The [GPU comparison](../tests/flat_collapse.rs) checks the complete
-permutation, generations, both row maps and untouched guards for 43,923
-requests up to capacity 12. This includes all permutations of up to six
-live rows crossed with all deletion sets of size one to three. [Shader tests](../tests/niffer/flat_retire.test.wesl)
-include a second deletion after relocation, reuse, growth, late refusal
-on wrap or an invalid inverse and arithmetic near the u32 limit.
-
 ## Committing one contraction per mesh
-
-```sh
-cargo run --release --example contract
-cargo test --release --example contract -- --ignored
-```
 
 The [consumer](../examples/shaders/contract.wesl) uses the same storage
 as the other edits. The application owns the handles, attributes and
-decision to contract. [The example](../examples/contract.rs) demonstrates
+decision to contract. The example demonstrates
 topology only. It keeps existing per-row labels and face-corner payloads,
 including at a substituted vertex. Real meshes may need a restriction
 or interpolation at those corners.
@@ -157,48 +119,6 @@ This implementation deliberately scans the surviving rows. The single-edge path
 needs only a small plan, with no extra storage for row maps. Both paths
 use the same topology repair. Workgroups for different meshes are independent.
 
-[The tests](../examples/support/contract_tests.rs) exercise 3,020 directed
-requests at each of 1, 3, 64, 128 and 256 lanes. The same 2,768 requests
-succeeded at each size with byte-identical topology. They check signed
-edge order, face winding, identity tables, attributes, freed rows and
-unchanged neighbours against the independent rebuild. A second contraction
-uses an edge that moved in the first. Old revisions and stale handles
-are refused.
-
-All 64 choices of stored directions on a three-face fan also passed.
-Contracting its central vertex makes two signed substitutions in the
-same surviving triangle. The oracle checks that each output FE incidence
-targets a distinct EF slot. Validation scratch is disposable and is
-overwritten even on a refused request.
-
-## Recycling between edits
-
-The [cycle test](../examples/support/recycle_tests.rs) records six GPU
-attempts, each followed by strict validation and a snapshot copy. It
-submits once and inspects all snapshots at the end.
-
-1. Split a→b and emit a contraction request for the appended half n→b,
-   including its generation and the new revision.
-2. Contract n→b keeping b. This removes the appended rows, restores the
-   original edge and face IDs, and advances every retired generation.
-3. Split a→b again into the same slots. Check that each recycled ID
-   has its bumped generation.
-4. Use the first inverse handle with the **current** revision. A stale
-   generation is refused even though the ID is live again.
-5. Use the current handle and succeed. This is the positive control
-   for the preceding rejection.
-6. Replay the committed request. The revision is now stale.
-
-The test compares complete snapshots on each replay and checks the two
-restored surfaces for original oriented endpoints, edge-to-face links,
-face winding and distinct corner samples up to cyclic rotation. It uses
-both stored directions on boundary and interior edges, a permutation
-of IDs through both live and free rows, and a prior nonzero generation.
-Capacity, saturation and stale input independently invalidate the output
-request. These examples demonstrate identity and label handling. Their
-split policy copies the second endpoint's sample on each chart and
-assigns no new positions.
-
 ## Selecting concurrent contractions
 
 Papageorgiou and Platis describe [independent neighborhoods for GPU
@@ -210,7 +130,7 @@ between the winners. Recompute offers in the next round.
 
 Use one unique slot per directed offer. For one direction per edge this
 can be the original local edge number, or its `edit_slot` in a completed
-[priority order](edit_priority.md). Use `INVALID` to skip an offer.
+[priority order](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/edit_priority.md). Use `INVALID` to skip an offer.
 A smaller slot wins. Keep the same offers, slots and mesh until the
 entire round has finished.
 
@@ -238,15 +158,6 @@ Shared tables and row moves also need their own synchronization.
 On a triangulated cylinder four vertices around, opposite edges of the
 middle ring can pass the individual tests and have disjoint incident
 triangles. Contracting both would leave just two vertices on that ring.
-[The test](../tests/flat_collapse.rs) requests these two contractions
-in isolation and checks that only the lower slot wins. Two short strips
-exercise overlapping targets and adjacent, disjoint targets. Only one
-offer wins in the first case and both win in the second. Over the full set of
-surfaces it computes the claims independently by scanning triangles,
-checks all bids and flags, then replays the winners in both orders using
-the global CPU rebuild. For up to five winners it checks every permutation
-and every intermediate surface. The extended test selected 43 edits on
-Metal, up to six on one connected mesh.
 
 ## Retiring many rows at once
 
@@ -278,16 +189,9 @@ the tail as holes in [0,m). Match them in increasing order.
   Different pairs can touch separate words of the same triple, so the
   implementation writes individual scalar columns.
 
-The [Metal tests](../tests/flat_compact.rs) check every subset through
-11 live rows, randomized full-capacity ID permutations, multi-tile cases
-up to 1,025 rows, saturation, corrupt live IDs, a short storage binding,
-missing ordinary scratch, both maps and unchanged guard words. Each case reuses the maps from a previous
-plan with the complementary deletion set. The same 4,290 cases passed at 1, 3, 64, 128 and 256 lanes.
-
 ## Committing many contractions
 
-The [batch consumer](../examples/shaders/coarsen.wesl) shares the
-[contract example](../examples/contract.rs) and its test commands. It
+The [batch consumer](../examples/shaders/coarsen.wesl)
 uses a single workgroup per mesh, eight storage bindings and one
 ordinary scratch word per lane. The application supplies a proposal
 per original edge at an expected revision, with priority, tie key,
@@ -315,67 +219,4 @@ the same snapshot under the simplicial rule.
    One changed round advances the revision once. Recompute proposals
    against the new topology before another round.
 
-The [batch tests](../examples/support/coarsen_tests.rs) use permuted IDs,
-an independent CPU rebuild, arbitrary priorities and tie keys, and both
-strict validators. They compare surviving endpoints, winding, the exact
-signed edge slots, individual labels, generations, free rows and entire
-GPU snapshots at five lane counts. One round combines a boundary and
-an interior contraction. In another, both kept vertices move. The GPU
-also refuses a stale revision and an invalid final face ID while the
-next mesh commits.
-
-On the same 17×17 connected grid with identical directed proposals,
-equal priority and tie keys selected **one** edge. Mixed priorities
-selected **15**. A single round of bids can propagate conflicts along
-an ordered strip. For equal costs consider a well-distributed stable tie
-key. These results measure selection on one input, not throughput. The
-consumer demonstrates topology and payload movement. Geometry, feature
-locks and the simplification objective are separate policies.
-
-Additional checks remove two ears of a six-vertex boundary, bring the
-central vertex of an open disk onto its boundary, and exercise all 64
-stored edge directions of the three-face fan. For the same contraction
-on that fan, the single and batch paths produce byte-identical topology,
-handle tables and corner data.
-
-## A placement rule for heightfields
-
-[The example policy](../examples/shaders/simplify.wesl) assumes an
-**already embedded** oriented triangulation on an integer XY grid.
-No crossed or overlapping triangles or duplicate positions are allowed.
-Topology validation alone cannot establish this. Heights can vary.
-The rule leaves all surviving vertex positions fixed.
-
-For b→a, reject a boundary b and any removal of a pinned vertex.
-Walk the entire fan at b, including both deleted triangles. Check all
-incident feature edges and face locks. Reject a frozen vertex anywhere
-in the closed neighbourhood. A pin preserves a position. Freezing a
-vertex additionally preserves its incidence. Mark seams and material
-boundaries as features before this pass.
-
-[`collapse_wedge`](../shaders/workgroup/policy.wesl) returns the face's
-old and proposed corner indices in winding order, and the slot being
-replaced. Ignore the proposed triangle if that face disappears. Otherwise
-[`replace_corner_grid`](../shaders/workgroup/grid.wesl) requires both signs of
-the oriented double areas to be equal and nonzero. Reject a span above
-2³¹−1 on either axis before subtracting signed coordinates. Both mesh
-windings work.
-
-The link of an interior b is a simple polygon. Each surviving triangle
-checks that a lies strictly on the inner side of the corresponding side
-of that polygon. The two incident sides already contain a. This puts
-a in the polygon's kernel, so the fan from a covers that same polygon
-without overlap. All other triangles are untouched. In particular a can
-lie on the boundary of a hole. A protected segment cannot have b as an
-endpoint. If an unprotected spoke merges into a protected side, the
-surviving side keeps its label. The result preserves the projected
-domain. It gives no height-error or triangle quality bound.
-
-[The tests](../examples/support/project_tests.rs) compare 5,184 directed
-choices with independent i128 determinants, including concave fans,
-rotated corners, both windings and individual locks. Separate cases
-cover determinants of ±1 near the signed range limit and exact
-acceptance and refusal at axis spans 2³¹−1 and 2³¹. An annulus tests
-a contraction onto a pinned hole vertex. The mesh retains the labelled
-side, winding, material and total projected area. Freezing the target
-or locking just one deleted triangle blocks the operation.
+See the [WESL regression tests](../tests/niffer/flat_retire.test.wesl).

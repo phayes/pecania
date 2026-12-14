@@ -250,7 +250,7 @@ fn test_zero_and_maximum_bids(ctx: WorkgroupContext) -> array<u32, 5> {
     return out;
 }
 
-// The scratch sizes match the Rust builder's.
+// The scratch sizes match the packed layout.
 @expects(array<u32, 4>(26u, 18u, 592u, 16u))
 fn test_scratch_sizes() -> array<u32, 4> {
     return array(flip_claim_words(25u), flip_claim_words(17u), flip_edit_words(96u), flip_edit_words(0u));

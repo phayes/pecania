@@ -1,6 +1,6 @@
 # Certifying projected turns from rounding cells
 
-[Phase 3.8](roadmap_boolean_corefinement.md) first measured this filter on
+[Phase 3.8](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_boolean_corefinement.md) first measured this filter on
 the original triangulation. The split dominated the first complete
 profile. Keeping the same set of requested turns lets us compare every
 decision with the homogeneous determinant before trying a different
@@ -139,32 +139,3 @@ index in one block and the first index two blocks later. This exceeds
 the two-cell uncertainty of the pair. Keep the original visibility
 tests otherwise. Test all 32,768 cell indices and compare every
 rejection with the full-width closed boxes on the corpus.
-
-## Controls
-
-Use the [stage driver](boolean_performance.md#reproduce) with
-`corpus::design::profile::turns`. `old` requests all exact signs and
-scans intervals. `exact` uses the new graph logic with exact signs.
-An untimed shader recomputes every sign, including the zeros, from
-the rational points and rejects any mismatch. Its `TURNS` row gives
-total triples, proved zeros and wide fallbacks. Separate
-[Metal tests](../tests/flat_cuts.rs) check every accepted sign against
-a signed base-2¹⁶ expansion, including permutations, extreme denominators,
-adjacent representable values, reflections and nearly collinear triples.
-
-The bunny and teapot requested 14,850 turns. Masks proved 606 zeros
-and the grid certified 14,162 signs, leaving 82 wide evaluations.
-The same placements matched all active records and the four selected
-meshes. The [quality and region checks](boolean_performance.md#correctness)
-were unchanged. These figures describe the general arrangement.
-
-The path walk with local diagonal repair requests 5,160 signs including
-repeated triples, partial walks before fallback and turns during repairs.
-Six are proved zeros by incidence and 173 reach the
-wide predicate. Face 571 alone requests 735 signs, two incidence zeros
-and 30 wide evaluations. Count these with `profile::preview::dense`.
-In `profile::fine::dense`, keeping the larger integers from step 1
-eliminated only four of the wide evaluations. The direct and mixed
-filters both needed 169 exact turns, including all 30 on face 571.
-Here the 15-bit cells already preserve nearly all useful information
-from the rounded cut points.

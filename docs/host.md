@@ -1,0 +1,44 @@
+# Register WESL from Rust
+
+For the [count shader](../README.md#count-one-mesh-per-workgroup), place the application next to this checkout. Add these dependencies to the application's Cargo manifest.
+
+```toml
+[dependencies]
+mopmesh = { path = "../mopmesh" }
+wesl = "0.6.0"
+```
+
+Compile the application module with the same package instances for MOPMesh, Nibe and workgroup. This links WGSL without opening a device.
+
+```rust
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut resolver = wesl::resolver::StandardResolver::new("shaders");
+    for package in mopmesh::shader_packages() {
+        resolver.add_package(package);
+    }
+    let mut compiler = wesl::Compiler::default();
+    compiler.options.features.set("mesh_read_only", true);
+    let wgsl = compiler.with_resolver(resolver)
+        .compile_module(&"package::count".parse()?)?.to_string();
+    std::fs::write("count.wgsl", wgsl)?;
+    Ok(())
+}
+```
+
+Use the same override names and values in the pipeline. The [example pipeline helper](../examples/support/workgroup.rs) uses `workgroup::config::WorkgroupConfig` with the WESL escape mangler. Use [strict math](numerical_contract.md) for geometry.
+
+## Build a mesh on the GPU
+
+Enable `features = ["workgroup-gpu"]` on the `mopmesh` dependency. Use `mopmesh::wgpu` to keep device and buffer types consistent. The [summary example](../examples/summary.rs) runs this sequence for two meshes in one submission.
+
+1. Choose `Counts` capacities for each mesh. Reserve up to three edges per triangle when the exact count is unknown. Use `BatchLayout::empty` for size planning and `GpuBatch::allocate_empty` or `Runtime::allocate_empty` to initialize the header and descriptors.
+2. Supply distinct storage buffers for counts and triangles. Write one pair of u32 vertex and face counts per mesh in dispatch order. Place three local vertex IDs per face at word offset `3 * face_base`. Include space for spare face rows between meshes.
+3. Prepare `TriangleBuilder::new(device, lanes)?.for_batch(&batch, &counts, &indices)?` and encode the pass. Use its report buffer directly or prepare a readback, encode the copy, submit and poll the device.
+4. Require `BuildReport::Built` before consuming that slot. Failed construction can leave a valid empty mesh. A successful summary or validation alone cannot prove the build succeeded.
+5. Bind positions and other attributes at the descriptor bases. Publish position writes, keep revisions current and order consumers after writers. `prepare_growth` checks destinations and copies live GPU topology and requested attributes to larger allocations.
+
+For external topology, `BatchLayout::from_words` checks only the packed layout and disjoint ranges. Validate relations on the GPU. For an end-to-end example with application shaders and indirect drawing, see [generated](../examples/generated.rs). For implicit geometry, see [field_blend](../examples/field_blend.rs).
+
+## Migration
+
+The CPU mesh builder, topology walks, CPU validation, batch uploads, legacy patch runtime and benchmark feature have been removed. Replace `Batch::build` and `upload` with the construction sequence above. Move queries and constraint marking to WESL. The only optional Cargo feature is `workgroup-gpu`. Host report decoding, buffer size calculations and attribute addressing still work without a CPU mesh representation.

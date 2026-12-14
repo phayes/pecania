@@ -1,6 +1,6 @@
 # Cotangent weights and vertex curvature
 
-[Run the query](../README.md#measure-cotangent-weights-and-curvature)
+[Run the query](../examples/shaders/workgroup_curvature.wesl)
 on published positions and validated, oriented triangle topology.
 The [Rust pass](../src/workgroup/gpu/curvature.rs) and [standalone WESL](../examples/shaders/workgroup_curvature.wesl)
 use the same [measurement functions](../shaders/workgroup/curvature.wesl).
@@ -29,7 +29,7 @@ weight on edge ij and θ the incident corner angles.
 For a regular octahedron on a sphere of radius R the mean curvature
 normal points outward and has magnitude 1/R. Reversing face winding
 does not change it. On nearly flat regions the vector can be dominated
-by rounding error. For lighting, use the [oriented normals](../README.md#smooth-a-surface-and-refresh-vertex-normals).
+by rounding error. For lighting, use the [oriented normals](../examples/shaders/workgroup_smooth.wesl).
 
 At a boundary vertex the integrated intrinsic turn is π − Σθ.
 The edge sum includes a boundary contribution there, so the API omits
@@ -106,19 +106,4 @@ A stale source, insufficient scratch, an undersized binding or an
 incomplete fan walk invalidates every result for that mesh. Read live
 reports and compare the topology and position stamp before reuse.
 
-## Checks
-
-[The tests](../tests/flat_curvature.rs) scatter contributions from
-triangles in f64, computing angles by inverse cosine. They compare
-each edge and vertex with the Rust pass and two application paths on
-Metal. The fixtures include an irregular translated octahedron, reversed
-winding, scales at and outside both limits, a negative interior weight,
-a collinear neighbor, angles near the cutoff and long flat and folded fans.
-Two small planar fans with exact right angles check zero turn and zero
-Gaussian curvature directly at the lower scale limit.
-
-For each mesh with complete measurements, interior defects plus boundary
-turns should sum to 2π times the [surface Euler characteristic](../README.md#inspect-surface-topology).
-The tests check this identity and exercise failure recovery after an
-unpublished source, short walks, missing scratch, short buffers and
-changes of topology or position generation.
+See the [WESL regression tests](../tests/niffer/flat_surface.test.wesl).

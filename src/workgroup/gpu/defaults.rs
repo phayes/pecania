@@ -1,6 +1,6 @@
 //! Device-scoped pipelines. Bindings belong to each pass. Position reports follow their field.
 use super::{
-    Batch, BatchLayout, BatchScratch, Counts, GpuBatch, GridAttributes, GridConfig, GridLegalizer,
+    BatchLayout, BatchScratch, Counts, GpuBatch, GridAttributes, GridConfig, GridLegalizer,
     LegalizationPass, SetupError, Summarizer, SummaryPass, ValidationPass, Validator,
 };
 use std::sync::{Arc, OnceLock};
@@ -36,17 +36,7 @@ pub(super) struct Defaults {
     pub(super) smooth: Pipeline<super::ReportKernel>,
     pub(super) normals: Pipeline<super::ReportKernel>,
     pub(super) capture_surface: Pipeline<super::ReportKernel>,
-    #[cfg(feature = "workgroup-bench")]
-    pub(super) contact_experiment: bool,
-    #[cfg(feature = "workgroup-bench")]
-    pub(super) effort_layout: Option<crate::workgroup::SplitLayout>,
-    #[cfg(feature = "workgroup-bench")]
-    pub(super) boolean_control: Option<(crate::workgroup::SplitLayout, bool)>,
     pub(super) reuse_verifier: Option<[[Pipeline<super::ReportKernel>; 2]; 2]>,
-    #[cfg(feature = "workgroup-bench")]
-    pub(super) indexed_experiment: Option<(u32, super::ReportKernel)>,
-    #[cfg(feature = "workgroup-bench")]
-    pub(super) fixed_validation: bool,
     // Additional lazy 64/128 specializations of Contacts and Solid.
     pub(super) narrow_validation: [[Pipeline<super::ReportKernel>; 2]; 2],
     pub(super) adaptive_verifier: Option<[Pipeline<super::ReportKernel>; 2]>,
@@ -61,29 +51,14 @@ pub(super) struct Defaults {
 
 /// Shared default pipelines for batches on one device.
 ///
-/// Use this when uploading multiple batches. Clones and batches created
-/// from this runtime share the same lazy pipelines. Each upload has
+/// Use this when allocating multiple batches. Clones and batches created
+/// from this runtime share the same lazy pipelines. Each allocation has
 /// private topology and scratch unless you opt into [Self::scratch].
 /// There is no global cache and this handle does not own a queue.
 ///
 /// Backend errors follow wgpu's error handling. If pipeline creation
 /// fails inside a device error scope, discard the affected runtime
 /// and its batches, or use a new explicit pipeline after recovery.
-///
-/// ```no_run
-/// use mopmesh::{wgpu, workgroup::{Batch, gpu::{Runtime, SetupError}}};
-/// fn record(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder,
-///           batches: &[Batch]) -> Result<Vec<wgpu::Buffer>, SetupError> {
-///     let runtime = Runtime::new(device);
-///     let mut reports = Vec::new();
-///     for batch in batches {
-///         let pass = runtime.upload(batch)?.summarize()?;
-///         pass.encode(encoder);
-///         reports.push(pass.reports().clone());
-///     }
-///     Ok(reports)
-/// }
-/// ```
 #[derive(Clone, Debug)]
 pub struct Runtime(pub(super) Arc<Defaults>);
 
@@ -136,17 +111,7 @@ impl Runtime {
             smooth: OnceLock::new(),
             normals: OnceLock::new(),
             capture_surface: OnceLock::new(),
-            #[cfg(feature = "workgroup-bench")]
-            contact_experiment: false,
-            #[cfg(feature = "workgroup-bench")]
-            effort_layout: None,
-            #[cfg(feature = "workgroup-bench")]
-            boolean_control: None,
             reuse_verifier: None,
-            #[cfg(feature = "workgroup-bench")]
-            indexed_experiment: None,
-            #[cfg(feature = "workgroup-bench")]
-            fixed_validation: false,
             narrow_validation: Default::default(),
             prepared: std::array::from_fn(|_| Default::default()),
             project_vertices: OnceLock::new(),
@@ -155,11 +120,6 @@ impl Runtime {
             relax_step: OnceLock::new(),
             relax_finish: OnceLock::new(),
         }))
-    }
-
-    /// Upload validated topology with private scratch and shared pipelines.
-    pub fn upload(&self, batch: &Batch) -> Result<GpuBatch, SetupError> {
-        Ok(self.scratch(&[batch.layout()])?.upload_checked(batch))
     }
 
     /// Like [GpuBatch::allocate_empty] with shared pipelines and private scratch.
@@ -176,16 +136,6 @@ impl Runtime {
     pub fn scratch(&self, layouts: &[&BatchLayout]) -> Result<BatchScratch, SetupError> {
         let (claims, edits) = BatchScratch::requirements(layouts, &self.0.device.limits())?;
         Ok(BatchScratch::allocate(self.0.clone(), claims, edits))
-    }
-}
-
-impl Batch {
-    /// Upload this validated batch with private scratch. Requires
-    /// `workgroup-gpu`. No pipeline is built until an operation needs it.
-    /// For multiple uploads, [Runtime::upload] also reuses the pipelines.
-    /// Use [BatchScratch::upload] for ordered batches sharing scratch.
-    pub fn upload(&self, device: &wgpu::Device) -> Result<GpuBatch, SetupError> {
-        Runtime::new(device).upload(self)
     }
 }
 

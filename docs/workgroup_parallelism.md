@@ -14,7 +14,7 @@ visits per lane. Lane 0 takes faces 0, 64, 128 and so on. Lane 1 starts
 at face 1 and uses the same stride.
 
 Mesh data and large temporary arrays live in storage buffers. Lanes can
-use small amounts of shared memory and [Nibe collectives](refactor_plan.md#what-the-workgroup-tier-takes-from-nibe)
+use small amounts of shared memory and [Nibe collectives](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/refactor_plan.md#what-the-workgroup-tier-takes-from-nibe)
 to combine results or broadcast a decision. All lanes call a workgroup
 collective in uniform control flow, even lanes with no elements left.
 
@@ -25,12 +25,12 @@ group needs a finished result, use ordered dispatches. The host can
 record several dispatches in one submission without reading intermediate
 results.
 
-## Three examples that run today
+## Three examples
 
 **Face geometry.** Each lane reads three corners and writes one face's
 centroid, area and normal. The inputs stay fixed and every output row has
 one writer. Several groups can share one mesh without partitioning it.
-The [Metal measurements](face_queries.md#elapsed-gpu-time) show how much
+The [Metal measurements](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/face_queries.md#elapsed-gpu-time) show how much
 the distribution of the same 32,768 faces matters.
 
 | Input | One group per mesh | Default face schedule |
@@ -39,7 +39,7 @@ the distribution of the same 32,768 faces matters.
 | One mesh of 32,768 faces | 933.5 µs | 17.2 µs |
 
 These are median GPU times for a read-only query on an Apple M1 Max with
-64 lanes per group. The [flip measurements](flip_comparison.md) show
+64 lanes per group. The [flip measurements](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/flip_comparison.md) show
 what changes when each mesh has a single writer group.
 
 **Edge collapse.** Imagine a cylinder with four vertices around its middle
@@ -60,20 +60,14 @@ so a retry can leave completed tiles alone.
 
 ## How the algorithms use the same ideas
 
-[Constrained smoothing and vertex normals](../README.md#smooth-a-surface-and-refresh-vertex-normals)
-and [surface analysis](../README.md#classify-features-and-measure-triangle-quality)
-now run on Metal. The remaining [Phase 3.5 goals](../ROADMAP.md#phase-35-workgroup-algorithms-and-tools)
-build on those operations.
-The [API sketches](api_design.md) may change during implementation.
-
 | Algorithm | Work per lane | Where coordination helps |
 |---|---|---|
-| [Normals](../README.md#smooth-a-surface-and-refresh-vertex-normals) | Gather incident triangles for a vertex | Each vertex has one output writer. Combine errors across the group |
+| [Normals](../examples/shaders/workgroup_smooth.wesl) | Gather incident triangles for a vertex | Each vertex has one output writer. Combine errors across the group |
 | [Cotangent weights and curvature](curvature.md) | Measure a face, gather opposite corners for an edge, then walk a vertex fan | Barriers let adjacent edges and vertices share one measurement and degeneracy decision per triangle |
 | Quality, features and diagnostics | Check individual triangles, edges or vertex neighborhoods | Count defects, find the worst triangle or combine validity checks |
-| [Boundary loops](../README.md#follow-boundary-loops) | Follow a vertex's outgoing boundary edge | Double the length of each walk every round to find a common start for the loop |
-| [Connected components](../README.md#label-connected-components) | Inspect edges and nominate a neighboring set | [Merge sets and shorten paths](refactor_plan.md#35a-geometry-analysis-and-smoothing) until all vertices in each region share a label |
-| [Constrained smoothing](smoothing_comparison.md) | Read neighbors and, for tangential motion, accumulate an area normal in the same walk | Finish the step before swapping buffers. Test the largest undamped coordinate residual or count complete Taubin pairs |
+| [Boundary loops](../examples/shaders/workgroup_boundaries.wesl) | Follow a vertex's outgoing boundary edge | Double the length of each walk every round to find a common start for the loop |
+| [Connected components](../examples/shaders/workgroup_components.wesl) | Inspect edges and nominate a neighboring set | [Merge sets and shorten paths](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/refactor_plan.md#35a-geometry-analysis-and-smoothing) until all vertices in each region share a label |
+| [Constrained smoothing](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/smoothing_comparison.md) | Read neighbors and, for tangential motion, accumulate an area normal in the same walk | Finish the step before swapping buffers. Test the largest undamped coordinate residual or count complete Taubin pairs |
 | 3D simplification | Score legal edge collapses using quadric error metrics | Select compatible edits within the remaining face budget and refresh affected costs |
 | Isotropic remeshing | Compare edge lengths with local targets and propose edits | Order split, collapse, flip, relaxation and projection phases so each sees the previous result |
 
@@ -84,11 +78,11 @@ the rays across groups. Neither algorithm has a delivery date.
 
 ## Where parallelism runs out
 
-[Smoothing measurements](smoothing.md) separate two effects. A lane
+[Smoothing measurements](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/smoothing.md) separate two effects. A lane
 walking a vertex with hundreds of neighbors can keep other lanes
 waiting. A single large mesh can dominate a batch even if every vertex
 has exactly six neighbors. Near convergence, only a handful of edges may still need edits.
 When one large mesh outlasts a batch, a single writer group can leave
-most of the GPU idle. [Checkpoint B](refactor_plan.md#checkpoint-b-choose-the-first-device-workload)
+most of the GPU idle. [Checkpoint B](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/refactor_plan.md#checkpoint-b-choose-the-first-device-workload)
 measures these costs before we decide where multiple groups should edit
 the same surface.

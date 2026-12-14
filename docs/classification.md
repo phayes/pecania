@@ -12,7 +12,7 @@ split.encode(&mut encoder);
 pair.encode(&mut encoder);
 ```
 
-Start with [two checked solids](intersection_curves.md) captured in
+Start with [two checked solids](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/intersection_curves.md) captured in
 one common frame. Keep both snapshots, jobs and [refinement](corefinement.md)
 unchanged during reuse. Moving either mesh relative to the other
 requires a new capture in that frame and a fresh pair. Re-encoding
@@ -64,9 +64,9 @@ The rows of `pair.faces()` are the same as `split.faces()`. For relative
 face i in the report and local piece k below that face's count, use
 index `stride * (base + i) + k` for both tables below. A comes before B.
 Use `pair.layout().pieces()` for the stride. It is 43 for compact
-and 59 for [wide and adaptive splits](boolean_width.md).
+and 59 for [wide and adaptive splits](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_width.md).
 
-With [early matching](boolean_matching.md), a source row can have zero
+With [early matching](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_matching.md), a source row can have zero
 pieces after a contraction. Skip it and keep using the original face
 numbers. A split edge can leave two pieces on each incident face.
 `pair.links()` uses the same row numbers. Bit 31 of the raw round count
@@ -95,7 +95,7 @@ when new pieces balance the number retired.
 The verifier supplies a closed adjacency graph with matching cut edges.
 Remove coincident pieces and block traversal across marked edges.
 [Contract](../shaders/workgroup/groups.wesl) the other edges, as for
-[ordinary face regions](../README.md#label-face-regions). Each round
+[ordinary face regions](../shaders/workgroup/regions.wesl). Each round
 joins each unfinished set to its lowest neighboring representative.
 Break mutual choices at the smaller ID and compress parent chains.
 At most half the sets in each unfinished component remain after a
@@ -118,7 +118,7 @@ Storage costs three words per reserved piece, including temporary
 storage, plus the report. The fixed slots trade memory for simple
 indexing. A reduction in rays alone does not establish a speedup.
 
-[Nineteen Metal cases](../tests/support/classification.rs) used 56
+[Nineteen Metal cases](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/support/classification.rs) used 56
 probes for 744 noncoincident pieces and no probes for 104 coincident
 ones. The test independently evaluated both sides at the center of
 every triangle using analytic box membership, including a tilted

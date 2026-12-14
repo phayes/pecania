@@ -1,6 +1,6 @@
 //! Workgroup storage and prepared compute passes (feature `workgroup-gpu`).
 //!
-//! Upload with [`Batch::upload`]. [`GpuBatch::summarize`], [`GpuBatch::validate`]
+//! Allocate with [`GpuBatch::allocate_empty`]. [`GpuBatch::summarize`], [`GpuBatch::validate`]
 //! and [`GpuBatch::legalize`] prepare operations with reusable default pipelines.
 //! To share temporary buffers across ordered batches, use [`BatchScratch`].
 //! For your own storage, pass buffers directly to [`Validator::prepare`].
@@ -12,18 +12,6 @@
 //! leaves existing output untouched. Use COPY_SRC for readback copies.
 //! Wgpu reports device mismatches, resource exhaustion and backend errors
 //! through its usual error handling. [SetupError] covers preflight checks.
-//!
-//! ```no_run
-//! use mopmesh::workgroup::Batch;
-//! use mopmesh::wgpu;
-//! fn record(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder,
-//!           batch: &Batch) -> Result<wgpu::Buffer, mopmesh::workgroup::gpu::SetupError> {
-//!     let buffers = batch.upload(device)?;
-//!     let pass = buffers.validate()?;
-//!     pass.encode(encoder);
-//!     Ok(pass.reports().clone())
-//! }
-//! ```
 mod analysis;
 mod boundary;
 mod components;
@@ -39,9 +27,6 @@ use defaults::Defaults;
 pub use defaults::{DEFAULT_LANES, Runtime};
 mod faces;
 pub use faces::{FacePass, FaceQuery};
-#[cfg(feature = "workgroup-bench")]
-#[doc(hidden)]
-pub mod benchmark;
 mod growth;
 mod legalize;
 mod prepared;
@@ -73,7 +58,7 @@ pub use smooth::{NormalsPass, PositionPass, Positions, Smoothing};
 pub use surface::{Projection, ProjectionPass, ReferenceSurface};
 
 use super::{
-    AnalysisReport, Batch, BatchLayout, BoundaryReport, BuildReport, ComponentReport, Counts,
+    AnalysisReport, BatchLayout, BoundaryReport, BuildReport, ComponentReport, Counts,
     CurvatureReport, FaceReport, InspectionReport, LayoutError, LegalizationReport,
     ProjectionReport, RelaxationReport, RemeshingReport, SimplificationReport, SummaryReport,
     SurfaceReport, ValidationReport, VertexReport,
@@ -87,9 +72,6 @@ use workgroup::config::WorkgroupConfig;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SetupError {
-    /// A benchmark runtime uses a different face layout for this stage.
-    #[cfg(feature = "workgroup-bench")]
-    IncompatibleBenchmarkLayout,
     /// Requested mesh capacities do not fit the packed layout.
     Layout(LayoutError),
     /// A byte length, workgroup dimension or dispatch count exceeds a device limit.
@@ -157,10 +139,6 @@ pub enum SetupError {
 impl fmt::Display for SetupError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            #[cfg(feature = "workgroup-bench")]
-            Self::IncompatibleBenchmarkLayout => {
-                f.write_str("stage unavailable with the benchmark face layout")
-            }
             Self::Layout(error) => error.fmt(f),
             Self::Limit {
                 resource,
@@ -279,7 +257,7 @@ fn storage(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
 
 /// Reusable claim and edit buffers for batches on one device.
 ///
-/// Clones share pipeline and buffer handles. Every batch uploaded here
+/// Clones share pipeline and buffer handles. Every batch allocated here
 /// has independent topology but **shares both
 /// scratch buffers**. Use one queue. Order the dispatches, any consumers
 /// of their results and any copies before the next writer. Between command
@@ -293,22 +271,6 @@ fn storage(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
 /// buffer handles after this object is dropped. Do not destroy those buffers
 /// through a different handle while the batches still need them. Growth
 /// allocates fresh scratch for the new batch.
-///
-/// ```no_run
-/// use mopmesh::{workgroup::{Batch, gpu::{BatchScratch, SetupError, Validator}}, wgpu};
-/// fn record(device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder,
-///           a: &Batch, b: &Batch) -> Result<[wgpu::Buffer; 2], SetupError> {
-///     let scratch = BatchScratch::new(device, &[a.layout(), b.layout()])?;
-///     let a = scratch.upload(a)?;
-///     let b = scratch.upload(b)?;
-///     let validator = Validator::new(device, 64)?;
-///     let left = validator.for_batch(&a)?;
-///     let right = validator.for_batch(&b)?;
-///     left.encode(encoder);
-///     right.encode(encoder);
-///     Ok([left.reports().clone(), right.reports().clone()])
-/// }
-/// ```
 #[derive(Clone, Debug)]
 pub struct BatchScratch {
     defaults: Arc<Defaults>,
@@ -363,27 +325,6 @@ impl BatchScratch {
         }
     }
 
-    /// Upload a separate topology, sharing this workspace with earlier batches.
-    /// Insufficient scratch returns [SetupError::TooShort] before upload.
-    pub fn upload(&self, batch: &Batch) -> Result<GpuBatch, SetupError> {
-        self.check_capacity(batch.layout())?;
-        Ok(self.upload_checked(batch))
-    }
-
-    fn upload_checked(&self, batch: &Batch) -> GpuBatch {
-        let mesh = self
-            .defaults
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("flat mesh"),
-                contents: bytemuck::cast_slice(batch.words()),
-                usage: wgpu::BufferUsages::STORAGE
-                    | wgpu::BufferUsages::COPY_SRC
-                    | wgpu::BufferUsages::COPY_DST,
-            });
-        self.attach(batch.layout().clone(), mesh)
-    }
-
     /// Like [GpuBatch::allocate_empty] with shared scratch. Supply an
     /// encoder from the same device. A setup error records no commands.
     pub fn allocate_empty(
@@ -422,7 +363,7 @@ impl BatchScratch {
     }
 }
 
-/// Uploaded topology and reusable scratch for the library flip functions.
+/// GPU topology and reusable scratch for the library flip functions.
 /// Buffers have STORAGE, COPY_SRC and COPY_DST usage. Positions and other
 /// application attributes belong to the caller. The default constructors
 /// give each batch private scratch. Use [BatchScratch] for sequential reuse.
@@ -430,9 +371,9 @@ impl BatchScratch {
 /// Default operations keep the device and lazily create one pipeline per
 /// operation. Batches sharing scratch and batches grown from them reuse
 /// those pipelines. Use [Runtime] to share the defaults across independent
-/// uploads with private scratch. Alternatively, use explicit
+/// allocations with private scratch. Alternatively, use explicit
 /// [Summarizer], [Validator] and [GridLegalizer] pipelines to share them
-/// across unrelated uploads or select different settings.
+/// across unrelated allocations or select different settings.
 #[derive(Debug)]
 pub struct GpuBatch {
     layout: BatchLayout,
@@ -465,7 +406,7 @@ impl GpuBatch {
     }
 
     /// Check topology and flip storage plus the one-dimensional dispatch
-    /// limit before packing or uploading. Check attribute sizes separately.
+    /// limit before allocating. Check attribute sizes separately.
     pub fn check_limits(layout: &BatchLayout, limits: &wgpu::Limits) -> Result<(), SetupError> {
         groups(layout, limits)?;
         let sizes = layout.sizes();
@@ -475,10 +416,6 @@ impl GpuBatch {
         require("edit bytes", bytes(sizes.edit_words), limit)
     }
 
-    /// Upload validated words and reserve private scratch. No queue is required.
-    pub fn upload(device: &wgpu::Device, batch: &Batch) -> Result<Self, SetupError> {
-        batch.upload(device)
-    }
     /// Initial descriptors. GPU edits can change the live counts.
     pub fn layout(&self) -> &BatchLayout {
         &self.layout
@@ -1117,7 +1054,7 @@ impl Validator {
         ReportKernel::new(device, Operation::Validate(rules), lanes).map(Self)
     }
 
-    /// Validate the current topology in an uploaded batch, reusing its claims.
+    /// Validate the current topology in a GPU batch, reusing its claims.
     pub fn for_batch(&self, batch: &GpuBatch) -> Result<ValidationPass, SetupError> {
         self.prepare(batch.layout(), batch.mesh(), batch.claims())
     }
@@ -1167,7 +1104,7 @@ impl Summarizer {
         ReportKernel::new(device, Operation::Summarize, lanes).map(Self)
     }
 
-    /// Allocate one summary slot per mesh and bind an uploaded batch.
+    /// Allocate one summary slot per mesh and bind the GPU batch.
     pub fn for_batch(&self, batch: &GpuBatch) -> Result<SummaryPass, SetupError> {
         self.prepare(batch.layout(), batch.mesh())
     }
@@ -1217,24 +1154,12 @@ pub struct ReportPass<R> {
 }
 
 impl<R> ReportPass<R> {
-    #[cfg(all(test, feature = "patch-gpu"))]
-    pub(crate) fn workgroups(&self) -> u32 {
-        self.workgroups
-    }
-
     /// Record without allocating buffers, submitting or reading results.
     /// An empty batch records no commands.
     pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
         if self.count == 0 {
             return;
         }
-        #[cfg(feature = "workgroup-bench")]
-        if matches!(self.label, "prepared_verify" | "prepared_classify") {
-            assert_eq!(self.workgroups, self.count);
-        }
-        #[cfg(any(test, feature = "workgroup-bench"))]
-        let mut pass = crate::compute::begin_pass(encoder, self.label);
-        #[cfg(not(any(test, feature = "workgroup-bench")))]
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some(self.label),
             ..Default::default()
@@ -1268,16 +1193,6 @@ impl<R> ReportPass<R> {
 fn workgroup_limits_match_specialized_linked_shaders() {
     let wide = [prepared::Stage::One, prepared::Stage::OneSubgroups]
         .map(|stage| (Operation::Prepared(stage), stage.wide_one_source()));
-    #[cfg(feature = "workgroup-bench")]
-    let reference = [prepared::Stage::One, prepared::Stage::OneSubgroups]
-        .into_iter()
-        .flat_map(|stage| {
-            use crate::workgroup::SplitLayout::{Compact, Wide};
-            [Compact, Wide]
-                .map(move |layout| (Operation::Prepared(stage), stage.cell_source(layout)))
-        });
-    #[cfg(not(feature = "workgroup-bench"))]
-    let reference = std::iter::empty();
     let operations = [
         Operation::Validate(Default::default()),
         Operation::Inspect(Default::default()),
@@ -1352,7 +1267,6 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         .into_iter()
         .map(|op| (op, op.source()))
         .chain(wide)
-        .chain(reference)
     {
         let module = naga::front::wgsl::parse_str(source).unwrap();
         let info = naga::valid::Validator::new(

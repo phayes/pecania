@@ -47,8 +47,6 @@ impl BooleanResult {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Construction {
-    #[cfg(feature = "workgroup-bench")]
-    Cells,
     Boundary,
     Geometry,
 }
@@ -91,27 +89,6 @@ impl Intersections {
         )
     }
 
-    /// Reference implementation for matched Fast benchmarks.
-    #[cfg(feature = "workgroup-bench")]
-    #[doc(hidden)]
-    pub fn benchmark_cells(
-        self,
-        encoder: &mut wgpu::CommandEncoder,
-        face_capacity: u32,
-        options: BooleanOptions,
-        operation: BooleanOp,
-        output_capacity: u32,
-    ) -> Result<BooleanResult, SetupError> {
-        self.into_workspace().construct_one(
-            encoder,
-            face_capacity,
-            options,
-            operation,
-            output_capacity,
-            Construction::Cells,
-        )
-    }
-
     /// Like [Self::encode_one], returning just the indexed mesh.
     /// Skip projection for donor weights on successful direct calls.
     /// If retriangulation cannot produce usable projection frames,
@@ -137,29 +114,6 @@ impl Intersections {
         )
     }
 
-    // Keep the private route tag available to the corpus test. The rows
-    // from this variant do not constitute an attribute donor buffer.
-    #[cfg(feature = "workgroup-bench")]
-    #[doc(hidden)]
-    pub fn benchmark_geometry(
-        self,
-        encoder: &mut wgpu::CommandEncoder,
-        face_capacity: u32,
-        options: BooleanOptions,
-        operation: BooleanOp,
-        output_capacity: u32,
-    ) -> Result<(IndexedMesh, wgpu::Buffer, bool), SetupError> {
-        let result = self.into_workspace().construct_one(
-            encoder,
-            face_capacity,
-            options,
-            operation,
-            output_capacity,
-            Construction::Geometry,
-        )?;
-        Ok((result.mesh, result.faces, result.single_dispatch))
-    }
-
     /// Retain temporary storage for ordered Boolean operations on this job buffer.
     /// Every call reads the current jobs and recomputes the intersections.
     /// For several selections on the same cuts use [Self::encode_pair].
@@ -181,14 +135,6 @@ impl Intersections {
         // The shader divides shared buffers by arrayLength(jobs).
         // A larger caller-owned allocation can describe a staged prefix.
         if self.jobs.size() != u64::from(self.count) * PairJob::BYTES as u64 {
-            return None;
-        }
-        #[cfg(feature = "workgroup-bench")]
-        if self.defaults.boolean_control.is_some()
-            || self.defaults.effort_layout.is_some()
-            || self.defaults.contact_experiment
-            || self.defaults.indexed_experiment.is_some()
-        {
             return None;
         }
 
@@ -347,12 +293,8 @@ impl BooleanWorkspace {
             plan.visits,
             u32::from(construction == Construction::Boundary),
         ];
-        let (kernel, words) = match construction {
-            #[cfg(feature = "workgroup-bench")]
-            Construction::Cells => (stage.cell_kernel(&plan.defaults, layout)?, &config[..4]),
-            _ => (stage.split_kernel(&plan.defaults, layout)?, &config[..]),
-        };
-        let options = params(device, words);
+        let kernel = stage.split_kernel(&plan.defaults, layout)?;
+        let options = params(device, &config);
         let table_bytes = rows * u64::from(layout.pieces()) * 4;
         let s = &mut self.scratch;
         // The kernel derives each job's face stride from this binding's

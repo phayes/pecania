@@ -9,6 +9,7 @@ name = "mopmesh"
 # Test files live outside `shaders/`, which is packaged whole for consumers.
 [tests]
 dirs = ["tests/niffer"]
+metal_strict_math = true
 
 # Lane tests run at every size listed. No larger optional sizes: 256 lanes is
 # the most one workgroup holds at WebGPU's default limits.
@@ -20,3 +21,164 @@ size_overrides = ["workgroup::context::WORKGROUP_SIZE"]
 
 [[modes]]
 name = "default"
+
+[compile]
+dirs = ["tests/shaders", "examples/shaders"]
+
+[[compile.variants]]
+name = "read_only"
+modules = [
+    "package::flat_remesh",
+    "package::flat_remesh_motion",
+    "package::flat_fan_cache",
+    "package::flat_normal_jobs",
+    "package::flat_prepared_bench",
+    "package::workgroup_analysis",
+    "package::workgroup_boundaries",
+    "package::workgroup_components",
+    "package::workgroup_counts",
+    "package::workgroup_curvature",
+    "package::workgroup_inspection",
+    "package::workgroup_projection",
+    "package::workgroup_relax",
+    "package::workgroup_remeshing",
+    "package::workgroup_simplification",
+    "package::workgroup_smooth",
+]
+[compile.variants.features]
+mesh_read_only = true
+
+[[compile.variants]]
+name = "fused"
+modules = [
+    "package::workgroup_fused",
+    "package::workgroup_retained",
+]
+[compile.variants.features]
+fused_boolean = true
+deferred_quality = true
+packed_split = true
+path_split = true
+fine_cut_ranges = true
+ranked_ears = true
+boundary_order = true
+wide_split = true
+linked_only = true
+local_links = true
+
+[[compile.variants]]
+name = "chords"
+modules = [
+    "package::flat_chord_capture",
+]
+[compile.variants.features]
+wide_split = true
+path_split = true
+deferred_quality = true
+bench_paths_only = true
+bench_chord_capture = true
+
+[[compile.variants]]
+name = "packed_heads"
+modules = [
+    "package::flat_packed_heads",
+]
+[compile.variants.features]
+deferred_quality = true
+local_links = true
+compact_link_heads = true
+bench_packed_heads = true
+bench_head_probe = true
+wide_split = true
+
+[[compile.variants]]
+name = "preview"
+modules = [
+    "package::flat_preview",
+]
+[compile.variants.features]
+bench_packed_preview = true
+bench_integer_visibility = true
+bench_gap_check = true
+path_split = true
+
+[[compile.variants]]
+name = "repair"
+modules = [
+    "package::flat_repair",
+]
+[compile.variants.features]
+bench_membership = true
+
+[[compile.variants]]
+name = "fragment"
+modules = [
+    "package::fragment_probe",
+]
+[compile.variants.features]
+bench_fragment_probe = true
+bench_directed_contact = true
+
+[[compile.variants]]
+name = "reuse"
+modules = [
+    "package::verify_reuse",
+]
+[compile.variants.features]
+bench_contact_reuse = true
+bench_directed_contact = true
+
+# Cover both storage pointer types and the subgroup specializations.
+[[compile.variants]]
+name = "portable"
+modules = ["package::flat_remesh", "package::flat_remesh_motion", "package::flat_chords", "package::flat_repair_owners"]
+
+[[compile.variants]]
+name = "subgroup"
+modules = ["package::flat_chords", "package::flat_repair_owners"]
+subgroups = true
+features = { subgroups = true }
+
+[[compile.variants]]
+name = "audit_chords"
+modules = ["package::flat_chords"]
+subgroups = true
+features = { subgroups = true, bench_queue = true, bench_sign_audit = true }
+
+[[compile.variants]]
+name = "audit_owners"
+modules = ["package::flat_repair_owners"]
+subgroups = true
+features = { subgroups = true, bench_owner_table = true, bench_owner_audit = true }
+
+[[compile.variants]]
+name = "fused_subgroups"
+subgroups = true
+modules = [
+    "package::workgroup_fused",
+    "package::workgroup_retained",
+]
+[compile.variants.features]
+subgroups = true
+fused_boolean = true
+deferred_quality = true
+packed_split = true
+path_split = true
+fine_cut_ranges = true
+ranked_ears = true
+boundary_order = true
+wide_split = true
+linked_only = true
+local_links = true
+
+[fixtures]
+grid = "tests/fixtures/grid.json"
+height = "tests/fixtures/height.json"
+qem = "tests/fixtures/qem.json"
+cells = "tests/fixtures/cells.json"
+contact = "tests/fixtures/contact.json"
+cuts = "tests/fixtures/cuts.json"
+projection = "tests/fixtures/projection.json"
+
+[packages]
+examples = "examples/shaders"

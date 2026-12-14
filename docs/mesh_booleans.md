@@ -5,8 +5,8 @@ regularized union, intersection, difference or symmetric difference.
 All geometry stays in meshes. Intersection needs positive volume.
 A valid empty result succeeds. Construction alone can return an open or self-intersecting mesh.
 Each operation on the same prepared pair reuses its cuts and labels.
-For dense cuts, [choose a wider split or a GPU retry](boolean_width.md).
-For large spatially ordered pairs, [adaptive verification](boolean_adaptive.md)
+For dense cuts, [choose a wider split or a GPU retry](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_width.md).
+For large spatially ordered pairs, [adaptive verification](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_adaptive.md)
 can reduce the cost of checking the split. These choices are independent.
 
 For a caller-owned workgroup shader, [construct and consume the mesh
@@ -80,7 +80,7 @@ transfer projects onto the validated input triangle or its known
 edge. Request `Checks::QUALITY` before projecting onto any Fast result.
 Recovery can still compute weights and both methods reserve the full
 retry storage.
-See [direct boundary construction](boolean_boundary_selection.md)
+See [direct boundary construction](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_boundary_selection.md)
 for the algorithm, caller-owned shaders, limitations and timings.
 
 ## Reuse temporary storage
@@ -168,20 +168,20 @@ that the caller has established the input conditions. Mix independently
 checked and unchecked batches with `pack_with`. The copy preserves each
 slot's validation requirements.
 
-To try [early snapping and seam matching](boolean_matching.md), consume
+To try [early snapping and seam matching](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_matching.md), consume
 the unencoded intersection plan with `cuts.match_seams(...)` instead.
 Its `encode` returns a classified pair for the same `construct` calls.
 This is the path that can avoid exact cutting and fragment verification.
 
-See the [full Metal test](../tests/support/booleans.rs) for setup,
-submission, diagnostics and attribute transfer. The [storage helper](../examples/support/buffers.rs)
+See the [Metal integration test](../tests/gpu.rs) for capture,
+submission and readback. The [storage helper](../examples/support/buffers.rs)
 uploads job words. Plan separately for the maximum input faces per
-solid, [candidate rows per job](intersection_curves.md), [combined
+solid, [candidate rows per job](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/intersection_curves.md), [combined
 source faces per job](corefinement.md), and selected triangles per
 output. Keep the [classified pair](classification.md) and its inputs
 immutable through all selections and attribute transfers. Rebuild the
 pair if either capture or its placement changes. To reuse unchanged
-cutters across [successive cuts](repeated_booleans.md), capture the
+cutters across [successive cuts](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/repeated_booleans.md), capture the
 published mesh and call `pack_with`.
 
 ## Choose construction work
@@ -207,7 +207,7 @@ tests for this shortcut to succeed. A failed choice rebuilds that face
 in the original lexicographic order. Unsupported arrangements use the
 general graph. All paths keep the same cut constraints, rounding,
 verification policy and workspace size. See the
-[matched measurements](boolean_performance.md#try-quality-ranked-ears-on-a-complete-pair).
+[matched measurements](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_performance.md#try-quality-ranked-ears-on-a-complete-pair).
 
 To request the original order, including when comparing results with a
 previous build, set the new field explicitly. Struct literals listing
@@ -235,7 +235,7 @@ movement or replace output checks.
 | 0.25 to below 0.75 | Compact | Verified |
 | 0.75 through 1 | Wide | Verified |
 
-The [measured default](boolean_design.md) is 0.5. Set `layout` or `verify_contacts` to `Some(...)`
+The [measured default](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_design.md) is 0.5. Set `layout` or `verify_contacts` to `Some(...)`
 to override that choice. **Omitting contacts can produce the wrong
 region even when the selected surface passes every solid check.**
 The fast verifier reports `Linked` (9). It retains links, cut consistency,
@@ -250,7 +250,7 @@ skips this optional pass. The supported positive range is 2⁻³⁰ through 2³�
 Use `construct_with_attributes` to protect materials, normals and UVs.
 The distance limits local edits and gives no global region error bound.
 
-**Zero means no extra cleanup.** The [3.8 precision policy](boolean_precision.md)
+**Zero means no extra cleanup.** The [3.8 precision policy](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_precision.md)
 allows automatic repair at `f32` resolution, including resolution of
 near-coincident surfaces and collapse of tiny seam features. Avoid
 relying on bitwise preservation or the survival of sub-resolution gaps.
@@ -270,23 +270,23 @@ let pair = split.classify()?;
 ```
 
 This lower-level entry point keeps the lexicographic order.
-Use `SplitLayout::Wide` if you can afford [32-corner rows](boolean_width.md).
+Use `SplitLayout::Wide` if you can afford [32-corner rows](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_width.md).
 Both choices keep the same intersections, greedy repair, rounding,
 stored orientation checks, geometric contacts, neighbor links and
 classifier. They use fixed rows and a scan, even on a runtime configured
 for adaptive BVH traversal. In 3.7 this split has no automatic retry
-or point motion. See the [3.8 precision decision](boolean_precision.md)
+or point motion. See the [3.8 precision decision](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_precision.md)
 for planned changes. A verified split using this path may contain pieces
 without a usable projection frame. Use the original face and weights
 for attribute transfer. A selected sliver may still lead to
 `Resource` with solid code 4 when capture fails.
 
-For many unchanged faces, create the runtime before uploading inputs.
+For many unchanged faces, create the runtime before [building the input meshes](host.md).
 
 ```rust
 use mopmesh::workgroup::gpu::Runtime;
 let runtime = Runtime::with_contact_reuse(&device);
-let gpu = runtime.upload(&batch)?;
+let gpu = runtime.allocate_empty(&mut encoder, &capacities)?;
 ```
 
 This scan reuses a contact result only for two unchanged triangles
@@ -299,7 +299,7 @@ the job. Reuse works with both quality policies and needs eight storage
 bindings and 512 extra bytes of workgroup storage. The mask covers
 the first 4,096 source rows of each job, with A first. Rows beyond
 that range always take the full test. Reuse is an alternative
-to adaptive BVH traversal. See [the measured tradeoffs](boolean_effort.md).
+to adaptive BVH traversal. See [the measured tradeoffs](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_effort.md).
 
 ## Use the indexed mesh
 
@@ -341,7 +341,7 @@ available even if solid preparation fails.
 
 For explicit seam controls use `construct_with_cleanup` on a pair
 made with `corefine` or `corefine_for_selection`. Supply the
-[attribute rows](boolean_cleanup.md) when those seams need protection.
+[attribute rows](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_cleanup.md) when those seams need protection.
 Use `edits()` to get the optional edit record, then `corners()` for the donors.
 The code below assumes a model with no additional attributes.
 
@@ -384,7 +384,7 @@ checks.encode(&mut encoder);
 ```
 
 The caller decides whether to accept the new result. Check construction
-and the requested verdicts again. The [tested example](../tests/support/seam/batch/corpus/design.rs)
+and the requested verdicts again. The [tested example](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/support/seam/batch/corpus/design.rs)
 used the original cuts, verified wide rows and no optional cleanup. A quality
 failure on an already indexed mesh may call for a different decision,
 such as retaining it for display or authorizing a short seam collapse.
@@ -467,7 +467,7 @@ An origin packs the relative [piece ID](corefinement.md) with bit 31
 set for reversal. Decode with `piece_face` and `piece_local`. The source
 face belongs to A below `faces_a` and B otherwise. Use `source_base`
 to address the original pair. For one-shot Fast, use WESL
-`boolean::corner` to follow [sparse donor pages](boolean_boundary_selection.md#holes-and-large-faces)
+`boolean::corner` to follow [sparse donor pages](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_boundary_selection.md#holes-and-large-faces)
 when bits 23–30 are nonzero. For Rust readback, keep exactly one
 job's rows, including spare pages. Use the layout recorded by the
 result, and use only live origins for the matching output.
@@ -488,7 +488,7 @@ incident face. Reverse directed normals as well if carrying them.
 For a different finish on cavity walls, change the material on reversed
 cutter pieces.
 
-For optional [in-pipeline cleanup](boolean_cleanup.md), use
+For optional [in-pipeline cleanup](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_cleanup.md), use
 `pair.construct_with_cleanup(op, capacity, options, attributes)`. This
 edits the selected, welded boundary before building it. In this mode
 `origins()` identifies the surviving face. Use `edits().unwrap().corners()`

@@ -120,7 +120,7 @@ impl GridLegalizer {
         ReportKernel::new(device, Operation::Legalize(config.pass_limit), config.lanes).map(Self)
     }
 
-    /// Use uploaded topology and caller-owned grid coordinates and flags.
+    /// Use the batch topology and caller-owned grid coordinates and flags.
     pub fn for_batch<'a>(
         &self,
         batch: &GpuBatch,

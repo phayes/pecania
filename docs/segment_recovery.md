@@ -1,6 +1,6 @@
 # Recovering a projected breakline
 
-[Library](../shaders/workgroup/segment.wesl) · [Consumer](../examples/shaders/recover.wesl) · [Host](../examples/recover.rs) · [Tests](../examples/support/recover_tests.rs)
+[Library](../shaders/workgroup/segment.wesl) · [Consumer](../examples/shaders/recover.wesl)
 
 ## Contract
 
@@ -51,7 +51,7 @@ connectivity fixed between retries for the progress guarantee.
 
 Take a horizontal segment from (0,0) to (10,0), with two upper vertices
 (2,1), (5,10) and two lower vertices (5,−10), (8,−1). The
-[example](../examples/recover.rs) joins the first upper to the first
+example joins the first upper to the first
 lower, the second upper to the first lower, and the second upper to the
 second lower. The two end quads are concave. The middle diagonal can
 flip but its replacement still crosses the segment. Three more flips
@@ -104,9 +104,4 @@ A fixed numbering gives repeatable choices. Renumbering may change the
 surrounding triangulation. Run projected Delaunay legalization on free
 edges separately. The procedure does not split intersecting constraints.
 
-The Metal tests check every step on the four-triangle example, including
-both windings, reversed endpoints and large signed coordinates. A CPU
-integral over every face must strictly decrease at each flip. Two dozen
-longer grid cases compare different lane counts. The refusal cases compare
-all packed words and labels, including neighboring meshes. Both
-connectivity validators check every recorded round.
+See the [retry and protected crossing test](../tests/niffer/flat_recover.test.wesl).

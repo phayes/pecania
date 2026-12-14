@@ -116,8 +116,6 @@ impl SeamReport {
 #[must_use = "encode the pair before selecting a Boolean"]
 pub struct SeamPair {
     intersections: Intersections,
-    #[cfg(feature = "workgroup-bench")]
-    workspace: wgpu::Buffer,
     plan: ReportPass<SeamReport>,
     zip: ReportPass<SeamReport>,
     fallback: Refinement,
@@ -209,8 +207,6 @@ impl Intersections {
         pair.policy.early_match = Some((snap_distance, options));
         Ok(SeamPair {
             intersections: self,
-            #[cfg(feature = "workgroup-bench")]
-            workspace: work,
             plan,
             zip,
             fallback,
@@ -232,71 +228,12 @@ impl SeamPair {
         self.plan.encode(e);
         self.zip.encode(e);
     }
-    /// Isolate discovery, matching and certification for timing. Produces
-    /// diagnostic reports only. A Boolean still requires a full encode.
-    #[cfg(feature = "workgroup-bench")]
-    #[doc(hidden)]
-    pub fn benchmark_try_seam(&self, e: &mut wgpu::CommandEncoder) {
-        self.propose(e);
-    }
-    /// Interpose a per-pair residual cutter before masking full fallback.
-    #[cfg(feature = "workgroup-bench")]
-    #[doc(hidden)]
-    pub fn benchmark_loops(
-        &self,
-        e: &mut wgpu::CommandEncoder,
-        residual: impl FnOnce(&mut wgpu::CommandEncoder, [&wgpu::Buffer; 5]),
-    ) -> &PreparedPair {
-        // The experimental passes derive the dispatch count from the
-        // physical reports. A zero-job binding still has one dummy row.
-        assert!(self.intersections.count != 0);
-        assert_eq!(self.intersections.count, self.fallback.split.len());
-        assert!(self.fallback.eligible_contacts.is_none());
-        self.propose(e);
-        residual(
-            e,
-            [
-                self.intersections.stages().candidates.reports(),
-                self.intersections.faces(),
-                self.reports(),
-                self.fallback.faces(),
-                self.fallback.links(),
-            ],
-        );
-        self.finish(e)
-    }
-    /// Reuse the original cut, split and link buffers across two masked
-    /// attempts. The experiment must restore per-job reports before resolve.
-    #[cfg(feature = "workgroup-bench")]
-    #[doc(hidden)]
-    pub fn benchmark_shared(
-        &self,
-        e: &mut wgpu::CommandEncoder,
-        stages: impl FnOnce(&mut wgpu::CommandEncoder, &Intersections, &Refinement, &wgpu::Buffer),
-    ) -> &PreparedPair {
-        assert!(self.intersections.count != 0);
-        assert_eq!(self.intersections.count, self.fallback.split.len());
-        assert!(self.fallback.eligible_contacts.is_none());
-        assert!(!self.fallback.benchmark_index_bound());
-        self.propose(e);
-        stages(e, &self.intersections, &self.fallback, &self.workspace);
-        self.resolve.encode(e);
-        self.pair.encode(e);
-        &self.pair
-    }
     fn finish(&self, e: &mut wgpu::CommandEncoder) -> &PreparedPair {
         self.intersections.stages().exact.encode(e);
         self.fallback.encode(e);
         self.resolve.encode(e);
         self.pair.encode(e);
         &self.pair
-    }
-    /// Raw proposal counters before verification. Only the final
-    /// reports() buffer contains a verdict that can be consumed.
-    #[cfg(feature = "workgroup-bench")]
-    #[doc(hidden)]
-    pub fn benchmark_proposal(&self) -> &wgpu::Buffer {
-        self.plan.reports()
     }
     pub fn reports(&self) -> &wgpu::Buffer {
         self.zip.reports()

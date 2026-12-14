@@ -1,30 +1,21 @@
-//! Checked CPU access to live topology and application attribute storage.
-use super::{AttributeBinding, Batch, BatchLayout, MeshDesc};
+//! Capacity-based addressing for application attributes.
+use super::{AttributeBinding, BatchLayout, MeshDesc};
 use crate::ElementKind;
 use std::fmt;
 
-/// Failure to look up live topology or address a capacity-sized array.
+/// Failure to address a capacity-sized array.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AccessError {
     MeshOutOfRange {
         mesh: usize,
     },
-    /// The limit is a live count for topology and a capacity for attributes.
+    /// The limit is the attribute capacity.
     ElementOutOfRange {
         mesh: usize,
         kind: ElementKind,
         id: u32,
         limit: u32,
-    },
-    NoEdge {
-        mesh: usize,
-        a: u32,
-        b: u32,
-    },
-    PolylineTooShort {
-        mesh: usize,
-        vertices: usize,
     },
     CornerOutOfRange {
         corner: u32,
@@ -51,11 +42,6 @@ impl fmt::Display for AccessError {
                 id,
                 limit,
             } => write!(f, "mesh {mesh} {kind:?} {id} is outside 0..{limit}"),
-            Self::NoEdge { mesh, a, b } => write!(f, "mesh {mesh} has no edge between {a} and {b}"),
-            Self::PolylineTooShort { mesh, vertices } => write!(
-                f,
-                "mesh {mesh} polyline needs at least two vertices, got {vertices}"
-            ),
             Self::CornerOutOfRange { corner } => {
                 write!(f, "triangle corner {corner} is outside 0..3")
             }
@@ -87,183 +73,6 @@ pub(super) fn check_id(
         });
     }
     Ok(())
-}
-
-/// A live mesh in a validated CPU snapshot. IDs are local to this mesh.
-/// After GPU edits, use [Batch::from_words] on the new snapshot for current topology.
-#[derive(Clone, Copy)]
-pub struct MeshView<'a> {
-    mesh: usize,
-    desc: &'a MeshDesc,
-    words: &'a [u32],
-}
-
-impl fmt::Debug for MeshView<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MeshView")
-            .field("mesh", &self.mesh)
-            .field("vertices", &self.desc.vertex_count)
-            .field("edges", &self.desc.edge_count)
-            .field("faces", &self.desc.face_count)
-            .finish()
-    }
-}
-
-impl Batch {
-    /// Borrow one validated CPU mesh by its position in the batch.
-    pub fn mesh(&self, mesh: usize) -> Result<MeshView<'_>, AccessError> {
-        Ok(MeshView {
-            mesh,
-            desc: self.layout().descriptor(mesh)?,
-            words: self.words(),
-        })
-    }
-}
-
-impl<'a> MeshView<'a> {
-    /// Live endpoint pairs indexed by mesh-local edge ID. Excludes spare rows.
-    pub fn edges(&self) -> &'a [[u32; 2]] {
-        let d = self.desc;
-        self.words[d.ev as usize..][..2 * d.edge_count as usize]
-            .as_chunks::<2>()
-            .0
-    }
-
-    /// Look up an undirected edge by local vertex IDs. Scans the live
-    /// edges once without allocating. For bulk work use [Self::edges].
-    pub fn edge_between(&self, a: u32, b: u32) -> Result<u32, AccessError> {
-        for v in [a, b] {
-            check_id(self.mesh, ElementKind::Vertex, v, self.desc.vertex_count)?;
-        }
-        self.edges()
-            .iter()
-            .position(|&pair| pair == [a, b] || pair == [b, a])
-            .map(|edge| edge as u32)
-            .ok_or(AccessError::NoEdge {
-                mesh: self.mesh,
-                a,
-                b,
-            })
-    }
-
-    /// Follow the outgoing boundary edge in the winding direction
-    /// of its incident triangle. Interior and isolated vertices have
-    /// no successor. This is a constant-time query.
-    pub fn boundary_next(&self, vertex: u32) -> Result<Option<u32>, AccessError> {
-        let d = self.desc;
-        check_id(self.mesh, ElementKind::Vertex, vertex, d.vertex_count)?;
-        let seed = self.words[d.ve as usize + vertex as usize];
-        if seed == super::INVALID {
-            return Ok(None);
-        }
-        let other = (seed ^ 1) as usize;
-        Ok((self.words[d.ef as usize + other] == super::INVALID)
-            .then(|| self.words[d.ev as usize + other]))
-    }
-
-    /// Collect oriented boundary loops in linear time. Every loop starts
-    /// at its lowest local vertex and omits the repeated closing vertex.
-    /// Loops are sorted by their starts. A closed surface returns none.
-    pub fn boundary_loops(&self) -> Result<Vec<Vec<u32>>, AccessError> {
-        let count = self.desc.vertex_count;
-        let mut visited = Vec::new();
-        visited
-            .try_reserve_exact(count as usize)
-            .map_err(|_| AccessError::Allocation)?;
-        visited.resize(count as usize, false);
-        let mut loops = Vec::new();
-        for first in 0..count {
-            if visited[first as usize] {
-                continue;
-            }
-            let mut v = first;
-            let mut cycle = Vec::new();
-            while !visited[v as usize] {
-                visited[v as usize] = true;
-                let Some(next) = self.boundary_next(v)? else {
-                    break;
-                };
-                cycle.try_reserve(1).map_err(|_| AccessError::Allocation)?;
-                cycle.push(v);
-                v = next;
-            }
-            if !cycle.is_empty() {
-                loops.try_reserve(1).map_err(|_| AccessError::Allocation)?;
-                loops.push(cycle);
-            }
-        }
-        Ok(loops)
-    }
-
-    /// Label vertices connected by paths of edges. An isolated vertex is
-    /// a component of one. Each label is the component's smallest vertex ID.
-    pub fn connected_components(&self) -> Result<super::Components, AccessError> {
-        super::Components::from_edges(self.desc.vertex_count, self.edges().iter().copied())
-    }
-
-    /// Label patches across interior edges. The callback receives a
-    /// local edge ID and returns true to block traversal across it.
-    pub fn face_regions(
-        &self,
-        mut blocked: impl FnMut(u32) -> bool,
-    ) -> Result<super::Components, AccessError> {
-        let d = self.desc;
-        let links = self.words[d.ef as usize..][..2 * d.edge_count as usize]
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .enumerate()
-            .filter_map(|(e, &[a, b])| {
-                (a < d.face_count && b < d.face_count && !blocked(e as u32)).then_some([a, b])
-            });
-        super::Components::from_edges(d.face_count, links)
-    }
-
-    /// Count connected surfaces, boundary loops and handles on this
-    /// validated CPU snapshot. Isolated vertices are reported separately.
-    pub fn surface_topology(&self) -> Result<super::SurfaceTopology, AccessError> {
-        let d = self.desc;
-        let isolated_vertices = self.words[d.ve as usize..][..d.vertex_count as usize]
-            .iter()
-            .filter(|&&seed| seed == super::INVALID)
-            .count() as u32;
-        let components = self.connected_components()?.count() - isolated_vertices;
-        let loops = self.boundary_loops()?;
-        let summary = super::TopologySummary {
-            revision: d.revision,
-            counts: super::Counts {
-                vertices: d.vertex_count,
-                edges: d.edge_count,
-                faces: d.face_count,
-            },
-            isolated_vertices,
-            boundary_edges: loops.iter().map(|path| path.len() as u32).sum(),
-        };
-        Ok(
-            super::SurfaceTopology::checked(summary, components, loops.len() as u32)
-                .expect("validated oriented triangle mesh"),
-        )
-    }
-
-    fn oriented_edges(&self, face: u32) -> Result<[u32; 3], AccessError> {
-        check_id(self.mesh, ElementKind::Face, face, self.desc.face_count)?;
-        let first = self.desc.fe as usize + 3 * face as usize;
-        Ok(std::array::from_fn(|i| self.words[first + i]))
-    }
-
-    /// The three local edge IDs in face winding order. Edge i connects
-    /// vertex i of [Self::face_vertices] to the next vertex.
-    pub fn face_edges(&self, face: u32) -> Result<[u32; 3], AccessError> {
-        Ok(self.oriented_edges(face)?.map(|word| word >> 1))
-    }
-
-    /// The three local vertex IDs in face winding order, starting at corner zero.
-    pub fn face_vertices(&self, face: u32) -> Result<[u32; 3], AccessError> {
-        // An oriented edge word is an index of its starting endpoint in EV.
-        Ok(self
-            .oriented_edges(face)?
-            .map(|word| self.words[self.desc.ev as usize + word as usize]))
-    }
 }
 
 fn corner_index(corner: u32) -> Result<usize, AccessError> {

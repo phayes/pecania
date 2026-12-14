@@ -56,7 +56,7 @@ as long as every coordinate still fits. Do not compare results from
 different frames. A refusal invalidates the whole dependent operation.
 
 This exact intersection primitive never snaps its inputs. The higher-level
-[Boolean precision policy](boolean_precision.md) governs what construction
+[Boolean precision policy](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_precision.md) governs what construction
 may do with the resulting events. Each zero or normal f32 input has
 magnitude at most 2³⁰ and its magnitude in grid units must be strictly
 less than 2³¹. Check that the full span on each axis in every test
@@ -138,7 +138,7 @@ strict majority or on an odd tie. This works from either side and
 does not depend on a floating division error bound. Apply the
 original carry, exponent and sign rules, including refusals.
 
-The [two-cut regression](roadmap_mopmesh_sdf.md#36b-robust-intersection-predicates-and-constructions)
+The [two-cut regression](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_mopmesh_sdf.md#36b-robust-intersection-predicates-and-constructions)
 requires an explicit precision failure when two different ordered
 points would both become (1.25, 0, 0). Use `compare_points` for exact
 identity and order, then `ordered_output` to check a proposed pair.
@@ -150,23 +150,4 @@ cut key. A successful individual conversion cannot certify that a
 whole mesh remains representable. Check collisions, orientation and
 intersection again before publication.
 
-## Verification
-
-Run the [tests](../tests/flat_cuts.rs) on an adapter with strict math.
-
-```sh
-cargo test --locked --test flat_cuts -- --include-ignored --test-threads=1
-```
-
-On Metal the [CPU reference](../tests/support/cut_reference.rs)
-matched all 2,088 small pairs. It solves triples of the eight bounding
-planes using i128 and filters the solutions against all halfspaces.
-It checks exact reduced fractions, feature masks, coplanarity, ordering
-and rounded results. The suite includes both operand orders, all
-corner permutations on fixed fixtures, tilted coplanar faces and planes
-approaching parallel. The arithmetic tests separately use continued
-fractions to compare wide ratios, integer division for rounding and
-signed base-2¹⁶ expansion for 960 triples in each of three projections.
-Check exact ties, cancellation, negative coordinates, invalid frames
-and the minimum normal output. These checks cover individual cuts.
-They do not constitute a mesh publication test.
+See the [WESL regression tests](../tests/niffer/flat_intersection.test.wesl).

@@ -3,14 +3,13 @@ name = "mopmesh"
 version = "0.1.0"
 edition = "2024"
 license = "BSD-2-Clause"
-description = "Triangle mesh processing with WESL workgroup kernels and optional wgpu runtimes"
+description = "Triangle mesh processing with WESL workgroup kernels and optional wgpu bindings"
+repository = "https://github.com/phayes/mopmesh"
+include = ["/src/**", "/shaders/**", "/build.rs", "/wesl.toml", "/LICENSE", "/THIRD_PARTY_NOTICES", "/README.md"]
 
 [features]
-default = ["workgroup-gpu"]
-patch-gpu = ["dep:wgpu", "dep:bytemuck"]
+default = []
 workgroup-gpu = ["dep:wgpu", "dep:bytemuck", "dep:wesl", "dep:futures-channel"]
-# Opt-in instrumentation for the in-tree integration benchmarks.
-workgroup-bench = ["workgroup-gpu"]
 
 [dependencies]
 futures-channel = { version = "0.3", optional = true, default-features = false, features = ["alloc"] }
@@ -28,183 +27,31 @@ nibe_gpu = { git = "https://github.com/phayes/nibe", rev = "97f8c6628b0f6b6367c1
 workgroup = "0.1"
 
 [dev-dependencies]
-bytemuck = { version = "1", features = ["derive"] }
-# `counters` lets the benchmarks count the GPU buffers and bind groups each query creates.
-wgpu = { git = "https://github.com/phayes/wgpu", rev = "ba116ff27b49ae2f2a50069fc5096b26d9cca651", features = ["counters"] }
 pollster = "0.4"
 naga = { git = "https://github.com/phayes/wgpu", rev = "ba116ff27b49ae2f2a50069fc5096b26d9cca651", features = ["wgsl-in"] }
-alum = { version = "0.7.1", default-features = false }
 wesl = "0.6.0"
-
-# The original runtime examples and integration tests import mopmesh::gpu.
-[[example]]
-name = "bench_alum"
-required-features = ["patch-gpu"]
-
-[[example]]
-name = "delaunay_flips"
-required-features = ["patch-gpu"]
-
-[[example]]
-name = "neighborhood"
-required-features = ["patch-gpu"]
-
-[[example]]
-name = "smoothing"
-required-features = ["patch-gpu"]
-
-[[example]]
-name = "weighted_boundary"
-required-features = ["patch-gpu"]
-
-[[test]]
-name = "bench_delaunay"
-required-features = ["patch-gpu"]
-
-[[test]]
-name = "gpu_edited"
-required-features = ["patch-gpu"]
-
-[[test]]
-name = "gpu_flip_consumer"
-required-features = ["patch-gpu"]
-
-[[test]]
-name = "gpu_geometry"
-required-features = ["patch-gpu"]
-
-[[test]]
-name = "gpu_local_query"
-required-features = ["patch-gpu"]
-
-[[test]]
-name = "gpu_reduce"
-required-features = ["patch-gpu"]
-
-[[test]]
-name = "gpu_smooth"
-required-features = ["patch-gpu"]
-
-[[test]]
-name = "gpu_topology"
-required-features = ["patch-gpu"]
-
-[[test]]
-name = "flat_gpu"
-required-features = ["workgroup-gpu"]
-
-[[test]]
-name = "flat_defaults"
-required-features = ["workgroup-gpu"]
-
-[[test]]
-name = "flat_readback"
-required-features = ["workgroup-gpu"]
-
-[[example]]
-name = "legalize"
-required-features = ["workgroup-gpu"]
 
 [[example]]
 name = "summary"
-required-features = ["workgroup-gpu"]
-
-[[example]]
-name = "workgroup"
-required-features = ["workgroup-gpu"]
-
-[[example]]
-name = "insert"
-required-features = ["workgroup-gpu"]
-
-[[example]]
-name = "split"
-required-features = ["workgroup-gpu"]
-
-[[example]]
-name = "recover"
-required-features = ["workgroup-gpu"]
-
-[[example]]
-name = "heightfield"
-required-features = ["workgroup-gpu"]
-
-[[test]]
-name = "flat_legalize"
-required-features = ["workgroup-gpu"]
-
-[[test]]
-name = "flat_build"
+path = "examples/summary.rs"
 required-features = ["workgroup-gpu"]
 
 [[example]]
 name = "generated"
-required-features = ["workgroup-gpu"]
-
-[[test]]
-name = "flat_analysis"
-required-features = ["workgroup-gpu"]
-
-[[test]]
-name = "flat_boundaries"
-required-features = ["workgroup-gpu"]
-
-[[test]]
-name = "flat_surface"
-required-features = ["workgroup-gpu"]
-
-[[test]]
-name = "flat_prepared"
-required-features = ["workgroup-gpu"]
-
-[[test]]
-name = "flat_solid"
-required-features = ["workgroup-gpu"]
-
-[[test]]
-name = "flat_field"
-required-features = ["workgroup-gpu"]
-
-[[test]]
-name = "flat_cuts"
-required-features = ["workgroup-gpu"]
-
-[[test]]
-name = "flat_contact"
-required-features = ["workgroup-gpu"]
-
-[[test]]
-name = "flat_relax"
-required-features = ["workgroup-gpu"]
-
-[[test]]
-name = "flat_smooth"
-required-features = ["workgroup-gpu"]
-
-[[test]]
-name = "flat_faces"
-required-features = ["workgroup-gpu"]
-
-[[example]]
-name = "contract"
+path = "examples/generated.rs"
 required-features = ["workgroup-gpu"]
 
 [[example]]
 name = "field_blend"
+path = "examples/field_blend.rs"
 required-features = ["workgroup-gpu"]
 
-[[example]]
-name = "remesh_surface"
+[[test]]
+name = "host"
+path = "tests/host.rs"
 required-features = ["workgroup-gpu"]
 
-[[example]]
-name = "simplify_surface"
-required-features = ["workgroup-gpu"]
-
-[[example]]
-name = "simplify"
-required-features = ["workgroup-gpu"]
-
-[[example]]
-name = "patch_pair"
+[[test]]
+name = "gpu"
+path = "tests/gpu.rs"
 required-features = ["workgroup-gpu"]

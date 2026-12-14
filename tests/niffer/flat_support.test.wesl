@@ -1,6 +1,5 @@
 // Test support for the flat mesh tests: builds a one-mesh packed buffer from
-// triangles on the GPU, with the same edge numbering as the Rust builder
-// (edges in the order the faces first use them).
+// triangles on the GPU, numbering each edge by its first use.
 import mopmesh::workgroup::layout::{
     INVALID, MESH_MAGIC, MESH_LAYOUT_VERSION, HEADER_WORDS, DESC_WORDS, MeshWords,
 };
@@ -12,7 +11,7 @@ const FIRST_RELATION: u32 = 24u;
 // the `face_count` triangles stored as three words each in `tris`. Edge
 // capacity is three per face, so unused edge rows follow the used ones; the
 // buffer must hold `24 + 15 * face_count + vertex_count` words, already
-// filled with INVALID. VE follows the Rust builder's rule: a vertex's lowest
+// filled with INVALID. VE follows the same seed rule as construction: a vertex's lowest
 // edge, or for a boundary vertex its boundary edge with a face on its side.
 // Run from one lane. Claim and edit bases are zero.
 fn build_mesh(mesh: MeshWords, tris: ptr<storage, array<u32>, read_write>, face_count: u32, vertex_count: u32) {
@@ -108,7 +107,7 @@ fn build_two() {
     build_mesh(&support_mesh, &support_tris, 2u, 4u);
 }
 
-// The builder lays out two triangles as the Rust builder would, with one
+// The fixture lays out two triangles with one
 // unused edge row: header, descriptor, then EV, FE, EF and VE. Every vertex
 // is on the boundary, so each names the boundary edge leaving it.
 @buffer(support_mesh, 64u, 0xffffffffu)

@@ -1,8 +1,6 @@
 //! Builds the packed flat mesh layout of `shaders/workgroup/layout.wesl` for a
 //! batch of meshes, sizes the scratch the flip functions need, and checks a
 //! packed buffer's descriptors.
-use std::collections::{BTreeMap, HashMap};
-
 /// A missing face, vertex or edge, `INVALID` in the shaders.
 pub const INVALID: u32 = u32::MAX;
 /// The first header word; `MESH_MAGIC` in the shaders.
@@ -141,10 +139,6 @@ pub fn flip_edit_words(edge_capacity: u32) -> u64 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LayoutError {
-    /// A triangle of mesh `mesh` names a vertex at or above its vertex count.
-    VertexOutOfRange { mesh: usize, face: usize },
-    /// Mesh `mesh` is not an oriented manifold surface; `reason` says where.
-    NotManifold { mesh: usize, reason: String },
     /// A buffer or index would not fit in `u32`.
     TooLarge,
     /// Growth needs one capacity request per mesh, in mesh order.
@@ -154,8 +148,6 @@ pub enum LayoutError {
         mesh: usize,
         kind: crate::ElementKind,
     },
-    /// The packed topology buffer could not be allocated.
-    Allocation,
     /// The header is not a valid one for these sizes; `reason` says why.
     BadHeader { reason: String },
     /// Mesh `mesh`'s descriptor has a count above its capacity, or a range
@@ -174,146 +166,6 @@ pub enum LayoutError {
     },
 }
 
-/// Fill the contiguous, INVALID-initialized relation ranges of a planned
-/// mesh directly. Only the edge lookup table needs temporary storage.
-pub(super) fn write_relations(
-    words: &mut [u32],
-    d: &MeshDesc,
-    triangles: &[[u32; 3]],
-) -> Result<(), LayoutError> {
-    let (ev, rest) = words[d.ev as usize..].split_at_mut(2 * d.edge_capacity as usize);
-    let (fe, rest) = rest.split_at_mut(3 * d.face_capacity as usize);
-    let (ef, rest) = rest.split_at_mut(2 * d.edge_capacity as usize);
-    let ve = &mut rest[..d.vertex_capacity as usize];
-    let mut edges: HashMap<[u32; 2], u32> = HashMap::new();
-    edges
-        .try_reserve(d.edge_count as usize)
-        .map_err(|_| LayoutError::Allocation)?;
-    for (f, t) in triangles.iter().enumerate() {
-        for i in 0..3 {
-            // Reuse the edge if the face next door already ran it the
-            // other way; otherwise number a new one.
-            let (from, to) = (t[i], t[(i + 1) % 3]);
-            let (edge, reversed) = match edges.get(&[to, from]) {
-                Some(&edge) => (edge, 1),
-                None => {
-                    let edge = edges.len() as u32;
-                    edges.insert([from, to], edge);
-                    ev[2 * edge as usize..][..2].copy_from_slice(&[from, to]);
-                    (edge, 0)
-                }
-            };
-            ef[(2 * edge + reversed) as usize] = f as u32;
-            fe[3 * f + i] = edge << 1 | reversed;
-        }
-    }
-
-    // Each vertex's lowest edge, then for a boundary vertex the boundary
-    // edge whose one face starts at it: EF slot `end` holds a face that
-    // starts the edge at `ev[2 * edge + end]`.
-    for edge in 0..d.edge_count {
-        for end in 0..2 {
-            let v = ev[(2 * edge + end) as usize] as usize;
-            if ve[v] == INVALID {
-                ve[v] = edge << 1 | end;
-            }
-        }
-    }
-    for edge in 0..d.edge_count {
-        let end = match (ef[2 * edge as usize], ef[2 * edge as usize + 1]) {
-            (f, INVALID) if f != INVALID => 0,
-            (INVALID, f) if f != INVALID => 1,
-            _ => continue,
-        };
-        ve[ev[(2 * edge + end) as usize] as usize] = edge << 1 | end;
-    }
-    debug_assert_eq!(edges.len(), d.edge_count as usize);
-    Ok(())
-}
-
-/// What [`check_surface`] found.
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub struct Surface {
-    pub edges: usize,
-    pub boundary_edges: usize,
-}
-
-/// Checks that `triangles` form an oriented manifold surface over vertices
-/// `0..vertex_count`: no repeated corner, no edge run twice the same way,
-/// so at most two faces per edge and never a duplicate edge, and the faces
-/// around every used vertex form one fan. Returns the edge counts, or the
-/// first fault.
-pub fn check_surface(vertex_count: usize, triangles: &[[u32; 3]]) -> Result<Surface, String> {
-    // Every directed edge is used once; its face and the corner it starts at.
-    let mut directed: HashMap<[u32; 2], (u32, usize)> = HashMap::new();
-    for (f, t) in triangles.iter().enumerate() {
-        if t.iter().any(|&v| v as usize >= vertex_count) {
-            return Err(format!("face {f}: vertex out of range"));
-        }
-        if t[0] == t[1] || t[1] == t[2] || t[2] == t[0] {
-            return Err(format!("face {f}: repeated corner {t:?}"));
-        }
-        for i in 0..3 {
-            if directed
-                .insert([t[i], t[(i + 1) % 3]], (f as u32, i))
-                .is_some()
-            {
-                return Err(format!(
-                    "edge {} -> {} run twice the same way",
-                    t[i],
-                    t[(i + 1) % 3]
-                ));
-            }
-        }
-    }
-    let boundary_edges = directed
-        .keys()
-        .filter(|[a, b]| !directed.contains_key(&[*b, *a]))
-        .count();
-    let edges = (directed.len() + boundary_edges) / 2;
-
-    // Around each vertex, stepping from face to face must visit every face
-    // that uses it: start where no face precedes, if the vertex is on the
-    // boundary, and follow each face's edge into the vertex to the next face.
-    // A sparse map keeps planning proportional to the triangle input,
-    // even with many isolated vertices. Iterate in vertex order for errors.
-    let mut links = BTreeMap::new();
-    for (f, t) in triangles.iter().enumerate() {
-        for i in 0..3 {
-            let v = t[i];
-            let (incident, start) = links.entry(v).or_insert((0usize, (f as u32, i)));
-            *incident += 1;
-            if !directed.contains_key(&[t[(i + 1) % 3], v]) {
-                *start = (f as u32, i);
-            }
-        }
-    }
-    for (v, (incident, (first, mut corner))) in links {
-        let (mut face, mut visited) = (first, 0);
-        loop {
-            visited += 1;
-            let t = triangles[face as usize];
-            let into = [t[(corner + 2) % 3], t[corner]];
-            match directed.get(&[into[1], into[0]]) {
-                Some(&(next, at)) if next != first => (face, corner) = (next, at),
-                _ => break,
-            }
-            if visited > incident {
-                break;
-            }
-        }
-        if visited != incident {
-            return Err(format!(
-                "vertex {v} has {incident} faces but a fan of {visited}"
-            ));
-        }
-    }
-    Ok(Surface {
-        edges,
-        boundary_edges,
-    })
-}
-
 /// Checks that `words` is a valid packed buffer whose meshes need at most
 /// `claim_words` and `edit_words` of scratch: the header matches this
 /// layout and fits within the buffer (trailing padding is allowed),
@@ -323,7 +175,7 @@ pub fn check_surface(vertex_count: usize, triangles: &[[u32; 3]]) -> Result<Surf
 /// the mesh buffer, the claim and edit buffers, or the caller's vertex, edge
 /// and face index spaces. This checks that each base plus capacity fits
 /// in a shader word. Checking the actual attribute bindings also requires
-/// their lengths and strides, supplied to `validate_packed`.
+/// their lengths and strides, supplied to `BatchLayout::check_attributes`.
 pub fn check_layout(
     words: &[u32],
     claim_words: u32,

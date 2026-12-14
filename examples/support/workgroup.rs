@@ -1,8 +1,8 @@
 //! Application-side wgpu plumbing for custom workgroup shaders.
 #[path = "buffers.rs"]
 mod buffers;
-pub use buffers::{storage, take};
 use mopmesh::wgpu;
+use wgpu::util::DeviceExt;
 use workgroup::config::WorkgroupConfig;
 
 pub fn device() -> (wgpu::Device, wgpu::Queue) {
@@ -18,27 +18,32 @@ pub fn finish(
     buffers::finish(device, queue, encoder, buffers).expect("GPU submission and readback")
 }
 
+pub fn storage<T: bytemuck::Pod>(device: &wgpu::Device, name: &str, values: &[T]) -> wgpu::Buffer {
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some(name),
+        contents: bytemuck::cast_slice(values),
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST,
+    })
+}
+
+// All these types have four-byte alignment on the host.
+pub fn take<T: bytemuck::Pod>(words: &mut &[u32], len: usize) -> Vec<T> {
+    let (head, tail) = words.split_at(len * size_of::<T>() / 4);
+    *words = tail;
+    bytemuck::cast_slice(head).to_vec()
+}
+
 pub fn shader(name: &str) -> String {
-    shader_from(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/examples/shaders"),
-        name,
-    )
-}
-
-pub fn shader_from(directory: &str, name: &str) -> String {
-    shader_features(directory, name, &[])
-}
-
-pub fn shader_features(directory: &str, name: &str, features: &[&str]) -> String {
-    let mut options = wesl::CompileOptions::default();
-    for feature in features {
-        options.features.set(*feature, true);
-    }
-    let mut resolver = wesl::resolver::StandardResolver::new(directory);
+    let mut resolver = wesl::resolver::StandardResolver::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/examples/shaders"
+    ));
     for package in mopmesh::shader_packages() {
         resolver.add_package(package);
     }
-    wesl::Compiler::new(options)
+    wesl::Compiler::default()
         .with_resolver(resolver)
         .compile_module(&format!("package::{name}").parse().unwrap())
         .unwrap_or_else(|e| panic!("link {name}: {e}"))
@@ -66,43 +71,21 @@ pub struct Pass {
     bindings: wgpu::BindGroup,
 }
 
-/// Prepared once per device, module, entry point and set of overrides.
-/// Keep the inferred layout with the exact pipeline that created it.
-pub struct Kernel {
-    device: wgpu::Device,
-    pipeline: wgpu::ComputePipeline,
-    layout: wgpu::BindGroupLayout,
-    name: String,
-}
-
-impl Kernel {
+impl Pass {
     pub fn new(
         device: &wgpu::Device,
         module: &wgpu::ShaderModule,
         name: &str,
-        config: Option<WorkgroupConfig>,
-    ) -> Self {
-        Self::specialized(device, module, name, config, &[])
-    }
-
-    pub fn specialized(
-        device: &wgpu::Device,
-        module: &wgpu::ShaderModule,
-        name: &str,
-        config: Option<WorkgroupConfig>,
-        overrides: &[(&str, f64)],
+        config: WorkgroupConfig,
+        buffers: &[(u32, &wgpu::Buffer)],
     ) -> Self {
         let names = config
-            .map(|cfg| {
-                cfg.pipeline_constants(&wesl::mangler::EscapeMangler)
-                    .unwrap()
-            })
-            .unwrap_or_default();
-        let mut constants: Vec<_> = names
+            .pipeline_constants(&wesl::mangler::EscapeMangler)
+            .unwrap();
+        let constants: Vec<_> = names
             .iter()
             .map(|(name, value)| (name.as_str(), *value))
             .collect();
-        constants.extend_from_slice(overrides);
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some(name),
             module,
@@ -111,16 +94,6 @@ impl Kernel {
             cache: None,
             compilation_options: mopmesh::geometry_pipeline_options(&constants),
         });
-        Self {
-            device: device.clone(),
-            layout: pipeline.get_bind_group_layout(0),
-            pipeline,
-            name: name.into(),
-        }
-    }
-
-    /// Rebind after replacing any allocation, including during growth.
-    pub fn bind(&self, buffers: &[(u32, &wgpu::Buffer)]) -> Pass {
         let entries: Vec<_> = buffers
             .iter()
             .map(|&(binding, buffer)| wgpu::BindGroupEntry {
@@ -128,45 +101,20 @@ impl Kernel {
                 resource: buffer.as_entire_binding(),
             })
             .collect();
-        let bindings = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(&self.name),
-            layout: &self.layout,
+        let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(name),
+            layout: &pipeline.get_bind_group_layout(0),
             entries: &entries,
         });
-        Pass {
-            pipeline: self.pipeline.clone(),
-            bindings,
-        }
+        Self { pipeline, bindings }
     }
-}
 
-impl Pass {
     pub fn encode<'a>(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         dispatch: impl Into<Dispatch<'a>>,
     ) {
-        self.encode_timed(encoder, dispatch, None);
-    }
-
-    pub fn encode_timed<'a>(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        dispatch: impl Into<Dispatch<'a>>,
-        timestamp_writes: Option<wgpu::ComputePassTimestampWrites<'_>>,
-    ) {
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: None,
-            timestamp_writes,
-        });
-        self.dispatch(&mut pass, dispatch);
-    }
-
-    pub fn dispatch<'a>(
-        &self,
-        pass: &mut wgpu::ComputePass<'_>,
-        dispatch: impl Into<Dispatch<'a>>,
-    ) {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bindings, &[]);
         match dispatch.into() {

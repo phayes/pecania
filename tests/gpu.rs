@@ -1,0 +1,489 @@
+//! Host-side dispatch, resource lifetime, growth and report readback.
+#[path = "../examples/support/buffers.rs"]
+mod buffers;
+use mopmesh::wgpu::{self, BufferUsages as Usage, util::DeviceExt};
+use mopmesh::workgroup::{
+    BuildReport, Counts, DESC_WORDS, GridError, HEADER_WORDS, INVALID, LegalizationReport,
+    SummaryReport, ValidationStatus,
+    gpu::{GpuBatch, ReadbackError, SetupError, Summarizer, TriangleBuilder},
+};
+use std::{
+    future::Future,
+    pin::pin,
+    task::{Context, Waker},
+};
+
+fn quads(device: &wgpu::Device, queue: &wgpu::Queue, n: usize) -> GpuBatch {
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let caps = Counts {
+        vertices: 4,
+        edges: 5,
+        faces: 2,
+    };
+    let gpu = GpuBatch::allocate_empty(device, &mut encoder, &vec![caps; n]).unwrap();
+    if n == 0 {
+        submit(device, queue, encoder);
+        return gpu;
+    }
+    let buffer = |data: &[u32]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(data),
+            usage: Usage::STORAGE,
+        })
+    };
+    let counts = buffer(&[4, 2].repeat(n));
+    let indices = buffer(&[0, 1, 2, 0, 2, 3].repeat(n));
+    let build = TriangleBuilder::new(device, 64)
+        .unwrap()
+        .for_batch(&gpu, &counts, &indices)
+        .unwrap();
+    let mut copy = build.prepare_readback().unwrap();
+    build.encode(&mut encoder);
+    copy.encode(&mut encoder).unwrap();
+    submit(device, queue, encoder);
+    assert_eq!(
+        copy.try_readback().unwrap().unwrap(),
+        vec![
+            BuildReport::Built {
+                counts: caps,
+                revision: 1
+            };
+            n
+        ]
+    );
+    gpu
+}
+
+fn submit(device: &wgpu::Device, queue: &wgpu::Queue, encoder: wgpu::CommandEncoder) {
+    let index = queue.submit([encoder.finish()]).expect("native submission");
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(index),
+            timeout: Some(std::time::Duration::from_secs(30)),
+        })
+        .unwrap();
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn snapshots_survive_overwrite_and_keep_individual_refusals() {
+    let (device, queue) = buffers::device().unwrap();
+    let gpu = quads(&device, &queue, 2);
+    let points = [[0i32, 0], [2, 0], [3, 2], [0, 1]].repeat(2);
+    let xy = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        usage: Usage::STORAGE,
+        contents: bytemuck::cast_slice(&points),
+    });
+    let summary = gpu.summarize().unwrap();
+    let edit = gpu.legalize(&xy).unwrap();
+    let validate = gpu.validate().unwrap();
+    let mut before = summary.prepare_readback().unwrap();
+    let mut after = summary.prepare_readback().unwrap();
+    let mut changes = edit.prepare_readback().unwrap();
+    let mut checks = validate.prepare_readback().unwrap();
+    for round in 0..3 {
+        let at = HEADER_WORDS + DESC_WORDS;
+        let word = if round == 1 {
+            INVALID
+        } else {
+            gpu.layout().meshes()[1].ev
+        };
+        queue.write_buffer(gpu.mesh(), (4 * at) as u64, &word.to_le_bytes());
+        let mut encoder = device.create_command_encoder(&Default::default());
+        summary.encode(&mut encoder);
+        before.encode(&mut encoder).unwrap();
+        edit.encode(&mut encoder);
+        changes.encode(&mut encoder).unwrap();
+        validate.encode(&mut encoder);
+        checks.encode(&mut encoder).unwrap();
+        summary.encode(&mut encoder);
+        after.encode(&mut encoder).unwrap();
+        submit(&device, &queue, encoder);
+        let new = after.try_readback().unwrap().unwrap();
+        let old = pollster::block_on(before.readback()).unwrap();
+        let reports = changes.try_readback().unwrap().unwrap();
+        let valid = pollster::block_on(checks.readback()).unwrap();
+        for m in 0..2 {
+            if m == 1 && round == 1 {
+                assert_eq!(old[m], SummaryReport::Refused);
+                assert_eq!(new[m], SummaryReport::Refused);
+                assert_eq!(reports[m], LegalizationReport::Refused(GridError::Layout));
+                assert_eq!(valid[m].status(), ValidationStatus::Refused);
+            } else {
+                assert!(
+                    matches!(old[m], SummaryReport::Ready(s) if s.revision == 1 + u32::from(round > 0))
+                );
+                assert!(matches!(new[m], SummaryReport::Ready(s) if s.revision == 2));
+                assert!(matches!(reports[m], LegalizationReport::Converged(r)
+                    if r.revision == 2 && r.flips == u32::from(round == 0)));
+                assert!(valid[m].valid());
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn abandoned_recordings_dropped_futures_and_bad_slots_allow_reuse() {
+    let (device, queue) = buffers::device().unwrap();
+    let gpu = quads(&device, &queue, 2);
+    let pass = gpu.summarize().unwrap();
+    let mut copy = pass.prepare_readback().unwrap();
+    assert!(matches!(
+        copy.try_readback(),
+        Err(ReadbackError::NotEncoded)
+    ));
+    for finish in [false, true] {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        copy.encode(&mut encoder).unwrap();
+        assert!(matches!(
+            copy.encode(&mut encoder),
+            Err(ReadbackError::Busy)
+        ));
+        assert_eq!(copy.try_readback().unwrap(), None);
+        if finish {
+            drop(encoder.finish());
+        } else {
+            drop(encoder);
+        }
+        assert!(matches!(copy.try_readback(), Err(ReadbackError::Canceled)));
+    }
+
+    let mut encoder = device.create_command_encoder(&Default::default());
+    pass.encode(&mut encoder);
+    encoder.clear_buffer(pass.reports(), SummaryReport::BYTES as u64, None);
+    copy.encode(&mut encoder).unwrap();
+    submit(&device, &queue, encoder);
+    assert!(matches!(
+        copy.try_readback(),
+        Err(ReadbackError::InvalidReport { mesh: 1 })
+    ));
+
+    let mut encoder = device.create_command_encoder(&Default::default());
+    pass.encode(&mut encoder);
+    copy.encode(&mut encoder).unwrap();
+    // Dropping another pending readback before submission is harmless.
+    let mut discarded = pass.prepare_readback().unwrap();
+    discarded.encode(&mut encoder).unwrap();
+    drop(discarded);
+    drop(pass);
+    drop(gpu);
+    {
+        let mut pending = pin!(copy.readback());
+        assert!(
+            pending
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+    }
+    submit(&device, &queue, encoder);
+    assert_eq!(pollster::block_on(copy.readback()).unwrap().len(), 2);
+    assert!(matches!(
+        pollster::block_on(copy.readback()),
+        Err(ReadbackError::NotEncoded)
+    ));
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn copies_only_the_written_prefix_and_skips_empty_bindings() {
+    let (device, queue) = buffers::device().unwrap();
+    let query = Summarizer::new(&device, 64).unwrap();
+    let storage = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: SummaryReport::BYTES as u64,
+        usage: Usage::STORAGE,
+        mapped_at_creation: false,
+    });
+    let gpu = quads(&device, &queue, 1);
+    let pass = query
+        .prepare_into(gpu.layout(), gpu.mesh(), &storage)
+        .unwrap();
+    assert!(matches!(
+        pass.prepare_readback(),
+        Err(SetupError::MissingCopyUsage {
+            resource: "reports"
+        })
+    ));
+    let empty = quads(&device, &queue, 0);
+    let skip = query
+        .prepare_into(empty.layout(), empty.mesh(), &storage)
+        .unwrap();
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let mut copy = skip.prepare_readback().unwrap();
+    skip.encode(&mut encoder);
+    copy.encode(&mut encoder).unwrap();
+    assert_eq!(copy.try_readback().unwrap(), Some(vec![]));
+    copy.encode(&mut encoder).unwrap();
+    assert!(pollster::block_on(copy.readback()).unwrap().is_empty());
+
+    let output = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        contents: &[0xff; 3 * SummaryReport::BYTES],
+        usage: Usage::STORAGE | Usage::COPY_SRC,
+    });
+    let pass = query
+        .prepare_into(gpu.layout(), gpu.mesh(), &output)
+        .unwrap();
+    let mut copy = pass.prepare_readback().unwrap();
+    pass.encode(&mut encoder);
+    copy.encode(&mut encoder).unwrap();
+    let words = buffers::finish(&device, &queue, encoder, &[&output]).unwrap();
+    assert_eq!(
+        &words[SummaryReport::WORDS..],
+        &[INVALID; 2 * SummaryReport::WORDS]
+    );
+    assert_eq!(
+        copy.try_readback().unwrap().unwrap(),
+        [SummaryReport::from_words(&words[..SummaryReport::WORDS]).unwrap()]
+    );
+}
+
+#[test]
+#[ignore = "requires a native GPU adapter"]
+fn discard_the_pending_copy_on_a_failed_submission() {
+    let (device, queue) = buffers::device().unwrap();
+    let gpu = quads(&device, &queue, 1);
+    let pass = gpu.summarize().unwrap();
+    let mut copy = pass.prepare_readback().unwrap();
+    let record = |copy: &mut mopmesh::workgroup::gpu::ReportReadback<SummaryReport>| {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        pass.encode(&mut encoder);
+        copy.encode(&mut encoder).unwrap();
+        encoder
+    };
+    submit(&device, &queue, record(&mut copy));
+    assert!(matches!(
+        copy.try_readback().unwrap().unwrap()[0],
+        SummaryReport::Ready(_)
+    ));
+
+    // Even a failed submission can trigger the deferred map. Never use
+    // that mapping as proof of submission or consume a previous snapshot.
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut encoder = record(&mut copy);
+    let other = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 4,
+        usage: Usage::COPY_DST,
+        mapped_at_creation: false,
+    });
+    encoder.clear_buffer(&other, 0, None);
+    let commands = encoder.finish();
+    other.destroy();
+    let failed = queue.submit([commands]);
+    assert!(pollster::block_on(scope.pop()).is_some());
+    assert!(failed.is_none());
+    drop(copy);
+
+    queue.write_buffer(gpu.mesh(), 0, &0u32.to_le_bytes());
+    let mut copy = pass.prepare_readback().unwrap();
+    submit(&device, &queue, record(&mut copy));
+    assert_eq!(
+        copy.try_readback().unwrap().unwrap(),
+        [SummaryReport::Refused]
+    );
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn growth_checks_aliases_then_moves_two_meshes_and_their_attributes() {
+    use mopmesh::{
+        ElementKind,
+        workgroup::gpu::{AttributeCopy, GrowthError},
+    };
+    let (d, q) = buffers::device().unwrap();
+    let batch = quads(&d, &q, 2);
+    let array = |data: &[u32]| {
+        d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            usage: Usage::STORAGE | Usage::COPY_DST | Usage::COPY_SRC,
+            contents: bytemuck::cast_slice(data),
+        })
+    };
+    let source = array(&[1, 2, 3, 4, 5, 6, 7, 8]);
+    let dest = array(&[99; 12]);
+    let capacities = [Counts {
+        vertices: 6,
+        edges: 8,
+        faces: 4,
+    }; 2];
+    let copy = AttributeCopy {
+        kind: ElementKind::Vertex,
+        row_bytes: 4,
+        source: &source,
+        destination: &dest,
+    };
+    assert!(matches!(
+        batch.prepare_growth(
+            &capacities,
+            &[AttributeCopy {
+                destination: &source,
+                ..copy
+            }]
+        ),
+        Err(GrowthError::Attribute {
+            error: SetupError::AliasedBuffers,
+            ..
+        })
+    ));
+    assert!(matches!(
+        batch.prepare_growth(&capacities, &[copy, copy]),
+        Err(GrowthError::Attribute {
+            error: SetupError::AliasedBuffers,
+            ..
+        })
+    ));
+    let mut e = d.create_command_encoder(&Default::default());
+    let next = batch
+        .prepare_growth(&capacities, &[copy])
+        .unwrap()
+        .encode(&mut e);
+    let check = next.validate().unwrap();
+    let mut result = check.prepare_readback().unwrap();
+    check.encode(&mut e);
+    result.encode(&mut e).unwrap();
+    assert_eq!(
+        buffers::finish(&d, &q, e, &[&dest]).unwrap(),
+        [1, 2, 3, 4, 99, 99, 5, 6, 7, 8, 99, 99]
+    );
+    let reports = result.try_readback().unwrap().unwrap();
+    assert_eq!(reports.len(), 2);
+    assert!(
+        reports
+            .iter()
+            .all(|r| r.status() == ValidationStatus::Valid)
+    );
+}
+
+// This exercises wgpu resource lifetimes, staged fallback and the public
+// one-shot and retained dispatch APIs. The triangle predicates run in Niffer.
+#[test]
+#[ignore = "requires 20 storage bindings per shader stage"]
+fn boolean_workspace_preserves_earlier_outputs_and_supports_staged_fallback() {
+    use BooleanStatus::{Capacity, Indexed, NoPair};
+    use mopmesh::workgroup::{
+        BooleanOp, BooleanStatus, PairJob,
+        gpu::{BooleanOptions, Preparation},
+    };
+    let (d, q) = buffers::device_with_limits(wgpu::Limits {
+        max_storage_buffers_per_shader_stage: 20,
+        ..Default::default()
+    })
+    .unwrap();
+    let storage = |contents: &[u8]| {
+        d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            usage: Usage::STORAGE,
+            contents,
+        })
+    };
+    // Transverse, coplanar, narrow, contained, disjoint and interior-loop
+    // pairs from the original production dispatch regression.
+    let bounds: [([f32; 3], [f32; 3]); 7] = [
+        ([0.; 3], [2.; 3]),
+        ([1., 0.5, 0.25], [3., 2.5, 2.25]),
+        ([1., 0., 0.], [3., 2., 2.]),
+        ([2. - 1. / 65536., 0.5, 0.25], [3., 2.5, 2.25]),
+        ([0.25; 3], [1.; 3]),
+        ([3.; 3], [4.; 3]),
+        ([1.75, 0.125, 0.75], [2.25, 0.5, 1.]),
+    ];
+    let points = bounds.map(|(lo, hi)| {
+        std::array::from_fn::<_, 8, _>(|i| {
+            let [x, y, z] = [0, 1, 2].map(|j| if i & (1 << j) == 0 { lo[j] } else { hi[j] });
+            [x, y, z, 1.]
+        })
+    });
+    let faces = [
+        0u32, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 4, 2, 2, 4, 6, 1, 3, 5, 5, 3, 7, 0, 1, 4, 1, 5,
+        4, 2, 6, 3, 3, 6, 7,
+    ];
+    let jobs = [1, 2, 3, 4, 5, 6, 1]
+        .into_iter()
+        .enumerate()
+        .map(|(i, b)| PairJob::new(0, b, if i == 6 { 2 } else { 1 }, 1).words())
+        .collect::<Vec<_>>();
+    let input = storage(bytemuck::cast_slice(&jobs));
+    let mut e = d.create_command_encoder(&Default::default());
+    let gpu = GpuBatch::allocate_empty(
+        &d,
+        &mut e,
+        &[Counts {
+            vertices: 8,
+            edges: 18,
+            faces: 12,
+        }; 7],
+    )
+    .unwrap();
+    let build = TriangleBuilder::new(&d, 64)
+        .unwrap()
+        .for_batch(
+            &gpu,
+            &storage(bytemuck::cast_slice(&[8u32, 12].repeat(7))),
+            &storage(bytemuck::cast_slice(&faces.repeat(7))),
+        )
+        .unwrap();
+    let mut built = build.prepare_readback().unwrap();
+    build.encode(&mut e);
+    built.encode(&mut e).unwrap();
+    submit(&d, &q, e);
+    assert!(
+        built
+            .try_readback()
+            .unwrap()
+            .unwrap()
+            .iter()
+            .all(|r| matches!(r, BuildReport::Built { .. }))
+    );
+    let positions = gpu
+        .positions(&storage(bytemuck::cast_slice(&points)))
+        .unwrap();
+    let solid = gpu
+        .prepare_geometry(&positions, Preparation::new(12))
+        .unwrap()
+        .validate_solid()
+        .unwrap();
+    let mut e = d.create_command_encoder(&Default::default());
+    positions.mark_written(&mut e);
+    solid.encode_capture(&mut e);
+    solid.encode_validation(&mut e);
+    assert!(matches!(
+        solid.intersections(solid.reports(), 1, 256),
+        Err(SetupError::AliasedBuffers)
+    ));
+    let cuts = || solid.intersections(&input, 7, 256).unwrap();
+    let mut workspace = cuts().into_workspace();
+    let fast = BooleanOptions::fast();
+    let op = BooleanOp::Difference;
+    let pair = cuts().encode_pair(&mut e, 24, fast).unwrap();
+    let retained = pair.construct(op, 96).unwrap().encode(&mut e);
+    let direct = workspace.encode_one(&mut e, 24, fast, op, 96).unwrap();
+    assert!(direct.is_single_dispatch());
+    let short = workspace.encode_one(&mut e, 24, fast, op, 1).unwrap();
+    let verified = workspace
+        .encode_one(&mut e, 24, BooleanOptions::default(), op, 96)
+        .unwrap();
+    assert!(!verified.is_single_dispatch());
+    let mut copies = [&retained, &*direct, &*short, &*verified].map(|mesh| {
+        let mut copy = mesh.prepare_readback().unwrap();
+        copy.encode(&mut e).unwrap();
+        copy
+    });
+    submit(&d, &q, e);
+    let [reference, actual, small, staged] = copies
+        .each_mut()
+        .map(|r| r.try_readback().unwrap().unwrap());
+    assert_eq!(actual, reference);
+    assert!(
+        actual[..6].iter().all(|r| r.status == Indexed),
+        "{actual:?}"
+    );
+    assert_eq!(actual[6].status, NoPair);
+    assert_eq!(small[0].status, Capacity);
+    assert_eq!(staged[0].status, Indexed);
+    assert_eq!(staged[6].status, NoPair);
+}

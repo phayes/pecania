@@ -4,18 +4,11 @@ Choose one target edge length per mesh. The [Rust pass](../src/workgroup/gpu/rem
 runs bounded rounds on the GPU. The [WESL functions](../shaders/workgroup/remeshing.wesl)
 let an application use its own bindings and control the same sequence.
 Each mesh stops independently and retains its last accepted state.
-The [serial reference](../tests/support/remesh.rs) runs in double precision
-and measures what [projection](projection.md) alone can guarantee.
-
-```sh
-cargo run --locked --release --example remesh_surface
-cargo test --locked --release --no-default-features --test flat_remesh -- --nocapture --test-threads=1
-```
 
 ## Run from Rust
 
-This snippet starts with a batch uploaded to `gpu` and a storage buffer
-of `vec4f` points. Upload [the constraint arrays](../README.md#mark-vertices-edges-and-faces)
+This snippet starts with a [GPU-built batch](host.md) named `gpu` and a storage buffer
+of `vec4f` points. Upload [the constraint arrays](calling.md#attributes-and-constraints)
 for the current mesh. Omit optional methods for zero masks, one chart or
 projection without sampled distance checks.
 
@@ -57,7 +50,7 @@ counts or the live GPU descriptor after editing.
 | Stop | Action |
 |---|---|
 | `Stationary`, `Budget` | Use the last accepted mesh. The zero-round budget copies the validated input with its derived constraints. |
-| `NeedCapacity` | Use the last accepted mesh or [grow and retry](../examples/remesh_surface.rs). `required_capacity()` includes the blocked split. Preserve any larger existing capacities. |
+| `NeedCapacity` | Use the last accepted mesh or [grow and retry](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/examples/remesh_surface.rs). `required_capacity()` includes the blocked split. Preserve any larger existing capacities. |
 | `Unsafe`, `Deviation`, `SampleLimit` | The trial failed a motion, distance or size check. The previous accepted mesh remains usable, including the input when no trial succeeded. |
 | `BadInput`, `BadReference`, `Stale`, `Resource`, `Exhausted` | Discard the output of this mesh. Check geometry, capture, versions, storage and counters. |
 
@@ -69,8 +62,7 @@ accepted round only. Zero distances carry no accuracy claim when sampling
 was disabled or no round succeeded. A tolerance is checked on trial
 meshes. The fallback input need not satisfy it if the reference differs.
 
-The [example](../examples/remesh_surface.rs) grows one tile and reruns
-from the unchanged inputs with the same capture. To continue from a
+After a capacity refusal, grow the tile and rerun from the unchanged inputs with the same capture. To continue from a
 usable result instead, move all live attributes with the topology,
 publish the relocated positions and bind the new pins, edges and charts.
 Each new pass starts its own counters and vertex ID scope. `vertex_ids()`
@@ -118,13 +110,6 @@ plus preparation after the first round. Sampling adds three dispatches.
 Keep budgets small. In addition to the packed topology copies, the
 pass keeps the working, projected and output positions, IDs, tags and
 per-mesh state. Sampling adds 64 bytes per working face slot.
-
-The [mixed Metal example in the integration test](../tests/support/remeshing.rs)
-includes a refused split, a successful split, explicit and chart-derived
-protected diagonals, and a stretched octahedron. With target 1 and sampled
-limit 0.25 the octahedron retained three rounds, three splits and one flip.
-The two sampled distances were 0.234 and 0.245, with five long edges and
-worst quality 0.807. These match the rounded serial measurements below.
 
 ## One trial per mesh
 
@@ -176,48 +161,6 @@ just over 4/3 produces halves just above 2/3, so neither half immediately
 qualifies for collapse. Relaxation can still move a length across a
 threshold. The budget bounds the work even if edits oscillate.
 
-## What to measure
-
-The [fixtures](../tests/flat_remesh.rs) report minimum, mean and maximum
-length, short and long edge counts, protected violations, area and the
-worst triangle quality. Quality is `4 sqrt(3) area / sum(squared lengths)`,
-with 1 for an equilateral triangle. Recheck connectivity, Euler
-characteristic, components, boundary loops and locks after each round.
-Check for duplicate faces and walk each vertex link as a single directed
-cycle or path independently of the packed topology validator.
-
-| Fixture | Target | Budget | Splits / collapses / flips | Edges outside band | Worst quality |
-|---|---:|---:|---:|---:|---:|
-| Uneven grid with pinned center | 1.1 | 24 | 2 / 2 / 3 | 10 → 2 | 0.203 → 0.783 |
-| Fold with a protected ridge | 1 | 10 | 9 / 0 / 5 | 12 → 1 | 0.856 → 0.761 |
-| Stretched octahedron, projection alone | 1 | 12 | 4 / 2 / 2 | 12 → 1 | 0.948 → 0.791 |
-| Same octahedron, sampled limit 0.25 | 1 | 12 | 3 / 0 / 1 | 12 → 5 | 0.948 → 0.807 |
-
-The octahedron shows why edge length and vertex distance are insufficient.
-All output vertices lie on the original, yet surface area falls from 8.283
-to 4.532. Sample each triangle at its three vertices, three edge midpoints
-and centroid. The largest distance from these samples to the opposite
-surface is 0.339 from output to original and **0.991 from original to
-output**. The reverse direction catches detail lost to a shortcut.
-
-Following [Hu and colleagues' treatment of approximation error as a separate
-constraint](https://www.cs.purdue.edu/homes/bbenes/papers/Hu17TVCG.pdf),
-the checked run rejects a trial if either sampled distance exceeds a
-caller-specified absolute tolerance. A limit of 0.25 keeps three rounds,
-with errors 0.234 and 0.245 and area 7.248. All three step sizes fail on
-the next trial. The test replays the accepted prefix to verify rollback.
-This conservative policy can stop before other acceptable edits are
-exhausted. Seven samples per face can miss a worse point between samples.
-This test gives neither a certified Hausdorff bound nor a self-intersection
-test. Brute-force comparisons in both directions are for small references.
-
-A full-surface nearest query can cross between nearby sheets, even if
-all protected segments retain their endpoints and incident chart labels.
-Use separate source ranges when proximity alone cannot identify the
-intended surface. Compare GPU results by invariants and quality metrics.
-Near-ties in f32, compaction and concurrent edits can change the sequence
-of accepted operations.
-
 ## Select one edit in WESL
 
 The [workgroup selector](../shaders/workgroup/remesh.wesl) reads the
@@ -255,7 +198,7 @@ longest squared side. The dot product must exceed the sum of each error
 times the opposite vector length plus their product. This conservative
 margin grows relative to the normal on thin triangles. It can reject a
 safe near-perpendicular turn. A raw positive f32 dot accepted a reversed
-face on Metal in the [regression fixture](../tests/support/remesh_gpu.rs).
+face on Metal in the [regression fixture](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/support/remesh_gpu.rs).
 
 After committing a split, refresh the bindings and choose again with
 `collapse_short(h, inserted)`, where `inserted` is the new local vertex
@@ -288,20 +231,6 @@ resolves overlapping edit regions before writing. This first selector
 provides a one-winner baseline for later comparisons with concurrent
 edits. Multiple decisions from one snapshot can conflict.
 
-```sh
-cargo test --locked --release --test flat_remesh -- --include-ignored
-```
-
-On Metal the [selection test](../tests/support/remesh_gpu.rs) ran
-101 meshes with 1, 3 and 64 lanes and compared every lane's answer.
-Each phase was probed independently on the input mesh. There were 47
-split choices, 38 collapses and 64 flips. The test reverses vertex row
-order and uses stable IDs whose low 16 bits run in the opposite order.
-It checks equal scores, bounds on both sides of each threshold, a
-near-neutral diagonal, a midpoint representable only in f64 and a
-retired ID inside the live prefix. A short mark array refuses just
-the affected mesh, even if only spare capacity is missing.
-
 ## Apply a topology trial in WESL
 
 Run the [topology trial](../shaders/workgroup/remesh_trial.wesl) on a
@@ -312,7 +241,7 @@ relax and project the resulting vertices, check the new faces and decide
 whether to publish the trial.
 
 Use the [consumer shader](../tests/shaders/flat_remesh_trial.wesl) and
-[Metal test](../tests/support/remesh_trial.rs) as a pair. Use one
+[Metal test](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/support/remesh_trial.rs) as a pair. Use one
 workgroup per mesh with at least one scratch word per lane. Submit the
 following dispatches in order, keeping the same buffers and exclusive
 access to each working mesh. No CPU decisions or readbacks are needed
@@ -388,7 +317,7 @@ topology trial, use the [motion pass](../shaders/workgroup/remesh_motion.wesl)
 to decide whether the updated topology and new positions can be used
 together. The [consumer shader](../tests/shaders/flat_remesh_motion.wesl)
 shows the dispatches and bindings. It pairs with the
-[Metal test](../tests/support/remesh_motion.rs).
+[Metal test](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/support/remesh_motion.rs).
 
 1. Initialize one 64-byte `Evaluation` per mesh from the completed
    `Trial` and the original `SurfaceReport`. Use `projected_trial(t, s)`
@@ -446,3 +375,5 @@ face and squaring tiny distances to zero. Identical ordered triangles
 have zero error. Other comparisons remain subject to f32 rounding.
 The sample set can miss
 surface detail. In particular, a pass does not certify a Hausdorff bound.
+
+See the [WESL regression tests](../tests/niffer/flat_adapt.test.wesl).

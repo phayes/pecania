@@ -1,5 +1,4 @@
 fn main() {
-    println!("cargo:rerun-if-changed=runtime_shaders");
     println!("cargo:rerun-if-changed=wesl.toml");
     println!("cargo:rerun-if-changed=shaders");
 
@@ -20,54 +19,11 @@ fn main() {
         .build_artifact()
         .expect("emit MOPMesh shader package");
 
-    // Link each runtime shader to WGSL in `OUT_DIR`.
-    let patch = [
-        "fill",
-        "face_vertices",
-        "vertex_faces",
-        "face_centroids",
-        "face_normals",
-        "face_areas",
-        "vertex_normals",
-        "boundary",
-        "reduce",
-        "smooth",
-        "edge_flip",
-        "cavity_rounds",
-        "cavity_migrate",
-        "cross_patch_flip",
-        "flip_selected",
-        "scan",
-        "edges",
-        "vertex_neighbors",
-        "build_elements",
-        "build_connectivity",
-        "build_patch_members",
-        "build_patch_rows",
-        "build_patch_local",
-        "build_arena",
-        "build_split",
-        "radix_sort",
-        "baseline_face_vertices",
-        "baseline_edges",
-        "baseline_face_neighbors",
-    ];
-    let enabled = |feature| std::env::var_os(feature).is_some();
-    let runtime = patch
-        .into_iter()
-        .filter(|_| enabled("CARGO_FEATURE_PATCH_GPU"))
-        .chain(
-            ["nibe_link", "flat_flip"]
-                .into_iter()
-                .filter(|_| enabled("CARGO_FEATURE_WORKGROUP_GPU")),
-        )
-        .map(|name| {
-            (
-                name.to_owned(),
-                format!("package::runtime_shaders::{name}"),
-                false,
-            )
-        });
+    if std::env::var_os("CARGO_FEATURE_WORKGROUP_GPU").is_none() {
+        return;
+    }
+
+    // Only the optional host bindings embed linked WGSL.
     let kernels = [
         "validate",
         "summary",
@@ -141,7 +97,6 @@ fn main() {
         "curvature",
     ]
     .into_iter()
-    .filter(|_| enabled("CARGO_FEATURE_WORKGROUP_GPU"))
     .map(|name| {
         (
             format!("flat_{name}"),
@@ -184,7 +139,7 @@ fn main() {
         )
     });
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    let mut shaders = String::from("&[\n");
+    let mut shaders = Vec::new();
     let variants: &[(&str, &str, &[&str])] = &[
         (
             "verify_indexed",
@@ -203,14 +158,6 @@ fn main() {
             "one_wide_subgroups",
             "one",
             &["optional_weights", "wide_split", "subgroups"],
-        ),
-        ("cells", "one", &["bench_cells"]),
-        ("cells_wide", "one", &["bench_cells", "wide_split"]),
-        ("cells_subgroups", "one", &["bench_cells", "subgroups"]),
-        (
-            "cells_wide_subgroups",
-            "one",
-            &["bench_cells", "wide_split", "subgroups"],
         ),
         ("corefine_first", "corefine", &["compact_first"]),
         ("corefine_retry", "corefine", &["wide_split", "retry_dense"]),
@@ -345,20 +292,14 @@ fn main() {
             &["deferred_quality", "wide_split"],
         ),
     ];
-    let extra = variants
-        .iter()
-        .filter(|_| enabled("CARGO_FEATURE_WORKGROUP_GPU"))
-        .filter(|(name, _, _)| {
-            !name.starts_with("cells") || enabled("CARGO_FEATURE_WORKGROUP_BENCH")
-        })
-        .map(|(name, kernel, _)| {
-            (
-                format!("flat_prepared_{name}"),
-                format!("package::shaders::kernels::prepared_{kernel}"),
-                false,
-            )
-        });
-    for (name, path, read_only) in runtime.chain(kernels).chain(extra) {
+    let extra = variants.iter().map(|(name, kernel, _)| {
+        (
+            format!("flat_prepared_{name}"),
+            format!("package::shaders::kernels::prepared_{kernel}"),
+            false,
+        )
+    });
+    for (name, path, read_only) in kernels.chain(extra) {
         let mut resolver = wesl::resolver::StandardResolver::new(".");
         for package in [&nibe_gpu::nibe_gpu::PACKAGE, &workgroup::workgroup::PACKAGE] {
             resolver.add_package(package);
@@ -400,11 +341,9 @@ fn main() {
         let file = format!("{name}.wgsl");
         std::fs::write(out.join(&file), compiled.to_string())
             .expect("write compiled runtime shader");
-        shaders.push_str(&format!("    ({file:?}, include_str!({file:?})),\n"));
+        shaders.push(file);
     }
-    // Embed exactly this build's sources in the portability test. It must
-    // still test the same bytes if the binary moves or OUT_DIR is reused.
-    shaders.push_str("]\n");
-    std::fs::write(out.join("runtime_shaders.rs"), shaders)
-        .expect("write runtime shader inventory");
+    // A reused OUT_DIR may contain retired variants. Expose only the files
+    // linked in this build to the external validator.
+    std::fs::write(out.join("kernels.txt"), shaders.join("\n")).expect("write kernel inventory");
 }

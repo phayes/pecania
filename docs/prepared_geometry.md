@@ -1,15 +1,18 @@
-# Phase 3.6a. Prepared geometry
+# Prepared geometry
 
-**BLUF.** Capture a surface once and let each consumer request the
+The [WESL test](../tests/niffer/flat_spatial.test.wesl) captures two triangles,
+builds an index, and compares indexed and linear queries.
+
+Capture a surface once and let each consumer request the
 capabilities it needs. A ray picker can use an open mesh. A Boolean
 cutter needs solid classification. A smooth blend can ask for signed
 distance at individual points. All three can reuse the same triangle
 data and spatial index.
 
-This guide covers [3.6a](../ROADMAP.md#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
+This guide covers [3.6a](../ROADMAP.md#what-to-work-on-next)
 and the [3.5c reference surface](projection.md). See the
-[Metal measurements](prepared_benchmark.md) for when to add an index.
-The [phase plan](roadmap_mopmesh_sdf.md) covers cutting and extraction.
+[Metal measurements](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/prepared_benchmark.md) for when to add an index.
+The [phase plan](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_mopmesh_sdf.md) covers cutting and extraction.
 
 ## Query a snapshot
 
@@ -55,11 +58,11 @@ The [application shader](../examples/shaders/workgroup_prepared.wesl)
 shows how to use the buffers without reading back. Compile with
 [strict Metal math](numerical_contract.md).
 
-The [GPU checks](../tests/flat_prepared.rs) compare the BVH with a
+The [original GPU checks](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/flat_prepared.rs) compared the BVH with a
 scan and a double-precision reference. They cover skipped faces, ties,
 an exact limit, nonzero offsets, stale jobs and a failed recapture.
 The index uses equal keys in face order. See [solid queries](solid_queries.md)
-for containment and signing, and the [benchmark](prepared_benchmark.md)
+for containment and signing, and the [benchmark](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/prepared_benchmark.md)
 for experimental build orders and snapshot layouts.
 
 ### Refresh after moving vertices
@@ -92,7 +95,7 @@ For current geometry, compare `report.matches(&live_desc, positions)`
 or WESL `snapshot_matches` using the latest position report and live
 descriptor **for the same mesh and allocation**. An old generation
 fails even if the topology revision is unchanged. Check the requested
-epoch separately. [The GPU test](../tests/support/prepared_refit.rs)
+epoch separately. [The GPU test](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/support/prepared_refit.rs)
 compares node words with a full rebuild across ten captures and checks
 that unrelated meshes in the batch can still refit.
 
@@ -175,7 +178,7 @@ face ID in a newly compacted mesh.
 
 ## Compare snapshot layouts
 
-The public layout keeps expanded triangles. The [indexed trial](prepared_benchmark.md#isolate-the-representation)
+The public layout keeps expanded triangles. The [indexed trial](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/prepared_benchmark.md#isolate-the-representation)
 uses a 16-byte row per face (three vertex IDs and flags) and shared
 16-byte position rows copied at capture time. It saves space at
 the cost of slower nearest queries. See the [three-mesh-bvh WebGPU accessors](https://github.com/gkjohnson/three-mesh-bvh/blob/master/WEBGPU_API.md).
@@ -350,7 +353,7 @@ per-query results separate from per-mesh preparation status.
 Distinguish bounding-box overlap, actual surface intersection and solid
 overlap. A fully enclosed cutter can have zero crossing pairs and still
 remove material. Keep two-mesh cuts and labels in a separate
-[prepared pair](roadmap_mopmesh_sdf.md#36d-region-classification-and-direct-mesh-booleans)
+[prepared pair](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_mopmesh_sdf.md#36d-region-classification-and-direct-mesh-booleans)
 so a fixed operand is reusable with different cutters.
 
 Bound traversal, pair counts and output storage. Report incomplete work
@@ -359,7 +362,7 @@ meshes usable and allow a retry with larger buffers.
 
 ### Optional preparation for tolerant cuts
 
-For the [3.6d experiment](roadmap_mopmesh_sdf.md#tolerance-aware-direct-booleans),
+For the [3.6d experiment](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_mopmesh_sdf.md#tolerance-aware-direct-booleans),
 compare on-demand refinement against preparing coarser meshes for repeated
 cuts. Keep the full snapshot. Try separate buffers for coarse triangles,
 their source patch IDs, conservative deviation bounds and local feature
@@ -391,7 +394,7 @@ version lacks the BVH modules.
   Make a conservative box for each usable source triangle. Preserve the
   mesh-local face ID in each `BvhItem` even when sorting. Use separate
   item and node ranges and a `bvh_view` per mesh.
-- Use equal keys in face order. The [benchmark](prepared_benchmark.md#separate-tree-construction-from-job-order)
+- Use equal keys in face order. The [benchmark](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/prepared_benchmark.md#separate-tree-construction-from-job-order)
   compares sorting on unsigned
   Morton keys from `bvh_item` using one scene box per mesh. MOPMesh
   supplies ordering, storage, dispatches and the mapping back to faces.
@@ -429,14 +432,14 @@ version lacks the BVH modules.
   query that tightens the upper bound would discard later crossings.
   MOPMesh owns triangle tests, shared-edge and vertex rules, cavity
   orientation and explicit on-surface or unresolved results.
-  [Topology inspection](../README.md#inspect-surface-topology) alone
+  [Topology inspection](../examples/shaders/workgroup_inspection.wesl) alone
   cannot establish a nondegenerate, consistently oriented solid without
   self-intersections.
 - Reproduce Nibe's [Metal endpoint cases](https://github.com/phayes/nibe/blob/97f8c66/docs/known_issues.md#metal-bvh-endpoint-hits)
   on each target compiler and GPU. With strict Metal math on the
   pinned fork, both constant-value controls still produced ID 0
   instead of 3, including with nodes read from storage. The [MOPMesh
-  tests](../tests/flat_prepared.rs) compute distances from captured
+  tests](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/flat_prepared.rs) compute distances from captured
   triangles and pass the inclusive-limit and tie checks. This does
   not resolve the constant-value issue. Check grazing rays, ties,
   empty trees and nonzero offsets.
@@ -448,8 +451,8 @@ The [solid preparation pass](solid_queries.md) combines topology
 inspection, [triangle contacts](triangle_contact.md#check-a-whole-capture)
 and per-face orientation checks in the context of all nested shells.
 
-1. Reuse [topology inspection](../README.md#inspect-surface-topology)
-   and [component labels](../README.md#label-connected-components).
+1. Reuse [topology inspection](../examples/shaders/workgroup_inspection.wesl)
+   and [component labels](../examples/shaders/workgroup_components.wesl).
    Report boundaries and invalid fans. Require a closed, consistently
    wound manifold for solid queries.
 2. Check nonfinite coordinates, repeated positions within a face,
@@ -458,13 +461,13 @@ and per-face orientation checks in the context of all nested shells.
 3. Enumerate self-overlap candidates once per unordered pair. Exclude
    the expected shared vertex or edge from the contact test. Still
    detect adjacent triangles overlapping beyond that shared feature.
-   Share triangle contact tests with [3.6b](roadmap_mopmesh_sdf.md#36b-robust-intersection-predicates-and-constructions).
+   Share triangle contact tests with [3.6b](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_mopmesh_sdf.md#36b-robust-intersection-predicates-and-constructions).
 4. Check component orientation against nesting, including shells around
    cavities. Return affected feature IDs and distinguish an unchecked
    property from one that passed. Allow explicitly trusted input, and
    record which properties the caller supplied.
 
-The intersection tests use a small all-pairs CPU reference.
+The original intersection tests used a small all-pairs CPU reference.
 The GPU diagnostics need only contact decisions. Phase 3.6b adds
 construction and ordering, then 3.6c builds the curves and splits faces.
 
@@ -473,7 +476,7 @@ construction and ordering, then 3.6c builds the curves and splits faces.
 The [current classifier](solid_queries.md#crossing-rule) uses exact
 projected edge signs and symbolic tie breaking. Use the same call
 for containment and signed distance. See the [pseudonormal
-comparison](solid_queries.md#compare-nearest-feature-signs).
+comparison](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/solid_queries.md#compare-nearest-feature-signs).
 
 For a point, find the closest surface feature and distance. Return zero
 on the boundary, negative inside and positive outside. Specify the
@@ -496,7 +499,7 @@ Direct cuts still need their own coplanar and contact rules.
 **Example.** To blend a prepared mesh with an analytic sphere, evaluate
 both distances at each requested point in a common coordinate frame.
 Apply Nibe's smooth union and pass that value to the
-[extractor](roadmap_mopmesh_sdf.md#36e-compare-surface-extractors).
+[extractor](https://github.com/phayes/mopmesh/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_mopmesh_sdf.md#36e-compare-surface-extractors).
 Test batched queries and a custom WESL evaluator. Count the actual
 samples and temporary storage. Extraction may visit every grid point,
 but it need not retain a separate volume of distances for the mesh.
@@ -506,7 +509,7 @@ Persistent mesh-to-SDF baking remains unscheduled.
 
 An unchanged capture stays valid for queries about the original geometry.
 A query about the **current** mesh must also match mesh identity, topology
-revision, live counts and the [position buffer and generation](../README.md#smooth-a-surface-and-refresh-vertex-normals).
+revision, live counts and the [position buffer and generation](../examples/shaders/workgroup_smooth.wesl).
 Associate every optional buffer and result with a capture generation.
 
 | Change | Required action |
@@ -517,23 +520,3 @@ Associate every optional buffer and result with a capture generation.
 | Relocate a live buffer | Rebind and verify identity and generation. A separately retained original snapshot stays usable |
 | Change rigid instance placement | Transform queries to local space. Recompute a prepared pair if its relative placement changed |
 | Change only UVs or materials | Keep geometry queries and refresh attribute sources before transfer |
-
-## Acceptance checks
-
-- **Surface queries.** Compare the indexed path to the 3.5c scan and its
-  [independent reference](../tests/support/closest.rs). Cover empty and
-  singleton trees, tied IDs, spare rows, invalid inputs and multiple
-  meshes. Confirm that projection on an open sheet needs no solid data.
-- **Solid queries.** Check a box against analytic distances, including
-  face, edge and vertex regions. Compare concave solids, disjoint shells
-  and a cavity with independent CPU classifications. Test reversed
-  winding, an open seam, self-intersections and unresolved contacts.
-- **Consumers.** Run a Rust batch and a downstream WESL consumer. Repeat
-  after edits, growth and recapture. Compare refit with rebuild. Force a
-  short buffer in one mesh and verify its neighbors and the retry.
-  [The growth test](../tests/support/prepared_refit.rs) queries the
-  original neighbor again after a reallocation and a larger face limit.
-- **Cost.** [Measure preparation time](prepared_benchmark.md) and retained bytes by capability,
-  peak scratch, cold and repeated query time, and the number of queries
-  needed to recover the cost of indexing. Include Metal endpoint cases
-  and the observed limits of each tested backend.

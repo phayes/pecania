@@ -1,5 +1,0 @@
-mode,run,rounds,refused_snaps,faces,wall_median_ms,verify_median_ms,edit_total_median_ms,check_median_ms
-exact,1,8,0,1356,391.216,143.116,0.000,159.735
-retry,1,8,4,1356,529.885,143.196,1.996,291.981
-exact,2,8,0,1356,393.542,142.309,0.000,158.116
-retry,2,8,4,1356,536.604,142.793,2.013,290.577

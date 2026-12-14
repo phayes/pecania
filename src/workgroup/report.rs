@@ -141,7 +141,7 @@ impl ValidationReport {
         (row != INVALID).then_some(row)
     }
 
-    /// First topology fault in CPU precedence order. Refusal and a lack
+    /// First topology fault in diagnostic order. Refusal and a lack
     /// of scratch report no row faults. Check [Self::status] separately.
     pub fn first_fault(&self) -> Option<(FaultKind, u32)> {
         FaultKind::ALL
