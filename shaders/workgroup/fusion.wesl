@@ -11,6 +11,10 @@ import super::cuts::{Cuts,construct_candidates};
 import super::split_face::Splits;
 import super::corefine::{RefinementReport,split_intersections};
 import super::verify_split::{Links,verify_faces};
+@if(bench_table_borrow)
+import super::graph_table::borrowed;
+@if(bench_table_trace)
+import super::graph_table::traffic_counts;
 import super::classification::{ClassificationReport,classify_faces,Sides,CLASSIFIED};
 import super::selection::{Selection,select_classified};
 @if(bench_first_only)
@@ -33,6 +37,10 @@ public struct Result {
     mesh: BooleanReport,
 }
 
+@if(bench_table_borrow)
+alias LinkArg=u32;
+@if(!bench_table_borrow)
+alias LinkArg=Links;
 alias Jobs = ptr<storage,array<PairJob>,read>;
 alias Features = ptr<storage,array<FaceFeatures>,read>;
 alias Words = ptr<storage,array<u32>,read_write>;
@@ -51,7 +59,7 @@ var<workgroup> result: Result;
 @if(fused_boolean)
 public fn prepare_pair(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Surface,
         features: Features, nodes: Nodes, checks: Solids, limits: PairLimits,
-        ids: Candidates, cuts: Cuts, faces: Splits, links: Links,
+        ids: Candidates, cuts: Cuts, faces: Splits, links: LinkArg,
         labels: Words, temp: Scratch, sides: Sides, ctx: WorkgroupContext) -> Pair {
     let count = arrayLength(jobs);
     let found = pair_candidates(index,jobs,surfaces,triangles,nodes,checks,limits,ids,ctx);
@@ -68,12 +76,26 @@ public fn prepare_pair(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Su
     if ctx.index == 0u { result.pair.refinement = split; }
     storageBarrier();
     let split_report = workgroupUniformLoad(&result.pair.refinement);
-    let verified = verify_faces(index,count,surfaces,split_report,faces,links,true,true,ctx);
+    // The storage barrier above ends every lane's table ownership.
+    @if(bench_table_borrow) let verifier_links=&borrowed;
+    @if(!bench_table_borrow) let verifier_links=links;
+    let verified = verify_faces(index,count,surfaces,split_report,faces,verifier_links,true,true,ctx);
     @if(bench_narrow_stats) let contacts=report();
     if ctx.index == 0u { result.pair.refinement = verified; }
     storageBarrier();
     let verified_report = workgroupUniformLoad(&result.pair.refinement);
-    let classified = classify_faces(index,count,surfaces,verified_report,faces,links,labels,temp,sides,ctx);
+    let classified = classify_faces(index,count,surfaces,verified_report,faces,verifier_links,labels,temp,sides,ctx);
+    @if(bench_table_trace) {
+        // Untimed diagnostics use the expired classification scratch.
+        storageBarrier();
+        let words=arrayLength(temp)/max(count,1u);
+        if index<count && ctx.index<words/4u {
+            let values=traffic_counts();
+            for(var i=0u;i<4u;i++){
+                atomicStore(&(*temp)[index*words+4u*ctx.index+i],values[i]);
+            }
+        }
+    }
     @if(bench_narrow_stats) {
         // This single-job diagnostic owns temporary classification
         // storage only after all lanes have finished using it.
@@ -154,7 +176,7 @@ public fn select_pair(index: u32, count: u32, surfaces: Prepared,
 @if(fused_boolean)
 public fn mesh_boolean(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Surface,
         features: Features, nodes: Nodes, checks: Solids, limits: PairLimits,
-        ids: Candidates, cuts: Cuts, faces: Splits, links: Links, labels: Words,
+        ids: Candidates, cuts: Cuts, faces: Splits, links: LinkArg, labels: Words,
         temp: Scratch, sides: Sides, selection: Selection, origins: Origins, scratch: Scratch,
         positions: Positions, indices: Words, counts: Counts, ctx: WorkgroupContext) -> Result {
     @if(!bench_first_only)

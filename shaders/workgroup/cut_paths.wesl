@@ -1,3 +1,7 @@
+@if(!bench_trial_index || bench_index_audit)
+import super::arrangement::{entry,store_entry};
+@if(bench_device_table)
+import super::graph_table::clear_table;
 // The open transverse case. Each boundary interval lies in one cell
 // and every cut path is traversed twice, in opposite directions.
 // Recover the original lexicographic diagonals without a table of
@@ -476,6 +480,7 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
     let n = (*p).n;
     // Separately inject an unsupported path before any cell is built.
     @if(bench_shared_branches) if n==5u {return false;}
+    @if(bench_table_general) if n>3u {return false;}
     if n < 5u || n > VERTICES || !(*grid).enabled { return false; }
     @if(bench_edge_lists) var edge_points: vec3u;
     var boundary = 7u;
@@ -698,9 +703,9 @@ fn install(g: ptr<function,Graph>, pieces: ptr<function,Pieces>,
     }
     @if(!bench_trial_index || bench_index_audit) {
         let ref_id = (id+1u) << 5u;
-        (*g).left[VERTICES*i+j] = ref_id | k;
-        (*g).left[VERTICES*j+k] = ref_id | i;
-        (*g).left[VERTICES*k+i] = ref_id | j;
+        store_entry(g,VERTICES*i+j,ref_id | k);
+        store_entry(g,VERTICES*j+k,ref_id | i);
+        store_entry(g,VERTICES*k+i,ref_id | j);
     }
     (*pieces).triangles[id] = vec4u(i,j,k,0u);
 }
@@ -713,7 +718,7 @@ fn consistent(g: ptr<function,Graph>, pieces: ptr<function,Pieces>,
     for (var i = 0u; i < n; i++) {
         for (var j = i+1u; j < n; j++) {
             let pair = lookup(index,pieces,i,j);
-            if any(pair != vec3u((*g).left[VERTICES*i+j],(*g).left[VERTICES*j+i],0u)) {
+            if any(pair != vec3u(entry(g,VERTICES*i+j),entry(g,VERTICES*j+i),0u)) {
                 return false;
             }
         }
@@ -729,6 +734,7 @@ public fn repair_paths(p: ptr<function,Patch>, g: ptr<function,Graph>,
     var cell: Cell;
     cell.axis = axis;
     cell.sign = sign;
+    @if(bench_device_table) {clear_table();}
     @if(bench_repair_capture) { begin_repair((*p).n,pieces); }
     @if(bench_trial_index) var index: Index;
     @if(bench_index_audit || bench_force_index) { (*g).repairs = 1u; }
@@ -754,8 +760,8 @@ public fn repair_paths(p: ptr<function,Patch>, g: ptr<function,Graph>,
                     (*g).edges[u] &= ~(1u << v);
                 }
                 let j = (*g).order[v];
-                @if(!bench_trial_index) let a = (*g).left[VERTICES*i+j];
-                @if(!bench_trial_index) let b = (*g).left[VERTICES*j+i];
+                @if(!bench_trial_index) let a = entry(g,VERTICES*i+j);
+                @if(!bench_trial_index) let b = entry(g,VERTICES*j+i);
                 @if(bench_trial_index) var pair = lookup(&index,pieces,i,j);
                 @if(bench_force_index)
                 if (*g).repairs > 1u && pair.x != 0u {
@@ -790,8 +796,8 @@ public fn repair_paths(p: ptr<function,Patch>, g: ptr<function,Graph>,
                 let prior = min(quality(xyz,i,j,k),quality(xyz,j,i,l));
                 if min(quality(xyz,k,l,j),quality(xyz,l,k,i)) <= prior { continue; }
                 @if(!bench_trial_index || bench_index_audit) {
-                    (*g).left[VERTICES*i+j] = 0u;
-                    (*g).left[VERTICES*j+i] = 0u;
+                    store_entry(g,VERTICES*i+j,0u);
+                    store_entry(g,VERTICES*j+i,0u);
                 }
                 @if(bench_trial_index) {
                     let first = (a >> 5u)-1u;

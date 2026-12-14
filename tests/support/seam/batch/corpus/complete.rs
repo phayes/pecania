@@ -933,3 +933,89 @@ fn span_link() {
     .validate(&ir)
     .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
 }
+
+#[test]
+fn device_table_link() {
+    for wide in [false, true] {
+        let mut reference = None;
+        for variant in 0..5 {
+            let mut flags = vec![
+                "fused_boolean",
+                "deferred_quality",
+                "packed_split",
+                "path_split",
+                "local_links",
+                "fine_cut_ranges",
+                "ranked_ears",
+                "boundary_order",
+            ];
+            if wide {
+                flags.push("wide_split");
+            }
+            if variant != 0 {
+                flags.extend(["bench_device_table", "bench_table_trace"]);
+                if variant >= 3 {
+                    flags.push("bench_table_borrow");
+                }
+                if variant % 2 == 0 {
+                    flags.push("bench_table_striped");
+                }
+            }
+            let code = app::shader_features(
+                concat!(env!("CARGO_MANIFEST_DIR"), "/examples/shaders"),
+                "workgroup_fused",
+                &flags,
+            );
+            let ir = naga::front::wgsl::parse_str(&code)
+                .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            )
+            .validate(&ir)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
+            let mut count = 0;
+            for (_, t) in ir.types.iter() {
+                let naga::TypeInner::Struct { members, span } = &t.inner else {
+                    continue;
+                };
+                if !members
+                    .iter()
+                    .any(|m| m.name.as_deref() == Some("barriers"))
+                {
+                    continue;
+                }
+                count += 1;
+                let has = members.iter().any(|m| m.name.as_deref() == Some("left"));
+                assert_eq!(has, variant == 0);
+                let bytes = if wide { 4096 } else { 2304 };
+                if variant == 0 {
+                    reference = Some(*span);
+                } else {
+                    assert_eq!(Some(*span + bytes), reference);
+                }
+                println!("GRAPH_BYTES,{wide},{variant},{span}");
+            }
+            assert_eq!(count, 1);
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, disjoint device tables per lane including scratch setup"]
+fn device_table_pairs() {
+    compare_ranked(
+        "DEVICE_PAIR",
+        &[
+            &[],
+            &["bench_device_table"],
+            &["bench_device_table", "bench_table_striped"],
+            &["bench_device_table", "bench_table_borrow"],
+            &[
+                "bench_device_table",
+                "bench_table_borrow",
+                "bench_table_striped",
+            ],
+        ],
+    );
+}

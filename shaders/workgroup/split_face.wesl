@@ -509,7 +509,10 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
             @if(bench_shared_trace) { out.reserved=2u; }
             if checked_cells(&out,&direct,axis,sign) {
                 @if(bench_shared_trace) { out.reserved=1u; }
-                return out;
+                // The stress control also runs the original order and
+                // repair on every eligible row, including this success.
+                @if(!bench_table_force && !bench_table_single) {return out;}
+                @if(bench_table_single) if p.n!=31u {return out;}
             }
             p.original_order=true;
         } else {
@@ -608,6 +611,8 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
             }
             out.pieces[i] = v;
         }
+        @if(bench_table_force) if initial && !shared_cell && p.n>=5u {fault=7u;}
+        @if(bench_table_single) if initial && !shared_cell && p.n==31u {fault=7u;}
         @if(bench_ear_exhaust) if p.n == 31u { fault = 7u; }
         // Send the first accepted selection through repair and retry.
         @if(bench_edge_retry_fault && bench_ear_retry) if attempt<2u {fault=7u;}

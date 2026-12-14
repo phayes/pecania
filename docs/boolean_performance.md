@@ -2831,3 +2831,140 @@ step adds around a millisecond. Parallelizing only this row leaves
 the others on the critical path. The complete retry cost on the
 second run is small. Separating scratch might still speed up the
 first walk by reducing lane-local storage.
+
+### Place the full sign and repair table in device storage
+
+The ranked walk usually finishes before it needs a sign table.
+The hypothesis was that a large private array might still affect
+compiled code on the successful path. All variants retain the same
+32-bit directed entries, order and arithmetic. The private control
+and the alternatives use the same entry functions. Both general
+arrangement and incident-triangle repair start by clearing the
+entire selected table in the device variants. A successful first
+walk never clears it.
+
+`device_table_link` validates ten linked shaders and checks the
+members and size of the graph type in Naga. The compact graph went
+from 2,784 to 480 bytes, the wide graph from 4,736 to 640. There
+is no remaining private table in that type. These sizes describe IR
+data structures. The standalone Metal compiler toolchain was absent
+and the wgpu timing interface exposed no register, spill, occupancy
+or physical traffic counters. Neither the size change nor a timing
+difference establishes a change in spills.
+
+The new storage binding needs a limit of 21 for the preparation
+entry point. At 256 lanes each pair reserves 589,824 bytes compact
+or 1,048,576 wide. Contiguous placement keeps a lane's words
+together. Striped placement puts consecutive lanes at the same
+entry together. The borrowed alternative uses the existing neighbor
+binding before verification. Stripes there preserve one writer for
+each vector by interleaving groups of four words. The storage
+barrier after split transfers ownership. A wide pair needs 1,111
+neighbor rows. This fixture has 2,150 (2,029,600 bytes). Separate
+scratch still works on smaller inputs and with one placeholder
+neighbor in the experimental single-selection path.
+
+`device_table_guards` forces the general arrangement on 12 affected
+faces in each of two live, reversed box jobs after a stale job. In
+both modes and layouts the separate table, prefilled with poison
+and used twice, matched the private control. A buffer one word short
+refused the last slot before writing it while preserving the other
+two. Borrowing on this small pair refused both live slots and left
+neighbor storage untouched. `device_table_early` used its one-row
+placeholder and matched all four single selections with dedicated
+storage. Subtraction medians over 16 samples were 5.01 ms private
+and 5.05 for both device layouts. This is the limited single-choice
+experiment without independent verification.
+
+The untimed trace counts calls to table accessors before optimization.
+On the ordinary ranked pair one face retried but the second walk
+succeeded without any table access. Separated operands also left
+every poisoned word untouched. Forcing repair of all 187 affected
+faces initialized 765,952 bytes per pair. The shader requested 6,838
+word reads and 198,573 word writes including initialization. These
+are 27,352 and 794,292 logical bytes. Fresh allocations can also
+incur implicit initialization costs. Timing includes setup, dispatch
+and report readback. No scratch is allocated for later selections.
+
+Forcing just the 31-corner retry caused a single table initialization,
+404 reads and 1,551 writes. The full- and single-repair controls discard
+the first walk on those faces, take the original order and force the
+repair attempt. Compare placement **within** each stress case, since
+forcing the choice of diagonals changes the geometry.
+
+Three `device_table_pairs` runs matched live indexed results, cuts,
+links, labels and reports. Wall medians in ms, 16 samples per entry,
+rotating order and reversing it in the second block. A host rebuild
+overlapped the end of the first run. The second run had no concurrent
+build. Across runs individual Fast four-output outliers reached
+30.65 ms and Verified four reached 38.06 ms.
+
+| Table | Fast one | Fast four | Verified one | Verified four |
+|---|---|---|---|---|
+| Private | 8.56 / 8.59 / 8.56 | 9.55 / 9.59 / 9.49 | 15.42 / 15.41 / 15.54 | 16.41 / 16.37 / 16.28 |
+| Separate | 8.44 / 8.38 / 8.57 | 9.33 / 9.36 / 9.49 | 15.47 / 15.49 / 15.38 | 16.49 / 16.28 / 16.35 |
+| Striped | 8.37 / 8.48 / 8.44 | 9.47 / 9.55 / 9.30 | 15.64 / 15.33 / 15.33 | 16.43 / 16.27 / 16.39 |
+| Borrowed | 8.48 / 8.47 / 8.44 | 9.50 / 9.43 / 9.46 | 15.48 / 15.36 / 15.28 | 16.43 / 16.26 / 16.28 |
+| Borrowed striped | 8.55 / 8.47 / 8.55 | 9.44 / 9.48 / 9.31 | 15.61 / 15.38 / 15.35 | 16.42 / 16.23 / 16.26 |
+
+Batch medians below are for **the entire batch** of independent jobs
+using the same prepared operands with fresh pair and result storage.
+Time includes a blocking read of reports, witnesses and counts. Use
+16 samples at one job, six at each larger count, reversing the order.
+The comparison also reads all live records outside the timer twice,
+including reversed or refused slots in the separate guard test.
+Zero uses separated operands. Single forces repair only at 571.
+Normal and forced use all unmodified and all forced decisions
+respectively. At 1,984 bytes per face × 2,150 faces, 31 pairs is
+the limit of a 128 MiB binding. This is the largest measured batch.
+It does not establish a hardware saturation limit.
+
+| Mode | Case | Pairs | Private | Separate | Striped | Borrowed |
+|---|---|---:|---:|---:|---:|---:|
+| Fast | zero | 1 | 2.60 | 2.55 | 2.56 | 2.52 |
+| Fast | zero | 8 | 6.81 | 7.00 | 6.84 | 6.87 |
+| Fast | zero | 16 | 13.12 | 12.85 | 12.25 | 12.94 |
+| Fast | normal | 1 | 8.55 | 8.55 | 8.52 | 8.52 |
+| Fast | normal | 8 | 19.28 | 19.37 | 19.27 | 19.22 |
+| Fast | normal | 16 | 22.44 | 22.31 | 22.66 | 22.23 |
+| Fast | normal | 24 | 24.72 | 25.35 | 25.27 | 24.50 |
+| Fast | normal | 31 | 27.74 | 28.16 | 28.05 | 27.42 |
+| Fast | single | 1 | 11.81 | 11.70 | 11.83 | 12.07 |
+| Fast | single | 8 | 26.00 | 25.92 | 26.66 | 26.70 |
+| Fast | single | 16 | 28.90 | 28.92 | 29.07 | 29.14 |
+| Fast | forced | 1 | 15.41 | 15.50 | 15.44 | 15.72 |
+| Fast | forced | 8 | 33.64 | 33.71 | 33.07 | 34.16 |
+| Fast | forced | 16 | 35.82 | 36.29 | 36.32 | 36.26 |
+| Verified | zero | 1 | 5.81 | 5.85 | 5.77 | 5.74 |
+| Verified | zero | 8 | 13.89 | 14.30 | 14.06 | 13.90 |
+| Verified | zero | 16 | 16.95 | 17.77 | 17.28 | 16.80 |
+| Verified | normal | 1 | 15.42 | 15.34 | 15.29 | 15.22 |
+| Verified | normal | 8 | 34.25 | 34.55 | 34.51 | 34.29 |
+| Verified | normal | 16 | 37.38 | 37.59 | 37.55 | 37.24 |
+| Verified | normal | 24 | 40.63 | 41.13 | 41.26 | 40.57 |
+| Verified | normal | 31 | 42.40 | 44.24 | 43.93 | 42.96 |
+| Verified | single | 1 | 18.77 | 18.80 | 18.83 | 19.01 |
+| Verified | single | 8 | 42.37 | 42.33 | 43.16 | 42.43 |
+| Verified | single | 16 | 44.15 | 44.21 | 44.64 | 44.11 |
+| Verified | forced | 1 | 21.94 | 22.07 | 22.04 | 22.34 |
+| Verified | forced | 8 | 48.27 | 48.10 | 48.53 | 48.80 |
+| Verified | forced | 16 | 51.09 | 51.52 | 51.70 | 52.14 |
+
+The table uses the separate repeat without a concurrent build for
+single and for 24 and 31 pairs. In the initial peak run 31 Fast jobs
+took 27.76 ms private vs 27.27 borrowed and Verified 42.98 vs
+42.18. The repeat ranged from 26.98 to 28.03 vs 26.84 to 28.66
+in Fast, 42.04 to 42.95 vs 42.48 to 44.90 in Verified. The build
+overlapped the first single-repair comparison, where Fast wall
+ranges spanned 11.57 to 24.95 ms. On the repeated early selection
+the private and two separate layouts took 5.11, 5.06 and 5.05 ms.
+
+Keep private placement. There was no clear overall benefit to the
+extra 1 MiB per pair. Borrowing avoided another binding but only
+slightly improved larger Fast batches, with mixed Verified results.
+The same experiment also passed the stale, repeated and undersized
+checks after adding the single-repair control. Development failures
+were a reserved identifier, misplaced WESL imports and Rust lint
+errors. After correction all 57 focused regressions, 299 Niffer
+tests, 50 library tests and seven shader package tests passed. Tint
+accepted 169 runtime and example shaders and 25 function exports.

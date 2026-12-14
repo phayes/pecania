@@ -43,6 +43,7 @@ struct Output {
 @group(0) @binding(6) var<storage,read_write> ids: array<vec2u>;
 @group(0) @binding(7) var<storage,read_write> cuts: array<TriangleCut>;
 @group(0) @binding(8) var<storage,read_write> faces: array<FaceSplit>;
+@if(!bench_table_borrow)
 @group(0) @binding(9) var<storage,read_write> links: array<Neighbors>;
 @group(0) @binding(10) var<storage,read_write> labels: array<u32>;
 @group(0) @binding(11) var<storage,read_write> temp: array<atomic<u32>>;
@@ -71,6 +72,8 @@ fn witness(index: u32, r: Result) -> Output {
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn subtract_or_combine(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    @if(!bench_table_borrow) let link_ref=&links;
+    @if(bench_table_borrow) let link_ref=0u;
     // Test caller. Hold both prefixes, initialize the entire remaining
     // atomic region with garbage, then use identical bindings twice.
     @if(bench_arena_caller)
@@ -89,11 +92,11 @@ fn subtract_or_combine(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3
     }
     @if(bench_arena_caller)
     let prior = mesh_boolean(group.x,&jobs,&surfaces,&triangles,&features,&nodes,&checks,
-        options.limits,&ids,&cuts,&faces,&links,&labels,&temp,&sides,options.selection,
+        options.limits,&ids,&cuts,&faces,link_ref,&labels,&temp,&sides,options.selection,
         &origins,&scratch,&positions,&indices,&counts,ctx);
     @if(bench_arena_caller) { storageBarrier(); }
     let r = mesh_boolean(group.x,&jobs,&surfaces,&triangles,&features,&nodes,&checks,
-        options.limits,&ids,&cuts,&faces,&links,&labels,&temp,&sides,options.selection,
+        options.limits,&ids,&cuts,&faces,link_ref,&labels,&temp,&sides,options.selection,
         &origins,&scratch,&positions,&indices,&counts,ctx);
     @if(bench_arena_caller) {
         var ok = true;

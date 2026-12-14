@@ -1,3 +1,5 @@
+@if(bench_device_table)
+import super::graph_table::open_table;
 // One face split per source triangle. Never write either input.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
@@ -309,6 +311,10 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
     let capacity = arrayLength(output)/max(1u,jobs);
     let rows = min(arrayLength(triangles),arrayLength(features));
     var out = start(index,jobs,surfaces,pair,rows,min(arrayLength(ids),arrayLength(cuts)),capacity);
+    @if(bench_device_table) {
+        let valid=open_table(index,out.base,capacity,ctx.index);
+        if out.status==SPLIT && !valid {out.status=RESOURCE;}
+    }
     @if(shared_boolean_scratch)
     let region = atomic_scratch_acquire(1024u,ctx);
     @if(shared_boolean_scratch) {

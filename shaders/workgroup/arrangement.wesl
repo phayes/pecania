@@ -3,12 +3,17 @@
 // See docs/corefinement.md for the exact predicates and capacity.
 import super::rational::{RationalPoint,compare_points,projected_turn};
 import super::layout::INVALID;
+@if(bench_device_table)
+import super::graph_table::{table_read,table_write,clear_table};
 import super::triangle::triangle_frame;
 import super::turn_filter::certified_turn;
 @if(bench_fine_turns || bench_mixed_turns)
 import super::turn_filter::fine_turn;
 
 @if(bench_fine_turns && (bench_packed_preview || bench_half_visibility || bench_integer_visibility || bench_mixed_turns))
+const_assert false;
+
+@if((bench_table_striped || bench_table_borrow || bench_table_trace) && !bench_device_table)
 const_assert false;
 
 public const WIDE_VERTICES = 32u;
@@ -111,8 +116,8 @@ fn include(p: ptr<function,Patch>, key: vec2u, mask: u32, point: RationalPoint,
 // One bit per vertex. left[VERTICES*i+j] contains those strictly to the
 // left of i -> j. Adjacency and barrier masks are symmetric.
 public struct Graph {
-    // Omit the full table only from the isolated paths benchmark.
-    @if(!bench_paths_only || !bench_trial_index)
+    // Placement trials never allocate a second, private table.
+    @if(!bench_device_table && (!bench_paths_only || !bench_trial_index))
     left: array<u32,VERTICES*VERTICES>,
     edges: array<u32,VERTICES>,
     barriers: array<u32,VERTICES>,
@@ -122,6 +127,25 @@ public struct Graph {
     @if(bench_turn_audit) counts: vec2u,
     @if(bench_split_cost || bench_ranked_cost) stop: u32,
     @if(bench_index_audit || bench_force_index) repairs: u32,
+}
+
+// Both the exact visibility table and the directed repair index
+// have one owner. Placement never changes the format of an entry.
+@if(!bench_paths_only || !bench_trial_index)
+public fn entry(g:ptr<function,Graph>,i:u32)->u32 {
+    @if(bench_device_table) return table_read(i);
+    @if(!bench_device_table) return (*g).left[i];
+}
+
+@if(!bench_paths_only || !bench_trial_index)
+public fn store_entry(g:ptr<function,Graph>,i:u32,v:u32) {
+    @if(bench_device_table) { table_write(i,v); }
+    @if(!bench_device_table) { (*g).left[i]=v; }
+}
+
+@if(!bench_paths_only || !bench_trial_index)
+fn add_left(g:ptr<function,Graph>,i:u32,bit:u32) {
+    store_entry(g,i,entry(g,i)|bit);
 }
 
 // Only split_blocks supplies a grid. Standalone callers can pass
@@ -224,6 +248,7 @@ fn prepare(p: ptr<function,Patch>, g: ptr<function,Graph>, axis: u32,
            grid: ptr<function,TurnGrid>) -> bool {
     let n = (*p).n;
     if !order_points(p,g,grid) { return false; }
+    @if(bench_device_table) {clear_table();}
     var prefix = 0u;
     for (var i = 0u; i < n; i++) {
         @if(!bench_old_graph) {
@@ -252,9 +277,9 @@ fn prepare(p: ptr<function,Patch>, g: ptr<function,Graph>, axis: u32,
                 if s == 0i { continue; }
                 let b = select(k,j,s > 0i);
                 let c = select(j,k,s > 0i);
-                (*g).left[VERTICES*i+b] |= 1u << c;
-                (*g).left[VERTICES*b+c] |= 1u << i;
-                (*g).left[VERTICES*c+i] |= 1u << b;
+                add_left(g,VERTICES*i+b,1u << c);
+                add_left(g,VERTICES*b+c,1u << i);
+                add_left(g,VERTICES*c+i,1u << b);
             }
         }
     }
@@ -271,7 +296,7 @@ fn connect(g: ptr<function,Graph>, i: u32, j: u32, barrier: bool) {
 }
 
 fn between(g: ptr<function,Graph>, i: u32, j: u32) -> u32 {
-    let off_line = (*g).left[VERTICES*i+j] | (*g).left[VERTICES*j+i];
+    let off_line = entry(g,VERTICES*i+j) | entry(g,VERTICES*j+i);
     @if(!bench_old_graph) let bits = (*g).before[i] ^ (*g).before[j];
     @if(bench_old_graph) var bits = 0u;
     @if(bench_old_graph) {
@@ -286,8 +311,8 @@ fn between(g: ptr<function,Graph>, i: u32, j: u32) -> u32 {
 // i and j also straddle the line of that edge. Strict tests suffice
 // because an edge through another vertex is never inserted.
 fn crosses(g: ptr<function,Graph>, i: u32, j: u32) -> bool {
-    var a = (*g).left[VERTICES*i+j];
-    let b = (*g).left[VERTICES*j+i];
+    var a = entry(g,VERTICES*i+j);
+    let b = entry(g,VERTICES*j+i);
     while a != 0u {
         let x = firstTrailingBit(a);
         a &= a-1u;
@@ -295,8 +320,8 @@ fn crosses(g: ptr<function,Graph>, i: u32, j: u32) -> bool {
         while neighbors != 0u {
             let y = firstTrailingBit(neighbors);
             neighbors &= neighbors-1u;
-            let u = (*g).left[VERTICES*x+y];
-            let v = (*g).left[VERTICES*y+x];
+            let u = entry(g,VERTICES*x+y);
+            let v = entry(g,VERTICES*y+x);
             let straddles = ((u >> i) & (v >> j)) | ((u >> j) & (v >> i));
             if (straddles & 1u) != 0u { return true; }
         }
@@ -329,12 +354,12 @@ public struct Pieces {
 
 // Find the empty triangle to the left of edge i -> j.
 fn opposite(g: ptr<function,Graph>, i: u32, j: u32) -> u32 {
-    let left = (*g).left[i*VERTICES+j];
+    let left = entry(g,i*VERTICES+j);
     var possible = (*g).edges[i] & (*g).edges[j] & left;
     while possible != 0u {
         let k = firstTrailingBit(possible);
         possible &= possible-1u;
-        if (left & (*g).left[j*VERTICES+k] & (*g).left[k*VERTICES+i]) == 0u { return k; }
+        if (left & entry(g,j*VERTICES+k) & entry(g,k*VERTICES+i)) == 0u { return k; }
     }
     return INVALID;
 }
@@ -364,8 +389,8 @@ public fn repair(g: ptr<function,Graph>, n: u32, p: ptr<function,array<vec3f,VER
                 let k = opposite(g,i,j);
                 let l = opposite(g,j,i);
                 if k == INVALID || l == INVALID { continue; }
-                if ((*g).left[k*VERTICES+l] & (1u << j)) == 0u ||
-                   ((*g).left[l*VERTICES+k] & (1u << i)) == 0u { continue; }
+                if (entry(g,k*VERTICES+l) & (1u << j)) == 0u ||
+                   (entry(g,l*VERTICES+k) & (1u << i)) == 0u { continue; }
                 let prior = min(quality(p,i,j,k),quality(p,j,i,l));
                 if min(quality(p,k,l,j),quality(p,l,k,i)) <= prior { continue; }
                 (*g).edges[i] &= ~(1u << j);
@@ -431,7 +456,7 @@ public fn emit(g: ptr<function,Graph>, n: u32, expected: u32) -> Pieces {
     if expected == 0u { return out; }
     // Emit empty three-cycles, rejecting enclosing cycles even when
     // the enclosed vertices are not neighbors of all three corners.
-    let ccw = ((*g).left[1] & 4u) != 0u;
+    let ccw = (entry(g,1) & 4u) != 0u;
     for (var i = 0u; i < n; i++) {
         for (var j = i+1u; j < n; j++) {
             if ((*g).edges[i] & (1u << j)) == 0u { continue; }
@@ -439,10 +464,10 @@ public fn emit(g: ptr<function,Graph>, n: u32, expected: u32) -> Pieces {
             while others != 0u {
                 let k = firstTrailingBit(others);
                 others &= others-1u;
-                let positive = ((*g).left[VERTICES*i+j] & (1u << k)) != 0u;
+                let positive = (entry(g,VERTICES*i+j) & (1u << k)) != 0u;
                 let x = select(k,j,positive);
                 let y = select(j,k,positive);
-                if ((*g).left[VERTICES*i+x] & (*g).left[VERTICES*x+y] & (*g).left[VERTICES*y+i]) != 0u { continue; }
+                if (entry(g,VERTICES*i+x) & entry(g,VERTICES*x+y) & entry(g,VERTICES*y+i)) != 0u { continue; }
                 let b = select(y,x,ccw);
                 let c = select(x,y,ccw);
                 let flags = (((*g).barriers[i] >> b) & 1u)

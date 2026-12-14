@@ -1455,3 +1455,64 @@ fn edge_lists() {
         ],
     );
 }
+
+#[test]
+#[ignore = "strict Metal, one-shot with only placeholder neighbor storage"]
+fn device_table_early() {
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    let lab = subgroup_device();
+    let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
+    let jobs = [PairJob::new(0, 1, 1, 1)];
+    let src = prepare(&lab, &shapes, &jobs);
+    let layout = SplitLayout::Wide;
+    let cap = 4096;
+    let opts = [
+        RETRY,
+        &[
+            "subgroups",
+            "boundary_order",
+            "bench_cache_rounding",
+            "fine_cut_ranges",
+            "bench_row_sides",
+            "bench_row_sizes",
+        ][..],
+    ]
+    .concat();
+    let kernels = [
+        &[][..],
+        &["bench_device_table"],
+        &["bench_device_table", "bench_table_striped"],
+    ]
+    .map(|f| selected(&lab, layout, &[&opts[..], f].concat()));
+    let fresh = || Pair::allocate(&lab, &src, &jobs, layout, true);
+    let p = fresh();
+    assert_eq!(p.bindings[9].size(), layout.link_bytes());
+    for op in OPS {
+        let want = selection_record(&lab, &p, &kernels[0], layout, op, cap);
+        assert_eq!(want.1, 1);
+        for k in &kernels[1..] {
+            assert!(want == selection_record(&lab, &p, k, layout, op, cap));
+        }
+    }
+    let raw = selection_record(&lab, &p, &kernels[0], layout, OPS[0], cap).0;
+    for turn in 0..18 {
+        for j in 0..3 {
+            let i = (turn / 2 + j) % 3;
+            let i = if turn % 2 == 0 { i } else { 2 - i };
+            let start = Instant::now();
+            let pair = fresh();
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            let out = pair.encode(&lab, &kernels[i], &mut e, OPS[0], cap, None);
+            let result = app::finish(&lab.d, &lab.q, e, &[&out.reports]);
+            let ms = start.elapsed().as_secs_f64() * 1000.;
+            assert_eq!(result, raw[..RESULT]);
+            if turn >= 2 {
+                println!("DEVICE_EARLY,{i},{turn},{ms:.6}");
+            }
+        }
+    }
+}

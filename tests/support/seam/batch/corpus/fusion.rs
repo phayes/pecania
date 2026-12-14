@@ -13,6 +13,9 @@ mod early;
 #[path = "sparse.rs"]
 mod sparse;
 
+#[path = "tables.rs"]
+mod tables;
+
 const RESULT: usize = 68;
 // Confirm the actual mapping before interpreting timings. Neither the
 // caller nor the library requires this layout on other devices.
@@ -77,14 +80,19 @@ pub(super) fn device_with(features: wgpu::Features) -> Lab {
         "FUSION_STORAGE_LIMIT,{}",
         adapter.limits().max_storage_buffers_per_shader_stage
     );
-    let (d, q) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features: wgpu::Features::TIMESTAMP_QUERY | features,
-        required_limits: wgpu::Limits {
-            max_storage_buffers_per_shader_stage: 20,
+    let (d, q) = pollster::block_on(
+        adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: wgpu::Features::TIMESTAMP_QUERY | features,
+            required_limits: wgpu::Limits {
+                max_storage_buffers_per_shader_stage: adapter
+                    .limits()
+                    .max_storage_buffers_per_shader_stage
+                    .clamp(20, 21),
+                ..Default::default()
+            },
             ..Default::default()
-        },
-        ..Default::default()
-    }))
+        }),
+    )
     .unwrap();
     Lab {
         runtime: Runtime::new(&d),
@@ -103,6 +111,9 @@ struct Kernels {
     row_sizes: bool,
     row_masks: bool,
     audit_heads: Option<u32>,
+    table_bytes: u64,
+    // Only diagnostic runs supply an existing or deliberately short table.
+    supplied_table: Option<wgpu::Buffer>,
 }
 
 impl Kernels {
@@ -136,6 +147,13 @@ impl Kernels {
             "workgroup_fused",
             &flags,
         );
+        let table_bytes =
+            if flags.contains(&"bench_device_table") && !flags.contains(&"bench_table_borrow") {
+                assert!(lab.d.limits().max_storage_buffers_per_shader_stage >= 21);
+                u64::from(width) * u64::from(layout.corners()).pow(2) * 4
+            } else {
+                0
+            };
         let module = lab.d.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("caller"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -170,6 +188,8 @@ impl Kernels {
             again,
             layout,
             fast,
+            table_bytes,
+            supplied_table: None,
             audit_heads: (fast && features.contains(&"shared_boolean_scratch")).then_some(
                 if features.contains(&"bench_packed_heads") {
                     2046
@@ -292,6 +312,14 @@ impl Pair {
             (17, &output.counts),
             (18, &args),
         ]);
+        let scratch;
+        if previous.is_none() && kernels.table_bytes != 0 {
+            scratch = kernels
+                .supplied_table
+                .clone()
+                .unwrap_or_else(|| buffer(lab, n * kernels.table_bytes));
+            bindings.push((21, &scratch));
+        }
         let kernel = if let Some(reports) = previous {
             bindings.extend([(19, reports), (20, &output.reports)]);
             &kernels.again
