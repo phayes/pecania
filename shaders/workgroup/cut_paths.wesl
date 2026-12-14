@@ -289,30 +289,30 @@ fn fill(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<function,TurnG
 @if((bench_first_ear && bench_ear_both) || ((bench_first_ear || bench_ear_both) && !bench_cell_ears))
 const_assert false;
 
-@if((bench_shared_trace && (!bench_shared_ears || bench_contact_reuse)) ||
-    (bench_shared_force && !bench_shared_ears) ||
+@if((bench_shared_trace && (!ranked_ears || bench_contact_reuse)) ||
+    (bench_shared_force && !ranked_ears) ||
     (bench_shared_branches && (!bench_shared_trace || !bench_shared_force)))
 const_assert false;
 
-@if(bench_shared_ears && (bench_ear_witness || bench_exact_turns || bench_gap_check || bench_fine_audit || bench_gap_audit ||
+@if(ranked_ears && (bench_ear_witness || bench_exact_turns || bench_gap_check || bench_fine_audit || bench_gap_audit ||
     bench_path_counts || bench_paths_trace || bench_thin_trace || bench_split_trace ||
     bench_turn_audit || bench_force_index || bench_index_audit || bench_chord_capture ||
     bench_repair_capture || bench_cache_audit || bench_full_repair || bench_trial_index))
 const_assert false;
 
-@if(bench_shared_ears && (!bench_cell_ears || !path_split || bench_first_only || bench_survivors || bench_ear_retry || !deferred_quality || bench_paths_only || bench_retile || bench_lex_split || bench_split_cost || bench_ear_exhaust))
+@if(ranked_ears && (bench_cell_ears || bench_fine_turns || !path_split || bench_first_only || bench_survivors || bench_ear_retry || !deferred_quality || bench_paths_only || bench_retile || bench_lex_split || bench_split_cost || bench_ear_exhaust))
 const_assert false;
 
-@if(bench_cell_ears && ((!bench_first_only && !bench_shared_ears) || bench_fine_turns))
+@if(bench_cell_ears && (!bench_first_only || bench_fine_turns))
 const_assert false;
 
-@if(bench_cell_ears)
+@if(bench_cell_ears || ranked_ears)
 fn before(bits: u32,i: u32) -> u32 {
     let below = bits & ((1u << i)-1u);
     return firstLeadingBit(select(bits,below,below != 0u));
 }
 
-@if(bench_cell_ears)
+@if(bench_cell_ears || ranked_ears)
 fn blocker(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>,
            cell: ptr<function,Cell>, a: u32, b: u32, c: u32, others: u32) -> u32 {
     let x = preview(grid,a);
@@ -333,7 +333,7 @@ fn blocker(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>,
     return 32u;
 }
 
-@if(bench_cell_ears && !bench_first_ear)
+@if((bench_cell_ears && !bench_first_ear) || ranked_ears)
 fn ear_priority(grid: ptr<function,TurnGrid>, cell: ptr<function,Cell>,
                 a: u32,b: u32,c: u32) -> f32 {
     let x = preview(grid,(*cell).ring[a]);
@@ -344,7 +344,7 @@ fn ear_priority(grid: ptr<function,TurnGrid>, cell: ptr<function,Cell>,
     return f32(d)/f32(max(span,1i));
 }
 
-@if(bench_cell_ears)
+@if(bench_cell_ears || ranked_ears)
 fn fill_ears(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>,
              cell: ptr<function,Cell>, size: u32) -> bool {
     // Inject a real fill decline after entering the dense ring.
@@ -358,7 +358,7 @@ fn fill_ears(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>,
     var ready = 0u;
     var dirty = bits;
     for (var count = size; count > 3u; count--) {
-        @if(bench_ear_both) if count == 4u { dirty = bits; }
+        @if(bench_ear_both || ranked_ears) if count == 4u { dirty = bits; }
         dirty &= bits;
         ready |= dirty;
         @if(!bench_first_ear)
@@ -368,7 +368,7 @@ fn fill_ears(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>,
             let a = before(bits,i);
             let c = after(bits,i);
             priorities[i] = ear_priority(grid,cell,a,i,c);
-            @if(bench_ear_both) if count == 4u {
+            @if(bench_ear_both || ranked_ears) if count == 4u {
                 priorities[i] = min(priorities[i],ear_priority(grid,cell,a,c,after(bits,c)));
             }
         }
@@ -532,19 +532,19 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
             }
         }
         if size < 3u { return false; }
-        @if(bench_cell_ears && !bench_ear_retry && !bench_shared_ears)
+        @if(bench_cell_ears && !bench_ear_retry)
         if !fill_ears(p,grid,&cell,size) { return false; }
-        @if(bench_ear_retry || bench_shared_ears) {
+        @if(bench_ear_retry || ranked_ears) {
             if (*p).original_order {
                 if !fill(p,g,grid,&cell,size) { return false; }
             } else if !fill_ears(p,grid,&cell,size) {
                 // Only a failed triangulation can benefit from a new
                 // order. A structural decline goes to the general graph.
-                @if(bench_shared_ears) { (*p).original_order=true; }
+                @if(ranked_ears) { (*p).original_order=true; }
                 return false;
             }
         }
-        @if(!bench_cell_ears)
+        @if(!bench_cell_ears && !ranked_ears)
         if !fill(p,g,grid,&cell,size) { return false; }
     }
     @if(bench_survivors)

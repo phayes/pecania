@@ -9,7 +9,7 @@ use mopmesh::{
     workgroup::{
         BooleanReport, BooleanStatus as Status, Checks, MeshCheckReport, RefinementReport,
         RefinementStatus as R, SplitLayout,
-        gpu::{BooleanOptions, IndexedMesh, PreparedPair},
+        gpu::{BooleanOptions, BooleanTriangulation, IndexedMesh, PreparedPair},
     },
 };
 use std::path::Path;
@@ -163,11 +163,33 @@ impl Fixture<'_> {
     }
 
     fn attempt_ops(&self, mode: Mode, ops: &[Op], inspect: bool) -> Trial {
+        self.attempt_order(mode, ops, inspect, BooleanTriangulation::default())
+    }
+
+    // Prior experiments compare the original active records exactly,
+    // including interior diagonals, piece IDs and queue witnesses.
+    fn ordered(&self, mode: Mode, n: usize, inspect: bool) -> Trial {
+        self.attempt_order(
+            mode,
+            &OPS[..n],
+            inspect,
+            BooleanTriangulation::Lexicographic,
+        )
+    }
+
+    fn attempt_order(
+        &self,
+        mode: Mode,
+        ops: &[Op],
+        inspect: bool,
+        triangulation: BooleanTriangulation,
+    ) -> Trial {
         let lab = self.lab;
         let src = &self.source;
         let fast = matches!(mode, Mode::Fast | Mode::Late | Mode::Rebuild | Mode::Stale);
         let options = BooleanOptions {
             effort: if fast { 0. } else { 0.5 },
+            triangulation,
             layout: Some(self.layout),
             tolerance: if mode == Mode::Trim { 1. / 4096. } else { 0. },
             ..Default::default()
@@ -361,7 +383,7 @@ impl Fixture<'_> {
             }
         }
         if mode == Mode::Rebuild {
-            let full = self.attempt_ops(Mode::Verified, ops, inspect);
+            let full = self.attempt_order(Mode::Verified, ops, inspect, triangulation);
             later = full.first;
             assert!(record == full.record, "reconstruction changed geometry");
         }

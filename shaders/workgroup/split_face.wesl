@@ -358,7 +358,7 @@ public fn turn_grid(face: ptr<function,FaceSplit>, axis: u32, grid: ptr<function
 // precede the standard walk only if all stored children satisfy its
 // strict first-pass tests. Rebuild in the original order on any
 // uncertainty, including a poor frame acceptable for deferred quality.
-@if(bench_shared_ears)
+@if(ranked_ears)
 fn checked_cells(out:ptr<function,FaceSplit>,pieces:ptr<function,Pieces>,
                  axis:u32,sign:i32)->bool {
     if (*pieces).count==0u {return false;}
@@ -481,7 +481,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     @if(!bench_exact_turns)
     { turn_grid(&out,axis,&cells); }
     @if(path_split) var direct: Pieces;
-    @if(bench_shared_ears)
+    @if(ranked_ears)
     if !shared_cell {
         @if(bench_shared_trace) { out.reserved=3u; }
         if paths(&p,&g,&cells,axis,sign,&direct) {
@@ -499,8 +499,8 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         g=Graph();
         direct=Pieces();
     }
-    @if(bench_shared_ears) let ready = p.original_order && paths(&p,&g,&cells,axis,sign,&direct);
-    @if(path_split && !bench_shared_ears) let ready = !shared_cell && paths(&p,&g,&cells,axis,sign,&direct);
+    @if(ranked_ears) let ready = p.original_order && paths(&p,&g,&cells,axis,sign,&direct);
+    @if(path_split && !ranked_ears) let ready = !shared_cell && paths(&p,&g,&cells,axis,sign,&direct);
     @if(bench_gap_check) if cells.stats.z != 0u { return failed(BAD_CONSTRAINT); }
     @if(!path_split) let expected = arrange_grid(&p,axis,&g,&cells);
     @if(bench_fine_audit && bench_paths_only) if cells.mismatch { return failed(7u); }

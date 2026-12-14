@@ -117,6 +117,8 @@ impl Bench<'_> {
                 self.slots,
                 BooleanOptions {
                     effort: if self.mode == Mode::Fast { 0. } else { 0.5 },
+                    // Preserve the order used for the published starting-point controls.
+                    triangulation: BooleanTriangulation::Lexicographic,
                     layout: Some(SplitLayout::Wide),
                     ..Default::default()
                 },

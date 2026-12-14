@@ -99,6 +99,35 @@ use mopmesh::workgroup::gpu::BooleanOptions;
 let options = BooleanOptions { effort: 0.5, tolerance: 0.0, ..Default::default() };
 ```
 
+The default `BooleanTriangulation::Ranked` chooses diagonals locally
+on transverse faces. It considers both triangles when four corners
+remain. Every stored child must pass the strict frame and orientation
+tests for this shortcut to succeed. A failed choice rebuilds that face
+in the original lexicographic order. Unsupported arrangements use the
+general graph. All paths keep the same cut constraints, rounding,
+verification policy and workspace size. See the
+[matched measurements](boolean_performance.md#try-quality-ranked-ears-on-a-complete-pair).
+
+To request the original order, including when comparing results with a
+previous build, set the new field explicitly. Struct literals listing
+every `BooleanOptions` field need this addition or `..Default::default()`.
+`BooleanPolicy` also has the new field. Update exhaustive patterns for
+either type to include `triangulation` or `..`.
+
+```rust
+use mopmesh::workgroup::gpu::{BooleanOptions, BooleanTriangulation};
+let options = BooleanOptions {
+    triangulation: BooleanTriangulation::Lexicographic,
+    ..Default::default()
+};
+```
+
+The choice applies to the whole prepared pair. A change of order can
+alter piece IDs, interpolation within a face, near-boundary membership
+and which pairs succeed at stored precision. Rebuild any mappings from
+output triangles to donor corners. The order does not authorize vertex
+movement or replace output checks.
+
 | Effort | Split storage | Independent fragment contact checks |
 |---|---|---|
 | 0 to below 0.25 | Compact | Omitted |
@@ -139,6 +168,7 @@ let split = cuts.corefine_for_selection(source_capacity, SplitLayout::Compact)?;
 let pair = split.classify()?;
 ```
 
+This lower-level entry point keeps the lexicographic order.
 Use `SplitLayout::Wide` if you can afford [32-corner rows](boolean_width.md).
 Both choices keep the same intersections, greedy repair, rounding,
 stored orientation checks, geometric contacts, neighbor links and

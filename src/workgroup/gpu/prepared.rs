@@ -21,8 +21,8 @@ use crate::workgroup::{
     BoxJob, BoxReport, ContactReport, PointJob, PreparedReport, QueryHit, RayHit, RayJob,
 };
 pub use pair::{
-    BooleanOptions, BooleanPolicy, Intersections, PackedSolids, PreparedPair, Refinement, SeamPair,
-    SeamReport, SeamStatus,
+    BooleanOptions, BooleanPolicy, BooleanTriangulation, Intersections, PackedSolids, PreparedPair,
+    Refinement, SeamPair, SeamReport, SeamStatus,
 };
 pub use solid::{PreparedGeometry, PreparedSolid};
 use std::sync::Arc;
@@ -72,6 +72,8 @@ pub(super) struct SplitKernels {
     linked: [[Pipeline<ReportKernel>; 2]; 2],
     deferred: [[Pipeline<ReportKernel>; 3]; 2],
     single: [Pipeline<ReportKernel>; 2],
+    // [layout][ordinary or single-job width]. Pipelines are lazy.
+    ranked: [[Pipeline<ReportKernel>; 2]; 2],
     #[cfg(feature = "workgroup-bench")]
     fixed_split: bool,
     first: Pipeline<ReportKernel>,
@@ -126,6 +128,7 @@ pub fn lane_experiment(
 
 /// Isolate the splitter. Use the production verifier, classification
 /// and selection kernels for the same layout and contact policy.
+/// Fixed split sources require lexicographic order.
 #[cfg(feature = "workgroup-bench")]
 pub fn deferred_split_experiment(
     device: &wgpu::Device,
@@ -146,6 +149,7 @@ pub fn deferred_split_experiment(
 
 /// Compare the Nibe subgroup path at fixed launch widths with the
 /// portable kernels. Keep the device, scratch and durable rows identical.
+/// Fixed split sources require lexicographic order.
 #[cfg(feature = "workgroup-bench")]
 pub fn collective_experiment(
     device: &wgpu::Device,
@@ -364,6 +368,7 @@ impl Stage {
         layout: SplitLayout,
         jobs: u32,
         capacity: u32,
+        triangulation: BooleanTriangulation,
     ) -> Result<&ReportKernel, SetupError> {
         let cache = &defaults.split_variants;
         #[cfg(feature = "workgroup-bench")]
@@ -371,7 +376,23 @@ impl Stage {
             return self.deferred_kernel(defaults, layout);
         }
         let limits = defaults.device.limits();
-        if self.single_width(&limits, jobs, capacity) {
+        let single = self.single_width(&limits, jobs, capacity);
+        if triangulation == BooleanTriangulation::Ranked {
+            let wide = layout == SplitLayout::Wide;
+            let source = if wide {
+                split_source!("corefine_ranked_wide")
+            } else {
+                split_source!("corefine_ranked")
+            };
+            let cell = &cache.ranked[usize::from(wide)][usize::from(single)];
+            let lanes = if single {
+                256
+            } else {
+                self.deferred_lanes(&limits)
+            };
+            return self.specialize_at(defaults, cell, source, lanes);
+        }
+        if single {
             let wide = layout == SplitLayout::Wide;
             let source = if wide {
                 split_source!("corefine_deferred_wide")

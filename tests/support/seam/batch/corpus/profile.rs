@@ -248,6 +248,7 @@ fn link_reports(case: &Fixture<'_>, incident: bool) -> Vec<RefinementReport> {
     let jobs = app::storage(&lab.d, "pair", &PairJob::new(0, 1, 1, 1).words());
     let cuts = src.solid.intersections(&jobs, 1, src.candidates).unwrap();
     let options = BooleanOptions {
+        triangulation: BooleanTriangulation::Lexicographic,
         effort: 0.,
         layout: Some(case.layout),
         ..Default::default()
@@ -327,10 +328,23 @@ fn check_incident_limits(packed: bool) {
     let src = prepare(&lab, &[cube(8., 10.), cube(9., 11.)], &[job]);
     let jobs = app::storage(&lab.d, "pair", &job.words());
     let cuts = src.solid.intersections(&jobs, 1, src.candidates).unwrap();
+    // Never report a ranked policy for a fixed, lexicographic source.
+    assert!(matches!(
+        cuts.corefine_with_options(
+            src.slots,
+            BooleanOptions {
+                effort: 0.,
+                layout: Some(layout),
+                ..Default::default()
+            }
+        ),
+        Err(mopmesh::workgroup::gpu::SetupError::IncompatibleBenchmarkLayout)
+    ));
     let split = cuts
         .corefine_with_options(
             src.slots,
             BooleanOptions {
+                triangulation: BooleanTriangulation::Lexicographic,
                 effort: 0.,
                 layout: Some(layout),
                 ..Default::default()
@@ -565,6 +579,7 @@ fn check_edge_witness(d: &wgpu::Device, q: &wgpu::Queue, variants: &[&[&str]]) {
                 .corefine_with_options(
                     src.slots,
                     BooleanOptions {
+                        triangulation: BooleanTriangulation::Lexicographic,
                         layout: Some(layout),
                         effort: 0.,
                         ..Default::default()
@@ -656,6 +671,7 @@ fn split_cost() {
             .corefine_with_options(
                 src.slots,
                 BooleanOptions {
+                    triangulation: BooleanTriangulation::Lexicographic,
                     effort: 0.,
                     layout: Some(layout),
                     ..Default::default()
@@ -762,6 +778,7 @@ fn dense_variants(variants: &[(&str, &str, &[&str])]) -> Vec<u32> {
             .corefine_with_options(
                 src.slots,
                 BooleanOptions {
+                    triangulation: BooleanTriangulation::Lexicographic,
                     effort: 0.,
                     layout: Some(layout),
                     ..Default::default()
@@ -1089,6 +1106,7 @@ fn contact_witness() {
                 .corefine_with_options(
                     src.slots,
                     BooleanOptions {
+                        triangulation: BooleanTriangulation::Lexicographic,
                         layout: Some(layout),
                         effort: 0.5,
                         ..Default::default()
@@ -1659,7 +1677,7 @@ fn measure<const N: usize>(
             }
             for ((variant, mode, _), case) in variants.iter().zip(&cases) {
                 println!("CONTROL,{name},{variant},{mode:?}");
-                let trial = case.attempt(*mode, 4, true);
+                let trial = case.ordered(*mode, 4, true);
                 if let Some(words) = &reference {
                     assert!(*words == trial.record, "{name} {variant} {mode:?}");
                 } else {
@@ -1676,12 +1694,12 @@ fn measure<const N: usize>(
                     cap: *cap,
                     layout,
                 };
-                assert!(reference.unwrap() == case.attempt(Mode::Fast, 4, true).record);
+                assert!(reference.unwrap() == case.ordered(Mode::Fast, 4, true).record);
             }
             // Same allocations, dispatches and readback, with an invalid
             // capture epoch masking geometric work on device.
             for round in 0..11 {
-                let trial = cases[2].attempt(Mode::Stale, 1, false);
+                let trial = cases[2].ordered(Mode::Stale, 1, false);
                 println!(
                     "MASKED,{name},{round},{:.6},{:.6}",
                     trial.stages[0], trial.stages[8]
@@ -1694,7 +1712,7 @@ fn measure<const N: usize>(
                         i = cases.len() - 1 - i;
                     }
                     let (variant, mode, _) = variants[i];
-                    let trial = cases[i].attempt(mode, 1, false);
+                    let trial = cases[i].ordered(mode, 1, false);
                     let values = trial.stages.map(|x| format!("{x:.6}")).join(",");
                     println!("PHASE,{name},{variant},{mode:?},{round},{values}");
                 }

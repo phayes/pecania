@@ -51,9 +51,9 @@ pub use prepared::{
 };
 pub use prepared::{
     BooleanAttributes, BooleanCleanup, BooleanEdits, BooleanOptions, BooleanPass, BooleanPolicy,
-    BooleanSource, CheckedMesh, CleanupReport, FieldOutput, FieldPass, Imported, IndexedMesh,
-    IndexedPreparation, Intersections, PreparedGeometry, PreparedPair, PreparedSolid, Refinement,
-    SeamPair, SeamReport, SeamStatus, SolidPreparation,
+    BooleanSource, BooleanTriangulation, CheckedMesh, CleanupReport, FieldOutput, FieldPass,
+    Imported, IndexedMesh, IndexedPreparation, Intersections, PreparedGeometry, PreparedPair,
+    PreparedSolid, Refinement, SeamPair, SeamReport, SeamStatus, SolidPreparation,
 };
 mod readback;
 mod relax;

@@ -8,7 +8,7 @@ pub use crate::compute::instrument::{PASS_TIMESTAMPS, PassTimestamps};
 use super::{Operation, ReportKernel, Runtime, SetupError, prepared::Stage};
 
 /// Install a matched control for the options-based pipeline on a fresh
-/// runtime. Sources must use deferred quality and the specified layout,
+/// runtime. Sources must use lexicographic order, deferred quality and the specified layout,
 /// and use `linked_only` for both verification and classification iff
 /// independent contact tests are disabled.
 pub fn boolean_experiment(

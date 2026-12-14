@@ -428,7 +428,7 @@ fn compare_fused<const N: usize>(tag: &str, variants: [(u32, &str, &[&str]); N])
         layout,
     };
     for mode in [Mode::Fast, Mode::Verified] {
-        let reference = case.attempt(mode, 4, true);
+        let reference = case.ordered(mode, 4, true);
         let kernels = variants.map(|(width, _, options)| {
             let flags = [&["local_links"][..], options].concat();
             let features = flags.as_slice();
@@ -720,7 +720,7 @@ fn fused_profile() {
         };
         let widths = [64, 128, 256];
         for mode in [Mode::Fast, Mode::Verified] {
-            let reference = case.attempt(mode, 4, true);
+            let reference = case.ordered(mode, 4, true);
             let kernels = widths.map(|width| Kernels::new(&lab, layout, mode == Mode::Fast, width));
             for k in &kernels {
                 trial(k, &case, 4, &reference, true);
@@ -733,7 +733,7 @@ fn fused_profile() {
                     let w = i % 4;
                     let width = if w == 3 { 0 } else { widths[w] };
                     let ms = if w == 3 {
-                        case.attempt(mode, n, false).stages[0]
+                        case.ordered(mode, n, false).stages[0]
                     } else {
                         trial(&kernels[w], &case, n, &reference, false)
                     };
@@ -769,7 +769,7 @@ fn crossing_seeds() {
         layout,
     };
     for mode in [Mode::Fast, Mode::Verified] {
-        let reference = case.attempt(mode, 4, true);
+        let reference = case.ordered(mode, 4, true);
         let make =
             |flags: &[&str]| Kernels::with_features(&lab, layout, mode == Mode::Fast, 256, flags);
         let rays = make(&["local_links"]);
@@ -1445,7 +1445,7 @@ fn reservation_guards() {
         cap: 4096,
         layout,
     };
-    let reference = case.attempt(Mode::Fast, 4, true);
+    let reference = case.ordered(Mode::Fast, 4, true);
     let pair = Pair::new(&lab, &case.source, &jobs, layout);
     let mut expected = None;
     let mut normal_adds = 0;

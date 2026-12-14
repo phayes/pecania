@@ -884,8 +884,8 @@ fn mesh_counter(d: &mopmesh::wgpu::Device) -> app::Kernel {
     app::Kernel::new(d, &module, "indexed_counts", None)
 }
 
-// The default split, a deferred split and source reuse must agree on
-// analytic cases, mixed invalid jobs, touching shells, cavities and XOR.
+// Match Fast to a fully verified split with the same diagonals. Check
+// both orders, source reuse, invalid jobs, touching shells, cavities and XOR.
 #[test]
 #[ignore = "strict Metal"]
 fn contact_and_quality_controls() {
@@ -905,14 +905,20 @@ fn contact_and_quality_controls() {
     requests.push(PairJob::new(0, 1, 2, 1).words());
     let ids = app::storage(&d, "pairs", &requests);
     let counts = mesh_counter(&d);
+    use mopmesh::workgroup::gpu::BooleanTriangulation::{Lexicographic, Ranked};
+    // Policy, deferred, diagonal order, Fast, matched full verifier.
     let cases = [
-        (SplitPolicy::Compact, false),
-        (SplitPolicy::Wide, false),
-        (SplitPolicy::Adaptive, false),
-        (SplitPolicy::Compact, true),
-        (SplitPolicy::Wide, true),
-        (SplitPolicy::Compact, true),
-        (SplitPolicy::Wide, true),
+        (SplitPolicy::Compact, false, Lexicographic, false, None),
+        (SplitPolicy::Wide, false, Lexicographic, false, None),
+        (SplitPolicy::Adaptive, false, Lexicographic, false, None),
+        (SplitPolicy::Compact, true, Lexicographic, false, Some(0)),
+        (SplitPolicy::Wide, true, Lexicographic, false, Some(1)),
+        (SplitPolicy::Compact, true, Lexicographic, true, Some(0)),
+        (SplitPolicy::Wide, true, Lexicographic, true, Some(1)),
+        (SplitPolicy::Compact, true, Ranked, false, None),
+        (SplitPolicy::Wide, true, Ranked, false, None),
+        (SplitPolicy::Compact, true, Ranked, true, Some(7)),
+        (SplitPolicy::Wide, true, Ranked, true, Some(8)),
     ];
     let mut controls: Vec<Vec<u32>> = Vec::new();
     // Caller assumptions must force full self-contact checks in the
@@ -944,13 +950,14 @@ fn contact_and_quality_controls() {
             .unwrap();
         cuts.encode(&mut e);
         q.submit([e.finish()]);
-        for (case, (policy, late)) in cases.into_iter().enumerate() {
-            let fast = case >= 5;
-            let split = if fast {
+        for (case, (policy, late, triangulation, fast, reference)) in cases.into_iter().enumerate()
+        {
+            let split = if fast || triangulation == Ranked {
                 cuts.corefine_with_options(
                     48,
                     mopmesh::workgroup::gpu::BooleanOptions {
-                        effort: 0.,
+                        effort: if fast { 0. } else { 0.5 },
+                        triangulation,
                         layout: Some(policy.layout()),
                         ..Default::default()
                     },
@@ -1007,6 +1014,7 @@ fn contact_and_quality_controls() {
                 q.submit([e.finish()]);
             }
             assert_eq!(pair.policy().verify_contacts, !fast);
+            assert_eq!(pair.policy().triangulation, triangulation);
             if fast {
                 let mut any = false;
                 let e = d.create_command_encoder(&Default::default());
@@ -1028,7 +1036,7 @@ fn contact_and_quality_controls() {
                         let start = r.base as usize * stride;
                         let len = r.faces.iter().sum::<u32>() as usize * stride;
                         let incident = directed_pairs(&faces[start..][..len], policy.layout());
-                        let scan = controls[case - 5][16 * i + 14];
+                        let scan = controls[reference.unwrap()][16 * i + 14];
                         assert!(incident <= scan);
                         assert_eq!(r.checks, incident);
                         // Compare every other field against full verification.
@@ -1088,8 +1096,25 @@ fn contact_and_quality_controls() {
                 compare.extend_from_slice(raw);
             }
             if index == 0 {
-                if late {
-                    assert_eq!(compare, controls[if fast { case - 5 } else { case - 3 }]);
+                if let Some(full) = reference {
+                    assert_eq!(compare, controls[full]);
+                } else if triangulation == Ranked {
+                    // New diagonals change the number of overlapping boxes
+                    // checked for contacts and the triangles a ray visits.
+                    // Match every other report field across orders as well.
+                    let mut ordered = controls[usize::from(policy == SplitPolicy::Wide)].clone();
+                    assert_ne!(compare, ordered, "the fixtures should exercise both orders");
+                    for i in 0..requests.len() {
+                        let split = 16 * i;
+                        let pair = 16 * (requests.len() + i);
+                        if compare[pair + 4] == 1
+                            && compare[pair + 8] > compare[pair + 6] + compare[pair + 7]
+                        {
+                            ordered[split + 14] = compare[split + 14];
+                            ordered[pair + 12] = compare[pair + 12];
+                        }
+                    }
+                    assert_eq!(compare, ordered);
                 }
                 controls.push(compare);
             } else {

@@ -22,6 +22,26 @@ pub(super) fn batch_mode(
     inspect: bool,
     mode: Mode,
 ) -> (Sample, Vec<u32>) {
+    batch_order(
+        lab,
+        timer,
+        src,
+        jobs,
+        layout,
+        inspect,
+        (mode, BooleanTriangulation::Lexicographic),
+    )
+}
+
+pub(super) fn batch_order(
+    lab: &Lab,
+    timer: &Timer,
+    src: &Operands,
+    jobs: &[PairJob],
+    layout: SplitLayout,
+    inspect: bool,
+    (mode, triangulation): (Mode, BooleanTriangulation),
+) -> (Sample, Vec<u32>) {
     let words = jobs.iter().map(|j| j.words()).collect::<Vec<_>>();
     let start = timer.start();
     let ids = app::storage(&lab.d, "batch", &words);
@@ -34,6 +54,7 @@ pub(super) fn batch_mode(
             src.slots,
             BooleanOptions {
                 effort: if mode == Mode::Verified { 0.5 } else { 0. },
+                triangulation,
                 layout: Some(layout),
                 ..Default::default()
             },

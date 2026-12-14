@@ -294,6 +294,21 @@ impl Intersections {
 
 use crate::workgroup::RefinementReport;
 
+/// How to choose interior diagonals on split source triangles.
+/// Both choices preserve cut constraints and use the same contact policy.
+/// Diagonals can change face IDs, interpolation on interiors and which
+/// inputs are representable. Neither option authorizes vertex motion.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BooleanTriangulation {
+    /// Rank ears in transverse cells. Rebuild the face in lexicographic
+    /// order if any child fails the strict stored-coordinate checks.
+    #[default]
+    Ranked,
+    /// Prefer diagonals in lexicographic order from the start. Use this
+    /// when comparing with the original selection subdivision.
+    Lexicographic,
+}
+
 /// Cost policy for one batch of ordered pairs. Geometry checks on the
 /// output are always a separate, explicit request.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -309,6 +324,8 @@ pub struct BooleanOptions {
     pub layout: Option<SplitLayout>,
     /// Explicit override for the independent fragment predicates.
     pub verify_contacts: Option<bool>,
+    /// Independent of effort, verification and the cleanup distance.
+    pub triangulation: BooleanTriangulation,
 }
 
 impl Default for BooleanOptions {
@@ -318,6 +335,7 @@ impl Default for BooleanOptions {
             tolerance: 0.,
             layout: None,
             verify_contacts: None,
+            triangulation: BooleanTriangulation::default(),
         }
     }
 }
@@ -325,6 +343,7 @@ impl Default for BooleanOptions {
 /// Effective per-dispatch decisions, available without a GPU readback.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BooleanPolicy {
+    pub triangulation: BooleanTriangulation,
     pub layout: SplitLayout,
     /// Fallback policy when early matching is enabled. Check the seam
     /// report to see which jobs actually required normal cuts.
@@ -351,6 +370,7 @@ impl BooleanOptions {
             return Err(SetupError::InvalidTolerance);
         }
         Ok(BooleanPolicy {
+            triangulation: self.triangulation,
             layout: self.layout.unwrap_or(if self.effort >= 0.75 {
                 SplitLayout::Wide
             } else {
@@ -411,7 +431,8 @@ impl Intersections {
     /// orientation, edge consistency and geometric contacts are still
     /// checked, and final solid capture keeps the full quality threshold.
     /// Uses a fixed compact or wide layout and the exhaustive verifier.
-    /// No snapping, change of tolerance or automatic retry.
+    /// Uses lexicographic diagonals without snapping, tolerance changes or an
+    /// automatic retry. For ranked ears use [`Self::corefine_with_options`].
     pub fn corefine_for_selection(
         &self,
         face_capacity: u32,
@@ -449,6 +470,7 @@ impl Intersections {
         let defaults = &self.defaults;
         let layout = policy.layout();
         let mut effective = config.unwrap_or(BooleanPolicy {
+            triangulation: BooleanTriangulation::Lexicographic,
             layout,
             verify_contacts: true,
             adaptive_verification: false,
@@ -461,7 +483,10 @@ impl Intersections {
         });
         #[cfg(feature = "workgroup-bench")]
         if let Some(expected) = defaults.boolean_control
-            && (!deferred || (layout, effective.verify_contacts) != expected)
+            && (!deferred
+                || (layout, effective.verify_contacts) != expected
+                || (defaults.split_variants.fixed_split
+                    && effective.triangulation != BooleanTriangulation::Lexicographic))
         {
             return Err(SetupError::IncompatibleBenchmarkLayout);
         }
@@ -507,7 +532,13 @@ impl Intersections {
         ];
         let cache = &defaults.split_variants;
         let first = if deferred {
-            Stage::Corefine.split_for_jobs(defaults, layout, count, face_capacity)?
+            Stage::Corefine.split_for_jobs(
+                defaults,
+                layout,
+                count,
+                face_capacity,
+                effective.triangulation,
+            )?
         } else if policy == SplitPolicy::Adaptive {
             Stage::Corefine.specialize(defaults, &cache.first, split_source!("corefine_first"))?
         } else {
@@ -977,8 +1008,8 @@ mod policy_tests {
             .policy()
             .unwrap();
             assert_eq!(
-                (p.verify_contacts, p.layout, p.tolerance),
-                (verify_contacts, layout, 0.)
+                (p.verify_contacts, p.layout, p.tolerance, p.triangulation),
+                (verify_contacts, layout, 0., BooleanTriangulation::Ranked)
             );
         }
         for bad in [-1., f32::NAN, f32::INFINITY] {
@@ -1004,6 +1035,7 @@ mod policy_tests {
             layout: Some(SplitLayout::Compact),
             verify_contacts: Some(false),
             tolerance: 0.1,
+            triangulation: BooleanTriangulation::Lexicographic,
         }
         .policy()
         .unwrap();
@@ -1011,5 +1043,6 @@ mod policy_tests {
             (p.verify_contacts, p.layout, p.tolerance),
             (false, SplitLayout::Compact, 0.1)
         );
+        assert_eq!(p.triangulation, BooleanTriangulation::Lexicographic);
     }
 }

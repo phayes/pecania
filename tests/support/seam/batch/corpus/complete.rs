@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 fn kernels(lab: &Lab, layout: SplitLayout, fast: bool, ears: bool) -> Kernels {
     let mut flags = vec!["local_links", "fine_cut_ranges"];
     if ears {
-        flags.extend(["bench_shared_ears", "bench_cell_ears", "bench_ear_both"]);
+        flags.push("ranked_ears");
     }
     Kernels::with_features(lab, layout, fast, 256, &flags)
 }
@@ -117,7 +117,7 @@ fn complete_cost() {
         layout,
     };
     for mode in [Mode::Fast, Mode::Verified] {
-        let baseline = case.attempt(mode, 4, true);
+        let baseline = case.ordered(mode, 4, true);
         let candidates = [false, true].map(|ear| kernels(&lab, layout, mode == Mode::Fast, ear));
         trial(&candidates[0], &case, 4, &baseline, true);
         let pairs = [false, true].map(|_| Pair::new(&lab, &case.source, &jobs, layout));
@@ -367,14 +367,12 @@ fn complete_recovery() {
     };
     let mut expected = None;
     for mode in [Mode::Fast, Mode::Verified] {
-        let baseline = case.attempt(mode, 4, true);
+        let baseline = case.ordered(mode, 4, true);
         for (forced, branches) in [(false, false), (true, false), (true, true)] {
             let mut opts = vec![
                 "local_links",
                 "fine_cut_ranges",
-                "bench_shared_ears",
-                "bench_cell_ears",
-                "bench_ear_both",
+                "ranked_ears",
                 "bench_shared_trace",
             ];
             if forced {
@@ -427,17 +425,10 @@ fn complete_recovery() {
 
 // Exercise the Rust encoder with both actual splitter widths. The
 // verification, classification, selector and indexer stay unchanged.
-fn staged(lab: &Lab, layout: SplitLayout, mode: Mode, width: &str, ear: bool) -> Lab {
-    let mut flags = vec![width, "packed_split", "path_split", "fine_cut_ranges"];
-    if ear {
-        flags.extend(["bench_shared_ears", "bench_cell_ears", "bench_ear_both"]);
-    }
-    Lab {
-        runtime: control(&lab.d, layout, mode, &flags),
-        d: lab.d.clone(),
-        q: lab.q.clone(),
-    }
-}
+const ORDERS: [BooleanTriangulation; 2] = [
+    BooleanTriangulation::Lexicographic,
+    BooleanTriangulation::Ranked,
+];
 
 #[test]
 #[ignore = "strict Metal, compare staged selection with full geometry and GPU phase costs"]
@@ -460,30 +451,28 @@ fn stage_cost() {
     for mode in [Mode::Fast, Mode::Verified] {
         let layout = SplitLayout::Wide;
         for (name, shapes, cap) in &cases {
-            let lanes = if *cap > 128 { "width256" } else { "width128" };
-            let labs = [false, true].map(|ear| staged(&lab, layout, mode, lanes, ear));
-            let fixtures = labs.each_ref().map(|l| Fixture {
-                lab: l,
+            let fixture = Fixture {
+                lab: &lab,
                 timer: &timer,
                 name,
                 profile: Some(shapes),
-                source: prepare(l, shapes, &[PairJob::new(0, 1, 1, 1)]),
+                source: prepare(&lab, shapes, &[PairJob::new(0, 1, 1, 1)]),
                 cap: *cap,
                 layout,
-            });
-            let checks = fixtures.each_ref().map(|f| f.attempt(mode, 4, true));
+            };
+            let checks = ORDERS.map(|order| fixture.attempt_order(mode, &OPS, true, order));
             assert_eq!(checks[0].terminal, checks[1].terminal);
             if *name == "teapot" {
                 assert!(checks[0].record != checks[1].record);
                 let k = kernels(&lab, layout, mode == Mode::Fast, true);
-                trial(&k, &fixtures[1], 4, &checks[1], true);
+                trial(&k, &fixture, 4, &checks[1], true);
             }
             for turn in 0..20 {
                 for j in 0..4 {
                     let i = (turn + j) % 4;
                     let i = if turn < 10 { i } else { 3 - i };
                     let count = if i < 2 { 1 } else { 4 };
-                    let trial = fixtures[i % 2].attempt(mode, count, false);
+                    let trial = fixture.attempt_order(mode, &OPS[..count], false, ORDERS[i % 2]);
                     assert_eq!(trial.terminal, checks[i % 2].terminal[..16 * count]);
                     if turn % 10 >= 2 {
                         let stages = trial.stages.map(|x| format!("{x:.6}")).join(",");
@@ -510,7 +499,6 @@ fn stage_batches() {
     let cases = corpus_cases();
     for mode in [Mode::Fast, Mode::Verified] {
         for layout in [SplitLayout::Compact, SplitLayout::Wide] {
-            let labs = [false, true].map(|ear| staged(&lab, layout, mode, "width128", ear));
             let fused = kernels(&lab, layout, mode == Mode::Fast, true);
             let forced = Kernels::with_features(
                 &lab,
@@ -520,34 +508,34 @@ fn stage_batches() {
                 &[
                     "local_links",
                     "fine_cut_ranges",
-                    "bench_shared_ears",
-                    "bench_cell_ears",
-                    "bench_ear_both",
+                    "ranked_ears",
                     "bench_shared_force",
                 ],
             );
             let mut gains = 0;
             for_batches(&cases, |id, chunk, boxes, shapes, jobs| {
-                let src = labs.each_ref().map(|l| {
-                    let mut src = prepare(l, &shapes, &jobs);
+                let src = {
+                    let mut src = prepare(&lab, &shapes, &jobs);
                     src.candidates = chunk.iter().map(|c| c.2).max().unwrap();
                     src
-                });
+                };
                 let n = jobs.len();
                 let expected = [0, 1].map(|i| {
-                    parallel::batch_mode(&labs[i], &timer, &src[i], &jobs, layout, true, mode).1
+                    parallel::batch_order(
+                        &lab,
+                        &timer,
+                        &src,
+                        &jobs,
+                        layout,
+                        true,
+                        (mode, ORDERS[i]),
+                    )
+                    .1
                 });
                 for (choice, k) in [(0, &forced), (1, &fused)] {
-                    let pair = Pair::new(&lab, &src[choice], &jobs, layout);
+                    let pair = Pair::new(&lab, &src, &jobs, layout);
                     let mut e = lab.d.create_command_encoder(&Default::default());
-                    let out = pair.encode(
-                        &lab,
-                        k,
-                        &mut e,
-                        Op::Difference,
-                        src[choice].slots + 4096,
-                        None,
-                    );
+                    let out = pair.encode(&lab, k, &mut e, Op::Difference, src.slots + 4096, None);
                     let raw = app::finish(&lab.d, &lab.q, e, &[&out.reports]);
                     let column = |i: usize| {
                         raw.as_chunks::<RESULT>()
@@ -599,8 +587,14 @@ fn stage_batches() {
                 for turn in 0..if boxes { 20 } else { 2 } {
                     for j in 0..2 {
                         let i = (turn + id + j) % 2;
-                        let (sample, terminal) = parallel::batch_mode(
-                            &labs[i], &timer, &src[i], &jobs, layout, false, mode,
+                        let (sample, terminal) = parallel::batch_order(
+                            &lab,
+                            &timer,
+                            &src,
+                            &jobs,
+                            layout,
+                            false,
+                            (mode, ORDERS[i]),
                         );
                         assert_eq!(terminal, expected[i][..16 * n]);
                         println!(
@@ -612,5 +606,41 @@ fn stage_batches() {
             });
             assert_eq!(gains, usize::from(layout == SplitLayout::Wide));
         }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, compact single job with more than 128 active rows"]
+fn large_compact_pair() {
+    let lab = device();
+    let timer = Timer::new(&lab.d);
+    let mut a = Shape::default();
+    let mut b = Shape::default();
+    for i in 0..6 {
+        let x = 8. + (i as f32) * 4.;
+        a = a.block([x, 8., 8.], [x + 2., 10., 10.], false);
+        b = b.block(
+            [x + 0.3125, 8.8125, 9.3125],
+            [x + 3.25, 11.625, 10.875],
+            false,
+        );
+    }
+    let shapes = [a, b];
+    let case = Fixture {
+        lab: &lab,
+        timer: &timer,
+        name: "six pairs",
+        profile: Some(&shapes),
+        source: prepare(&lab, &shapes, &[PairJob::new(0, 1, 1, 1)]),
+        cap: 1024,
+        layout: SplitLayout::Compact,
+    };
+    assert_eq!(case.source.slots, 144);
+    for mode in [Mode::Fast, Mode::Verified] {
+        let checks = ORDERS.map(|order| case.attempt_order(mode, &OPS, true, order));
+        assert_eq!(checks[0].terminal, checks[1].terminal);
+        assert!(checks[0].record != checks[1].record);
+        let k = kernels(&lab, case.layout, mode == Mode::Fast, true);
+        trial(&k, &case, 4, &checks[1], true);
     }
 }

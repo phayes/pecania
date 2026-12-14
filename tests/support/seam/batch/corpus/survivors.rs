@@ -123,6 +123,7 @@ fn plan(src: &Operands, ids: &wgpu::Buffer, layout: SplitLayout) -> (Intersectio
         .corefine_with_options(
             src.slots,
             BooleanOptions {
+                triangulation: BooleanTriangulation::Lexicographic,
                 layout: Some(layout),
                 effort: 0.,
                 ..Default::default()

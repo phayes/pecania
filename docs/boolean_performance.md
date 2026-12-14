@@ -4,6 +4,31 @@ The [3.8 plan](roadmap_boolean_corefinement.md) defines the goal. Each
 comparison starts with two prepared meshes at the same placement.
 The [3.7 study](boolean_corefinement_study.md) records the original costs.
 
+## Prepared Boolean results
+
+`BooleanOptions` now defaults to `BooleanTriangulation::Ranked`.
+For the [same prepared M1 Max benchmark](#cpu-controls), use wide
+storage and choose Fast or Verified explicitly. The default effort
+selects Verified with **compact** storage. Each result below includes
+planning, submission and a blocking report read. Mesh buffers stay on
+the GPU. Times are medians and ranges in milliseconds for the placed
+bunny and teapot, two blocks of 5 warmups and 21 measurements.
+
+| Rust, staged | A minus B | Four from one pair | Four independent |
+|---|---:|---:|---:|
+| Fast | **8.47** (8.22–9.00) | **9.96** (9.56–10.69) | 33.65 (33.20–58.01) |
+| Verified | **14.55** (14.17–32.29) | **15.91** (15.63–17.34) | 58.26 (57.61–80.31) |
+
+Run `profile::prepared_totals` with the locked research corpus.
+Both modes produced identical active outputs. All four passed the
+seven mesh checks and the independent triangle-contact test. The
+region probes found no far mismatches and **14 of 780 near**. The
+[original order](#try-quality-ranked-ears-on-a-complete-pair) had
+16 near. These are sampled checks, not a containment guarantee.
+CGAL still wins this subtraction. See the
+[staged and caller shader comparison](#make-ranked-diagonals-the-default)
+for the equivalent WESL features and coverage.
+
 ## CPU controls
 
 On the M1 Max the fastest CGAL difference was **3.77 ms**. These runs
@@ -2250,3 +2275,52 @@ A separate failure-injection run bypassed the walk on all
 Of the remaining rows one failed the strict stored check and 97
 were forced to retry at the end. Both modes reproduced all live
 records from the original algorithm, including the four selections.
+
+## Make ranked diagonals the default
+
+Choose `BooleanOptions.triangulation` once for a reusable pair.
+In WESL enable `ranked_ears` together with `path_split` and
+`deferred_quality`. The shipped Rust pipelines also use
+`packed_split` and `fine_cut_ranges`. Keep
+`BooleanTriangulation::Lexicographic` for repeatable comparisons
+with older builds. The lower-level strict and selection refinement
+entry points retain that order. Historical starting-point controls
+pin it explicitly. The [measured policy](mesh_booleans.md) keeps
+verification and tolerance separate from diagonal choice.
+
+Alternating the two public options on one device, runtime and set
+of prepared operands gave the following medians over 16 samples.
+Compare `profile::fusion::complete::stage_cost` and
+`profile::fusion::sparse::archive_first` for the same placement.
+The WESL shaders construct the pair and first result together, then
+reuse that pair for subsequent selections.
+
+| Placement and scheduling | Fast one / four | Verified one / four |
+|---|---:|---:|
+| Staged, lexicographic | 12.52 / 13.87 | 18.76 / 20.07 |
+| Staged, ranked | 8.49 / 9.82 | 14.68 / 16.01 |
+| Fused, ranked | 8.87 / 9.83 | 15.70 / 16.66 |
+| Fused with sparse retention, ranked | 9.09 / 10.09 | 16.15 / 16.95 |
+
+The Fast split fell from 7.35 to 3.29 GPU ms. On this run
+search, cuts, link verification, classification, selection and
+indexing cost 0.57, 0.50, 1.40, 1.15, 0.20 and 0.11 GPU ms.
+The host and scheduling remainder was 1.24 ms. The corresponding
+Verified contact pass took 7.44 ms. These are separate medians.
+
+Across 17 staged batches covering 134 real placements, the mean
+total for two opposite orders fell from 345 to 321 ms (Fast compact),
+412 to 378 (Fast wide), 919 to 805 (Verified compact) and 1,149
+to 1,102 (Verified wide). The sparse and dense Fast paths agreed on
+91 compact and 113 wide successes, the remaining refusals and all
+32 control boxes in each layout. See the previous section for the
+extra wide result's quality warning.
+
+For compact storage, `large_compact_pair` uses six overlapping
+box pairs (144 active source faces) to exercise the wider singleton
+launch. Both staged orders passed the output and region checks and
+produced different active records. The fused result matched the
+ranked staged result in both modes for all four operations. On the
+mixed analytic jobs, changing diagonals changed two contact counts
+(2,496 to 2,416 and 6,448 to 6,048) and two classification test
+counts (62 to 58 and 87 to 81). The remaining report fields agreed.

@@ -46,6 +46,7 @@ fn capture_split(lab: &Lab, root: &Path, repair: bool) -> Capture {
         .corefine_with_options(
             src.slots,
             BooleanOptions {
+                triangulation: BooleanTriangulation::Lexicographic,
                 layout: Some(layout),
                 effort: 0.,
                 ..Default::default()

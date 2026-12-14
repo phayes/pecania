@@ -256,6 +256,29 @@ fn main() {
             &["deferred_quality", "linked_only", "wide_split"],
         ),
         (
+            "corefine_ranked",
+            "corefine",
+            &[
+                "deferred_quality",
+                "packed_split",
+                "path_split",
+                "fine_cut_ranges",
+                "ranked_ears",
+            ],
+        ),
+        (
+            "corefine_ranked_wide",
+            "corefine",
+            &[
+                "deferred_quality",
+                "packed_split",
+                "path_split",
+                "fine_cut_ranges",
+                "ranked_ears",
+                "wide_split",
+            ],
+        ),
+        (
             "corefine_deferred",
             "corefine",
             &[

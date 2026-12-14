@@ -19,6 +19,7 @@ impl Archive {
             "packed_split",
             "path_split",
             "fine_cut_ranges",
+            "ranked_ears",
             "local_links",
             "bench_retained_check",
         ];
@@ -217,7 +218,13 @@ fn archive_guards() {
     ];
     let src = prepare(&lab, &shapes, &jobs);
     for layout in [SplitLayout::Compact, SplitLayout::Wide] {
-        let dense = Kernels::new(&lab, layout, true, 256);
+        let dense = Kernels::with_features(
+            &lab,
+            layout,
+            true,
+            256,
+            &["local_links", "fine_cut_ranges", "ranked_ears"],
+        );
         let archive = Archive::new(&lab, layout);
         let pair = Pair::new(&lab, &src, &jobs, layout);
         let mut e = lab.d.create_command_encoder(&Default::default());
@@ -403,7 +410,13 @@ fn archive_cost() {
     let jobs = [PairJob::new(0, 1, 1, 1)];
     let src = prepare(&lab, &shapes, &jobs);
     let layout = SplitLayout::Wide;
-    let dense = Kernels::new(&lab, layout, true, 256);
+    let dense = Kernels::with_features(
+        &lab,
+        layout,
+        true,
+        256,
+        &["local_links", "fine_cut_ranges", "ranked_ears"],
+    );
     let archive = Archive::new(&lab, layout);
     let pair = Pair::new(&lab, &src, &jobs, layout);
     let mut e = lab.d.create_command_encoder(&Default::default());
@@ -468,7 +481,13 @@ fn archive_batches() {
     let cases = corpus_cases();
     let lab = device();
     for layout in [SplitLayout::Compact, SplitLayout::Wide] {
-        let dense = Kernels::new(&lab, layout, true, 256);
+        let dense = Kernels::with_features(
+            &lab,
+            layout,
+            true,
+            256,
+            &["local_links", "fine_cut_ranges", "ranked_ears"],
+        );
         let archive = Archive::new(&lab, layout);
         let mut ok = 0;
         let mut slots = 0;
@@ -581,7 +600,13 @@ fn archive_first() {
     // The benchmark chooses a fixed budget without a sizing readback.
     let words = 16384;
     for fast in [true, false] {
-        let dense = Kernels::new(&lab, layout, fast, 256);
+        let dense = Kernels::with_features(
+            &lab,
+            layout,
+            fast,
+            256,
+            &["local_links", "fine_cut_ranges", "ranked_ears"],
+        );
         let archive = Archive::with_mode(&lab, layout, fast);
         let run = |sparse: bool, how_many: usize, inspect: bool| {
             let start = Instant::now();

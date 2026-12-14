@@ -23,7 +23,14 @@ Link [the fusion module](../shaders/workgroup/fusion.wesl) with
 `fused_boolean`. This feature gives intermediate storage pointers
 read-write access within the shader. Compile the existing read-only
 consumers separately. Use `deferred_quality`, `packed_split`,
-`path_split` and `fine_cut_ranges` for the measured production split.
+`path_split`, `fine_cut_ranges` and `ranked_ears` to match the Rust
+`corefine_with_options` default. The [triangulation policy](mesh_booleans.md)
+is independent of verification and layout. Omit `ranked_ears` for
+lexicographic diagonals. With it, every supported face needs a
+complete valid triangulation on both sides of its cuts. Unsupported
+paths go to the general arrangement. Failed ears and bad stored
+children retry with the original order in the same invocation.
+No extra buffers, motion or dispatch are required.
 The [extra masks](boolean_lookup.md#finer-rows-in-the-unused-bitmap-tail)
 fit the existing splitter allocation. Omit `fine_cut_ranges` for the
 coarser scan at all sizes. Add `wide_split` for

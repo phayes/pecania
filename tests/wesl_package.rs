@@ -103,11 +103,13 @@ fn downstream_shader_can_link_packaged_library() {
 #[test]
 fn caller_owned_booleans_link_with_both_layouts_and_verifiers() {
     for fine in [false, true] {
-        check_linked_booleans(fine);
+        for ranked in [false, true] {
+            check_linked_booleans(fine, ranked);
+        }
     }
 }
 
-fn check_linked_booleans(fine: bool) {
+fn check_linked_booleans(fine: bool, ranked: bool) {
     for wide in [false, true] {
         for (fast, local, subgroups) in [
             (false, false, false),
@@ -139,6 +141,7 @@ fn check_linked_booleans(fine: bool) {
             compiler.options.features.set("subgroups", subgroups);
             compiler.options.features.set("bench_retained_check", true);
             compiler.options.features.set("fine_cut_ranges", fine);
+            compiler.options.features.set("ranked_ears", ranked);
             let compiler = compiler.with_resolver(resolver);
             if local {
                 let retained = compiler
@@ -168,11 +171,14 @@ fn check_linked_booleans(fine: bool) {
 
 #[test]
 fn fused_workgroup_storage_tracks_live_allocations() {
-    check_workgroup_storage(false);
-    check_workgroup_storage(true);
+    for fine in [false, true] {
+        for ranked in [false, true] {
+            check_workgroup_storage(fine, ranked);
+        }
+    }
 }
 
-fn check_workgroup_storage(fine: bool) {
+fn check_workgroup_storage(fine: bool, ranked: bool) {
     for subgroups in [false, true] {
         for fast in [false, true] {
             for (words, small) in [(0u32, false), (0, true), (2048, false), (1024, true)] {
@@ -202,6 +208,7 @@ fn check_workgroup_storage(fine: bool) {
                     .set("shared_boolean_scratch", words != 0);
                 compiler.options.features.set("compact_link_heads", small);
                 compiler.options.features.set("fine_cut_ranges", fine);
+                compiler.options.features.set("ranked_ears", ranked);
                 let source = compiler
                     .with_resolver(resolver)
                     .compile_module(&"package::workgroup_fused".parse().unwrap())
@@ -298,7 +305,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
     // Guard against a dropped output hidden by an old include in OUT_DIR.
     let patch = if cfg!(feature = "patch-gpu") { 29 } else { 0 };
     let workgroup = if cfg!(feature = "workgroup-gpu") {
-        100
+        102
     } else {
         0
     };
@@ -360,6 +367,8 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
         "flat_prepared_verify_incident_wide.wgsl",
         "flat_prepared_classify_linked.wgsl",
         "flat_prepared_classify_linked_wide.wgsl",
+        "flat_prepared_corefine_ranked.wgsl",
+        "flat_prepared_corefine_ranked_wide.wgsl",
         "flat_prepared_corefine_deferred.wgsl",
         "flat_prepared_corefine_deferred_wide.wgsl",
         "flat_prepared_verify_deferred.wgsl",
