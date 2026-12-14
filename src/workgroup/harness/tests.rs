@@ -1173,6 +1173,11 @@ fn flat_export_wgsl() {
     );
     write("flat_preview.wgsl", &link_test_shader("flat_preview"));
     write("flat_repair.wgsl", &link_test_shader("flat_repair"));
+    write(
+        "flat_repair_owners.wgsl",
+        &link_test_features("flat_repair_owners", &["bench_owner_audit"]),
+    );
+    write("flat_packed_heads.wgsl", &packed_heads_shader());
     write("flat_tolerance.wgsl", &link_test_shader("flat_tolerance"));
     write("flat_field.wgsl", &link_test_shader("flat_field"));
     write(
@@ -1250,6 +1255,31 @@ fn flat_export_wgsl() {
 /// against MOPMesh and both shader dependencies.
 pub(crate) fn link_test_shader(name: &str) -> String {
     link_test_features(name, &[])
+}
+
+fn packed_heads_shader() -> String {
+    link_test_features(
+        "flat_packed_heads",
+        &[
+            "deferred_quality",
+            "local_links",
+            "compact_link_heads",
+            "bench_packed_heads",
+            "bench_head_probe",
+            "wide_split",
+        ],
+    )
+}
+
+#[test]
+fn packed_heads_link_and_validate() {
+    let module = naga::front::wgsl::parse_str(&packed_heads_shader()).unwrap();
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    )
+    .validate(&module)
+    .unwrap();
 }
 
 #[test]

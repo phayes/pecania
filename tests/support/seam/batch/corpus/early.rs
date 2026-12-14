@@ -191,6 +191,9 @@ fn compare_selected(tag: &str, flags: &[&str]) {
         assert_eq!(raw[53], 2, "{prune} {op:?} {raw:?}");
         assert_eq!(raw[36], if prune { 2 } else { 1 });
         let evidence = if audit {
+            if prune && early.row_masks {
+                assert!(uses_masks(&raw));
+            }
             let shape = check_output(&lab, &shapes, op, &output, cap, &raw);
             let rows = read(&lab, &[&pair.bindings[8], &pair.bindings[12]]);
             let (faces, sides) = rows.split_at(pair.bindings[8].size() as usize / 4);
@@ -536,5 +539,14 @@ fn endpoint_selection() {
     ] {
         let flags = [RETRY, &["subgroups"][..], extra].concat();
         compare_selected(&format!("EARLY_CACHE_{tag}"), &flags);
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, finer masks for one early selection"]
+fn row_mask_selection() {
+    for (tag, extra) in [("RANGES", &[][..]), ("MASKS", &["fine_cut_ranges"][..])] {
+        let flags = [RETRY, &["subgroups"][..], extra].concat();
+        compare_selected(&format!("EARLY_ROW_{tag}"), &flags);
     }
 }

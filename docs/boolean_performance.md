@@ -1915,3 +1915,103 @@ independent contacts and distant membership tests. The 14 near-boundary
 disagreements in 780 probes persisted. The projection variant included
 one 54.4 ms intersection. Timings overlap. Keep both experiments off
 by default. They leave the sparse retained format unchanged.
+
+## Visit individual candidates within marked ranges
+
+CGAL's per-face records, Manifold's ordered crossing lists and
+Trueform's offset blocks suggest a tighter index after the broad
+phase. Reuse the unused tail of the exact bitmap to refine the
+candidate blocks for small pairs. See the [bank layout and order
+argument](boolean_lookup.md#finer-rows-in-the-unused-bitmap-tail).
+This requires no additional scratch and never relaxes the work limit.
+
+On the original placement, replaying the marks from the actual cuts
+predicts 10,321 candidate ID reads across the affected rows using
+the coarse blocks. The extra masks reduce this to 1,058 including
+446 nonempty matches. For face 571 the counts are 59, 27 and 26.
+The 223 segments add 446 atomic ORs in the marker. Every retained
+ID still requires a full comparison. The complete split and the
+31-corner row were compared byte for byte. The isolated 256-lane GPU
+split took 7.53 vs 7.16 ms in the first run. Face 571 alone took
+4.16 vs 4.11, the rest 5.82 vs 5.46 and the empty control 0.187 vs
+0.189 ms.
+
+The boundary test includes 0, 1, 31–33, 63–65, 991–993 and
+1,023–1,025 candidates, at 4,095, 4,096 and 4,097 faces. It puts
+the earliest failing source face at the end of the candidate list
+with other failures aliasing its coarse bucket and one aliasing its
+fine bank too. It also exercises the original 16,384-face boundary,
+empty records after unresolved ones and a partial last word. WESL
+and Naga reject the incompatible band layout and missing packed split.
+
+A second dense run gave 7.99 vs 7.44 ms for all rows, 4.25 vs
+4.32 for face 571, 5.90 vs 5.62 for the rest and 0.186 vs 0.191
+for the empty dispatch. The savings come mostly from the other
+rows. The early one-operation experiment measured 6.14 vs 5.72
+and 6.10 vs 5.91 ms for subtraction.
+
+Fused wall medians on the bunny and teapot. Each cell shows two runs
+with 16 samples per run, rotating order and reversing in the second
+half. The first Fast run had substantial drift, including a 35.79 ms
+four-operation outlier.
+
+| Fused 256, ms | Fast one | Fast four | Verified one | Verified four |
+|---|---:|---:|---:|---:|
+| Portable ranges | 13.49 / 13.34 | 14.40 / 14.20 | 20.18 / 20.33 | 21.25 / 21.48 |
+| Portable fine | 13.44 / 13.03 | 14.24 / 14.04 | 19.95 / 20.21 | 20.85 / 21.01 |
+| Subgroup ranges | 13.63 / 13.38 | 14.55 / 14.10 | 20.22 / 20.19 | 21.19 / 21.29 |
+| Subgroup fine | 13.30 / 12.86 | 14.18 / 13.86 | 19.87 / 20.17 | 20.74 / 20.99 |
+
+The first staged comparison used eight measured trials per variant.
+Fast subtraction took 12.91 ms (12.77–13.11) vs 12.56 (12.34–12.95)
+and Verified 19.05 (18.59–19.64) vs 18.73 (18.43–19.27). GPU split
+medians went from 7.70 to 7.36 and 7.72 to 7.42 ms respectively. Wide
+box Fast took 2.14 vs 2.11 ms and compact 2.01 vs 2.09. Separated
+operands took 2.67 vs 2.66. Across 17 batches at 128 split lanes,
+mean total times with compact rows were 345 vs 341 ms Fast and
+912 vs 909 Verified. Wide rows gave 415 vs 401 and 1,165 vs 1,152.
+The 32-box batch was within 0.1 ms for every comparison.
+
+The staged repeat measured 12.98 ms (12.75–14.22) vs 12.55
+(12.35–12.93) in Fast and 19.15 (18.93–19.43) vs 18.69 (18.49–19.16)
+in Verified. The isolated split medians were 7.75 vs 7.41 and 7.73
+vs 7.37. The compact box change reversed on repeat, at 2.02 vs 1.95
+in Fast and 2.09 vs 2.14 in Verified. Keep the fine index in the
+deferred Rust pipelines and make it available to both WESL callers
+as `fine_cut_ranges`. It uses the original workgroup allocation.
+Direct face calls, compact-first retry and the general splitter
+remain independent of this index.
+
+In both layouts and modes the eligibility counter found 81 of 134
+placements with nonzero candidates within the mask limits, plus all
+32 boxes. Live rows and reports matched the coarse control. Caller
+tests repeated the split in a single dispatch after filling scratch
+with stale bits. Both arena sizes preserved the nonzero caller prefix.
+Shortening either allocation by one word refused the result without
+leaving live counts. The package matrix covers both feature settings.
+The shader inventory initially missed the packed-head and repair-owner
+test entries. Exporting both brought the Tint check to 166 flat
+shaders and 25 function modules.
+
+Over the second 17-batch comparison, Fast compact totals were
+346 vs 343 ms and wide 419 vs 404. Verified gave 922 vs 918
+and 1,176 vs 1,156. The 32-box batch had a small cost in this run.
+Fast compact took 3.20 vs 3.22 ms and wide 3.40 vs 3.50.
+Verified took 8.46 vs 8.52 and 8.71 vs 8.93.
+
+The production rerun on the M1 Max used two blocks of 21 trials.
+Each trial starts fresh from prepared operands on the original placement.
+
+| Mode | Difference, ms | One pair, four outputs, ms | Four independent builds, ms |
+|---|---:|---:|---:|
+| Fast | 12.68 (12.26–30.84) | 14.15 (13.62–15.40) | 50.98 (49.80–55.77) |
+| Verified | 18.94 (18.47–24.10) | 20.24 (19.67–21.13) | 75.61 (74.52–84.24) |
+
+Subtraction block medians were 12.66 and 12.70 ms Fast, 19.13 and
+18.76 Verified. All four outputs passed the mesh checks and independent
+contact audit. For each mode, the 780 far probes agreed and 16 of
+780 near-boundary probes disagreed as before. In the fused comparison
+of dense vs sparse retention (16 measurements), Fast one / four cost
+13.40 / 14.29 vs 13.32 / 14.22 ms. Verified cost 20.42 / 21.40
+vs 20.39 / 21.21 ms. The primary reason to use sparse retention
+remains the smaller footprint.

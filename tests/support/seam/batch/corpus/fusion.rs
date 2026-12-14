@@ -96,6 +96,7 @@ struct Kernels {
     layout: SplitLayout,
     fast: bool,
     skip_rays: bool,
+    row_masks: bool,
     audit_heads: Option<u32>,
 }
 
@@ -173,6 +174,7 @@ impl Kernels {
                     2047
                 },
             ),
+            row_masks: features.contains(&"fine_cut_ranges"),
             skip_rays: features.contains(&"bench_seeds")
                 && !features.contains(&"bench_seed_audit")
                 && !features.contains(&"bench_seed_inline")
@@ -586,6 +588,9 @@ fn trial(k: &Kernels, case: &Fixture<'_>, n: usize, verified: &Trial, inspect: b
     let mut record = Vec::new();
     assert_eq!(raw[20], if k.fast { 9 } else { 8 });
     assert_eq!(raw[36], 1);
+    if inspect && k.row_masks && case.name == "teapot" {
+        assert!(uses_masks(&raw));
+    }
     if let Some(heads) = k.audit_heads {
         println!("HEAD_CHECKS,{heads},{},{}", raw[25] + raw[26], raw[30]);
     }
@@ -845,6 +850,7 @@ fn compare_mode_batches(flags: &[&str], mode: Mode) {
     for layout in [SplitLayout::Compact, SplitLayout::Wide] {
         let kernels = Kernels::with_features(&lab, layout, mode == Mode::Fast, 256, flags);
         let saved = std::cell::Cell::new(0u64);
+        let eligible = std::cell::Cell::new(0usize);
         for_batches(&cases, |id, chunk, boxes, shapes, jobs| {
             let mut src = prepare(&lab, &shapes, &jobs);
             src.candidates = chunk.iter().map(|x| x.2).max().unwrap();
@@ -874,6 +880,19 @@ fn compare_mode_batches(flags: &[&str], mode: Mode) {
                 let mut record = column(3);
                 assert_eq!(record, reference[..16 * jobs.len()]);
                 if inspect {
+                    if kernels.row_masks {
+                        let n = raw
+                            .as_chunks::<RESULT>()
+                            .0
+                            .iter()
+                            .filter(|r| uses_masks(&r[..]))
+                            .count();
+                        if boxes {
+                            assert_eq!(n, jobs.len());
+                        } else {
+                            eligible.set(eligible.get() + n);
+                        }
+                    }
                     let b = &pair.bindings;
                     parallel::append_live(
                         &lab,
@@ -929,6 +948,10 @@ fn compare_mode_batches(flags: &[&str], mode: Mode) {
                 println!("F_BATCH,{id},{layout:?},{boxes},{round},{a:.5},{b:.5}");
             }
         });
+        if kernels.row_masks && !cases.is_empty() {
+            println!("MASK_ELIGIBLE,{mode:?},{layout:?},{}", eligible.get());
+            assert!(eligible.get() > 0);
+        }
         if kernels.skip_rays && !cases.is_empty() {
             assert!(saved.get() > 0);
             println!("SAVED,{layout:?},{}", saved.get());
@@ -1086,16 +1109,26 @@ fn vertex_guards() {
 #[test]
 #[ignore = "strict Metal, arena guard words, stale reuse, caller-owned memory and exhaustion"]
 fn arena_limits() {
-    arena_checks(false);
+    arena_checks(false, &[]);
 }
 
 #[test]
 #[ignore = "strict Metal, nonzero caller offset with paired incident heads"]
 fn packed_offsets() {
-    arena_checks(true);
+    arena_checks(true, &[]);
 }
 
-fn arena_checks(packed: bool) {
+fn uses_masks(r: &[u32]) -> bool {
+    r[4] == 2 && r[5] > 0 && r[5] <= 1024 && r[23] + r[24] > 0 && r[23] + r[24] <= 4096
+}
+
+#[test]
+#[ignore = "strict Metal, caller prefix, stale masks and failed reservations"]
+fn row_mask_arena() {
+    arena_checks(false, &["fine_cut_ranges"]);
+}
+
+fn arena_checks(packed: bool, extra: &[&str]) {
     let lab = subgroup_device();
     let cube = |l, h| Shape::default().block([l; 3], [h; 3], false);
     let jobs = [PairJob::new(0, 1, 1, 1)];
@@ -1131,6 +1164,7 @@ fn arena_checks(packed: bool) {
                     "shared_boolean_scratch",
                     "bench_arena_caller",
                 ];
+                flags.extend_from_slice(extra);
                 if packed {
                     if !small || !short.is_empty() {
                         continue;
@@ -1488,6 +1522,35 @@ fn endpoint_batches() {
                 flags.push("bench_cache_audit");
             }
             println!("ENDPOINT_CASE,{mode:?},{project},{audit}");
+            compare_mode_batches(&flags, mode);
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, 256-lane fused wall cost of finer cut masks"]
+fn row_mask_cost() {
+    compare_fused(
+        "MASK_TIME",
+        [
+            (256, "ranges", &[][..]),
+            (256, "masks", &["fine_cut_ranges"][..]),
+            (256, "subgroups", &["subgroups"][..]),
+            (256, "both", &["subgroups", "fine_cut_ranges"][..]),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, compare all reports and live records with and without the arena"]
+fn row_mask_batches() {
+    for mode in [Mode::Fast, Mode::Verified] {
+        for arena in [false, true] {
+            let mut flags = vec!["local_links", "fine_cut_ranges"];
+            if arena {
+                flags.extend(["subgroups", "shared_boolean_scratch", "compact_link_heads"]);
+            }
+            println!("ROW_MASK_CASE,{mode:?},{arena}");
             compare_mode_batches(&flags, mode);
         }
     }

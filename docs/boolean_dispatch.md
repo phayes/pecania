@@ -22,8 +22,11 @@ adaptive retry and devices with fewer bindings.
 Link [the fusion module](../shaders/workgroup/fusion.wesl) with
 `fused_boolean`. This feature gives intermediate storage pointers
 read-write access within the shader. Compile the existing read-only
-consumers separately. Use `deferred_quality`, `packed_split` and
-`path_split` for the measured production split. Add `wide_split` for
+consumers separately. Use `deferred_quality`, `packed_split`,
+`path_split` and `fine_cut_ranges` for the measured production split.
+The [extra masks](boolean_lookup.md#finer-rows-in-the-unused-bitmap-tail)
+fit the existing splitter allocation. Omit `fine_cut_ranges` for the
+coarser scan at all sizes. Add `wide_split` for
 32 corners per source triangle. Compact supports 24. The default
 verifier checks independent contacts. Add `local_links` to use the
 [contact sweep and topology index](corefinement.md#index-for-topology).

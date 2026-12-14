@@ -18,6 +18,7 @@ impl Archive {
             "deferred_quality",
             "packed_split",
             "path_split",
+            "fine_cut_ranges",
             "local_links",
             "bench_retained_check",
         ];

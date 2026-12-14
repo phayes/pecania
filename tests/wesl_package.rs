@@ -102,6 +102,12 @@ fn downstream_shader_can_link_packaged_library() {
 
 #[test]
 fn caller_owned_booleans_link_with_both_layouts_and_verifiers() {
+    for fine in [false, true] {
+        check_linked_booleans(fine);
+    }
+}
+
+fn check_linked_booleans(fine: bool) {
     for wide in [false, true] {
         for (fast, local, subgroups) in [
             (false, false, false),
@@ -132,6 +138,7 @@ fn caller_owned_booleans_link_with_both_layouts_and_verifiers() {
             compiler.options.features.set("local_links", local);
             compiler.options.features.set("subgroups", subgroups);
             compiler.options.features.set("bench_retained_check", true);
+            compiler.options.features.set("fine_cut_ranges", fine);
             let compiler = compiler.with_resolver(resolver);
             if local {
                 let retained = compiler
@@ -161,6 +168,11 @@ fn caller_owned_booleans_link_with_both_layouts_and_verifiers() {
 
 #[test]
 fn fused_workgroup_storage_tracks_live_allocations() {
+    check_workgroup_storage(false);
+    check_workgroup_storage(true);
+}
+
+fn check_workgroup_storage(fine: bool) {
     for subgroups in [false, true] {
         for fast in [false, true] {
             for (words, small) in [(0u32, false), (0, true), (2048, false), (1024, true)] {
@@ -189,6 +201,7 @@ fn fused_workgroup_storage_tracks_live_allocations() {
                     .features
                     .set("shared_boolean_scratch", words != 0);
                 compiler.options.features.set("compact_link_heads", small);
+                compiler.options.features.set("fine_cut_ranges", fine);
                 let source = compiler
                     .with_resolver(resolver)
                     .compile_module(&"package::workgroup_fused".parse().unwrap())
@@ -236,7 +249,7 @@ fn fused_workgroup_storage_tracks_live_allocations() {
                     assert_eq!(
                         bytes,
                         atomic + 48 + width * 4 + 256 + 48 * u32::from(subgroups),
-                        "fast={fast} subgroups={subgroups} words={words} width={width}"
+                        "fast={fast} subgroups={subgroups} words={words} width={width} fine={fine}"
                     );
                 }
             }
@@ -537,6 +550,43 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
             assert_eq!(names, ["by_job", entry]);
         } else {
             assert_eq!(names, [entry]);
+        }
+    }
+}
+
+#[test]
+fn row_masks_require_an_exclusive_bitmap() {
+    for (packed, bands) in [(true, false), (false, false), (true, true)] {
+        let mut resolver = wesl::resolver::StandardResolver::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/examples/shaders"
+        ));
+        for package in mopmesh::shader_packages() {
+            resolver.add_package(package);
+        }
+        let mut compiler = wesl::Compiler::default();
+        for flag in [
+            "fused_boolean",
+            "path_split",
+            "fine_cut_ranges",
+            "deferred_quality",
+        ] {
+            compiler.options.features.set(flag, true);
+        }
+        compiler.options.features.set("packed_split", packed);
+        compiler.options.features.set("bench_face_bands", bands);
+        let result = compiler
+            .with_resolver(resolver)
+            .compile_module(&"package::workgroup_fused".parse().unwrap());
+        if packed && !bands {
+            validate(&result.unwrap().to_string());
+        } else {
+            let compiled = result.unwrap().to_string();
+            assert_eq!(compiled.matches("const_assert false").count(), 1);
+            let err =
+                naga::front::wgsl::parse_str(&compiled).expect_err("accepted incompatible masks");
+            let message = err.emit_to_string(&compiled);
+            assert!(message.contains("const_assert false"), "{message}");
         }
     }
 }

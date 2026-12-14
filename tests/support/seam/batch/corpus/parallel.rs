@@ -459,6 +459,12 @@ fn bands_limit() {
     );
 }
 
+#[test]
+#[ignore = "strict Metal, aliasing, stride and fallback boundaries"]
+fn row_mask_limit() {
+    exercise_bitmap(&["fine_cut_ranges"], &[4095, 4096, 4097, 16384, 16385]);
+}
+
 fn exercise_bitmap(flags: &[&str], limits: &[u32]) {
     use workgroup::config::WorkgroupConfig;
     let (d, q) = test_device(&[flags]);
@@ -571,6 +577,70 @@ fn exercise_bitmap(flags: &[&str], limits: &[u32]) {
             let raw = app::finish(&d, &q, e, &[&report]);
             assert_eq!(raw[4], 6);
             assert_eq!(raw[9..13], [0, 0, 0, 3]);
+        }
+        if flags.contains(&"fine_cut_ranges") && (4095..=4097).contains(&n) {
+            for count in [
+                0u32, 1, 31, 32, 33, 63, 64, 65, 991, 992, 993, 1023, 1024, 1025,
+            ] {
+                // The last candidate is the earliest failing source
+                // face. Other faults collide in the coarse and/or
+                // fine table. All other records are empty.
+                let mut pairs = vec![[n - 2, 0]; count.max(1) as usize];
+                let mut events = vec![[0u32; 124]; pairs.len()];
+                for row in &mut events {
+                    row[121] = 1;
+                }
+                if count > 0 {
+                    for (k, i) in [(0, 523), (count / 2, 1547), (count - 1, 11)] {
+                        pairs[k as usize][0] = i;
+                        events[k as usize][121] = 5;
+                    }
+                }
+                let ids = app::storage(&d, "collision ids", &pairs);
+                let cuts = app::storage(&d, "last fault", &events);
+                let pair = app::storage(
+                    &d,
+                    "row limit",
+                    &[
+                        0u32,
+                        1,
+                        1,
+                        1,
+                        2,
+                        count,
+                        0,
+                        count.max(1),
+                        150,
+                        150,
+                        150,
+                        count,
+                        0,
+                        0,
+                        0,
+                        u32::MAX,
+                    ],
+                );
+                let pass = kernel.bind(&[
+                    (0, &surfaces),
+                    (1, &triangles),
+                    (2, &features),
+                    (3, &pair),
+                    (4, &ids),
+                    (5, &cuts),
+                    (6, &output),
+                    (7, &report),
+                ]);
+                let mut e = d.create_command_encoder(&Default::default());
+                pass.encode(&mut e, 1);
+                let raw = app::finish(&d, &q, e, &[&report]);
+                if count == 0 {
+                    assert_eq!(raw[4], 1);
+                    assert_eq!(raw[9..11], [n - 1, 1]);
+                } else {
+                    assert_eq!(raw[4], 6, "{n} {count}");
+                    assert_eq!(raw[9..13], [0, 0, 11, 3], "{n} {count}");
+                }
+            }
         }
         let candidate = app::storage(&d, "last rows", &[n - 2, 0]);
         for kind in [5u32, 1] {

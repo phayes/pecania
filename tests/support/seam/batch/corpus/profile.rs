@@ -858,6 +858,17 @@ fn dense_variants(variants: &[(&str, &str, &[&str])]) -> Vec<u32> {
                         }
                     }
                     if name == "all" {
+                        if label == "masks" && extra.contains(&"fine_cut_ranges") {
+                            let reports = read(&lab, &[cuts.reports()]);
+                            let ids = read(&lab, &[cuts.faces()]);
+                            let live = read(&lab, &[cuts.cuts()]);
+                            row_traffic(
+                                shapes[0].faces.len(),
+                                src.slots as usize,
+                                &ids[..2 * reports[5] as usize],
+                                &live,
+                            );
+                        }
                         if label == "proxy32" {
                             let reports = read(&lab, &[cuts.reports()]);
                             let ids = read(&lab, &[cuts.faces()]);
@@ -1754,5 +1765,97 @@ fn prepared_totals() {
                 }
             }
         }
+    }
+}
+
+// Predict the number of pair IDs inspected using the actual rows
+// on this placement. The timed pass carries no counters.
+fn row_traffic(faces_a: usize, slots: usize, ids: &[u32], live: &[u32]) {
+    let n = ids.len() / 2;
+    assert!((1..=1024).contains(&n) && slots <= 4096);
+    let stride = n.div_ceil(32);
+    let mut coarse = [0u32; 512];
+    let mut fine = [[0u32; 32]; 12];
+    let mut exact = vec![Vec::new(); slots];
+    for (k, p) in ids.as_chunks::<2>().0.iter().enumerate() {
+        let c = &live[124 * k..][..124];
+        if c[120] == 0 && c[121] == 1 {
+            continue;
+        }
+        for i in [p[0] as usize, faces_a + p[1] as usize] {
+            coarse[i % 512] |= 1 << (k / stride);
+            fine[i % 12][k / stride] |= 1 << (k % stride);
+            exact[i].push(k);
+        }
+    }
+    let mut totals = [0; 3];
+    for (i, events) in exact.iter().enumerate() {
+        if events.is_empty() {
+            continue;
+        }
+        let mut count = [0usize; 3];
+        let mut hits = vec![];
+        for k in 0..n {
+            if (coarse[i % 512] >> (k / stride)) & 1 == 0 {
+                continue;
+            }
+            count[0] += 1;
+            if (fine[i % 12][k / stride] >> (k % stride)) & 1 == 0 {
+                continue;
+            }
+            count[1] += 1;
+            let side = usize::from(i >= faces_a);
+            let c = &live[124 * k..];
+            if ids[2 * k + side] as usize + side * faces_a == i && (c[121] != 1 || c[120] != 0) {
+                hits.push(k);
+                count[2] += 1;
+            }
+        }
+        assert_eq!(events, &hits);
+        if i == 571 {
+            println!("ROW_VISITS,571,{count:?}");
+        }
+        for (a, b) in totals.iter_mut().zip(count) {
+            *a += b;
+        }
+    }
+    println!("ROW_VISITS,all,{totals:?}");
+}
+
+#[test]
+#[ignore = "strict Metal, candidate visits and measured split cost"]
+fn row_mask_dense() {
+    dense_variants(&[
+        ("ranges", "width256", &[]),
+        ("masks", "width256", &["fine_cut_ranges"]),
+    ]);
+}
+
+const PAIR_RANGES: &[&str] = &["width256", "packed_split", "path_split"];
+const PAIR_ROW_MASKS: &[&str] = &["width256", "packed_split", "path_split", "fine_cut_ranges"];
+
+#[test]
+#[ignore = "strict Metal, isolate the second candidate index on original launch widths"]
+fn row_mask_staged() {
+    measure(
+        [
+            ("ranges", Mode::Fast, PAIR_RANGES),
+            ("ranges", Mode::Verified, PAIR_RANGES),
+            ("masks", Mode::Fast, PAIR_ROW_MASKS),
+            ("masks", Mode::Verified, PAIR_ROW_MASKS),
+        ],
+        &[],
+        false,
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, staged candidate masks across both 128-lane batch layouts"]
+fn row_mask_staged_batches() {
+    let control = &["width128", "packed_split", "path_split"][..];
+    let test = &["width128", "packed_split", "path_split", "fine_cut_ranges"][..];
+    for mode in [Mode::Fast, Mode::Verified] {
+        println!("ROW_BATCH_MODE,{mode:?}");
+        parallel::measure_batches(&[control, test], mode);
     }
 }

@@ -139,3 +139,30 @@ MOPMESH_DIAGONALS=4 corpus_test diagonals::compare_lookup > lookup.log 2>&1
 MOPMESH_DIAGONALS=4 corpus_test diagonals::batched_lookup > batches.log 2>&1
 python3 tools/boolean_corpus/lookup.py isolated.log lookup.log batches.log batches.csv > lookup.csv
 ```
+
+## Finer rows in the unused bitmap tail
+
+The `fine_cut_ranges` feature borrows the last 384 words of the
+packed bitmap when there are at most 4,096 source faces and 1,024
+candidates. Up to 128 words suffice for the active faces at that size,
+leaving words 640 through 1,023 free. Divide them into twelve banks
+of 32 words each. Global source row *i* uses bank *i* modulo 12.
+Each nonempty candidate *k* sets bit *k* modulo stride in word
+*floor(k / stride)* in both endpoint banks. The longest possible
+stride is 32. Preserve the original 512 coarse words and set the same
+block bits as before.
+
+At lookup, walk the coarse blocks in increasing order. Within a block
+read the bank word and visit its set bits from least to most significant.
+Every candidate marked for this face necessarily set both bits. Other
+faces may set just the coarse bit, just the fine bit or both. An empty
+bank word skips a whole block. A nonempty one still requires a full
+face ID match. This preserves encounter order and the first failure.
+Every bit represents a real index even in the final partial block.
+
+The private offset is positive only for one indexed call and becomes
+zero before leaving it. A direct split has no hint. The workgroup
+clears the full 1,024 words before marking, synchronizes after marking
+and keeps the table until the last indexed lookup. Larger pairs keep
+the existing ranges. Face bands require those same words, so the two
+schedules cannot be enabled together.

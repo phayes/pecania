@@ -1,6 +1,8 @@
 // Exact arrangement and checked materialization of one source face.
 import nibe_gpu::geom::predicates::orient2d_grid;
 import super::layout::INVALID;
+@if(fine_cut_ranges)
+import super::cut_ranges::{detail,offsets};
 import super::projection::{SourceTriangle,project_triangle,source_triangle,HIT};
 @if(deferred_quality)
 import super::triangle::point_supported;
@@ -125,6 +127,8 @@ fn collect(p: ptr<function,Patch>, side: u32, face: u32, r: PairReport,
     var lookup: CutIndex;
     @if(!bench_linear_scan) var bits = blocks;
     @if(!bench_linear_scan) var end = 0u;
+    @if(fine_cut_ranges) var start=0u;
+    @if(fine_cut_ranges) var mask=0u;
     for (var k = 0u; k < r.count; k++) {
         @if(!bench_linear_scan)
         if k == end {
@@ -133,7 +137,20 @@ fn collect(p: ptr<function,Patch>, side: u32, face: u32, r: PairReport,
             k = firstTrailingBit(bits)*stride;
             if k >= r.count { break; }
             end = k+stride;
+            @if(fine_cut_ranges) if detail!=0u {
+                start=k;
+                mask=offsets(firstTrailingBit(bits));
+            }
             bits &= bits-1u;
+        }
+        @if(fine_cut_ranges)
+        if detail!=0u {
+            // The two hashes can collide independently. Another
+            // face may have set only the coarse bit for this row.
+            if mask==0u { k=end-1u; continue; }
+            k=start+firstTrailingBit(mask);
+            mask&=mask-1u;
+            if k>=r.count { break; }
         }
         let row = r.base+k;
         if (*ids)[row][side] != face { continue; }

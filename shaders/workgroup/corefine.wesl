@@ -1,6 +1,10 @@
 // One face split per source triangle. Never write either input.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
+@if(!bench_linear_scan && !shared_boolean_scratch)
+import super::cut_ranges::buckets;
+@if(fine_cut_ranges)
+import super::cut_ranges::{bank,mark,detail};
 @if(shared_boolean_scratch)
 import workgroup::scratch::{atomic_scratch as buckets,atomic_scratch_acquire,atomic_scratch_release};
 @if(shared_boolean_scratch)
@@ -47,8 +51,6 @@ const_assert false;
 var<private> split_base: u32;
 @if(!shared_boolean_scratch)
 const split_base = 0u;
-@if(!bench_linear_scan && !shared_boolean_scratch)
-var<workgroup> buckets: array<atomic<u32>,1024>;
 
 // The upper 512 words can mark up to 16,384 faces exactly. Keep
 // the lower 512 for candidate ranges, where aliasing is harmless.
@@ -316,6 +318,8 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
     }
     @if(packed_split)
     let queued = out.faces_a+out.faces_b <= 16384u;
+    @if(fine_cut_ranges)
+    let detailed = out.faces_a+out.faces_b <= 4096u && pair.count <= 1024u;
     @if(packed_split) {
         // Unlike range hints, the active set must have no stale bits.
         for (var i = ctx.index; i < 1024u; i += WORKGROUP_SIZE) {
@@ -335,6 +339,11 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
                 if queued {
                     let row = job.base+k;
                     if (*cuts)[row].kind == NO_CUT && (*cuts)[row].count == 0u { continue; }
+                    @if(fine_cut_ranges)
+                    if detailed {
+                        if pair.x < out.faces_a { mark(split_base,pair.x,k,stride); }
+                        if pair.y < out.faces_b { mark(split_base,out.faces_a+pair.y,k,stride); }
+                    }
                     if pair.x < out.faces_a { mark_face(pair.x,bit); }
                     if pair.y < out.faces_b { mark_face(out.faces_a+pair.y,bit); }
                     continue;
@@ -403,9 +412,12 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
             let row = select(a.base,b.base,side != 0u)+face;
             @if(bench_linear_scan)
             let f = split_face(side,face,(*triangles)[row],(*features)[row],r,ids,cuts);
+            @if(fine_cut_ranges)
+            { detail = select(0u,bank(split_base,i),detailed); }
             @if(!bench_linear_scan)
             let f = split_blocks(side,face,(*triangles)[row],(*features)[row],r,ids,cuts,
                                  atomicLoad(&buckets[split_base+i%bins]));
+            @if(fine_cut_ranges) { detail=0u; }
             (*output)[out.base+i] = f;
             if f.status != SPLIT_OK {
                 @if(bench_split_trace)

@@ -952,6 +952,7 @@ pub(super) fn link_example(name: &str, read_only: bool) -> String {
             "deferred_quality",
             "packed_split",
             "path_split",
+            "fine_cut_ranges",
             "wide_split",
             "linked_only",
             "local_links",

@@ -258,7 +258,12 @@ fn main() {
         (
             "corefine_deferred",
             "corefine",
-            &["deferred_quality", "packed_split", "path_split"],
+            &[
+                "deferred_quality",
+                "packed_split",
+                "path_split",
+                "fine_cut_ranges",
+            ],
         ),
         ("verify_deferred", "verify", &["deferred_quality"]),
         (
@@ -279,6 +284,7 @@ fn main() {
                 "deferred_quality",
                 "packed_split",
                 "path_split",
+                "fine_cut_ranges",
                 "wide_split",
             ],
         ),
