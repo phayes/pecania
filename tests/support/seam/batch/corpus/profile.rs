@@ -1114,6 +1114,240 @@ fn vertex_batches() {
     );
 }
 
+#[test]
+#[ignore = "strict Metal, cache ordered candidates for one-pass lookup"]
+fn candidate_storage() {
+    measure(
+        [
+            (
+                "replay",
+                Mode::Fast,
+                &["collective256", "bench_walk_replay"][..],
+            ),
+            (
+                "empty",
+                Mode::Fast,
+                &["collective256", "bench_walk_empty"][..],
+            ),
+            ("hits8", Mode::Fast, &["collective256", "bench_walk_8"][..]),
+            (
+                "hits16",
+                Mode::Fast,
+                &["collective256", "bench_walk_16"][..],
+            ),
+            (
+                "hits32",
+                Mode::Fast,
+                &["collective256", "bench_walk_32"][..],
+            ),
+            ("hits64", Mode::Fast, &["collective256"][..]),
+            (
+                "replay",
+                Mode::Verified,
+                &["collective256", "bench_walk_replay"][..],
+            ),
+            (
+                "hits32",
+                Mode::Verified,
+                &["collective256", "bench_walk_32"][..],
+            ),
+            ("hits64", Mode::Verified, &["collective256"][..]),
+        ],
+        &[],
+        false,
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, batched candidate replay and storage"]
+fn candidate_batches() {
+    parallel::measure_batches(
+        &[
+            &["collective128", "bench_walk_replay"],
+            &["collective128", "bench_walk_empty"],
+            &["collective128", "bench_walk_16"],
+            &["collective128", "bench_walk_32"],
+            &["collective128"],
+        ],
+        Mode::Fast,
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, physical-lane occupancy on the locked placement"]
+fn candidate_balance() {
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    let (d, q) = test_device(&[]);
+    let lab = Lab {
+        runtime: Runtime::new(&d),
+        d,
+        q,
+    };
+    let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
+    let jobs = [PairJob::new(0, 1, 1, 1)];
+    let ids = app::storage(&lab.d, "job", &jobs[0].words());
+    let operands = prepare(&lab, &shapes, &jobs);
+    let cuts = operands.solid.intersections(&ids, 1, 4096).unwrap();
+    let mut e = lab.d.create_command_encoder(&Default::default());
+    cuts.encode(&mut e);
+    let raw = app::finish(&lab.d, &lab.q, e, &[cuts.reports(), cuts.faces()]);
+    assert_eq!(raw[4], 2);
+    let mut counts = vec![0; shapes[0].faces.len()];
+    let n = raw[5] as usize;
+    for row in raw[16..][..2 * n].as_chunks::<2>().0 {
+        counts[row[0] as usize] += 1usize;
+    }
+    for width in [64, 128, 256] {
+        let lanes = lane_counts(&counts, width)
+            .into_iter()
+            .map(|v| v.0)
+            .collect::<Vec<_>>();
+        assert_eq!(lanes.iter().sum::<usize>(), n);
+        for budget in [0, 8, 16, 32, 64] {
+            let overflow = lanes.iter().filter(|&&hits| hits > budget).count();
+            let missed = lanes.iter().filter(|&&hits| hits > budget).sum::<usize>();
+            println!(
+                "CANDIDATE_LOAD,{width},{budget},{overflow},{missed},{n},{}",
+                lanes.iter().max().unwrap()
+            );
+        }
+    }
+}
+
+fn lane_counts(counts: &[usize], width: usize) -> Vec<(usize, usize)> {
+    let mut lanes = vec![];
+    for i in 0..64 {
+        let cyclic: Vec<_> = counts.iter().skip(i).step_by(64).copied().collect();
+        let parts = width / 64;
+        let mut rows = cyclic.iter();
+        for part in 0..parts {
+            let chunk = cyclic.len() / parts + usize::from(part < cyclic.len() % parts);
+            let hits = rows
+                .by_ref()
+                .take(chunk)
+                .copied()
+                .filter(|&n| n > 0)
+                .collect::<Vec<_>>();
+            lanes.push((hits.iter().sum(), hits.len()));
+        }
+    }
+
+    lanes
+}
+
+#[test]
+#[ignore = "strict Metal, mixed overflow, capacity and per-lane visit limits"]
+fn candidate_limits() {
+    let (d, q) = test_device(&[]);
+    // Long side boxes overlap both ends of the first 18 crossbars.
+    // The short end faces at x=39.5 see only the final crossbar.
+    // Additional disjoint slabs force counts of exactly 8 and 64
+    // and a stripe with hits from more than one A triangle.
+    let mut a = Shape::default();
+    for i in 0..32 {
+        let end = match i {
+            0 => 39.5,
+            1 => 34.5,
+            2 | 8 => 6.5,
+            3 => 18.5,
+            _ => 2.5,
+        };
+        let z = 0.125 + 0.109375 * i as f32;
+        a = a.block([1., 1., z], [end, 3., z + 0.0625], false);
+    }
+    let mut b = Shape::default();
+    for i in 0..19 {
+        let x = 3. + 2. * i as f32;
+        let top = if i == 18 { 2. } else { 4. };
+        b = b.block([x, 0., 0.], [x + 1., top, 4.], false);
+    }
+    let shapes = [a, b];
+    let jobs = [PairJob::new(0, 1, 1, 1)];
+    let ids = app::storage(&d, "jobs", &jobs[0].words());
+    for width in ["collective64", "collective128", "collective256"] {
+        let mut controls = None;
+        let lanes = width
+            .strip_prefix("collective")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        let mut enough = 0u32;
+        for variant in [
+            &[width, "bench_walk_replay"][..],
+            &[width, "bench_walk_empty"][..],
+            &[width, "bench_walk_8"][..],
+            &[width][..],
+        ] {
+            let lab = Lab {
+                runtime: control(&d, SplitLayout::Wide, Mode::Fast, variant),
+                d: d.clone(),
+                q: q.clone(),
+            };
+            let operands = prepare(&lab, &shapes, &jobs);
+            let run = |cap, visits, status| {
+                let cuts = operands
+                    .solid
+                    .intersections_with_budget(&ids, 1, cap, visits)
+                    .unwrap();
+                let mut e = d.create_command_encoder(&Default::default());
+                cuts.encode(&mut e);
+                let raw = app::finish(&d, &q, e, &[cuts.reports(), cuts.faces()]);
+                if status == 0 {
+                    assert!(matches!(raw[4], 2 | 5));
+                } else {
+                    assert_eq!(raw[4], status, "{variant:?}");
+                }
+                raw
+            };
+            let counts = run(0, 262144, 6);
+            let n = counts[5];
+            let full = run(n, 262144, 2);
+            let mut hits = vec![0usize; shapes[0].faces.len()];
+            for pair in full[16..].as_chunks::<2>().0 {
+                hits[pair[0] as usize] += 1;
+            }
+            let loads = lane_counts(&hits, lanes);
+            for boundary in [8, 64] {
+                assert!(
+                    loads.iter().any(|&(n, _)| n == boundary),
+                    "{width} {loads:?}"
+                );
+            }
+            assert!(loads.iter().any(|&(n, _)| n > 64));
+            assert!(loads.iter().any(|&(n, f)| (9..=63).contains(&n) && f >= 2));
+            if enough == 0 {
+                let mut low = 1;
+                enough = full[11];
+                while enough > low + 1 {
+                    let mid = low + (enough - low) / 2;
+                    if run(n, mid, 0)[4] == 2 {
+                        enough = mid;
+                    } else {
+                        low = mid;
+                    }
+                }
+            }
+            assert!(full == run(n, enough, 2));
+            let partial = run(n, enough - 1, 5);
+            assert!(partial[16..].iter().all(|&w| w == 0));
+            let short = run(n - 1, 262144, 6);
+            let limit = run(n, 1, 5);
+            assert_eq!(short[5], n);
+            assert!(short[16..].iter().chain(&limit[16..]).all(|&w| w == 0));
+            let data = [full, counts, short, limit, partial];
+            if let Some(ref old) = controls {
+                assert!(*old == data, "{variant:?}");
+            } else {
+                controls = Some(data);
+            }
+        }
+    }
+}
+
 fn test_device(variants: &[&[&str]]) -> (wgpu::Device, wgpu::Queue) {
     let mut features = wgpu::Features::empty();
     for flags in variants {

@@ -92,9 +92,14 @@ the common lossless grid units and traverses B's Nibe tree for every
 triangle box in A. Filter the padded leaf boxes against the actual
 bounds, including touching. Never drop a candidate based on relative
 face IDs. Each lane counts its strided faces, then a Nibe inclusive
-scan reserves its output interval. Check the total before replaying
-the walk to emit pairs. This trades a second traversal for avoiding
-per-face offsets. Compare the use of prefix sums in
+scan reserves its output interval. While counting, each lane retains
+up to 64 hits in traversal order as two local 16-bit IDs per word.
+The input limit of 65,536 faces makes this lossless. Only after the
+total fits may the lane emit. A longer walk replays the full lane
+against the same immutable inputs, with the same visit limit. Neither
+an empty lane nor a short list needs a second traversal. This keeps
+byte-for-byte candidate order without per-face offsets. Compare the
+use of prefix sums in
 [Collision-Streams](https://gamma.cs.unc.edu/CSTREAMS/i3d.pdf).
 
 The Rust runtime chooses 256, 128 or 64 lanes within device limits.

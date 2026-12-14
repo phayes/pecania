@@ -1274,3 +1274,78 @@ of the production API. `early_limits` covers mixed slot failures,
 stale epochs, too little output space, attempts at pair reuse,
 poisoned buffers, coincident faces, disjoint and nested shells
 and a disconnected component without a seed.
+
+## Keep short candidate walks
+
+[Trueform](boolean_trueform_study.md) keeps pairs from its spatial
+search. [Manifold](boolean_manifold_study.md) compacts hits before
+assembly and [CGAL](boolean_corefinement_study.md) separates box
+filtering from construction. Keep MopMesh's complete closed-box test
+and its two face IDs. Save up to 64 ordered pairs per physical lane
+during the first walk. Both IDs are local and below 65,536. Each pair
+therefore costs one private word. Use the existing prefix sum and
+capacity checks before any emission, and replay overflowing lanes in
+full. All scratch and output bindings keep their original sizes. The
+new array adds 256 logical private bytes per invocation. These numbers
+do not measure registers or spills.
+
+On bunny and teapot `profile::candidate_balance` counted 989 pairs
+and the following per-lane distribution. The rows account for the
+adjacent stripes used to preserve the 64-lane ordering.
+
+| Width | Nonempty | Maximum | Over 8 | Over 16 | Over 32 | Over 64 |
+|---|---:|---:|---:|---:|---:|---:|
+| 64 | 48 | 81 | 34 | 22 | 11 | 2 |
+| 128 | 62 | 66 | 37 | 22 | 8 | 1 |
+| 256 | 70 | 60 | 38 | 22 | 6 | 0 |
+
+In the first `profile::candidate_storage` run, 16 rotating samples at
+256 lanes, Fast search took 0.97 ms with replay, 0.96 with 8, 0.97
+with 16, 0.85 with 32 and 0.57 with 64. Verified search also fell
+from 0.97 to 0.57 ms. Wall medians fell from 13.66 to 12.98 and
+19.79 to 19.51 ms respectively. At 128 lanes the 17 batches of 134
+placements totaled 363 to 349 ms compact and 438 to 409 ms wide
+(average of the forward and reverse schedules).
+
+A second run added an empty-list control and 18 samples per staged
+variant. Empty-list suppression alone took 0.97 ms search. With 64
+entries it took 0.57 ms in both modes. Complete timings below include
+fresh allocations and readback. For fused operations, use
+`profile::fusion::candidate_tables` with two sets of eight timed
+observations in opposite orders, after two warmups in each.
+
+| Mode, layout and outputs | Replay (ms) | Keep 64 (ms) |
+|---|---:|---:|
+| Fast staged, one | 13.20 (12.98–15.59) | 12.76 (12.43–13.29) |
+| Verified staged, one | 19.49 (19.03–27.98) | 18.97 (18.72–19.37) |
+| Fast fused, one | 13.66 (13.20–18.28) | 13.24 (12.74–13.79) |
+| Fast fused, four | 14.21 (13.98–14.78) | 13.84 (13.67–14.43) |
+| Verified fused, one | 20.56 (20.40–21.29) | 20.24 (20.06–21.17) |
+| Verified fused, four | 21.53 (21.26–22.71) | 21.10 (20.92–21.66) |
+
+The repeat of `profile::candidate_batches` took 361 to 348 ms compact
+and 434 to 408 ms wide. The 32-box batch was noisy (3.3–6.0 ms
+replay medians across runs and layouts). Its first-run compact median
+changed from 3.29 to 3.35 ms, wide from 3.58 to 3.44 ms. No consistent
+small-box improvement. Controls matched all active rows, including
+ordered face IDs, cuts, reports, and the emitted positions, indices
+and origins, across both layouts, all 134 placements and 32 box jobs.
+
+The initial overflow fixture exercised long lists but missed a short
+nonempty list. `profile::candidate_limits` now puts the last crossbar
+through the end of A and varies the length of disjoint slabs. Test
+both exact table boundaries, overflow mixed with hits from several
+faces in one stripe, sizing, exact capacity, one short and the two
+adjacent visit budgets at the success threshold. Check unpublished
+ranges and compare the complete arrays with replay at 64, 128 and
+256 lanes.
+
+Promote the 64-entry version. The default `profile::prepared_totals`
+measurement (two blocks of 21) returned Fast 13.01 ms (12.53–14.71)
+for one difference and 14.31 (13.80–14.89) for four. Verified took
+19.02 (18.63–33.81) and 20.40 (19.85–22.74). Building each operation
+independently cost 51.53 and 76.32 ms respectively. All seven checks
+and all distant probes passed on the locked pair. The earlier
+near-boundary disagreement remains. Fast is 3.45 times the fastest
+CGAL difference on this run. The 7.60 ms split alone exceeds the
+entire CPU target.

@@ -310,6 +310,32 @@ fn collective_guards() {
 #[test]
 #[ignore = "strict Metal, caller chooses Nibe subgroup collectives"]
 fn fused_collectives() {
+    compare_fused(
+        "COLLECTIVE",
+        [
+            (128, "false", &[][..]),
+            (128, "true", &["subgroups"][..]),
+            (256, "false", &[][..]),
+            (256, "true", &["subgroups"][..]),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, retain short candidate lists inside a fused dispatch"]
+fn candidate_tables() {
+    compare_fused(
+        "FUSED_CANDIDATES",
+        [
+            (256, "replay", &["bench_walk_replay"][..]),
+            (256, "empty", &["bench_walk_empty"][..]),
+            (256, "32", &["bench_walk_32"][..]),
+            (256, "64", &[][..]),
+        ],
+    );
+}
+
+fn compare_fused<const N: usize>(tag: &str, variants: [(u32, &str, &[&str]); N]) {
     let Some(root) = std::env::var_os("MOPMESH_CORPUS")
         .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
     else {
@@ -330,27 +356,23 @@ fn fused_collectives() {
     };
     for mode in [Mode::Fast, Mode::Verified] {
         let reference = case.attempt(mode, 4, true);
-        let variants = [(128, false), (128, true), (256, false), (256, true)];
-        let kernels = variants.map(|(width, subgroups)| {
-            let features = if subgroups {
-                &["local_links", "subgroups"][..]
-            } else {
-                &["local_links"][..]
-            };
+        let kernels = variants.map(|(width, _, options)| {
+            let flags = [&["local_links"][..], options].concat();
+            let features = flags.as_slice();
             let k = Kernels::with_features(&lab, layout, mode == Mode::Fast, width, features);
             trial(&k, &case, 4, &reference, true);
             k
         });
         for round in 0..20 {
-            for j in 0..8 {
-                let i = (j + round) % 8;
-                let i = if round < 10 { i } else { 7 - i };
-                let n = if i < 4 { 1 } else { 4 };
-                let k = i % 4;
-                let (width, subgroups) = variants[k];
+            for j in 0..2 * N {
+                let i = (j + round) % (2 * N);
+                let i = if round < 10 { i } else { 2 * N - 1 - i };
+                let n = if i < N { 1 } else { 4 };
+                let k = i % N;
+                let (width, label, _) = variants[k];
                 let ms = trial(&kernels[k], &case, n, &reference, false);
                 if round % 10 >= 2 {
-                    println!("COLLECTIVE,{mode:?},{width},{subgroups},{n},{round},{ms:.6}");
+                    println!("{tag},{mode:?},{width},{label},{n},{round},{ms:.6}");
                 }
             }
         }

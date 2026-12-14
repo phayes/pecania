@@ -1,4 +1,4 @@
-// A-lane ranges count, scan and replay exact-box candidates for B.
+// Count, scan and publish the exact-box candidates for B in A-lane order.
 // One linear workgroup per pair. Never apply the self-pair ID filter.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import super::stripe::stripe;
@@ -20,6 +20,15 @@ public struct PairLimits {
 }
 
 alias Output = ptr<storage,array<vec2u>,read_write>;
+
+// Both source IDs fit in 16 bits. Retain short walks in order
+// while the group counts. A longer lane can always replay the
+// same traversal from the immutable prepared operands.
+@if(bench_walk_8) const SAVED = 8u;
+@if(bench_walk_16) const SAVED = 16u;
+@if(bench_walk_32) const SAVED = 32u;
+@if(!bench_walk_8 && !bench_walk_16 && !bench_walk_32) const SAVED = 64u;
+@if(!bench_walk_replay && !bench_walk_empty) var<private> pending: array<u32,SAVED>;
 
 struct Walk {
     count: u32,
@@ -52,6 +61,9 @@ fn walk(a: PreparedDesc, b: PreparedDesc, triangles: Surface, nodes: Nodes, lane
             if emit {
                 if r.count >= end-first { r.status = RESOURCE; return r; }
                 (*output)[first+r.count] = vec2u(i,q.id);
+            }
+            @if(!bench_walk_replay && !bench_walk_empty) if !emit && r.count < SAVED {
+                pending[r.count] = i | (q.id << 16u);
             }
             r.count++;
         }
@@ -138,8 +150,19 @@ public fn pair_candidates(index: u32, jobs: ptr<storage,array<PairJob>,read>,
             if prefix.total > r.capacity { r.status = CAPACITY; }
             else {
                 let end = r.base+prefix.through;
-                let second = walk(a,b,triangles,nodes,ctx.index,budget,output,true,end-w.count,end);
-                failed = u32(second.status != CANDIDATES || second.count != w.count);
+                @if(!bench_walk_replay && !bench_walk_empty) let replay = w.count > SAVED;
+                @if(bench_walk_replay) let replay = true;
+                @if(bench_walk_empty) let replay = w.count != 0u;
+                if replay {
+                    let second = walk(a,b,triangles,nodes,ctx.index,budget,output,true,end-w.count,end);
+                    failed = u32(second.status != CANDIDATES || second.count != w.count);
+                }
+                @if(!bench_walk_replay && !bench_walk_empty) if !replay {
+                    for (var i = 0u; i < w.count; i++) {
+                        let code = pending[i];
+                        (*output)[end-w.count+i] = vec2u(code & 65535u,code >> 16u);
+                    }
+                }
             }
         }
     }
