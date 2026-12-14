@@ -16,7 +16,7 @@ Use `--help` for rendering options. Custom settings write to `src/custom.svg` un
 
 The [Ojibwe Sky Star Map detail published by Ontario Parks](https://blog.ontarioparks.ca/indigenous-astronomy/) identifies Ojiig with the Big Dipper. The seven documented core stars in `OJIIG_STARS` are Alkaid, Mizar, Alioth, Megrez, Dubhe, Merak and Phecda.
 
-The [Fisher chart on page 5](https://jeffersfoundation.org/wp-content/uploads/2022/02/Constellation-Match.pdf#page=5) shows three more points without naming them. We chose nearby catalogue stars for these features. Their associations with Ojiig are estimates.
+The [Fisher chart on page 5](https://jeffersfoundation.org/wp-content/uploads/2022/02/Constellation-Match.pdf#page=5) shows three more points without naming them. We chose the following catalogue stars for these features as a best guess.
 
 | Feature | Estimated match in `EXTENSION_STARS` | HIP |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ Each highlighted star has an SVG title and `data-name`, `data-hip`, `data-role` 
 
 The [local catalogue](src/disc.csv.gz) contains 51,129 entries from David Nash’s [AT-HYG v3.2](https://github.com/astronexus/ATHYG-Database/tree/main/data) under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). See the [catalogue acknowledgments](https://github.com/astronexus/ATHYG-Database/blob/main/ACKNOWLEDGMENTS.md) for source credits.
 
-The [projection](src/projection.py) uses an oblique Lambert cylindrical equal-area transform. Of the 116 [mesh stars](src/matches.csv), 99 fall inside the disc. The generator excludes those stars from the background to avoid duplicates. The [renderer](src/field.js) maps visual magnitudes and colour indices to illustrative sizes and colours.
+The [projection](src/projection.py) uses an oblique Lambert cylindrical equal-area transform. The [renderer](src/field.js) maps visual magnitudes and colour indices to illustrative sizes and colours.
 
 To refresh the local catalogue from the two original AT-HYG files, run
 
