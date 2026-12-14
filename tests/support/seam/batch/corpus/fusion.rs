@@ -38,6 +38,16 @@ struct Kernels {
 
 impl Kernels {
     fn new(lab: &Lab, layout: SplitLayout, fast: bool, width: u32) -> Self {
+        Self::with_features(lab, layout, fast, width, &["local_links"])
+    }
+
+    fn with_features(
+        lab: &Lab,
+        layout: SplitLayout,
+        fast: bool,
+        width: u32,
+        features: &[&str],
+    ) -> Self {
         let start = Instant::now();
         let mut flags = vec![
             "fused_boolean",
@@ -45,8 +55,9 @@ impl Kernels {
             "packed_split",
             "path_split",
         ];
+        flags.extend_from_slice(features);
         if fast {
-            flags.extend(["linked_only", "local_links"]);
+            flags.push("linked_only");
         }
         if layout == SplitLayout::Wide {
             flags.push("wide_split");
@@ -198,6 +209,7 @@ struct Output {
 fn fused_boxes() {
     let lab = device();
     for layout in [SplitLayout::Compact, SplitLayout::Wide] {
+        check_boxes(&lab, &Kernels::with_features(&lab, layout, false, 256, &[]));
         for fast in [true, false] {
             for width in [64, 128, 256] {
                 let kernels = Kernels::new(&lab, layout, fast, width);

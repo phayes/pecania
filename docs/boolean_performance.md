@@ -147,7 +147,7 @@ the original split rows.
 ## 3.8c. Link by shared corner
 
 Run the driver with `corpus::design::profile::links`. The
-[workgroup index](corefinement.md#link-index-for-fast) keeps the same
+[workgroup index](corefinement.md#index-for-topology) keeps the same
 triangle rows and selection API. Times are medians in ms, in two
 blocks of three differences each.
 
@@ -369,7 +369,7 @@ and both layouts in both modes.
 
 ## 3.8c. Queue seam order tests
 
-The [neighbor pass](corefinement.md#link-index-for-fast) combines
+The [neighbor pass](corefinement.md#index-for-topology) combines
 the incident-face search from the Trueform study with the explicit
 edge direction used by CGAL and Manifold. Handle ordinary matches
 during the corner walk. Collect cross-operand order predicates and
@@ -443,3 +443,66 @@ The cumulative stage medians through collection, materialization,
 the path walk, first emission and final checks with repairs were
 1.66, 2.44, 5.51, 6.25 and 9.25 ms. Independent checks on Verified
 still take about 100 ms.
+
+## Verified contact sweep
+
+CGAL separates box candidates from adjacency-aware intersection
+tests. Manifold groups overlapping leaves and Trueform enumerates
+potentially intersecting face pairs. The [workgroup sweep](corefinement.md#independent-contacts-for-verified)
+operates directly on the stored children. Reuse the topology index's
+8 KiB and the neighbor output before publishing links. This saves an
+independent hierarchy build and covers faces moved since capture.
+
+`profile::contacts` compared the directed scan with the sweep in two
+rotating blocks of three, the second in reverse. On the wide fixture
+both counted 75,772 directed comparisons. The full live outputs agreed
+for all four operations. Medians in milliseconds include planning,
+allocation and blocking report readback.
+
+| Verified difference | Scan | Sweep | Verification alone, scan → sweep |
+|---|---:|---:|---:|
+| Bunny and teapot | 112.94 (112.54–117.58) | 28.34 (27.94–29.07) | 98.93 → 14.06 |
+| Separated | 56.10 | 8.77 | 53.72 → 6.36 |
+| Compact boxes | 6.16 | 2.80 | 3.94 → 0.55 |
+| Wide boxes | 6.36 | 2.97 | 3.78 → 0.56 |
+
+`profile::parallel::contact_batches` matched reports and active rows
+on all 134 placements. The sums of two-run batch means fell from
+3,063 to 1,512 ms compact and 3,739 to 1,974 ms wide. Recovery still
+costs extra on some jobs. For instance wide batch 5 took about 450 ms
+with the sweep versus 393 with the scan. For 32 small pairs the
+20-run medians were 15.04 → 14.67 ms compact and 15.30 → 14.64 ms
+wide. `profile::contact_witness` covers unrelated contact after motion,
+a one-ULP gap and penetration, exhausted pair and comparison space,
+one bin and a rejected scatter.
+
+One early compact batch 9 measurement during simultaneous GPU runs
+had missing job IDs on six terminal refusal reports. No successful
+mesh was published for those slots. The cause is unresolved. Isolated
+runs agreed with the reference, including 32 fresh allocations per
+layout in `profile::parallel::contact_replay`. Check every terminal
+job identity and retain the stage reports on any recurrence.
+
+A repeat recorded the refinement status of every control slot before
+timing the batches. Scan and sweep agreed on 91 Verified and 43 Failed
+compact, 112 Verified and 22 Failed wide. Fourteen compact batches
+with failures took 2,625 → 1,400 ms in aggregate. Eight such wide
+batches took 1,739 → 1,321 ms. Two batches in each layout slowed
+down. Keep the sweep as the deferred default on devices with room.
+The WESL caller can leave `local_links` off to select the scan.
+
+The fused caller matched the new staged results at 64, 128 and 256
+lanes. In two blocks of seven trials the 256-lane Fast caller took
+14.98 ms (14.55–15.27) for one and 17.06 (16.53–17.74) for four,
+versus 15.80 and 18.47 staged. Verified took 28.51 (28.08–32.32)
+and 30.67 (29.75–68.10) versus 28.40 and 30.99 staged. At 64
+lanes Verified took 336.07 for one. The per-lane degree bound can
+force scan recovery at smaller widths even when the geometry fits.
+
+Finally, `profile::prepared_totals` used five warmups and 21 samples
+per block in opposite orders, matching the CPU run above.
+
+| Staged | One subtraction | Four from one pair | Four independent |
+|---|---:|---:|---:|
+| Fast | 15.40 (15.08–16.34) | 17.91 (17.48–18.84) | 61.32 (59.97–76.58) |
+| Verified | 28.01 (27.52–42.65) | 30.42 (29.92–31.67) | 112.24 (110.71–119.15) |

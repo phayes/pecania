@@ -153,9 +153,9 @@ the bitmap no longer fits and the entire group uses the row schedule.
 The other split modes, including the two stages of the automatic
 width retry, retain their original 64-lane schedule.
 
-### Link index for Fast
+### Index for topology
 
-The topology-only variant can [index incident triangles](../shaders/workgroup/verify_split.wesl)
+Both modes can [index incident triangles](../shaders/workgroup/verify_split.wesl)
 without allocating a second buffer. Each lane counts its fragments
 during preflight. A prefix sum assigns one temporary record per live
 fragment, striped across the unused ends of the neighbor rows. If the
@@ -189,8 +189,8 @@ triggers the same scan as before.
 This suffices for topology because a pair with no shared key cannot
 contribute to these tests. It cannot certify contact between unrelated
 triangles. Verified retains its independent geometric checks.
-A successful indexed report counts directed pairs sharing at least
-one key. Keep the scan's admission test on the fragment count.
+A successful Fast report using this index counts directed pairs
+sharing at least one key. Keep the scan's admission test on the fragment count.
 Limit actual chain visits to 262,144 and comparisons to 32,768 per
 lane. If storage is short, a chain exceeds budget or any check fails,
 run the scan for the whole job on the immutable split to obtain its
@@ -200,6 +200,35 @@ at their original lane count. A single full row also forces the scan.
 Many unrelated overlapping triangles can thus hit the scan's comparison
 limit on one device and fit the indexed pass on another. Check the
 report before consuming any links.
+
+### Independent contacts for Verified
+
+With deferred quality, the same 8 KiB also supports a sweep before
+indexing topology. Use the neighbor buffer for two records per live
+fragment and one per unordered overlap. No new allocation is needed.
+Check containment on the current split first, including after any
+seam motion. Sort closed boxes by lower x bin using a histogram and
+prefix sums. A single monotone transform maps both endpoints into
+the same bins. Use a power of two scale and clamp the extreme bins.
+Check each scatter against its own bin's exclusive end before writing.
+
+For a box at sorted position i, test every later box through the
+last element of its upper bin. All overlapping boxes must start in
+that bin or earlier. Keep pairs whose closed boxes overlap on all
+three axes. Within-bin order has no geometric effect. For each pair
+run the same exact contact test, smaller ID first, except for twins
+which are checked by the topology pass. Count two directed comparisons
+per pair for the report. Never infer geometric separation from keys.
+
+Preserve the scan's visit bound. If L boxes start at or before a
+fragment's last bin and B end strictly before its first bin, that
+fragment has at most L − B − 1 possible partners. Require this
+bound times the maximum striped load to fit the per-lane comparison
+budget. On any doubt, storage overflow, budget failure or suspected
+fault in either pass, discard both results and run the scan. The scan
+alone then determines the report, including any failure witness.
+The standalone strict-quality verifier and devices without enough
+workgroup storage continue to use the scan.
 
 ### Scan and independent contacts
 

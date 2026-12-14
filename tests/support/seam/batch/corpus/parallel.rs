@@ -10,6 +10,18 @@ pub(super) fn batch(
     layout: SplitLayout,
     inspect: bool,
 ) -> (Sample, Vec<u32>) {
+    batch_mode(lab, timer, src, jobs, layout, inspect, Mode::Fast)
+}
+
+fn batch_mode(
+    lab: &Lab,
+    timer: &Timer,
+    src: &Operands,
+    jobs: &[PairJob],
+    layout: SplitLayout,
+    inspect: bool,
+    mode: Mode,
+) -> (Sample, Vec<u32>) {
     let words = jobs.iter().map(|j| j.words()).collect::<Vec<_>>();
     let start = timer.start();
     let ids = app::storage(&lab.d, "batch", &words);
@@ -21,7 +33,7 @@ pub(super) fn batch(
         .corefine_with_options(
             src.slots,
             BooleanOptions {
-                effort: 0.,
+                effort: if mode == Mode::Verified { 0.5 } else { 0. },
                 layout: Some(layout),
                 ..Default::default()
             },
@@ -38,6 +50,17 @@ pub(super) fn batch(
         .encode(&mut e);
     let mut record = app::finish(&lab.d, &lab.q, e, &[mesh.reports()]);
     let sample = timer.stop(lab, start, false);
+    assert_eq!(record.len(), 16 * words.len());
+    if record
+        .as_chunks::<16>()
+        .0
+        .iter()
+        .zip(&words)
+        .any(|(r, w)| r[..4] != *w)
+    {
+        let detail = read(lab, &[cuts.reports(), split.reports(), pair.reports()]);
+        panic!("missing capture in terminal report, stages {detail:?}");
+    }
     if inspect {
         let reports = read(lab, &[split.reports(), pair.reports()]);
         let cut_reports = read(lab, &[cuts.reports()]);
@@ -119,7 +142,7 @@ pub(super) fn append_live(
         )
         .unwrap();
         let ready = reports[16 * (count + j) + 4] == 1;
-        if r.status != R::Linked {
+        if !matches!(r.status, R::Linked | R::Verified) {
             assert!(!ready);
             assert_eq!(r.pieces, [0, 0]);
             continue;
@@ -198,6 +221,55 @@ fn diagonal_batches() {
 }
 
 fn compare_batches<const N: usize>(variants: &[&[&str]; N]) {
+    measure_batches(variants, Mode::Fast);
+}
+
+#[test]
+#[ignore = "strict Metal, independent contacts compared against directed scan"]
+fn contact_batches() {
+    measure_batches(&[&["verify"], &[]], Mode::Verified);
+}
+
+// Repeat one mixed admission/refusal batch with fresh output allocations.
+// Keep complete witnesses as well as checking every terminal report.
+#[test]
+#[ignore = "strict Metal, repeated mixed Verified batch, requires corpus"]
+fn contact_replay() {
+    let (d, q) = super::super::super::super::super::super::device();
+    let timer = Timer::new(&d);
+    if std::env::var_os("MOPMESH_CORPUS").is_none() {
+        return;
+    }
+    let cases = corpus_cases();
+    assert!(cases.len() >= 80);
+    for_batches(&cases, |id, chunk, _, shapes, jobs| {
+        if id != 9 {
+            return;
+        }
+        for layout in [SplitLayout::Compact, SplitLayout::Wide] {
+            let mut expected = None;
+            for flags in [&["verify"][..], &[][..]] {
+                let lab = Lab {
+                    runtime: control(&d, layout, Mode::Verified, flags),
+                    d: d.clone(),
+                    q: q.clone(),
+                };
+                let mut src = prepare(&lab, &shapes, &jobs);
+                src.candidates = chunk.iter().map(|c| c.2).max().unwrap();
+                for round in 0..if flags.is_empty() { 32 } else { 1 } {
+                    let inspect = round % 10 == 0;
+                    let (_, record) =
+                        batch_mode(&lab, &timer, &src, &jobs, layout, inspect, Mode::Verified);
+                    let want = expected.get_or_insert_with(|| record.clone());
+                    let end = if inspect { want.len() } else { jobs.len() * 16 };
+                    assert!(record == want[..end], "{layout:?} replay {round}");
+                }
+            }
+        }
+    });
+}
+
+fn measure_batches<const N: usize>(variants: &[&[&str]; N], mode: Mode) {
     let (d, q) = super::super::super::super::super::super::device();
     let timer = Timer::new(&d);
     let cases = if std::env::var_os("MOPMESH_CORPUS").is_some() {
@@ -207,7 +279,7 @@ fn compare_batches<const N: usize>(variants: &[&[&str]; N]) {
     };
     for layout in [SplitLayout::Compact, SplitLayout::Wide] {
         let labs = variants.map(|flags| Lab {
-            runtime: control(&d, layout, Mode::Fast, flags),
+            runtime: control(&d, layout, mode, flags),
             d: d.clone(),
             q: q.clone(),
         });
@@ -216,7 +288,7 @@ fn compare_batches<const N: usize>(variants: &[&[&str]; N]) {
             let inputs = labs.each_ref().map(|lab| {
                 let mut src = prepare(lab, &shapes, &jobs);
                 src.candidates = chunk.iter().map(|c| c.2).max().unwrap();
-                let (_, record) = batch(lab, &timer, &src, &jobs, layout, true);
+                let (_, record) = batch_mode(lab, &timer, &src, &jobs, layout, true, mode);
                 if let Some(want) = &reference {
                     if *want != record {
                         let first = record.iter().zip(want).position(|(v, w)| v != w);
@@ -238,6 +310,15 @@ fn compare_batches<const N: usize>(variants: &[&[&str]; N]) {
                 src
             });
             let want = reference.unwrap();
+            if mode == Mode::Verified {
+                let statuses: Vec<u32> = want[16 * jobs.len()..32 * jobs.len()]
+                    .as_chunks::<16>()
+                    .0
+                    .iter()
+                    .map(|r| r[4])
+                    .collect();
+                println!("CONTACT_STATUS,{layout:?},{id},{statuses:?}");
+            }
             for round in 0..if boxes { 20 } else { 2 } {
                 for j in 0..labs.len() {
                     let order = if round % 2 == 0 {
@@ -246,13 +327,22 @@ fn compare_batches<const N: usize>(variants: &[&[&str]; N]) {
                         labs.len() - 1 - j
                     };
                     let i = (order + id + round / 2) % labs.len();
-                    let (s, reports) = batch(&labs[i], &timer, &inputs[i], &jobs, layout, false);
-                    assert_eq!(reports, want[..16 * jobs.len()]);
+                    let (s, reports) =
+                        batch_mode(&labs[i], &timer, &inputs[i], &jobs, layout, false, mode);
+                    assert_eq!(
+                        reports,
+                        want[..16 * jobs.len()],
+                        "{layout:?} {id} variant {i} round {round}"
+                    );
                     println!(
                         "PARALLEL,{layout:?},{id},{boxes},{},{round},{i},{:.6},{:.6}",
                         jobs.len(),
                         s.wall,
-                        s.split
+                        if mode == Mode::Verified {
+                            s.verify
+                        } else {
+                            s.split
+                        }
                     );
                 }
             }

@@ -135,14 +135,14 @@ fn control(device: &wgpu::Device, layout: SplitLayout, mode: Mode, flags: &[&str
         flags.push("linked_only");
     }
     if let Some(case) = flags[0].strip_prefix("verify") {
-        assert!(mode == Mode::Fast);
         let source = app::shader_features(
             concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
             "kernels::prepared_verify",
             &flags[1..],
         );
         let limit = (!case.is_empty()).then(|| case.parse().unwrap());
-        return benchmark::link_experiment(device, layout, &source, limit).unwrap();
+        return benchmark::link_experiment(device, layout, &source, mode == Mode::Verified, limit)
+            .unwrap();
     }
     if let Some(width) = flags[0].strip_prefix("lanes") {
         let source = app::shader_features(
@@ -641,6 +641,111 @@ fn diagonal_cost() {
     );
 }
 
+#[test]
+#[ignore = "strict Metal, unrelated point, edge, face and penetrating contacts"]
+fn contact_witness() {
+    use mopmesh::workgroup::RefinementFault;
+    let (d, q) = super::super::super::super::super::device();
+    let job = PairJob::new(0, 1, 1, 1);
+    // No common keys. Moving the second closed component in the split
+    // alone exercises independent contacts, including between faces
+    // whose original boxes were far apart.
+    let shapes = [
+        Shape::default().block([8.; 3], [10.; 3], false),
+        Shape::default().block([16.; 3], [18.; 3], false),
+    ];
+    let gap = f32::from_bits(10f32.to_bits() + 1);
+    let overlap = f32::from_bits(10f32.to_bits() - 1);
+    let cases = [
+        ([gap, 8., 8.], false),
+        ([10.; 3], true),
+        ([10., 10., 8.], true),
+        ([10., 8., 8.], true),
+        ([overlap, 8., 8.], true),
+        ([9.; 3], true),
+        ([8.; 3], true),
+        ([16.; 3], false),
+    ];
+    for layout in [SplitLayout::Compact, SplitLayout::Wide] {
+        let mut reference = None;
+        for flags in [
+            &["verify"][..],
+            &[][..],
+            &["verify1", "local_links", "bench_contact_limits"][..],
+            &["verify2", "local_links", "bench_contact_limits"][..],
+            &["verify3", "local_links", "bench_contact_limits"][..],
+            &["verify4", "local_links", "bench_contact_limits"][..],
+        ] {
+            let lab = Lab {
+                runtime: control(&d, layout, Mode::Verified, flags),
+                d: d.clone(),
+                q: q.clone(),
+            };
+            let src = prepare(&lab, &shapes, &[job]);
+            let jobs = app::storage(&lab.d, "pair", &job.words());
+            let cuts = src.solid.intersections(&jobs, 1, src.candidates).unwrap();
+            let split = cuts
+                .corefine_with_options(
+                    src.slots,
+                    BooleanOptions {
+                        layout: Some(layout),
+                        effort: 0.5,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            cuts.encode(&mut e);
+            split.benchmark_split(&mut e);
+            let original = app::finish(&lab.d, &lab.q, e, &[split.faces()]);
+            let stride = layout.face_bytes() as usize / 4;
+            let mut reports = vec![];
+            for (offset, fault) in cases {
+                let mut faces = original.clone();
+                for row in faces.chunks_exact_mut(stride).skip(12).take(12) {
+                    assert_eq!(row[stride - 4], 3);
+                    for v in row[..24].as_chunks_mut::<8>().0 {
+                        for axis in 0..3 {
+                            v[axis] = (f32::from_bits(v[axis]) - 16. + offset[axis]).to_bits();
+                        }
+                    }
+                }
+                lab.q
+                    .write_buffer(split.faces(), 0, bytemuck::cast_slice(&faces));
+                let mut e = lab.d.create_command_encoder(&Default::default());
+                split.benchmark_verify(&mut e);
+                let raw = app::finish(&lab.d, &lab.q, e, &[split.reports()]);
+                let r =
+                    RefinementReport::from_bytes_with_layout(bytemuck::cast_slice(&raw), layout)
+                        .unwrap();
+                if fault {
+                    assert_eq!(r.status, R::Failed, "{offset:?} {r:?}");
+                    assert_eq!(r.failure.unwrap().1, RefinementFault::Intersection);
+                    assert_eq!(r.pieces, [0, 0]);
+                } else {
+                    assert_eq!(r.status, R::Verified, "{offset:?} {r:?}");
+                }
+                reports.push(r);
+            }
+            assert_eq!(reference.get_or_insert_with(|| reports.clone()), &reports);
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, grouped independent contact checks"]
+fn contacts() {
+    measure(
+        [
+            ("scan", Mode::Verified, &["verify"][..]),
+            ("sweep", Mode::Verified, &[][..]),
+            ("fast", Mode::Fast, &[][..]),
+        ],
+        &[],
+        false,
+    );
+}
+
 fn measure<const N: usize>(
     variants: [(&str, Mode, &[&str]); N],
     common: &[&str],
@@ -697,7 +802,7 @@ fn measure<const N: usize>(
                 layout,
             });
             let mut reference = None;
-            if *cap == 96 {
+            if *cap == 96 && variants[0].1 == Mode::Fast && variants[2].1 == Mode::Fast {
                 assert_eq!(
                     link_reports(&cases[0], false),
                     link_reports(&cases[2], variants[2].0 == "incident")

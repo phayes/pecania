@@ -25,8 +25,9 @@ read-write access within the shader. Compile the existing read-only
 consumers separately. Use `deferred_quality`, `packed_split` and
 `path_split` for the measured production split. Add `wide_split` for
 32 corners per source triangle. Compact supports 24. The default
-verifier checks independent contacts. To omit them explicitly use
-`linked_only` and `local_links` together. This faster choice can
+verifier checks independent contacts. Add `local_links` to use the
+[contact sweep and topology index](corefinement.md#index-for-topology).
+Add `linked_only` to omit independent contacts. This faster choice can
 miss an invalid embedding. Neither mode validates the final solid.
 
 ```wgsl
@@ -74,9 +75,9 @@ has two entry points with different bindings. Supply
 [the strict pipeline options](numerical_contract.md#compile-a-custom-pipeline).
 For width W equal to 64, 128 or 256, allow 48 + 4W bytes for scratch
 and broadcast, 4,096 for the splitter and 256 for report handoffs.
-Fast local linking adds 8,192 bytes. The total at W = 256 is 13,616
-bytes Fast and 5,424 Verified, before any caller additions. Account
-for the additional memory used by the caller's kernel.
+At W = 256 the total is 5,424 bytes for the scan and 13,616 with
+`local_links` in either mode. Account for any additional workgroup
+memory used by the caller.
 
 Use N jobs, C candidate slots per job, F combined source face slots
 per job and M output triangles per job. Use nonzero bindings and

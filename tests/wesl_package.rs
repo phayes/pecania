@@ -103,7 +103,7 @@ fn downstream_shader_can_link_packaged_library() {
 #[test]
 fn caller_owned_booleans_link_with_both_layouts_and_verifiers() {
     for wide in [false, true] {
-        for fast in [false, true] {
+        for (fast, local) in [(false, false), (false, true), (true, true)] {
             let mut resolver = wesl::resolver::StandardResolver::new(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/examples/shaders"
@@ -122,7 +122,7 @@ fn caller_owned_booleans_link_with_both_layouts_and_verifiers() {
             }
             compiler.options.features.set("wide_split", wide);
             compiler.options.features.set("linked_only", fast);
-            compiler.options.features.set("local_links", fast);
+            compiler.options.features.set("local_links", local);
             let compiled = compiler
                 .with_resolver(resolver)
                 .compile_module(&"package::workgroup_fused".parse().unwrap())
@@ -172,7 +172,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
     // Guard against a dropped output hidden by an old include in OUT_DIR.
     let patch = if cfg!(feature = "patch-gpu") { 29 } else { 0 };
     let workgroup = if cfg!(feature = "workgroup-gpu") {
-        95
+        97
     } else {
         0
     };
@@ -235,6 +235,8 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
         "flat_prepared_corefine_deferred_wide.wgsl",
         "flat_prepared_verify_deferred.wgsl",
         "flat_prepared_verify_deferred_wide.wgsl",
+        "flat_prepared_verify_sweep.wgsl",
+        "flat_prepared_verify_sweep_wide.wgsl",
         "flat_prepared_classify_deferred.wgsl",
         "flat_prepared_classify_deferred_wide.wgsl",
         "flat_prepared_corefine_first.wgsl",

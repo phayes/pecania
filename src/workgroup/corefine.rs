@@ -127,7 +127,7 @@ pub struct RefinementReport {
     pub faces: [u32; 2],
     pub pieces: [u32; 2],
     /// Directed comparisons after filtering by shared corner (indexed
-    /// links) or overlapping boxes (scan). Both directions check topology.
+    /// topology only) or overlapping boxes (Verified and all scans).
     /// For Verified the lower fragment ID owns the exact contact predicate.
     /// On failure a lane can stop early, so the count can vary by schedule.
     pub checks: u32,

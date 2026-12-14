@@ -135,20 +135,26 @@ pub fn deferred_split_experiment(
     Ok(runtime)
 }
 
-/// Benchmark only Fast neighbor construction, keeping the production
+/// Benchmark only verification, keeping the production
 /// split schedule and all remaining passes unchanged.
 #[cfg(feature = "workgroup-bench")]
 pub fn link_experiment(
     device: &wgpu::Device,
     layout: SplitLayout,
     source: &str,
+    contacts: bool,
     limit_case: Option<u32>,
 ) -> Result<super::Runtime, SetupError> {
     let mut runtime = super::Runtime::new(device);
     let defaults = Arc::get_mut(&mut runtime.0).unwrap();
-    defaults.boolean_control = Some((layout, false));
+    defaults.boolean_control = Some((layout, contacts));
     let wide = usize::from(layout == SplitLayout::Wide);
-    let cell = &defaults.split_variants.linked[wide][0];
+    let cache = &defaults.split_variants;
+    let cell = if contacts {
+        &cache.deferred[wide][1]
+    } else {
+        &cache.linked[wide][0]
+    };
     // Require room for the indexed kernel on every control, even
     // the scan. A silent device fallback would mask the comparison.
     let lanes = Stage::Verify.lanes(&device.limits());
@@ -247,25 +253,33 @@ impl Stage {
         let cell = &defaults.split_variants.linked[usize::from(wide)]
             [usize::from(matches!(self, Self::Classify))];
         if local {
-            let device = &defaults.device;
-            let lanes = self.lanes(&device.limits());
-            let op = Operation::Prepared(self);
-            return cell
-                .get_or_init(|| {
-                    ReportKernel::with_layout(
-                        device,
-                        op,
-                        lanes,
-                        src,
-                        &[],
-                        op.slots(),
-                        op.workgroup_bytes(lanes) + LINK_INDEX_BYTES,
-                    )
-                })
-                .as_ref()
-                .map_err(Clone::clone);
+            return self.indexed_links(defaults, cell, src);
         }
         self.specialize(defaults, cell, src)
+    }
+
+    fn indexed_links<'a>(
+        self,
+        defaults: &Defaults,
+        cell: &'a Pipeline<ReportKernel>,
+        source: &str,
+    ) -> Result<&'a ReportKernel, SetupError> {
+        let device = &defaults.device;
+        let lanes = self.lanes(&device.limits());
+        let op = Operation::Prepared(self);
+        cell.get_or_init(|| {
+            ReportKernel::with_layout(
+                device,
+                op,
+                lanes,
+                source,
+                &[],
+                op.slots(),
+                op.workgroup_bytes(lanes) + LINK_INDEX_BYTES,
+            )
+        })
+        .as_ref()
+        .map_err(Clone::clone)
     }
 
     fn deferred_kernel(
@@ -274,6 +288,15 @@ impl Stage {
         layout: SplitLayout,
     ) -> Result<&ReportKernel, SetupError> {
         let wide = layout == SplitLayout::Wide;
+        let cells = &defaults.split_variants.deferred[usize::from(wide)];
+        if self.has_link_index(&defaults.device.limits()) {
+            let src = if wide {
+                split_source!("verify_sweep_wide")
+            } else {
+                split_source!("verify_sweep")
+            };
+            return self.indexed_links(defaults, &cells[1], src);
+        }
         let (id, source) = match self {
             Self::Corefine => (
                 0,
@@ -303,7 +326,7 @@ impl Stage {
         };
         self.specialize_at(
             defaults,
-            &defaults.split_variants.deferred[usize::from(wide)][id],
+            &cells[id],
             source,
             self.deferred_lanes(&defaults.device.limits()),
         )

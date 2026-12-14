@@ -257,6 +257,16 @@ fn main() {
             &["deferred_quality", "packed_split", "path_split"],
         ),
         ("verify_deferred", "verify", &["deferred_quality"]),
+        (
+            "verify_sweep",
+            "verify",
+            &["deferred_quality", "local_links"],
+        ),
+        (
+            "verify_sweep_wide",
+            "verify",
+            &["deferred_quality", "local_links", "wide_split"],
+        ),
         ("classify_deferred", "classify", &["deferred_quality"]),
         (
             "corefine_deferred_wide",
