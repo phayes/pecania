@@ -506,3 +506,63 @@ per block in opposite orders, matching the CPU run above.
 |---|---:|---:|---:|
 | Fast | 15.40 (15.08–16.34) | 17.91 (17.48–18.84) | 61.32 (59.97–76.58) |
 | Verified | 28.01 (27.52–42.65) | 30.42 (29.92–31.67) | 112.24 (110.71–119.15) |
+
+## Dense face collection and launch width
+
+CGAL connects new nodes to incident faces, Manifold identifies edge
+events before output construction and Trueform groups candidates by
+carrier before exact parameter checks. In MopMesh the stable event key
+is already available. Use 16 masks per lane to find previous corners
+with the same hash. Verify the full key, mask and exact point before
+reusing a corner. With identical denominators compare all numerator
+words directly. Otherwise retain the full rational comparison. A
+two-endpoint segment always contributes one required edge. Read those
+two vertices directly and keep the general loop for other contacts.
+
+In the first 16-trial comparison at 128 lanes, the split took 9.56 ms
+with general collection, 9.37 with direct segment reads, 9.18 with
+the equality test and 9.04 with both. Replacing the child projection
+frame with a shape check and a single projected grid orientation took
+9.61 on its own. Keep the existing child checks. A repeat with 14
+samples measured 9.32, 9.19, 9.16 and 8.69 for general, direct,
+direct plus equality, and the additional corner index. At 256 lanes
+general took 8.34 and the indexed prototype took 7.92.
+
+`profile::dense_face` replays the actual cuts. The subset control
+always returns a refusal. It can run every row, only bunny face 571,
+all remaining rows, or just the queue and reporting work. Read back
+the live slot and check which other slots were written. Face 571 has
+31 corners and 53 children. The 187 affected faces have 5–6, 7–12,
+13–16 and 17–32 corners in groups of 136, 45, 3 and 3 respectively.
+The isolated times overlap in the full workgroup. These are GPU
+medians of two rotating blocks with eight measured trials each.
+
+| Lanes | Whole split | Only 571 | Exclude 571 | Empty |
+|---|---:|---:|---:|---:|
+| 128 | 8.96 | 4.36 | 6.82 | 0.17 |
+| 256 | 7.79 | 4.37 | 5.92 | 0.19 |
+
+The staged planner uses the larger width for a single deferred job
+with more than 128 combined source face slots and enough device storage.
+Capacity is an upper bound known on the host. No count readback is
+required. Keep 128 lanes when several jobs run together or capacity is
+small. Width changes can admit more work under the per-lane limits in
+[corefinement](corefinement.md). Controls that override only the
+verifier or classifier now inherit this schedule. Re-run both sides
+of a comparison together.
+
+In the isolated `profile::events` repeat, two blocks of eight measured
+Fast at 15.31 ms (14.89–16.47) for general collection at 128 lanes,
+14.78 for indexed collection at 128, 14.72 for general at 256 and
+13.79 (13.54–14.52) in production. The two production block medians
+were 13.85 and 13.77. Verified fell from 27.85 (27.55–28.50) to
+26.49 (26.32–27.29). Production split medians were 7.83 and 7.89 ms.
+The whole-split replay without other passes measured 8.59 at 128
+and 7.71 at 256. The earlier measurements included concurrent builds,
+with 14.41 and 26.71 ms production wall medians and noisy small jobs.
+
+`profile::parallel::event_batches` agreed on reports and live rows
+for all 134 placements. The sums of two-run batch means for general
+128, indexed 128 and indexed 256 were 382, 365 and 370 ms compact,
+455, 429 and 439 wide. For 32 boxes the 20-run medians were 3.37,
+3.31 and 4.36 compact and 3.53, 3.54 and 4.76 wide.

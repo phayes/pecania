@@ -29,26 +29,68 @@ public struct Patch {
     required: array<u32,VERTICES>,
 }
 
+fn equal_hit(a: RationalPoint, b: RationalPoint) -> bool {
+    // Identical denominators need only equality of the three signed
+    // numerators. Independently constructed hits can differ in scale.
+    @if(!bench_general_events)
+    if all(a.d.words == b.d.words) {
+        return all(a.xyz[0].words == b.xyz[0].words) &&
+               all(a.xyz[1].words == b.xyz[1].words) &&
+               all(a.xyz[2].words == b.xyz[2].words);
+    }
+    return compare_points(a,b) == 0i;
+}
+
 // Corners 0..2 must already occupy their own rows. A cut on an
 // original corner replaces its one-sided key with a key on both sides.
 public fn include_cut(p: ptr<function,Patch>, key: vec2u, mask: u32, point: RationalPoint) -> u32 {
+    var unused: CutIndex;
+    return include(p,key,mask,point,&unused,false);
+}
+
+// A fresh index belongs to one patch starting with its three original
+// corners. Pass it to every insertion until that patch is complete.
+// Bits refer to the original insertion order, even on collisions.
+public struct CutIndex {
+    seen: array<u32,16>,
+}
+
+public fn include_indexed(p: ptr<function,Patch>, key: vec2u, mask: u32, point: RationalPoint,
+                           index: ptr<function,CutIndex>) -> u32 {
+    @if(bench_general_events || bench_linear_keys)
+    return include(p,key,mask,point,index,false);
+    @if(!bench_general_events && !bench_linear_keys)
+    return include(p,key,mask,point,index,true);
+}
+
+fn include(p: ptr<function,Patch>, key: vec2u, mask: u32, point: RationalPoint,
+           index: ptr<function,CutIndex>, indexed: bool) -> u32 {
     if mask == 0u || mask > 7u || any(key == vec2u(INVALID)) { return INVALID; }
     if countOneBits(mask) == 1u {
         let i = firstTrailingBit(mask);
         let old = (*p).key[i];
         if any((old != vec2u(INVALID)) & (old != key)) { return INVALID; }
-        if compare_points((*p).exact[i],point) != 0i { return INVALID; }
+        if !equal_hit((*p).exact[i],point) { return INVALID; }
         (*p).key[i] = key;
         return i;
     }
     let n = (*p).n;
+    let h = (key.x ^ key.y ^ (key.y >> 4u) ^ (key.x >> 4u)) & 15u;
+    var pending = (*index).seen[h];
     for (var i = 3u; i < n; i++) {
+        if indexed {
+            if pending == 0u { break; }
+            i = firstTrailingBit(pending);
+            if i < 3u || i >= n { return INVALID; }
+            pending &= pending-1u;
+        }
         if all((*p).key[i] == key) {
-            if (*p).masks[i] != mask || compare_points((*p).exact[i],point) != 0i { return INVALID; }
+            if (*p).masks[i] != mask || !equal_hit((*p).exact[i],point) { return INVALID; }
             return i;
         }
     }
     if n == VERTICES { return VERTICES; }
+    if indexed { (*index).seen[h] |= 1u << n; }
     (*p).key[n] = key;
     (*p).exact[n] = point;
     (*p).masks[n] = mask;

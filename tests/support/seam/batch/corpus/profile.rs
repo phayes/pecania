@@ -544,6 +544,108 @@ fn split_cost() {
 }
 
 #[test]
+#[ignore = "strict Metal, inspect and time the dense bunny face independently"]
+fn dense_face() {
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    let (d, q) = super::super::super::super::super::device();
+    let timer = Timer::new(&d);
+    let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
+    let jobs = [PairJob::new(0, 1, 1, 1)];
+    let ids = app::storage(&d, "job", &jobs[0].words());
+    let layout = SplitLayout::Wide;
+    let stride = layout.face_bytes() as usize / 4;
+    let mut reference = None;
+    for width in ["width128", "width256"] {
+        let flags = [width, "packed_split", "path_split", "bench_split_subset"];
+        let lab = Lab {
+            runtime: control(&d, layout, Mode::Fast, &flags),
+            d: d.clone(),
+            q: q.clone(),
+        };
+        let src = prepare(&lab, &shapes, &jobs);
+        let cuts = src.solid.intersections(&ids, 1, src.candidates).unwrap();
+        let split = cuts
+            .corefine_with_options(
+                src.slots,
+                BooleanOptions {
+                    effort: 0.,
+                    layout: Some(layout),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut e = d.create_command_encoder(&Default::default());
+        cuts.encode(&mut e);
+        assert_eq!(app::finish(&d, &q, e, &[cuts.reports()])[4], 2);
+        // One unpadded job on the locked x placement. The low 31
+        // bits of the filter store the one-based source row.
+        assert_eq!(
+            src.slots as usize,
+            shapes[0].faces.len() + shapes[1].faces.len()
+        );
+        let solo = 571u32 + 1;
+        let modes = [
+            ("all", 0),
+            ("only", solo),
+            ("others", 0x8000_0000 | solo),
+            ("empty", 0x7fff_ffff),
+        ];
+        for round in 0..20 {
+            for j in 0..modes.len() {
+                let i = if round < 10 { j } else { modes.len() - 1 - j };
+                let (name, filter) = modes[(i + round) % modes.len()];
+                q.write_buffer(cuts.reports(), 44, bytemuck::bytes_of(&filter));
+                if round == 0 {
+                    let mut e = d.create_command_encoder(&Default::default());
+                    e.clear_buffer(split.faces(), 0, None);
+                    q.submit([e.finish()]);
+                }
+                let start = timer.start();
+                let mut e = d.create_command_encoder(&Default::default());
+                let result = split.benchmark_split(&mut e);
+                let report = app::finish(&d, &q, e, &[result]);
+                let timing = timer.stop(&lab, start, true);
+                assert_eq!(report[4], 5);
+                if round % 10 >= 2 {
+                    println!("DENSE,{width},{name},{round},{:.6}", timing.split);
+                }
+                if round == 0 {
+                    let raw = read(&lab, &[split.faces()]);
+                    let rows = raw.chunks_exact(stride);
+                    let mut distribution = [0; 33];
+                    for (i, row) in rows.enumerate() {
+                        let active = row[stride - 2] == 1;
+                        let expected = match name {
+                            "all" => true,
+                            "only" => i == 571,
+                            "others" => i != 571,
+                            _ => false,
+                        };
+                        assert_eq!(active, expected, "{name} {i}");
+                        if !active {
+                            continue;
+                        }
+                        let n = row[stride - 4] as usize;
+                        distribution[n] += 1;
+                        if i == 571 {
+                            assert_eq!(&row[stride - 4..stride - 2], &[31, 53]);
+                            assert!(
+                                row == reference.get_or_insert_with(|| row.to_vec()).as_slice()
+                            );
+                        }
+                    }
+                    println!("DENSITY,{width},{name},{distribution:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore = "strict Metal, compare cut cycles with full subdivision"]
 fn paths() {
     measure(
@@ -635,6 +737,33 @@ fn diagonal_cost() {
             ),
             ("full", Mode::Verified, full),
             ("buckets", Mode::Verified, &[][..]),
+        ],
+        &[],
+        false,
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, reduce repeated cut event and child work"]
+fn events() {
+    let all = &[
+        "width128",
+        "packed_split",
+        "path_split",
+        "bench_general_events",
+    ][..];
+    let direct = [&all[..3], &["bench_linear_keys"]].concat();
+    let wide = [&["width256"][..], &all[1..]].concat();
+    measure(
+        [
+            ("base", Mode::Fast, all),
+            ("direct", Mode::Fast, &direct),
+            ("production", Mode::Fast, &[][..]),
+            ("index", Mode::Fast, &all[..3]),
+            ("old256", Mode::Fast, &wide),
+            ("index256", Mode::Fast, &wide[..3]),
+            ("base", Mode::Verified, all),
+            ("production", Mode::Verified, &[][..]),
         ],
         &[],
         false,

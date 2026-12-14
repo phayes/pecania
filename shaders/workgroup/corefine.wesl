@@ -19,6 +19,14 @@ import super::split_face::original_row;
 @if(packed_split)
 import super::intersection::NO_CUT;
 
+// Diagnostic only. A disposable visit field selects one row, its
+// complement, the whole job or just queue setup. A partial split must
+// never be passed to verification.
+@if(bench_split_subset)
+fn skip_row(i: u32, subset: u32) -> bool {
+    return subset != 0u && ((i+1u == (subset & 0x7fffffffu)) == ((subset >> 31u) != 0u));
+}
+
 // The mixed-width retry relies on the original lane's successful
 // prefix. Keep its scheduling, and the stamp experiment, independent.
 @if(packed_split && (compact_first || retry_dense || bench_width_hint || bench_linear_scan || bench_contact_reuse))
@@ -204,6 +212,8 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
         @if(packed_split)
         if queued {
             for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) {
+                @if(bench_split_subset)
+                if skip_row(i,r.visits) { continue; }
                 let bits = atomicLoad(&buckets[512u+i/32u]);
                 if (bits & (1u << (i%32u))) != 0u { continue; }
                 let side = u32(i >= a.faces);
@@ -224,6 +234,8 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
                 i = next_cut(n,&block,&skip);
                 if i >= n { break; }
             }
+            @if(bench_split_subset)
+            if skip_row(i,r.visits) { continue; }
             let side = u32(i >= a.faces);
             // Both passes have the same lane count. Only rows before
             // this lane's first failure are valid. Recompute the entire
@@ -292,7 +304,7 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
     }
     // Stage timings use the visit count as a stop code. Even a full
     // execution of this instrumented pipeline publishes no split.
-    @if(bench_split_cost) {
+    @if(bench_split_cost || bench_split_subset) {
         out.status = RESOURCE;
         out.pieces_a = 0u;
         out.pieces_b = 0u;

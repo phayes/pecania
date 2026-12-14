@@ -164,6 +164,27 @@ pub(super) fn append_live(
 }
 
 #[test]
+#[ignore = "strict Metal, collect repeated events without changing seam order"]
+fn event_batches() {
+    compare_batches(&[
+        &[
+            "width128",
+            "packed_split",
+            "path_split",
+            "bench_general_events",
+        ],
+        &[
+            "width128",
+            "packed_split",
+            "path_split",
+            "bench_linear_keys",
+        ],
+        &[],
+        &["width256", "packed_split", "path_split"],
+    ]);
+}
+
+#[test]
 #[ignore = "strict Metal, compare active rows on independent pairs"]
 fn widths() {
     compare_batches(&[

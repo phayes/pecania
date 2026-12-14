@@ -8,9 +8,9 @@ import super::prepared::FaceFeatures;
 import super::contact::{grid_face,face_units,planar,GridFace};
 import super::rational::{grid_corner,rounded_point};
 import super::pair::{Candidates,PairReport};
-import super::intersection::{CUT_UNRESOLVED,CUT_AREA};
+import super::intersection::{CUT_UNRESOLVED,CUT_AREA,CUT_SEGMENT};
 import super::cuts::{Cuts,linked,EDGE_ID};
-import super::arrangement::{Patch,Graph,TurnGrid,include_cut,arrange_grid,repair,emit,VERTICES,PIECES};
+import super::arrangement::{Patch,Graph,TurnGrid,CutIndex,include_indexed,arrange_grid,repair,emit,VERTICES,PIECES};
 @if(path_split)
 import super::arrangement::Pieces;
 @if(path_split)
@@ -91,6 +91,7 @@ fn collect(p: ptr<function,Patch>, side: u32, face: u32, r: PairReport,
            ids: Candidates, cuts: Cuts, shared_cell: ptr<function,bool>, blocks: u32) -> u32 {
     // Visit occupied blocks and rows in ascending order, retaining
     // the corner insertion order and first failure of a full scan.
+    var lookup: CutIndex;
     @if(!bench_linear_scan) var bits = blocks;
     @if(!bench_linear_scan) var end = 0u;
     for (var k = 0u; k < r.count; k++) {
@@ -105,6 +106,22 @@ fn collect(p: ptr<function,Patch>, side: u32, face: u32, r: PairReport,
         }
         let row = r.base+k;
         if (*ids)[row][side] != face { continue; }
+        // Two vertices of a segment are linked by definition. Keep
+        // the same key, coordinate, incidence and capacity checks.
+        @if(path_split && !bench_general_events)
+        if (*cuts)[row].kind == CUT_SEGMENT && (*cuts)[row].count == 2u {
+            let a = (*cuts)[row].vertices[0];
+            let i = include_indexed(p,a.key,select(a.on_a,a.on_b,side == 1u),a.point,&lookup);
+            if i == VERTICES { return TOO_DENSE; }
+            if i == INVALID { return BAD_CONSTRAINT; }
+            let b = (*cuts)[row].vertices[1];
+            let j = include_indexed(p,b.key,select(b.on_a,b.on_b,side == 1u),b.point,&lookup);
+            if j == VERTICES { return TOO_DENSE; }
+            if j == INVALID || i == j { return BAD_CONSTRAINT; }
+            (*p).required[i] |= 1u << j;
+            (*p).required[j] |= 1u << i;
+            continue;
+        }
         let c = (*cuts)[row];
         if c.count > 6u || c.kind == CUT_UNRESOLVED { return BAD_CONSTRAINT; }
         if c.kind == CUT_AREA { *shared_cell = true; }
@@ -112,7 +129,7 @@ fn collect(p: ptr<function,Patch>, side: u32, face: u32, r: PairReport,
         for (var i = 0u; i < c.count; i++) {
             let v = c.vertices[i];
             let mask = select(v.on_a,v.on_b,side == 1u);
-            let index = include_cut(p,v.key,mask,v.point);
+            let index = include_indexed(p,v.key,mask,v.point,&lookup);
             if index == VERTICES { return TOO_DENSE; }
             if index == INVALID { return BAD_CONSTRAINT; }
             indices[i] = index;

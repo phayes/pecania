@@ -66,6 +66,9 @@ use crate::workgroup::SplitLayout;
 pub(super) struct SplitKernels {
     linked: [[Pipeline<ReportKernel>; 2]; 2],
     deferred: [[Pipeline<ReportKernel>; 3]; 2],
+    single: [Pipeline<ReportKernel>; 2],
+    #[cfg(feature = "workgroup-bench")]
+    fixed_split: bool,
     first: Pipeline<ReportKernel>,
     retry: Pipeline<ReportKernel>,
     corefine: Pipeline<ReportKernel>,
@@ -130,6 +133,7 @@ pub fn deferred_split_experiment(
     let defaults = Arc::get_mut(&mut runtime.0).unwrap();
     defaults.boolean_control = Some((layout, contacts));
     let wide = usize::from(layout == SplitLayout::Wide);
+    defaults.split_variants.fixed_split = true;
     let cell = &defaults.split_variants.deferred[wide][0];
     Stage::Corefine.specialize_at(defaults, cell, source, lanes)?;
     Ok(runtime)
@@ -175,11 +179,12 @@ pub fn link_experiment(
 
 #[cfg(feature = "workgroup-bench")]
 pub(super) fn boolean_kernels(
-    defaults: &Defaults,
+    defaults: &mut Defaults,
     layout: SplitLayout,
     contacts: bool,
     sources: [&str; 3],
 ) -> Result<(), SetupError> {
+    defaults.split_variants.fixed_split = true;
     let cache = &defaults.split_variants;
     let w = usize::from(layout == SplitLayout::Wide);
     let [split, verify, classify] = sources;
@@ -280,6 +285,38 @@ impl Stage {
         })
         .as_ref()
         .map_err(Clone::clone)
+    }
+
+    fn split_for_jobs(
+        self,
+        defaults: &Defaults,
+        layout: SplitLayout,
+        jobs: u32,
+        capacity: u32,
+    ) -> Result<&ReportKernel, SetupError> {
+        let cache = &defaults.split_variants;
+        #[cfg(feature = "workgroup-bench")]
+        if cache.fixed_split {
+            return self.deferred_kernel(defaults, layout);
+        }
+        let limits = defaults.device.limits();
+        if self.single_width(&limits, jobs, capacity) {
+            let wide = layout == SplitLayout::Wide;
+            let source = if wide {
+                split_source!("corefine_deferred_wide")
+            } else {
+                split_source!("corefine_deferred")
+            };
+            return self.specialize_at(defaults, &cache.single[usize::from(wide)], source, 256);
+        }
+        self.deferred_kernel(defaults, layout)
+    }
+
+    // Extra lanes cut the second round on large single jobs. Batches
+    // keep 128 to allow more pairs to run concurrently. Face capacity
+    // is a host-side upper bound, so no device counts are read back.
+    fn single_width(self, limits: &wgpu::Limits, jobs: u32, capacity: u32) -> bool {
+        jobs == 1 && capacity > 128 && self.fits(limits, 256, 0)
     }
 
     fn deferred_kernel(
@@ -588,6 +625,15 @@ fn only_deferred_split_uses_wider_queue() {
     let mut limits = wgpu::Limits::default();
     assert_eq!(stage.lanes(&limits), DEFAULT_LANES);
     assert_eq!(stage.deferred_lanes(&limits), 128);
+    assert!(!stage.single_width(&limits, 1, 128));
+    assert!(stage.single_width(&limits, 1, 129));
+    assert!(!stage.single_width(&limits, 2, 2150));
+    limits.max_compute_invocations_per_workgroup = 128;
+    assert!(!stage.single_width(&limits, 1, 2150));
+    limits.max_compute_invocations_per_workgroup = 256;
+    limits.max_compute_workgroup_storage_size =
+        Operation::Prepared(stage).workgroup_bytes(256) as u32 - 1;
+    assert!(!stage.single_width(&limits, 1, 2150));
     limits.max_compute_workgroup_storage_size =
         Operation::Prepared(stage).workgroup_bytes(128) as u32 - 1;
     assert_eq!(stage.deferred_lanes(&limits), DEFAULT_LANES);

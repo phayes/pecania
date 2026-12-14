@@ -1,5 +1,7 @@
 // Compare the open-cell shortcut to exact arrangement and winding.
 import mopmesh::workgroup::arrangement::{Graph,Patch,Pieces,TurnGrid,VERTICES,arrange,emit,repair,triangulate};
+import mopmesh::workgroup::arrangement::{CutIndex,include_cut,include_indexed};
+import mopmesh::workgroup::layout::INVALID;
 import mopmesh::workgroup::rational::grid_corner;
 import mopmesh::workgroup::cut_paths::{paths,repair_paths};
 
@@ -189,4 +191,55 @@ fn test_visibility_at_two_and_three_cells() -> u32 {
         if chord != (mode >= 2u) { return 30u+mode; }
     }
     return 0u;
+}
+
+// Repeated events must still agree exactly. Reversing the incident
+// edge can change the common scale without changing the point.
+@expects(0u)
+fn test_repeated_cut_key_requires_equal_coordinates() -> u32 {
+    var p: Patch;
+    p.n = 3u;
+    let key = vec2u(27u,35u);
+    let base = grid_corner(vec3i(-6,5,100));
+    if include_cut(&p,key,7u,base) != 3u { return 1u; }
+    if include_cut(&p,key,7u,base) != 3u { return 2u; }
+    var doubled = grid_corner(vec3i(-12,10,200));
+    doubled.d.words.x = 2u;
+    if include_cut(&p,key,7u,doubled) != 3u { return 3u; }
+    if include_cut(&p,key,3u,base) != INVALID { return 4u; }
+    for (var i = 0u; i < 3u; i++) {
+        var unequal = base;
+        unequal.xyz[i].words.z ^= 1u;
+        if include_cut(&p,key,7u,unequal) != INVALID { return 5u+i; }
+        var shifted = doubled;
+        shifted.xyz[i].words.x ^= 1u;
+        if include_cut(&p,key,7u,shifted) != INVALID { return 8u+i; }
+    }
+    return u32(p.n != 4u);
+}
+
+// Fill a single hash bucket. The last legal corner, repeated keys at
+// capacity and the first rejected insertion must match the linear scan.
+@expects(0u)
+fn test_repeated_cut_index_collisions() -> u32 {
+    var p: Patch;
+    var q: Patch;
+    var lookup: CutIndex;
+    p.n = 3u;
+    q.n = 3u;
+    for (var k = 3u; k <= VERTICES; k++) {
+        let key = vec2u(k,k);
+        let point = grid_corner(vec3i(i32(k),0,0));
+        let a = include_cut(&p,key,7u,point);
+        let b = include_indexed(&q,key,7u,point,&lookup);
+        if a != k || a != b { return k; }
+    }
+    for (var k = 3u; k < VERTICES; k++) {
+        let key = vec2u(k,k);
+        let point = grid_corner(vec3i(i32(k),0,0));
+        if include_indexed(&q,key,7u,point,&lookup) != k { return 40u+k; }
+        if include_indexed(&q,key,3u,point,&lookup) != INVALID { return 80u+k; }
+        if include_indexed(&q,key,7u,grid_corner(vec3i()),&lookup) != INVALID { return 120u+k; }
+    }
+    return u32(q.n != VERTICES);
 }

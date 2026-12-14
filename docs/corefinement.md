@@ -144,11 +144,14 @@ range, including those the index lets the lane skip.
 
 For `corefine_with_options` and `corefine_for_selection` the splitter
 uses a [queue of affected faces](boolean_lookup.md#scheduling-the-affected-faces).
-The group prefers 128 lanes, with 64 on smaller devices. Each
+The group prefers 256 lanes for a single job with more than 128
+source face slots. It uses 128 for batches and small jobs, falling
+back to 128 or 64 if the device limits require it. Each
 lane handles at most 256 original rows and at most 256 entries from
 the active set. Only the latter need the candidate search. The same
 per-lane scan bound applies. This admits up to 16,384 rows at 64 lanes
-or 32,768 at 128, subject to the candidate budget. Above 16,384 rows
+and 32,768 at 128, or 65,536 at 256, subject to the candidate budget.
+Above 16,384 rows
 the bitmap no longer fits and the entire group uses the row schedule.
 The other split modes, including the two stages of the automatic
 width retry, retain their original 64-lane schedule.

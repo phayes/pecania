@@ -506,7 +506,7 @@ impl Intersections {
         ];
         let cache = &defaults.split_variants;
         let first = if deferred {
-            Stage::Corefine.deferred_kernel(defaults, layout)?
+            Stage::Corefine.split_for_jobs(defaults, layout, count, face_capacity)?
         } else if policy == SplitPolicy::Adaptive {
             Stage::Corefine.specialize(defaults, &cache.first, split_source!("corefine_first"))?
         } else {
