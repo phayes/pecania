@@ -42,6 +42,7 @@ reports!(
     crate::workgroup::BlendReport,
     crate::workgroup::FieldReport,
     crate::workgroup::BooleanReport,
+    crate::workgroup::MeshCheckReport,
     crate::workgroup::ClassificationReport,
     crate::workgroup::RegionReport,
     crate::workgroup::RefinementReport,

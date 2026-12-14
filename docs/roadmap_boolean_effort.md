@@ -13,24 +13,29 @@ final validation in Rust and WESL without compatibility wrappers.
 
 ## Caller experience
 
-Proposed Rust usage, with GPU encoding and submission omitted for clarity.
+From an intersection plan and immutable prepared operands, record
+[these passes](mesh_booleans.md) in order.
 
 ```rust,ignore
-let mesh = boolean(&a, &b, BooleanOp::Difference, BooleanOptions {
+let split = cuts.corefine_with_options(source_capacity, BooleanOptions {
     effort: 0.5,
     tolerance: 0.0,
     ..Default::default()
 })?;
+let pair = split.classify()?;
+cuts.encode(&mut encoder);
+split.encode(&mut encoder);
+pair.encode(&mut encoder);
+let mesh = pair.construct(BooleanOp::Difference, output_capacity)?.encode(&mut encoder);
 
-// Inspect the construction status before using the result.
-let construction = mesh.reports();
-// GPU checks gate each slot on its construction report.
-let report = mesh.validate(
+// Optional. These checks gate each slot on its construction report.
+let pass = mesh.validate(
     Checks::MANIFOLD | Checks::CLOSED | Checks::SELF_INTERSECTION
 )?;
+pass.encode(&mut encoder);
 
 // Only a consumer requiring a certified solid needs this separate call.
-let solid = mesh.prepare_solid()?;
+let solid = mesh.prepare_solid()?.encode(&mut encoder);
 ```
 
 Here `?` handles setup errors. GPU work returns per-slot reports.
@@ -185,21 +190,22 @@ solid certificate.
 
 ## 3.7g. Mesh validation
 
-Implement `mesh.validate(checks)` for indexed triangle meshes from
-Booleans, field extraction, remeshing and imported data. The flags
+Use [`mesh.validate(checks)`](mesh_validation.md) on Boolean results or
+on indexed buffers supplied through `Runtime::indexed_mesh`, including
+indexed exports from extraction and remeshing. The flags
 combine with bitwise OR. Omit all final validation passes and scratch
 unless requested. An empty mask requests no checks. A subsequent
 request can inspect the same unchanged buffers.
 
-| Proposed flag | Pass condition |
+| Flag | Pass condition |
 |---|---|
-| `Checks::MANIFOLD` | Distinct simplicial faces, one or two faces per edge and a single fan per vertex. Boundary fans are allowed. |
+| `Checks::MANIFOLD` | Distinct simplicial faces, one or two faces per edge and a single nonempty fan per vertex. Boundary fans are allowed. |
 | `Checks::CLOSED` | Every edge has exactly two incident faces. A pinched vertex can still fail `MANIFOLD`. |
 | `Checks::NONDEGENERATE` | Every stored triangle has nonzero area. |
 | `Checks::SELF_INTERSECTION` | No pair contacts beyond its shared topological feature. Include coplanar overlaps between adjacent faces. |
 | `Checks::WINDING` | The two incident faces at each interior edge traverse it in opposite directions. Open boundaries are allowed. |
 | `Checks::ORIENTATION` | All shells face the correct way for the enclosed volume, including cavities. Requires contact and topology work. |
-| `Checks::QUALITY` | Triangles meet the requested numerical thresholds. Report minimum edge length and altitude relative to longest edge. |
+| `Checks::QUALITY` | Triangles meet the library triangle frame thresholds. Report minimum edge length and altitude relative to longest edge. |
 
 Use index identity throughout. Coincident vertices with different IDs
 remain distinct. Duplicate faces violate the simplicial manifold rule

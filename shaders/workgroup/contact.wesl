@@ -34,14 +34,21 @@ public fn planar(p: vec3i, axis: u32) -> vec2i {
     return p.xy;
 }
 
-public fn grid_face(t: SourceTriangle, units: vec3u) -> GridFace {
+// Separate unsupported coordinates from a proved zero-area face.
+public fn grid_coordinates(t: SourceTriangle, units: vec3u) -> GridFace {
     let a = grid_point(t.a,units);
     let b = grid_point(t.b,units);
     let c = grid_point(t.c,units);
     if t.kind != HIT || !a.ok || !b.ok || !c.ok { return GridFace(); }
     let p = array(a.xyz,b.xyz,c.xyz);
     if !span_fits(min(p[0],min(p[1],p[2])),max(p[0],max(p[1],p[2]))) { return GridFace(); }
-    return GridFace(p,face_axis(a.xyz,b.xyz,c.xyz) != 3u);
+    return GridFace(p,true);
+}
+
+public fn grid_face(t:SourceTriangle, units:vec3u) -> GridFace {
+    let g=grid_coordinates(t,units);
+    if !g.ok { return g; }
+    return GridFace(g.p,face_axis(g.p[0],g.p[1],g.p[2])!=3u);
 }
 
 public fn lower(t: GridFace) -> vec3i { return min(t.p[0],min(t.p[1],t.p[2])); }

@@ -31,6 +31,8 @@
 mod access;
 mod analysis;
 mod boolean;
+mod checks;
+pub use checks::{CheckResult, Checks, MeshCheckReport};
 mod boundary;
 mod build;
 mod classification;

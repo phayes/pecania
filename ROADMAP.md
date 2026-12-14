@@ -980,9 +980,9 @@ validation. [Design, evidence and acceptance tests](docs/roadmap_boolean_effort.
   compatibility wrappers. Effort below 0.25 skips independent fragment
   contact checks. All settings retain diagonal repair. Setting a positive
   tolerance enables short-edge cleanup.
-- [ ] **3.7g.** [Make mesh validation composable](docs/roadmap_boolean_effort.md#37g-mesh-validation).
-  Support bitwise check selection, per-check results and witnesses.
-  Require an explicit request for a solid certificate.
+- [x] **3.7g.** [Make mesh validation composable](docs/mesh_validation.md).
+  Seven independent flags report verdicts and witnesses for indexed meshes.
+  Solid preparation remains an explicit request.
 - [ ] **3.7h.** [Test deferred fragment checks](docs/roadmap_boolean_effort.md#37h-deferred-fragment-checks).
   Compare retained subdivision, immediate verification and reconstruction.
   Include the cost of retaining data that the caller never checks.

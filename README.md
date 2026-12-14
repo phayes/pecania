@@ -1086,8 +1086,9 @@ original cuts. Compact remains the default for lower memory use.
 Use [direct mesh Booleans](docs/mesh_booleans.md) to compute union,
 intersection, either difference or XOR from a classified pair.
 [`pair.construct`](docs/mesh_booleans.md#use-the-indexed-mesh)
-returns an indexed triangle mesh. Request solid checks explicitly
-with `mesh.prepare_solid()`. The [WESL example](examples/shaders/workgroup_indexed.wesl)
+returns an indexed triangle mesh. Choose [which properties to check](docs/mesh_validation.md)
+with `mesh.validate(Checks::MANIFOLD | Checks::CLOSED | Checks::SELF_INTERSECTION)`.
+Request a solid explicitly with `mesh.prepare_solid()`. The [WESL example](examples/shaders/workgroup_indexed.wesl)
 gates both slots for XOR. The [attribute consumer](examples/shaders/workgroup_boolean.wesl)
 shows how to keep face materials and per-corner texture coordinates.
 

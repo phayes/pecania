@@ -4,8 +4,8 @@ use super::{
     pairs::Shape,
 };
 use mopmesh::workgroup::{
-    Batch, BooleanForm as Form, BooleanOp as Op, BooleanReport, BooleanStatus as S, PairJob,
-    SplitPolicy, gpu::Preparation,
+    Batch, BooleanForm as Form, BooleanOp as Op, BooleanReport, BooleanStatus as S, CheckResult,
+    Checks, MeshCheckReport, PairJob, SplitPolicy, gpu::Preparation,
 };
 
 fn report(w: &[u32]) -> BooleanReport {
@@ -559,9 +559,16 @@ fn provenance(policy: SplitPolicy) {
     mesh_counter(&d)
         .bind(&[(0, candidate.reports()), (1, &draw)])
         .encode(&mut e, 8);
-    let readback = app::finish(&d, &q, e, &[candidate.reports(), &draw]);
+    let checks = candidate.validate(Checks::ALL).unwrap();
+    checks.encode(&mut e);
+    let readback = app::finish(&d, &q, e, &[candidate.reports(), &draw, checks.reports()]);
     let (pending, display) = readback.split_at(8 * 16);
     assert_eq!(&display[..4], &[0; 4]);
+    for row in &display[16..].as_chunks::<26>().0[..2] {
+        let check = MeshCheckReport::from_bytes(bytemuck::cast_slice(row)).unwrap();
+        assert_eq!(check.unresolved, Checks::ALL);
+        assert_eq!(check.issues, MeshCheckReport::UNAVAILABLE);
+    }
     assert!(!BooleanReport::mesh_ready(&[
         report(pending),
         report(&pending[16..])
@@ -956,6 +963,8 @@ fn discard_only_unselected_slivers() {
         let mut e = lab.d.create_command_encoder(&Default::default());
         let indexed = pair.construct(op, 96).unwrap().encode(&mut e);
         let pending = indexed.reports().clone();
+        let checks = indexed.validate(Checks::ALL).unwrap();
+        checks.encode(&mut e);
         let out = indexed.prepare_solid().unwrap().encode(&mut e);
         let rows = app::finish(
             &lab.d,
@@ -964,6 +973,7 @@ fn discard_only_unselected_slivers() {
             &[
                 &pending,
                 out.reports(),
+                checks.reports(),
                 out.positions().values(),
                 out.triangles(),
             ],
@@ -971,7 +981,22 @@ fn discard_only_unselected_slivers() {
         let p = report(&rows);
         let r = report(&rows[16..]);
         assert!(BooleanReport::mesh_ready(&[p]), "{p:?}");
-        let (xyz, tri) = rows[32..].split_at(12 * 96);
+        let check = MeshCheckReport::from_bytes(bytemuck::cast_slice(&rows[32..58])).unwrap();
+        assert_eq!(
+            check.result(Checks::MANIFOLD | Checks::CLOSED | Checks::SELF_INTERSECTION),
+            CheckResult::Passed,
+            "{check:?}"
+        );
+        assert_eq!(
+            check.result(Checks::QUALITY),
+            if matches!(op, Op::Intersection | Op::ReverseDifference) {
+                CheckResult::Passed
+            } else {
+                CheckResult::Failed
+            },
+            "{check:?}"
+        );
+        let (xyz, tri) = rows[58..].split_at(12 * 96);
         let shape = Shape {
             xyz: xyz.as_chunks::<4>().0[..p.vertices as usize]
                 .iter()

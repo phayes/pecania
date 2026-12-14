@@ -134,9 +134,17 @@ output topology or solid checks are allocated or run automatically.
 
 ```rust
 let mesh = pair.construct(BooleanOp::Difference, 1024)?.encode(&mut encoder);
+// Optional independent checks.
+use mopmesh::workgroup::Checks;
+let pass = mesh.validate(Checks::MANIFOLD | Checks::CLOSED | Checks::SELF_INTERSECTION)?;
+pass.encode(&mut encoder);
 // Only if the application needs a solid.
 let checked = mesh.prepare_solid()?.encode(&mut encoder);
 ```
+
+Read [individual verdicts and witnesses](mesh_validation.md) from
+`pass.reports()`. Solid preparation performs its own checks and capture.
+Skip the diagnostic pass if only a solid is needed.
 
 Use `mesh.prepare_readback()` and pass the rows for one job to
 `BooleanReport::mesh_ready`. On the GPU bind the original reports

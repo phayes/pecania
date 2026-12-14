@@ -1,5 +1,7 @@
 //! Immutable snapshot, optional source identities and a Nibe index.
 mod boolean;
+mod checks;
+pub use checks::Imported;
 mod cleanup;
 pub use cleanup::{BooleanAttributes, BooleanCleanup, BooleanEdits, CleanupReport};
 mod compose;
@@ -48,6 +50,7 @@ pub(super) enum Stage {
     Cleanup,
     Repack,
     Certify,
+    MeshChecks,
     Extract,
     CheckField,
     Compose,
@@ -222,6 +225,7 @@ impl Stage {
             Self::CheckField => "prepared_check_field",
             Self::Extract => "prepared_extract",
             Self::Certify => "prepared_certify",
+            Self::MeshChecks => "prepared_mesh_checks",
             Self::Index => "prepared_index",
             Self::Match => "prepared_match",
             Self::Zip => "prepared_zip",
@@ -262,6 +266,7 @@ impl Stage {
             Self::Cleanup => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_cleanup.wgsl")),
             Self::Repack => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_repack.wgsl")),
             Self::Index => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_index.wgsl")),
+            Self::MeshChecks => split_source!("mesh_checks"),
             Self::Certify => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_certify.wgsl")),
             Self::Extract => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_extract.wgsl")),
             Self::CheckField => {
@@ -293,6 +298,7 @@ impl Stage {
             Self::CheckField => 6,
             Self::Extract => 7,
             Self::Certify => 6,
+            Self::MeshChecks => 7,
             Self::Match => 8,
             Self::Zip => 7,
             Self::Resolve => 4,
@@ -319,7 +325,10 @@ impl Stage {
     }
 
     fn lanes_reserving(self, limits: &wgpu::Limits, extra_bytes: u64) -> u32 {
-        if matches!(self, Self::Contacts | Self::Solid | Self::Verify) {
+        if matches!(
+            self,
+            Self::Contacts | Self::Solid | Self::Verify | Self::MeshChecks
+        ) {
             for width in [256, 128] {
                 if width <= limits.max_compute_workgroup_size_x
                     && width <= limits.max_compute_invocations_per_workgroup

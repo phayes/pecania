@@ -30,6 +30,7 @@ pub struct IndexedMesh<S = BooleanSource> {
     pub(super) points: wgpu::Buffer,
     pub(super) triangles: wgpu::Buffer,
     pub(super) sizes: wgpu::Buffer,
+    pub(super) generation: u32,
     pub(super) source: S,
 }
 
@@ -212,6 +213,7 @@ impl PreparedPair {
                 points,
                 triangles,
                 sizes,
+                generation: super::checks::generation(),
                 source: BooleanSource {
                     layout: self.layout(),
                     jobs,
@@ -237,7 +239,8 @@ impl<S> IndexedMesh<S> {
     pub fn capacity(&self) -> u32 {
         self.cap
     }
-    /// Four f32s per vertex. Slot i starts at 3 * capacity * i vertices.
+    /// Four f32s per vertex. The vertex stride for Boolean results is
+    /// three times the face capacity. Raw imports use the supplied stride.
     pub fn positions(&self) -> &wgpu::Buffer {
         &self.points
     }

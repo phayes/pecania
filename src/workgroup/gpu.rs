@@ -51,8 +51,9 @@ pub use prepared::{
 };
 pub use prepared::{
     BooleanAttributes, BooleanCleanup, BooleanEdits, BooleanOptions, BooleanPass, BooleanPolicy,
-    BooleanSource, CheckedMesh, CleanupReport, FieldOutput, FieldPass, IndexedMesh, Intersections,
-    PreparedPair, PreparedSolid, Refinement, SeamPair, SeamReport, SeamStatus, SolidPreparation,
+    BooleanSource, CheckedMesh, CleanupReport, FieldOutput, FieldPass, Imported, IndexedMesh,
+    Intersections, PreparedPair, PreparedSolid, Refinement, SeamPair, SeamReport, SeamStatus,
+    SolidPreparation,
 };
 mod readback;
 mod relax;
@@ -670,6 +671,7 @@ impl Operation {
                 super::BooleanReport::BYTES / 4
             }
             Self::Prepared(prepared::Stage::Certify) => super::BooleanReport::BYTES / 4,
+            Self::Prepared(prepared::Stage::MeshChecks) => super::MeshCheckReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Extract) => super::FieldReport::BYTES / 4,
             Self::Prepared(prepared::Stage::CheckField) => super::FieldReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Compose) => super::BlendReport::BYTES / 4,
@@ -708,6 +710,7 @@ impl Operation {
             Self::Prepared(prepared::Stage::Gather | prepared::Stage::Classify) => {
                 48 + (4 * u64::from(lanes)).next_multiple_of(16)
             }
+            Self::Prepared(prepared::Stage::MeshChecks) => 80,
             Self::Prepared(prepared::Stage::Corefine) => {
                 // 1024 candidate block masks in addition to the reductions.
                 4096 + 32 + (4 * u64::from(lanes)).next_multiple_of(16)
@@ -1268,6 +1271,7 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Prepared(prepared::Stage::CheckField),
         Operation::Prepared(prepared::Stage::Extract),
         Operation::Prepared(prepared::Stage::Certify),
+        Operation::Prepared(prepared::Stage::MeshChecks),
         Operation::Prepared(prepared::Stage::Index),
         Operation::Prepared(prepared::Stage::Select),
         Operation::Prepared(prepared::Stage::Classify),

@@ -11,6 +11,8 @@ mod chain;
 mod classification;
 #[path = "support/corefinement.rs"]
 mod corefine;
+#[path = "support/mesh_checks.rs"]
+mod mesh_checks;
 #[path = "support/cut_reference.rs"]
 mod oracle;
 #[path = "support/prepared_pairs.rs"]

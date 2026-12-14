@@ -96,6 +96,7 @@ fn main() {
         "prepared_check_field",
         "prepared_extract",
         "prepared_certify",
+        "prepared_mesh_checks",
         "prepared_index",
         "prepared_match",
         "prepared_zip",

@@ -53,6 +53,7 @@ fn downstream_shader_can_link_packaged_library() {
         "workgroup_curves",
         "workgroup_boolean",
         "workgroup_indexed",
+        "workgroup_mesh_checks",
         "workgroup_sign_comparison",
         "workgroup_remeshing",
         "workgroup_simplification",
@@ -137,7 +138,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
     // Guard against a dropped output hidden by an old include in OUT_DIR.
     let patch = if cfg!(feature = "patch-gpu") { 29 } else { 0 };
     let workgroup = if cfg!(feature = "workgroup-gpu") {
-        92
+        93
     } else {
         0
     };
@@ -174,6 +175,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
         "flat_prepared_check_field.wgsl",
         "flat_prepared_extract.wgsl",
         "flat_prepared_certify.wgsl",
+        "flat_prepared_mesh_checks.wgsl",
         "flat_prepared_index.wgsl",
         "flat_prepared_match.wgsl",
         "flat_prepared_zip.wgsl",
@@ -264,6 +266,7 @@ fn workgroup_consumers_are_valid_wgsl() {
         "insert",
         "split",
         "workgroup_indexed",
+        "workgroup_mesh_checks",
     ] {
         let wgsl = compiler
             .compile_module(&format!("package::{name}").parse().unwrap())
@@ -307,6 +310,7 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
         ("prepared_check_field", "prepared_check_field"),
         ("prepared_extract", "prepared_extract"),
         ("prepared_certify", "prepared_certify"),
+        ("prepared_mesh_checks", "prepared_mesh_checks"),
         ("prepared_index", "prepared_index"),
         ("prepared_select", "prepared_select"),
         ("prepared_classify", "prepared_classify"),
