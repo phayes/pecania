@@ -459,6 +459,12 @@ impl Intersections {
             adaptive_retry: policy == SplitPolicy::Adaptive,
         });
         #[cfg(feature = "workgroup-bench")]
+        if let Some(expected) = defaults.boolean_control
+            && (!deferred || (layout, effective.verify_contacts) != expected)
+        {
+            return Err(SetupError::IncompatibleBenchmarkLayout);
+        }
+        #[cfg(feature = "workgroup-bench")]
         if deferred
             && (defaults.effort_layout.is_some()
                 || defaults.indexed_experiment.is_some()
@@ -883,7 +889,8 @@ impl PreparedPair {
     pub fn links(&self) -> &wgpu::Buffer {
         &self.links
     }
-    /// A u32 per piece. Index by absolute source face row times `layout().pieces()`
+    /// A u32 per live piece. Unused slots are scratch, with undefined contents.
+    /// Index by absolute source face row times `layout().pieces()`
     /// plus local piece. Roots are relative to the start of the job.
     pub fn labels(&self) -> &wgpu::Buffer {
         &self.labels
@@ -924,7 +931,9 @@ impl RetainedSplit {
         &self,
         operands: &PreparedSolid,
     ) -> Result<ReportPass<RefinementReport>, SetupError> {
-        if operands.surface().descriptors() != &self.descriptors {
+        if operands.surface().descriptors() != &self.descriptors
+            || self.defaults.boolean_control.is_some()
+        {
             return Err(SetupError::IncompatibleBenchmarkLayout);
         }
         Stage::Verify

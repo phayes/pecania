@@ -26,19 +26,24 @@ public fn offer(base: u32, ends: vec2u, labels: Labels, temp: Temporary) {
     }
 }
 
-public fn join(base: u32, size: u32, labels: Labels, temp: Temporary, ctx: WorkgroupContext) -> u32 {
-    storageBarrier();
+public fn join_row(base: u32, v: u32, labels: Labels, temp: Temporary) -> u32 {
     // In any directed cycle the predecessor of its largest member
     // would prefer its own predecessor, unless the two are the same.
     // Break each mutual choice by keeping its smaller root.
+    let old = (*labels)[base + v];
+    let other = atomicLoad(&(*temp)[base + old]);
+    if other != INVALID && (other < old || atomicLoad(&(*temp)[base + other]) != old) {
+        (*labels)[base + v] = other;
+        return u32(v == old);
+    }
+    return 0u;
+}
+
+public fn join(base: u32, size: u32, labels: Labels, temp: Temporary, ctx: WorkgroupContext) -> u32 {
+    storageBarrier();
     var joined = 0u;
     for (var v = ctx.index; v < size; v += WORKGROUP_SIZE) {
-        let old = (*labels)[base + v];
-        let other = atomicLoad(&(*temp)[base + old]);
-        if other != INVALID && (other < old || atomicLoad(&(*temp)[base + other]) != old) {
-            (*labels)[base + v] = other;
-            joined += u32(v == old);
-        }
+        joined += join_row(base,v,labels,temp);
     }
     storageBarrier();
     return reduce_sum_u32(joined, ctx);

@@ -86,6 +86,19 @@ public fn fragment(faces: Splits, row: u32, part: u32) -> Fragment {
         array(corner_key(a),corner_key(b),corner_key(c)),v.w);
 }
 
+// Keep the same HIT tag and positions, including invalid partners:
+// source_triangle requires at least the predicate_triangle guards.
+// No projection frame is needed for grid-only crossing order tests.
+@if(linked_only && deferred_quality && !bench_floor && !bench_full_partner)
+fn link_partner(faces: Splits, row: u32, part: u32) -> Fragment {
+    let v = (*faces)[row].pieces[part];
+    let a = (*faces)[row].corners[v.x];
+    let b = (*faces)[row].corners[v.y];
+    let c = (*faces)[row].corners[v.z];
+    let t = predicate_triangle(a.position,b.position,c.position);
+    return Fragment(t,array(corner_key(a),corner_key(b),corner_key(c)),v.w);
+}
+
 struct Check {
     links: vec4u,
     along: u32,
@@ -238,7 +251,7 @@ fn compare(a: Fragment, b: Fragment, owner: u32, other: u32, same: bool, faces: 
     return 0u;
 }
 
-fn bounds(faces: Splits, row: u32, indices: vec3u) -> Box_3d_f32 {
+public fn bounds(faces: Splits, row: u32, indices: vec3u) -> Box_3d_f32 {
     let a = (*faces)[row].corners[indices.x].position;
     let b = (*faces)[row].corners[indices.y].position;
     let c = (*faces)[row].corners[indices.z].position;
@@ -406,6 +419,9 @@ fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32, early: bool,
                     continue;
                 }
             }
+            @if(linked_only && deferred_quality && !bench_floor && !bench_full_partner)
+            let b = link_partner(faces,row,l);
+            @if(!linked_only || !deferred_quality || bench_floor || bench_full_partner)
             let b = fragment(faces,row,l);
             if !early && !box_overlaps_3d_f32(box,triangle_bounds(b.t)) { continue; }
             if *tests >= min(32768u,INVALID/WORKGROUP_SIZE) { result.fault = TOO_MUCH; return result; }

@@ -14,6 +14,9 @@ use mopmesh::{
 };
 use std::path::Path;
 
+#[path = "profile.rs"]
+mod profile;
+
 const OPS: [Op; 4] = [
     Op::Difference,
     Op::Intersection,
@@ -22,6 +25,7 @@ const OPS: [Op; 4] = [
 ];
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Mode {
+    Stale,
     Fast,
     Late,
     Rebuild,
@@ -37,6 +41,7 @@ struct Fixture<'a> {
     timer: &'a Timer,
     name: &'static str,
     source: Operands,
+    profile: Option<&'a [Shape; 2]>,
     cap: u32,
     layout: SplitLayout,
 }
@@ -135,6 +140,7 @@ fn stats(s: &Sample) -> [f64; 6] {
 }
 
 struct Trial {
+    stages: [f64; 9],
     first: [f64; 6],
     later: [f64; 6],
     retained: u64,
@@ -146,7 +152,7 @@ impl Fixture<'_> {
     fn attempt(&self, mode: Mode, n: usize, inspect: bool) -> Trial {
         let lab = self.lab;
         let src = &self.source;
-        let fast = matches!(mode, Mode::Fast | Mode::Late | Mode::Rebuild);
+        let fast = matches!(mode, Mode::Fast | Mode::Late | Mode::Rebuild | Mode::Stale);
         let options = BooleanOptions {
             effort: if fast { 0. } else { 0.5 },
             layout: Some(self.layout),
@@ -156,7 +162,8 @@ impl Fixture<'_> {
         let mut scratch = 0;
         let start = self.timer.start();
         let mut e = lab.d.create_command_encoder(&Default::default());
-        let jobs = app::storage(&lab.d, "one pair", &PairJob::new(0, 1, 1, 1).words());
+        let epoch = if mode == Mode::Stale { 2 } else { 1 };
+        let jobs = app::storage(&lab.d, "one pair", &PairJob::new(0, 1, epoch, 1).words());
         let cuts = src.solid.intersections(&jobs, 1, src.candidates).unwrap();
         let split = cuts.corefine_with_options(src.slots, options).unwrap();
         let pair = split.classify().unwrap();
@@ -190,9 +197,9 @@ impl Fixture<'_> {
             outputs.push(mesh);
         }
         let prior = split.reports().clone();
-        let keep = (mode == Mode::Late).then(|| split.benchmark_retain());
         let terminal = app::finish(&lab.d, &lab.q, e, &reports.iter().collect::<Vec<_>>());
-        let first = stats(&self.timer.stop(lab, start, false));
+        let timing = self.timer.stop(lab, start, false);
+        let first = stats(&timing);
         let mut record = vec![];
         let mut verdicts = vec![];
         let refine = |row: &[u32]| {
@@ -208,8 +215,31 @@ impl Fixture<'_> {
                 self.name
             );
             record = evidence(lab, &pair);
+            if self.profile.is_some() {
+                profile::inspect(lab, &cuts, &split, &r, &pair, &record);
+            }
             for (mesh, op) in outputs.iter().zip(OPS) {
                 let (live, shape, row) = audit(lab, mesh, op);
+                if let Some([a, b]) = self.profile {
+                    assert_eq!(row.failed, Checks::empty(), "{row:?}");
+                    let unavailable = if self.name == "separated" && op == Op::Intersection {
+                        assert!(shape.faces.is_empty() && shape.xyz.is_empty());
+                        Checks::ORIENTATION | Checks::QUALITY
+                    } else {
+                        Checks::empty()
+                    };
+                    assert_eq!(row.unresolved, unavailable, "{row:?}");
+                    let check = sat::audit::audit(a, b, &shape, op).unwrap();
+                    assert!(check.agrees_at_far_samples(), "{check:?}");
+                    println!(
+                        "REGION,{op:?},{},{},{},{},{}",
+                        check.probes,
+                        check.missed,
+                        check.near_probes,
+                        check.near_missed,
+                        check.ambiguous
+                    );
+                }
                 if let Some(edits) = mesh.edits() {
                     let mut e = lab.d.create_command_encoder(&Default::default());
                     let baseline = pair
@@ -267,6 +297,7 @@ impl Fixture<'_> {
                 )
                 .unwrap();
                 let expected = match mode {
+                    Mode::Stale => Status::NoPair,
                     Mode::Solid if matches!(self.name, "sliver" | "seam") => Status::Resource,
                     Mode::Solid | Mode::Trim => Status::Valid,
                     _ => Status::Indexed,
@@ -287,7 +318,8 @@ impl Fixture<'_> {
                 }
             }
         }
-        // The refinement was consumed above. Release the remaining plans.
+        let keep = (mode == Mode::Late).then(|| split.benchmark_retain());
+        // Release the remaining plans.
         // Keep a first mesh available for inspection across a late veto.
         drop((cuts, prior, pair));
         let mut retained = 0;
@@ -312,6 +344,17 @@ impl Fixture<'_> {
             assert!(record == full.record, "reconstruction changed geometry");
         }
         Trial {
+            stages: [
+                timing.wall,
+                timing.search,
+                timing.cuts,
+                timing.split,
+                timing.verify,
+                timing.classify,
+                timing.select,
+                timing.index,
+                timing.wall - first[1],
+            ],
             first,
             later,
             retained,
@@ -419,6 +462,7 @@ fn focused_design() {
         );
         Fixture {
             lab: &lab,
+            profile: None,
             timer: &timer,
             name,
             source: prepare(&lab, &shapes, &[PairJob::new(0, 1, 1, 1)]),

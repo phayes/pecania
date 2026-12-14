@@ -7,7 +7,9 @@ import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import nibe_gpu::collectives::reduce::{reduce_min_u32,reduce_sum_u32};
 import nibe_gpu::geom::box::box_overlaps_3d_f32;
 import super::layout::{INVALID,attribute_rows_fit};
-import super::groups::{Labels,Temporary,clear_choices,offer,join,compress};
+import super::groups::{Labels,Temporary,offer,join_row};
+@if(bench_full_ray)
+import super::groups::{clear_choices,join,compress};
 import super::prepared::{Prepared,triangle_bounds};
 import super::pair::{PairJob,pair_current};
 import super::contact::{grid_face,face_axis,face_units};
@@ -16,7 +18,7 @@ import super::arrangement::PIECES;
 import super::seam::SEAM_TAG;
 import super::corefine::{RefinementReport,Refinements};
 import super::split_face::Splits;
-import super::verify_split::{Links,READY,REVERSED,fragment,piece_face,piece_local};
+import super::verify_split::{Links,READY,REVERSED,fragment,piece_face,piece_local,bounds};
 
 public const CLASSIFIED = 1u;
 public const NO_SPLIT = 2u;
@@ -66,7 +68,12 @@ fn membership(r: RefinementReport, faces: Splits, i: u32, k: u32,
     for (var j = start; j < end; j++) {
         let row = r.base+j;
         for (var l = 0u; l < (*faces)[row].count; l++) {
+            // READY checked each owner. Cull on the same stored positions
+            // before constructing a predicate frame for an opposite piece.
+            @if(!bench_full_ray)
+            if !box_overlaps_3d_f32(ray,bounds(faces,row,(*faces)[row].pieces[l].xyz)) { continue; }
             let b = fragment(faces,row,l).t;
+            @if(bench_full_ray)
             if !box_overlaps_3d_f32(ray,triangle_bounds(b)) { continue; }
             *tests += 1u;
             let crossing = crosses_probe(a,b,axis);
@@ -75,6 +82,91 @@ fn membership(r: RefinementReport, faces: Splits, i: u32, k: u32,
         }
     }
     return select(OUTSIDE,INSIDE,parity != 0u);
+}
+
+fn contract(faces: Splits, links: Links, r: RefinementReport, owned: u32, pieces: u32,
+            labels: Labels, temp: Temporary, work: Labels, ctx: WorkgroupContext) -> u32 {
+    let n = r.faces_a+r.faces_b;
+    let base = r.base*PIECES;
+    @if(bench_dense_labels)
+    let size = n*PIECES;
+    @if(bench_dense_labels)
+    for (var i = ctx.index; i < size; i += WORKGROUP_SIZE) { (*labels)[base+i] = i; }
+    // The packed list schedules only live work. Atomic choices still
+    // use sparse IDs, independent of the order in which lanes visit them.
+    @if(!bench_dense_labels) {
+        let range = inclusive_scan_sum_total(owned,ctx);
+        if scratch_max_missing(ctx) != 0u { return INVALID; }
+        var cursor = range.through-owned;
+        for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) {
+            for (var k = 0u; k < (*faces)[r.base+i].count; k++) {
+                let p = i*PIECES+k;
+                (*labels)[base+p] = p;
+                (*work)[base+cursor] = p;
+                cursor++;
+            }
+        }
+    }
+    storageBarrier();
+    var rounds = 0u;
+    for (var bound = pieces; bound > 1u; bound >>= 1u) {
+        @if(bench_dense_labels) { clear_choices(base,size,temp,ctx); }
+        @if(!bench_dense_labels) {
+            for (var v = ctx.index; v < pieces; v += WORKGROUP_SIZE) {
+                atomicStore(&(*temp)[base+(*work)[base+v]],INVALID);
+            }
+            storageBarrier();
+        }
+        for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) {
+            let row = r.base+i;
+            for (var k = 0u; k < (*faces)[row].count; k++) {
+                let edge = (*links)[row].links[k];
+                if edge.w != INVALID { continue; }
+                let flags = (*faces)[row].pieces[k].w;
+                let p = i*PIECES+k;
+                for (var l = 0u; l < 3u; l++) {
+                    if (flags & (1u << l)) != 0u || p >= offset(edge[l]) { continue; }
+                    let b = r.base+piece_face(edge[l]);
+                    if (*links)[b].links[piece_local(edge[l])].w == INVALID {
+                        offer(base,vec2u(p,offset(edge[l])),labels,temp);
+                    }
+                }
+            }
+        }
+        @if(bench_dense_labels) {
+            let joined = join(base,size,labels,temp,ctx);
+            if joined == 0u { break; }
+            compress(base,size,labels,temp,joined,ctx);
+        }
+        @if(!bench_dense_labels) {
+            storageBarrier();
+            var changed = 0u;
+            for (var v = ctx.index; v < pieces; v += WORKGROUP_SIZE) {
+                changed += join_row(base,(*work)[base+v],labels,temp);
+            }
+            storageBarrier();
+            let joined = reduce_sum_u32(changed,ctx);
+            if joined == 0u { break; }
+            // As in groups::compress, jump twice using disjoint snapshots.
+            for (var left = joined-1u; left > 0u; left >>= 2u) {
+                for (var v = ctx.index; v < pieces; v += WORKGROUP_SIZE) {
+                    let p = (*work)[base+v];
+                    let parent = (*labels)[base+p];
+                    atomicStore(&(*temp)[base+p],(*labels)[base+parent]);
+                }
+                storageBarrier();
+                for (var v = ctx.index; v < pieces; v += WORKGROUP_SIZE) {
+                    let p = (*work)[base+v];
+                    let parent = atomicLoad(&(*temp)[base+p]);
+                    (*labels)[base+p] = atomicLoad(&(*temp)[base+parent]);
+                }
+                storageBarrier();
+            }
+        }
+        rounds++;
+    }
+
+    return rounds;
 }
 
 public fn classify(index: u32, surfaces: Prepared, prior: Refinements, faces: Splits, links: Links,
@@ -131,34 +223,14 @@ public fn classify(index: u32, surfaces: Prepared, prior: Refinements, faces: Sp
         return out;
     }
     let pieces = pieces_a+pieces_b;
-    for (var i = ctx.index; i < size; i += WORKGROUP_SIZE) {
-        (*labels)[base+i] = i;
-    }
-    storageBarrier();
-    var rounds = 0u;
-    for (var bound = pieces; bound > 1u; bound >>= 1u) {
-        clear_choices(base,size,temp,ctx);
-        for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) {
-            let row = r.base+i;
-            for (var k = 0u; k < (*faces)[row].count; k++) {
-                let edge = (*links)[row].links[k];
-                if edge.w != INVALID { continue; }
-                let flags = (*faces)[row].pieces[k].w;
-                let p = i*PIECES+k;
-                for (var l = 0u; l < 3u; l++) {
-                    if (flags & (1u << l)) != 0u || p >= offset(edge[l]) { continue; }
-                    let b = r.base+piece_face(edge[l]);
-                    if (*links)[b].links[piece_local(edge[l])].w == INVALID {
-                        offer(base,vec2u(p,offset(edge[l])),labels,temp);
-                    }
-                }
-            }
-        }
-        let joined = join(base,size,labels,temp,ctx);
-        if joined == 0u { break; }
-        compress(base,size,labels,temp,joined,ctx);
-        rounds++;
-    }
+    // Borrow the label buffer for the packed list. The live entries of
+    // sides temporarily hold the representatives. Inactive side entries
+    // must remain untouched, including in custom consumers.
+    @if(!bench_dense_labels)
+    let rounds = contract(faces,links,r,na+nb,pieces,sides,temp,labels,ctx);
+    @if(bench_dense_labels)
+    let rounds = contract(faces,links,r,na+nb,pieces,labels,temp,sides,ctx);
+    if rounds == INVALID { out.status = RESOURCE; return out; }
 
     // Label contraction is finished. Reuse its temporary rows to balance
     // just the noncoincident representatives. One writer per query slot.
@@ -168,6 +240,7 @@ public fn classify(index: u32, surfaces: Prepared, prior: Refinements, faces: Sp
         let row = r.base+i;
         for (var k = 0u; k < (*faces)[row].count; k++) {
             let p = i*PIECES+k;
+            @if(!bench_dense_labels) { (*labels)[base+p] = (*sides)[base+p]; }
             if (*labels)[base+p] != p { continue; }
             let twin = (*links)[row].links[k].w;
             if twin == INVALID { queries++; }

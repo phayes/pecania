@@ -25,8 +25,13 @@ no new classification.
 Use [the Rust handle](../src/workgroup/gpu/prepared/pair.rs) or
 [the WESL kernel](../shaders/kernels/prepared_classify.wesl).
 Dispatch one group per pair, with one free scratch word per lane.
-Each lane can scan up to 262,144 reserved slots per labeling sweep.
-After labeling, reuse the temporary buffer for a list of noncoincident
+Admission still limits the reserved stride to 262,144 slots per lane.
+For contraction each lane counts live pieces. A prefix sum assigns
+disjoint ranges in the label buffer to a temporary list of live IDs.
+The side buffer holds the current representatives at their original
+offsets. Only active entries participate in joining and pointer jumps.
+After the last barrier, copy each live representative to its final
+label slot. Reuse the temporary buffer for a list of noncoincident
 representatives. Distribute the list cyclically over the classifier's
 own lanes. Before casting any ray, count one visit for each fragment
 of the opposite operand per representative. Exceeding 262,144 visits

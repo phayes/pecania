@@ -40,6 +40,8 @@ pub(super) struct Defaults {
     pub(super) contact_experiment: bool,
     #[cfg(feature = "workgroup-bench")]
     pub(super) effort_layout: Option<crate::workgroup::SplitLayout>,
+    #[cfg(feature = "workgroup-bench")]
+    pub(super) boolean_control: Option<(crate::workgroup::SplitLayout, bool)>,
     pub(super) reuse_verifier: Option<[[Pipeline<super::ReportKernel>; 2]; 2]>,
     #[cfg(feature = "workgroup-bench")]
     pub(super) indexed_experiment: Option<(u32, super::ReportKernel)>,
@@ -138,6 +140,8 @@ impl Runtime {
             contact_experiment: false,
             #[cfg(feature = "workgroup-bench")]
             effort_layout: None,
+            #[cfg(feature = "workgroup-bench")]
+            boolean_control: None,
             reuse_verifier: None,
             #[cfg(feature = "workgroup-bench")]
             indexed_experiment: None,

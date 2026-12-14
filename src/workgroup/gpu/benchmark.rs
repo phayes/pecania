@@ -4,6 +4,23 @@ pub use crate::compute::instrument::{PASS_TIMESTAMPS, PassTimestamps};
 
 use super::{Operation, ReportKernel, Runtime, SetupError, prepared::Stage};
 
+/// Install a matched control for the options-based pipeline on a fresh
+/// runtime. Sources must use deferred quality and the specified layout,
+/// and use `linked_only` for both verification and classification iff
+/// independent contact tests are disabled.
+pub fn boolean_experiment(
+    device: &wgpu::Device,
+    layout: crate::workgroup::SplitLayout,
+    contacts: bool,
+    sources: [&str; 3],
+) -> Result<Runtime, SetupError> {
+    let mut runtime = Runtime::new(device);
+    let defaults = std::sync::Arc::get_mut(&mut runtime.0).unwrap();
+    defaults.boolean_control = Some((layout, contacts));
+    super::prepared::boolean_kernels(defaults, layout, contacts, sources)?;
+    Ok(runtime)
+}
+
 /// Install matched split, verification, classification and certification
 /// kernels for one layout. With bench_links, require the diagnostic finish
 /// and inspect raw refinement status 9. Adaptive retries are unavailable.

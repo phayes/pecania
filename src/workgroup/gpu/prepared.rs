@@ -85,6 +85,31 @@ macro_rules! split_source {
 mod pair;
 
 #[cfg(feature = "workgroup-bench")]
+pub(super) fn boolean_kernels(
+    defaults: &Defaults,
+    layout: SplitLayout,
+    contacts: bool,
+    sources: [&str; 3],
+) -> Result<(), SetupError> {
+    let cache = &defaults.split_variants;
+    let w = usize::from(layout == SplitLayout::Wide);
+    let [split, verify, classify] = sources;
+    Stage::Corefine.specialize(defaults, &cache.deferred[w][0], split)?;
+    for (i, (stage, source)) in [(Stage::Verify, verify), (Stage::Classify, classify)]
+        .into_iter()
+        .enumerate()
+    {
+        let cell = if contacts {
+            &cache.deferred[w][i + 1]
+        } else {
+            &cache.linked[w][i]
+        };
+        stage.specialize(defaults, cell, source)?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "workgroup-bench")]
 pub(super) fn effort_kernels(
     defaults: &Defaults,
     layout: SplitLayout,

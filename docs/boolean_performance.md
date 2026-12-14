@@ -1,0 +1,120 @@
+# Direct Boolean performance log
+
+The [3.8 plan](roadmap_boolean_corefinement.md) defines the goal. Each
+comparison starts with two prepared meshes at the same placement.
+The [3.7 study](boolean_corefinement_study.md) records the original costs.
+
+## CPU controls
+
+On the M1 Max the fastest CGAL difference was **3.77 ms**. These runs
+use the native drivers from the [three-library study](boolean_trueform_study.md),
+the same placed OFF inputs and both [CGAL revisions](boolean_corefinement_study.md#what-cgal-actually-did).
+Two blocks in opposite order, five warmups per configuration and
+21 measurements per block. Medians and ranges are in milliseconds.
+CPU timings include indexed host arrays. The GPU returns indexed device
+buffers and a host report. The numerical and validation policies differ.
+
+| Prepared operands | Difference | Four materialized results |
+|---|---:|---:|
+| CGAL 6.1.1 double constructions | 3.77 (3.62–4.12) | 4.69 (4.52–5.11) |
+| CGAL 6.1.1 exact constructions | 3.88 (3.78–4.22) | 5.38 (5.14–5.83) |
+| CGAL 172aae39f218 double | 4.02 (3.85–4.39) | — |
+| CGAL 172aae39f218 exact | 5.44 (5.18–5.77) | — |
+| Manifold 4.0.0 TBB, unique face IDs | 1.28 (1.19–1.51) | 5.10 (4.79–5.62) |
+| Trueform 0.10.11, one thread | 1.96 (1.88–2.20) | 2.10 (2.02–2.26) |
+| Trueform 0.10.11, ten threads | 2.62 (2.17–4.35) | 2.82 (2.44–4.31) |
+
+The two CGAL 6.1.1 double block medians were 3.75 and 3.80 ms.
+Starting from resident arrays, Manifold with face IDs took 2.21 and
+5.68 ms. Single-thread Trueform took 2.21 and 2.36 ms. Separate input
+preparation cost 0.84 and 0.35 ms respectively. The CPU harness checked
+the exported meshes for manifoldness, closure, self-contact and bounding
+a volume. It did not export every timed result.
+
+## 3.8a. Label only live pieces
+
+The original and changed paths build the same graph and keep the same
+representative IDs. A temporary list in existing storage distributes
+live pieces across lanes during [contraction](classification.md).
+Membership tests reject a disjoint box before constructing its triangle
+frame. Fast checks the partner span and reads positions and keys without
+constructing a projection frame. Crossing order uses grid predicates. Each owner
+still checks its own validity. Verified retains independent contacts.
+
+### Results
+
+Milliseconds for one prepared difference with wide rows. The control
+uses dense labeling, builds frames before ray culling and reads both
+frames during linking. The second and third rows separate label and ray costs.
+
+| Variant | Wall median (range) | Split | Links and contacts | Classify |
+|---|---:|---:|---:|---:|
+| Fast control | 189.89 (188.31–203.86) | 122.45 | 35.43 | 25.38 |
+| Fast live labels | 169.96 (169.30–172.14) | 122.55 | 35.53 | 5.52 |
+| Fast live labels and ray boxes | 169.16 (167.87–170.04) | 122.39 | 35.41 | 4.80 |
+| Fast with lean link reads | 165.35 (164.77–166.74) | 122.32 | 32.00 | 4.80 |
+| Verified control | 251.08 (249.56–253.64) | 122.33 | 96.97 | 25.42 |
+| Verified live labels and ray boxes | 230.83 (229.87–232.20) | 122.31 | 97.34 | 4.80 |
+
+Fast took 165.30 and 165.35 ms in the two blocks. Candidate traversal
+took 1.84 ms, exact cuts 1.26, selection 0.21 and indexing 1.71.
+The median paired difference between wall and GPU time was 1.26 ms.
+The masked plan took 0.98 ms in total. On separated inputs Fast fell
+from 47.72 to 26.49 ms and Verified from 81.15 to 62.00 ms.
+Compact boxes took 2.91 versus 2.80 ms Fast and 5.24 versus 5.15 ms
+Verified. Those small differences overlap noise. Splitting still
+dominates the real cut. These changes leave capacity, retry and
+precision rules unchanged.
+
+### Reproduce
+
+With the [research corpus](boolean_corpus.md) prepared locally, run
+
+```sh
+MOPMESH_CORPUS=prior_art/boolean-corpus MOPMESH_STANFORD_RESEARCH=1 \
+cargo test --locked --release --features workgroup-bench --test flat_cuts \
+  -- --ignored --nocapture --test-threads=1 corpus::design::profile::stages
+```
+
+Without those inputs this runs compact and wide box pairs. The
+[driver](../tests/support/seam/batch/corpus/profile.rs) loads a separate
+runtime for each variant, warms it with all four operations and then
+rotates single differences in two blocks of six with reversed order.
+`PHASE` records fixture, variant, policy, round, wall, candidates, cuts,
+split, verifier, classifier, selection, indexing and wall minus the GPU
+sum for that trial. Wall starts before allocating a fresh plan and stops
+at blocking report readback. Timestamp resolution, buffer inspection,
+poisoning, region probes and all seven validation flags are outside
+the timer. `MASKED` uses the same plan and a stale epoch so the GPU skips
+geometry. Both numbers include scheduling and driver variability.
+
+`COUNTS` records layout, construction status, source rows, rows with
+extra corners, maximum corners, live pieces, maximum pieces per split
+lane, tree visits, candidates, segments, directed box survivors, inferred
+independent tests, rays, ray tests and live and reserved bytes for split
+faces, links and classification. The independent test count assumes
+the successful exhaustive schedule, no source reuse and one evaluation
+per non-twin pair. It excludes crossing order. The byte counts exclude
+inputs, output, cut storage and reports.
+
+### Correctness
+
+The bunny and teapot had 989 candidate pairs, 223 intersection
+segments and 187 rows with additional corners. The busiest row had
+31 corners. The busiest split lane produced 89 pieces. For 3,042 live
+pieces the measured tables held 396,056 bytes of live data in 7,817,400
+reserved bytes. The verifier found 75,772 directed box survivors.
+Verified evaluated 37,886 independent contacts. Eight rays needed 76
+exact tests.
+
+The control compares all active corners, weights, triangles, links,
+labels, sides, output coordinates, indices and origins bit for bit.
+It also poisons padding, labels and sides and replays verification and classification.
+A corrupted box partner produced identical failure witnesses in both layouts.
+The four overlapping outputs passed the seven requested checks. Across
+the four outputs, 780 far membership probes had zero misses. Within
+one third of a grid unit of the surface, 16 of 780 probes disagreed
+with the input operation, identically on the control and changed paths.
+The separated intersection was empty with orientation and quality
+unresolved as [specified](mesh_validation.md). No automatic motion
+was requested or introduced by this change.

@@ -1042,8 +1042,8 @@ Use Trueform for ideas and timing only. No code ports or dependency.
 
 The [study](docs/boolean_corefinement_study.md) separates measurements
 from hypotheses. The [implementation plan](docs/roadmap_boolean_corefinement.md)
-defines the comparisons, failure paths and promotion criteria. All steps
-are open. The earlier prototypes are controls.
+defines the comparisons, failure paths and promotion criteria.
+The [3.8 measurements](docs/boolean_performance.md) track work in progress.
 
 - [ ] **3.8a. [Reproduce the baseline](docs/roadmap_boolean_corefinement.md#38a-baseline-and-low-risk-changes).**
   Time construction by stage. Test live labels and cheaper partner reads.
