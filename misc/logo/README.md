@@ -8,7 +8,7 @@ Rebuild [pecania.svg](pecania.svg) from the repository root with Python 3.10+ an
 python3 -B misc/logo/src/build.py
 ```
 
-The [generator](src/build.py) adds a starfield to the [base artwork](src/base.svg), which contains the fisher mesh, frame and outlined lettering. The magnitude cutoff is **6.5** (262 background stars before masking). Stars through magnitude 4.6 have four rays. The navy disc is opaque and the exterior is transparent.
+The [generator](src/build.py) adds a starfield to the [base artwork](src/base.svg), which contains the fisher mesh, frame and outlined lettering. The magnitude cutoff is **6.5** (261 background stars before masking). Stars through magnitude 4.6 have four rays. The navy disc is opaque and the exterior is transparent.
 
 Use `--help` for rendering options. Custom settings write to `src/custom.svg` unless you specify a destination with `-o`, for example `--limit all -o pecania-full.svg`. PNG output also requires librsvg.
 
@@ -21,8 +21,8 @@ The [Fisher chart on page 5](https://jeffersfoundation.org/wp-content/uploads/20
 | Feature | Estimated match in `EXTENSION_STARS` | HIP |
 | --- | --- | --- |
 | Snout | Sigma² Ursae Majoris | 45038 |
-| Hind paw | 60 Ursae Majoris | 56789 |
-| Front paw | HD 92668 | 52413 |
+| Hind paw | Chi Ursae Majoris (Taiyangshou) | 57399 |
+| Front paw | HD 92095 | 52136 |
 
 Each highlighted star has an SVG title and `data-name`, `data-hip`, `data-role` and `data-ojiig-match` attributes. The last attribute distinguishes `documented` from `estimated` matches. The mesh and background stars have no name labels.
 

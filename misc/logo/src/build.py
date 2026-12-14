@@ -34,8 +34,8 @@ OJIIG_STARS = {
 # https://jeffersfoundation.org/wp-content/uploads/2022/02/Constellation-Match.pdf#page=5
 EXTENSION_STARS = {
     45038: 'Sigma² Ursae Majoris (13 Ursae Majoris)',  # snout
-    56789: '60 Ursae Majoris',                        # hind paw
-    52413: 'HD 92668',                                # front paw
+    57399: 'Chi Ursae Majoris (Taiyangshou)',          # hind paw
+    52136: 'HD 92095',                                # front paw
 }
 
 
