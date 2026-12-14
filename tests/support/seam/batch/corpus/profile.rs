@@ -25,6 +25,7 @@ pub(super) fn inspect(
     let mut changed = 0;
     let mut corners = 0;
     let mut max = 0;
+    let mut signs = [0; 3];
     let mut work = [0u32; 64];
     let mut pieces = 0;
     // Replay on the same allocation. Poison inactive corners and children
@@ -35,6 +36,11 @@ pub(super) fn inspect(
         let count = row[stride - 3];
         changed += u32::from(n > 3);
         corners += n;
+        if n > 3 {
+            signs[0] += n * (n - 1) * (n - 2) / 6;
+            signs[1] += row[stride - 1] & 65535;
+            signs[2] += row[stride - 1] >> 16;
+        }
         max = max.max(n);
         work[i % 64] += count;
         pieces += count;
@@ -42,6 +48,9 @@ pub(super) fn inspect(
         row[offset + count as usize * 4..stride - 4].fill(POISON);
     }
     links.fill(POISON);
+    if signs[1] + signs[2] != 0 {
+        println!("TURNS,{},{},{}", signs[0], signs[1], signs[2]);
+    }
     assert_eq!(pieces, c.pieces);
     let upload =
         |buf: &wgpu::Buffer, data: &[u32]| lab.q.write_buffer(buf, 0, bytemuck::cast_slice(data));
@@ -148,6 +157,61 @@ fn corrupted_partner(case: &Fixture<'_>) -> RefinementReport {
 #[test]
 #[ignore = "strict Metal, opt-in stage timings and bitwise controls"]
 fn stages() {
+    measure(
+        [
+            (
+                "stock",
+                Mode::Fast,
+                &["bench_dense_labels", "bench_full_partner", "bench_full_ray"][..],
+            ),
+            ("live", Mode::Fast, &["bench_full_partner"][..]),
+            ("current", Mode::Fast, &[][..]),
+            (
+                "stock",
+                Mode::Verified,
+                &["bench_dense_labels", "bench_full_ray"][..],
+            ),
+            ("current", Mode::Verified, &[][..]),
+            (
+                "labels",
+                Mode::Fast,
+                &["bench_full_partner", "bench_full_ray"][..],
+            ),
+        ],
+        &["bench_exact_turns", "bench_old_graph"],
+        false,
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, exact comparison of all cut decisions"]
+fn turns() {
+    measure(
+        [
+            (
+                "old",
+                Mode::Fast,
+                &["bench_exact_turns", "bench_old_graph"][..],
+            ),
+            ("exact", Mode::Fast, &["bench_exact_turns"][..]),
+            ("current", Mode::Fast, &[][..]),
+            (
+                "old",
+                Mode::Verified,
+                &["bench_exact_turns", "bench_old_graph"][..],
+            ),
+            ("current", Mode::Verified, &[][..]),
+        ],
+        &[],
+        true,
+    );
+}
+
+fn measure<const N: usize>(
+    variants: [(&str, Mode, &[&str]); N],
+    common: &[&str],
+    audit_turns: bool,
+) {
     let (d, q) = super::super::super::super::super::device();
     let timer = Timer::new(&d);
     let cube = |l, h| Shape::default().block([l; 3], [h; 3], false);
@@ -174,32 +238,17 @@ fn stages() {
         fixtures.push(("teapot", shapes, SplitLayout::Wide, 4096));
         fixtures.push(("separated", separated, SplitLayout::Wide, 4096));
     }
-    let variants = [
-        (
-            "stock",
-            Mode::Fast,
-            &["bench_dense_labels", "bench_full_partner", "bench_full_ray"][..],
-        ),
-        ("live", Mode::Fast, &["bench_full_partner"][..]),
-        ("current", Mode::Fast, &[][..]),
-        (
-            "stock",
-            Mode::Verified,
-            &["bench_dense_labels", "bench_full_ray"][..],
-        ),
-        ("current", Mode::Verified, &[][..]),
-        (
-            "labels",
-            Mode::Fast,
-            &["bench_full_partner", "bench_full_ray"][..],
-        ),
-    ];
     for layout in [SplitLayout::Compact, SplitLayout::Wide] {
         if !fixtures.iter().any(|x| x.2 == layout) {
             continue;
         }
         let labs = variants.map(|(_, mode, flags)| Lab {
-            runtime: control(&d, layout, mode, flags),
+            runtime: control(&d, layout, mode, &[common, flags].concat()),
+            d: d.clone(),
+            q: q.clone(),
+        });
+        let diagnostic = audit_turns.then(|| Lab {
+            runtime: control(&d, layout, Mode::Fast, &["bench_turn_audit"]),
             d: d.clone(),
             q: q.clone(),
         });
@@ -225,6 +274,18 @@ fn stages() {
                 } else {
                     reference = Some(trial.record);
                 }
+            }
+            if let Some(lab) = &diagnostic {
+                let case = Fixture {
+                    lab,
+                    timer: &timer,
+                    name,
+                    profile: Some(shapes),
+                    source: prepare(lab, shapes, &[PairJob::new(0, 1, 1, 1)]),
+                    cap: *cap,
+                    layout,
+                };
+                assert!(reference.unwrap() == case.attempt(Mode::Fast, 4, true).record);
             }
             // Same allocations, dispatches and readback, with an invalid
             // capture epoch masking geometric work on device.

@@ -52,7 +52,7 @@ fn run(shader: &str, data: &[u32], rows: usize, width: usize) -> Vec<u32> {
     let base = match shader {
         "check" => 0,
         "order" => 2,
-        "turn" => 4,
+        "turn" | "filter_turn" => 4,
         "probe" => 6,
         _ => unreachable!(),
     };
@@ -477,9 +477,74 @@ fn homogeneous_turns_agree_with_signed_expansion() {
         }
     }
     let got = run("turn", &input, expected.len(), 4);
+    check_filter(&input, &expected);
     for (i, (actual, want)) in got.as_chunks::<4>().0.iter().zip(expected).enumerate() {
         assert_eq!(actual[..3], want, "triple {i}");
     }
+}
+
+fn check_filter(input: &[u32], expected: &[[u32; 3]]) {
+    let got = run("filter_turn", input, expected.len(), 4);
+    let mut accepted = 0;
+    for (i, (actual, want)) in got.as_chunks::<4>().0.iter().zip(expected).enumerate() {
+        for k in 0..3 {
+            if actual[k] != 0 {
+                assert_eq!(actual[k], want[k], "wrong certified turn {i} axis {k}");
+                accepted += 1;
+            }
+        }
+    }
+    assert!(accepted > 0 && accepted < 3 * expected.len());
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn integer_turn_filter_handles_rounding_cells() {
+    let mut input = vec![];
+    let mut expected = vec![];
+    for e in [0, 1, 14, 15, 16, 23, 24, 25, 28, 30] {
+        for t in [-(1i128 << 29), 0, 1i128 << 29] {
+            let m = 1i128 << e;
+            for change in [-1, 0, 1, 3, 17, 257, 65537] {
+                // Half-ULP ties, exact collinearity, reflections, tiny
+                // residuals and exponent gaps larger than a word.
+                let tri = [
+                    Point {
+                        xyz: [2 * t + 1, 2 * t, 1],
+                        d: 2,
+                    },
+                    Point {
+                        xyz: [2 * t + m + 1, 2 * t + m, 0],
+                        d: 2,
+                    },
+                    Point {
+                        xyz: [2 * t + 2 * m + 1, 2 * t + 2 * m + change, -1],
+                        d: 2,
+                    },
+                ];
+                for order in PERM {
+                    let mut points = order.map(|j| tri[j]);
+                    for p in &mut points {
+                        if e % 2 != 0 {
+                            p.xyz[2] *= 1 << 35;
+                        }
+                        for v in p.xyz.into_iter().chain([p.d]) {
+                            input.extend(
+                                v.to_le_bytes()
+                                    .as_chunks::<4>()
+                                    .0
+                                    .iter()
+                                    .copied()
+                                    .map(u32::from_le_bytes),
+                            );
+                        }
+                    }
+                    expected.push(std::array::from_fn(|k| oracle::turn(points, k) as u32));
+                }
+            }
+        }
+    }
+    check_filter(&input, &expected);
 }
 
 #[test]

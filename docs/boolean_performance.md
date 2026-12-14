@@ -118,3 +118,28 @@ with the input operation, identically on the control and changed paths.
 The separated intersection was empty with orientation and quality
 unresolved as [specified](mesh_validation.md). No automatic motion
 was requested or introduced by this change.
+
+## 3.8e. Filter turns on the full arrangement
+
+The [integer filter](boolean_turn_filter.md) uses the error bounds on
+the existing rounded previews. It leaves all output positions alone.
+Run the same driver with `corpus::design::profile::turns`. Two blocks
+of five, in milliseconds. Compare variants within each run because
+absolute timings varied between runs.
+
+| Variant | Difference, median (range) | Split | Links and contacts |
+|---|---:|---:|---:|
+| Fast, original graph and exact signs | 172.89 (170.79–185.84) | 128.08 | 33.29 |
+| Fast, bitset intervals and exact signs | 170.13 (168.62–175.64) | 125.79 | 33.24 |
+| Fast, filtered | 87.12 (84.80–99.28) | 41.68 | 33.62 |
+| Verified, original graph and exact signs | 237.47 (235.76–245.30) | 128.23 | 98.52 |
+| Verified, filtered | 151.30 (150.25–154.76) | 41.45 | 98.51 |
+
+The two Fast block medians were 87.26 and 86.63 ms. Classification
+cost 4.74 ms and the median paired wall overhead was 1.38 ms. On
+separated operands Fast took 28.36 and 28.52 ms respectively. Compact
+boxes took 2.88 and 2.68 ms. All live records, including indexed
+outputs for four operations, agreed across every variant. A separate
+audit checked every shortened comparison against its exact counterpart.
+Fast had no cleanup pass, so the audit read the counters directly from
+the original split rows.

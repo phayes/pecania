@@ -2,6 +2,9 @@ import mopmesh::workgroup::projection::source_triangle;
 import mopmesh::workgroup::orientation::crosses_probe;
 import mopmesh::workgroup::intersection::triangle_cut;
 import mopmesh::workgroup::rational::{RationalPoint,rounded_point,ordered_output,projected_turn};
+import mopmesh::workgroup::turn_filter::certified_turn;
+import mopmesh::workgroup::split_face::{FaceSplit,turn_grid};
+import mopmesh::workgroup::arrangement::{TurnGrid,VERTICES};
 
 struct Job {
     a: array<vec4f,3>,
@@ -70,6 +73,30 @@ fn turn(@builtin(global_invocation_id) pos: vec3u) {
     let t = triples[i];
     for (var k = 0u; k < 3u; k++) {
         turns[i][k] = projected_turn(t.p[0],t.p[1],t.p[2],k);
+    }
+}
+
+@compute @workgroup_size(64)
+fn filter_turn(@builtin(global_invocation_id) pos: vec3u) {
+    let i = pos.x;
+    if i >= arrayLength(&triples) { return; }
+    var face: FaceSplit;
+    face.vertices = select(3u,VERTICES,i%2u != 0u);
+    for (var k = 0u; k < 3u; k++) {
+        let preview = rounded_point(triples[i].p[k],vec3u(150u));
+        if !preview.ok { turns[i] = vec4i(2i); return; }
+        face.corners[k].position = preview.xyz;
+    }
+    // Make distant, unrelated points set the scale and span on some
+    // faces. Compare the original triple on this shared grid.
+    for (var j = 3u; j < face.vertices; j++) {
+        let p = face.corners[j%3u].position;
+        face.corners[j].position = select(p.zxy,-4.0*p,j%2u == 0u);
+    }
+    for (var k = 0u; k < 3u; k++) {
+        var grid: TurnGrid;
+        turn_grid(&face,k,&grid);
+        turns[i][k] = certified_turn(grid.xy[0],grid.xy[1],grid.xy[2]);
     }
 }
 

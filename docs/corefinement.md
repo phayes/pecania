@@ -63,7 +63,9 @@ use 1,984 bytes per face and 944 bytes per neighbor row.
 [Each face](../shaders/workgroup/arrangement.wesl) gathers the exact
 endpoints from all incident triangle pairs. Merge only consistent keys,
 masks and rational points. Sort by exact 3D coordinates. Cache the
-signs of projected homogeneous turns. Connect consecutive points on
+signs of projected homogeneous turns. The [integer filter](boolean_turn_filter.md)
+certifies signs from bounded rounding cells and exact source incidences.
+Uncertain cases use the original rational points. Connect consecutive points on
 each source edge. Split required links at all intervening points.
 Reject crossings without a common endpoint.
 

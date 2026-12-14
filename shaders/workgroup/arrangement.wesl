@@ -4,6 +4,7 @@
 import super::rational::{RationalPoint,compare_points,projected_turn};
 import super::layout::INVALID;
 import super::triangle::triangle_frame;
+import super::turn_filter::certified_turn;
 
 public const WIDE_VERTICES = 32u;
 public const WIDE_PIECES = 2u * WIDE_VERTICES - 5u;
@@ -63,16 +64,39 @@ public struct Graph {
     barriers: array<u32,VERTICES>,
     order: array<u32,VERTICES>,
     rank: array<u32,VERTICES>,
+    @if(!bench_old_graph) before: array<u32,VERTICES>,
+    @if(bench_turn_audit) counts: vec2u,
+}
+
+// Only split_blocks supplies a grid. Standalone callers can pass
+// arbitrary rational constructions to arrange without a rounded preview.
+public struct TurnGrid {
+    enabled: bool,
+    xy: array<vec2i,VERTICES>,
+    x: array<f32,VERTICES>,
 }
 
 // Lexicographic 3D order is common to every overlapping face. It
 // also orders any collinear chain regardless of the projection axis.
-fn prepare(p: ptr<function,Patch>, g: ptr<function,Graph>, axis: u32) -> bool {
+fn prepare(p: ptr<function,Patch>, g: ptr<function,Graph>, axis: u32,
+           grid: ptr<function,TurnGrid>) -> bool {
     let n = (*p).n;
     for (var i = 0u; i < n; i++) {
         var j = i;
         while j > 0u {
             let k = (*g).order[j-1u];
+            // Nearest rounding is monotone. Equal x previews still need
+            // exact comparison, including the y and z tie breakers.
+            if (*grid).enabled && (*grid).x[k] != (*grid).x[i] {
+                @if(bench_turn_audit) {
+                    let exact = compare_points((*p).exact[k],(*p).exact[i]);
+                    if exact != select(1i,-1i,(*grid).x[k] < (*grid).x[i]) { return false; }
+                }
+                if (*grid).x[k] < (*grid).x[i] { break; }
+                (*g).order[j] = k;
+                j--;
+                continue;
+            }
             let cmp = compare_points((*p).exact[k],(*p).exact[i]);
             if cmp == 0i { return false; }
             if cmp < 0i { break; }
@@ -81,11 +105,29 @@ fn prepare(p: ptr<function,Patch>, g: ptr<function,Graph>, axis: u32) -> bool {
         }
         (*g).order[j] = i;
     }
+    var prefix = 0u;
     for (var i = 0u; i < n; i++) {
         (*g).rank[(*g).order[i]] = i;
+        @if(!bench_old_graph) {
+            (*g).before[(*g).order[i]] = prefix;
+            prefix |= 1u << (*g).order[i];
+        }
         for (var j = i+1u; j < n; j++) {
             for (var k = j+1u; k < n; k++) {
-                let s = projected_turn((*p).exact[i],(*p).exact[j],(*p).exact[k],axis);
+                var s = 0i;
+                let boundary = (*grid).enabled &&
+                    ((*p).masks[i] | (*p).masks[j] | (*p).masks[k]) != 7u;
+                if (*grid).enabled && !boundary {
+                    s = certified_turn((*grid).xy[i],(*grid).xy[j],(*grid).xy[k]);
+                }
+                @if(bench_turn_audit) {
+                    let exact = projected_turn((*p).exact[i],(*p).exact[j],(*p).exact[k],axis);
+                    if (boundary || s != 0i) && s != exact { return false; }
+                    (*g).counts += vec2u(u32(boundary),u32(!boundary && s == 0i));
+                }
+                if !boundary && s == 0i {
+                    s = projected_turn((*p).exact[i],(*p).exact[j],(*p).exact[k],axis);
+                }
                 if s == 0i { continue; }
                 let b = select(k,j,s > 0i);
                 let c = select(j,k,s > 0i);
@@ -108,12 +150,15 @@ fn connect(g: ptr<function,Graph>, i: u32, j: u32, barrier: bool) {
 }
 
 fn between(g: ptr<function,Graph>, i: u32, j: u32) -> u32 {
-    let low = min((*g).rank[i],(*g).rank[j]);
-    let high = max((*g).rank[i],(*g).rank[j]);
     let off_line = (*g).left[VERTICES*i+j] | (*g).left[VERTICES*j+i];
-    var bits = 0u;
-    for (var k = low+1u; k < high; k++) { bits |= 1u << (*g).order[k]; }
-    return bits & ~off_line;
+    @if(!bench_old_graph) let bits = (*g).before[i] ^ (*g).before[j];
+    @if(bench_old_graph) var bits = 0u;
+    @if(bench_old_graph) {
+        let low = min((*g).rank[i],(*g).rank[j]);
+        let high = max((*g).rank[i],(*g).rank[j]);
+        for (var k = low+1u; k < high; k++) { bits |= 1u << (*g).order[k]; }
+    }
+    return bits & ~(off_line | (1u << i) | (1u << j));
 }
 
 // For each existing edge that straddles the line i-j, see whether
@@ -215,9 +260,17 @@ public fn repair(g: ptr<function,Graph>, n: u32, p: ptr<function,array<vec3f,VER
 // Keep the exact turns and constraints for a possible second emission.
 // Supply a zero-initialized graph. Zero expected pieces means failure.
 public fn arrange(p: ptr<function,Patch>, axis: u32, g: ptr<function,Graph>) -> u32 {
+    var grid: TurnGrid;
+    return arrange_grid(p,axis,g,&grid);
+}
+
+// A nonempty grid must bound the corresponding exact points and masks
+// must be those of the certified source incidences.
+public fn arrange_grid(p: ptr<function,Patch>, axis: u32, g: ptr<function,Graph>,
+                       grid: ptr<function,TurnGrid>) -> u32 {
     let n = (*p).n;
     if n < 3u || n > VERTICES || axis > 2u { return 0u; }
-    if !prepare(p,g,axis) { return 0u; }
+    if !prepare(p,g,axis,grid) { return 0u; }
     var boundary = 0u;
     for (var i = 0u; i < n; i++) {
         boundary += u32((*p).masks[i] != 7u);
@@ -235,12 +288,16 @@ public fn arrange(p: ptr<function,Patch>, axis: u32, g: ptr<function,Graph>) -> 
         }
     }
     // Complete the graph to a maximal noncrossing straight-line graph.
+    var degree = 0u;
+    for (var i = 0u; i < n; i++) { degree += countOneBits((*g).edges[i]); }
+    let target_degree = 2u*(3u*n-3u-boundary);
     for (var u = 0u; u < n; u++) {
+        @if(!bench_old_graph) if degree == target_degree { break; }
         let i = (*g).order[u];
         for (var v = u+1u; v < n; v++) {
             let j = (*g).order[v];
             if ((*g).edges[i] & (1u << j)) != 0u || between(g,i,j) != 0u { continue; }
-            if !crosses(g,i,j) { connect(g,i,j,false); }
+            if !crosses(g,i,j) { connect(g,i,j,false); degree += 2u; }
         }
     }
     return 2u*n-2u-boundary;

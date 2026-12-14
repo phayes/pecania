@@ -10,7 +10,8 @@ import super::rational::{grid_corner,rounded_point};
 import super::pair::{Candidates,PairReport};
 import super::intersection::{CUT_UNRESOLVED,CUT_AREA};
 import super::cuts::{Cuts,linked,EDGE_ID};
-import super::arrangement::{Patch,Graph,include_cut,arrange,repair,emit,VERTICES,PIECES};
+import super::arrangement::{Patch,Graph,TurnGrid,include_cut,arrange_grid,repair,emit,VERTICES,PIECES};
+import super::turn_filter::{exponent,truncate_point,cell_shift,cell};
 @if(compact_first)
 import super::arrangement::{WIDE_VERTICES,WIDE_PIECES};
 @if(bench_retile)
@@ -173,6 +174,31 @@ fn materialize(out: ptr<function,FaceSplit>, p: ptr<function,Patch>, units: vec3
     return SPLIT_OK;
 }
 
+public fn turn_grid(face: ptr<function,FaceSplit>, axis: u32, grid: ptr<function,TurnGrid>) {
+    var scale = vec2u();
+    let x = (axis+1u)%3u;
+    let y = (axis+2u)%3u;
+    for (var i = 0u; i < (*face).vertices; i++) {
+        let p = (*face).corners[i].position;
+        (*grid).x[i] = p.x;
+        scale = max(scale,exponent(vec2f(p[x],p[y])));
+    }
+    var low = vec2i(0x1000000i);
+    var high = -low;
+    for (var i = 0u; i < (*face).vertices; i++) {
+        let p = (*face).corners[i].position;
+        let q = truncate_point(vec2f(p[x],p[y]),scale);
+        (*grid).xy[i] = q;
+        low = min(low,q);
+        high = max(high,q);
+    }
+    let shift = cell_shift(high-low);
+    for (var i = 0u; i < (*face).vertices; i++) {
+        (*grid).xy[i] = cell((*grid).xy[i],low,shift);
+    }
+    (*grid).enabled = true;
+}
+
 public fn split_face(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
                      r: PairReport, ids: Candidates, cuts: Cuts) -> FaceSplit {
     return split_blocks(side,face,t,f,r,ids,cuts,0xffffffffu);
@@ -235,7 +261,10 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     // Try a different set of unconstrained diagonals only when the
     // initial patch fails. Coplanar cells must agree across operands.
     var g: Graph;
-    let expected = arrange(&p,axis,&g);
+    var cells: TurnGrid;
+    @if(!bench_exact_turns)
+    { turn_grid(&out,axis,&cells); }
+    let expected = arrange_grid(&p,axis,&g,&cells);
     @if(!bench_retile) let attempts=2u;
     @if(bench_retile) let attempts=3u;
     for (var attempt = 0u; attempt < attempts; attempt++) {
@@ -299,6 +328,8 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         }
         if fault == 0u {
             out.count = pieces.count;
+            @if(bench_turn_audit)
+            { out.reserved = g.counts.x | (g.counts.y << 16u); }
             @if(bench_thin_trace)
             { out.reserved = thin; }
             @if(bench_retile && bench_split_trace) if attempt==2u {out.reserved=1u;}

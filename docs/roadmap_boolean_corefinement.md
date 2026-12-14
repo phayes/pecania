@@ -86,6 +86,13 @@ scratch range and retry. A failed slot exposes no live output.
 
 ## Order of work
 
+The [first measurements](boolean_performance.md) isolate live labels,
+partner loads and a sign filter. Splitting still took 122 ms after
+the first changes, so we tested 3.8e on the original full arrangement
+before changing triangulation. This gives an exact control for the
+same requests. Test 3.8c on the same triangles next. The working
+resolution policy and selection experiments remain open.
+
 **Compare two schedules before committing to a layout.** Keep the
 full split as a control. In 3.8b prototype selection from directed
 crossings and original vertex components. In 3.8c–d assemble and
