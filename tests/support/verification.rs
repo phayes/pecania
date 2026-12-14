@@ -162,6 +162,7 @@ impl Timer {
                             _ => 0,
                         };
                         sample.input_stages[i] += ms;
+                        sample.input_passes[i] += 1;
                     }
                     if label == "prepared_certify" && remaining > 1 {
                         remaining -= 1;
@@ -188,6 +189,7 @@ struct Sample {
     prepare: f64,
     // Capture and publication, BVH, topology, contacts, orientation.
     input_stages: [f64; 5],
+    input_passes: [usize; 5],
     rebase: f64,
     search: f64,
     cuts: f64,

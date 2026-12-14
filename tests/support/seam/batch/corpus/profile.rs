@@ -11,6 +11,9 @@ mod parallel;
 #[path = "fusion.rs"]
 mod fusion;
 
+#[path = "preparation.rs"]
+mod preparation;
+
 pub(super) fn inspect(
     lab: &Lab,
     cuts: &Intersections,

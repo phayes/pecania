@@ -648,3 +648,68 @@ With 128 split lanes, sums of two-run batch means changed from 363 to
 359 ms compact and 443 to 427 wide in Fast. Verified took 1,513 → 1,510
 and 1,988 → 1,982. For 32 boxes the 20-run medians were 3.24 → 3.16
 and 3.59 → 3.51 Fast, 14.72 → 14.95 and 14.97 → 15.25 Verified.
+
+## Capture, validation and selection
+
+CGAL requires volume-bounding inputs without self-intersections.
+Manifold pairs directed edges on import. Trueform builds missing face
+membership, links and search trees. The [MopMesh capture API](mesh_validation.md#prepare-indexed-geometry-for-another-operation)
+builds adjacency and an index once and separates the caller's input
+assumptions from optional validation. Choosing Verified changes the
+fragment checks independently.
+
+Run `profile::preparation::starting_points` and
+`profile::preparation::changing_cutters` with the locked corpus.
+The former uses resident indexed arrays with two slots, each allowing
+625 vertices and 1,250 faces. Only initial upload is excluded for the
+resident rows. For each starting point include fresh planning,
+allocation, submission and blocking terminal report readback, leaving
+indexed outputs on the GPU. The four operations share one classification.
+The one-output column measures time to first result when requesting
+just a difference. Wall medians in ms use two rotating blocks of
+eight after two warmups per block. Check all live output bits, indices,
+face origins and reports across starts, plus the independent surface
+audit and seven validation flags, outside timing.
+
+| Start | Fast one | Fast four | Verified one | Verified four |
+|---|---:|---:|---:|---:|
+| Indexed arrays | 16.69 | 19.12 | 28.78 | 31.57 |
+| Indexed arrays, validate both | 44.32 | 46.93 | 55.87 | 58.75 |
+| Prepared, unchecked | 14.32 | 16.89 | 26.81 | 29.13 |
+| Prepared, both validated | 14.34 | 16.83 | 26.94 | 29.09 |
+| Classified pair | 1.41 | 3.23 | 1.43 | 3.03 |
+
+Fast one from arrays had block medians 15.80 and 16.85. For prepared
+unchecked inputs they were 14.17 and 14.73. Timestamp medians from
+arrays were 0.50 ms for adjacency including pairing and fan checks,
+0.16 for position publication, capture and gathering, and 0.54 for
+BVH planning and fitting. Explicit validation added 0.40 for topology
+inspection, 21.53 for self-contact and 5.63 for orientation. The
+individual checks overlap neither each other nor subdivision in
+this schedule. The preparation rows without validation issued none
+of these three passes.
+
+The five operand buffers bound for the pair total 400,128 bytes.
+This excludes input arrays, editable topology, preparation and
+validation scratch and any other data kept for recapture. A wide
+staged pair reserves another 7,817,528 bytes including the retained
+classification bindings and refinement report, excluding descriptors.
+The [fused caller](boolean_dispatch.md#sizes-and-limits) can release
+neighbors and temporary labels. Staged Fast selections on the retained
+pair took 1.41 ms for A minus B, 1.30 for B minus A, 1.47 for union
+and 0.95 for intersection. These times exclude preparing the pair.
+
+For changing cutters prepare the two batches independently and include
+`pack_with` in every run. Alternate the original teapot with a copy
+shifted four units in X. Keep the bunny fixed. Fast one, in milliseconds.
+
+| Work on each cut | Original | Separated |
+|---|---:|---:|
+| Prepare both | 17.91 | 6.92 |
+| Reuse A, prepare B | 16.14 | 5.16 |
+| Prepare and validate both | 69.99 | 59.18 |
+| Reuse checked A, prepare and validate B | 43.36 | 32.50 |
+
+The single-bunny pair bindings total 144,032 bytes. Reusing them saved
+about 1.76 ms unchecked or 26.6 ms with validation. The two independent
+captures use separate dispatches, unlike the two-slot batch above.
