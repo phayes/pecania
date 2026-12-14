@@ -1596,3 +1596,68 @@ repair. In particular the serial control here does **not** process
 multiple faces simultaneously. These timings cannot be subtracted
 from the full split. Test the inline idea in a live schedule before
 drawing conclusions about end-to-end performance.
+
+## Share atomic scratch
+
+The [CGAL](boolean_corefinement_study.md) intersection builder sizes
+face work separately from coplanar nodes. [Manifold](boolean_manifold_study.md)
+sizes parallel event arrays together in `boolean3.cpp`.
+[Trueform](boolean_trueform_study.md) uses caller scratch for a block
+of plane keys and retires graph temporaries during reseating. The
+common opportunity in the fused workgroup is the lifetime of the
+temporary indexes. Only the reports, links and classified geometry
+are needed after verification.
+
+See [the calling convention](boolean_dispatch.md#share-workgroup-memory-with-the-caller).
+The optional arena holds range hints and the active set until all
+splitting and retry work has finished. Release them collectively.
+Verification requests a new region, counts contacts in three W-word
+ranges and reinitializes the complete region before building incident
+chains. One word remains reserved for the task count. Above the
+contact table's lane limit, fall back to the ordinary scan.
+The smaller table changes the hash prefix from 11 bits to 10.
+The same two-word corner key and original 32-bit link check remain.
+
+`profile::fusion::arena_cost`, strict Metal, bunny and teapot,
+256 lanes. Median wall milliseconds of 16 measured calls per column
+in two rotating orders. All variants share one classification across
+four selections. Workgroup sizes below include headers and handoffs.
+Naga specializes the linked entry point at 64, 128 and 256 lanes
+and checks the bytes of every live workgroup variable, rounded
+individually to 16. These counts exclude private variables and
+compiler spills. This test cannot measure register allocation.
+
+| Atomic storage | Workgroup bytes | Fast one | Fast four | Verified one | Verified four |
+|---|---:|---:|---:|---:|---:|
+| Static, subgroups | 13,664 | 13.19 | 14.28 | 20.25 | 21.14 |
+| Shared 2,048 words, subgroups | 9,600 | 13.30 | 14.14 | 20.24 | 21.11 |
+| Shared 1,024 words, subgroups | 5,504 | 13.54 | 14.65 | 20.42 | 21.26 |
+| Shared 1,024 words, portable | 5,456 | 13.80 | 14.43 | 20.46 | 21.48 |
+
+The smaller footprint leaves more memory for a composing shader.
+Keep both sizes optional. These timings show no clear latency win.
+
+On a repeat the subgroup Fast one-operation medians were 13.00
+(12.79–14.06), 13.19 (12.97–14.09) and 13.68 (13.13–14.67) ms
+respectively. The 2,047 heads occupied 1,054 buckets and required
+99,230 visits of which 29,412 had another key. The 1,023 heads
+occupied 798 buckets for 133,694 visits and 63,876 mismatched keys.
+Both peak chain lengths were 50. Each owner visits every entry in
+each corner bucket. Sum the squared bucket sizes on the CPU and
+subtract the squared star sizes to count collisions. Both Fast
+reports had exactly the directed incident count, so neither replayed
+the reference scan.
+
+`arena_batches` matched live records and refusals across all 134
+placements and the 32-box batch in both modes and layouts. The two
+rotated passes over 17 wide batches averaged 411 and 421 ms for the
+two shared sizes in Fast and 1,241 and 1,255 ms in Verified. Matched
+staged runs averaged 402–403 and 1,151–1,152 ms. For the wide boxes
+the median over 12 repetitions was 4.79 and 4.68 ms in Fast and
+11.11 and 10.96 ms in Verified. Keep the staged Rust path as default.
+
+`arena_limits` calls the fused operation twice in one dispatch while
+holding seven atomic and five ordinary words, with garbage in the
+remaining atomic storage. Compare with the unmodified shader and
+verify both prefixes and the reported shortages when either arena
+is one word short. Refusals publish zero counts.

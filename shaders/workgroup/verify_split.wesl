@@ -2,6 +2,10 @@
 // One lane owns each fragment and writes both its edges and its twin.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
+@if(shared_boolean_scratch && local_links && deferred_quality)
+import workgroup::scratch::{atomic_scratch as heads,atomic_scratch_acquire,atomic_scratch_release};
+@if(shared_boolean_scratch && local_links && deferred_quality)
+import workgroup::arena::allocation_ok;
 import nibe_gpu::collectives::reduce::{reduce_min_u32,reduce_sum_u32,reduce_max_u32,reduce_min_f32,reduce_max_f32};
 import nibe_gpu::geom::box::{Box_3d_f32,box_overlaps_3d_f32};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
@@ -18,7 +22,7 @@ import super::contact::{triangle_contact,DISJOINT,ADJACENT,UNRESOLVED};
 import super::pair::pair_current;
 @if(reuse_contacts)
 import super::reuse_contacts::{record,proven};
-import super::corefine::{RefinementReport,Refinements,SPLIT,STALE,RESOURCE,FAILED,LIMIT};
+import super::corefine::{RefinementReport,Refinements,SPLIT,NO_PAIR,STALE,CAPACITY,RESOURCE,FAILED,LIMIT};
 import super::split_face::{Splits,corner_key,SPLIT_OK};
 @if(deferred_quality)
 import super::split_face::predicate_triangle;
@@ -462,8 +466,18 @@ fn finish_links(result: Check, flags: u32) -> u32 {
 // Only the topology pass can exclude partners by key. Even a single
 // common corner matters for cracks. Index all three, then visit a pair
 // at its first common owner corner. The bucket is never an identity.
-@if(local_links && deferred_quality)
-var<workgroup> heads: array<atomic<u32>,2048>;
+@if(shared_boolean_scratch && local_links && deferred_quality)
+var<private> head_base: u32;
+@if(!shared_boolean_scratch)
+const head_base = 0u;
+@if(compact_link_heads)
+const HEAD_WORDS = 1024u;
+@if(!compact_link_heads)
+const HEAD_WORDS = 2048u;
+const TASK_COUNTER = HEAD_WORDS - 1u;
+
+@if(!shared_boolean_scratch && local_links && deferred_quality)
+var<workgroup> heads: array<atomic<u32>,HEAD_WORDS>;
 
 // Untimed tests put every key in one chain, then reduce one resource
 // at a time. Never change the scan used for recovery.
@@ -474,9 +488,9 @@ var<workgroup> heads: array<atomic<u32>,2048>;
 fn bucket(key: vec2u) -> u32 {
     @if(bench_link_limits) { return 0u; }
     @if(!bench_link_limits) {
-        let h = ((key.x*2654435761u) ^ (key.y*2246822519u)) >> 21u;
+        let h = ((key.x*2654435761u) ^ (key.y*2246822519u)) >> countLeadingZeros(HEAD_WORDS-1u);
         @if(bench_corner_scan) return h;
-        @if(!bench_corner_scan) return min(h,2046u);
+        @if(!bench_corner_scan) return min(h,TASK_COUNTER-1u);
     }
 }
 
@@ -547,7 +561,7 @@ fn pair_edge(r: RefinementReport, faces: Splits,
         let prev = (x+2u)%3u;
         let diff = p[x] != p[next];
         let axis = select(select(2u,1u,diff.y),0u,diff.x);
-        var node = atomicLoad(&heads[bucket(key)]);
+        var node = atomicLoad(&heads[head_base+bucket(key)]);
         while node != INVALID {
             if *visits == 0u { return false; }
             *visits -= 1u;
@@ -592,7 +606,7 @@ fn pair_edge(r: RefinementReport, faces: Splits,
                         result.links.w = other | select(0u,REVERSED,reverse);
                     }
                 } else if i < r.faces_a {
-                    let index = atomicAdd(&heads[2047u],1u);
+                    let index = atomicAdd(&heads[head_base+TASK_COUNTER],1u);
                     @if(bench_seeds)
                     let code = x | (edge << 2u) | (u32(p[next][axis] > p[x][axis]) << 4u) |
                                (u32(reverse) << 5u) | (((a.flags >> x) & 1u) << 6u);
@@ -623,7 +637,7 @@ fn link_incident(r: RefinementReport, faces: Splits,
     var result = Check(vec4u(INVALID),0u,0u,INVALID);
     for (var x = 0u; x < 3u; x++) {
         let key = a.keys[x];
-        var node = atomicLoad(&heads[bucket(key)]);
+        var node = atomicLoad(&heads[head_base+bucket(key)]);
         while node != INVALID {
             if *visits == 0u { return false; }
             *visits -= 1u;
@@ -701,7 +715,7 @@ fn contact_pass(r: RefinementReport, faces: Splits,
     let lane = ctx.index;
     let limit = n*PIECES;
     let begin = 2u*total;
-    let ok = enabled && n != 0u && total != 0u && begin <= limit && WORKGROUP_SIZE <= 512u;
+    let ok = enabled && n != 0u && total != 0u && begin <= limit && WORKGROUP_SIZE <= min(512u,TASK_COUNTER/3u);
     var lo = 1073741824.0;
     var hi = -1073741824.0;
     if ok {
@@ -710,9 +724,9 @@ fn contact_pass(r: RefinementReport, faces: Splits,
             lo = min(lo,box.low.x);
             hi = max(hi,box.high.x);
         }
-        atomicStore(&heads[lane],0u);
-        atomicStore(&heads[lane+WORKGROUP_SIZE],0u);
-        if lane == 0u { atomicStore(&heads[2047u],0u); }
+        atomicStore(&heads[head_base+lane],0u);
+        atomicStore(&heads[head_base+lane+WORKGROUP_SIZE],0u);
+        if lane == 0u { atomicStore(&heads[head_base+TASK_COUNTER],0u); }
     }
     let base = reduce_min_f32(lo,ctx);
     let end = reduce_max_f32(hi,ctx);
@@ -727,22 +741,26 @@ fn contact_pass(r: RefinementReport, faces: Splits,
             let row = r.base+i;
             for (var k = 0u; k < (*faces)[row].count; k++) {
                 let box = bounds(faces,row,(*faces)[row].pieces[k].xyz);
-                atomicAdd(&heads[contact_bin(box.low.x,base,scale)],1u);
-                atomicAdd(&heads[WORKGROUP_SIZE+contact_bin(box.high.x,base,scale)],1u);
+                atomicAdd(&heads[head_base+contact_bin(box.low.x,base,scale)],1u);
+                atomicAdd(&heads[head_base+WORKGROUP_SIZE+contact_bin(box.high.x,base,scale)],1u);
             }
         }
     }
     workgroupBarrier();
-    let starts = atomicLoad(&heads[lane]);
-    let ends = atomicLoad(&heads[lane+WORKGROUP_SIZE]);
+    var starts = 0u;
+    var ends = 0u;
+    if ok {
+        starts = atomicLoad(&heads[head_base+lane]);
+        ends = atomicLoad(&heads[head_base+lane+WORKGROUP_SIZE]);
+    }
     let left = inclusive_scan_sum_total(starts,ctx);
     let right = inclusive_scan_sum_total(ends,ctx);
     let missing = scratch_max_missing(ctx);
     let ready = ok && missing == 0u && left.total == total && right.total == total;
     if ready {
-        atomicStore(&heads[lane],left.through-starts);
-        atomicStore(&heads[lane+WORKGROUP_SIZE],right.through-ends);
-        atomicStore(&heads[lane+2u*WORKGROUP_SIZE],left.through);
+        atomicStore(&heads[head_base+lane],left.through-starts);
+        atomicStore(&heads[head_base+lane+WORKGROUP_SIZE],right.through-ends);
+        atomicStore(&heads[head_base+lane+2u*WORKGROUP_SIZE],left.through);
     }
     workgroupBarrier();
 
@@ -756,8 +774,8 @@ fn contact_pass(r: RefinementReport, faces: Splits,
                 let box = bounds(faces,row,(*faces)[row].pieces[k].xyz);
                 let start = contact_bin(box.low.x,base,scale);
                 let stop = contact_bin(box.high.x,base,scale);
-                let index = atomicAdd(&heads[start],1u);
-                var upper = atomicLoad(&heads[start+2u*WORKGROUP_SIZE]);
+                let index = atomicAdd(&heads[head_base+start],1u);
+                var upper = atomicLoad(&heads[head_base+start+2u*WORKGROUP_SIZE]);
                 @if(bench_contact_limits)
                 if LIMIT_CASE == 4u { upper = 0u; }
                 if index >= upper || start > stop { failed = 1u; continue; }
@@ -783,8 +801,8 @@ fn contact_pass(r: RefinementReport, faces: Splits,
             let low = (*output)[r.base+a/PIECES].links[a%PIECES];
             let high = (*output)[r.base+(a+1u)/PIECES].links[(a+1u)%PIECES];
             let box = Box_3d_f32(bitcast<vec3f>(low.xyz),bitcast<vec3f>(high.xyz));
-            let last = atomicLoad(&heads[high.w >> 16u]);
-            let before = atomicLoad(&heads[WORKGROUP_SIZE+(high.w & 65535u)]);
+            let last = atomicLoad(&heads[head_base+(high.w >> 16u)]);
+            let before = atomicLoad(&heads[head_base+WORKGROUP_SIZE+(high.w & 65535u)]);
             // Bound the reference comparison count for any striped
             // lane by the largest possible degree times its load.
             if last <= i || last <= before || last-1u-before > budget {
@@ -797,7 +815,7 @@ fn contact_pass(r: RefinementReport, faces: Splits,
                 let upper = (*output)[r.base+(b+1u)/PIECES].links[(b+1u)%PIECES];
                 let other = Box_3d_f32(bitcast<vec3f>(lower.xyz),bitcast<vec3f>(upper.xyz));
                 if !box_overlaps_3d_f32(box,other) { continue; }
-                let slot = begin+atomicAdd(&heads[2047u],1u);
+                let slot = begin+atomicAdd(&heads[head_base+TASK_COUNTER],1u);
                 if slot-begin >= capacity { failed = 1u; break; }
                 (*output)[r.base+slot/PIECES].links[slot%PIECES] =
                     vec4u(min(low.w,lower.w),max(low.w,lower.w),0u,0u);
@@ -808,7 +826,7 @@ fn contact_pass(r: RefinementReport, faces: Splits,
     workgroupBarrier();
     storageBarrier();
     if sorted {
-        let count = atomicLoad(&heads[2047u]);
+        let count = atomicLoad(&heads[head_base+TASK_COUNTER]);
         if count > capacity { failed = 1u; }
         else {
             for (var j = lane; j < count; j += WORKGROUP_SIZE) {
@@ -835,9 +853,9 @@ fn incident_pass(r: RefinementReport, faces: Splits,
     let range = inclusive_scan_sum_total(owned,ctx);
     let missing = scratch_max_missing(ctx);
     let ok = enabled && missing == 0u && n != 0u && range.total <= (PIECES-width)*n;
-    for (var i = ctx.index; i < 2048u; i += WORKGROUP_SIZE) {
-        @if(bench_corner_scan) { atomicStore(&heads[i],INVALID); }
-        @if(!bench_corner_scan) { atomicStore(&heads[i],select(INVALID,0u,i == 2047u)); }
+    for (var i = ctx.index; i < HEAD_WORDS; i += WORKGROUP_SIZE) {
+        @if(bench_corner_scan) { atomicStore(&heads[head_base+i],INVALID); }
+        @if(!bench_corner_scan) { atomicStore(&heads[head_base+i],select(INVALID,0u,i == TASK_COUNTER)); }
     }
     workgroupBarrier();
     if ok {
@@ -850,7 +868,7 @@ fn incident_pass(r: RefinementReport, faces: Splits,
                 var item = vec4u(0u,0u,0u,piece_id(i,k));
                 for (var x = 0u; x < 3u; x++) {
                     let h = bucket(corner_key((*faces)[row].corners[v[x]]));
-                    item[x] = atomicExchange(&heads[h],(slot << 2u) | x);
+                    item[x] = atomicExchange(&heads[head_base+h],(slot << 2u) | x);
                 }
                 (*output)[r.base+piece_face(slot)].links[piece_local(slot)] = item;
                 cursor++;
@@ -883,7 +901,7 @@ fn incident_pass(r: RefinementReport, faces: Splits,
         storageBarrier();
         // A dense row can leave space for the index alone. Any jobs
         // beyond the queue were checked in place by their A owner.
-        let tasks = min(capacity,atomicLoad(&heads[2047u]));
+        let tasks = min(capacity,atomicLoad(&heads[head_base+TASK_COUNTER]));
         if ok {
             for (var q = ctx.index; q < tasks; q += WORKGROUP_SIZE) {
                 let slot = spare(n,range.total+q);
@@ -901,7 +919,7 @@ fn incident_pass(r: RefinementReport, faces: Splits,
     storageBarrier();
     let success = reduce_sum_u32(failed,ctx) == 0u;
     @if(bench_seeds) {
-        let requests = atomicLoad(&heads[2047u]);
+        let requests = atomicLoad(&heads[head_base+TASK_COUNTER]);
         usable_tasks = select(0u,requests,success && requests <= capacity);
     }
     return success;
@@ -932,6 +950,25 @@ public fn verify_faces(index: u32, jobs: u32, surfaces: Prepared, prior: Refinem
         output: ptr<storage,array<Neighbors>,read_write>, striped: bool, early: bool,
         ctx: WorkgroupContext) -> RefinementReport {
     var r = prior;
+    @if(shared_boolean_scratch && local_links && deferred_quality)
+    let region = atomic_scratch_acquire(HEAD_WORDS,ctx);
+    @if(shared_boolean_scratch && local_links && deferred_quality) {
+        if !allocation_ok(region) {
+            // Keep an earlier split refusal. No verifier workspace
+            // is needed to diagnose it. No other status may certify.
+            if r.status != NO_PAIR && r.status != STALE && r.status != CAPACITY &&
+               r.status != FAILED && r.status != LIMIT {
+                r.status = RESOURCE;
+                r.first = INVALID;
+                r.second = INVALID;
+                r.reason = 0u;
+            }
+            r.pieces_a = 0u;
+            r.pieces_b = 0u;
+            return r;
+        }
+        head_base = region.first;
+    }
     let capacity = arrayLength(faces)/max(1u,jobs);
     var fault = 0u;
     var escaped = INVALID;
@@ -1061,6 +1098,9 @@ public fn verify_faces(index: u32, jobs: u32, surfaces: Prepared, prior: Refinem
     let done = incident_pass(r,faces,output,eligible && embedding,na+nb,width,&tests,ctx);
     @if(local_links && deferred_quality && !linked_only)
     { tests = contact_tests; }
+    @if(shared_boolean_scratch && local_links && deferred_quality) {
+        if !atomic_scratch_release(region,ctx) { r.status = RESOURCE; }
+    }
     @if(!local_links || !deferred_quality)
     let done = false;
     if !done { tests = 0u; }

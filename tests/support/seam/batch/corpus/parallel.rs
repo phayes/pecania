@@ -13,7 +13,7 @@ pub(super) fn batch(
     batch_mode(lab, timer, src, jobs, layout, inspect, Mode::Fast)
 }
 
-fn batch_mode(
+pub(super) fn batch_mode(
     lab: &Lab,
     timer: &Timer,
     src: &Operands,

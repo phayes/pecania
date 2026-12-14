@@ -96,6 +96,7 @@ struct Kernels {
     layout: SplitLayout,
     fast: bool,
     skip_rays: bool,
+    audit_heads: Option<u32>,
 }
 
 impl Kernels {
@@ -133,14 +134,25 @@ impl Kernels {
             label: Some("caller"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
-        let kernel = |name| {
-            app::Kernel::new(
-                &lab.d,
-                &module,
-                name,
-                Some(WorkgroupConfig::linear(width).with_scratch_words(width)),
-            )
-        };
+        let mut config = WorkgroupConfig::linear(width).with_scratch_words(width);
+        if flags.contains(&"shared_boolean_scratch") {
+            let words = if flags.contains(&"compact_link_heads") {
+                1024
+            } else {
+                2048
+            };
+            config = config.with_atomic_scratch_words(words);
+            if flags.contains(&"bench_arena_caller") {
+                config = config
+                    .with_atomic_scratch_words(
+                        words + 7 - u32::from(flags.contains(&"bench_atomic_short")),
+                    )
+                    .with_scratch_words(
+                        width + 5 - u32::from(flags.contains(&"bench_ordinary_short")),
+                    );
+            }
+        }
+        let kernel = |name| app::Kernel::new(&lab.d, &module, name, Some(config));
         let first = kernel("subtract_or_combine");
         let again = kernel("select_again");
         println!(
@@ -152,6 +164,13 @@ impl Kernels {
             again,
             layout,
             fast,
+            audit_heads: (fast && features.contains(&"shared_boolean_scratch")).then_some(
+                if features.contains(&"compact_link_heads") {
+                    1023
+                } else {
+                    2047
+                },
+            ),
             skip_rays: features.contains(&"bench_seeds")
                 && !features.contains(&"bench_seed_audit")
                 && !features.contains(&"bench_seed_inline")
@@ -341,6 +360,28 @@ fn bands_fused() {
     compare_fused(
         "BANDS_FUSED",
         BAND_FLAGS.map(|(tag, flags)| (256, tag, flags)),
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, compare the peak workgroup allocation for a fused pair"]
+fn arena_cost() {
+    compare_fused(
+        "ARENA",
+        [
+            (256, "static", &["subgroups"][..]),
+            (256, "reuse", &["subgroups", "shared_boolean_scratch"][..]),
+            (
+                256,
+                "small",
+                &["subgroups", "shared_boolean_scratch", "compact_link_heads"][..],
+            ),
+            (
+                256,
+                "portable",
+                &["shared_boolean_scratch", "compact_link_heads"][..],
+            ),
+        ],
     );
 }
 
@@ -539,6 +580,11 @@ fn trial(k: &Kernels, case: &Fixture<'_>, n: usize, verified: &Trial, inspect: b
         let (links, rest) = rest.split_at(b[9].size() as usize / 4);
         let (labels, sides) = rest.split_at(b[10].size() as usize / 4);
         record = live_rows(k.layout, faces, links, labels, sides);
+        if let Some(heads) = k.audit_heads {
+            // A recovery scan counts every directed pair.
+            assert_eq!(raw[30], crate::booleans::directed_pairs(faces, k.layout));
+            chain_load(faces, k.layout, heads);
+        }
         record.extend_from_slice(&raw[..16]);
         record.extend_from_slice(&read(lab, &[&b[6]])[..2 * raw[5] as usize]);
         record.extend_from_slice(&raw[32..48]);
@@ -740,8 +786,31 @@ fn fused_batches() {
 }
 
 fn compare_fused_batches(flags: &[&str]) {
+    compare_mode_batches(flags, Mode::Fast);
+}
+
+#[test]
+#[ignore = "strict Metal, shared scratch on the complete suite in both verification modes"]
+fn arena_batches() {
+    for mode in [Mode::Fast, Mode::Verified] {
+        for small in [false, true] {
+            let mut flags = vec!["local_links", "subgroups", "shared_boolean_scratch"];
+            if small {
+                flags.push("compact_link_heads");
+            }
+            println!("ARENA_CASE,{mode:?},{small}");
+            compare_mode_batches(&flags, mode);
+        }
+    }
+}
+
+fn compare_mode_batches(flags: &[&str], mode: Mode) {
     use super::super::super::differences::{corpus_cases, for_batches};
-    let lab = device();
+    let lab = if flags.contains(&"subgroups") {
+        subgroup_device()
+    } else {
+        device()
+    };
     let timer = Timer::new(&lab.d);
     let cases = if std::env::var_os("MOPMESH_CORPUS").is_some() {
         corpus_cases()
@@ -749,12 +818,13 @@ fn compare_fused_batches(flags: &[&str]) {
         Vec::new()
     };
     for layout in [SplitLayout::Compact, SplitLayout::Wide] {
-        let kernels = Kernels::with_features(&lab, layout, true, 256, flags);
+        let kernels = Kernels::with_features(&lab, layout, mode == Mode::Fast, 256, flags);
         let saved = std::cell::Cell::new(0u64);
         for_batches(&cases, |id, chunk, boxes, shapes, jobs| {
             let mut src = prepare(&lab, &shapes, &jobs);
             src.candidates = chunk.iter().map(|x| x.2).max().unwrap();
-            let (_, reference) = parallel::batch(&lab, &timer, &src, &jobs, layout, true);
+            let (_, reference) =
+                parallel::batch_mode(&lab, &timer, &src, &jobs, layout, true, mode);
             let run = |inspect| {
                 let start = Instant::now();
                 let pair = Pair::new(&lab, &src, &jobs, layout);
@@ -816,7 +886,7 @@ fn compare_fused_batches(flags: &[&str]) {
             run(true);
             for round in 0..if boxes { 12 } else { 2 } {
                 let staged = || {
-                    parallel::batch(&lab, &timer, &src, &jobs, layout, false)
+                    parallel::batch_mode(&lab, &timer, &src, &jobs, layout, false, mode)
                         .0
                         .wall
                 };
@@ -981,4 +1051,128 @@ fn vertex_guards() {
             assert_eq!(&got[2 * RESULT..][..4], &[0; 4]);
         }
     }
+}
+
+#[test]
+#[ignore = "strict Metal, arena guard words, stale reuse, caller-owned memory and exhaustion"]
+fn arena_limits() {
+    let lab = subgroup_device();
+    let cube = |l, h| Shape::default().block([l; 3], [h; 3], false);
+    let jobs = [PairJob::new(0, 1, 1, 1)];
+    let src = prepare(&lab, &[cube(8., 10.), cube(9., 11.)], &jobs);
+    for (layout, fast, width) in [
+        (SplitLayout::Compact, true, 64),
+        (SplitLayout::Wide, false, 256),
+    ] {
+        let pair = Pair::new(&lab, &src, &jobs, layout);
+        let run = |flags: &[&str]| {
+            let k = Kernels::with_features(&lab, layout, fast, width, flags);
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            let out = pair.encode(&lab, &k, &mut e, Op::Difference, 96, None);
+            app::finish(
+                &lab.d,
+                &lab.q,
+                e,
+                &[
+                    &out.reports,
+                    &out.counts,
+                    &out.positions,
+                    &out.indices,
+                    &out.origins,
+                ],
+            )
+        };
+        let reference = run(&["local_links"]);
+        assert_eq!(reference[53], 2);
+        for small in [false, true] {
+            for short in ["", "bench_atomic_short", "bench_ordinary_short"] {
+                let mut flags = vec![
+                    "local_links",
+                    "shared_boolean_scratch",
+                    "bench_arena_caller",
+                ];
+                if !fast {
+                    flags.push("subgroups");
+                }
+                if small {
+                    flags.push("compact_link_heads");
+                }
+                if !short.is_empty() {
+                    flags.push(short);
+                }
+                let r = run(&flags);
+                println!(
+                    "ARENA_LIMIT,{layout:?},{small},{short},{:?},{:?}",
+                    [r[4], r[20], r[36], r[53]],
+                    &r[64..70]
+                );
+                assert_eq!(
+                    r[64..67],
+                    [
+                        u32::from(short == "bench_atomic_short"),
+                        u32::from(short == "bench_ordinary_short"),
+                        1
+                    ]
+                );
+                assert_eq!(r[67], r[53]);
+                if short.is_empty() {
+                    assert_eq!(r[..64], reference[..64]);
+                    assert_eq!(r[68..], reference[68..]);
+                } else {
+                    assert_ne!(r[53], 2);
+                    assert_eq!(&r[68..70], &[0, 0]);
+                    if short == "bench_atomic_short" {
+                        assert_eq!(r[20], 5);
+                        assert_eq!(r[25..30], [0, 0, u32::MAX, 0, u32::MAX]);
+                        let set_job = |job: PairJob| {
+                            lab.q.write_buffer(
+                                &pair.bindings[0],
+                                0,
+                                bytemuck::cast_slice(&job.words()),
+                            )
+                        };
+                        set_job(PairJob::new(0, 1, 2, 1));
+                        let stale = run(&flags);
+                        assert_eq!(stale[20], 2);
+                        assert_eq!(stale[68..70], [0, 0]);
+                        set_job(jobs[0]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Each successful owner traverses a full chain at each corner.
+// Squaring bucket lengths counts visits without depending on insert order.
+fn chain_load(faces: &[u32], layout: SplitLayout, heads: u32) {
+    let stride = layout.face_bytes() as usize / 4;
+    let offset = layout.corners() as usize * 8;
+    let mut buckets = vec![0u64; heads as usize];
+    let mut stars = std::collections::BTreeMap::new();
+    for row in faces.chunks_exact(stride) {
+        for t in row[offset..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .take(row[stride - 3] as usize)
+        {
+            for &v in &t[..3] {
+                let c = &row[v as usize * 8..];
+                let (a, b) = (c[3], c[7]);
+                let h = (a.wrapping_mul(2654435761) ^ b.wrapping_mul(2246822519))
+                    >> heads.leading_zeros();
+                buckets[h.min(heads - 1) as usize] += 1;
+                *stars.entry((a, b)).or_insert(0u64) += 1;
+            }
+        }
+    }
+    let visits = buckets.iter().map(|n| n * n).sum::<u64>();
+    let hits = stars.values().map(|n| n * n).sum::<u64>();
+    let live = buckets.iter().filter(|&&n| n != 0).count();
+    let peak = *buckets.iter().max().unwrap();
+    println!(
+        "ARENA_LOAD,{heads},{visits},{},{live},{peak}",
+        visits - hits
+    );
 }

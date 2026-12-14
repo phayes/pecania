@@ -1,6 +1,10 @@
 // One face split per source triangle. Never write either input.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
+@if(shared_boolean_scratch)
+import workgroup::scratch::{atomic_scratch as buckets,atomic_scratch_acquire,atomic_scratch_release};
+@if(shared_boolean_scratch)
+import workgroup::arena::allocation_ok;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32};
 import super::layout::{INVALID,attribute_rows_fit};
 import super::prepared::{Prepared,FaceFeatures};
@@ -33,18 +37,25 @@ fn skip_row(i: u32, subset: u32) -> bool {
 const_assert false;
 
 // Each bit covers a contiguous range of candidate rows. Aliasing
-// between source faces adds false positives only. Workgroup storage
-// starts at zero. Even if the caller reuses the group, OR only adds
-// extra scans. Keep the existing worst-case work bound in start().
-@if(!bench_linear_scan)
+// between source faces adds false positives only. Packed splitting
+// explicitly clears all words, even with reused caller scratch. An
+// unpacked static table can only add extra scans on repeated calls.
+@if(shared_boolean_scratch && !packed_split)
+const_assert false;
+
+@if(shared_boolean_scratch)
+var<private> split_base: u32;
+@if(!shared_boolean_scratch)
+const split_base = 0u;
+@if(!bench_linear_scan && !shared_boolean_scratch)
 var<workgroup> buckets: array<atomic<u32>,1024>;
 
 // The upper 512 words can mark up to 16,384 faces exactly. Keep
 // the lower 512 for candidate ranges, where aliasing is harmless.
 @if(packed_split)
 fn mark_face(i: u32, bit: u32) {
-    atomicOr(&buckets[512u+i/32u],1u << (i%32u));
-    atomicOr(&buckets[i%512u],bit);
+    atomicOr(&buckets[split_base+512u+i/32u],1u << (i%32u));
+    atomicOr(&buckets[split_base+i%512u],bit);
 }
 
 // Pack similar rows into consecutive invocations. At most 4,096
@@ -58,7 +69,7 @@ const_assert false;
 
 @if(bench_face_bands)
 fn band_for(i: u32, a: u32, r: PairReport, ids: Candidates, cuts: Cuts) -> u32 {
-    let blocks = atomicLoad(&buckets[i%512u]);
+    let blocks = atomicLoad(&buckets[split_base+i%512u]);
     @if(!bench_band_count) let n = countOneBits(blocks);
     @if(bench_band_count) var n = 0u;
     @if(bench_band_count) {
@@ -84,14 +95,14 @@ fn next_band(n: u32, block: ptr<function,u32>, skip: ptr<function,u32>) -> u32 {
     let words = max(1u,(n+31u)/32u);
     let count = select(words,4u*words,n<=4096u);
     while *block < count {
-        var bits = atomicLoad(&buckets[512u+*block]);
+        var bits = atomicLoad(&buckets[split_base+512u+*block]);
         // Keep the original active set immutable for all readers.
         // The most expensive rows are those in none of the three
         // smaller bands, including every row above the size limit.
         if *block < words && n <= 4096u {
             let base = 512u+*block;
-            bits &= ~(atomicLoad(&buckets[base+words]) | atomicLoad(&buckets[base+2u*words])
-                   | atomicLoad(&buckets[base+3u*words]));
+            bits &= ~(atomicLoad(&buckets[split_base+base+words]) | atomicLoad(&buckets[split_base+base+2u*words])
+                   | atomicLoad(&buckets[split_base+base+3u*words]));
         }
         let hits = countOneBits(bits);
         if *skip < hits {
@@ -143,13 +154,13 @@ fn distribute_faces(a: u32, rows_in: u32, r: PairReport, ids: Candidates, cuts: 
             for (var first = 0u; first < rows; first += WORKGROUP_SIZE) {
                 let i = first+lane;
                 var band = 4u;
-                if i < rows && (atomicLoad(&buckets[512u+i/32u]) & (1u << (i%32u))) != 0u {
+                if i < rows && (atomicLoad(&buckets[split_base+512u+i/32u]) & (1u << (i%32u))) != 0u {
                     band = band_for(i,a,r,ids,cuts);
                 }
                 for (var j=1u;j<4u;j++) {
                     let mask = subgroupBallot(band == j).x;
                     if rank == 0u && i < rows {
-                        atomicStore(&buckets[512u+i/32u+j*words],mask);
+                        atomicStore(&buckets[split_base+512u+i/32u+j*words],mask);
                     }
                 }
             }
@@ -160,10 +171,10 @@ fn distribute_faces(a: u32, rows_in: u32, r: PairReport, ids: Candidates, cuts: 
         for (var i=lane;i<n;i+=WORKGROUP_SIZE) {
             let index = 512u+i/32u;
             let bit = 1u << (i%32u);
-            if (atomicLoad(&buckets[index]) & bit) == 0u { continue; }
+            if (atomicLoad(&buckets[split_base+index]) & bit) == 0u { continue; }
             let band = band_for(i,a,r,ids,cuts);
             if band != 0u {
-                atomicOr(&buckets[index+band*words],bit);
+                atomicOr(&buckets[split_base+index+band*words],bit);
             }
         }
     }
@@ -177,7 +188,7 @@ fn distribute_faces(a: u32, rows_in: u32, r: PairReport, ids: Candidates, cuts: 
 @if(packed_split)
 fn next_cut(n: u32, block: ptr<function,u32>, skip: ptr<function,u32>) -> u32 {
     while *block*32u < n {
-        var bits = atomicLoad(&buckets[512u+*block]);
+        var bits = atomicLoad(&buckets[split_base+512u+*block]);
         let count = countOneBits(bits);
         if *skip < count {
             for (var j = 0u; j < *skip; j++) { bits &= bits-1u; }
@@ -294,12 +305,21 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
     let capacity = arrayLength(output)/max(1u,jobs);
     let rows = min(arrayLength(triangles),arrayLength(features));
     var out = start(index,jobs,surfaces,pair,rows,min(arrayLength(ids),arrayLength(cuts)),capacity);
+    @if(shared_boolean_scratch)
+    let region = atomic_scratch_acquire(1024u,ctx);
+    @if(shared_boolean_scratch) {
+        if !allocation_ok(region) {
+            if out.status == SPLIT { out.status = RESOURCE; }
+            return out;
+        }
+        split_base = region.first;
+    }
     @if(packed_split)
     let queued = out.faces_a+out.faces_b <= 16384u;
     @if(packed_split) {
         // Unlike range hints, the active set must have no stale bits.
         for (var i = ctx.index; i < 1024u; i += WORKGROUP_SIZE) {
-            atomicStore(&buckets[i],0u);
+            atomicStore(&buckets[split_base+i],0u);
         }
         workgroupBarrier();
     }
@@ -319,8 +339,8 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
                     if pair.y < out.faces_b { mark_face(out.faces_a+pair.y,bit); }
                     continue;
                 }
-                atomicOr(&buckets[pair.x%1024u],bit);
-                atomicOr(&buckets[(out.faces_a+pair.y)%1024u],bit);
+                atomicOr(&buckets[split_base+pair.x%1024u],bit);
+                atomicOr(&buckets[split_base+(out.faces_a+pair.y)%1024u],bit);
             }
         }
         workgroupBarrier();
@@ -341,7 +361,7 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
             for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) {
                 @if(bench_split_subset)
                 if skip_row(i,r.visits) { continue; }
-                let bits = atomicLoad(&buckets[512u+i/32u]);
+                let bits = atomicLoad(&buckets[split_base+512u+i/32u]);
                 if (bits & (1u << (i%32u))) != 0u { continue; }
                 let side = u32(i >= a.faces);
                 let row = select(a.base+i,b.base+(i-a.faces),side != 0u);
@@ -385,7 +405,7 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
             let f = split_face(side,face,(*triangles)[row],(*features)[row],r,ids,cuts);
             @if(!bench_linear_scan)
             let f = split_blocks(side,face,(*triangles)[row],(*features)[row],r,ids,cuts,
-                                 atomicLoad(&buckets[i%bins]));
+                                 atomicLoad(&buckets[split_base+i%bins]));
             (*output)[out.base+i] = f;
             if f.status != SPLIT_OK {
                 @if(bench_split_trace)
@@ -407,6 +427,11 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
             if side == 0u { out.pieces_a += f.count; }
             else { out.pieces_b += f.count; }
         }
+    }
+    // Even the last split_blocks lookup must finish before the
+    // verifier can overwrite the hints. Release includes a barrier.
+    @if(shared_boolean_scratch) {
+        if !atomic_scratch_release(region,ctx) { out.status = RESOURCE; }
     }
     @if(bench_width_hint || compact_first) let vetoes=reduce_sum_u32(veto,ctx);
     let failed = reduce_min_u32(first,ctx);

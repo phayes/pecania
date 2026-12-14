@@ -99,6 +99,48 @@ time before using subgroup prefixes. No particular mapping from local
 indices to subgroup lanes is required. Leave the feature off for the
 portable implementation. The staged Rust runtime uses portable kernels.
 
+### Share workgroup memory with the caller
+
+With `packed_split` and `local_links`, enable `shared_boolean_scratch`
+to reuse the same atomic arena across splitting and verification.
+Allocate it on the first entry point. These sizes exclude any regions
+the caller keeps across the call. Add those live regions to the word
+counts and check the device limit. The library allocates from the
+stack ends. No fixed base offset, clearing or setup is required.
+
+| At 256 lanes with subgroups | Ordinary words | Atomic words | Total workgroup bytes |
+|---|---:|---:|---:|
+| Separate arrays, default | 256 | 0 | 13,664 |
+| `shared_boolean_scratch` | 256 | 2,048 | 9,600 |
+| Also `compact_link_heads` | 256 | 1,024 | 5,504 |
+
+```rust
+// For shared_boolean_scratch + compact_link_heads.
+let config = workgroup::config::WorkgroupConfig::linear(256)
+    .with_scratch_words(256)
+    .with_atomic_scratch_words(1024);
+```
+
+At other supported widths W, substitute W for 256 ordinary words.
+Subtract 48 bytes without subgroups. The smaller table keeps full
+32-bit handles and looks up more candidates. Every comparison still
+checks both key words. Both layouts keep the same per-lane work bound
+and exhaustive fallback. Measure both for your workload. See the
+[compiled size checks](../tests/wesl_package.rs) and
+[measurements](boolean_performance.md#share-atomic-scratch).
+
+With 1,024 words the contact sweep needs W ≤ 341. Beyond that
+it falls back to the exhaustive scan. Use 64, 128 or 256 lanes.
+An atomic allocation failure preserves earlier split refusals.
+Otherwise the refinement reports `RESOURCE`.
+No selection is authorized. Ordinary scratch failures can also fail
+an earlier stage. Check the stage reports and the workgroup library's
+`atomic_scratch_max_missing(ctx)` and `scratch_max_missing(ctx)` for
+shortfalls. These high-water marks persist across calls in one
+workgroup. Additional selections do not need the atomic arena.
+
+### Storage buffers
+
 Use N jobs, C candidate slots per job, F combined source face slots
 per job and M output triangles per job. Use nonzero bindings and
 1 ≤ M ≤ 65,536. Use P = 43 for compact or 59 for wide. All counts

@@ -2,6 +2,12 @@
 // set, uniform call contract and required sizes. One job per workgroup.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
+@if(bench_arena_caller)
+import workgroup::scratch::{scratch as ordinary,atomic_scratch,ATOMIC_SCRATCH_SIZE,
+    scratch_acquire,scratch_release,scratch_max_missing,atomic_scratch_acquire,
+    atomic_scratch_release,atomic_scratch_max_missing};
+@if(bench_arena_caller)
+import workgroup::arena::allocation_ok;
 import nibe_gpu::spatial::bvh::BvhNode;
 import mopmesh::workgroup::prepared::{PreparedDesc,FaceFeatures};
 import mopmesh::workgroup::projection::SourceTriangle;
@@ -65,9 +71,46 @@ fn witness(index: u32, r: Result) -> Output {
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn subtract_or_combine(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    // Test caller. Hold both prefixes, initialize the entire remaining
+    // atomic region with garbage, then use identical bindings twice.
+    @if(bench_arena_caller)
+    let a = atomic_scratch_acquire(7u,ctx);
+    @if(bench_arena_caller)
+    let b = scratch_acquire(5u,ctx);
+    @if(bench_arena_caller) {
+        let tail = atomic_scratch_acquire(ATOMIC_SCRATCH_SIZE-7u,ctx);
+        if !allocation_ok(a) || !allocation_ok(b) || !allocation_ok(tail) { return; }
+        if ctx.index < 7u { atomicStore(&atomic_scratch[a.first+ctx.index],123456u+ctx.index); }
+        if ctx.index < 5u { ordinary[b.first+ctx.index] = 254315u+ctx.index; }
+        for (var i=ctx.index;i<tail.length;i+=WORKGROUP_SIZE) {
+            atomicStore(&atomic_scratch[tail.first+i],0xffffffffu);
+        }
+        if !atomic_scratch_release(tail,ctx) { return; }
+    }
+    @if(bench_arena_caller)
+    let prior = mesh_boolean(group.x,&jobs,&surfaces,&triangles,&features,&nodes,&checks,
+        options.limits,&ids,&cuts,&faces,&links,&labels,&temp,&sides,options.selection,
+        &origins,&scratch,&positions,&indices,&counts,ctx);
+    @if(bench_arena_caller) { storageBarrier(); }
     let r = mesh_boolean(group.x,&jobs,&surfaces,&triangles,&features,&nodes,&checks,
         options.limits,&ids,&cuts,&faces,&links,&labels,&temp,&sides,options.selection,
         &origins,&scratch,&positions,&indices,&counts,ctx);
+    @if(bench_arena_caller) {
+        var ok = true;
+        for (var i=0u;i<7u;i++) {
+            ok = ok && atomicLoad(&atomic_scratch[a.first+i]) == 123456u+i;
+            if i<5u { ok = ok && ordinary[b.first+i] == 254315u+i; }
+        }
+        let stack = scratch_release(b,ctx);
+        let atom = atomic_scratch_release(a,ctx);
+        let report = vec4u(atomic_scratch_max_missing(ctx),scratch_max_missing(ctx),
+            u32(ok && stack && atom),prior.mesh.status);
+        if ctx.index == 0u && group.x < arrayLength(&outputs) {
+            outputs[group.x] = Output(r,bitcast<vec4f>(report));
+        }
+        return;
+    }
+    @if(!bench_arena_caller)
     if ctx.index == 0u && group.x < arrayLength(&outputs) {
         outputs[group.x] = witness(group.x,r);
     }

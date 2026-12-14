@@ -159,6 +159,91 @@ fn caller_owned_booleans_link_with_both_layouts_and_verifiers() {
     }
 }
 
+#[test]
+fn fused_workgroup_storage_tracks_live_allocations() {
+    for subgroups in [false, true] {
+        for fast in [false, true] {
+            for (words, small) in [(0u32, false), (0, true), (2048, false), (1024, true)] {
+                let mut resolver = wesl::resolver::StandardResolver::new(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/examples/shaders"
+                ));
+                for package in mopmesh::shader_packages() {
+                    resolver.add_package(package);
+                }
+                let mut compiler = wesl::Compiler::default();
+                for feature in [
+                    "fused_boolean",
+                    "deferred_quality",
+                    "packed_split",
+                    "path_split",
+                    "wide_split",
+                    "local_links",
+                ] {
+                    compiler.options.features.set(feature, true);
+                }
+                compiler.options.features.set("linked_only", fast);
+                compiler.options.features.set("subgroups", subgroups);
+                compiler
+                    .options
+                    .features
+                    .set("shared_boolean_scratch", words != 0);
+                compiler.options.features.set("compact_link_heads", small);
+                let source = compiler
+                    .with_resolver(resolver)
+                    .compile_module(&"package::workgroup_fused".parse().unwrap())
+                    .unwrap()
+                    .to_string();
+                let module = naga::front::wgsl::parse_str(&source).unwrap();
+                let mut caps = naga::valid::Capabilities::empty();
+                if subgroups {
+                    caps |= naga::valid::Capabilities::SUBGROUP;
+                }
+                let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), caps)
+                    .validate(&module)
+                    .unwrap();
+                for width in [64, 128, 256] {
+                    let mut config =
+                        workgroup::config::WorkgroupConfig::linear(width).with_scratch_words(width);
+                    if words > 0 {
+                        config = config.with_atomic_scratch_words(words);
+                    }
+                    let constants = config
+                        .pipeline_constants(&wesl::mangler::EscapeMangler)
+                        .unwrap()
+                        .into_iter()
+                        .collect();
+                    let (linked, _) = naga::back::pipeline_constants::process_overrides(
+                        &module,
+                        &info,
+                        Some((naga::ShaderStage::Compute, "subtract_or_combine")),
+                        &constants,
+                    )
+                    .unwrap();
+                    let mut layouts = naga::proc::Layouter::default();
+                    layouts.update(linked.to_ctx()).unwrap();
+                    let bytes: u32 = linked
+                        .global_variables
+                        .iter()
+                        .filter(|(_, v)| v.space == naga::AddressSpace::WorkGroup)
+                        .map(|(_, v)| layouts[v.ty].size.next_multiple_of(16))
+                        .sum();
+                    let atomic = if words == 0 {
+                        if small { 8192 } else { 12288 }
+                    } else {
+                        32 + words * 4
+                    };
+                    assert_eq!(
+                        bytes,
+                        atomic + 48 + width * 4 + 256 + 48 * u32::from(subgroups),
+                        "fast={fast} subgroups={subgroups} words={words} width={width}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn compile_consumer(name: &str, read_only: bool) -> String {
     let mut resolver = wesl::resolver::StandardResolver::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
