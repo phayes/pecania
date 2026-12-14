@@ -30,7 +30,7 @@ Each highlighted star has an SVG title and `data-name`, `data-hip`, `data-role` 
 
 The [local catalogue](src/disc.csv.gz) contains 51,129 entries from David Nash’s [AT-HYG v3.2](https://github.com/astronexus/ATHYG-Database/tree/main/data) under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). See the [catalogue acknowledgments](https://github.com/astronexus/ATHYG-Database/blob/main/ACKNOWLEDGMENTS.md) for source credits.
 
-The [projection](src/projection.py) uses an oblique Lambert cylindrical equal-area transform. Of the 116 [mesh stars](src/matches.csv). The [renderer](src/field.js) maps visual magnitudes and colour indices to illustrative sizes and colours.
+The [projection](src/projection.py) uses an oblique Lambert cylindrical equal-area transform. The [renderer](src/field.js) maps visual magnitudes and colour indices to illustrative sizes and colours.
 
 To refresh the local catalogue from the two original AT-HYG files, run
 
