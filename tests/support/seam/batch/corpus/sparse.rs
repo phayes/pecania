@@ -3,13 +3,27 @@ use super::*;
 
 const SAVED: usize = 20;
 struct Archive {
+    start: app::Kernel,
     pack: app::Kernel,
     select: app::Kernel,
     check: app::Kernel,
 }
 impl Archive {
     fn new(lab: &Lab, layout: SplitLayout) -> Self {
-        let mut flags = vec!["fused_boolean", "bench_retained_check"];
+        Self::with_mode(lab, layout, true)
+    }
+    fn with_mode(lab: &Lab, layout: SplitLayout, fast: bool) -> Self {
+        let mut flags = vec![
+            "fused_boolean",
+            "deferred_quality",
+            "packed_split",
+            "path_split",
+            "local_links",
+            "bench_retained_check",
+        ];
+        if fast {
+            flags.push("linked_only");
+        }
         if layout == SplitLayout::Wide {
             flags.push("wide_split");
         }
@@ -31,6 +45,7 @@ impl Archive {
             )
         };
         Self {
+            start: kernel("start"),
             pack: kernel("retain"),
             select: kernel("again"),
             check: kernel("donors"),
@@ -136,6 +151,37 @@ impl Saved {
     }
 }
 
+fn compare_mesh(lab: &Lab, a: &Output, b: &Output, prior: &[u32], saved: &[u32], cap: u32) {
+    let n = prior.len() / RESULT;
+    let op = prior[52];
+    assert_eq!(saved.len(), n * 16);
+    let snapshot = |o: &Output| read(lab, &[&o.counts, &o.origins, &o.indices, &o.positions]);
+    let x = snapshot(a);
+    let y = snapshot(b);
+    let m = n * cap as usize;
+    for i in 0..n {
+        let from = &prior[RESULT * i + 48..][..16];
+        let to = &saved[16 * i..][..16];
+        assert_eq!(from, to, "{op:?} slot {i}");
+        let faces = from[7] as usize;
+        let verts = from[8] as usize;
+        let start = i * cap as usize;
+        let eq = |lo, len| {
+            assert_eq!(
+                &x[lo..lo + len],
+                &y[lo..lo + len],
+                "{op:?} slot {i} offset {lo}"
+            )
+        };
+        eq(2 * i, 2);
+        if from[5] == 2 {
+            eq(2 * n + start, faces);
+            eq(2 * n + m + 3 * start, 3 * faces);
+            eq(2 * n + 4 * m + 12 * start, 4 * verts);
+        }
+    }
+}
+
 fn compare(
     lab: &Lab,
     rows: &Saved,
@@ -151,32 +197,7 @@ fn compare(
         let b = rows.select(lab, archive, pair, &mut e, op, cap);
         let raw = app::finish(&lab.d, &lab.q, e, &[&a.reports, &b.reports]);
         let (prior, saved) = raw.split_at(RESULT * pair.count as usize);
-        let snapshot = |o: &Output| read(lab, &[&o.counts, &o.origins, &o.indices, &o.positions]);
-        let x = snapshot(&a);
-        let y = snapshot(&b);
-        let n = pair.count as usize;
-        let m = n * cap as usize;
-        for i in 0..n {
-            let from = &prior[RESULT * i + 48..][..16];
-            let to = &saved[16 * i..][..16];
-            assert_eq!(from, to, "{op:?} slot {i}");
-            let faces = from[7] as usize;
-            let verts = from[8] as usize;
-            let start = i * cap as usize;
-            let eq = |lo, len| {
-                assert_eq!(
-                    &x[lo..lo + len],
-                    &y[lo..lo + len],
-                    "{op:?} slot {i} offset {lo}"
-                )
-            };
-            eq(2 * i, 2);
-            if from[5] == 2 {
-                eq(2 * n + start, faces);
-                eq(2 * n + m + 3 * start, 3 * faces);
-                eq(2 * n + 4 * m + 12 * start, 4 * verts);
-            }
-        }
+        compare_mesh(lab, &a, &b, prior, saved, cap);
         rows.donors(lab, archive, pair, &b);
     }
 }
@@ -229,6 +250,79 @@ fn archive_guards() {
             assert_eq!(saved[3 * SAVED + 19], 0);
             compare(&lab, &rows, &archive, &pair, &dense, &first, 96);
             compare(&lab, &rows, &archive, &pair, &dense, &first, 1);
+        }
+        // End-to-end in one dispatch, including a stale second job.
+        // Only failure to save the pair should prevent a later selection.
+        let wrong_jobs = Saved::new(&lab, pair.count - 1, words, 1);
+        for (data, cap, status, state) in [
+            (&wrong_jobs, 96, 7, 7),
+            (&small, 96, 4, 6),
+            (&rows, 96, 2, 1),
+            (&rows, 1, 6, 1),
+        ] {
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            let out = first_sparse(&lab, &archive, data, &pair, &mut e, OPS[0], cap);
+            let got = app::finish(
+                &lab.d,
+                &lab.q,
+                e,
+                &[&out.reports, &out.counts, &data.reports],
+            );
+            let (report, rest) = got.split_at(16 * jobs.len());
+            let (counts, saved) = rest.split_at(2 * jobs.len());
+            assert_eq!(report[5], status);
+            assert_eq!(saved[16], state);
+            if state == 7 {
+                assert!(report.as_chunks::<16>().0.iter().all(|r| r[5] == 7));
+                assert!(saved.as_chunks::<SAVED>().0.iter().all(|s| s[16] == 7));
+                assert!(counts.iter().all(|&x| x == 0));
+                continue;
+            }
+            assert_eq!(report[16 + 5], 4);
+            assert_eq!(&counts[2..4], &[0, 0]);
+            assert_eq!(saved[SAVED + 16], 4);
+            if status == 2 {
+                for (a, b) in report
+                    .as_chunks::<16>()
+                    .0
+                    .iter()
+                    .zip(initial.as_chunks::<RESULT>().0)
+                {
+                    assert_eq!(a, &b[48..64]);
+                }
+                compare_mesh(&lab, &first, &out, &initial, report, cap);
+                rows.donors(&lab, &archive, &pair, &out);
+            } else {
+                assert_eq!(&counts[..2], &[0, 0]);
+            }
+            if state == 1 {
+                compare(&lab, data, &archive, &pair, &dense, &first, 96);
+            }
+        }
+        // A short dispatch with matching job and saved arrays but
+        // one missing output report must refuse every launched slot.
+        {
+            let mut other = Pair::new(&lab, &src, &jobs, layout);
+            other.count -= 1;
+            let data = Saved::new(&lab, pair.count, words, 1);
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            let out = first_sparse(&lab, &archive, &data, &other, &mut e, OPS[0], 96);
+            let got = app::finish(&lab.d, &lab.q, e, &[&out.reports, &out.counts]);
+            let (report, counts) = got.split_at(16 * other.count as usize);
+            assert!(report.as_chunks::<16>().0.iter().all(|r| r[5] == 7));
+            assert!(counts.iter().all(|&x| x == 0));
+        }
+        for adjustment in [-1, 1] {
+            let mut other = Pair::new(&lab, &src, &jobs, layout);
+            let bytes = other.bindings[11].size() as i64 + 4 * i64::from(pair.count) * adjustment;
+            other.bindings[11] = buffer(&lab, bytes as u64);
+            let data = Saved::new(&lab, pair.count, words, 1);
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            let out = first_sparse(&lab, &archive, &data, &other, &mut e, OPS[0], 96);
+            let got = app::finish(&lab.d, &lab.q, e, &[&out.reports, &out.counts]);
+            let (report, counts) = got.split_at(16 * jobs.len());
+            assert!(report.as_chunks::<16>().0.iter().all(|r| r[5] == 7));
+            assert!(counts.iter().all(|&x| x == 0));
         }
         let reject = |saved: &Saved, op, status| {
             let mut e = lab.d.create_command_encoder(&Default::default());
@@ -412,8 +506,159 @@ fn archive_batches() {
                 slots += 1;
             }
             compare(&lab, &rows, &archive, &pair, &dense, &first, cap);
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            let start = first_sparse(&lab, &archive, &rows, &pair, &mut e, OPS[0], cap);
+            let raw = app::finish(&lab.d, &lab.q, e, &[&start.reports, &rows.reports]);
+            let (selected, snapshot) = raw.split_at(16 * jobs.len());
+            assert_eq!(snapshot, saved);
+            compare_mesh(&lab, &first, &start, &initial, selected, cap);
+            rows.donors(&lab, &archive, &pair, &start);
             println!("ARCHIVE_BATCH,{layout:?},{id},{boxes},{words},{ok},{slots}");
         });
         assert!(ok > 32);
+    }
+}
+
+fn first_sparse(
+    lab: &Lab,
+    archive: &Archive,
+    rows: &Saved,
+    pair: &Pair,
+    e: &mut wgpu::CommandEncoder,
+    op: Op,
+    cap: u32,
+) -> Output {
+    let n = u64::from(pair.count);
+    let m = n * u64::from(cap);
+    let output = Output {
+        origins: buffer(lab, 4 * m),
+        positions: buffer(lab, 48 * m),
+        indices: buffer(lab, 12 * m),
+        counts: buffer(lab, 8 * n),
+        reports: buffer(lab, 64 * n),
+    };
+    use wgpu::util::DeviceExt;
+    let request = lab.d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("limits and selection"),
+        contents: bytemuck::cast_slice(&[pair.candidates, 262144u32, op as u32, cap]),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+    let mut bindings: Vec<_> = pair
+        .bindings
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (i as u32, b))
+        .collect();
+    bindings.extend([
+        (13, &output.origins),
+        (15, &output.positions),
+        (16, &output.indices),
+        (17, &output.counts),
+        (20, &rows.reports),
+        (21, &rows.rows),
+        (22, &output.reports),
+        (24, &request),
+    ]);
+    archive.start.bind(&bindings).encode(e, pair.count);
+    output
+}
+
+#[test]
+#[ignore = "strict Metal, single-dispatch packed retention and three more selections"]
+fn archive_first() {
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    let lab = device();
+    let jobs = [PairJob::new(0, 1, 1, 1)];
+    let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
+    let src = prepare(&lab, &shapes, &jobs);
+    let layout = SplitLayout::Wide;
+    let cap = 4096;
+    // The benchmark chooses a fixed budget without a sizing readback.
+    let words = 16384;
+    for fast in [true, false] {
+        let dense = Kernels::new(&lab, layout, fast, 256);
+        let archive = Archive::with_mode(&lab, layout, fast);
+        let run = |sparse: bool, how_many: usize, inspect: bool| {
+            let start = Instant::now();
+            let pair = Pair::new(&lab, &src, &jobs, layout);
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            let rows = sparse.then(|| Saved::new(&lab, 1, words, 3 * src.slots + words));
+            let first = if let Some(rows) = &rows {
+                first_sparse(&lab, &archive, rows, &pair, &mut e, OPS[0], cap)
+            } else {
+                pair.encode(&lab, &dense, &mut e, OPS[0], cap, None)
+            };
+            let mut results = vec![first];
+            for &op in &OPS[1..how_many] {
+                let output = if let Some(rows) = &rows {
+                    rows.select(&lab, &archive, &pair, &mut e, op, cap)
+                } else {
+                    pair.encode(&lab, &dense, &mut e, op, cap, Some(&results[0].reports))
+                };
+                results.push(output);
+            }
+            let mut reports = results.iter().map(|o| &o.reports).collect::<Vec<_>>();
+            if let Some(rows) = &rows {
+                reports.push(&rows.reports);
+            }
+            let raw = app::finish(&lab.d, &lab.q, e, &reports);
+            let ms = start.elapsed().as_secs_f64() * 1000.;
+            let mut evidence = vec![];
+            if sparse {
+                let saved = &raw[how_many * 16..];
+                assert_eq!(saved[16], 1);
+                assert_eq!(saved[19], 187);
+                evidence.extend_from_slice(&saved[..16]);
+            } else {
+                evidence.extend_from_slice(&raw[32..48]);
+            }
+            for (i, output) in results.iter().enumerate() {
+                let pos = if sparse { 16 * i } else { RESULT * i + 48 };
+                let report = &raw[pos..pos + 16];
+                assert_eq!(report[5], 2);
+                evidence.extend_from_slice(report);
+                if inspect {
+                    let n = report[7] as usize;
+                    let v = report[8] as usize;
+                    let live = read(
+                        &lab,
+                        &[
+                            &output.counts,
+                            &output.positions,
+                            &output.indices,
+                            &output.origins,
+                        ],
+                    );
+                    let m = cap as usize;
+                    evidence.extend_from_slice(&live[..2 + 4 * v]);
+                    evidence.extend_from_slice(&live[2 + 12 * m..][..3 * n]);
+                    evidence.extend_from_slice(&live[2 + 15 * m..][..n]);
+                    if let Some(rows) = &rows {
+                        rows.donors(&lab, &archive, &pair, output);
+                    }
+                }
+            }
+            (ms, evidence)
+        };
+        let baseline = run(false, 4, true).1;
+        assert!(baseline == run(true, 4, true).1);
+        let reference = run(false, 4, false).1;
+        for round in 0..20 {
+            for j in 0..4 {
+                let i = (j + round) % 4;
+                let i = if round < 10 { i } else { 3 - i };
+                let sparse = i % 2 != 0;
+                let how_many = if i < 2 { 1 } else { 4 };
+                let (ms, report) = run(sparse, how_many, false);
+                assert_eq!(report, &reference[..16 * (how_many + 1)]);
+                if round % 10 >= 2 {
+                    println!("RETAIN_FIRST,{fast},{sparse},{how_many},{round},{ms:.6}");
+                }
+            }
+        }
     }
 }

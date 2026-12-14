@@ -1034,3 +1034,35 @@ buffers, a failed neighbor slot, poisoned reuse, empty intersection
 and inadequate output capacity. A deliberately corrupted position
 at a shared off-seam vertex caused a stitch mismatch with empty
 output counts in both layouts.
+
+### Building a retained pair inside the first dispatch
+
+`profile::fusion::sparse::archive_first` includes all construction
+starting with the prepared operands. The caller reserves 16,384
+directory words, 4,096 output faces and one workgroup of 256 lanes.
+The first dispatch builds the pair and produces A minus B. For four
+operations, three further dispatches use the saved pair in the same
+submission. Times include fresh buffers, encoding and blocking report
+readback. The sparse test also allocates the harness's separate
+packing scratch buffer, though the shader reuses classification
+storage. Each further selection uses 65,536 bytes of dense scratch
+or 91,336 bytes for the sparse test. No sizing readback is needed.
+Check all active positions,
+indices, origins, donors, sizes, classification and selection
+reports against the dense path before timing.
+
+| Fused, ms | Dense one | Sparse one | Dense four | Sparse four |
+|---|---:|---:|---:|---:|
+| Fast | 14.08 (13.74–15.34) | 14.10 (13.64–14.71) | 16.15 (15.54–16.78) | 14.82 (14.48–15.46) |
+| Verified | 21.23 (20.63–22.33) | 21.26 (20.77–21.75) | 23.23 (22.76–23.77) | 22.26 (21.60–23.58) |
+
+Medians and ranges in an isolated test, two blocks of eight
+measured samples, rotating and reversing order after two warmups
+per block. The one-operation differences are small. For four
+operations the Fast block medians fell from 16.15/16.02 to
+15.04/14.71 ms and Verified from 23.10/23.32 to 22.32/22.20 ms.
+The combined test suite had longer outliers (up to 71.45 ms),
+with four-operation medians of 16.08 vs 14.68 Fast and 22.84
+vs 21.81 Verified. Retention stays opt-in. The first dispatch's
+reports and live mesh buffers also matched on the complete
+`archive_batches` comparison.

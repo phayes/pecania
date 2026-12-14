@@ -187,6 +187,28 @@ The retention call also reads 8 and 12. Subsequent selections use
 13 for origins, 15–17 for mesh output and 18 for the two-word
 `Selection` value.
 
+To create a snapshot and return an indexed mesh in one dispatch,
+use the example's `start` entry point. Bind 0–13 as in the dense
+caller, 15–17 as usual, and 20–22 as above. Set uniform 24 to
+`vec4u(candidate_capacity, work_budget, operation, output_capacity)`.
+This takes 20 storage buffers and one uniform. Allocate exactly one
+saved report and one output report per job. Binding 11 serves as
+classification scratch, then packing scratch and finally indexing
+scratch. Its stride must remain exactly F × P words per job to
+keep all three phases in the same range. For D live directory
+words, D + 3N must fit there for first selection (here N means
+live input faces). Use separate packing and selection calls with
+a larger scratch binding if needed. Check the two reports separately.
+
+- For a saved `CAPACITY` report, D is `saved.words`. If D + N
+  exceeds F × P, switch to separate packing and selection calls.
+  Enlarging the directory alone cannot fix a scratch shortage.
+  Otherwise raise W to at least D and repeat `start`.
+- A saved `RETAINED` report allows reuse even when mesh selection
+  failed. If D + 3N exceeds F × P the mesh reports `RESOURCE`.
+  Use `again` with a larger binding 14. For mesh `CAPACITY`,
+  increase output capacity to the reported face count.
+
 Keep the same report, directory, job index, job count, descriptors,
 captured triangles and features together until the last selection.
 Recapture invalidates the snapshot. Slot status, sizes and epochs

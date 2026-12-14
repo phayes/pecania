@@ -1,14 +1,21 @@
 // Compact the classified pair returned by workgroup_fused. The saved
 // pair needs just the prepared rows, its small report and its directory.
-// The two functions can also be called directly inside another shader.
+// Use start to build and select in one dispatch, then again to reuse.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import mopmesh::workgroup::prepared::{PreparedDesc,FaceFeatures};
 import mopmesh::workgroup::projection::SourceTriangle;
 import mopmesh::workgroup::split_face::FaceSplit;
-import mopmesh::workgroup::boolean::{BooleanReport,INDEXED,corner};
+import mopmesh::workgroup::arrangement::PIECES;
+import mopmesh::workgroup::boolean::{BooleanReport,INDEXED,RESOURCE,corner};
 import mopmesh::workgroup::selection::Selection;
-import mopmesh::workgroup::fusion::Result;
+import mopmesh::workgroup::fusion::{Result,prepare_pair};
+import nibe_gpu::spatial::bvh::BvhNode;
+import mopmesh::workgroup::solid::SolidReport;
+import mopmesh::workgroup::pair::PairJob;
+import mopmesh::workgroup::candidates::PairLimits;
+import mopmesh::workgroup::intersection::TriangleCut;
+import mopmesh::workgroup::verify_split::Neighbors;
 import mopmesh::workgroup::sparse_pair::{RetainedPair,retain_pair,select_retained,retained_corner};
 
 struct Previous {
@@ -73,5 +80,60 @@ fn donors(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
            any(bitcast<vec3u>(a.weights) != bitcast<vec3u>(b.weights)) {
             atomicAdd(&failures[i],1u);
         }
+    }
+}
+
+// The first operation may prepare, retain and consume a selection
+// within one caller dispatch. Classification scratch is dead after
+// prepare_pair and can be repurposed for both remaining calls.
+@group(0) @binding(0) var<storage,read> jobs: array<PairJob>;
+@group(0) @binding(4) var<storage,read> nodes: array<BvhNode>;
+@group(0) @binding(5) var<storage,read> checks: array<SolidReport>;
+@group(0) @binding(6) var<storage,read_write> ids: array<vec2u>;
+@group(0) @binding(7) var<storage,read_write> cuts: array<TriangleCut>;
+@group(0) @binding(9) var<storage,read_write> links: array<Neighbors>;
+@group(0) @binding(10) var<storage,read_write> labels: array<u32>;
+@group(0) @binding(11) var<storage,read_write> temp: array<atomic<u32>>;
+// Keep the first call at twenty storage bindings. One uniform holds
+// the two limits, operation and output capacity.
+@group(0) @binding(24) var<uniform> request: vec4u;
+
+@compute @workgroup_size(WORKGROUP_SIZE)
+fn start(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    let i = group.x;
+    let n = arrayLength(&jobs);
+    // Classification strides by the face allocation while retention
+    // strides by the scratch allocation. Never borrow a neighbor's
+    // scratch before that workgroup has finished classification.
+    let stride = arrayLength(&temp)/max(1u,n);
+    if n != arrayLength(&saved) || n != arrayLength(&outputs) ||
+       stride%PIECES != 0u || stride/PIECES != arrayLength(&faces)/max(1u,n) {
+        if ctx.index == 0u {
+            if i < arrayLength(&saved) {
+                var failed: RetainedPair;
+                failed.status = RESOURCE;
+                saved[i] = failed;
+            }
+            if i < arrayLength(&outputs) {
+                var rejected: BooleanReport;
+                rejected.status = RESOURCE;
+                rejected.operation = request.z;
+                rejected.capacity = request.w;
+                outputs[i] = rejected;
+            }
+            if i < arrayLength(&counts) { counts[i] = vec2u(); }
+        }
+        return;
+    }
+    if i >= n { return; }
+    let p = prepare_pair(i,&jobs,&surfaces,&triangles,&features,&nodes,&checks,
+        PairLimits(request.x,request.y),&ids,&cuts,&faces,&links,&labels,&temp,&sides,ctx);
+    let snapshot = retain_pair(i,n,p.classification,&surfaces,&triangles,
+        &features,&faces,&sides,&directory,&temp,ctx);
+    let mesh = select_retained(i,n,snapshot,&surfaces,&triangles,&features,
+        &directory,Selection(request.z,request.w),&origins,&temp,&positions,&indices,&counts,ctx);
+    if ctx.index == 0u {
+        saved[i] = snapshot;
+        outputs[i] = mesh;
     }
 }
