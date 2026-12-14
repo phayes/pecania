@@ -14,7 +14,7 @@ fn make(lab: &Lab, layout: SplitLayout, fast: bool, extra: &[&str]) -> Kernels {
 
 // Compare logical records. Verification owns every live neighbor
 // after handoff. Unused neighbors may still contain old table entries.
-fn run(lab: &Lab, k: &Kernels, pair: &Pair, cap: u32, inspect: bool) -> (f64, Vec<u32>) {
+pub(super) fn run(lab: &Lab, k: &Kernels, pair: &Pair, cap: u32, inspect: bool) -> (f64, Vec<u32>) {
     let start = Instant::now();
     let mut e = lab.d.create_command_encoder(&Default::default());
     let out = pair.encode(lab, k, &mut e, Op::Difference, cap, None);

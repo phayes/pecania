@@ -1,6 +1,8 @@
 // Exact arrangement and checked materialization of one source face.
 import nibe_gpu::geom::predicates::orient2d_grid;
 import super::layout::INVALID;
+@if(bench_team_ears)
+import super::team_slots::{reserve,PENDING};
 @if(boundary_order)
 import super::arrangement::order_points;
 @if(fine_cut_ranges)
@@ -503,7 +505,18 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     @if(ranked_ears)
     if !shared_cell {
         @if(bench_shared_trace) { out.reserved=3u; }
-        if paths(&p,&g,&cells,axis,sign,&direct) {
+        @if(bench_team_ears) {p.team=reserve(p.n);}
+        let walked=paths(&p,&g,&cells,axis,sign,&direct);
+        @if(bench_team_ears) if p.team {
+            // Even a declined walk is pending. Replay from immutable
+            // input if any guard failed before all rings were saved.
+            out.status=PENDING;
+            out.count=select(0u,direct.count,walked);
+            out.reserved=axis|(u32(sign<0i)<<2u);
+            for(var j=0u;j<out.count;j++){out.pieces[j]=direct.triangles[j];}
+            return out;
+        }
+        if walked {
             @if(bench_ranked_cost) if stop>=4u && stop<=7u {
                 out.reserved=direct.count;
                 if stop==7u {out.pieces=direct.triangles;}

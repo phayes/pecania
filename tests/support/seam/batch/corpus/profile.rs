@@ -2298,3 +2298,38 @@ fn contact_width_batches() {
     println!("RANK_ORDER,Verified");
     parallel::measure_batches(&[base, guarded], Mode::Verified);
 }
+
+#[test]
+#[ignore = "strict Metal, measure staged split at 256 lanes, changing only clipping for dense rows"]
+fn team_split() {
+    let base = &[
+        "width256",
+        "path_split",
+        "packed_split",
+        "fine_cut_ranges",
+        "ranked_ears",
+        "boundary_order",
+    ][..];
+    let subgroup = &[base, &["subgroups"]].concat()[..];
+    let dense = &[subgroup, &["bench_team_ears"]].concat()[..];
+    let medium = &[dense, &["bench_team_medium"]].concat()[..];
+    let many = &[dense, &["bench_team_small"]].concat()[..];
+    let rounds = &[many, &["bench_team_rounds"]].concat()[..];
+    let claim = &[many, &["bench_team_claim"]].concat()[..];
+    measure(
+        [
+            ("portable", Mode::Fast, base),
+            ("subgroups", Mode::Fast, subgroup),
+            ("dense", Mode::Fast, dense),
+            ("medium", Mode::Fast, medium),
+            ("fixed", Mode::Fast, many),
+            ("rounds", Mode::Fast, rounds),
+            ("claim", Mode::Fast, claim),
+            ("portable", Mode::Verified, base),
+            ("dense", Mode::Verified, dense),
+            ("medium", Mode::Verified, medium),
+        ],
+        &[],
+        false,
+    );
+}

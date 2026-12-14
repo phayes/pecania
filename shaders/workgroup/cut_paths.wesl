@@ -627,6 +627,21 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
             (*pieces).count+=size-2u;
             continue;
         }
+
+        @if(bench_team_ears) if (*p).team {
+            // Each original corner occurs once. Every added point,
+            // including each boundary endpoint, occurs twice. Keep
+            // the same child count check as the serial walk.
+            if cell.count+size>PIECES {return false;}
+            for(var j=0u;j<size;j++){
+                let u=cell.ring[j];
+                let info=u|((*p).masks[u]<<5u)|(size<<8u);
+                (*pieces).triangles[cell.count+j]=vec4u(info,(*p).required[u],vec2u(preview(grid,u)));
+            }
+            cell.count+=size;
+            (*pieces).count+=size-2u;
+            continue;
+        }
         @if(bench_cell_ears && !bench_ear_retry)
         if !fill_ears(p,grid,&cell,size) { return false; }
         @if(bench_ear_retry || ranked_ears) {
@@ -645,6 +660,11 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
     @if(bench_ranked_cost) {
         if (*g).stop==5u {return open==0u && (*pieces).count==expected;}
         if (*g).stop==6u {(*pieces).count=cell.count;return true;}
+    }
+    @if(bench_team_ears) if (*p).team {
+        if open!=0u || cell.count!=2u*n-3u || (*pieces).count!=expected {return false;}
+        (*pieces).count=cell.count;
+        return true;
     }
     @if(bench_survivors)
     if open != 0u || cell.count == 0u || cell.count+skipped != expected { return false; }

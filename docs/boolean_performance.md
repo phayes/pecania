@@ -3682,3 +3682,94 @@ buffer lifetime in any comparison to the fresh-call timings.
 The rate here uses existing bindings and amortizes repeated input
 access. No comparison to a CPU batch or guarantee for new shapes
 follows from this experiment.
+
+## Assign dense cut rings to 32-lane subgroups
+
+CGAL handles local face constraints, Manifold ranks ears in selected
+loops and Trueform tests each local triangulation before accepting it.
+Try a different work assignment with the existing ranked diagonals,
+using the lane rank and width checks in Nibe's subgroup collectives.
+This trial is for complete Fast and Verified pairs.
+
+Each lane gathers its rows as usual. On an eligible row reserve
+one entry in a 64-word [queue](../shaders/workgroup/team_slots.wesl).
+A missed reservation, partial subgroup, incompatible lane order or
+width other than 32 keeps the serial walk. Use the same ranked
+boundary and ring construction. The three original corners appear
+once each. Every added point appears twice including points on the
+boundary. The unpublished piece records need `2n − 3` entries.
+Keep a completely full source row on the original path, since its
+ring records would exceed the `2 × capacity − 5` piece allocation
+by two. Check the total child count even before passing the rings
+to a subgroup.
+
+The [team](../shaders/workgroup/team_ears.wesl) gives each lane
+one vertex of the current ring. Shuffle the neighbors, rank proposals,
+break ties in ring order and ballot the blockers. A doubtful sign,
+exhausted budget or invalid stored child sends the row back for
+an ordinary reconstruction from intact cuts. A successful group
+computes the serial order by ranking both result keys of every lane.
+Shuffle those records to the original owners. Only lane zero reads
+or writes the header, and each lane reads and writes only its own
+two temporary piece slots. All lanes may read immutable positions.
+Each task owns one row until publication. Workgroup storage barriers
+bracket the entire assignment loop.
+
+Charge 268 additional bytes per workgroup for 64 source IDs and
+three counters in the shader declarations. The direct static
+assignment strides over the queue by subgroup count. The rounds
+variant synchronizes after every group of assignments. The dynamic
+variant claims the next queue entry with one atomic increment and
+a broadcast from the first lane. No barrier between claims. Only
+compiled benchmark variants enable this schedule.
+
+The `team_trace` run on the bunny and teapot used 256 lanes and
+strict Metal. The diagnostic header counts visits and clipping steps
+for each assigned row. Active entries count live ring corners before
+each proposal. The denominator is 32 lanes times the number of
+proposals, including repeated attempts. This measures participation
+during clipping. It says nothing about hardware occupancy.
+
+| Minimum corners | Queued | Team finished | Lane replay | Live corner entries | Proposals | Participation |
+|---:|---:|---:|---:|---:|---:|---:|
+| 17 | 3 | 2 | 1 | 2,581 | 180 | 44.8% |
+| 13 | 6 | 4 | 2 | 2,897 | 235 | 38.5% |
+| 7 | 51 | 48 | 3 | 4,892 | 666 | 23.0% |
+
+At seven corners the fixed and synchronized queues assigned
+7, 7, 7, 6, 6, 6, 6 and 6 tasks to the eight subgroups. Dynamic
+claims assigned 8, 6, 8, 6, 6, 6, 5 and 6. All three runs returned
+the same participation counts. Row 571 reached the 80-proposal
+limit in every ordinary run, then finished on one lane. Forcing
+the queue down to one slot left two other eligible rows on their
+original lanes. A simulated unsupported lane order delegated no
+rows. Forcing a decline after ranking sent all three back to
+their lanes. All of these strict comparisons matched the live
+records of the ranked control for four outputs. The initial
+WESL parse caught a reserved identifier for the row header. All
+three scheduling variants passed the Naga check after renaming it.
+
+[`team_batches`](../tests/support/seam/batch/corpus/complete.rs)
+compares wide Fast subtraction at seven corners in the 17 real
+batches, then reverses operands and repeats. Check all live records
+on reused storage before timing. Include fresh pair and output
+buffers and a blocking read of reports and counts in every sample.
+Rotate and alternate order after two warmups. Sum equal-numbered
+samples over the 17 batches, then take the median and range of
+those eight totals in milliseconds. The last column counts batches
+with a lower median for dynamic claims than for the subgroup control
+without team clipping.
+
+| Operand order | Ranked | Fixed | Rounds | Claim | Claim wins vs ranked |
+|---|---:|---:|---:|---:|---:|
+| Original | 370.85 (369.41–371.35) | 429.01 (426.87–439.55) | 429.37 (428.32–432.52) | 427.86 (426.63–432.32) | 0/17 |
+| Reversed | 381.14 (378.10–385.42) | 439.85 (436.52–461.68) | 440.37 (437.41–458.68) | 436.98 (435.34–439.38) | 0/17 |
+
+Keep this schedule experimental. Dynamic claims took 15.4% longer
+than ranked in the original order and 14.7% longer with reversed
+operands. They lost all 34 batch comparisons. Moving eligible rings
+to a subgroup left the dense row on the serial retry path in the
+trace. The trace alone cannot assign a cause to the wall time.
+These results cover complete wide Fast subtraction. The separate
+`team_split`, `team_cost` and `team_pairs` timing harnesses remain
+unmeasured here. No production or one-shot schedule changed.

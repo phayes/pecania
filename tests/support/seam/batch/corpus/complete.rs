@@ -657,7 +657,11 @@ fn time_ranked(tag: &str, flags: &[&[&str]], common: &[&str]) {
     else {
         return;
     };
-    let lab = device();
+    let lab = if flags.iter().any(|f| f.contains(&"subgroups")) {
+        subgroup_device()
+    } else {
+        device()
+    };
     let timer = Timer::new(&lab.d);
     let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
     let case = Fixture {
@@ -1133,4 +1137,237 @@ fn ranked_declines() {
         }
     });
     println!("DECLINES,{failures},{}", cases.len());
+}
+
+#[test]
+#[ignore = "strict Metal, one subgroup per dense source row, queue and retry witnesses"]
+fn team_trace() {
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    let lab = subgroup_device();
+    let timer = Timer::new(&lab.d);
+    let layout = SplitLayout::Wide;
+    let jobs = [PairJob::new(0, 1, 1, 1)];
+    let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
+    let case = Fixture {
+        lab: &lab,
+        timer: &timer,
+        name: "teapot",
+        profile: Some(&shapes),
+        source: prepare(&lab, &shapes, &jobs),
+        cap: 4096,
+        layout,
+    };
+    let baseline = case.attempt(Mode::Fast, 4, true);
+    let stride = layout.face_bytes() as usize / 4;
+    for (extra, expected) in [
+        (&[][..], 3),
+        (&["bench_team_medium"][..], 6),
+        (&["bench_team_small"][..], 51),
+        (&["bench_team_small", "bench_team_rounds"][..], 51),
+        (&["bench_team_small", "bench_team_claim"][..], 51),
+        (&["bench_team_one"][..], 1),
+        (&["bench_team_wrong"][..], 0),
+        (&["bench_team_retry"][..], 3),
+    ] {
+        let flags = [
+            &[
+                "ranked_ears",
+                "boundary_order",
+                "local_links",
+                "fine_cut_ranges",
+                "subgroups",
+                "bench_team_ears",
+                "bench_team_trace",
+            ][..],
+            extra,
+        ]
+        .concat();
+        let k = Kernels::with_features(&lab, layout, true, 256, &flags);
+        let pair = Pair::new(&lab, &case.source, &jobs, layout);
+        let mut e = lab.d.create_command_encoder(&Default::default());
+        let out = pair.encode(&lab, &k, &mut e, Op::Difference, 4096, None);
+        let raw = app::finish(&lab.d, &lab.q, e, &[&out.reports, &pair.bindings[8]]);
+        assert_eq!(raw[53], 2);
+        let rows = &raw[RESULT..];
+        let mut visits = [0usize; 3];
+        let mut teams = [0u32; 8];
+        let (mut used, mut steps) = (0, 0);
+        for row in rows.chunks_exact(stride) {
+            let word = row[stride - 1];
+            visits[(word & 3) as usize] += 1;
+            if word != 0 {
+                teams[((word >> 2) & 63) as usize] += 1;
+                steps += (word >> 8) & 255;
+                used += word >> 16;
+            }
+        }
+        let dense = rows[572 * stride - 1];
+        println!("TEAM_TRACE,{extra:?},{visits:?},{dense},{teams:?},{used},{steps}");
+        assert_eq!(visits[1] + visits[2], expected);
+        if extra.contains(&"bench_team_retry") {
+            assert_eq!(visits[2], 3);
+        }
+        trial(&k, &case, 4, &baseline, true);
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, fused ranked ear clipping in subgroups of 32"]
+fn team_cost() {
+    compare_ranked(
+        "TEAM_COST",
+        &[
+            &[],
+            &["subgroups"],
+            &["subgroups", "bench_team_ears"],
+            &["subgroups", "bench_team_ears", "bench_team_medium"],
+            &["subgroups", "bench_team_ears", "bench_team_small"],
+            &[
+                "subgroups",
+                "bench_team_ears",
+                "bench_team_small",
+                "bench_team_rounds",
+            ],
+            &[
+                "subgroups",
+                "bench_team_ears",
+                "bench_team_small",
+                "bench_team_claim",
+            ],
+        ],
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, compare live subgroup ears and portable ranked subdivision"]
+fn team_pairs() {
+    for mode in [Mode::Fast, Mode::Verified] {
+        let flags = &[
+            "ranked_ears",
+            "boundary_order",
+            "local_links",
+            "fine_cut_ranges",
+            "subgroups",
+            "bench_team_ears",
+            "bench_team_small",
+            "bench_team_claim",
+        ];
+        compare_mode_batches(flags, mode);
+    }
+}
+
+#[test]
+fn team_link() {
+    for extra in [
+        &[][..],
+        &["bench_team_rounds"][..],
+        &["bench_team_claim"][..],
+    ] {
+        let flags = [
+            &[
+                "fused_boolean",
+                "deferred_quality",
+                "packed_split",
+                "path_split",
+                "wide_split",
+                "subgroups",
+                "bench_team_ears",
+                "bench_team_small",
+                "ranked_ears",
+                "boundary_order",
+                "fine_cut_ranges",
+                "local_links",
+            ][..],
+            extra,
+        ]
+        .concat();
+        let code = app::shader_features(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/examples/shaders"),
+            "workgroup_fused",
+            &flags,
+        );
+        let ir = naga::front::wgsl::parse_str(&code)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&ir)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, measure subgroup assignments on mixed batches with both operand orders"]
+fn team_batches() {
+    use super::super::super::super::differences::{corpus_cases, for_batches};
+    if std::env::var_os("MOPMESH_CORPUS").is_none() {
+        return;
+    }
+    let cases = corpus_cases();
+    assert_eq!(cases.len(), 134);
+    let lab = subgroup_device();
+    let layout = SplitLayout::Wide;
+    let common = &[
+        "subgroups",
+        "ranked_ears",
+        "boundary_order",
+        "fine_cut_ranges",
+        "local_links",
+    ][..];
+    let team = &["bench_team_ears", "bench_team_small"][..];
+    let flags = [
+        vec![],
+        team.to_vec(),
+        [team, &["bench_team_rounds"]].concat(),
+        [team, &["bench_team_claim"]].concat(),
+    ];
+    let kernels = flags
+        .map(|extra| Kernels::with_features(&lab, layout, true, 256, &[common, &extra].concat()));
+    for_batches(&cases, |batch, chunk, boxes, shapes, jobs| {
+        if boxes {
+            return;
+        }
+        let mut src = prepare(&lab, &shapes, &jobs);
+        src.candidates = chunk.iter().map(|c| c.2).max().unwrap();
+        let cap = src.slots + 4096;
+        for reverse in [false, true] {
+            let order = if reverse {
+                (0..jobs.len() as u32)
+                    .map(|j| PairJob::new(2 * j + 1, 2 * j, 1, 1))
+                    .collect()
+            } else {
+                jobs.clone()
+            };
+            let fresh = || Pair::new(&lab, &src, &order, layout);
+            let op = Op::Difference;
+            let p = fresh();
+            let want = super::tables::run(&lab, &kernels[0], &p, cap, true).1;
+            for k in &kernels[1..] {
+                let got = super::tables::run(&lab, k, &p, cap, true).1;
+                assert!(got == want, "batch {batch}, reversed {reverse}");
+            }
+
+            for turn in 0..10 {
+                for j in 0..4 {
+                    let i = (j + turn / 2) % 4;
+                    let i = if turn % 2 == 0 { i } else { 3 - i };
+                    let start = Instant::now();
+                    let pair = fresh();
+                    let mut e = lab.d.create_command_encoder(&Default::default());
+                    let out = pair.encode(&lab, &kernels[i], &mut e, op, cap, None);
+                    let raw = app::finish(&lab.d, &lab.q, e, &[&out.reports, &out.counts]);
+                    let ms = start.elapsed().as_secs_f64() * 1000.;
+                    assert_eq!(raw, want[..jobs.len() * (RESULT + 2)]);
+                    if turn >= 2 {
+                        println!("TEAM_BATCH,{reverse},{batch},{i},{turn},{ms:.6}");
+                    }
+                }
+            }
+        }
+    });
 }

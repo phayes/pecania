@@ -17,6 +17,10 @@ import super::prepared::{Prepared,FaceFeatures};
 import super::projection::Surface;
 import super::pair::{PairJob,PairReport,Reports,Candidates,pair_current,INTERSECTIONS};
 import super::cuts::Cuts;
+@if(bench_team_ears)
+import super::team_slots::{begin,identify,submitted,lookup,PENDING};
+@if(bench_team_ears)
+import super::team_ears::finish;
 @if(bench_width_hint || compact_first)
 import super::arrangement::WIDE_VERTICES;
 import super::split_face::{FaceSplit,SPLIT_OK,split_face};
@@ -365,6 +369,7 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
     @if(bench_face_bands)
     let packed_lane = distribute_faces(out.faces_a,select(0u,out.faces_a+out.faces_b,out.status==SPLIT),pair,ids,cuts,ctx);
     @if(!bench_face_bands) let packed_lane = ctx.index;
+    @if(bench_team_ears) {begin(ctx);}
     var first = INVALID;
     @if(bench_four_audit || bench_edge_audit) var rank_failure=INVALID;
     @if(bench_width_hint || compact_first) var veto=0u;
@@ -419,6 +424,7 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
             }
             let face = select(i,i-a.faces,side != 0u);
             let row = select(a.base,b.base,side != 0u)+face;
+            @if(bench_team_ears) {identify(i);}
             @if(bench_linear_scan)
             let f = split_face(side,face,(*triangles)[row],(*features)[row],r,ids,cuts);
             @if(fine_cut_ranges)
@@ -428,6 +434,7 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
                                  atomicLoad(&buckets[split_base+i%bins]));
             @if(fine_cut_ranges) { detail=0u; }
             (*output)[out.base+i] = f;
+            @if(bench_team_ears) if f.status==PENDING {continue;}
             if f.status != SPLIT_OK {
                 @if(bench_four_audit || bench_edge_audit)
                 if f.status==7u { rank_failure=min(rank_failure,i); }
@@ -449,6 +456,38 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
             }
             if side == 0u { out.pieces_a += f.count; }
             else { out.pieces_b += f.count; }
+        }
+    }
+    @if(bench_team_ears) {
+        let entered=submitted(ctx.index);
+        if entered!=0u {
+            // All teams consume disjoint, uncommitted ring records.
+            // Any decline replays just that row on a single lane.
+            storageBarrier();
+            finish(out.base,output,entered,ctx);
+            let i=lookup(ctx.index);
+            if i!=INVALID {
+                let slot=out.base+i;
+                let side=u32(i>=out.faces_a);
+                if (*output)[slot].status==PENDING {
+                    let a=(*surfaces)[pair.job.a].capture;
+                    let b=(*surfaces)[pair.job.b].capture;
+                    let face=select(i,i-out.faces_a,side!=0u);
+                    let row=select(a.base,b.base,side!=0u)+face;
+                    let bins=select(1024u,512u,queued);
+                    detail=select(0u,bank(split_base,i),detailed);
+                    let restored=split_blocks(side,face,(*triangles)[row],(*features)[row],
+                        pair,ids,cuts,atomicLoad(&buckets[split_base+i%bins]));
+                    detail=0u;
+                    @if(bench_team_trace) let stats=(*output)[slot].reserved;
+                    (*output)[slot]=restored;
+                    @if(bench_team_trace) {(*output)[slot].reserved=stats;}
+                }
+                let status=(*output)[slot].status;
+                if status!=SPLIT_OK {first=min(first,8u*i+status);}
+                else if side==0u {out.pieces_a+=(*output)[slot].count;}
+                else {out.pieces_b+=(*output)[slot].count;}
+            }
         }
     }
     // Even the last split_blocks lookup must finish before the
