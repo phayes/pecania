@@ -333,6 +333,12 @@ fn blocker(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>,
     return 32u;
 }
 
+@if(bench_four_fault && !bench_four_audit)
+const_assert false;
+
+@if((bench_four_scores && !ranked_ears && (!bench_cell_ears || bench_first_ear || !bench_ear_both)) || ((bench_four_finish || bench_four_audit) && !bench_four_scores))
+const_assert false;
+
 @if((bench_cell_ears && !bench_first_ear) || ranked_ears)
 fn ear_priority(grid: ptr<function,TurnGrid>, cell: ptr<function,Cell>,
                 a: u32,b: u32,c: u32) -> f32 {
@@ -361,6 +367,52 @@ fn fill_ears(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>,
         @if(bench_ear_both || ranked_ears) if count == 4u { dirty = bits; }
         dirty &= bits;
         ready |= dirty;
+        @if(bench_four_scores)
+        if count==4u {
+            // Opposite tips describe the same two children. The
+            // priority is invariant to cyclic permutations because the
+            // determinant and squared lengths are exact small integers.
+            let a=firstTrailingBit(bits);
+            let b=after(bits,a);
+            let c=after(bits,b);
+            let d=after(bits,c);
+            let ac=min(ear_priority(grid,cell,d,a,b),ear_priority(grid,cell,b,c,d));
+            let bd=min(ear_priority(grid,cell,a,b,c),ear_priority(grid,cell,c,d,a));
+            priorities[a]=ac;
+            priorities[c]=ac;
+            priorities[b]=bd;
+            priorities[d]=bd;
+            @if(bench_four_audit) {
+                @if(bench_four_fault) {priorities[a]=2.0;}
+                var rest=bits;
+                while rest!=0u {
+                    let v=firstTrailingBit(rest);
+                    rest&=rest-1u;
+                    let u=before(bits,v);
+                    let w=after(bits,v);
+                    if priorities[v]!=min(ear_priority(grid,cell,u,v,w),
+                                            ear_priority(grid,cell,u,w,after(bits,w))) {
+                        (*p).rank_mismatch=true;
+                        return false;
+                    }
+                }
+            }
+            @if(bench_four_finish) {
+                // Ties go to the first live tip, just like the full
+                // scan. Strict opposite sides exclude any blocker.
+                let i=(*cell).ring[select(d,a,bd>ac)];
+                let j=(*cell).ring[select(a,b,bd>ac)];
+                let k=(*cell).ring[select(b,c,bd>ac)];
+                let l=(*cell).ring[select(c,d,bd>ac)];
+                if turn(p,grid,cell,i,j,k)>0i && turn(p,grid,cell,i,k,l)>0i {
+                    if !append(cell,i,j,k) {return false;}
+                    // The final triangle starts with the least live bit.
+                    if bd>ac {return append(cell,i,k,l);}
+                    return append(cell,k,l,i);
+                }
+            }
+            dirty=0u;
+        }
         @if(!bench_first_ear)
         while dirty != 0u {
             let i = firstTrailingBit(dirty);

@@ -643,6 +643,7 @@ fn selection_record(
     let mut repaired = 0;
     for (i, r) in reports.as_chunks::<RESULT>().0.iter().enumerate() {
         assert_ne!(r[36], 1);
+        assert_ne!(r[28], 7, "split audit failed at row {}", r[27]);
         let count = &counts[2 * i..][..2];
         if r[53] != 2 {
             assert_eq!(count, [0, 0]);
@@ -1229,4 +1230,150 @@ fn component_batches() {
     ]
     .concat();
     selected_batches("COMPONENT_BATCH", &flags);
+}
+
+#[test]
+#[ignore = "strict Metal, exact symmetry of the final two ear scores"]
+fn four_choices() {
+    for (tag, extra) in [
+        ("CONTROL", &[][..]),
+        ("PAIR", &["bench_four_scores"][..]),
+        ("FINISH", &["bench_four_scores", "bench_four_finish"][..]),
+    ] {
+        let flags = [
+            RETRY,
+            &[
+                "subgroups",
+                "bench_cache_rounding",
+                "bench_edge_order",
+                "fine_cut_ranges",
+            ][..],
+            extra,
+        ]
+        .concat();
+        compare_selected(&format!("EARLY_FOUR_{tag}"), &flags);
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, compare both legal diagonals and the full priority scan"]
+fn four_batches() {
+    compare_selection_rows(
+        "quad",
+        &[
+            &["bench_four_scores", "bench_four_audit"],
+            &["bench_four_scores", "bench_four_finish", "bench_four_audit"],
+            &[
+                "bench_four_scores",
+                "bench_four_finish",
+                "subgroups",
+                "bench_cache_rounding",
+                "bench_edge_order",
+                "fine_cut_ranges",
+            ],
+        ],
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, rank both diagonals together for all four selections"]
+fn four_complete() {
+    super::complete::compare_ranked(
+        "PAIR_QUAD",
+        &[
+            &[],
+            &["bench_four_scores"],
+            &["bench_four_scores", "bench_four_finish"],
+        ],
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, check quadrilateral priority symmetry against full staged outputs"]
+fn four_pairs() {
+    for mode in [Mode::Fast, Mode::Verified] {
+        compare_mode_batches(
+            &[
+                "local_links",
+                "ranked_ears",
+                "fine_cut_ranges",
+                "bench_four_scores",
+                "bench_four_finish",
+                "bench_four_audit",
+            ],
+            mode,
+        );
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, exact decisions on ties and blocked first tips"]
+fn four_ties() {
+    let lab = device();
+    for opts in [
+        &[][..],
+        &["bench_four_scores", "bench_four_finish", "bench_four_audit"][..],
+    ] {
+        let flags = [
+            &[
+                "ranked_ears",
+                "path_split",
+                "deferred_quality",
+                "packed_split",
+            ][..],
+            opts,
+        ]
+        .concat();
+        let src = app::shader_features(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shaders"),
+            "flat_quad",
+            &flags,
+        );
+        let module = lab.d.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("quad tie"),
+            source: wgpu::ShaderSource::Wgsl(src.into()),
+        });
+        let out = buffer(&lab, 32);
+        let mut e = lab.d.create_command_encoder(&Default::default());
+        app::Kernel::new(&lab.d, &module, "quadrilaterals", None)
+            .bind(&[(0, &out)])
+            .encode(&mut e, 8);
+        let got = app::finish(&lab.d, &lab.q, e, &[&out]);
+        // Square tip 0 only touches 3 and 5. The notch forces edge 0–4.
+        assert_eq!(got, [0b101001, 0b111001].repeat(4));
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, rank errors outrank ordinary declines in both selectors"]
+fn four_audit_failure() {
+    let lab = device();
+    let shapes = [
+        Shape::default().block([8.; 3], [10.; 3], false),
+        Shape::default().block([8.3125, 8.8125, 9.3125], [11.25, 11.625, 10.875], false),
+    ];
+    let jobs = [PairJob::new(0, 1, 1, 1)];
+    let src = prepare(&lab, &shapes, &jobs);
+    let layout = SplitLayout::Compact;
+    let p = Pair::new(&lab, &src, &jobs, layout);
+    for early in [false, true] {
+        let flags = &["bench_four_scores", "bench_four_audit", "bench_four_fault"];
+        let k = if early {
+            selected(&lab, layout, &[RETRY, flags].concat())
+        } else {
+            Kernels::with_features(
+                &lab,
+                layout,
+                true,
+                256,
+                &[&["local_links", "ranked_ears"][..], flags].concat(),
+            )
+        };
+        let mut e = lab.d.create_command_encoder(&Default::default());
+        let out = p.encode(&lab, &k, &mut e, Op::Union, 96, None);
+        let r = app::finish(&lab.d, &lab.q, e, &[&out.reports, &out.counts]);
+        assert_eq!([r[20], r[28]], [6, 7], "{early} {r:?}");
+        assert_ne!(r[53], 2);
+        assert_eq!(&r[RESULT..], &[0, 0]);
+    }
 }

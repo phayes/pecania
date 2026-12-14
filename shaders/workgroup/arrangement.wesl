@@ -35,6 +35,7 @@ public struct Patch {
     @if(bench_survivors) selected: array<u32,VERTICES>,
     @if(bench_first_only) labels: u32,
     @if(bench_ear_retry || ranked_ears) original_order: bool,
+    @if(bench_four_audit) rank_mismatch: bool,
     @if(bench_cache_rounding) endpoint: array<u32,VERTICES>,
 }
 

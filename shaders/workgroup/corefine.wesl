@@ -18,7 +18,7 @@ import super::cuts::Cuts;
 @if(bench_width_hint || compact_first)
 import super::arrangement::WIDE_VERTICES;
 import super::split_face::{FaceSplit,SPLIT_OK,split_face};
-@if(bench_width_hint || compact_first || retry_dense)
+@if(bench_width_hint || compact_first || retry_dense || bench_four_fault)
 import super::split_face::{TOO_DENSE,BAD_CONSTRAINT};
 @if(!bench_linear_scan)
 import super::split_face::{block_stride,split_blocks};
@@ -358,6 +358,7 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
     let packed_lane = distribute_faces(out.faces_a,select(0u,out.faces_a+out.faces_b,out.status==SPLIT),pair,ids,cuts,ctx);
     @if(!bench_face_bands) let packed_lane = ctx.index;
     var first = INVALID;
+    @if(bench_four_audit || bench_edge_audit) var rank_failure=INVALID;
     @if(bench_width_hint || compact_first) var veto=0u;
     @if(retry_dense) var prefix = true;
     if out.status == SPLIT {
@@ -420,6 +421,8 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
             @if(fine_cut_ranges) { detail=0u; }
             (*output)[out.base+i] = f;
             if f.status != SPLIT_OK {
+                @if(bench_four_audit || bench_edge_audit)
+                if f.status==7u { rank_failure=min(rank_failure,i); }
                 @if(bench_split_trace)
                 { first = min(first,8u*i+f.status); }
                 @if(!bench_split_trace)
@@ -446,7 +449,17 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
         if !atomic_scratch_release(region,ctx) { out.status = RESOURCE; }
     }
     @if(bench_width_hint || compact_first) let vetoes=reduce_sum_u32(veto,ctx);
+    // Force an ordinary failure in opposition to a real audit error.
+    @if(bench_four_fault) if ctx.index==0u {first=BAD_CONSTRAINT;}
+    @if(!bench_four_audit && !bench_edge_audit)
     let failed = reduce_min_u32(first,ctx);
+    @if(bench_four_audit || bench_edge_audit)
+    var failed = reduce_min_u32(first,ctx);
+    @if(bench_four_audit || bench_edge_audit) {
+        // Surface a diagnostic even if another lane refused earlier.
+        let mismatch=reduce_min_u32(rank_failure,ctx);
+        if mismatch!=INVALID { failed=8u*mismatch+7u; }
+    }
     let na = reduce_sum_u32(out.pieces_a,ctx);
     let nb = reduce_sum_u32(out.pieces_b,ctx);
     let missing = scratch_max_missing(ctx);

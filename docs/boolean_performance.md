@@ -2393,3 +2393,64 @@ extra component needs seeding. Two 16-sample subtraction runs with
 256 lanes, subgroups, fine cut ranges and cached rounding cost
 5.70 and 5.75 ms without the probes and 5.95 and 5.81 with them.
 This is a coverage experiment. Keep it out of the default pipeline.
+
+## Score a four-corner remainder once per diagonal
+
+Manifold treats quadrilaterals separately during face assembly.
+CGAL triangulates individual constrained faces. Trueform keeps
+flips local to eligible unconstrained edges. Here the last four
+vertices in any ranked ring present two possible diagonals.
+Score each pair of children once. Opposite tips have the same
+minimum score. Cyclic rotation preserves the determinant and
+the three squared lengths. All integer intermediates are bounded
+by twice 32,767 squared. The floating division and tie rule stay
+the same as in the four-tip scan.
+
+With `bench_four_scores` give both tips the same priority and
+keep the usual blocker tests. With `bench_four_finish` also try
+the higher-ranked pair immediately, preferring the first tip
+on a tie. Two strictly positive turns put the other vertex on
+the opposite side of the proposed diagonal. If either test
+fails, run the full blocker and tip scan. Never use approximate
+scores alone to decide orientation or inclusion.
+
+Use `profile::fusion::early::four_` to check both the one-shot and
+complete-pair schedules. The audit recomputes all four priorities
+using the original tip order. A discrepancy must escape the local
+rebuild as a failure.
+
+Sixteen measured trials per cell on the locked pair with wide rows.
+The one-shot columns use 256 lanes with subgroups, cached rounding,
+boundary ordering and fine cut ranges. The complete fused rows
+use portable collectives, ranked ears and the same fine ranges.
+All entries are milliseconds.
+
+| Schedule | Full tip scan | Paired scores | Also finish directly |
+|---|---:|---:|---:|
+| Experimental one-shot A minus B | 5.51 (5.30–6.30) | 5.65 (5.18–6.11) | 5.47 (5.24–5.87) |
+| Fused Fast one | 8.89 (8.60–9.74) | 8.80 (8.64–9.65) | 8.88 (8.65–9.28) |
+| Fused Fast four | 9.86 | 9.81 | 9.80 |
+| Fused Verified one | 15.81 (15.55–17.77) | 15.73 (15.38–16.11) | 15.93 (15.68–16.38) |
+| Fused Verified four | 16.69 | 16.68 | 16.87 |
+
+In the first block, pairing scores took 8.89 ms vs 8.89 for Fast,
+and 15.86 vs 15.81 for Verified. Leave these variants diagnostic.
+The measured advantage is too small to distinguish from variation.
+
+The two audited one-shot variants and the unaudited direct finish
+matched all 304 compact and 372 wide results and the other 232 and
+164 refusals respectively. The 128 small-box selections per layout
+matched as well. The complete comparison checked each fused audit
+against the staged ranked path on all 134 placements and 32 boxes
+in both layouts and verification modes.
+
+A separate test uses a square and a concave notch with all four
+corners in one production preview cell. The priorities tie but the
+notch blocks the first diagonal. Two other quadrilaterals use
+distinct cells and prefer opposite diagonals. Both windings agreed
+with the original full scan in all eight cases.
+
+Injecting an impossible score of 2 produced diagnostic reason 7
+in both selection schedules. That error took precedence over a
+simultaneous ordinary split failure and both output counts stayed
+zero. As usual the diagnostic requires sufficient workgroup scratch.

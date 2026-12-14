@@ -873,8 +873,15 @@ fn compare_mode_batches(flags: &[&str], mode: Mode) {
         for_batches(&cases, |id, chunk, boxes, shapes, jobs| {
             let mut src = prepare(&lab, &shapes, &jobs);
             src.candidates = chunk.iter().map(|x| x.2).max().unwrap();
-            let (_, reference) =
-                parallel::batch_mode(&lab, &timer, &src, &jobs, layout, true, mode);
+            let order = if flags.contains(&"ranked_ears") {
+                BooleanTriangulation::Ranked
+            } else {
+                BooleanTriangulation::Lexicographic
+            };
+            let staged = |inspect| {
+                parallel::batch_order(&lab, &timer, &src, &jobs, layout, inspect, (mode, order))
+            };
+            let (_, reference) = staged(true);
             let run = |inspect| {
                 let start = Instant::now();
                 let pair = Pair::new(&lab, &src, &jobs, layout);
@@ -949,15 +956,14 @@ fn compare_mode_batches(flags: &[&str], mode: Mode) {
             run(true);
             // Auditing recomputes every consumed cache entry. Only
             // time the variants intended to remove work.
-            if flags.contains(&"bench_cache_audit") {
+            if flags.contains(&"bench_cache_audit")
+                || flags.contains(&"bench_four_audit")
+                || flags.contains(&"bench_edge_audit")
+            {
                 return;
             }
             for round in 0..if boxes { 12 } else { 2 } {
-                let staged = || {
-                    parallel::batch_mode(&lab, &timer, &src, &jobs, layout, false, mode)
-                        .0
-                        .wall
-                };
+                let staged = || staged(false).0.wall;
                 let (a, b) = if (round + id) % 2 == 0 {
                     (staged(), run(false))
                 } else {

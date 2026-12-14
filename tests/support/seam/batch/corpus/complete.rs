@@ -644,3 +644,55 @@ fn large_compact_pair() {
         trial(&k, &case, 4, &checks[1], true);
     }
 }
+
+pub(super) fn compare_ranked(tag: &str, flags: &[&[&str]]) {
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    let lab = device();
+    let timer = Timer::new(&lab.d);
+    let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
+    let case = Fixture {
+        lab: &lab,
+        timer: &timer,
+        name: "teapot",
+        profile: Some(&shapes),
+        source: prepare(&lab, &shapes, &[PairJob::new(0, 1, 1, 1)]),
+        cap: 4096,
+        layout: SplitLayout::Wide,
+    };
+    for mode in [Mode::Fast, Mode::Verified] {
+        let expected = case.attempt(mode, 4, true);
+        let make = |extra: &[&str]| {
+            Kernels::with_features(
+                &lab,
+                case.layout,
+                mode == Mode::Fast,
+                256,
+                &[
+                    &["local_links", "ranked_ears", "fine_cut_ranges"][..],
+                    extra,
+                ]
+                .concat(),
+            )
+        };
+        let variants = flags.iter().map(|extra| make(extra)).collect::<Vec<_>>();
+        let n = variants.len();
+        for k in &variants {
+            trial(k, &case, 4, &expected, true);
+        }
+        for round in 0..20 {
+            for j in 0..2 * n {
+                let i = (round + j) % (2 * n);
+                let i = if round < 10 { i } else { 2 * n - 1 - i };
+                let count = if i < n { 1 } else { 4 };
+                let elapsed = trial(&variants[i % n], &case, count, &expected, false);
+                if round % 10 >= 2 {
+                    println!("{tag},{mode:?},{},{count},{round},{elapsed:.6}", i % n);
+                }
+            }
+        }
+    }
+}

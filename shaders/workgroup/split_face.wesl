@@ -501,6 +501,9 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     }
     @if(ranked_ears) let ready = p.original_order && paths(&p,&g,&cells,axis,sign,&direct);
     @if(path_split && !ranked_ears) let ready = !shared_cell && paths(&p,&g,&cells,axis,sign,&direct);
+    // An audit disagreement must escape any fallback, including
+    // the benchmark that keeps only the selected cells.
+    @if(bench_four_audit) if p.rank_mismatch {return failed(7u);}
     @if(bench_gap_check) if cells.stats.z != 0u { return failed(BAD_CONSTRAINT); }
     @if(!path_split) let expected = arrange_grid(&p,axis,&g,&cells);
     @if(bench_fine_audit && bench_paths_only) if cells.mismatch { return failed(7u); }
