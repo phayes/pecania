@@ -55,7 +55,9 @@ the two faces suffice. A finer power-of-two unit on any axis is fine
 as long as every coordinate still fits. Do not compare results from
 different frames. A refusal invalidates the whole dependent operation.
 
-There is no snapping or tolerance. Each zero or normal f32 input has
+This exact intersection primitive never snaps its inputs. The higher-level
+[Boolean precision policy](boolean_precision.md) governs what construction
+may do with the resulting events. Each zero or normal f32 input has
 magnitude at most 2³⁰ and its magnitude in grid units must be strictly
 less than 2³¹. Check that the full span on each axis in every test
 fits i32 before taking differences. Non-finite, subnormal, invalid or

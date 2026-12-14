@@ -1,7 +1,8 @@
 # Bounded changes to direct mesh cuts
 
 This is the [3.6d experiment](roadmap_mopmesh_sdf.md#tolerance-aware-direct-booleans).
-The library still targets the exact cut. The [trial code](../tests/support/tolerance.rs)
+The exact cut was the control here. See [3.8 working precision](boolean_precision.md)
+for the current decision. The [trial code](../tests/support/tolerance.rs)
 constructs a few specific fixtures from supplied dimensions. It does
 not infer a tolerance from arbitrary input triangles.
 

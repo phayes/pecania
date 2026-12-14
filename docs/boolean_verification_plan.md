@@ -235,7 +235,9 @@ path**. They need their own evidence before any public option.
    [CGAL's iterative snap rounding](https://www.cgal.org/2025/06/13/autorefine-and-snap/)
    illustrates a [bounded repair attempt](https://doc.cgal.org/latest/PMP_Boolean_operations/group__PMP__corefinement__grp.html).
    A watertight repair can still erase the requested hole.
-3. **Permitted drift.** Zero allowance retains the original exact target.
+3. **Permitted drift.** In this 3.6i proposal zero allowance retained
+   the original exact target. [3.8](boolean_precision.md) permits
+   automatic `f32` repairs at zero extra tolerance.
    Test seam simplification and snapping only under the [two experimental
    controls](roadmap_mopmesh_sdf.md#tolerance-aware-direct-booleans).
    Bound surface drift and changed membership against the reference result

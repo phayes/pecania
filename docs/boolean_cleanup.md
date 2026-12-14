@@ -4,11 +4,13 @@ For the acceleration path see [early snapping and seam matching](boolean_matchin
 This page covers the separate, later cleanup on a selected boundary.
 As of 3.6l, this pass only contracts edges to existing endpoints. The
 snap radius moved out of `BooleanCleanup` into the second argument to
-`match_seams`. Omit it from late cleanup. A plain `construct` skips cleanup.
+`match_seams`. Omit it from late cleanup. A plain `construct` skips
+this optional pass. Its zero settings do not disable the
+[automatic precision repair planned for 3.8](boolean_precision.md).
 
 Use this option to remove short cuts and reduce seam detail before
-building and checking the result. The default [Boolean](mesh_booleans.md)
-continues to use the unmodified selected triangles.
+building and checking the result. The 3.7 [Boolean](mesh_booleans.md)
+uses unmodified selected triangles by default.
 
 ```rust
 use mopmesh::workgroup::{BooleanOp, gpu::BooleanCleanup};

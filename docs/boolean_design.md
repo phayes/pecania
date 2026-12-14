@@ -89,6 +89,10 @@ requires the neighbor search.
 
 ## Allow seam motion
 
+The following measurements used the 3.7 control without automatic
+repair. [Phase 3.8](boolean_precision.md) allows precision-scale
+changes even with no additional seam cleanup.
+
 On the bunny and cable cut (452 and 140 vertices), zero motion returned
 1,340 faces and failed only quality. Allowing `1/4096` in model units
 at extent 3 collapsed one edge. The result had 1,338 faces and passed

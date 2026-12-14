@@ -3,6 +3,9 @@
 A Boolean returns an [indexed mesh](mesh_booleans.md#use-the-indexed-mesh).
 Use the construction report to decide whether the buffers contain a result.
 You can render, edit or discard it without allocating validation scratch.
+Checks use the stored geometry. A [precision-scale change](boolean_precision.md)
+can close a gap and still pass every check. Test the intended region
+separately when the distinction matters.
 To check selected properties on the unchanged result, record a pass.
 
 ```rust

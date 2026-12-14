@@ -81,9 +81,16 @@ Keep `wide_split` consistent across every consumer when using wide rows.
 
 A positive tolerance requests one round of short-edge cleanup after
 selection. It limits eligible seam edge length in mesh units. Zero
-disables motion. The supported positive range is 2⁻³⁰ through 2³⁰.
+skips this optional pass. The supported positive range is 2⁻³⁰ through 2³⁰.
 Use `construct_with_attributes` to protect materials, normals and UVs.
 The distance limits local edits and gives no global region error bound.
+
+**Zero means no extra cleanup.** The [3.8 precision policy](boolean_precision.md)
+allows automatic repair at `f32` resolution, including resolution of
+near-coincident surfaces and collapse of tiny seam features. Avoid
+relying on bitwise preservation or the survival of sub-resolution gaps.
+The current 3.7 implementation can still refuse cases that will be
+eligible for this repair.
 
 The lower-level `cuts.corefine(source_capacity)` checks the altitude of
 every triangle on both sides of the split. A skinny child that would
@@ -101,8 +108,9 @@ Use `SplitLayout::Wide` if you can afford [32-corner rows](boolean_width.md).
 Both choices keep the same intersections, greedy repair, rounding,
 stored orientation checks, geometric contacts, neighbor links and
 classifier. They use fixed rows and a scan, even on a runtime configured
-for adaptive BVH traversal. There is no automatic retry or permission
-to move a point. A verified split using this path may contain pieces
+for adaptive BVH traversal. In 3.7 this split has no automatic retry
+or point motion. See the [3.8 precision decision](boolean_precision.md)
+for planned changes. A verified split using this path may contain pieces
 without a usable projection frame. Use the original face and weights
 for attribute transfer. A selected sliver may still lead to
 `Resource` with solid code 4 when capture fails.
@@ -210,7 +218,7 @@ checks.encode(&mut encoder);
 
 The caller decides whether to accept the new result. Check construction
 and the requested verdicts again. The [tested example](../tests/support/seam/batch/corpus/design.rs)
-uses the original cuts, verified wide rows and zero motion. A quality
+used the original cuts, verified wide rows and no optional cleanup. A quality
 failure on an already indexed mesh may call for a different decision,
 such as retaining it for display or authorizing a short seam collapse.
 

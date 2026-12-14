@@ -1098,10 +1098,16 @@ independent fragment contact tests and can select an incorrect region.
 To save work on unchanged triangles while retaining the checks, use
 `Runtime::with_contact_reuse`. See [timings and limits](docs/boolean_design.md).
 
+Treat `tolerance: 0.0` as the default precision of a GPU mesh. The
+[Boolean precision decision](docs/boolean_precision.md) allows local
+`f32` repairs even at zero. Very small gaps and slivers may disappear.
+The 3.7 implementation currently skips optional cleanup at zero. Automatic
+precision repair is planned for 3.8.
+
 If both meshes have edges near the crossing, try
 [`match_seams`](docs/boolean_matching.md) on the unencoded intersection
 plan. It can move vertices within a tolerance, match unequal loops and
-skip general cutting. A rejected match uses the ordinary exact path.
+skip general cutting. A rejected match uses the ordinary cut path.
 For optional edits after selection, see [Boolean cleanup](docs/boolean_cleanup.md).
 
 ### Extract a solid from scalar samples

@@ -12,7 +12,9 @@ follow 3.5c and precede [Checkpoint B](refactor_plan.md#checkpoint-b-choose-the-
 
 This page records Phase 3.6. For current caller choices see
 [Phase 3.7](roadmap_boolean_effort.md). The next direct Boolean work
-is [Phase 3.8](roadmap_boolean_corefinement.md). Its redesign leaves
+is [Phase 3.8](roadmap_boolean_corefinement.md). The
+[automatic precision policy](boolean_precision.md) supersedes the
+exact-output goal for Booleans. The redesign leaves
 the field extraction and blending path independent.
 
 ## Scope and rationale
@@ -211,13 +213,14 @@ Check volumes and point membership against independent references.
 #### Tolerance-aware direct Booleans
 
 See the [bounded extrusion experiment and measurements](tolerance_experiment.md)
-for the first results. The public direct Boolean still uses the exact target.
+for the first results. The exact target below was the 3.6 reference.
+Its experimental controls are distinct from 3.8's [working resolution](boolean_precision.md).
 
 **Research question.** Can we avoid constructing thousands of tiny
 fragments along a cut and still verify a valid solid within the caller's
 error budget for less than the cost of exact corefinement? Include the
-experiment in 3.6d and the decision in 3.6h. Keep the exact path available
-regardless of the outcome.
+experiment in 3.6d and the decision in 3.6h. Retain the exact reference
+for testing.
 
 Try two independent controls in common-frame length units in Rust and
 WESL. Both default to zero. These are proposed semantics to test.

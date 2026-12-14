@@ -57,6 +57,10 @@ and classifying fragments took 184 ms. Start by measuring the work on
 live fragments and reconstructing links from source adjacency. Keep one
 workgroup per pair or output per stage through this redesign.
 
+**Booleans target practical [GPU precision](docs/boolean_precision.md).**
+Zero requests no extra cleanup. Phase 3.8 allows consistent local
+repairs at `f32` resolution, including removal of tiny gaps or slivers.
+
 **Phase 3.7 is complete on Metal.** Retain its caller controls for
 [construction](docs/mesh_booleans.md) and [optional validation](docs/mesh_validation.md).
 Measure both Fast and the default policy with independent contact checks.
@@ -745,7 +749,7 @@ describe the workloads in delivery order.
 **BLUF.** Phase 3.6 delivers [direct mesh-to-mesh Booleans](docs/mesh_booleans.md)
 on the workgroup tier. Cut intersecting triangles, preserve retained
 triangles away from the cut and reuse one prepared pair across operations.
-Keep exact Boolean semantics and check the stored boundary before use.
+The exact 3.6 cut remains a reference for [3.8 precision tests](docs/boolean_precision.md).
 The [measured shortcuts](docs/boolean_benchmarks.md) remain experimental.
 Signed distance fields (SDFs) provide a separate path for extraction, blending
 and optional draping. Mesh Booleans require no grid or cell size and
@@ -811,7 +815,8 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
   [Two nine-cut sequences](docs/repeated_booleans.md) verify published
   geometry, topology and attributes at every step. [Timing, memory and
   measured drift](docs/boolean_benchmarks.md) cover reuse, retries,
-  batch size and validation limits. Keep the public direct path exact.
+  batch size and validation limits. These 3.6 runs used the original
+  no-repair policy, superseded by [3.8](docs/boolean_precision.md).
 - [x] **3.6i. [Faster direct mesh Booleans in one workgroup](docs/boolean_verification.md).**
   - [x] Compared fresh, reused and repeated cuts with the original
     shaders in two 21-round runs. Checked successes and refusals.
@@ -959,11 +964,13 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
 ### Phase 3.7 Boolean effort and optional validation
 
 **BLUF.** A Boolean returns an ordinary indexed mesh. Effort controls
-construction work. Tolerance controls deliberate motion. The caller
+construction work. Tolerance controls additional seam cleanup. The caller
 can use the mesh immediately, run checks such as
 `mesh.validate(Checks::MANIFOLD | Checks::CLOSED | Checks::SELF_INTERSECTION)`,
 or explicitly request solid certification. Construction never runs final
 validation. [Design, evidence and acceptance tests](docs/roadmap_boolean_effort.md).
+The [3.8 precision decision](docs/boolean_precision.md) supersedes
+the original zero-motion policy.
 
 **Completed experiments and first implementation**
 
@@ -1013,11 +1020,25 @@ milestone. [Remeasure both on the same machine](docs/roadmap_boolean_corefinemen
 and report Fast, Verified and batch throughput separately.
 
 **Build the neighbors as we split the mesh.** Keep the prepared inputs,
-exact feature identities and shared pair for all four selections. Replace
+consistent feature identities and reusable pair data. Replace
 the all-triples turn table and global neighbor search on ordinary cuts.
 Use CGAL as an algorithmic reference and an independent CPU comparison.
 Implement the Rust and WESL algorithms independently, without copying CGAL
 code or adding a runtime dependency.
+
+**Select before triangulating where possible.** The
+[Manifold study](docs/boolean_manifold_study.md) suggests sharing
+crossings and membership, then building only the requested boundary.
+Test it against full subdivision with one and four selections. Port
+useful Manifold routines under their Apache 2.0 terms. Keep the
+[working precision](docs/boolean_precision.md) explicit in both paths.
+
+**Share a sparse subdivision for multiple outputs.** In the
+[three-library comparison](docs/boolean_trueform_study.md), Manifold
+was fastest on one prepared difference (1.26 ms). Trueform was fastest
+on all four results (2.11 ms). Its graph stored children for just 187
+of 2,150 faces. Test both schedules before fixing the storage layout.
+Use Trueform for ideas and timing only. No code ports or dependency.
 
 The [study](docs/boolean_corefinement_study.md) separates measurements
 from hypotheses. The [implementation plan](docs/roadmap_boolean_corefinement.md)
@@ -1026,23 +1047,27 @@ are open. The earlier prototypes are controls.
 
 - [ ] **3.8a. [Reproduce the baseline](docs/roadmap_boolean_corefinement.md#38a-baseline-and-low-risk-changes).**
   Time construction by stage. Test live labels and cheaper partner reads.
+  Compare automatic precision with the original no-repair control.
 - [ ] **3.8b. [Prepare adjacency and trace cuts](docs/roadmap_boolean_corefinement.md#38b-prepared-adjacency-and-cut-paths).**
-  Share edge splits and bypass pairs beyond the permitted motion range.
+  Share directed crossing events, test early classification and bypass
+  separated pairs beyond the working resolution and permitted travel.
 - [ ] **3.8c. [Build links locally](docs/roadmap_boolean_corefinement.md#38c-local-links-and-sparse-storage).**
   Compare every directed link against the current verifier before changing triangulation.
-  Test sparse storage for changed faces.
+  Keep unchanged faces implicit and allocate children only for changed faces.
 - [ ] **3.8d. [Triangulate along cut paths](docs/roadmap_boolean_corefinement.md#38d-triangulate-cut-faces).**
-  Compare polygon ear clipping and incremental constrained triangulation.
+  Compare selected loops, polygon ear clipping and incremental constrained triangulation.
   Share work on the busiest faces within the group.
 - [ ] **3.8e. [Filter expensive predicates](docs/roadmap_boolean_corefinement.md#38e-filtered-predicates-and-nibe).**
   Prove simple zeros and bound `f32` error. Count remaining decisions before
   testing `f48` or higher precision in Nibe against direct integer fallback.
 - [ ] **3.8f. [Classify from the seam](docs/roadmap_boolean_corefinement.md#38f-classification-and-selection).**
-  Seed patches at transverse crossings. Retain containment and coincidence handling.
+  Compare early selection with one shared classification for all four outputs.
+  Retain containment and coincidence handling.
 - [ ] **3.8g. [Reduce verification work](docs/roadmap_boolean_corefinement.md#38g-independent-contact-verification).**
   Measure the verified default separately. Require proof before omitting any contact.
 - [ ] **3.8h. [Integrate and decide](docs/roadmap_boolean_corefinement.md#38h-integration-and-promotion).**
-  Compare single-pair wall time with CGAL. Check throughput, storage, refusals and region fidelity.
+  Rerun CGAL, Manifold and Trueform for one and four outputs.
+  Check wall time, throughput, storage, refusals and region fidelity.
   Publish the measured policy in Rust and WESL.
 
 ### Checkpoint B

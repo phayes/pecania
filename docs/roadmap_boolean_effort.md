@@ -1,8 +1,8 @@
 # Phase 3.7. Boolean effort, geometric tolerance and optional validation
 
 **A Boolean returns an ordinary indexed triangle mesh.** The caller
-chooses how much effort to spend building it and how much deliberate
-motion to allow. Construction ends once the indexed result is complete.
+chooses how much effort to spend building it and how much additional
+cleanup to request. Construction ends once the indexed result is complete.
 The caller alone decides whether, when and what to validate.
 
 [Phase 3.7 is complete on Metal](../ROADMAP.md#phase-37-boolean-effort-and-optional-validation).
@@ -14,8 +14,9 @@ Step g added [composable mesh checks](mesh_validation.md). Steps h–j
 produced the [design measurements](boolean_design.md). The sections
 below record the design and acceptance criteria.
 
-[Phase 3.8](roadmap_boolean_corefinement.md) takes these caller choices
-forward while changing how the GPU splits faces and connects fragments.
+The [3.8 precision decision](boolean_precision.md) supersedes the
+zero-motion rule in this historical plan. Automatic `f32` repair is
+permitted at every effort level, including at zero extra tolerance.
 
 ## Caller experience
 
@@ -172,14 +173,13 @@ A complete mesh may still have holes, self-intersections or poor triangles.
 
 ### Tolerance and representability
 
-Bound the cumulative travel of each edited donor by `tolerance` in mesh
-units. Each effort level uses the same cleanup rule. At zero,
-the default, skip every motion pass and improve triangulation only by
-reconnecting existing points. Ordinary representation error still applies.
-Only the caller can increase this budget. At positive tolerance,
-report which edits actually ran and what displacement was measured.
+In 3.7, zero skipped all optional motion passes. At positive tolerance
+the caller could request an extra seam edit in mesh units. Track donor
+travel and the edits that actually ran. In [3.8](boolean_precision.md)
+the baseline itself permits numerical repair, including a topology
+change at the working resolution.
 
-Test zero motion and one explicit short-edge limit on a known seam.
+Compare the unedited 3.7 control and one explicit short-edge limit on a known seam.
 Use a scaled or translated copy to check behavior below the local
 `f32` spacing. [`CleanupReport::below_spacing`](boolean_cleanup.md)
 counts vertices that cannot move within a positive short-edge limit.
@@ -190,8 +190,8 @@ motion permission. The two limits cannot be treated as one global bound.
 Preserve protected creases, material groups,
 UV seams, normal discontinuities, corner donors and cavity winding.
 Charge cumulative motion against immutable originals, even across
-rounds. Removing a feature or bridging a gap changes topology and
-requires a separate opt-in and is disabled here. A distance budget alone cannot tell a
+rounds. This 3.7 experiment excluded deliberate gap bridging and
+feature removal. A distance budget alone cannot tell a
 decorative groove from a functional through-hole.
 
 Check displacement at donors and reuse the existing two-way distance
@@ -359,7 +359,7 @@ Run the same prepared inputs on each side of a comparison.
 | What should the fast setting do? | Keep repair, toggle independent fragment contacts and compare time to mesh and actual output. |
 | Does selecting checks save work? | Compare construction alone, topology only, the three-flag mask and explicit solid preparation. Inspect dispatches and scratch allocations. |
 | Is retaining a split worthwhile? | On one shared pair, compare time and retained bytes with immediate verification and a fresh reconstruction. |
-| When does tolerance help? | Use the seam fixture to compare one permitted cleanup with zero motion at the same effort. |
+| When does tolerance help? | Use the seam fixture to compare one permitted cleanup with the original unedited control at the same effort. |
 
 Record the timing, storage, individual check outcomes and any
 refusal or retry that affects the choice. Keep the independent audit

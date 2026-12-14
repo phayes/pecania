@@ -1,6 +1,8 @@
 # Direct mesh Boolean benchmarks
 
-**Keep the default Boolean operation on the exact path.** For a known
+**The 3.6h tests retained exact cutting as the baseline.** The
+[3.8 precision decision](boolean_precision.md) now permits small
+numerical repairs by default. For a known
 convex extrusion, a certified shortcut paid off on the first use, including
 planning and result validation. Merging a unit gap cost more. A general
 tolerance control would need a way to recognize safe shortcuts, protect

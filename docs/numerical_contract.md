@@ -87,11 +87,20 @@ candidate or use an exact fallback. In particular, [mesh Booleans](prepared_geom
 need robust intersection classifications and consistent shared cut points
 before emitting topology.
 
+### Direct Boolean working precision
+
+The [Boolean precision policy](boolean_precision.md) permits automatic
+resolution of numerical ties and local seam repair at `f32` scale,
+including when the caller requests zero extra cleanup. A repair changes
+the geometry on which the next decision is made. Recheck affected
+incidence, orientation and bounds. Do not guess a predicate sign or
+relax an independent validation test. Exact cut queries retain their
+own arithmetic contracts. The 3.7 baseline predates automatic repair.
+
 [Phase 3.8e](roadmap_boolean_corefinement.md#38e-filtered-predicates-and-nibe)
 proposes a bounded filter between floating estimates and exact rational
-decisions. Software wide floats are experimental. The plan preserves
-the original construction for uncertain signs and checks the stored
-children separately after rounding.
+decisions on the chosen geometry. Software wide floats are experimental.
+Check the stored children separately after rounding or repair.
 
 ## Verification sweep
 

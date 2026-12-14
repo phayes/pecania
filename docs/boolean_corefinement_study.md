@@ -5,6 +5,10 @@ placement, MopMesh and CGAL subdivided the same 187 source triangles.
 After conversion to `f32` the final meshes shared all 781 vertex
 positions. They chose different diagonals. The [Phase 3.8 plan](roadmap_boolean_corefinement.md)
 changes how we connect, triangulate and classify the pieces.
+See [Manifold](boolean_manifold_study.md) for early selection and the
+[Trueform comparison](boolean_trueform_study.md) for the cost of all
+four results from one cut. This benchmark predates the [3.8 precision
+decision](boolean_precision.md). Its unedited runs remain controls.
 
 These are focused measurements and untimed replays from 13 December
 2026. The experimental shaders and CPU probes were temporary. No result

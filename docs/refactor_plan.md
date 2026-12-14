@@ -719,8 +719,13 @@ choices. Keep indexed output separate from explicit solid preparation.
 ### Phase 3.8 Faster direct mesh Booleans
 
 The [one-pair study](boolean_corefinement_study.md) points to local
-triangulation and inherited adjacency. [Test both](roadmap_boolean_corefinement.md)
-on the workgroup tier. Keep independent contact checks available and
+triangulation and inherited adjacency. [Manifold](boolean_manifold_study.md)
+suggests selecting before triangulation for one output. For several
+outputs [Trueform](boolean_trueform_study.md) makes a strong case for
+sharing a sparse subdivision. [Test both schedules](roadmap_boolean_corefinement.md)
+on the workgroup tier. [Automatic precision repair](boolean_precision.md)
+is allowed at zero additional tolerance. Measure lost gaps and slivers.
+Keep independent contact checks available and
 enabled by default. Evaluate software wide-float filters in Nibe without
 changing stored positions or replacing the exact fallback.
 

@@ -217,7 +217,9 @@ on the warmup. Each timed result checks usability, topology and volume.
    A fresh certificate after editing published geometry is expensive.
    A future fused implementation would need to prove that it preserves
    the meaning of the Boolean and validates the geometry it returns.
-   Keep the exact public path and existing publication gate.
+   The 3.6 experiment kept its exact path and publication gate.
+   See [3.7 validation](mesh_validation.md) and the
+   [3.8 working precision decision](boolean_precision.md) for the new contract.
 
 ### Prior art behind the experiments
 
