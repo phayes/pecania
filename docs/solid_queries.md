@@ -2,6 +2,13 @@
 
 ## Prepare a solid and query it
 
+### Migration plan before the API change
+
+The current `prepare_solid` API combines capture and validation.
+[Phase 3.8](roadmap_boolean_corefinement.md#explicit-geometry-validation)
+plans to separate these steps. Signed distance queries will still
+require a validated solid.
+
 ### Current API
 
 Capture once. Record the validation checks on that same capture.
