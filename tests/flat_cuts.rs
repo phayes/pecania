@@ -36,11 +36,16 @@ const PERM: [[usize; 3]; 6] = [
 ];
 
 fn run(shader: &str, data: &[u32], rows: usize, width: usize) -> Vec<u32> {
+    run_with(shader, data, rows, width, &[])
+}
+
+fn run_with(shader: &str, data: &[u32], rows: usize, width: usize, features: &[&str]) -> Vec<u32> {
     let (device, queue) = app::device();
     assert!(mopmesh::geometry_pipeline_options(&[]).metal_strict_math);
-    let code = app::shader_from(
+    let code = app::shader_features(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shaders"),
         "flat_cuts",
+        features,
     );
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("exact intersections"),
@@ -232,6 +237,10 @@ fn triangles_match_halfspace_reference() {
 }
 
 fn orders(pairs: &[(Point, Point, [u32; 3])]) -> Vec<[u32; 4]> {
+    orders_with(pairs, &[])
+}
+
+fn orders_with(pairs: &[(Point, Point, [u32; 3])], features: &[&str]) -> Vec<[u32; 4]> {
     let mut data = Vec::new();
     for &(a, b, units) in pairs {
         for p in [a, b] {
@@ -249,7 +258,7 @@ fn orders(pairs: &[(Point, Point, [u32; 3])]) -> Vec<[u32; 4]> {
         data.extend(units);
         data.push(0u32);
     }
-    run("order", &data, pairs.len(), 4)
+    run_with("order", &data, pairs.len(), 4, features)
         .as_chunks::<4>()
         .0
         .to_vec()
@@ -632,4 +641,53 @@ fn projection_counts_a_single_crossing_only_with_a_strict_gap() {
         }
     }
     assert_eq!(run("probe", &input, expected.len(), 1), expected);
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn rounding_midpoints_and_full_division() {
+    // Midpoint minus one, tie, and midpoint plus one for both signs
+    // across limb boundaries, including carry to the next exponent.
+    let mut pairs = Vec::new();
+    for j in 0..94u32 {
+        let half = (1i128 << j) | ((1i128 << (j / 2)) - 1);
+        for q in [0x80_0000i128, 0x80_0001, 0xab_cdef, 0xff_fffe, 0xff_ffff] {
+            for offset in [-1, 0, 1] {
+                let n = (2 * q + 1) * half + offset;
+                for unit in [1u32, 127, 150, 151, 152, 153, 154, 155, 180] {
+                    pairs.push((xpoint(n, 2 * half), xpoint(-n, 2 * half), [unit; 3]));
+                }
+            }
+        }
+    }
+    let maximum = ((1i128 << 24) - 1) << 102;
+    let overflow_tie = ((1i128 << 25) - 1) << 101;
+    for n in [1i128 << 125, maximum, overflow_tie - 1] {
+        pairs.push((xpoint(n, 1), xpoint(-n, 1), [152; 3]));
+    }
+    let normal = pairs.len();
+    for n in [overflow_tie, overflow_tie + 1, (1i128 << 126) - 1] {
+        pairs.push((xpoint(n, 1), xpoint(-n, 1), [152; 3]));
+    }
+    pairs.push((
+        xpoint(1i128 << 125, 1),
+        xpoint(-(1i128 << 125), 1),
+        [153; 3],
+    ));
+    let expected = orders_with(&pairs, &["bench_long_division"]);
+    for (&(a, b, u), &r) in pairs[..normal].iter().zip(&expected) {
+        assert_eq!(r, [1, 1, nearest(a, u[0]), nearest(b, u[0])], "{a:?} {u:?}");
+    }
+    assert_eq!(expected[normal - 1][2], f32::MAX.to_bits());
+    assert!(expected[normal..].iter().all(|r| *r == [1, 2, 0, 0]));
+    for flags in [
+        &[][..],
+        &["bench_poor_estimate"][..],
+        &["bench_round_corrections"][..],
+    ] {
+        let got = orders_with(&pairs, flags);
+        for (i, (want, row)) in expected.iter().zip(got).enumerate() {
+            assert_eq!(*want, row, "{:?} {flags:?}", pairs[i]);
+        }
+    }
 }

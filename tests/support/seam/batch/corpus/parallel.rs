@@ -164,6 +164,20 @@ pub(super) fn append_live(
 }
 
 #[test]
+#[ignore = "strict Metal, compare all coordinates and witnesses with bitwise division"]
+fn rounding_batches() {
+    compare_batches(&[
+        &[
+            "width128",
+            "packed_split",
+            "path_split",
+            "bench_long_division",
+        ],
+        &[],
+    ]);
+}
+
+#[test]
 #[ignore = "strict Metal, collect repeated events without changing seam order"]
 fn event_batches() {
     compare_batches(&[

@@ -3,7 +3,7 @@
 // from original corners and proper edge crossings satisfy these bounds.
 import nibe_gpu::math::integer::wide::{
     I64,I128,U64,U128,add_i128,add_u128,sub_i64,sub_u128,cmp_u128,cmp_i128,
-    mul_wide_i32,mul_wide_i64,mul_wide_u64,mul_wide_i128_i64,
+    mul_wide_i32,mul_wide_i64,mul_wide_u32,mul_wide_u64,mul_wide_i128_i64,
     i64_from_i32,i128_from_i64,neg_i128,sign_i128,
 };
 
@@ -126,6 +126,70 @@ fn normalize_words(a: vec4u, shift: u32) -> U128 {
     return U128((r << vec4u(bits)) | (vec4u(0u,r.xyz) >> vec4u(32u-bits)));
 }
 
+// One significand step in the normalized numerator. The denominator
+// has at most 95 significant bits and its leading bit is now at 125.
+// Thus this right shift discards only zeros. A candidate of at most
+// 2^24 times the step is below 2^127.
+@if(!bench_long_division)
+fn step_product(step: U128, q: u32) -> U128 {
+    let a = mul_wide_u32(step.words.x,q).words;
+    let b = mul_wide_u32(step.words.y,q).words;
+    let c = mul_wide_u32(step.words.z,q).words;
+    return add_u128(U128(vec4u(a.x,b.x,c.x,step.words.w*q)),
+                    U128(vec4u(0u,a.y,b.y,c.y)));
+}
+
+@if(!bench_long_division)
+fn certified_significand(n: U128, d: U128, unit: u32) -> u32 {
+    let step = U128((d.words >> vec4u(23u)) | (vec4u(d.words.yzw,0u) << vec4u(9u)));
+    // The floating quotient only proposes an integer. Accuracy and
+    // rounding mode can affect the work, never the returned bits.
+    let estimate = round((f32(n.words.w)/f32(d.words.w))*8388608.0);
+    var q = u32(clamp(estimate,8388608.0,16777216.0));
+    @if(bench_poor_estimate) { q = select(0x1000000u,0x800000u,q > 0xc00000u); }
+    // Test exact one- and two-step corrections and the boundary of
+    // long division in both directions, independently of device math.
+    @if(bench_round_corrections) {
+        let offset = i32(1u+unit%3u);
+        let forced = i32(divide_significand(n,d)) + select(-offset,offset,unit%6u >= 3u);
+        q = u32(clamp(forced,8388608i,16777216i));
+    }
+    let trial = step_product(step,q);
+    let below = cmp_u128(trial,n) <= 0i;
+    var gap: U128;
+    if below { gap = sub_u128(n,trial); }
+    else { gap = sub_u128(trial,n); }
+    let direction = select(0xffffffffu,1u,below);
+    for (var count = 0u; count < 2u; count++) {
+        if cmp_u128(gap,step) < 0i { break; }
+        gap = sub_u128(gap,step);
+        q += direction;
+    }
+    if cmp_u128(gap,step) >= 0i { return 0u; }
+    // q lies on the same side of the exact quotient as the guess.
+    // The remainder is less than one step. Resolve midpoint ties
+    // against the low bit on that side, also for negative inputs.
+    let cmp = cmp_u128(add_u128(gap,gap),step);
+    if cmp > 0i || (cmp == 0i && (q & 1u) != 0u) { q += direction; }
+    return q;
+}
+
+fn divide_significand(n: U128, divisor: U128) -> u32 {
+    var rem = sub_u128(n,divisor);
+    var value = 1u;
+    for (var bit = 0u; bit < 23u; bit++) {
+        rem = add_u128(rem,rem);
+        value *= 2u;
+        if cmp_u128(rem,divisor) >= 0i {
+            rem = sub_u128(rem,divisor);
+            value++;
+        }
+    }
+    let cmp = cmp_u128(add_u128(rem,rem),divisor);
+    if cmp > 0i || (cmp == 0i && (value & 1u) != 0u) { value++; }
+    return value;
+}
+
 // Return the bits of a normal f32 or exact zero. 0xffffffff signals
 // a range failure. Unit exponents are biased by 150 (see dyadic.wesl).
 fn round_bits(n: I128, d: I128, unit: u32) -> u32 {
@@ -143,18 +207,9 @@ fn round_bits(n: I128, d: I128, unit: u32) -> u32 {
         power--;
     }
     if power < -126i { return 0xffffffffu; }
-    rem = sub_u128(rem,divisor);
-    var value = 1u;
-    for (var bit = 0u; bit < 23u; bit++) {
-        rem = add_u128(rem,rem);
-        value *= 2u;
-        if cmp_u128(rem,divisor) >= 0i {
-            rem = sub_u128(rem,divisor);
-            value++;
-        }
-    }
-    let cmp = cmp_u128(add_u128(rem,rem),divisor);
-    if cmp > 0i || (cmp == 0i && (value & 1u) != 0u) { value++; }
+    var value = 0u;
+    @if(!bench_long_division) { value = certified_significand(rem,divisor,unit); }
+    if value == 0u { value = divide_significand(rem,divisor); }
     if value == 0x1000000u { value >>= 1u; power++; }
     if power > 127i { return 0xffffffffu; }
     return (u32(sign < 0i) << 31u) | (u32(power+127i) << 23u) | (value & 0x7fffffu);

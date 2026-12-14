@@ -566,3 +566,45 @@ for all 134 placements. The sums of two-run batch means for general
 128, indexed 128 and indexed 256 were 382, 365 and 370 ms compact,
 455, 429 and 439 wide. For 32 boxes the 20-run medians were 3.37,
 3.31 and 4.36 compact and 3.53, 3.54 and 4.76 wide.
+
+## Certifying the rounded significand
+
+CGAL filters approximate decisions before using exact work. Manifold
+accounts for construction rounding and Trueform converts an integer
+lattice back to floating coordinates. Retain the existing rational
+points and grid. The [significand filter](cut_constructions.md#output-boundary)
+estimates a 24-bit integer, then proves the rounding decision with a
+wide product and exact remainder. The ordinary 23-step division stays
+available in the same invocation.
+
+`rounding_midpoints_and_full_division` compared the estimate, forced
+poor estimates, deterministic errors of one to three steps in either
+direction and long division. The expanded comparison checks 25,394
+signed coordinates against host integer division and range refusals.
+Include points one numerator unit from a midpoint on either side and
+ties, carry out of the top significand, the minimum normal, the largest
+finite value, overflow ties and limb boundaries. The existing wide product test also checks
+range failures, random denominators and ordered collisions.
+
+In `profile::rounding`, the control and production code agreed on
+all four outputs. Two rotating blocks of six gave these medians.
+
+| Difference | Long division | Certified | Split, long → certified |
+|---|---:|---:|---:|
+| Fast, 256 | 14.01 (13.56–15.11) | 13.61 (13.40–14.49) | 7.91 → 7.65 |
+| Fast, 128 | 14.94 (14.37–15.48) | 14.68 (14.13–15.51) | 9.02 → 8.59 |
+| Verified, 256 | 26.76 (26.15–27.06) | 26.46 (26.15–27.20) | 8.14 → 7.67 |
+
+The two Fast production blocks took 13.59 and 13.61 ms. In
+`profile::parallel::rounding_batches` both variants agreed on all
+reports and live rows for the 134 placements. Sums of batch means
+changed from 371 to 368 ms compact and 427 to 422 ms wide. Twenty
+trials of 32 boxes gave medians of 3.22 → 3.20 and 3.49 → 3.40
+respectively. The improvement is small compared with subdivision.
+
+In a repeat with both controls compiled through the same fixed-width
+path, two blocks of eight took 13.92 (13.57–14.55) versus 13.50
+(13.35–14.04) ms Fast at 256 lanes. The split fell from 7.90 to
+7.60. At 128 lanes wall time fell from 15.00 to 14.54. Verified
+at 256 was tied at 26.51 versus 26.50. The separate staged runtime
+measured 13.80 Fast and 26.43 Verified.

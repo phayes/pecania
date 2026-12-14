@@ -544,6 +544,32 @@ fn split_cost() {
 }
 
 #[test]
+#[ignore = "strict Metal, exact rounding with and without a significand estimate"]
+fn rounding() {
+    let divide = &[
+        "width256",
+        "packed_split",
+        "path_split",
+        "bench_long_division",
+    ][..];
+    let narrow = [&["width128"][..], &divide[1..]].concat();
+    measure(
+        [
+            ("divide", Mode::Fast, divide),
+            ("divide128", Mode::Fast, &narrow),
+            ("certified", Mode::Fast, &divide[..3]),
+            ("runtime", Mode::Fast, &[][..]),
+            ("certified128", Mode::Fast, &narrow[..3]),
+            ("divide", Mode::Verified, divide),
+            ("certified", Mode::Verified, &divide[..3]),
+            ("runtime", Mode::Verified, &[][..]),
+        ],
+        &[],
+        false,
+    );
+}
+
+#[test]
 #[ignore = "strict Metal, inspect and time the dense bunny face independently"]
 fn dense_face() {
     let Some(root) = std::env::var_os("MOPMESH_CORPUS")

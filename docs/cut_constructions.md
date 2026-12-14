@@ -120,6 +120,24 @@ would give the smallest normal. Each successful coordinate
 has at most half an ulp of rounding error. Preserve untouched input
 positions directly.
 
+The [significand filter](../shaders/workgroup/rational.wesl) uses a
+floating quotient of the leading words only to choose a starting
+integer. Normalize magnitudes N and D so D ≤ N < 2D and the top
+bit of D is 125. D originally had at most 95 bits. Its low 31 bits
+are now zero, so S = D / 2²³ is an exact integer. The desired
+significand is N / S rounded to the nearest integer.
+
+Clamp the estimate q to [2²³, 2²⁴]. Form qS with three wide
+word products and one narrow product. The highest word of S is
+at most 127 and the complete product is smaller than 2¹²⁷. Compute
+the sign and magnitude of N − qS exactly. Step toward N at most
+twice while the gap is at least S. If the gap remains at least S,
+discard the estimate and run all 23 iterations of binary division.
+Otherwise compare twice the gap with S, stepping once more on a
+strict majority or on an odd tie. This works from either side and
+does not depend on a floating division error bound. Apply the
+original carry, exponent and sign rules, including refusals.
+
 The [two-cut regression](roadmap_mopmesh_sdf.md#36b-robust-intersection-predicates-and-constructions)
 requires an explicit precision failure when two different ordered
 points would both become (1.25, 0, 0). Use `compare_points` for exact
