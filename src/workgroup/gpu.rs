@@ -52,8 +52,8 @@ pub use prepared::{
 pub use prepared::{
     BooleanAttributes, BooleanCleanup, BooleanEdits, BooleanOptions, BooleanPass, BooleanPolicy,
     BooleanSource, CheckedMesh, CleanupReport, FieldOutput, FieldPass, Imported, IndexedMesh,
-    Intersections, PreparedGeometry, PreparedPair, PreparedSolid, Refinement, SeamPair, SeamReport,
-    SeamStatus, SolidPreparation,
+    IndexedPreparation, Intersections, PreparedGeometry, PreparedPair, PreparedSolid, Refinement,
+    SeamPair, SeamReport, SeamStatus, SolidPreparation,
 };
 mod readback;
 mod relax;
@@ -655,7 +655,9 @@ impl Operation {
             Self::Prepared(prepared::Stage::Raycast) => super::RayHit::BYTES / 4,
             Self::Prepared(prepared::Stage::Overlaps) => super::BoxReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Contacts) => super::ContactReport::BYTES / 4,
-            Self::Prepared(prepared::Stage::Solid) => super::SolidReport::BYTES / 4,
+            Self::Prepared(prepared::Stage::Solid | prepared::Stage::XorChecks) => {
+                super::SolidReport::BYTES / 4
+            }
             Self::Prepared(prepared::Stage::Distance) => super::DistanceHit::BYTES / 4,
             Self::Prepared(prepared::Stage::Candidates) => super::PairReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Cuts) => super::PairReport::BYTES / 4,
@@ -671,6 +673,7 @@ impl Operation {
                 super::BooleanReport::BYTES / 4
             }
             Self::Prepared(prepared::Stage::Certify) => super::BooleanReport::BYTES / 4,
+            Self::Prepared(prepared::Stage::PublishIndexed) => super::VertexReport::BYTES / 4,
             Self::Prepared(prepared::Stage::MeshChecks) => super::MeshCheckReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Extract) => super::FieldReport::BYTES / 4,
             Self::Prepared(prepared::Stage::CheckField) => super::FieldReport::BYTES / 4,
@@ -1272,6 +1275,9 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Prepared(prepared::Stage::CheckField),
         Operation::Prepared(prepared::Stage::Extract),
         Operation::Prepared(prepared::Stage::Certify),
+        Operation::Prepared(prepared::Stage::PublishIndexed),
+        Operation::Prepared(prepared::Stage::XorCaptures),
+        Operation::Prepared(prepared::Stage::XorChecks),
         Operation::Prepared(prepared::Stage::MeshChecks),
         Operation::Prepared(prepared::Stage::Index),
         Operation::Prepared(prepared::Stage::Select),

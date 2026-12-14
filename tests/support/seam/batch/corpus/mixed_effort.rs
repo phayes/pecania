@@ -45,7 +45,12 @@ fn mixed_effort() {
                 .unwrap()
                 .encode(&mut e);
             let pending = candidate.reports().clone();
-            let output = candidate.prepare_solid().unwrap().encode(&mut e);
+            let output = candidate
+                .prepare_geometry()
+                .unwrap()
+                .validate_solid()
+                .unwrap()
+                .encode(&mut e);
             let raw = app::finish(
                 &lab.d,
                 &lab.q,
@@ -254,7 +259,14 @@ fn shipped() {
                 .unwrap()
                 .encode(&mut e);
                 let index = preview.reports().clone();
-                let result = checked.then(|| preview.prepare_solid().unwrap().encode(&mut e));
+                let result = checked.then(|| {
+                    preview
+                        .prepare_geometry()
+                        .unwrap()
+                        .validate_solid()
+                        .unwrap()
+                        .encode(&mut e)
+                });
                 if let Some(t) = start {
                     let raw = app::finish(
                         &d,

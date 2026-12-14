@@ -7,7 +7,9 @@ pub use cleanup::{BooleanAttributes, BooleanCleanup, BooleanEdits, CleanupReport
 mod compose;
 pub use compose::{BlendPass, ClosedFields, ClosingPass, ComposedFields, SampledFields};
 mod field;
-pub use boolean::{BooleanPass, BooleanSource, CheckedMesh, IndexedMesh, SolidPreparation};
+pub use boolean::{
+    BooleanPass, BooleanSource, CheckedMesh, IndexedMesh, IndexedPreparation, SolidPreparation,
+};
 pub use field::{FieldOutput, FieldPass};
 mod solid;
 use super::{
@@ -50,6 +52,9 @@ pub(super) enum Stage {
     Cleanup,
     Repack,
     Certify,
+    PublishIndexed,
+    XorCaptures,
+    XorChecks,
     MeshChecks,
     Extract,
     CheckField,
@@ -506,6 +511,9 @@ impl Stage {
             Self::CheckField => "prepared_check_field",
             Self::Extract => "prepared_extract",
             Self::Certify => "prepared_certify",
+            Self::PublishIndexed => "prepared_publish_indexed",
+            Self::XorCaptures => "prepared_xor_captures",
+            Self::XorChecks => "prepared_xor_checks",
             Self::MeshChecks => "prepared_mesh_checks",
             Self::Index => "prepared_index",
             Self::Match => "prepared_match",
@@ -547,6 +555,9 @@ impl Stage {
             Self::Cleanup => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_cleanup.wgsl")),
             Self::Repack => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_repack.wgsl")),
             Self::Index => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_index.wgsl")),
+            Self::PublishIndexed => split_source!("publish_indexed"),
+            Self::XorCaptures => split_source!("xor_captures"),
+            Self::XorChecks => split_source!("xor_checks"),
             Self::MeshChecks => split_source!("mesh_checks"),
             Self::Certify => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_certify.wgsl")),
             Self::Extract => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_extract.wgsl")),
@@ -572,14 +583,14 @@ impl Stage {
     }
     pub(super) fn slots(self) -> u64 {
         match self {
-            Self::Begin => 1,
+            Self::Begin | Self::XorCaptures | Self::XorChecks => 1,
             Self::Rebase => 2,
             Self::Close => 5,
             Self::Compose => 8,
             Self::CheckField => 6,
             Self::Extract => 7,
             Self::Certify => 6,
-            Self::MeshChecks => 7,
+            Self::MeshChecks | Self::PublishIndexed => 7,
             Self::Match => 8,
             Self::Zip => 7,
             Self::Resolve => 4,

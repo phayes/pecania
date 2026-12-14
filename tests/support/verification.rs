@@ -130,8 +130,18 @@ impl Timer {
                 "prepared_repack" => sample.repack += ms,
                 "prepared_mesh_checks" => sample.check += ms,
                 "build" => sample.build += ms,
-                "inspect" | "publish" | "capture" | "prepared_begin" | "prepared_gather"
-                | "prepared_plan" | "prepared_fit" | "prepared_contacts" | "prepared_solid"
+                "inspect"
+                | "publish"
+                | "prepared_publish_indexed"
+                | "prepared_xor_captures"
+                | "prepared_xor_checks"
+                | "capture"
+                | "prepared_begin"
+                | "prepared_gather"
+                | "prepared_plan"
+                | "prepared_fit"
+                | "prepared_contacts"
+                | "prepared_solid"
                 | "prepared_certify" => {
                     if output {
                         sample.check += ms;
@@ -144,6 +154,14 @@ impl Timer {
                         sample.output_stages[i] += ms;
                     } else {
                         sample.prepare += ms;
+                        let i = match label.as_str() {
+                            "prepared_plan" | "prepared_fit" => 1,
+                            "inspect" => 2,
+                            "prepared_contacts" => 3,
+                            "prepared_solid" => 4,
+                            _ => 0,
+                        };
+                        sample.input_stages[i] += ms;
                     }
                     if label == "prepared_certify" && remaining > 1 {
                         remaining -= 1;
@@ -168,6 +186,8 @@ struct Sample {
     repack: f64,
     wall: f64,
     prepare: f64,
+    // Capture and publication, BVH, topology, contacts, orientation.
+    input_stages: [f64; 5],
     rebase: f64,
     search: f64,
     cuts: f64,

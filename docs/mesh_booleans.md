@@ -182,7 +182,7 @@ use mopmesh::workgroup::Checks;
 let pass = mesh.validate(Checks::MANIFOLD | Checks::CLOSED | Checks::SELF_INTERSECTION)?;
 pass.encode(&mut encoder);
 // Only if the application needs a solid.
-let checked = mesh.prepare_solid()?.encode(&mut encoder);
+let checked = mesh.prepare_geometry()?.validate_solid()?.encode(&mut encoder);
 ```
 
 Read [individual verdicts and witnesses](mesh_validation.md) from
@@ -196,7 +196,8 @@ as in [the WESL example](../examples/shaders/workgroup_indexed.wesl).
 Read an `IndexedMesh` slot only if its own report says `Indexed`.
 For XOR require both reports to say `Indexed`, including an empty second
 slot. An indexed mesh can be open or self-intersecting. It has no
-solid certificate and cannot serve as a prepared input. The GPU exposes
+solid certificate. To chain operations, [prepare the result](mesh_validation.md#prepare-indexed-geometry-for-another-operation)
+and decide explicitly whether to check that capture. The GPU exposes
 four floats per position, three local indices per triangle and one
 source piece ID per triangle. For slot i the first vertex is
 `3 * capacity * i` and the first face is `capacity * i`. Never infer
@@ -222,7 +223,7 @@ let cleanup = BooleanCleanup {
 let edited = pair.construct_with_cleanup(
     BooleanOp::Difference, output_capacity, cleanup, None,
 )?.encode(&mut encoder);
-let checked = edited.prepare_solid()?.encode(&mut encoder);
+let checked = edited.prepare_geometry()?.validate_solid()?.encode(&mut encoder);
 ```
 
 Each call starts from the original selection. This edits the already
@@ -259,7 +260,7 @@ such as retaining it for display or authorizing a short seam collapse.
 
 ## Use the checked result
 
-Explicit `mesh.prepare_solid()?.encode(&mut encoder)` returns a
+Explicit `mesh.prepare_geometry()?.validate_solid()?.encode(&mut encoder)` returns a
 [`CheckedMesh`](../src/workgroup/gpu/prepared/boolean.rs). Check
 `reports()` as [64-byte BooleanReport rows](../src/workgroup/boolean.rs)
 or use `prepare_readback()`. Only `Valid` authorizes reading a checked

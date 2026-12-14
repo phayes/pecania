@@ -366,14 +366,18 @@ fn mixed_batch() {
         .construct(Op::Difference, 1400)
         .unwrap()
         .encode(&mut e)
-        .prepare_solid()
+        .prepare_geometry()
+        .unwrap()
+        .validate_solid()
         .unwrap()
         .encode(&mut e);
     let union = pair
         .construct(Op::Union, 1400)
         .unwrap()
         .encode(&mut e)
-        .prepare_solid()
+        .prepare_geometry()
+        .unwrap()
+        .validate_solid()
         .unwrap()
         .encode(&mut e);
     let raw = app::finish(

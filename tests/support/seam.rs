@@ -244,7 +244,9 @@ impl Experiment {
         }
         .unwrap()
         .encode(&mut e)
-        .prepare_solid()
+        .prepare_geometry()
+        .unwrap()
+        .validate_solid()
         .unwrap()
         .encode(&mut e);
         let mut buffers = vec![

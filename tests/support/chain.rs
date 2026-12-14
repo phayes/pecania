@@ -710,3 +710,136 @@ fn raw_empty_mesh_does_not_retain_a_failed_boolean_status() {
     assert_eq!(out[0].boolean.status, S::Valid);
     assert!(out[0].shape.faces.is_empty());
 }
+
+#[test]
+#[ignore = "strict Metal"]
+fn indexed_chain_reuses_a_single_capture_and_blocks_failures() {
+    use mopmesh::workgroup::{
+        BooleanReport, Checks, PairReport, PairStatus, SolidReport, SolidStatus,
+    };
+    let lab = Lab::new();
+    let (a, tools) = holes();
+    let mut e = lab.d.create_command_encoder(&Default::default());
+    let left = source(&lab, &[a], &mut e);
+    let right = source(&lab, &tools[..3], &mut e);
+    let (first, _) = pair(&lab, &left.solid, &right.solid, 0, 24, &mut e);
+    let intermediate = first
+        .pair
+        .construct(Op::Difference, 96)
+        .unwrap()
+        .encode(&mut e);
+    let failed = first
+        .pair
+        .construct(Op::Difference, 1)
+        .unwrap()
+        .encode(&mut e);
+    let plan = intermediate.prepare_geometry().unwrap();
+    assert!(plan.checks().is_none());
+    let geometry = plan.encode(&mut e);
+    let refused = failed.prepare_geometry().unwrap().encode(&mut e);
+    let checked = geometry.validate_solid().unwrap();
+    let limited = geometry.validate_solid_with_budget(0, 0).unwrap();
+    let ids = app::storage(
+        &lab.d,
+        "two more cutters",
+        &[
+            PairJob::new(0, 2, 1, 1).words(),
+            PairJob::new(0, 3, 1, 1).words(),
+        ],
+    );
+    let mut outputs = Vec::new();
+    for pass in 0..3 {
+        let source = if pass == 0 {
+            &geometry
+        } else {
+            if pass == 1 {
+                checked.encode_validation(&mut e);
+            }
+            &*checked
+        };
+        let packed = source.pack_with(&right.solid, &mut e).unwrap();
+        let set = lab.refine(packed.intersections(&ids, 2, 1024).unwrap(), 2, 108, &mut e);
+        outputs.push(
+            set.pair
+                .construct(Op::Difference, 160)
+                .unwrap()
+                .encode(&mut e),
+        );
+    }
+    limited.encode_validation(&mut e);
+    let mut failures = Vec::new();
+    for source in [&refused, &*limited] {
+        let packed = source.pack_with(&right.solid, &mut e).unwrap();
+        let cuts = packed.intersections(&ids, 2, 1024).unwrap();
+        cuts.encode(&mut e);
+        failures.push(cuts);
+    }
+    let check = outputs[0].validate(Checks::SOLID).unwrap();
+    check.encode(&mut e);
+    let words = app::finish(
+        &lab.d,
+        &lab.q,
+        e,
+        &[
+            checked.reports(),
+            limited.reports(),
+            failures[0].reports(),
+            failures[1].reports(),
+            check.reports(),
+        ],
+    );
+    let certification = SolidReport::from_bytes(bytemuck::cast_slice(&words[..8])).unwrap();
+    assert_eq!(
+        (certification.status, certification.epoch),
+        (SolidStatus::Solid, 1)
+    );
+    assert_eq!(
+        SolidReport::from_bytes(bytemuck::cast_slice(&words[8..16]))
+            .unwrap()
+            .status,
+        SolidStatus::Budget
+    );
+    for row in words[16..80].as_chunks::<16>().0 {
+        let r = PairReport::from_bytes(bytemuck::cast_slice(row)).unwrap();
+        assert!(
+            !matches!(r.status, PairStatus::Intersections | PairStatus::Candidates),
+            "{r:?}"
+        );
+    }
+    for row in words[80..].as_chunks::<26>().0 {
+        let r = mopmesh::workgroup::MeshCheckReport::from_bytes(bytemuck::cast_slice(row)).unwrap();
+        assert_eq!(r.passed(), Checks::SOLID, "{r:?}");
+    }
+    let mut reference = None;
+    for output in outputs {
+        let e = lab.d.create_command_encoder(&Default::default());
+        let words = app::finish(
+            &lab.d,
+            &lab.q,
+            e,
+            &[
+                output.reports(),
+                output.positions(),
+                output.triangles(),
+                output.origins(),
+            ],
+        );
+        let mut active = words[..32].to_vec();
+        for i in 0..2 {
+            let r =
+                BooleanReport::from_bytes(bytemuck::cast_slice(&words[16 * i..][..16])).unwrap();
+            assert_eq!(r.status, S::Indexed);
+            let v = 32 + 1920 * i;
+            let t = 32 + 3840 + 480 * i;
+            let f = 32 + 4800 + 160 * i;
+            active.extend_from_slice(&words[v..][..4 * r.vertices as usize]);
+            active.extend_from_slice(&words[t..][..3 * r.faces as usize]);
+            active.extend_from_slice(&words[f..][..r.faces as usize]);
+        }
+        if let Some(ref prior) = reference {
+            assert_eq!(prior, &active);
+        } else {
+            reference = Some(active);
+        }
+    }
+}

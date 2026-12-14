@@ -188,7 +188,7 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
     // Guard against a dropped output hidden by an old include in OUT_DIR.
     let patch = if cfg!(feature = "patch-gpu") { 29 } else { 0 };
     let workgroup = if cfg!(feature = "workgroup-gpu") {
-        97
+        100
     } else {
         0
     };
@@ -225,6 +225,9 @@ fn all_linked_runtime_shaders_are_portable_wgsl() {
         "flat_prepared_check_field.wgsl",
         "flat_prepared_extract.wgsl",
         "flat_prepared_certify.wgsl",
+        "flat_prepared_xor_captures.wgsl",
+        "flat_prepared_xor_checks.wgsl",
+        "flat_prepared_publish_indexed.wgsl",
         "flat_prepared_mesh_checks.wgsl",
         "flat_prepared_index.wgsl",
         "flat_prepared_match.wgsl",
@@ -364,6 +367,9 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
         ("prepared_check_field", "prepared_check_field"),
         ("prepared_extract", "prepared_extract"),
         ("prepared_certify", "prepared_certify"),
+        ("prepared_xor_captures", "prepared_xor_captures"),
+        ("prepared_xor_checks", "prepared_xor_checks"),
+        ("prepared_publish_indexed", "prepared_publish_indexed"),
         ("prepared_mesh_checks", "prepared_mesh_checks"),
         ("prepared_index", "prepared_index"),
         ("prepared_select", "prepared_select"),
@@ -403,6 +409,7 @@ fn packaged_kernels_compile_as_roots_without_an_application_shader() {
                 | "relax_step"
                 | "surface_capture"
                 | "prepared_gather"
+                | "prepared_publish_indexed"
                 | "surface_project"
                 | "surface_publish"
                 | "relax_finish"

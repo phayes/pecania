@@ -137,7 +137,9 @@ pub(super) fn measure(
         .construct(Op::Difference, cap)
         .unwrap()
         .encode(&mut e)
-        .prepare_solid()
+        .prepare_geometry()
+        .unwrap()
+        .validate_solid()
         .unwrap()
         .encode(&mut e);
     let raw = app::finish(&lab.d, &lab.q, e, &[out.reports()]);

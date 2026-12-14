@@ -189,7 +189,9 @@ impl Fixture<'_> {
             let mesh = pair.construct(*op, self.cap).unwrap().encode(&mut e);
             let row = match mode {
                 Mode::Solid | Mode::Trim => mesh
-                    .prepare_solid()
+                    .prepare_geometry()
+                    .unwrap()
+                    .validate_solid()
                     .unwrap()
                     .encode(&mut e)
                     .reports()

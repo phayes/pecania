@@ -699,7 +699,9 @@ fn validation_is_separate_and_bound_to_the_capture() {
     let (pairs, assumptions) = result.split_at(5 * n * 16);
     assert!(
         assumptions
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .all(|row| SolidReport::from_bytes(bytemuck::cast_slice(row)).is_none())
     );
     let rows = read::<_, 64>(pairs, PairReport::from_bytes);

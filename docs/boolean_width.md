@@ -17,7 +17,7 @@ cuts.encode(&mut encoder);
 split.encode(&mut encoder);
 pair.encode(&mut encoder);
 let ab = pair.construct(BooleanOp::Difference, output_capacity)?.encode(&mut encoder);
-let checked_ab = ab.prepare_solid()?.encode(&mut encoder);
+let checked_ab = ab.prepare_geometry()?.validate_solid()?.encode(&mut encoder);
 ```
 
 `cuts.corefine(source_capacity)` still selects `Compact`. No new Cargo

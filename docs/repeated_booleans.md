@@ -9,6 +9,26 @@ valid empty input. The new certificate has no knowledge of the failed
 operation. Retain the original Boolean status and exclude refused slots
 from all subsequent pair jobs.
 
+## Chain indexed results
+
+Start with the indexed result from `construct` while its producer
+reports are available. The same API works on imported arrays.
+
+```rust
+let mesh = pair.construct(BooleanOp::Difference, 1024)?.encode(&mut encoder);
+let geometry = mesh.prepare_geometry()?.encode(&mut encoder);
+let next = geometry.pack_with(&cutters, &mut encoder)?;
+```
+
+This checks build and producer success, including the other half
+of an XOR. Both captures and any requested validation must pass
+together before using either slot. It skips independent topology, contact and orientation
+passes. Use this path only under the [input preconditions](mesh_booleans.md#record-the-passes).
+To require one inspection and reuse it with multiple cutters, record
+`let checked = geometry.validate_solid()?` and
+`checked.encode_validation(&mut encoder)` once. Pack with
+`checked.pack_with` for each subsequent operation.
+
 ## Reuse the tools
 
 Prepare the cutter batch once. After a successful selection, capture

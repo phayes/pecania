@@ -10,6 +10,7 @@ use wgpu::util::DeviceExt;
 struct Capture {
     batch: GpuBatch,
     surface: PreparedSurface,
+    paired: bool,
 }
 
 /// Reusable Boolean input. Capture never runs a solid check. Without
@@ -39,6 +40,7 @@ pub struct PreparedSolid {
     inspection: ReportPass<InspectionReport>,
     contacts: ReportPass<ContactReport>,
     check: ReportPass<SolidReport>,
+    peers: Option<ReportPass<SolidReport>>,
 }
 
 impl std::ops::Deref for PreparedSolid {
@@ -66,13 +68,24 @@ impl GpuBatch {
             scratch: self.scratch.clone(),
         };
         Ok(PreparedGeometry {
-            capture: Arc::new(Capture { batch, surface }),
+            capture: Arc::new(Capture {
+                batch,
+                surface,
+                paired: false,
+            }),
             evidence: Evidence::Caller(OnceLock::new()),
         })
     }
 }
 
 impl PreparedGeometry {
+    // Only on first publication from an owned indexed XOR. Append to
+    // the capture schedule so re-encoding also retires both slots.
+    pub(super) fn pair_slots(&mut self, guard: ReportPass<crate::workgroup::PreparedReport>) {
+        let capture = Arc::get_mut(&mut self.capture).expect("fresh indexed capture");
+        capture.paired = true;
+        capture.surface.build.push(guard);
+    }
     /// Capture or replace this snapshot, invalidating every earlier
     /// validation report and pair over the same descriptor allocation.
     pub fn encode_capture(&self, encoder: &mut wgpu::CommandEncoder) {
@@ -143,7 +156,22 @@ impl PreparedGeometry {
                 ],
                 None,
             )?;
+        let peers = self
+            .capture
+            .paired
+            .then(|| {
+                let count = check.len();
+                Stage::XorChecks.kernel(&surface.defaults)?.bind_rows(
+                    count,
+                    u64::from(count.div_ceil(2 * super::DEFAULT_LANES)),
+                    [],
+                    Some(check.reports()),
+                    None,
+                )
+            })
+            .transpose()?;
         Ok(PreparedSolid {
+            peers,
             geometry: PreparedGeometry {
                 capture: self.capture.clone(),
                 evidence: Evidence::Required(check.reports().clone()),
@@ -162,6 +190,9 @@ impl PreparedSolid {
         self.inspection.encode(encoder);
         self.contacts.encode(encoder);
         self.check.encode(encoder);
+        if let Some(peers) = &self.peers {
+            peers.encode(encoder);
+        }
     }
     /// Unsigned queries are still available on successful open snapshots.
     /// Calling `encode_capture` invalidates the previous certificate.

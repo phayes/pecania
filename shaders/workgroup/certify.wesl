@@ -3,7 +3,7 @@
 import super::selection::Selection;
 import super::layout::{MeshWords,mesh_desc_checked_rows,set_mesh_shrink};
 import super::build::{BuildReport,BUILD_OK,BUILD_FAN,BUILD_DUPLICATE,BUILD_REPEATED};
-import super::solid::{Solids,SOLID,NO_FACES,NO_TOPOLOGY,OPEN,OVER_BUDGET,DEFECTS,WRONG_WINDING,UNKNOWN_WINDING};
+import super::solid::{Solids,SOLID,NO_CAPTURE,NO_FACES,NO_TOPOLOGY,OPEN,OVER_BUDGET,DEFECTS,WRONG_WINDING,UNKNOWN_WINDING};
 import super::boolean::{BooleanReport,Reports,XOR,INDEXED,VALID,RESOURCE,
     NON_MANIFOLD,NOT_SOLID,PEER_FAILED,WORK_LIMIT,STITCH_MISMATCH};
 
@@ -68,6 +68,14 @@ fn guarded(m: u32, options: Selection, fits: bool, mesh: MeshWords, prior: Repor
         r.operation = options.operation;
         r.capacity = options.capacity;
         r.status = RESOURCE;
+    }
+    // Publication of indexed positions requires both XOR slots.
+    // Preserve the more specific refusal for the otherwise complete
+    // half when its peer never reached INDEXED.
+    if r.operation == XOR && r.status == RESOURCE && r.build == BUILD_OK &&
+        r.solid == NO_CAPTURE && (m ^ 1u) < arrayLength(prior) &&
+        (*prior)[m ^ 1u].status != INDEXED {
+        r.status = PEER_FAILED;
     }
     if !fits { r.status = RESOURCE; }
     return r;

@@ -9,7 +9,7 @@ use crate::workgroup::{
 /// capacities. A vec2u per slot holds the current vertex and face counts.
 #[derive(Debug)]
 pub struct Imported {
-    vertices: u32,
+    pub(super) vertices: u32,
 }
 
 impl Runtime {
@@ -104,7 +104,7 @@ impl<S> IndexedMesh<S> {
             4
         }
     }
-    fn diagnose(
+    pub(super) fn diagnose(
         &self,
         checks: Checks,
         vertices: u32,

@@ -26,7 +26,7 @@ let result = pair.construct_with_cleanup(
     BooleanOp::Difference, 4096, options, None,
 )?.encode(&mut encoder);
 let edits = result.edits().unwrap();
-let checked = result.prepare_solid()?.encode(&mut encoder);
+let checked = result.prepare_geometry()?.validate_solid()?.encode(&mut encoder);
 ```
 
 The numbers are illustrative. Distances use the input coordinate system.

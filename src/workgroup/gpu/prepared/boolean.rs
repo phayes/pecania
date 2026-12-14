@@ -1,11 +1,11 @@
 //! Construct indexed triangles. Only an explicit request prepares solid geometry.
 use super::cleanup::{BooleanAttributes, BooleanCleanup, BooleanEdits, CleanupPass};
 use super::{
-    BatchLayout, DEFAULT_LANES, Input, Preparation, PreparedPair, PreparedSolid, ReportPass,
-    ReportReadback, SetupError, Stage, input, params, require, storage, storage_limit,
+    BatchLayout, DEFAULT_LANES, Input, Preparation, PreparedGeometry, PreparedPair, PreparedSolid,
+    ReportPass, ReportReadback, SetupError, Stage, input, params, require, storage, storage_limit,
 };
 use crate::workgroup::{
-    BooleanOp, BooleanReport, Counts, SplitLayout,
+    BooleanOp, BooleanReport, Checks, Counts, MeshCheckReport, SplitLayout, VertexReport,
     gpu::{BatchScratch, BuildPass, GpuBatch, Positions, TriangleBuilder},
 };
 
@@ -46,12 +46,43 @@ pub struct BooleanSource {
     policy: super::BooleanPolicy,
 }
 
-/// Build connectivity and check a Boolean result on request.
+/// Build adjacency, capture the indexed mesh and prepare its spatial
+/// index. Keep all source buffers immutable until execution completes.
+#[derive(Debug)]
+#[must_use = "record after the last writer of the indexed buffers"]
+pub struct IndexedPreparation<'a, S> {
+    source: &'a IndexedMesh<S>,
+    start: IndexedStart,
+    batch: GpuBatch,
+    positions: Positions,
+    geometry: PreparedGeometry,
+}
+
+#[derive(Debug)]
+struct IndexedStart {
+    prefix: wgpu::Buffer,
+    build: BuildPass,
+    checks: Option<ReportPass<MeshCheckReport>>,
+    publish: ReportPass<VertexReport>,
+    peers: Option<ReportPass<crate::workgroup::PreparedReport>>,
+}
+
+impl IndexedStart {
+    fn encode(&self, e: &mut wgpu::CommandEncoder, batch: &GpuBatch) {
+        e.copy_buffer_to_buffer(&self.prefix, 0, batch.mesh(), 0, self.prefix.size());
+        self.build.encode(e);
+        if let Some(pass) = &self.checks {
+            pass.encode(e);
+        }
+        self.publish.encode(e);
+    }
+}
+
+/// Explicitly check a Boolean result for publication as editable topology.
 #[derive(Debug)]
 #[must_use = "record after mesh construction"]
 pub struct SolidPreparation {
-    prefix: wgpu::Buffer,
-    build: BuildPass,
+    start: IndexedStart,
     check: PreparedSolid,
     output: CheckedMesh,
 }
@@ -281,19 +312,65 @@ impl IndexedMesh {
         })
     }
 
-    /// Explicitly request topology, capture and solid checks. The indexed
-    /// data must stay immutable through submission and remain available on
-    /// refusal. Only slots with a Valid final report authorize solid use.
-    pub fn prepare_solid(&self) -> Result<SolidPreparation, SetupError> {
+    /// Reuse this result as a Boolean operand. Incomplete jobs, including
+    /// either slot of a failed XOR, cannot enter the next operation.
+    /// No solid validation runs unless explicitly requested.
+    pub fn prepare_geometry(&self) -> Result<IndexedPreparation<'_, BooleanSource>, SetupError> {
+        self.prepare_geometry_with_checks(Checks::empty())
+    }
+
+    /// Require individual diagnostic checks as a condition of capture.
+    pub fn prepare_geometry_with_checks(
+        &self,
+        checks: Checks,
+    ) -> Result<IndexedPreparation<'_, BooleanSource>, SetupError> {
+        let mut plan = self.capture_indexed(3 * self.cap, Some(self.reports()), checks)?;
+        // One slot for every regular job and two for every XOR.
+        // CheckedMesh publication already guards the two reports in certify.
+        if self.count > self.source.jobs {
+            plan.start.peers = Some(Stage::XorCaptures.kernel(&self.defaults)?.bind_rows(
+                self.count,
+                u64::from(self.count.div_ceil(2 * DEFAULT_LANES)),
+                [],
+                Some(plan.geometry.surface().descriptors()),
+                None,
+            )?);
+        }
+        Ok(plan)
+    }
+}
+
+impl IndexedMesh<super::Imported> {
+    /// Build adjacency and a spatial index over resident indexed arrays.
+    /// See [PreparedGeometry] for the unchecked Boolean preconditions.
+    pub fn prepare_geometry(&self) -> Result<IndexedPreparation<'_, super::Imported>, SetupError> {
+        self.prepare_geometry_with_checks(Checks::empty())
+    }
+
+    /// Require individual diagnostic checks as a condition of capture.
+    pub fn prepare_geometry_with_checks(
+        &self,
+        checks: Checks,
+    ) -> Result<IndexedPreparation<'_, super::Imported>, SetupError> {
+        self.capture_indexed(self.source.vertices, None, checks)
+    }
+}
+
+impl<S> IndexedMesh<S> {
+    fn capture_indexed(
+        &self,
+        vertices: u32,
+        prior: Option<&wgpu::Buffer>,
+        required: Checks,
+    ) -> Result<IndexedPreparation<'_, S>, SetupError> {
         let defaults = &self.defaults;
         let device = &defaults.device;
         let cap = self.cap;
         let count = self.count;
-        let source = &self.source;
         let limits = device.limits();
         let sizes = Counts {
             faces: cap,
-            vertices: 3 * cap,
+            vertices,
             edges: 3 * cap,
         };
         let layout =
@@ -308,16 +385,106 @@ impl IndexedMesh {
             .map_err(Clone::clone)?
             .for_batch(&batch, &self.sizes, &self.triangles)?;
         let positions = batch.positions(&self.points)?;
-        let check = batch
-            .prepare_geometry(&positions, Preparation::new(cap))?
-            .validate_solid()?;
-        let finish = Stage::Certify.kernel(defaults)?.bind_rows(
-            count,
+        let checks = (required != Checks::empty())
+            .then(|| self.diagnose(required, vertices, prior))
+            .transpose()?;
+        let settings = params(
+            device,
+            &[
+                u32::from(prior.is_some()),
+                cap,
+                required.bits(),
+                self.generation,
+            ],
+        );
+        let n = u64::from(count.max(1));
+        let publish = Stage::PublishIndexed.kernel(defaults)?.bind_reports(
+            batch.layout(),
+            [
+                input("indexed mesh", batch.mesh()),
+                input("build", build.reports()),
+                input("points", &self.points),
+                Input {
+                    name: "construction",
+                    buffer: prior,
+                    bytes: if prior.is_some() { n * 64 } else { 64 },
+                },
+                Input {
+                    name: "required checks",
+                    buffer: checks.as_ref().map(ReportPass::reports),
+                    bytes: if checks.is_some() { n * 104 } else { 104 },
+                },
+                input("source options", &settings),
+            ],
+            Some(positions.reports()),
+        )?;
+        let geometry = batch.prepare_geometry(&positions, Preparation::new(cap))?;
+        Ok(IndexedPreparation {
+            source: self,
+            start: IndexedStart {
+                prefix,
+                build,
+                checks,
+                publish,
+                peers: None,
+            },
+            batch,
+            positions,
+            geometry,
+        })
+    }
+}
+
+impl<S> IndexedPreparation<'_, S> {
+    /// Builder diagnostics. Clone the buffer handle before consuming the plan.
+    pub fn build_reports(&self) -> &wgpu::Buffer {
+        self.start.build.reports()
+    }
+    /// Optional reports of the individual checks requested on indexed data.
+    pub fn checks(&self) -> Option<&ReportPass<MeshCheckReport>> {
+        self.start.checks.as_ref()
+    }
+    /// Build once. To require a certificate, call [PreparedGeometry::validate_solid]
+    /// on the returned snapshot and record that separate validation pass.
+    pub fn encode(mut self, e: &mut wgpu::CommandEncoder) -> PreparedGeometry {
+        self.start.encode(e, &self.batch);
+        if let Some(guard) = self.start.peers.take() {
+            self.geometry.pair_slots(guard);
+        }
+        self.geometry.encode_capture(e);
+        self.geometry
+    }
+}
+
+impl IndexedPreparation<'_, BooleanSource> {
+    /// Check the result and publish editable topology with provenance.
+    /// Use [Self::encode] and [PreparedGeometry::validate_solid] instead
+    /// when retaining a certified snapshot for subsequent selections.
+    pub fn validate_solid(self) -> Result<SolidPreparation, SetupError> {
+        self.validate_solid_with_budget(8192, 262144)
+    }
+    /// Set per-lane test and visit limits for contacts and orientation.
+    pub fn validate_solid_with_budget(
+        self,
+        tests: u32,
+        visits: u32,
+    ) -> Result<SolidPreparation, SetupError> {
+        let IndexedPreparation {
+            source: mesh,
+            start,
+            batch,
+            positions,
+            geometry,
+        } = self;
+        let source = &mesh.source;
+        let check = geometry.validate_solid_with_budget(tests, visits)?;
+        let finish = Stage::Certify.kernel(&mesh.defaults)?.bind_rows(
+            mesh.count,
             u64::from(source.jobs),
             [
                 input("mesh", batch.mesh()),
                 input("indexed", &source.indexed),
-                input("build", build.reports()),
+                input("build", start.build.reports()),
                 input("solid", check.reports()),
                 input("Boolean operation", &source.options),
             ],
@@ -325,15 +492,14 @@ impl IndexedMesh {
             None,
         )?;
         Ok(SolidPreparation {
-            prefix,
-            build,
+            start,
             check,
             output: CheckedMesh {
-                policy: self.policy(),
+                policy: mesh.policy(),
                 layout: source.layout,
                 batch,
                 positions,
-                triangles: self.triangles.clone(),
+                triangles: mesh.triangles.clone(),
                 origins: source.origins.clone(),
                 edits: source.edits.clone(),
                 finish,
@@ -358,9 +524,7 @@ impl SolidPreparation {
     /// Record topology construction and all final solid checks.
     pub fn encode(self, e: &mut wgpu::CommandEncoder) -> CheckedMesh {
         let result = self.output;
-        e.copy_buffer_to_buffer(&self.prefix, 0, result.batch.mesh(), 0, self.prefix.size());
-        self.build.encode(e);
-        result.positions.mark_written(e);
+        self.start.encode(e, &result.batch);
         self.check.encode_capture(e);
         self.check.encode_validation(e);
         result.finish.encode(e);

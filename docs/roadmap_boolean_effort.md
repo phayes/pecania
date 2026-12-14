@@ -42,7 +42,7 @@ let pass = mesh.validate(
 pass.encode(&mut encoder);
 
 // Only a consumer requiring a certified solid needs this separate call.
-let solid = mesh.prepare_solid()?.encode(&mut encoder);
+let solid = mesh.prepare_geometry()?.validate_solid()?.encode(&mut encoder);
 ```
 
 Here `?` handles setup errors. GPU work returns per-slot reports.
@@ -272,7 +272,7 @@ report that limitation.
 
 ### Explicit solid certification
 
-`mesh.prepare_solid()` borrows the mesh and requires all seven properties,
+`mesh.prepare_geometry()?.validate_solid()` borrows the mesh and requires all seven properties,
 including quality, plus successful [capture](solid_queries.md) for
 nonempty inputs. A subsequent cut needs a usable triangle frame for
 each operand face, so a sliver can prevent preparation even on a

@@ -96,6 +96,9 @@ fn main() {
         "prepared_check_field",
         "prepared_extract",
         "prepared_certify",
+        "prepared_publish_indexed",
+        "prepared_xor_captures",
+        "prepared_xor_checks",
         "prepared_mesh_checks",
         "prepared_index",
         "prepared_match",
@@ -157,6 +160,7 @@ fn main() {
                     | "relax_step"
                     | "surface_capture"
                     | "prepared_gather"
+                    | "prepared_publish_indexed"
                     | "surface_project"
                     | "surface_publish"
                     | "relax_finish"

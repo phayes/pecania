@@ -114,8 +114,55 @@ Unsupported positions can still permit topological verdicts.
 The [WESL API](../shaders/workgroup/checks.wesl) exposes the same flags,
 `validate` and `passed`. See the [GPU consumer](../examples/shaders/workgroup_mesh_checks.wesl)
 and [raw buffer tests](../tests/support/mesh_checks.rs).
-For subsequent solid operations request `mesh.prepare_solid()` on the
-Boolean output. That path checks and captures the geometry afresh.
-Imported surfaces use the usual [batch preparation](solid_queries.md)
-after building connectivity. Passing every mesh check still cannot
-establish that a Boolean selected the intended region.
+## Prepare indexed geometry for another operation
+
+Both imported arrays and Boolean results support the same three choices.
+
+- `mesh.validate(Checks::SOLID)` reports closure, manifold topology,
+  winding, nondegeneracy, self-contact and global shell orientation.
+  Add `QUALITY` to obtain `ALL`. These are diagnostic reports.
+- `mesh.prepare_geometry_with_checks(mask)` makes the chosen checks
+  mandatory for capture. Use `plan.checks()` for a report pass and
+  `plan.build_reports()` for adjacency diagnostics. Plan readbacks
+  before consuming the plan. A failed or unresolved flag blocks that
+  slot. A copied report cannot authorize a different capture.
+- `mesh.prepare_geometry()` omits diagnostic passes. It still builds
+  adjacency, checks local edge directions and vertex fans, checks
+  indices, counts, finite live coordinates and capture bounds, and
+  builds the spatial index. Boundaries are permitted. Unchecked
+  [Boolean preconditions](mesh_booleans.md#record-the-passes) apply.
+
+```rust
+let geometry = mesh.prepare_geometry()?.encode(&mut encoder);
+let solid = geometry.validate_solid()?;
+solid.encode_validation(&mut encoder);
+let next = solid.pack_with(&cutters, &mut encoder)?;
+```
+
+For repeated solid queries, the explicit validation above checks
+the captured triangles using their existing spatial index. Keep
+the checked handle and its reports. A diagnostic `SOLID` mask alone
+cannot authorize signed queries or contact reuse. The
+[publication kernel](../shaders/kernels/prepared_publish_indexed.wesl)
+also checks the original producer for either half of an XOR. A failed
+build or refused result cannot masquerade as a valid empty input.
+
+One runtime allows a single live attachment of a position buffer.
+Reuse the capture for additional validations. Before preparing the
+same buffer again, drop the original plan or capture and its checked
+handles. Diagnostic `mesh.validate` calls need no attachment.
+
+For a reusable XOR, a failed build, unavailable capture, or rejected
+required check retires **both** slots. The failing slot retains its
+diagnostic and a passing peer becomes unavailable. Repeating a
+capture or its validation repeats the corresponding peer check.
+An explicit `ORIENTATION` requirement (including `Checks::SOLID`) rejects
+an empty peer because there is no shell to orient. Use `validate_solid()`
+on the capture for Boolean admission that accepts complete empty slots.
+Preparing an XOR also plans the capture guard. The editable output path
+checks both peers in certification and skips that guard dispatch.
+
+To publish editable connectivity and retain the output provenance,
+use `mesh.prepare_geometry()?.validate_solid()?.encode(&mut encoder)`
+on a Boolean result. This path retires unsuccessful slots. Passing
+every check cannot establish that a Boolean selected the intended region.

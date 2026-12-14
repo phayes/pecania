@@ -239,7 +239,9 @@ impl Lab {
             .construct(op, capacity)
             .unwrap()
             .encode(&mut e)
-            .prepare_solid()
+            .prepare_geometry()
+            .unwrap()
+            .validate_solid()
             .unwrap()
             .encode(&mut e);
         let format = split.layout();

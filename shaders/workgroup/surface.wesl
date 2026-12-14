@@ -52,8 +52,18 @@ public fn capture_surface(mesh: MeshWords, m: u32, source: Positions, reports: R
         }
     }
     var usable = 0u;
+    var nonfinite = 0u;
     var failed = 0u;
     if step.status == POSITIONS_READY {
+        // Include isolated live vertices. source_triangle independently
+        // checks every used coordinate against the tighter numeric range.
+        for (var v=ctx.index; v<d.vertex_count; v+=WORKGROUP_SIZE) {
+            let bits = bitcast<vec3u>((*source)[d.vertex_base+v].xyz);
+            if any((bits & vec3u(0x7f800000u)) == vec3u(0x7f800000u)) {
+                nonfinite = 1u;
+                break;
+            }
+        }
         for (var f = ctx.index; f < d.face_count; f += WORKGROUP_SIZE) {
             let ids = face_corners(mesh, d, f);
             var t = SourceTriangle();
@@ -66,8 +76,15 @@ public fn capture_surface(mesh: MeshWords, m: u32, source: Positions, reports: R
             failed += u32(t.kind != HIT && t.kind != EMPTY);
         }
     }
-    let count = reduce_sum_u32(usable, ctx);
-    let stamp = vertex_result(step, failed, ctx);
+    var count = reduce_sum_u32(usable, ctx);
+    let invalid = reduce_sum_u32(nonfinite, ctx);
+    var stamp = vertex_result(step, failed, ctx);
+    // A non-finite isolated vertex is a publication fault. It does
+    // not add a failed triangle to the face-based diagnostics.
+    if invalid != 0u && stamp.status == POSITIONS_READY {
+        stamp = VertexReport(VERTEX_REFUSED,0u,0u,0u,0u,0u);
+        count = 0u;
+    }
     if stamp.status == POSITIONS_READY {
         status = select(EMPTY, HIT, count != 0u);
     } else if stamp.status == VERTEX_INCOMPLETE {

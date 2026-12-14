@@ -311,19 +311,33 @@ fn cleanup_batch(policy: mopmesh::workgroup::SplitPolicy) {
     bad[0].uv[2][1] = f32::NAN;
     assert!(select(short(4), Some(&bad)).is_err());
     let run = || select(short(4), Some(&attrs)).unwrap();
-    let a = run().encode(&mut e).prepare_solid().unwrap().encode(&mut e);
+    let a = run()
+        .encode(&mut e)
+        .prepare_geometry()
+        .unwrap()
+        .validate_solid()
+        .unwrap()
+        .encode(&mut e);
     let exact = p
         .construct(Op::Difference, 1400)
         .unwrap()
         .encode(&mut e)
-        .prepare_solid()
+        .prepare_geometry()
+        .unwrap()
+        .validate_solid()
         .unwrap()
         .encode(&mut e);
     assert!(exact.edits().is_none());
     assert_eq!(exact.policy().cleanup, None);
     assert_eq!(a.policy().cleanup, Some(short(4)));
     assert_eq!(a.policy().tolerance, short(4).short_edge);
-    let b = run().encode(&mut e).prepare_solid().unwrap().encode(&mut e);
+    let b = run()
+        .encode(&mut e)
+        .prepare_geometry()
+        .unwrap()
+        .validate_solid()
+        .unwrap()
+        .encode(&mut e);
     let mut bufs = vec![exact.reports()];
     for o in [&a, &b] {
         let edits = o.edits().unwrap();

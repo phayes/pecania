@@ -23,6 +23,9 @@ impl Checks {
     pub const ORIENTATION: Self = Self(32);
     /// Usable triangle frames under the library's relative altitude rule.
     pub const QUALITY: Self = Self(64);
+    /// Closed, oriented, nondegenerate and embedded, including cavity
+    /// nesting. A diagnostic verdict alone cannot authorize signed queries.
+    pub const SOLID: Self = Self(63);
     pub const ALL: Self = Self(127);
     pub const fn empty() -> Self {
         Self(0)

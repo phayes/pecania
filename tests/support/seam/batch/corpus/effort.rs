@@ -77,7 +77,12 @@ fn finish_candidate(
     pending: mopmesh::workgroup::gpu::IndexedMesh,
 ) -> ResultRow {
     let index = pending.reports().clone();
-    let checked = pending.prepare_solid().unwrap().encode(&mut e);
+    let checked = pending
+        .prepare_geometry()
+        .unwrap()
+        .validate_solid()
+        .unwrap()
+        .encode(&mut e);
     let mut buffers = vec![
         &index,
         checked.reports(),
@@ -324,7 +329,9 @@ fn timed(
             .construct(Op::Difference, cap)
             .unwrap()
             .encode(&mut e)
-            .prepare_solid()
+            .prepare_geometry()
+            .unwrap()
+            .validate_solid()
             .unwrap()
             .encode(&mut e);
         app::finish(&lab.d, &lab.q, e, &[out.reports()])
@@ -471,7 +478,12 @@ fn never_certify_links() {
             .encode(&mut e);
         let mut reader = candidate.prepare_readback().unwrap();
         reader.encode(&mut e).unwrap();
-        let result = candidate.prepare_solid().unwrap().encode(&mut e);
+        let result = candidate
+            .prepare_geometry()
+            .unwrap()
+            .validate_solid()
+            .unwrap()
+            .encode(&mut e);
         let raw = app::finish(
             &lab.d,
             &lab.q,
@@ -865,7 +877,12 @@ fn frame_controls() {
                 assert_eq!(raw, first);
                 let t = Instant::now();
                 let mut e = lab.d.create_command_encoder(&Default::default());
-                let checked = pending.prepare_solid().unwrap().encode(&mut e);
+                let checked = pending
+                    .prepare_geometry()
+                    .unwrap()
+                    .validate_solid()
+                    .unwrap()
+                    .encode(&mut e);
                 let raw = app::finish(&lab.d, &lab.q, e, &[checked.reports()]);
                 let validation = ms(t);
                 assert_eq!(decode(&raw, policy), base.checked);
@@ -1005,7 +1022,12 @@ fn public_selection_quality() {
                     let mut e = lab.d.create_command_encoder(&Default::default());
                     let candidate = pair.construct(op, cap).unwrap().encode(&mut e);
                     let index = candidate.reports().clone();
-                    let out = candidate.prepare_solid().unwrap().encode(&mut e);
+                    let out = candidate
+                        .prepare_geometry()
+                        .unwrap()
+                        .validate_solid()
+                        .unwrap()
+                        .encode(&mut e);
                     let words = app::finish(
                         &lab.d,
                         &lab.q,

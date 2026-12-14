@@ -87,7 +87,9 @@ fn direct_operations_on_the_same_classification() {
             .construct(op, cap as u32)
             .unwrap()
             .encode(&mut e)
-            .prepare_solid()
+            .prepare_geometry()
+            .unwrap()
+            .validate_solid()
             .unwrap()
             .encode(&mut e);
         let raw = app::finish(
@@ -153,7 +155,99 @@ fn direct_operations_on_the_same_classification() {
             }
         }
         let mut e = d.create_command_encoder(&Default::default());
-        let validated = candidate.prepare_solid().unwrap().encode(&mut e);
+        if op == Op::Xor {
+            use mopmesh::workgroup::{PreparedReport, QueryStatus, SolidReport, SolidStatus};
+            // A disjoint XOR publishes a joined nonempty first slot and
+            // an empty second one. Only the latter lacks an orientation.
+            let i = 2 * jobs.iter().position(|p| *p == (0, 6)).unwrap();
+            let gate = candidate
+                .prepare_geometry_with_checks(Checks::ORIENTATION)
+                .unwrap();
+            let checks = gate.checks().unwrap().reports().clone();
+            let g = gate.encode(&mut e);
+            assert!(candidate.prepare_geometry().is_err());
+            let raw = app::finish(&d, &q, e, &[g.surface().descriptors(), &checks]);
+            let (descs, proof) = raw.split_at(count * 16);
+            for k in i..i + 2 {
+                let r = PreparedReport::from_bytes(bytemuck::cast_slice(&descs[16 * k..][..16]))
+                    .unwrap();
+                assert_eq!(r.status, QueryStatus::Resource);
+                let check =
+                    MeshCheckReport::from_bytes(bytemuck::cast_slice(&proof[26 * k..][..26]))
+                        .unwrap();
+                assert_eq!(
+                    check.result(Checks::ORIENTATION),
+                    if k == i {
+                        CheckResult::Passed
+                    } else {
+                        CheckResult::Unresolved
+                    }
+                );
+            }
+            drop(g);
+            e = d.create_command_encoder(&Default::default());
+            // Conversely a zero validation budget prevents certification
+            // of the first slot, retiring the otherwise valid empty peer.
+            let plain = candidate.prepare_geometry().unwrap().encode(&mut e);
+            let check = plain.validate_solid_with_budget(0, 0).unwrap();
+            check.encode_validation(&mut e);
+            let words = app::finish(&d, &q, e, &[check.reports()]);
+            let status = |k| {
+                SolidReport::from_bytes(bytemuck::cast_slice(&words[8 * k..][..8]))
+                    .unwrap()
+                    .status
+            };
+            assert_eq!(status(i), SolidStatus::Budget);
+            assert_eq!(status(i + 1), SolidStatus::Unavailable);
+
+            // A complete empty peer is usable in Boolean queries. The
+            // guards must work on both the initial and repeated capture.
+            let ok = plain.validate_solid().unwrap();
+            for epoch in [1, 2] {
+                let mut cmd = d.create_command_encoder(&Default::default());
+                if epoch == 2 {
+                    plain.encode_capture(&mut cmd);
+                }
+                ok.encode_validation(&mut cmd);
+                let both = ok.pack_with(&ok, &mut cmd).unwrap();
+                let job = PairJob::new(i as u32, (count + i + 1) as u32, epoch, epoch);
+                let id = app::storage(&d, "healthy XOR", &job.words());
+                let cuts = both.intersections(&id, 1, 10).unwrap();
+                cuts.encode(&mut cmd);
+                let raw = app::finish(
+                    &d,
+                    &q,
+                    cmd,
+                    &[plain.surface().descriptors(), ok.reports(), cuts.reports()],
+                );
+                let (desc, rest) = raw.split_at(count * 16);
+                let (proof, pair) = rest.split_at(count * 8);
+                for (k, surface, solid) in [
+                    (i, QueryStatus::Hit, SolidStatus::Solid),
+                    (i + 1, QueryStatus::Empty, SolidStatus::Empty),
+                ] {
+                    let r = PreparedReport::from_bytes(bytemuck::cast_slice(&desc[16 * k..][..16]))
+                        .unwrap();
+                    let s = SolidReport::from_bytes(bytemuck::cast_slice(&proof[8 * k..][..8]))
+                        .unwrap();
+                    assert_eq!((r.status, r.epoch), (surface, epoch));
+                    assert_eq!((s.status, s.epoch), (solid, epoch));
+                }
+                let r =
+                    mopmesh::workgroup::PairReport::from_bytes(bytemuck::cast_slice(pair)).unwrap();
+                assert_eq!(
+                    (r.job, r.status, r.count),
+                    (job, mopmesh::workgroup::PairStatus::Intersections, 0)
+                );
+            }
+            e = d.create_command_encoder(&Default::default());
+        }
+        let validated = candidate
+            .prepare_geometry()
+            .unwrap()
+            .validate_solid()
+            .unwrap()
+            .encode(&mut e);
         let delayed = app::finish(&d, &q, e, &[validated.reports()]);
         assert_eq!(delayed, reports);
         let batch = Batch::from_words(topology.to_vec()).unwrap();
@@ -374,7 +468,9 @@ fn provenance(policy: SplitPolicy) {
         .construct(Op::Difference, 12)
         .unwrap()
         .encode(&mut e)
-        .prepare_solid()
+        .prepare_geometry()
+        .unwrap()
+        .validate_solid()
         .unwrap()
         .encode(&mut e);
     let initial = app::finish(&d, &q, e, &[trial.reports(), trial.batch().mesh()]);
@@ -439,7 +535,9 @@ fn provenance(policy: SplitPolicy) {
         .construct(Op::Difference, capacity)
         .unwrap()
         .encode(&mut e)
-        .prepare_solid()
+        .prepare_geometry()
+        .unwrap()
+        .validate_solid()
         .unwrap()
         .encode(&mut e);
     app::Kernel::new(&d, &module, "transfer", None)
@@ -529,7 +627,9 @@ fn provenance(policy: SplitPolicy) {
         .construct(Op::Xor, capacity)
         .unwrap()
         .encode(&mut e)
-        .prepare_solid()
+        .prepare_geometry()
+        .unwrap()
+        .validate_solid()
         .unwrap()
         .encode(&mut e);
     let both = app::finish(&d, &q, e, &[xor.reports(), xor.batch().mesh()]);
@@ -582,7 +682,12 @@ fn provenance(policy: SplitPolicy) {
         .encode(&mut unsubmitted);
     drop(unsubmitted);
     let mut e = d.create_command_encoder(&Default::default());
-    let invalid = candidate.prepare_solid().unwrap().encode(&mut e);
+    let invalid = candidate
+        .prepare_geometry()
+        .unwrap()
+        .validate_solid()
+        .unwrap()
+        .encode(&mut e);
     let raw = app::finish(&d, &q, e, &[invalid.reports()]);
     assert_eq!(report(&raw).status, S::Resource);
     // Only the second XOR slot fits. Validation must retire both.
@@ -609,13 +714,20 @@ fn provenance(policy: SplitPolicy) {
     assert_eq!(report(pending).status, S::Capacity);
     assert_eq!(report(&pending[16..]).status, S::Indexed);
     let mut e = d.create_command_encoder(&Default::default());
-    let short = candidate.prepare_solid().unwrap().encode(&mut e);
+    let short = candidate
+        .prepare_geometry()
+        .unwrap()
+        .validate_solid()
+        .unwrap()
+        .encode(&mut e);
     solid.surface().encode(&mut e);
     let stale = pair
         .construct(Op::Union, capacity)
         .unwrap()
         .encode(&mut e)
-        .prepare_solid()
+        .prepare_geometry()
+        .unwrap()
+        .validate_solid()
         .unwrap()
         .encode(&mut e);
     let raw = app::finish(
@@ -882,7 +994,12 @@ fn contact_and_quality_controls() {
                     .construct_with_cleanup(Op::Difference, 192, limit(0.01), None)
                     .unwrap()
                     .encode(&mut e);
-                let explicit = smaller.prepare_solid().unwrap().encode(&mut e);
+                let explicit = smaller
+                    .prepare_geometry()
+                    .unwrap()
+                    .validate_solid()
+                    .unwrap()
+                    .encode(&mut e);
                 assert_eq!(pair.policy().tolerance, 0.05);
                 assert_eq!(automatic.policy().cleanup, Some(limit(0.05)));
                 assert_eq!(smaller.policy().tolerance, 0.01);
@@ -926,7 +1043,12 @@ fn contact_and_quality_controls() {
                 let mut e = d.create_command_encoder(&Default::default());
                 let p = pair.construct(op, 192).unwrap().encode(&mut e);
                 let rows = p.reports().clone();
-                let out = p.prepare_solid().unwrap().encode(&mut e);
+                let out = p
+                    .prepare_geometry()
+                    .unwrap()
+                    .validate_solid()
+                    .unwrap()
+                    .encode(&mut e);
                 let n = op.slots() as usize;
                 let slots = requests.len() * n;
                 let draw = app::storage(&d, "counts", &vec![[u32::MAX; 2]; slots]);
@@ -1029,7 +1151,12 @@ fn discard_only_unselected_slivers() {
         let pending = indexed.reports().clone();
         let checks = indexed.validate(Checks::ALL).unwrap();
         checks.encode(&mut e);
-        let out = indexed.prepare_solid().unwrap().encode(&mut e);
+        let out = indexed
+            .prepare_geometry()
+            .unwrap()
+            .validate_solid()
+            .unwrap()
+            .encode(&mut e);
         let rows = app::finish(
             &lab.d,
             &lab.q,

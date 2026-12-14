@@ -92,6 +92,10 @@ fn independent_properties() {
         joined,
         triple,
         tail,
+        Shape {
+            xyz: vec![[f32::INFINITY, 0., 1., 1.]],
+            faces: vec![],
+        },
     ];
     let n = shapes.len();
     let mut points = vec![[0f32; 4]; 16 * n];
@@ -179,6 +183,47 @@ fn independent_properties() {
     assert_eq!(r[17].result(C::CLOSED), Failed);
     assert_eq!(r[17].result(C::WINDING), Unresolved);
     assert_eq!(r[18].witness(C::MANIFOLD), Some(0));
+    // Publication has to distinguish a failed build from an empty
+    // slot. The use of unequal vertex and face strides is intentional.
+    use mopmesh::workgroup::{PreparedReport, QueryStatus as Q};
+    for required in [C::empty(), C::CLOSED, C::SELF_INTERSECTION, C::SOLID] {
+        let plan = mesh.prepare_geometry_with_checks(required).unwrap();
+        assert_eq!(plan.checks().is_none(), required == C::empty());
+        let reports = plan.checks().map(|p| p.reports().clone());
+        let mut e = d.create_command_encoder(&Default::default());
+        let snapshot = plan.encode(&mut e);
+        let mut buffers = vec![snapshot.surface().descriptors()];
+        buffers.extend(reports.as_ref());
+        let data = app::finish(&d, &q, e, &buffers);
+        let (slots, checks) = data.split_at(16 * n);
+        let states = slots
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .map(|row| {
+                PreparedReport::from_bytes(bytemuck::cast_slice(row))
+                    .unwrap()
+                    .status
+            })
+            .collect::<Vec<_>>();
+        for (i, row) in checks.as_chunks::<26>().0.iter().enumerate() {
+            let check = MeshCheckReport::from_bytes(bytemuck::cast_slice(row)).unwrap();
+            assert_eq!(check.result(required), r[i].result(required));
+            if check.result(required) != Passed {
+                assert!(!matches!(states[i], Q::Hit | Q::Empty), "{i} {required:?}");
+            }
+        }
+        assert_eq!(states[0], Q::Hit);
+        assert_eq!(states[5], Q::Hit);
+        for i in [3, 4, 7, 12] {
+            assert!(!matches!(states[i], Q::Hit | Q::Empty), "{i} {required:?}");
+        }
+        if required == C::empty() {
+            assert_eq!(states[1], Q::Hit);
+            assert_eq!(states[14], Q::Empty);
+            assert_eq!(states[19], Q::Resource);
+        }
+    }
     for check in [
         C::MANIFOLD,
         C::CLOSED,
@@ -189,6 +234,7 @@ fn independent_properties() {
         C::QUALITY,
         C::MANIFOLD | C::CLOSED | C::SELF_INTERSECTION,
         C::empty(),
+        C::SOLID,
         C::ALL,
     ] {
         let result = run(check);

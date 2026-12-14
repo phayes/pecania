@@ -223,7 +223,9 @@ impl<'a> Attempt<'a> {
         pair.construct(op, src.slots + 1400)
             .unwrap()
             .encode(e)
-            .prepare_solid()
+            .prepare_geometry()
+            .unwrap()
+            .validate_solid()
             .unwrap()
             .encode(e)
     }
