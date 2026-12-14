@@ -57,7 +57,7 @@ fn run_with(shader: &str, data: &[u32], rows: usize, width: usize, features: &[&
     let base = match shader {
         "check" => 0,
         "order" => 2,
-        "turn" | "filter_turn" => 4,
+        "turn" | "filter_turn" | "filter_short" => 4,
         "probe" => 6,
         _ => unreachable!(),
     };
@@ -492,7 +492,101 @@ fn homogeneous_turns_agree_with_signed_expansion() {
     }
 }
 
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn integer_turn_filter_scales_homogeneous_rows_independently() {
+    let mut input = Vec::new();
+    let mut expected = Vec::new();
+    for bit in 30..=125 {
+        let d = 1i128 << (bit - 30);
+        for sign in [-1i128, 1] {
+            for swap in [false, true] {
+                // Alternate which of x and 2^30 d sets the scale. At
+                // bit 125 the out-of-domain row must force uncertainty.
+                for (x, den) in [(1i128 << bit, (d / 2).max(1)), (1i128 << (bit - 1), d)] {
+                    let mut tri = [[0, 0, 0, 1], [sign * x, 0, 0, den], [0, 1 << 30, 0, 1]];
+                    if swap {
+                        tri.swap(1, 2);
+                    }
+                    for p in tri {
+                        for v in p {
+                            input.extend(
+                                v.to_le_bytes()
+                                    .as_chunks::<4>()
+                                    .0
+                                    .iter()
+                                    .copied()
+                                    .map(u32::from_le_bytes),
+                            );
+                        }
+                    }
+                    let answer = if bit == 125 {
+                        0
+                    } else if swap {
+                        -sign
+                    } else {
+                        sign
+                    };
+                    expected.push(answer as u32);
+                }
+            }
+        }
+    }
+    // D = x*y*2^120 here. Exercise the upper-word guard on both
+    // sides, including the all-ones high word at exactly -2^128.
+    for sign in [-1i128, 1] {
+        let mut check = |b: [i128; 4], c: [i128; 4], want: i128| {
+            let mut tri = [[0, 0, 0, 1], b, c];
+            for _ in 0..3 {
+                for p in tri {
+                    for v in p {
+                        input.extend(
+                            v.to_le_bytes()
+                                .as_chunks::<4>()
+                                .0
+                                .iter()
+                                .copied()
+                                .map(u32::from_le_bytes),
+                        );
+                    }
+                }
+                expected.push(want as u32);
+                tri.rotate_left(1);
+            }
+        };
+        for y in [127, 128, 255, 256, 257] {
+            let want = if y > 256 || (y == 256 && sign > 0) {
+                sign
+            } else {
+                0
+            };
+            check([sign, 0, 0, 1], [0, y, 0, 1], want);
+        }
+        // Nonzero discarded tails in both numerators and denominators.
+        let m = (1i128 << 119) + 1;
+        let d = (1i128 << 90) + 1;
+        check([sign * m, 0, 0, d], [0, m, 0, d], sign);
+        // Force the guard with y in each of the three row positions.
+        check([1 << 30, 0, 0, 1], [0, sign * (1 << 125), 0, d], 0);
+    }
+    let got = run("filter_short", &input, expected.len(), 4);
+    for (i, (actual, want)) in got.as_chunks::<4>().0.iter().zip(expected).enumerate() {
+        assert_eq!(actual[..3], [0, 0, want], "row {i}");
+    }
+}
+
 fn check_filter(input: &[u32], expected: &[[u32; 3]]) {
+    let got = run("filter_short", input, expected.len(), 4);
+    let mut certified = 0;
+    for (i, (actual, want)) in got.as_chunks::<4>().0.iter().zip(expected).enumerate() {
+        for k in 0..3 {
+            if actual[k] != 0 {
+                assert_eq!(actual[k], want[k], "short homogeneous turn {i} axis {k}");
+                certified += 1;
+            }
+        }
+    }
+    assert!(certified > 0 && certified < 3 * expected.len());
     for flags in [
         &[][..],
         &["bench_fine_turns"][..],

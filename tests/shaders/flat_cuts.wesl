@@ -1,7 +1,7 @@
 import mopmesh::workgroup::projection::source_triangle;
 import mopmesh::workgroup::orientation::crosses_probe;
 import mopmesh::workgroup::intersection::triangle_cut;
-import mopmesh::workgroup::rational::{RationalPoint,rounded_point,ordered_output,projected_turn};
+import mopmesh::workgroup::rational::{RationalPoint,rounded_point,ordered_output,projected_turn,short_turn};
 import mopmesh::workgroup::split_face::{FaceSplit,turn_grid};
 import mopmesh::workgroup::arrangement::{TurnGrid,VERTICES,preview_turn};
 
@@ -72,6 +72,16 @@ fn turn(@builtin(global_invocation_id) pos: vec3u) {
     let t = triples[i];
     for (var k = 0u; k < 3u; k++) {
         turns[i][k] = projected_turn(t.p[0],t.p[1],t.p[2],k);
+    }
+}
+
+@compute @workgroup_size(64)
+fn filter_short(@builtin(global_invocation_id) pos: vec3u) {
+    let i = pos.x;
+    if i >= arrayLength(&triples) { return; }
+    let t = triples[i];
+    for (var k = 0u; k < 3u; k++) {
+        turns[i][k] = short_turn(t.p[0],t.p[1],t.p[2],k);
     }
 }
 

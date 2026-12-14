@@ -8,6 +8,8 @@ import super::repair_index::{Index,insert,erase,lookup};
 @if(bench_trial_index && !bench_paths_only)
 import super::arrangement::{arrange_grid,repair,emit};
 import super::rational::projected_turn;
+@if(bench_short_turns)
+import super::rational::short_turn;
 @if(bench_half_visibility) enable f16;
 
 struct Cell {
@@ -23,10 +25,14 @@ fn turn(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>, cell: ptr<function
         i: u32, j: u32, k: u32) -> i32 {
     @if(bench_path_counts) { (*grid).path_counts.x++; }
     if ((*p).masks[i] | (*p).masks[j] | (*p).masks[k]) != 7u {
-        @if(bench_path_counts) { (*grid).path_counts.y++; }
+        @if(bench_path_counts && !bench_count_zeros) { (*grid).path_counts.y++; }
         return 0i;
     }
-    let fast = preview_turn(grid,i,j,k);
+    var fast = preview_turn(grid,i,j,k);
+    @if(bench_short_turns)
+    if fast == 0i {
+        fast = short_turn((*p).exact[i],(*p).exact[j],(*p).exact[k],(*cell).axis);
+    }
     @if(bench_fine_audit)
     if fast != 0i && fast != projected_turn((*p).exact[i],(*p).exact[j],(*p).exact[k],(*cell).axis) {
         (*grid).mismatch = true;
@@ -34,6 +40,7 @@ fn turn(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>, cell: ptr<function
     if fast != 0i { return fast*(*cell).sign; }
     @if(bench_path_counts) { (*grid).path_counts.z++; }
     let s = projected_turn((*p).exact[i],(*p).exact[j],(*p).exact[k],(*cell).axis);
+    @if(bench_path_counts && bench_count_zeros) { (*grid).path_counts.y += u32(s == 0i); }
     return s*(*cell).sign;
 }
 

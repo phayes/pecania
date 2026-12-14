@@ -90,6 +90,35 @@ for a wide face and 192 for a compact face. In both versions uncertainty
 still ends in the original homogeneous predicate. Neither version
 introduces a floating arithmetic assumption or changes rounding.
 
+## Filter on the original homogeneous rows
+
+The optional `bench_short_turns` path uses the original signed
+numerators x and y and positive denominator d. It runs only after
+the 15-bit test is uncertain. No information is reconstructed from
+the floating-point result.
+
+For each row independently, let L be the largest set-bit index of
+|x|, |y| or d × 2³⁰. Compute the latter index by adding 30 to the
+index for d. If L exceeds 124, supply a zero row so the resulting
+determinant requests exact evaluation. Otherwise multiply all three
+entries by 2^(60 − L) and the denominator by an additional 2³⁰.
+Both the individual row scales and the common column scale are
+positive. The determinant sign is unchanged. To truncate the three
+magnitudes toward zero, shift bit L to bit 124 of an unsigned
+128-bit word and take the upper 64 bits. Restore the two numerator
+signs. The denominator always gets the extra shift of 30.
+
+Every component now has magnitude below M = 2⁶¹. Each 2×2 minor
+has magnitude below 2¹²³. The three products with the remaining
+denominator and their sum fit signed 192 bits since 6M³ < 2¹⁸⁶.
+Each of the nine errors has magnitude less than one, so the six
+triple products contribute a total error below
+6 × (3M² + 3M + 1) < 2¹²⁷. A high 64-bit word other than zero or
+all ones implies magnitude at least 2¹²⁸. Accept only those signs.
+All others, including collinear triples, go to the original 384-bit
+calculation. This also covers zero numerators and opposite signs.
+Neither reassociation nor floating-point rounding enters this test.
+
 ## Packed cells and coarse rejection
 
 `profile::preview` tests a smaller storage format and a separate

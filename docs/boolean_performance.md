@@ -897,3 +897,52 @@ Both audits recomputed the accepted signs on the original rational
 points. All live records and refusals agreed on 134 placements in
 both layouts. The standalone sign tests also agreed with the CPU
 expansion and Niffer checked both signs at B and one unit either side.
+
+## Scaled integer determinants
+
+CGAL's filtered orientation and Trueform's separation of rounded
+and exact data both motivate going back to the unrounded rows.
+Manifold handles degenerate ears during clipping. Count exact zeros
+before estimating the remaining benefit of a sign filter. The
+[scaled homogeneous experiment](boolean_turn_filter.md#filter-on-the-original-homogeneous-rows)
+uses signed 192-bit arithmetic from the pinned Nibe revision.
+It applies only to open paths and their repairs. The general graph
+retains the current terminal predicate. In `profile::fine::dense`,
+`zeros` and `remaining` give the number of calls, exact zeros and
+full evaluations. The zeros include only those actually computed
+by the 384-bit predicate.
+
+Of 173 wide evaluations in the control only 11 were zeros. The new
+filter certified 135 and left 38 wide evaluations with all 11 zeros.
+Face 571 used five wide evaluations in place of 30 and had no exact
+zeros in either run. In 16 trials, isolated face time went from 4.17
+to 4.07 ms. In the first rotating comparison of two blocks of eight,
+Fast fell from 13.96 to 13.66 ms (split 7.93 to 7.64), Verified
+from 19.98 to 19.78 ms (split 7.63 to 7.42). Another 16 trials
+measured 13.85 vs 13.48 ms Fast (ranges 13.20–14.35 and
+13.07–14.66), 20.01 vs 19.78 ms Verified (ranges 19.43–20.91
+and 19.34–20.53).
+
+At 128 lanes with 134 placements in batches, the two-run means
+summed to 365.1 vs 376.4 ms compact (split 183.1 vs 198.0) and
+428.3 vs 448.9 ms wide (split 226.1 vs 244.0). Both layouts matched
+all active records and refusals with and without a second exact
+evaluation of each accepted sign. The 32-box batches took 3.34 vs
+3.50 ms compact and 3.94 vs 4.02 ms wide.
+
+The `profile::fine::single_jobs` test checked each placement in
+isolation at 256 lanes, then timed it four times with alternating
+order. Every live record and refusal agreed. Both layouts gave a
+regression even with one job per dispatch. Sums of per-job medians
+in ms on 134 placements follow.
+
+| Layout | Direct wall | Scaled wall | Direct split | Scaled split | Faster splits |
+|---|---:|---:|---:|---:|---:|
+| Compact | 1,164.25 | 1,209.33 | 597.81 | 643.10 | 28 |
+| Wide | 1,344.71 | 1,380.35 | 702.51 | 743.80 | 44 |
+
+Keep the 15-bit grid with direct escalation. The 192-bit trial
+requires no additional persistent storage, but adds work on uncertain
+turns and a larger kernel. A second floating expansion would need
+to justify both the extra arithmetic and its compiler contract.
+There is no case here for a new Nibe floating-point API.
