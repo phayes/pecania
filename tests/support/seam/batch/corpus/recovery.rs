@@ -1,6 +1,9 @@
 //! A single indexed Fast operation, with full recovery from intact cuts.
 use super::*;
 
+#[path = "recovery_chains.rs"]
+mod history;
+
 const DIRECT: u32 = 0x53454c31;
 const COMMON: &[&str] = &[
     "local_links",

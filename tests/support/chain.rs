@@ -172,20 +172,44 @@ pub(super) fn transfer(
     b: &Shape,
     id: u32,
 ) -> (Vec<Paint>, f64) {
+    transfer_indexed(
+        &out.shape,
+        out.boolean.operation,
+        (&out.origins, &out.weights),
+        a,
+        paints,
+        b,
+        id,
+    )
+}
+
+// Apply exactly the same checks to a caller-owned indexed output
+// before a mesh or a reusable report has been published.
+pub(super) fn transfer_indexed(
+    output: &Shape,
+    op: Op,
+    (origins, weights): (&[u32], &[[[f64; 3]; 3]]),
+    a: &Shape,
+    paints: &[Paint],
+    b: &Shape,
+    id: u32,
+) -> (Vec<Paint>, f64) {
+    assert_eq!(origins.len(), output.faces.len());
+    assert_eq!(weights.len(), output.faces.len());
     let mut sources = vertices(a);
     sources.extend(vertices(b));
     let mut inputs = paints.to_vec();
     inputs.extend(styles(b, id));
     let mut error = 0f64;
-    let result = vertices(&out.shape)
+    let result = vertices(output)
         .into_iter()
-        .zip(&out.origins)
-        .zip(&out.weights)
+        .zip(origins)
+        .zip(weights)
         .map(|((tri, &word), weights)| {
             let face = ((word & 0x7fffffff) >> 6) as usize;
             let mut p = inputs[face];
             let reverse = word >> 31 != 0;
-            if out.boolean.operation == Op::Difference {
+            if op == Op::Difference {
                 assert_eq!(reverse, face >= a.faces.len());
             }
             p.reversed ^= reverse;
@@ -218,14 +242,17 @@ pub(super) fn transfer(
             p
         })
         .collect::<Vec<_>>();
-    assert_eq!(result.len(), out.shape.faces.len());
+    assert_eq!(result.len(), output.faces.len());
     (result, error)
 }
 
 // Every open cell of the arrangement of the original box planes
 // has constant reference membership. Include the outside on all sides.
 fn membership(out: &Output, first: &Shape, tools: &[Shape]) {
-    let triangles = vertices(&out.shape);
+    slab_membership(&out.shape, first, tools);
+}
+pub(super) fn slab_membership(shape: &Shape, first: &Shape, tools: &[Shape]) {
+    let triangles = vertices(shape);
     let bounds = |s: &Shape| {
         [0, 1, 2].map(|k| {
             s.xyz
@@ -482,9 +509,12 @@ fn gauge(x: f64, y: f64) -> f64 {
 }
 pub(super) fn check_carved(out: &Output, n: usize, centers: &[Point]) {
     assert_eq!((out.components, out.genus), (1, 0));
-    let dv = out.volume - carved_volume(n);
+    carved_membership(&out.shape, out.volume, n, centers);
+}
+pub(super) fn carved_membership(shape: &Shape, volume: f64, n: usize, centers: &[Point]) {
+    let dv = volume - carved_volume(n);
     assert!(dv.abs() < 0.001, "step {n} volume delta {dv}");
-    let ts = vertices(&out.shape);
+    let ts = vertices(shape);
     let mut points = Vec::new();
     for i in 1..=512 {
         points.push(

@@ -3333,3 +3333,47 @@ automatic routing, measure mixed real jobs and refusal costs, exercise
 the repeated-cut and attribute tests and provide a separate result
 contract for a consumed selection. The diagnostic use of `rounds` is
 internal to this experiment.
+
+### Propagate indexed corners through repeated direct calls
+
+[`recovery::history::indexed_history`](../tests/support/seam/batch/corpus/recovery_chains.rs)
+checks each intermediate mesh from the [repeated cuts](repeated_booleans.md).
+Manifold keeps triangle and property references. CGAL exposes face
+creation and copy events. Trueform can return source IDs and index maps.
+Use the surviving MopMesh donor after every call. Decode each origin
+and its winding flip, confirm the indexed positions against the live
+source row and check the actual per-corner weights with the existing
+independent double-precision UV and material oracle. No synthetic
+pair report or solid certificate is needed.
+
+This is a correctness test. Read the indexed mesh back and prepare
+its actual stored coordinates and indices without repair for the next
+operation. Component count, genus, boundary loops, volume and analytic
+membership refer to the initial fixture and accumulated cutters.
+Also check every fallback against complete Fast on its current inputs.
+
+| Sequence | Completed | Direct | Recovered | Last successful face count |
+|---|---:|---:|---:|---:|
+| Slab | 9 | 4 | 5 | 448 |
+| Carved solid | 9 | 0 | 9 | 580 |
+| First difficult placement | 6 | 3 | 3 | 502 |
+| Second difficult placement | 9 | 6 | 3 | 616 |
+| Third difficult placement | 9 | 6 | 3 | 616 |
+
+Both dispatch policies had the same counts in compact and wide with
+portable collectives and 32-lane subgroups. The complete control took
+the same number of steps. Across these 12 configurations the 504
+successful results passed all seven flags, the integer contact test,
+the analytic checks and the attribute checks. Normal displacement
+was zero on the slab and below 0.00000132 across all carved results.
+Cut seven of the first difficult placement refused for precision on
+row 465 with zero output in every configuration. The original nine
+chain tests also passed after sharing the checks.
+
+Of the 23 successful recoveries per configuration of the dispatcher,
+16 had point contacts, which are outside the transverse fast path.
+The six late recoveries on the ordinary carved solid had just ten
+segments each and no unsupported segment vote. Test an early decision
+from the event types and incident source edges before paying for a
+partial subdivision. These outcomes alone say nothing about resident
+chain latency.
