@@ -84,7 +84,11 @@ impl Run {
         assert_eq!(a[..36], r[..36]);
         assert_eq!(a[37..46], r[37..46]);
         assert_eq!(a[47..], r[47..]);
-        assert!((1..=5).contains(&(r[46] >> 28)));
+        if r[20] == DIRECT {
+            assert_eq!(r[46], 0);
+        } else {
+            assert!((1..=7).contains(&(r[46] >> 28)));
+        }
         if r[53] == 2 {
             assert!(self.points(i, cap) == control.points(i, cap));
             assert!(self.triangles(i, cap) == control.triangles(i, cap));
@@ -119,7 +123,12 @@ fn mixed_recovery() {
     let src = prepare(&lab, &[a, b, c, d, e, f], &jobs);
     let p = Pair::new(&lab, &src, &jobs, layout);
     let full = plan(&lab, layout, &[], None);
-    let mixed = plan(&lab, layout, &[], Some(&["bench_mixed_recovery"]));
+    let mixed = plan(
+        &lab,
+        layout,
+        &[],
+        Some(&[EDGES, &["bench_mixed_recovery"]].concat()),
+    );
     let forced = plan(&lab, layout, &[], Some(&["bench_force_recovery"]));
     for cap in [96, 1, 96] {
         for op in OPS {
@@ -172,6 +181,7 @@ fn recovery_link() {
     for extra in [
         &["bench_mixed_recovery"][..],
         &["wide_split", "bench_one_frame", "subgroups"][..],
+        &["wide_split", "bench_route_events", "bench_route_edges"][..],
     ] {
         let flags = [
             &[
@@ -587,5 +597,119 @@ fn print_diff(lab: &Lab, lhs: &Pair, rhs: &Pair, a: &Run, b: &Run, layout: Split
             errors.len(),
             &errors[..errors.len().min(8)]
         );
+    }
+}
+
+const EVENTS: &[&str] = &["bench_route_events"];
+const EDGES: &[&str] = &["bench_route_events", "bench_route_edges"];
+
+#[test]
+#[ignore = "strict Metal, early routing for every real job and mixed box controls"]
+fn route_batches() {
+    use super::super::super::super::differences::{corpus_cases, for_batches};
+    if std::env::var_os("MOPMESH_CORPUS").is_none() {
+        return;
+    }
+    let cases = corpus_cases();
+    for groups in [false, true] {
+        let lab = if groups { subgroup_device() } else { device() };
+        let flags = if groups { &["subgroups"][..] } else { &[] };
+        for layout in [SplitLayout::Compact, SplitLayout::Wide] {
+            let normal = plan(&lab, layout, flags, Some(&[]));
+            let routed = [EVENTS, EDGES].map(|s| plan(&lab, layout, flags, Some(s)));
+            let mut totals = [[0u32; 5]; 2];
+            for_batches(&cases, |_, chunk, boxes, shapes, jobs| {
+                let mut src = prepare(&lab, &shapes, &jobs);
+                src.candidates = chunk.iter().map(|c| c.2).max().unwrap();
+                let cap = src.slots + 4096;
+                let pair = Pair::new(&lab, &src, &jobs, layout);
+                for op in OPS {
+                    let a = run(&lab, &pair, &normal, op, cap);
+                    for (v, k) in routed.iter().enumerate() {
+                        let b = run(&lab, &pair, k, op, cap);
+                        for i in 0..jobs.len() {
+                            b.same_retry(&a, i, cap);
+                            let r = b.report(i);
+                            let category = r[46] >> 28;
+                            if category < 6 {
+                                assert_eq!(r[46], a.report(i)[46]);
+                            }
+                            let slot = match category {
+                                0 => 0,
+                                6 => 1,
+                                7 => 2,
+                                _ => 3,
+                            };
+                            totals[v][if boxes { 4 } else { slot }] += 1;
+                        }
+                    }
+                }
+            });
+            println!("ROUTE_BATCHES,{groups},{layout:?},{totals:?}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, charge the cut decision to a fresh call for three different event patterns"]
+fn route_cost() {
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    use crate::chain;
+    let (slab, tools) = chain::holes();
+    let (carved, cutters, _) = chain::cuts([4.875, 1.875, 5.5]);
+    let samples = [
+        (
+            "teapot",
+            real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]),
+        ),
+        ("slab", [slab, tools[0].clone()]),
+        ("carved", [carved, cutters[0].clone()]),
+    ];
+    for groups in [false, true] {
+        let lab = if groups { subgroup_device() } else { device() };
+        let flags = if groups { &["subgroups"][..] } else { &[] };
+        let layout = SplitLayout::Wide;
+        let kernels = [
+            plan(&lab, layout, flags, None),
+            plan(&lab, layout, flags, Some(&[])),
+            plan(&lab, layout, flags, Some(EVENTS)),
+            plan(&lab, layout, flags, Some(EDGES)),
+        ];
+        let jobs = [PairJob::new(0, 1, 1, 1)];
+        for (name, shapes) in &samples {
+            let src = prepare(&lab, shapes, &jobs);
+            let cap = 4096;
+            let fresh = || Pair::new(&lab, &src, &jobs, layout);
+            let op = Op::Difference;
+            let p = fresh();
+            let reference = kernels.each_ref().map(|k| run(&lab, &p, k, op, cap));
+            for (j, r) in reference.iter().enumerate() {
+                assert!(r.checks[0].passed().contains(Checks::ALL));
+                if j > 0 {
+                    r.same_retry(&reference[1], 0, cap);
+                    println!("ROUTE_CHOICE,{name},{groups},{j},{}", r.report(0)[46]);
+                }
+            }
+            for turn in 0..18 {
+                for j in 0..4 {
+                    let i = (turn / 2 + j) % 4;
+                    let i = if turn % 2 == 0 { i } else { 3 - i };
+                    let start = Instant::now();
+                    let pair = fresh();
+                    let mut e = lab.d.create_command_encoder(&Default::default());
+                    let out = pair.encode(&lab, &kernels[i], &mut e, op, cap, None);
+                    let words = app::finish(&lab.d, &lab.q, e, &[&out.reports]);
+                    let ms = start.elapsed().as_secs_f64() * 1000.;
+                    assert_eq!(words, reference[i].report(0));
+                    if turn >= 2 {
+                        println!("ROUTE_COST,{name},{groups},{i},{turn},{ms:.6}");
+                    }
+                }
+            }
+        }
     }
 }

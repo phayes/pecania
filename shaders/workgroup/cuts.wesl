@@ -6,6 +6,8 @@ import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32};
 import super::layout::{INVALID,attribute_rows_fit};
 import super::prepared::{Prepared,FaceFeatures};
 import super::layout::packed_edge;
+@if(bench_route_edges)
+import super::direct_eligibility::{begin,segment};
 @if(bench_narrow_stats)
 import super::local_span::visit;
 import super::projection::Surface;
@@ -69,6 +71,7 @@ public fn construct_candidates(index: u32, surfaces: Prepared, triangles: Surfac
         candidates: PairReport, pairs: Candidates, capacity: u32,
         features: ptr<storage,array<FaceFeatures>,read>,
         cuts: ptr<storage,array<TriangleCut>,read_write>, ctx: WorkgroupContext) -> PairReport {
+    @if(bench_route_edges) {begin(ctx.index);}
     var r = candidates;
     var fault = 0u;
     // A final report cannot authorize this pass. Preserve only the
@@ -119,6 +122,10 @@ public fn construct_candidates(index: u32, surfaces: Prepared, triangles: Surfac
                                 c.vertices[3u+j].point.xyz[2].words=vec4u(bitcast<vec3u>(y.barycentric),y.status);
                             }
                         }
+                    }
+                    @if(bench_route_edges) if c.kind==CUT_SEGMENT {
+                        segment(ids,c.vertices[0].on_a&c.vertices[1].on_a,
+                            c.vertices[0].on_b&c.vertices[1].on_b,c.vertices[2].on_a);
                     }
                     (*cuts)[r.base+i] = c;
                     if c.kind == CUT_UNRESOLVED { r.first_unresolved = i; break; }

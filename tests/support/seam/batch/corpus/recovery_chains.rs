@@ -173,7 +173,12 @@ fn indexed_history() {
             let control = plan(&lab, layout, flags, None);
             let normal = plan(&lab, layout, flags, Some(&[]));
             let guarded = plan(&lab, layout, flags, Some(&["bench_one_frame"]));
-            for (variant, k) in [&control, &normal, &guarded].into_iter().enumerate() {
+            let events = plan(&lab, layout, flags, Some(EVENTS));
+            let edges = plan(&lab, layout, flags, Some(EDGES));
+            for (variant, k) in [&control, &normal, &guarded, &events, &edges]
+                .into_iter()
+                .enumerate()
+            {
                 let steps = [0, 1, 2, 3, 4]
                     .map(|case| replay(&lab, layout, &control, k, tag, variant, case));
                 println!("HISTORY_TOTAL,{tag},{layout:?},{variant},{steps:?}");

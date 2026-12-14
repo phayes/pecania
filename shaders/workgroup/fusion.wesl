@@ -26,6 +26,8 @@ import super::one_shot_topology::check_fans;
 import super::boolean::{Origins,BooleanReport};
 @if(bench_one_retry)
 import super::boolean::INDEXED;
+@if(bench_route_edges)
+import super::direct_eligibility::finish as route;
 import super::index_faces::index_selection;
 @if(bench_narrow_stats)
 import super::local_span::{clear,report,route};
@@ -204,7 +206,7 @@ public fn select_pair(index: u32, count: u32, surfaces: Prepared,
     !bench_one_marks || !local_links || bench_row_sides || bench_table_borrow ||
     bench_ear_retry || bench_shared_trace || bench_paths_only))
 const_assert false;
-@if((bench_force_recovery || bench_mixed_recovery) && !bench_one_retry)
+@if((bench_force_recovery || bench_mixed_recovery || bench_route_events) && !bench_one_retry)
 const_assert false;
 @if(bench_one_retry)
 fn try_fast(index:u32, jobs:Jobs, surfaces:Prepared, triangles:Surface,
@@ -223,7 +225,13 @@ fn try_fast(index:u32, jobs:Jobs, surfaces:Prepared, triangles:Surface,
     let resolved=workgroupUniformLoad(&result.pair.cuts);
     let op=selection.operation;
     var reason=0u;
-    for(var attempt=0u;attempt<2u;attempt++){
+    // Only skip the first pass for known unsupported events. This
+    // decision never authorizes selection and cannot skip the retry.
+    @if(bench_route_edges) let blocked=route(ctx);
+    @if(bench_route_edges) if blocked!=0u {reason=0x70000000u | blocked;}
+    @if(bench_route_events) if resolved.points!=0u || resolved.areas!=0u {reason=0x60000000u;}
+    let start=u32(reason!=0u);
+    for(var attempt=start;attempt<2u;attempt++){
         // A private copy carries the selection tag. Zero tells the
         // splitter to reconstruct both sides from the untouched cuts.
         var request=resolved;

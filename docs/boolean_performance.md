@@ -3377,3 +3377,78 @@ segments each and no unsupported segment vote. Test an early decision
 from the event types and incident source edges before paying for a
 partial subdivision. These outcomes alone say nothing about resident
 chain latency.
+
+### Decide on complete construction from the cut events
+
+The earlier chain test spent 23 of 42 successful calls on a retry.
+Use the existing distinction between contact types in the spirit
+of CGAL's coplanar patch handling, Manifold's early rejection of
+irrelevant work and Trueform's explicit handling of coincident faces.
+The decision here follows the preconditions of our own path walk.
+
+- With `bench_route_events`, points or coplanar areas start directly
+  on the complete Fast path. This only reads the completed cut report.
+- With `bench_route_edges` as well, detect missing transverse votes
+  and source triangles with no way to enter a cut from their outer
+  boundary. Such a cut cannot be followed by the [path walk](../shaders/workgroup/cut_paths.wesl).
+  The [decision](../shaders/workgroup/direct_eligibility.wesl) uses the
+  splitter's 1,024 atomic words before splitting. Record a bit for
+  segments interior at both ends, and another for segments touching a
+  source edge. Each side has 8,192 buckets. If an interior bucket has
+  no boundary bit, at least one affected face has only interior cuts.
+  Collisions can hide such faces. The ordinary attempt and retry
+  handle missed cases. Two additional workgroup words communicate
+  the decision. This trial uses the static bitmap.
+
+Neither test can accept an output. Both route whole jobs before
+subdivision. Keep the initial report, full-size bindings, checks
+and single-dispatch contract intact. The private reason code uses
+high nibble 6 for a point or area and 7 for a missing vote or
+isolated interior cuts.
+
+On all 536 real requests, `route_batches` found 40 eligible
+for immediate complete construction in **each** layout from the
+boundary test. No real request had a point or area. The wide
+trial finished 390 requests directly and attempted both constructions
+on 106. Compact finished 322 directly and attempted both on 174.
+The same tests covered 128 box requests per layout. Compare against
+an ordinary direct attempt with recovery, including live indices,
+positions, donors, status and witness. Only the private decision
+diagnostic may differ. Both portable and subgroup versions matched.
+
+Across the five [cut sequences](#propagate-indexed-corners-through-repeated-direct-calls),
+testing points and areas routed 16 of 42 successful steps to full
+construction in advance. The additional boundary check routed seven
+more. The remaining 19 all succeeded directly. The first difficult
+placement still refused at step seven for precision on row 465.
+The 20 combinations of layout, collectives and policy passed the
+same region, embedding and attribute checks. Mixed short, stale,
+forced and live slots passed after adding both tests.
+
+The `route_cost` trial times one wide subtraction with fresh buffers,
+256 lanes, rotating and alternating order and a blocking report read.
+Use 16 repetitions after two warmups. The examples are the bunny
+and teapot and the first cuts in the slab and carved sequences.
+The packed job retains the same allocation for all four variants.
+The first development build used a reserved word for the common
+edge mask. Renaming the argument allowed the Naga and Metal trials.
+
+| Trial and input, ms | Complete Fast | Try direct | Check types | Also check edges |
+|---|---:|---:|---:|---:|
+| First, portable, teapot | 8.45 (8.36–8.99) | 5.54 (5.41–5.79) | 5.54 (5.40–5.87) | 5.52 (5.37–5.80) |
+| First, portable, slab | 2.66 (2.59–2.83) | 3.26 (3.20–3.44) | 3.23 (3.19–3.37) | 2.67 (2.55–2.75) |
+| First, portable, carved | 1.99 (1.90–2.11) | 2.29 (2.20–2.40) | 2.02 (1.96–2.22) | 2.03 (1.95–2.12) |
+| First, subgroups, teapot | 8.41 (8.20–8.88) | 5.45 (5.32–5.90) | 5.45 (5.33–6.02) | 5.44 (5.33–5.92) |
+| First, subgroups, slab | 2.66 (2.57–2.90) | 3.26 (3.14–3.88) | 3.21 (3.12–4.36) | 2.65 (2.53–2.75) |
+| First, subgroups, carved | 1.90 (1.83–2.23) | 2.18 (2.13–2.32) | 1.96 (1.86–2.73) | 1.95 (1.90–2.14) |
+| Repeat, portable, teapot | 8.82 (8.38–9.09) | 5.83 (5.49–6.32) | 5.69 (5.55–6.95) | 5.74 (5.48–6.54) |
+| Repeat, portable, slab | 2.86 (2.64–3.46) | 3.44 (3.29–3.91) | 3.35 (3.22–3.64) | 2.78 (2.62–3.27) |
+| Repeat, portable, carved | 2.06 (1.95–2.56) | 2.36 (2.22–2.83) | 2.15 (1.99–2.75) | 2.10 (1.99–2.57) |
+| Repeat, subgroups, teapot | 8.45 (8.24–9.17) | 5.60 (5.36–5.94) | 5.63 (5.41–6.54) | 5.57 (5.38–6.45) |
+| Repeat, subgroups, slab | 2.77 (2.57–3.37) | 3.42 (3.16–3.99) | 3.41 (3.17–3.83) | 2.71 (2.58–4.03) |
+| Repeat, subgroups, carved | 2.02 (1.86–2.95) | 2.30 (2.17–3.13) | 2.14 (1.96–2.63) | 2.10 (1.92–2.47) |
+
+Both runs avoided most of the cost of attempting an unsupported
+selection on slab and carved. The extra edge test made little
+difference on the bunny. The confidence to dispatch automatically
+depends on how these jobs interact in a real batch.
