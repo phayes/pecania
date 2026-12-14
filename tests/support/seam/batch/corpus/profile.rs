@@ -1065,6 +1065,52 @@ fn collectives() {
     );
 }
 
+#[test]
+#[ignore = "strict Metal, compare indexed vertex identity tables"]
+fn vertex_tables() {
+    measure(
+        [
+            (
+                "chain",
+                Mode::Fast,
+                &["collective256", "bench_chain_index"][..],
+            ),
+            (
+                "direct",
+                Mode::Fast,
+                &["collective256", "bench_direct_index"][..],
+            ),
+            ("probe", Mode::Fast, &["collective256"][..]),
+            (
+                "chain",
+                Mode::Verified,
+                &["collective256", "bench_chain_index"][..],
+            ),
+            (
+                "direct",
+                Mode::Verified,
+                &["collective256", "bench_direct_index"][..],
+            ),
+            ("probe", Mode::Verified, &["collective256"][..]),
+        ],
+        &[],
+        false,
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, compare vertex tables on the whole corpus"]
+fn vertex_batches() {
+    parallel::measure_batches(
+        &[
+            &["collective128", "bench_chain_index"],
+            &["collective128", "bench_direct_index"],
+            &["collective128"],
+        ],
+        Mode::Fast,
+    );
+}
+
 fn test_device(variants: &[&[&str]]) -> (wgpu::Device, wgpu::Queue) {
     let mut features = wgpu::Features::empty();
     for flags in variants {

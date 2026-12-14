@@ -1066,3 +1066,73 @@ with four-operation medians of 16.08 vs 14.68 Fast and 22.84
 vs 21.81 Verified. Retention stays opt-in. The first dispatch's
 reports and live mesh buffers also matched on the complete
 `archive_batches` comparison.
+
+### Index one representative per vertex
+
+For the output stage I revisited CGAL's source vertex maps, Manifold's
+per-vertex inclusion counts and Trueform's distinction between original
+vertices and arrangement vertices. `profile::vertex_tables` compares
+the previous chained lookup with two options. One assigns direct
+slots to original IDs from unused capacity in the output scratch
+range, chaining seam and sparse IDs. The other uses one open table
+for both types of key. This keeps generated identities cheap even
+when every output face slot is occupied.
+
+| Prepared subtraction, ms | Fast index | Fast wall | Verified index | Verified wall |
+|---|---:|---:|---:|---:|
+| Chained | 0.483 | 13.55 | 0.482 | 19.71 |
+| Direct where space permits | 0.254 | 13.33 | 0.255 | 19.46 |
+| Linear probes with recovery | 0.115 | 13.12 | 0.116 | 19.31 |
+
+Twelve samples per cell, two rotating blocks in opposite order,
+wide layout with a 256-lane splitter. The new Fast wall range was
+12.87–13.60 ms, with block medians of 13.03 and 13.20 ms. The
+corresponding Verified values were 19.05–20.38, 19.31 and 19.32.
+The controls compared every active row for the four results,
+including the disjoint and box controls.
+
+Use the [probe table](mesh_booleans.md#stitching-and-attributes)
+on both staged and fused paths. Every match checks the key and
+stored position against a prior occurrence. Each such comparison
+connects a new corner to the existing set, so a mismatch cannot
+hide behind a change in the least representative. Check even
+single-use keys for nonfinite positions. There are at most three
+keys per live face and four slots per face. A long probe, a series
+of failed weak claims or aggregate exhaustion retries all corners
+in the old layout. The reduction before this branch uses Nibe's
+uniform publication. A scratch failure reports a shortfall before
+the mapping can be consumed.
+
+In `profile::vertex_batches` the controls use a 128-lane splitter.
+All active words and refusals agreed on 134 placements per layout.
+Summed Fast subtraction wall time, averaging the two orders, fell
+from 361.91 to 349.51 ms compact and 434.41 to 412.96 ms wide.
+The direct option measured 352.99 and 418.08 ms. On 32 box pairs
+the chained and probe medians were 3.18 and 3.16 ms compact,
+3.40 and 3.36 ms wide.
+
+`profile::fusion::vertex_guards` forces all 36 distinct emitted
+keys of a deliberately disconnected test mesh to start in the
+last slot. That forces table wrap and exhaustion of the 32-probe
+limit. The result matched the chained control. A forced single
+failed insertion also recovered. Exhaustion of both budgets,
+invalid duplicate positions and a single nonfinite occurrence all
+cleared the affected slot's output counts.
+
+In the production `profile::prepared_totals` run, two blocks of
+five warmups and 21 samples in reverse test order gave these
+medians and ranges, including planning and blocking readback.
+
+| Staged, ms | A minus B | Four shared | Four independent |
+|---|---:|---:|---:|
+| Fast | 13.43 (13.01–32.48) | 14.80 (14.24–15.62) | 53.27 (52.40–65.13) |
+| Verified | 19.42 (18.92–20.55) | 20.85 (20.48–39.36) | 77.93 (77.18–86.48) |
+
+All output checks and distant probes passed. As in the baseline,
+16 of 780 nearby probes disagreed. The isolated `archive_first`
+rerun changes the time comparison for retained storage. The new
+dense indexer takes 13.57 ms for one and 14.51 ms for four Fast
+results, compared with 13.80 and 14.68 ms sparse. In Verified the
+figures are 20.68 and 21.72 dense, 20.93 and 21.77 sparse. Dense
+storage is competitive for repeated selections now. Choose the
+sparse snapshot to free the much larger face and side buffers.

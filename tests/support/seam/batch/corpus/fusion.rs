@@ -848,3 +848,103 @@ fn retained_selection() {
         }
     }
 }
+
+#[test]
+#[ignore = "strict Metal, collision paths, budgets and corrupt shared positions"]
+fn vertex_guards() {
+    let lab = device();
+    let cube = |l, h| Shape::default().block([l; 3], [h; 3], false);
+    let shapes = [cube(8., 10.), cube(12., 14.)];
+    let jobs = [PairJob::new(0, 1, 1, 1), PairJob::new(1, 0, 1, 1)];
+    let src = prepare(&lab, &shapes, &jobs);
+    for layout in [SplitLayout::Compact, SplitLayout::Wide] {
+        let dense = Kernels::with_features(
+            &lab,
+            layout,
+            true,
+            256,
+            &["local_links", "bench_chain_index"],
+        );
+        let pair = Pair::new(&lab, &src, &jobs, layout);
+        let mut e = lab.d.create_command_encoder(&Default::default());
+        let first = pair.encode(&lab, &dense, &mut e, OPS[0], 96, None);
+        let initial = app::finish(&lab.d, &lab.q, e, &[&first.reports]);
+        assert_eq!(initial[53], 2);
+        let select = |kernels: &Kernels, cap| {
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            let out = pair.encode(&lab, kernels, &mut e, OPS[0], cap, Some(&first.reports));
+            app::finish(
+                &lab.d,
+                &lab.q,
+                e,
+                &[
+                    &out.reports,
+                    &out.counts,
+                    &out.positions,
+                    &out.indices,
+                    &out.origins,
+                ],
+            )
+        };
+        for flags in [
+            &["local_links", "bench_direct_index"][..],
+            &["local_links"][..],
+            &["local_links", "bench_index_collision"][..],
+            &["local_links", "bench_probe_retry"][..],
+        ] {
+            let test = Kernels::with_features(&lab, layout, true, 256, flags);
+            check_boxes(&lab, &test);
+            for cap in [12, 13, 96] {
+                // Both cubes have twelve faces. Leave no unused
+                // capacity, then two direct slots per side, then all.
+                let expected = select(&dense, cap);
+                let got = select(&test, cap);
+                assert_eq!(got[55], 12);
+                assert_eq!(got, expected);
+            }
+            let saved = read(&lab, &[&pair.bindings[8]]);
+            let original = saved[0];
+            lab.q
+                .write_buffer(&pair.bindings[8], 0, bytemuck::bytes_of(&42f32));
+            for cap in [12, 13, 96] {
+                let got = select(&test, cap);
+                assert_eq!([got[53], got[RESULT + 53]], [12, 2]);
+                assert_eq!(&got[2 * RESULT..][..4], &[0, 0, 8, 12]);
+            }
+            lab.q
+                .write_buffer(&pair.bindings[8], 0, bytemuck::bytes_of(&original));
+            // Make every selected corner in slot zero a distinct
+            // identity. With one starting bucket at the final slot,
+            // 36 keys force wraparound and natural probe exhaustion.
+            let mut unique = saved.clone();
+            let stride = layout.face_bytes() as usize / 4;
+            for i in 0..36 {
+                unique[(i / 3) * stride + (i % 3) * 8 + 3] = i as u32;
+            }
+            lab.q
+                .write_buffer(&pair.bindings[8], 0, bytemuck::cast_slice(&unique));
+            let got = select(&test, 12);
+            assert_eq!(got[56], 36);
+            assert_eq!(got, select(&dense, 12));
+            // The first occurrence now has no partner. A bad position
+            // must still prevent publication, even for a lone key.
+            for invalid in [0x7fc00000u32, 0xff800000] {
+                lab.q
+                    .write_buffer(&pair.bindings[8], 0, bytemuck::bytes_of(&invalid));
+                let got = select(&test, 12);
+                assert_eq!([got[53], got[RESULT + 53]], [12, 2]);
+                assert_eq!(&got[2 * RESULT..][..4], &[0, 0, 8, 12]);
+            }
+            lab.q
+                .write_buffer(&pair.bindings[8], 0, bytemuck::cast_slice(&saved));
+            if flags.len() > 1 {
+                continue;
+            }
+            let flags = [flags, &["bench_short_index"]].concat();
+            let short = Kernels::with_features(&lab, layout, true, 256, &flags);
+            let got = select(&short, 12);
+            assert_eq!([got[53], got[RESULT + 53]], [8, 8]);
+            assert_eq!(&got[2 * RESULT..][..4], &[0; 4]);
+        }
+    }
+}

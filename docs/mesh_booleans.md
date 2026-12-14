@@ -323,12 +323,14 @@ inputs. The form decision applies to the whole job. Explicit solid preparation c
 ## Stitching and attributes
 
 The selection pass counts and replays with a workgroup prefix sum.
-The [index pass](../shaders/workgroup/index_faces.wesl) chains output
-corners in buckets using Nibe's hash. Compare both source feature IDs
-for equality. Require identical coordinates on every match. Choose
-the lowest matching corner as representative independently of the
-order of atomic insertions. A second scan assigns dense vertex IDs.
-No proximity threshold is involved.
+The [index pass](../shaders/workgroup/index_faces.wesl) uses Nibe's
+integer hash and linear probing. Each emitted corner claims an empty
+slot or finds a match on **both** feature IDs. A claim fixes the key
+until the end of this pass. Matches must agree on position and can
+only lower the representative corner number. After all insertions,
+look up the final minima and prefix-sum the representatives to assign
+dense vertex IDs independently of insertion order. No proximity
+threshold is involved.
 
 An origin packs the relative [piece ID](corefinement.md) with bit 31
 set for reversal. Decode with `piece_face` and `piece_local`. The source
@@ -367,9 +369,14 @@ group per output slot through validation. Selection and indexing need
 one free scratch word per lane. Allocate a fresh empty destination with
 three vertex and three edge slots per face, up to 65,536 faces per
 output. A request for zero allocates one. The index uses four words of
-temporary storage per reserved face. Both fan walks and bucket walks
-have a 262,144-step budget per lane. A wider indexing workgroup
-can admit jobs that reached `WorkLimit` at a smaller width.
+temporary storage per reserved face. Each insertion gets up to
+32 probes including spurious failed claims, with a combined limit
+of 262,144 probes per lane. At 24 or more lanes, even the maximum
+output fits that aggregate probe budget. If an insertion runs out,
+discard the trial and rebuild the whole index using chained buckets
+in the same storage. Fan walks and the fallback bucket walks have their own
+262,144-step budgets per lane. A wider indexing workgroup can
+admit jobs that reached `WorkLimit` at a smaller width.
 The earlier [refinement limits](corefinement.md#refusals-and-limits)
 usually dominate. Check [strict Metal math](numerical_contract.md)
 when compiling custom consumers.

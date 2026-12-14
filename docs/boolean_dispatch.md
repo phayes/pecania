@@ -232,10 +232,12 @@ order as the dense indexer. Repeated selections avoid rehashing
 every emitted corner. Compare each selected position with its
 representative before publishing. Packing checks all generated
 identities, including ones a particular selection might omit.
-The limit of 262,144 hash visits per lane applies to the pair in
-this path and to the selected corners in the dense path. Refusals
-can differ. On resource exhaustion the original dense pair is still
-available for selection if its storage was preserved.
+Here the limit of 262,144 hash visits per lane applies to the
+pair. The [dense indexer](mesh_booleans.md#stitching-and-attributes)
+probes only selected corners and has separate budgets for its
+first attempt and its chained fallback. Refusals can differ. On
+resource exhaustion the original dense pair is still available for
+selection if its storage was preserved.
 
 A packed snapshot reduces retained storage,
 with the original construction peak plus the packing buffers
