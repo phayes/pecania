@@ -89,6 +89,7 @@ struct Kernels {
     again: app::Kernel,
     layout: SplitLayout,
     fast: bool,
+    skip_rays: bool,
 }
 
 impl Kernels {
@@ -145,6 +146,10 @@ impl Kernels {
             again,
             layout,
             fast,
+            skip_rays: features.contains(&"bench_seeds")
+                && !features.contains(&"bench_seed_audit")
+                && !features.contains(&"bench_seed_inline")
+                && !features.contains(&"bench_seed_touch"),
         }
     }
 }
@@ -500,6 +505,14 @@ fn trial(k: &Kernels, case: &Fixture<'_>, n: usize, verified: &Trial, inspect: b
         record.extend_from_slice(&raw[..16]);
         record.extend_from_slice(&read(lab, &[&b[6]])[..2 * raw[5] as usize]);
         record.extend_from_slice(&raw[32..48]);
+        if k.skip_rays {
+            // Require the same labels, decisions and terminals on this fixture.
+            // Seeded components need no exact parity tests.
+            let t = record.len() - 4;
+            assert!(record[t] <= verified.record[t]);
+            println!("RAY_TESTS,{},{},{}", k.fast, verified.record[t], record[t]);
+            record[t] = verified.record[t];
+        }
     }
     for (i, output) in outputs.iter().enumerate() {
         let r = &raw[RESULT * i..][..RESULT];
@@ -602,8 +615,94 @@ fn fused_profile() {
 }
 
 #[test]
+#[ignore = "strict Metal, compare crossing seeds with ray classification and force conflicts"]
+fn crossing_seeds() {
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    let lab = device();
+    let timer = Timer::new(&lab.d);
+    let layout = SplitLayout::Wide;
+    let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
+    let jobs = [PairJob::new(0, 1, 1, 1)];
+    let case = Fixture {
+        lab: &lab,
+        timer: &timer,
+        name: "teapot",
+        profile: Some(&shapes),
+        source: prepare(&lab, &shapes, &jobs),
+        cap: 4096,
+        layout,
+    };
+    for mode in [Mode::Fast, Mode::Verified] {
+        let reference = case.attempt(mode, 4, true);
+        let make =
+            |flags: &[&str]| Kernels::with_features(&lab, layout, mode == Mode::Fast, 256, flags);
+        let rays = make(&["local_links"]);
+        let seeded = make(&["local_links", "bench_seeds"]);
+        for k in [&rays, &seeded] {
+            trial(k, &case, 4, &reference, true);
+        }
+        for round in 0..20 {
+            for j in 0..4 {
+                let i = (j + round) % 4;
+                let i = if round < 10 { i } else { 3 - i };
+                let n = if i < 2 { 1 } else { 4 };
+                let k = if i % 2 == 0 { &rays } else { &seeded };
+                let time = trial(k, &case, n, &reference, false);
+                if round % 10 >= 2 {
+                    println!("SEED,{mode:?},{},{n},{round},{time:.6}", i % 2);
+                }
+            }
+        }
+        let audit = make(&["local_links", "bench_seeds", "bench_seed_audit"]);
+        trial(&audit, &case, 4, &reference, true);
+        {
+            let touch = make(&["local_links", "bench_seeds", "bench_seed_touch"]);
+            trial(&touch, &case, 4, &reference, true);
+            let inline = make(&["local_links", "bench_seeds", "bench_seed_inline"]);
+            trial(&inline, &case, 4, &reference, true);
+            for extra in ["bench_seed_counts", "bench_seed_conflict"] {
+                let k = make(&["local_links", "bench_seeds", extra]);
+                let pair = Pair::new(&lab, &case.source, &jobs, layout);
+                let mut e = lab.d.create_command_encoder(&Default::default());
+                let output = pair.encode(&lab, &k, &mut e, OPS[0], case.cap, None);
+                let report = app::finish(&lab.d, &lab.q, e, &[&output.reports]);
+                let class = ClassificationReport::from_bytes_with_layout(
+                    bytemuck::cast_slice(&report[32..48]),
+                    layout,
+                )
+                .unwrap();
+                if extra == "bench_seed_counts" {
+                    assert_eq!(report[36], 1);
+                    assert_eq!((class.tests, class.queries), (8, 8));
+                    println!("SEEDED,{},{},{}", class.tests, class.queries, class.pieces);
+                } else {
+                    assert_eq!(report[36], 5);
+                    assert!(class.first.is_some());
+                    assert_eq!(&report[55..57], &[0, 0]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, check seeds, unseeded rays and all active rows on both layouts"]
+fn seed_batches() {
+    compare_fused_batches(&["local_links", "bench_seeds", "bench_seed_audit"]);
+    compare_fused_batches(&["local_links", "bench_seeds"]);
+}
+
+#[test]
 #[ignore = "strict Metal, compare one dispatch with staged batches and all refusals"]
 fn fused_batches() {
+    compare_fused_batches(&["local_links"]);
+}
+
+fn compare_fused_batches(flags: &[&str]) {
     use super::super::super::differences::{corpus_cases, for_batches};
     let lab = device();
     let timer = Timer::new(&lab.d);
@@ -613,7 +712,8 @@ fn fused_batches() {
         Vec::new()
     };
     for layout in [SplitLayout::Compact, SplitLayout::Wide] {
-        let kernels = Kernels::new(&lab, layout, true, 256);
+        let kernels = Kernels::with_features(&lab, layout, true, 256, flags);
+        let saved = std::cell::Cell::new(0u64);
         for_batches(&cases, |id, chunk, boxes, shapes, jobs| {
             let mut src = prepare(&lab, &shapes, &jobs);
             src.candidates = chunk.iter().map(|x| x.2).max().unwrap();
@@ -661,6 +761,14 @@ fn fused_batches() {
                             &out.origins,
                         ],
                     );
+                    if kernels.skip_rays {
+                        for j in 0..jobs.len() {
+                            let t = 32 * jobs.len() + 16 * j + 12;
+                            assert!(record[t] <= reference[t]);
+                            saved.set(saved.get() + u64::from(reference[t] - record[t]));
+                            record[t] = reference[t];
+                        }
+                    }
                     if reference != record {
                         let index = reference.iter().zip(&record).position(|(a, b)| a != b);
                         panic!("batch {id} {layout:?} changed word {index:?}");
@@ -684,6 +792,10 @@ fn fused_batches() {
                 println!("F_BATCH,{id},{layout:?},{boxes},{round},{a:.5},{b:.5}");
             }
         });
+        if kernels.skip_rays && !cases.is_empty() {
+            assert!(saved.get() > 0);
+            println!("SAVED,{layout:?},{}", saved.get());
+        }
     }
 }
 

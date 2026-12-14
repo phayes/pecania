@@ -487,20 +487,48 @@ fn spare(n: u32, ordinal: u32) -> u32 {
     return piece_id(ordinal%n,PIECES-1u-ordinal/n);
 }
 
+// Only the fused benchmark reads this private handoff. Each lane
+// overwrites its own count on every call. A failed index or any inline
+// work disables the entire queue. The row contents stay in storage.
+@if(bench_seeds)
+var<private> usable_tasks: u32;
+@if(bench_seeds)
+public fn seed_count() -> u32 { return usable_tasks; }
+@if(bench_seeds)
+public fn seed_task(r: RefinementReport, links: Links, index: u32) -> vec4u {
+    let slot = spare(r.faces_a+r.faces_b,index);
+    return (*links)[r.base+piece_face(slot)].links[piece_local(slot)];
+}
+
+// On a common directed edge e the A normal is e cross a, where a
+// points to its third vertex. Hence nA cross nB = -e * dot(a,nB).
+// Comparing signs on a nonzero axis determines which side a is on.
+// Reversing the operand order negates that cross product. B may
+// traverse e in either direction. Store one vote per side in a
+// two-bit counter for this edge. Zero means no information.
+@if(bench_seeds)
+fn seed_votes(code: u32, order: i32) -> u32 {
+    if order == 0i || (code & 64u) == 0u { return 0u; }
+    let a = (order > 0i) == ((code & 16u) != 0u);
+    let b = a == ((code & 32u) != 0u);
+    let x = code & 3u;
+    let y = (code >> 2u) & 3u;
+    return (1u << (4u*x+select(2u,0u,a))) | (1u << (12u+4u*y+select(2u,0u,b)));
+}
+
 // The last head is a workgroup counter. Keep the jobs after the
 // incident lists in spare rows. Every job is one A-to-B order test
 // on a seam edge. The reverse predicate exchanges the two products
 // and negates both signs, so one direction suffices.
 @if(local_links && deferred_quality && !bench_corner_scan)
-fn crossing_ok(r: RefinementReport, faces: Splits, task: vec4u) -> bool {
+fn crossing_order(r: RefinementReport, faces: Splits, task: vec4u) -> i32 {
     let i = r.base+piece_face(task.x);
     let j = r.base+piece_face(task.y);
     let before = crossing(original(faces,i),original(faces,j),task.z);
-    if before == 2i { return false; }
-    if before == 0i { return true; }
+    if before == 2i || before == 0i { return before; }
     let a = link_partner(faces,i,piece_local(task.x));
     let b = link_partner(faces,j,piece_local(task.y));
-    return crossing(a.t,b.t,task.z) == before;
+    return select(2i,before,crossing(a.t,b.t,task.z) == before);
 }
 
 @if(local_links && deferred_quality && !bench_corner_scan)
@@ -565,11 +593,15 @@ fn pair_edge(r: RefinementReport, faces: Splits,
                     }
                 } else if i < r.faces_a {
                     let index = atomicAdd(&heads[2047u],1u);
-                    let task = vec4u(owner,other,axis,0u);
+                    @if(bench_seeds)
+                    let code = x | (edge << 2u) | (u32(p[next][axis] > p[x][axis]) << 4u) |
+                               (u32(reverse) << 5u) | (((a.flags >> x) & 1u) << 6u);
+                    @if(!bench_seeds) let code = 0u;
+                    let task = vec4u(owner,other,axis,code);
                     if index < capacity {
                         let job = spare(r.faces_a+r.faces_b,first_task+index);
                         (*output)[r.base+piece_face(job)].links[piece_local(job)] = task;
-                    } else if !crossing_ok(r,faces,task) { return false; }
+                    } else if crossing_order(r,faces,task) == 2i { return false; }
                 }
             }
         }
@@ -832,6 +864,7 @@ fn incident_pass(r: RefinementReport, faces: Splits,
     var capacity = select(0u,(PIECES-width)*n-range.total,ok);
     @if(!bench_corner_scan && bench_link_limits)
     if LIMIT_CASE >= 4u { capacity = min(capacity,LIMIT_CASE-4u); }
+    @if(bench_seeds && bench_seed_inline) { capacity = 0u; }
     if ok {
         var visits = 262144u;
         @if(bench_link_limits)
@@ -855,14 +888,23 @@ fn incident_pass(r: RefinementReport, faces: Splits,
             for (var q = ctx.index; q < tasks; q += WORKGROUP_SIZE) {
                 let slot = spare(n,range.total+q);
                 let task = (*output)[r.base+piece_face(slot)].links[piece_local(slot)];
-                if !crossing_ok(r,faces,task) { failed = 1u; break; }
+                let order = crossing_order(r,faces,task);
+                if order == 2i { failed = 1u; break; }
+                @if(bench_seeds) {
+                    (*output)[r.base+piece_face(slot)].links[piece_local(slot)].w = seed_votes(task.w,order);
+                }
             }
         }
     }
     // Only publish success for the whole pair. Repeat the original
     // traversal on any doubt to retain its deterministic fault witness.
     storageBarrier();
-    return reduce_sum_u32(failed,ctx) == 0u;
+    let success = reduce_sum_u32(failed,ctx) == 0u;
+    @if(bench_seeds) {
+        let requests = atomicLoad(&heads[2047u]);
+        usable_tasks = select(0u,requests,success && requests <= capacity);
+    }
+    return success;
 }
 
 // Test a shared row offset table on the measured inputs only. Larger

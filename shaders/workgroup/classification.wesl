@@ -20,6 +20,15 @@ import super::corefine::{RefinementReport,Refinements};
 import super::split_face::Splits;
 import super::verify_split::{Links,READY,REVERSED,fragment,piece_face,piece_local,bounds};
 
+@if(bench_seeds)
+import super::verify_split::{piece_id,seed_task,seed_count};
+
+@if((bench_seed_counts || bench_seed_audit || bench_seed_conflict || bench_seed_touch) && !bench_seeds)
+const_assert false;
+
+@if(bench_seeds && (!fused_boolean || !local_links || !deferred_quality || bench_corner_scan || bench_dense_labels))
+const_assert false;
+
 public const CLASSIFIED = 1u;
 public const NO_SPLIT = 2u;
 public const STALE = 3u;
@@ -172,6 +181,56 @@ fn contract(faces: Splits, links: Links, r: RefinementReport, owned: u32, pieces
     return rounds;
 }
 
+// Evidence left by verification in the spare link slots. Only the
+// fused caller can rely on the immediately preceding verification.
+@if(bench_seeds)
+fn gather_seeds(r: RefinementReport, links: Links, roots: Labels, temp: Temporary,
+                work: Labels, pieces: u32, ctx: WorkgroupContext) {
+    let base = r.base*PIECES;
+    for (var i = ctx.index; i < pieces; i += WORKGROUP_SIZE) {
+        let p = (*work)[base+i];
+        atomicStore(&(*temp)[base+p],0u);
+    }
+    storageBarrier();
+    // Uniqueness of the same-surface reverse in pair_edge bounds
+    // each two-bit counter by two. A twin contributes no vote.
+    for (var i = ctx.index; i < seed_count(); i += WORKGROUP_SIZE) {
+        let t = seed_task(r,links,pieces+i);
+        if t.w == 0u { continue; }
+        atomicAdd(&(*temp)[base+offset(t.x)],t.w & 4095u);
+        atomicAdd(&(*temp)[base+offset(t.y)],t.w >> 12u);
+    }
+    storageBarrier();
+    for (var i = ctx.index; i < pieces; i += WORKGROUP_SIZE) {
+        let p = (*work)[base+i];
+        let votes = atomicLoad(&(*temp)[base+p]) & 4095u;
+        if votes == 0u { continue; }
+        let f = p/PIECES;
+        let k = p%PIECES;
+        let edges = (*links)[r.base+f].links[k];
+        if edges.w != INVALID { continue; }
+        for (var x = 0u; x < 3u; x++) {
+            let v = (votes >> (4u*x)) & 15u;
+            if v != 2u && v != 8u { continue; }
+            let other = edges[x];
+            let back = (*links)[r.base+piece_face(other)].links[piece_local(other)];
+            if back.w != INVALID { continue; }
+            let id = piece_id(f,k);
+            let y = select(select(2u,1u,back.y == id),0u,back.x == id);
+            if back[y] != id { continue; }
+            @if(!bench_seed_touch)
+            let opposite = (atomicLoad(&(*temp)[base+offset(other)]) >> (4u*y)) & 15u;
+            @if(bench_seed_touch) let opposite = v;
+            if v+opposite != 10u { continue; }
+            let root = (*roots)[base+p];
+            let side = select(OUTSIDE,INSIDE,v == 2u);
+            atomicOr(&(*temp)[base+root],side << 12u);
+            @if(bench_seed_conflict) { atomicOr(&(*temp)[base+root],(3u-side) << 12u); }
+        }
+    }
+    storageBarrier();
+}
+
 public fn classify(index: u32, surfaces: Prepared, prior: Refinements, faces: Splits, links: Links,
                    labels: Labels, temp: Temporary, sides: Labels, ctx: WorkgroupContext) -> ClassificationReport {
     var r: RefinementReport;
@@ -241,8 +300,14 @@ public fn classify_faces(index: u32, jobs: u32, surfaces: Prepared, r: Refinemen
     let rounds = contract(faces,links,r,na+nb,pieces,labels,temp,sides,ctx);
     if rounds == INVALID { out.status = RESOURCE; return out; }
 
+    @if(bench_seeds) {
+        gather_seeds(r,links,sides,temp,labels,pieces,ctx);
+    }
+
     // Label contraction is finished. Reuse its temporary rows to balance
     // just the noncoincident representatives. One writer per query slot.
+    var first = INVALID;
+    @if(bench_seeds) var seeded_roots = 0u;
     var queries = 0u;
     var twins = 0u;
     for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) {
@@ -252,13 +317,26 @@ public fn classify_faces(index: u32, jobs: u32, surfaces: Prepared, r: Refinemen
             @if(!bench_dense_labels) { (*labels)[base+p] = (*sides)[base+p]; }
             if (*labels)[base+p] != p { continue; }
             let twin = (*links)[row].links[k].w;
-            if twin == INVALID { queries++; }
+            if twin == INVALID {
+                @if(bench_seeds) {
+                    let seed = atomicLoad(&(*temp)[base+p]) >> 12u;
+                    // Both vote bits mean conflict. Never expose them as ALIGNED.
+                    (*sides)[base+p] = select(seed,INVALID,seed == 3u);
+                    @if(!bench_seed_audit) if seed != 0u {
+                        seeded_roots++;
+                        if seed == 3u { first = min(first,p); }
+                        continue;
+                    }
+                }
+                queries++;
+            }
             else {
                 (*sides)[base+p] = select(ALIGNED,OPPOSED,(twin & REVERSED) != 0u);
                 twins++;
             }
         }
     }
+    @if(bench_seeds) { storageBarrier(); }
     let plan = inclusive_scan_sum_total(queries,ctx);
     let missing_scan = scratch_max_missing(ctx);
     if missing_scan != 0u { out.status = RESOURCE; return out; }
@@ -268,6 +346,7 @@ public fn classify_faces(index: u32, jobs: u32, surfaces: Prepared, r: Refinemen
         for (var k = 0u; k < (*faces)[row].count; k++) {
             let p = i*PIECES+k;
             if (*labels)[base+p] == p && (*links)[row].links[k].w == INVALID {
+                @if(bench_seeds && !bench_seed_audit) if (*sides)[base+p] != 0u { continue; }
                 atomicStore(&(*temp)[base+next],p);
                 next++;
             }
@@ -286,7 +365,6 @@ public fn classify_faces(index: u32, jobs: u32, surfaces: Prepared, r: Refinemen
     }
     let over = reduce_sum_u32(exceeds,ctx);
     if over != 0u { out.status = RESOURCE; return out; }
-    var first = INVALID;
     var tests = 0u;
     // Usually only a few components need a query. Assign spare lanes
     // to disjoint source rows along the same ray. The queue contains
@@ -323,6 +401,10 @@ public fn classify_faces(index: u32, jobs: u32, surfaces: Prepared, r: Refinemen
         let p = slot & 0x7fffffffu;
         var side = select(OUTSIDE,INSIDE,(slot >> 31u) != 0u);
         if !cooperative { side = membership(r,faces,p/PIECES,p%PIECES,0u,1u,&tests); }
+        @if(bench_seed_audit) {
+            let seed = (*sides)[base+p];
+            if seed != 0u && side != seed { side = 0u; }
+        }
         if side == 0u { first = min(first,p); }
         (*sides)[base+p] = side;
     }
@@ -345,10 +427,12 @@ public fn classify_faces(index: u32, jobs: u32, surfaces: Prepared, r: Refinemen
     out.faces_a = r.faces_a;
     out.faces_b = r.faces_b;
     out.queries = plan.total;
+    @if(bench_seeds) { out.queries += reduce_sum_u32(seeded_roots,ctx); }
     out.coincident = reduce_sum_u32(twins,ctx);
     out.inside = reduce_sum_u32(inside,ctx);
     out.first = reduce_min_u32(first,ctx);
     out.tests = reduce_sum_u32(tests,ctx);
+    @if(bench_seed_counts) { out.tests = out.queries-plan.total; }
     let missing = scratch_max_missing(ctx);
     if missing != 0u || pieces != r.pieces_a+r.pieces_b {
         var failed: ClassificationReport;

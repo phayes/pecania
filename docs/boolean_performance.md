@@ -946,3 +946,48 @@ requires no additional persistent storage, but adds work on uncertain
 turns and a larger kernel. A second floating expansion would need
 to justify both the extra arithmetic and its compiler contract.
 There is no case here for a new Nibe floating-point API.
+
+## Classifying from verified seam crossings
+
+CGAL classifies patches at the intersection when possible. Manifold
+uses crossings and component winding before triangulation. Trueform
+keeps classification available for multiple selections. The fused
+experiment [reuses signed order checks](classification.md#crossing-evidence-in-a-single-dispatch)
+on the stored triangles, with a symbolic ray for each unresolved
+noncoincident region.
+
+In `profile::fusion::crossing_seeds` all eight regions received strict
+evidence. Exact ray tests fell from 76 to zero. The 3,042 labels and
+sides, all four meshes and the remaining report fields matched the
+staged ray path. The inline-only queue control recovered the original
+test counts. Injecting contradictory votes refused classification
+without publishing a mesh. The first prototype still assigned lanes to
+resolved roots. Medians in ms of two rotating blocks of eight, wide
+layout, 256 lanes, first result in one dispatch.
+
+| Mode | Rays one | Seeds one | Rays four | Seeds four |
+|---|---:|---:|---:|---:|
+| Fast | 14.04 | 13.84 | 15.93 | 16.02 |
+| Verified | 20.83 | 20.64 | 22.87 | 22.77 |
+
+Compacting the queue to roots that still need rays gave the following
+16-trial medians. The equal-side control forced the opposite vote to
+agree with the local vote, as on a touch, and recovered all ray tests.
+
+| Mode | Rays one | Seeds one | Rays four | Seeds four |
+|---|---:|---:|---:|---:|
+| Fast | 14.04 | 13.75 | 16.02 | 15.72 |
+| Verified | 20.86 | 20.62 | 22.88 | 22.71 |
+
+Fast single-result ranges were 13.54–14.88 and 13.12–14.54 ms.
+The seeded four-result trials included a 35.87 ms outlier.
+`profile::fusion::seed_batches` compared 134 placements plus 32 box
+pairs with the staged control. Both the all-ray audit and actual
+skipping matched active records and refusal statuses. For the
+inspected batches the optimization saved 9,077 exact ray tests
+compact and 12,029 wide.
+
+Keep the ray policy in production. The timing improvement on the
+target is small and skipping unresolved rays can change refusal
+behavior. The experiment is available to measure discovery and
+propagation costs, with no extra workgroup allocation.

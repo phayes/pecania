@@ -133,3 +133,53 @@ fit the common grid but their combined span in the projection plane
 exceeds the signed difference range. Classification reports `Uncertain` at face 0,
 piece 0. No neighboring pair loses its result. The test also compares
 7, 32 and 64 lanes and checks short buffers and scratch.
+
+## Crossing evidence in a single dispatch
+
+The opt-in `bench_seeds` experiment uses the existing order check in
+[verification](../shaders/workgroup/verify_split.wesl). Only the fused
+benchmark enables it, with `local_links` and `deferred_quality`. It
+reads spare links immediately after verification and before any other
+pair uses the workgroup. Setup costs and scratch traffic count against
+any saved rays.
+
+Consider a directed seam edge e on A. Let a be the vector from its start
+to the third vertex and let nA and nB be the two ordered normals in
+the same integer frame. Since nA = e × a and nB is orthogonal to e,
+
+```text
+nA × nB = a (e · nB) − e (a · nB) = −e (a · nB).
+```
+
+Verification chooses a nonzero coordinate of e and checks that the
+same component of nA × nB keeps its original sign after rounding.
+For a strict result the signs of that component and e agree precisely
+when A's third vertex is on the inside of the B plane. Exchange A
+and B to get the second result, reversing the sign of the cross
+product and taking account of B's edge direction. Axis scales are
+positive. An original zero skips the post-rounding test and supplies
+no evidence.
+
+Each verification task leaves two votes in its fourth word. An
+incomplete queue, a failed index or a fallback to the original scan
+disables all votes. After label contraction, clear one temporary
+atomic word per live piece. Its low 12 bits hold two two-bit counts
+for each of the three edges. At most two opposite incident triangles
+can vote per edge after the unique reverse checks succeed. Require
+both votes to agree strictly and the same-surface reverse to have
+two votes for the opposite side. Skip coincident pieces. Combine
+the remaining decisions by atomic OR into separate bits at each
+component root. No new storage allocation is needed.
+
+A root with neither bit uses symbolic rays. A root with both refuses
+as uncertain. Count every noncoincident root in `queries`. The
+experiment puts only unresolved roots in the work queue, sharing
+lanes and budgeting visits across those rays. It keeps the earliest
+contradiction or unresolved ray in source order. A skipped ray
+might have refused on a numerical ambiguity, and the new schedule
+can change work-limit refusals. Its status is therefore not
+interchangeable with the production policy. The audit mode runs every
+ray and refuses any contradiction with a seed. In Fast a missed
+contact elsewhere can still invalidate the geometric inference.
+Every selected output requires the same policy for independent
+validation.
