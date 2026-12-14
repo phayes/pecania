@@ -443,6 +443,7 @@ fn selection_coverage(tag: &str, flags: &[&str], order: BooleanTriangulation) {
                 selected(&lab, layout, &[])
             }
         });
+        let guarded = flags.contains(&"bench_one_frame");
         let ranked = matches!(order, BooleanTriangulation::Ranked);
         let full = if ranked {
             Kernels::with_features(
@@ -512,6 +513,9 @@ fn selection_coverage(tag: &str, flags: &[&str], order: BooleanTriangulation) {
                             if boxes {
                                 assert_eq!(mask, 7);
                             }
+                            if guarded && ok {
+                                assert!(admitted && check[i].passed().contains(Checks::ALL));
+                            }
                             if ok && !admitted {
                                 // Do not count these as gains. The discarded side
                                 // prevented a complete stored triangulation.
@@ -549,6 +553,7 @@ fn selection_coverage(tag: &str, flags: &[&str], order: BooleanTriangulation) {
                         }
                     }
                     if layout == SplitLayout::Wide
+                        && !guarded
                         && chunk[i].0 == "holder,grille,3,y"
                         && matches!(op, Op::Union | Op::ReverseDifference)
                     {
@@ -678,9 +683,11 @@ fn selection_coverage(tag: &str, flags: &[&str], order: BooleanTriangulation) {
             println!("GATE_TOTAL,{tag},{layout:?},{coverage:?}");
             assert_eq!(coverage[0].iter().sum::<u32>(), 4 * cases.len() as u32);
             assert_eq!(coverage[1][7], 128);
-            let expected = match layout {
-                SplitLayout::Compact => [168, 0, 0, 4, 44, 0, 20, 300],
-                SplitLayout::Wide => [80, 0, 0, 4, 64, 0, 20, 368],
+            let expected = match (layout, guarded) {
+                (SplitLayout::Compact, false) => [168, 0, 0, 4, 44, 0, 20, 300],
+                (SplitLayout::Wide, false) => [80, 0, 0, 4, 64, 0, 20, 368],
+                (SplitLayout::Compact, true) => [172, 0, 0, 0, 150, 0, 11, 203],
+                (SplitLayout::Wide, true) => [84, 0, 0, 0, 210, 0, 11, 231],
             };
             assert_eq!(coverage[0], expected, "{tag} {layout:?}");
         }
@@ -1561,12 +1568,28 @@ fn edge_lists() {
 #[test]
 #[ignore = "strict Metal, one-shot with only placeholder neighbor storage"]
 fn device_table_early() {
+    time_one_shot(
+        "DEVICE_EARLY",
+        &["subgroups", "bench_row_sizes"],
+        [
+            &[][..],
+            &["bench_device_table"],
+            &["bench_device_table", "bench_table_striped"],
+        ],
+    );
+}
+
+fn time_one_shot<const N: usize>(tag: &str, common: &[&str], variants: [&[&str]; N]) {
     let Some(root) = std::env::var_os("MOPMESH_CORPUS")
         .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
     else {
         return;
     };
-    let lab = subgroup_device();
+    let lab = if common.contains(&"subgroups") {
+        subgroup_device()
+    } else {
+        device()
+    };
     let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
     let jobs = [PairJob::new(0, 1, 1, 1)];
     let src = prepare(&lab, &shapes, &jobs);
@@ -1575,21 +1598,14 @@ fn device_table_early() {
     let opts = [
         RETRY,
         &[
-            "subgroups",
             "boundary_order",
             "bench_cache_rounding",
             "fine_cut_ranges",
             "bench_row_sides",
-            "bench_row_sizes",
         ][..],
     ]
     .concat();
-    let kernels = [
-        &[][..],
-        &["bench_device_table"],
-        &["bench_device_table", "bench_table_striped"],
-    ]
-    .map(|f| selected(&lab, layout, &[&opts[..], f].concat()));
+    let kernels = variants.map(|f| selected(&lab, layout, &[&opts[..], common, f].concat()));
     let fresh = || Pair::allocate(&lab, &src, &jobs, layout, true);
     let p = fresh();
     assert_eq!(p.bindings[9].size(), layout.link_bytes());
@@ -1601,10 +1617,11 @@ fn device_table_early() {
         }
     }
     let raw = selection_record(&lab, &p, &kernels[0], layout, OPS[0], cap).0;
-    for turn in 0..18 {
-        for j in 0..3 {
-            let i = (turn / 2 + j) % 3;
-            let i = if turn % 2 == 0 { i } else { 2 - i };
+    let trials = if N == 6 { 24 } else { 16 };
+    for turn in 0..trials + 2 {
+        for j in 0..N {
+            let i = (turn / 2 + j) % N;
+            let i = if turn % 2 == 0 { i } else { N - 1 - i };
             let start = Instant::now();
             let pair = fresh();
             let mut e = lab.d.create_command_encoder(&Default::default());
@@ -1613,8 +1630,110 @@ fn device_table_early() {
             let ms = start.elapsed().as_secs_f64() * 1000.;
             assert_eq!(result, raw[..RESULT]);
             if turn >= 2 {
-                println!("DEVICE_EARLY,{i},{turn},{ms:.6}");
+                println!("{tag},{i},{turn},{ms:.6}");
             }
         }
+    }
+}
+
+const SEAM_GUARDS: &[&str] = &["bench_one_frame", "bench_one_seams"];
+const PROBES: &[&str] = &["bench_unseeded", "bench_gap_labels"];
+
+#[test]
+#[ignore = "strict Metal, cost of selected frame checks and retained seam crossings"]
+fn one_shot_guards() {
+    for (tag, features) in [
+        ("CHECK_PORTABLE", &[][..]),
+        ("CHECK_SUBGROUP", &["subgroups"][..]),
+    ] {
+        time_one_shot(
+            tag,
+            features,
+            [
+                &[][..],
+                &["bench_one_frame"],
+                SEAM_GUARDS,
+                &[SEAM_GUARDS, PROBES].concat(),
+                &["bench_one_seams"],
+                &[&["bench_one_seams"][..], PROBES].concat(),
+            ],
+        );
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, differential coverage under both one-shot guards"]
+fn one_shot_guard_batches() {
+    guard_batches(SEAM_GUARDS)
+}
+
+#[test]
+#[ignore = "strict Metal, retain seam checks while reporting quality separately"]
+fn one_shot_seam_batches() {
+    guard_batches(&["bench_one_seams"])
+}
+
+fn guard_batches(guards: &[&str]) {
+    for (tag, extra) in [
+        ("CHECK_PORTABLE", &[][..]),
+        ("CHECK_SUBGROUP", &["subgroups"][..]),
+    ] {
+        let flags = [
+            RETRY,
+            &[
+                "boundary_order",
+                "fine_cut_ranges",
+                "bench_cache_rounding",
+                "bench_row_sides",
+            ],
+            guards,
+            PROBES,
+            extra,
+        ]
+        .concat();
+        selection_coverage(tag, &flags, BooleanTriangulation::Ranked);
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, disturb one retained key, direction or endpoint in only the second slot"]
+fn one_shot_faults() {
+    let shapes = [
+        Shape::default().block([0.; 3], [2.; 3], false),
+        Shape::default().block([1., 0.5, 0.25], [3., 2.5, 2.25], false),
+    ];
+    let jobs = [PairJob::new(0, 1, 1, 1); 2];
+    let lab = device();
+    let src = prepare(&lab, &shapes, &jobs);
+    let layout = SplitLayout::Compact;
+    let flags = [
+        RETRY,
+        SEAM_GUARDS,
+        &[
+            "boundary_order",
+            "bench_cache_rounding",
+            "fine_cut_ranges",
+            "bench_row_sides",
+        ],
+    ]
+    .concat();
+    let good = selected(&lab, layout, &flags);
+    let fault = selected(&lab, layout, &[&flags[..], &["bench_one_fault"]].concat());
+    let p = Pair::allocate(&lab, &src, &jobs, layout, true);
+    for op in OPS {
+        let want = selection_record(&lab, &p, &good, layout, op, 96);
+        assert_eq!(want.1, 2);
+        let (got, n, _) = selection_record(&lab, &p, &fault, layout, op, 96);
+        assert_eq!(got[..RESULT], want.0[..RESULT]);
+        if matches!(op, Op::Union) {
+            assert_eq!(n, 2);
+            assert!(got == want.0);
+        } else {
+            assert_eq!(n, 1);
+            assert_eq!(got[RESULT + 20], 0x5345414d);
+            assert_eq!(got[RESULT + 25..RESULT + 27], [0, 0]);
+            assert_eq!(got[2 * RESULT + 2..2 * RESULT + 4], [0, 0]);
+        }
+        assert!(selection_record(&lab, &p, &good, layout, op, 96) == want);
     }
 }

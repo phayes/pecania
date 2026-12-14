@@ -3066,3 +3066,60 @@ The [production decision](boolean_dispatch.md#when-a-single-operation-is-known)
 needs both a guard on apparent successes and recovery on refusals.
 Measure their cost on the same workloads. The primitive cannot stand
 in for a reusable classification or a pair-wide contact verdict.
+
+## Check the retained half of each crossing
+
+CGAL keeps the marked intersection edges on both meshes. Manifold
+pairs the two retained halfedges when assembling the output. Trueform
+selects the incident sides of a shared arrangement. Try an intermediate
+check in the [one-shot experiment](#check-one-shot-coverage-against-ranked-fast)
+while keeping the small per-row allocations.
+
+`bench_one_seams` follows each transverse segment back to its two
+original rows. Find exactly one marked retained halfedge per row
+with both endpoint keys. Check the directed side for this operation,
+require identical stored endpoint positions and compare the crossing
+order of these two triangles against the parents. Use the original
+signed wide products, including on the path with subgroups. An absent,
+zero-length, repeated or reversed match, exhausted budget or uncertain
+order declines the trial. No neighbor storage is needed.
+
+Separately, `bench_one_frame` declines a successful row if any of the
+chosen children needed a relaxed frame after the normal repairs.
+This test runs in donor order. It cannot certify a final mesh.
+`one_shot_faults` injects a key, direction or endpoint mismatch only
+in the second of two jobs. It checks zero published counts, successful
+recovery in the same storage and a clean control. The other slot
+keeps its report. Neither test changes any production feature.
+
+In `one_shot_seam_batches`, checking just the seams kept every
+success and refusal of the unguarded control across 536 requests
+and 128 box operations per layout, with and without subgroups.
+In `one_shot_guard_batches`, requiring the frame too reduced the
+number emitted with probes to 214 compact and 242 wide. All of those
+passed the seven checks. Without probes the counts were 203 and 231.
+No one-shot-only outputs remained with both guards. These guards
+still omit the unmarked edge links, the discarded halves of the
+crossings and independent contacts. The stronger guard also discarded
+110 compact and 150 wide meshes that passed all six solid checks.
+
+`profile::fusion::early::one_shot_guards` measures a fresh wide
+subtraction on the prepared bunny and teapot with 256 lanes.
+Allocate the smaller one-shot buffers in the timer and block for
+the report. Check complete active results for all four operations
+outside timing. Each comparison uses rotating starts, alternating
+order and 24 measurements per cell. The initial run overlapped
+part of a build, so use the repeat to judge the cost.
+
+| Single operation, ms | Portable | Subgroups | Portable repeat | Subgroups repeat |
+|---|---:|---:|---:|---:|
+| Control | 5.17 | 5.18 | 5.12 (4.95–5.90) | 5.17 (4.94–5.62) |
+| Frame | 5.39 | 5.11 | 5.14 (5.01–5.66) | 5.08 (4.93–5.79) |
+| Seams | 5.26 | 5.23 | 5.26 (5.11–5.83) | 5.21 (5.11–6.28) |
+| Both | 5.27 | 5.27 | 5.25 (5.06–5.70) | 5.22 (5.13–5.76) |
+| Seams and component probes | 5.34 | 5.30 | 5.31 (5.17–5.77) | 5.26 (5.14–5.72) |
+| Both and component probes | 5.48 | 5.36 | 5.30 (5.14–5.84) | 5.30 (5.13–5.75) |
+
+Use the paired edges as the starting point for additional topology
+checks. Keep frame quality independently selectable. A full fallback
+and recovery on unsupported jobs are outside these measurements.

@@ -610,7 +610,7 @@ fn seed_votes(code: u32, order: i32) -> u32 {
 // incident lists in spare rows. Every job is one A-to-B order test
 // on a seam edge. The reverse predicate exchanges the two products
 // and negates both signs, so one direction suffices.
-@if(local_links && deferred_quality && !bench_corner_scan)
+@if((local_links && deferred_quality && !bench_corner_scan) || bench_one_seams)
 fn crossing_order(r: RefinementReport, faces: Splits, task: vec4u) -> i32 {
     let i = r.base+piece_face(task.x);
     let j = r.base+piece_face(task.y);
@@ -619,6 +619,14 @@ fn crossing_order(r: RefinementReport, faces: Splits, task: vec4u) -> i32 {
     let a = link_partner(faces,i,piece_local(task.x));
     let b = link_partner(faces,j,piece_local(task.y));
     return select(2i,before,crossing(a.t,b.t,task.z) == before);
+}
+
+// One-shot selections have only one incident triangle per operand.
+// Require a transverse crossing with its original order.
+@if(bench_one_seams)
+public fn selected_crossing(r:RefinementReport, faces:Splits, a:u32, b:u32, axis:u32)->bool {
+    let order=crossing_order(r,faces,vec4u(a,b,axis,0u));
+    return order==1i || order== -1i;
 }
 
 // An A fragment can request multiple crossing proofs. Cache the

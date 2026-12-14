@@ -15,6 +15,14 @@ import super::projection::Surface;
 import super::pair::PairReport;
 @if(bench_unseeded)
 import super::component_probe::{Budget,probe,separated,clearance};
+@if(bench_one_seams)
+import super::pair::Candidates;
+@if(bench_one_seams)
+import super::cuts::Cuts;
+@if(bench_one_seams)
+import super::intersection::CUT_SEGMENT;
+@if(bench_one_seams)
+import super::verify_split::{piece_id,selected_crossing};
 alias Scratch = ptr<storage,array<atomic<u32>>,read_write>;
 
 @if((bench_gap_labels || bench_no_queries || bench_no_tests || bench_short_clearance) && !bench_unseeded)
@@ -229,4 +237,82 @@ public fn mark_originals(r: RefinementReport, faces: Splits, temp: Scratch, side
         c.pieces = r.pieces_a+r.pieces_b;
     }
     return c;
+}
+
+// Only the retained half of each transverse seam is available.
+// Look for exactly one marked edge with the two construction keys.
+// Return its piece, corner IDs in cut order, and direction.
+@if(bench_one_seams)
+fn halfedge(faces:Splits, row:u32, key_a:vec2u, key_b:vec2u) -> vec4u {
+    var found=vec4u(INVALID);
+    for (var i=0u;i<(*faces)[row].count;i++){
+        let t=(*faces)[row].pieces[i];
+        var bits=t.w & 7u;
+        while bits!=0u {
+            let k=firstTrailingBit(bits);
+            bits&=bits-1u;
+            let x=t[k];
+            let y=t[(k+1u)%3u];
+            let a=corner_key((*faces)[row].corners[x]);
+            let b=corner_key((*faces)[row].corners[y]);
+            let forward=all(a==key_a) && all(b==key_b);
+            if !forward && !(all(a==key_b) && all(b==key_a)) {continue;}
+            if found.x!=INVALID {return vec4u(INVALID);}
+            found=vec4u(i,select(y,x,forward),select(x,y,forward),u32(forward));
+        }
+    }
+    return found;
+}
+
+// Exactly two retained incident pieces, one on either operand.
+// Compare on the original grid and after rounding. This is weaker
+// than linking both halves and never authorizes a complete pair.
+@if(bench_one_seams)
+fn seam_ok(r:RefinementReport, faces:Splits, ids:Candidates, cuts:Cuts, at:u32, op:u32)->bool {
+    let job=(*ids)[at];
+    if job.x>=r.faces_a || job.y>=r.faces_b {return false;}
+    let a=r.base+job.x;
+    let b=r.base+r.faces_a+job.y;
+    var first=(*cuts)[at].vertices[0].key;
+    let last=(*cuts)[at].vertices[1].key;
+    var direction=(*cuts)[at].vertices[2].on_a;
+    @if(bench_one_fault) if r.base!=0u {
+        if op==INTERSECTION {first=last;}
+        if op==DIFFERENCE {direction=3u-direction;}
+    }
+    if all(first==last) || direction<1u || direction>2u {return false;}
+    let left=halfedge(faces,a,first,last);
+    let right=halfedge(faces,b,first,last);
+    if left.x==INVALID || right.x==INVALID {return false;}
+    let inside=direction==2u;
+    if (left.w!=0u)!=(inside==(op==INTERSECTION || op==REVERSE_DIFFERENCE)) ||
+        (right.w!=0u)!=(!inside==(op==INTERSECTION || op==DIFFERENCE)) {return false;}
+    var start=(*faces)[a].corners[left.y].position;
+    let end=(*faces)[a].corners[left.z].position;
+    @if(bench_one_fault) if r.base!=0u && op==REVERSE_DIFFERENCE {start=end;}
+    if all(start==end) || any(start!=(*faces)[b].corners[right.y].position) ||
+        any(end!=(*faces)[b].corners[right.z].position) {return false;}
+    let axis=select(select(2u,1u,start.y!=end.y),0u,start.x!=end.x);
+    return selected_crossing(r,faces,piece_id(job.x,left.x),piece_id(r.faces_a+job.y,right.x),axis);
+}
+
+@if(bench_one_seams)
+public fn check_seams(r:RefinementReport, faces:Splits, ids:Candidates, cuts:Cuts, pair:PairReport,
+        op:u32, ctx:WorkgroupContext) -> bool {
+    var bad=0u;
+    var visits=262144u;
+    if r.status==0x53454c31u {
+        for(var i=ctx.index; i<pair.count; i+=WORKGROUP_SIZE){
+            let at=pair.base+i;
+            if (*cuts)[at].count==0u {continue;}
+            if (*cuts)[at].kind!=CUT_SEGMENT || (*cuts)[at].count!=2u ||
+                    (*cuts)[at].coplanar!=0u || visits<2u*PIECES {
+                bad=1u;
+                break;
+            }
+            visits-=2u*PIECES;
+            if !seam_ok(r,faces,ids,cuts,at,op){bad=1u;break;}
+        }
+    }
+    return reduce_sum_u32(bad,ctx)==0u;
 }

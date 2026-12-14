@@ -19,11 +19,16 @@ import super::classification::{ClassificationReport,classify_faces,Sides,CLASSIF
 import super::selection::{Selection,select_classified};
 @if(bench_first_only)
 import super::early::mark_originals;
+@if(bench_one_seams)
+import super::early::check_seams;
 import super::boolean::{Origins,BooleanReport};
 import super::index_faces::index_selection;
 @if(bench_narrow_stats)
 import super::local_span::{clear,report,route};
 @if(bench_narrow_stats && (!subgroups || !local_links || bench_first_only))
+const_assert false;
+
+@if(((bench_one_seams || bench_one_frame) && (!bench_first_only || !linked_only)) || (bench_one_fault && !bench_one_seams))
 const_assert false;
 
 public struct Pair {
@@ -139,7 +144,17 @@ fn selected_pair(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Surface,
     let split = split_intersections(index,count,surfaces,triangles,features,resolved,ids,cuts,faces,ctx);
     if ctx.index == 0u { result.pair.refinement = split; }
     storageBarrier();
-    let partial = workgroupUniformLoad(&result.pair.refinement);
+    var partial = workgroupUniformLoad(&result.pair.refinement);
+    @if(bench_one_seams) {
+        let ok=check_seams(partial,faces,ids,cuts,resolved,op,ctx);
+        if !ok {
+            // Private rejection. No partial arrangement is reusable.
+            partial.status=0x5345414du;
+            partial.pieces_a=0u;
+            partial.pieces_b=0u;
+            if ctx.index==0u {result.pair.refinement=partial;}
+        }
+    }
     let selected = mark_originals(partial,faces,temp,sides,op,surfaces,triangles,nodes,resolved,ctx);
     if ctx.index == 0u { result.pair.classification = selected; }
     storageBarrier();

@@ -558,6 +558,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         if pieces.count == 0u { return failed(BAD_CONSTRAINT); }
         @if(bench_split_cost) if r.visits == 6u { out.count = pieces.count; return out; }
         var fault = 0u;
+        @if(bench_one_frame) var weak_frame=false;
         @if(bench_split_trace)
         var fixed = 0u;
         @if(bench_split_trace)
@@ -581,6 +582,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
                     let raw = predicate_triangle(a,b,c);
                     if raw.kind == HIT && child_turn(raw,axis) == sign {
                         reason = 0u;
+                        @if(bench_one_frame) {weak_frame=true;}
                         @if(bench_thin_trace) { thin++; }
                     }
                 }
@@ -617,6 +619,9 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         // Send the first accepted selection through repair and retry.
         @if(bench_edge_retry_fault && bench_ear_retry) if attempt<2u {fault=7u;}
         if fault == 0u {
+            // Test the frame guard after the usual attempts. Never
+            // choose different diagonals just to pass this experiment.
+            @if(bench_one_frame) if weak_frame {return failed(4u);}
             out.count = pieces.count;
             @if(bench_first_only) { out.reserved = p.labels; }
             // Record the successful attempt beside the three votes
