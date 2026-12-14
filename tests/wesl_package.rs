@@ -10,6 +10,8 @@ fn downstream_shader_can_link_packaged_library() {
         "flat_projection",
         "flat_contact",
         "flat_cuts",
+        "volume_identity",
+        "cleanup_limits",
         "flat_tolerance",
         "flat_field",
         "flat_remesh",

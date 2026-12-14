@@ -10,6 +10,22 @@ public struct Options {
     data: array<Attributes>,
 }
 
+// Supported positive limits are normal even when squared. Leave eight
+// f32 epsilons for rounding the differences, squares, sums and limit.
+// Resolve an axis-aligned tie only with exact subtraction (Sterbenz).
+// A rejected offer leaves the vertex where it was.
+public fn within_travel(p:vec3f,q:vec3f,d2:f32,limit:f32) -> bool {
+    if !(d2>0. && d2<=limit*limit) { return false; }
+    if d2<=limit*limit*(1.-1./1048576.) { return true; }
+    let different=bitcast<vec3u>(p)!=bitcast<vec3u>(q);
+    if u32(different.x)+u32(different.y)+u32(different.z)!=1u { return false; }
+    let axis=select(select(2u,1u,different.y),0u,different.x);
+    let a=p[axis];
+    let b=q[axis];
+    let exact=a==0. || b==0. || ((a<0.)==(b<0.) && max(abs(a),abs(b))<=2.*min(abs(a),abs(b)));
+    return exact && abs(a-b)<=limit;
+}
+
 public fn aligned(a: SourceTriangle, b: SourceTriangle, cosine: f32) -> bool {
     if a.kind!=HIT || b.kind!=HIT { return false; }
     if cosine < 1. { return dot(normalize(a.area),normalize(b.area))>=cosine; }

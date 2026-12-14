@@ -84,7 +84,8 @@ workgroup per slot. A call records one dispatch, including the empty
 mask. Omit the call for zero work. It emits a 104-byte report per slot
 and uses 80 bytes of workgroup state. Topology and orientation allocate
 four bytes per reserved vertex and corner for incidence. Other masks
-use a four-byte placeholder. Topology alone skips all geometry tests.
+use a four-byte placeholder. Inspect `mesh.validation_scratch_bytes(mask)`
+before allocating a pass. Topology alone skips all geometry tests.
 Contact and orientation each scan pairs with box rejection. This first
 implementation favors low scratch use and can take quadratic time.
 

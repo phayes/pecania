@@ -47,7 +47,7 @@ public struct CleanupReport {
     first_unmatched: u32,
     locked: u32,
     attempted: u32,
-    reserved0: u32,
+    below_spacing: u32,
     reserved1: u32,
     short_collapses: u32,
     simplifications: u32,

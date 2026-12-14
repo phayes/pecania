@@ -121,7 +121,7 @@ impl BooleanCleanup {
 }
 
 /// One row per output. Counts describe the attempt, even if subsequent
-/// solid validation refuses it. Only BooleanStatus::Valid publishes a mesh.
+/// solid preparation refuses it. Inspect the construction report for availability.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CleanupReport {
     pub input_faces: u32,
@@ -138,11 +138,15 @@ pub struct CleanupReport {
     /// Excluded before the search. All on split XOR or fan size over 32.
     pub locked: u32,
     pub attempted: u32,
+    /// Number of input vertices for which no distinct stored f32 position
+    /// can lie within the positive short-edge limit. Zero when disabled.
+    pub below_spacing: u32,
     pub short_collapses: u32,
     pub simplifications: u32,
     pub geometry_rejections: u32,
     pub attribute_rejections: u32,
     pub conflicts: u32,
+    /// Approximate f32 length of the longest accepted move. May round down.
     pub max_move: f32,
 }
 
@@ -158,7 +162,7 @@ impl CleanupReport {
             first_unmatched,
             locked,
             attempted,
-            reserved0,
+            below_spacing,
             reserved1,
             short_collapses,
             simplifications,
@@ -180,7 +184,7 @@ impl CleanupReport {
             } else {
                 first_unmatched >= 3 * input_faces || locked != input_vertices
             }
-            || reserved0 != 0
+            || below_spacing > input_vertices
             || reserved1 != 0
             || (max_move > 0.) != (short_collapses.max(simplifications) > 0)
             || [
@@ -206,6 +210,7 @@ impl CleanupReport {
             first_unmatched,
             locked,
             attempted,
+            below_spacing,
             short_collapses,
             simplifications,
             geometry_rejections,

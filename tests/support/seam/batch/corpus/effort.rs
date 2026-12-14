@@ -680,17 +680,28 @@ fn trim_slivers() {
 // corners. Check both directions of the triangle correspondence,
 // including the edges left behind by collapsed faces.
 fn contraction(before: &ResultRow, after: &ResultRow, limit: f32) -> f64 {
+    contraction_bound(
+        &before.shape,
+        &before.origins,
+        &after.shape,
+        &after.origins,
+        limit,
+    )
+}
+
+pub(super) fn contraction_bound(
+    before: &Shape,
+    old_ids: &[u32],
+    after: &Shape,
+    new_ids: &[u32],
+    limit: f32,
+) -> f64 {
     use std::collections::{HashMap, HashSet};
-    let old: HashMap<_, _> = before
-        .origins
-        .iter()
-        .copied()
-        .zip(&before.shape.faces)
-        .collect();
-    assert_eq!(old.len(), before.shape.faces.len());
-    let mut map = vec![None; before.shape.xyz.len()];
+    let old: HashMap<_, _> = old_ids.iter().copied().zip(&before.faces).collect();
+    assert_eq!(old.len(), before.faces.len());
+    let mut map = vec![None; before.xyz.len()];
     let mut edges = HashSet::new();
-    for (src, tri) in after.origins.iter().zip(&after.shape.faces) {
+    for (src, tri) in new_ids.iter().zip(&after.faces) {
         let input = old[src];
         for i in 0..3 {
             let new = tri[i];
@@ -700,17 +711,18 @@ fn contraction(before: &ResultRow, after: &ResultRow, limit: f32) -> f64 {
     }
     let mut longest = 0f64;
     for (v, new) in map.iter().enumerate() {
-        let p = before.shape.xyz[v];
-        let q = after.shape.xyz[new.expect("all old stars retain at least one face") as usize];
-        // Coordinates are small integers times 2^-21 on these fixtures.
+        let p = before.xyz[v];
+        let q = after.xyz[new.expect("all old stars retain at least one face") as usize];
+        // Recompute travel from stored endpoints in f64, independent of
+        // the GPU report's f32 square root.
         let d2: f64 = (0..3)
             .map(|k| (f64::from(p[k]) - f64::from(q[k])).powi(2))
             .sum();
         longest = longest.max(d2);
     }
     assert!(longest <= f64::from(limit).powi(2));
-    let mut faces = after.origins.iter();
-    for (id, f) in before.origins.iter().zip(&before.shape.faces) {
+    let mut faces = new_ids.iter();
+    for (id, f) in old_ids.iter().zip(&before.faces) {
         let [a, b, c] = f.map(|v| map[v as usize].unwrap());
         if a == b || b == c || c == a {
             for e in [(a, b), (b, c), (c, a)] {

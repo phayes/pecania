@@ -68,12 +68,20 @@ pub(super) fn generation() -> u32 {
 }
 
 impl IndexedMesh<Imported> {
+    /// Scratch bytes for corner lists across all slots, excluding reports.
+    pub fn validation_scratch_bytes(&self, checks: Checks) -> u64 {
+        self.list_bytes(checks, self.source.vertices)
+    }
     pub fn validate(&self, checks: Checks) -> Result<ReportPass<MeshCheckReport>, SetupError> {
         self.diagnose(checks, self.source.vertices, None)
     }
 }
 
 impl IndexedMesh {
+    /// Scratch bytes for corner lists across all slots, excluding reports.
+    pub fn validation_scratch_bytes(&self, checks: Checks) -> u64 {
+        self.list_bytes(checks, 3 * self.cap)
+    }
     /// Inspect this result without changing it or granting a certificate.
     /// Refused Boolean jobs (including either half of an incomplete XOR)
     /// report Unresolved for every requested check.
@@ -86,6 +94,15 @@ impl<S> IndexedMesh<S> {
     /// Diagnostic correlation tag. Reports are tied to the original allocation.
     pub fn generation(&self) -> u32 {
         self.generation
+    }
+    fn list_bytes(&self, checks: Checks, vertices: u32) -> u64 {
+        let topology = checks
+            .intersects(Checks::MANIFOLD | Checks::CLOSED | Checks::WINDING | Checks::ORIENTATION);
+        if topology {
+            4 * u64::from(self.count.max(1)) * u64::from(vertices + 3 * self.cap)
+        } else {
+            4
+        }
     }
     fn diagnose(
         &self,
@@ -103,13 +120,7 @@ impl<S> IndexedMesh<S> {
                 self.generation,
             ],
         );
-        let topology = checks
-            .intersects(Checks::MANIFOLD | Checks::CLOSED | Checks::WINDING | Checks::ORIENTATION);
-        let bytes = if topology {
-            4 * u64::from(self.count.max(1)) * u64::from(vertices + 3 * self.cap)
-        } else {
-            4
-        };
+        let bytes = self.list_bytes(checks, vertices);
         Stage::MeshChecks.kernel(&self.defaults)?.bind_rows(
             self.count,
             self.count.into(),

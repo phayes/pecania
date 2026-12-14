@@ -728,6 +728,23 @@ impl Refinement {
         assert!(self.eligible_contacts.is_none());
         self.verify.encode(e);
     }
+    /// Keep only immutable inputs for a later diagnostic contact scan.
+    /// This experiment cannot reclassify a pair or certify geometry.
+    #[cfg(feature = "workgroup-bench")]
+    #[doc(hidden)]
+    pub fn benchmark_retain(self) -> RetainedSplit {
+        assert!(self.configured && !self.policy.verify_contacts && self.retry.is_none());
+        RetainedSplit {
+            defaults: self.defaults,
+            layout: self.layout,
+            count: self.split.len(),
+            descriptors: self.descriptors,
+            prior: self.split.reports().clone(),
+            faces: self.faces,
+            link_bytes: self.links.size(),
+        }
+    }
+
     /// Replay just the adaptive gate on a disposable plan after auditing its result.
     #[cfg(feature = "workgroup-bench")]
     #[doc(hidden)]
@@ -874,6 +891,60 @@ impl PreparedPair {
     /// A [crate::workgroup::Side] per live piece in label order.
     pub fn sides(&self) -> &wgpu::Buffer {
         &self.sides
+    }
+}
+
+/// Private experiment. Consumes the refinement so its commands cannot
+/// be recorded again. Keep the original buffers immutable.
+#[cfg(feature = "workgroup-bench")]
+#[doc(hidden)]
+pub struct RetainedSplit {
+    defaults: std::sync::Arc<super::Defaults>,
+    layout: SplitLayout,
+    count: u32,
+    descriptors: wgpu::Buffer,
+    prior: wgpu::Buffer,
+    faces: wgpu::Buffer,
+    link_bytes: u64,
+}
+
+#[cfg(feature = "workgroup-bench")]
+impl RetainedSplit {
+    /// Bytes beyond the original prepared inputs. No extra copies.
+    pub fn bytes(&self) -> u64 {
+        self.prior.size() + self.faces.size()
+    }
+    /// Fresh neighbor storage on a later diagnostic request.
+    pub fn neighbor_bytes(&self) -> u64 {
+        self.link_bytes
+    }
+    /// Require the original allocation. The verifier checks the capture
+    /// epochs on device. Fresh scratch leaves the original links intact.
+    pub fn diagnose(
+        &self,
+        operands: &PreparedSolid,
+    ) -> Result<ReportPass<RefinementReport>, SetupError> {
+        if operands.surface().descriptors() != &self.descriptors {
+            return Err(SetupError::IncompatibleBenchmarkLayout);
+        }
+        Stage::Verify
+            .deferred_kernel(&self.defaults, self.layout)?
+            .bind_rows(
+                self.count,
+                self.count.into(),
+                [
+                    input("descriptors", &self.descriptors),
+                    input("split reports", &self.prior),
+                    input("split faces", &self.faces),
+                    Input {
+                        name: "diagnostic neighbors",
+                        buffer: None,
+                        bytes: self.link_bytes,
+                    },
+                ],
+                None,
+                None,
+            )
     }
 }
 

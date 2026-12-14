@@ -70,6 +70,14 @@ A cosine rounding to one selects the strict test. The distance is a
 local travel limit for that operation. It gives no global guarantee
 on volume, membership or error after a sequence of Booleans.
 
+For short-edge and simplification moves, the f32 squared-distance
+comparison reserves eight machine epsilons for rounding. An axis-aligned
+move at the limit can still qualify if subtraction is exact under
+[Sterbenz’s theorem](https://www.microsoft.com/en-us/research/wp-content/uploads/2017/12/popl18.pdf#page=13)
+or one coordinate is zero. Other
+borderline proposals are skipped before they contribute to `attempted`.
+The reported `max_move` is an approximate f32 length and may round down.
+
 The planner builds vertex incidence and checks reverse edges. On an
 unmatched edge, split XOR or fan exceeding 32 incident faces it leaves
 the entire slot unchanged. Split XOR has two shells whose independent
@@ -104,7 +112,11 @@ magnitude. These requirements apply to padding rows too.
 * `edits.reports()` contains a 64-byte `CleanupReport` per output slot.
   Counts refer to the pre-edit boundary and the attempted edits. Check
   unmatched directed edges and the first bad corner, rejected candidates,
-  conflicts and maximum accepted travel. Diagnostics survive a refusal.
+  conflicts and maximum accepted travel. At a positive short-edge limit
+  `below_spacing` counts input vertices whose nearest distinct f32 position
+  exceeds that distance. If it equals a nonzero vertex count, no short-edge
+  move can fit. Smaller counts alone cannot predict which edges qualify.
+  Diagnostics survive a refusal.
   An earlier `StitchMismatch` from indexing skips cleanup entirely.
   Its failure is visible on the Boolean report, with no edit rows in use.
 * `origins()` retains each surviving face's original piece ID and winding.

@@ -3,7 +3,7 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32,reduce_max_f32};
-import super::super::workgroup::edit_guards::{Options,aligned,sign_on,Sample,sample_at,agrees};
+import super::super::workgroup::edit_guards::{Options,within_travel,aligned,sign_on,Sample,sample_at,agrees};
 import super::super::workgroup::cleanup::{Row,CleanupReport,following,previous,CUT,NEW,OPEN,SHORT,SIMPLIFY};
 import super::super::workgroup::layout::INVALID;
 import super::super::workgroup::split_face::{FaceSplit,Corner,corner_key};
@@ -61,7 +61,7 @@ fn offer(current: ptr<function,Offer>, kind: u32, c: u32, p: vec3f,
     if limit == 0. || (*current).kind < kind { return; }
     let delta = p-pos(id(c));
     let d2 = dot(delta,delta);
-    if !(d2 > 0. && d2 <= limit*limit) { return; }
+    if !within_travel(p,pos(id(c)),d2,limit) { return; }
     if kind == (*current).kind && (d2 > (*current).d2 ||
             (d2 == (*current).d2 && c >= (*current).at)) { return; }
     *current = Offer(kind,d2,c,keep,p);
@@ -216,6 +216,15 @@ fn claim(v: u32, token: u32, check: bool) -> bool {
     return true;
 }
 
+// At a binade boundary the step towards zero is the smaller one.
+// The exponent of the preceding positive f32 minus 23 gives that
+// spacing. Zero and subnormals always resolve our minimum limit.
+fn below_spacing(p:vec3f,limit:f32) -> bool {
+    let bits=bitcast<vec3u>(abs(p));
+    let exponent=(max(bits,vec3u(1u))-vec3u(1u))>>vec3u(23u);
+    return limit>0. && all(exponent>vec3u(23u+(bitcast<u32>(limit)>>23u)));
+}
+
 fn plan(m: u32,ctx: WorkgroupContext) {
     r=prior[m];
     base=3u*m*r.capacity;
@@ -229,6 +238,7 @@ fn plan(m: u32,ctx: WorkgroupContext) {
         atomicStore(&work[base+v].claim,INVALID);
         atomicStore(&work[base+v].degree,0u);
         work[base+v].position=pos(v);
+        lane.below_spacing+=u32(below_spacing(pos(v),options.short_limit));
         work[base+v].survivor=v;
         work[base+v].kind=0u;
         work[base+v].priority=INVALID;
@@ -315,6 +325,7 @@ fn plan(m: u32,ctx: WorkgroupContext) {
     out.first_unmatched=reduce_min_u32(lane.first_unmatched,ctx);
     out.locked=reduce_sum_u32(lane.locked,ctx);
     out.attempted=reduce_sum_u32(lane.attempted,ctx);
+    out.below_spacing=reduce_sum_u32(lane.below_spacing,ctx);
     out.short_collapses=reduce_sum_u32(lane.short_collapses,ctx);
     out.simplifications=reduce_sum_u32(lane.simplifications,ctx);
     out.geometry_rejections=reduce_sum_u32(lane.geometry_rejections,ctx);

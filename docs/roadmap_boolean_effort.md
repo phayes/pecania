@@ -5,11 +5,14 @@ chooses how much effort to spend building it and how much deliberate
 motion to allow. Construction ends once the indexed result is complete.
 The caller alone decides whether, when and what to validate.
 
-[Phase 3.7 is open](../ROADMAP.md#phase-37-boolean-effort-and-optional-validation).
+[Phase 3.7 is complete on Metal](../ROADMAP.md#phase-37-boolean-effort-and-optional-validation).
 Steps a–e produced the [initial measurements](boolean_effort.md).
 Step f replaced the first implementation with [indexed mesh
 construction](mesh_booleans.md). It removed preview mode and automatic
 final validation in Rust and WESL without compatibility wrappers.
+Step g added [composable mesh checks](mesh_validation.md). Steps h–j
+produced the [design measurements](boolean_design.md). The sections
+below record the design and acceptance criteria.
 
 ## Caller experience
 
@@ -82,11 +85,12 @@ can still be a poor operand for a second cut. Report these separately.
 
 ### Choose effort before splitting
 
-Expose one effort control with optional overrides for the individual
-decisions below. Start with a normalized range from 0 to 1 mapped to
-a few discrete construction policies. A setting of 0.5 selects a work
+Use one effort control with optional overrides for split storage and
+contact verification. The normalized range from 0 to 1 selects three
+discrete construction policies. A setting of 0.5 selects a work
 budget. It promises neither half the runtime nor a 50% chance of success.
-Report the effective settings, work limits, storage used and retries.
+Inspect `policy()` for effective settings, refinement reports for
+refusals and `SplitLayout` for storage strides. Callers track retries.
 
 Use compact rows below 0.75 and wide rows from 0.75 upward unless
 the caller explicitly specifies a layout. Below 0.25 the caller opts
@@ -96,9 +100,10 @@ positive stored orientation and one round of short-edge cleanup at
 positive tolerance in all three policies. Reject nonfinite settings,
 effort outside [0, 1] and negative tolerance. Higher effort increases
 the allowed work. It may find defects that prevent returning a mesh.
-Keep stricter rejection thresholds as explicit overrides. Put overrides,
-layout and contact policy on `BooleanOptions`. Keep a separate
-construction report alongside the mesh, including any skipped tests.
+For strict intermediate quality use the lower-level `corefine` API.
+Override layout and contact policy on `BooleanOptions`. Keep the
+construction report alongside the mesh. A refinement reports `Linked`
+when independent contacts were skipped and `Verified` on a checked split.
 Require deterministic live geometry for identical inputs and settings.
 
 **Fast construction can return the wrong Boolean region even if every
@@ -106,7 +111,10 @@ mesh check passes.** Make skipped contact tests an explicit choice.
 Retain verified construction by default. Only the caller can decide
 whether that risk is appropriate.
 
-| Control | Less work | Additional work to measure |
+The design experiments considered these alternatives. The public
+controls are [documented separately](mesh_booleans.md#choose-construction-work).
+
+| Control | Less work | Additional work considered |
 |---|---|---|
 | Triangulation | First usable split as an experimental control | Local diagonal repair, then bounded alternative triangulations |
 | Fragment contacts | Build required links and skip independent contact tests | Check changed and cross-operand pairs, reuse proved contacts or scan exhaustively |
@@ -162,7 +170,7 @@ A complete mesh may still have holes, self-intersections or poor triangles.
 ### Tolerance and representability
 
 Bound the cumulative travel of each edited donor by `tolerance` in mesh
-units. Effort determines which permitted edits to attempt. At zero,
+units. Each effort level uses the same cleanup rule. At zero,
 the default, skip every motion pass and improve triangulation only by
 reconnecting existing points. Ordinary representation error still applies.
 Only the caller can increase this budget. At positive tolerance,
@@ -170,9 +178,12 @@ report which edits actually ran and what displacement was measured.
 
 Test zero motion and one explicit short-edge limit on a known seam.
 Use a scaled or translated copy to check behavior below the local
-`f32` spacing. Report an unresolvable budget without rounding it up.
+`f32` spacing. [`CleanupReport::below_spacing`](boolean_cleanup.md)
+counts vertices that cannot move within a positive short-edge limit.
 
-Apply the budget to supported early matching and selected seam cleanup.
+`BooleanOptions::tolerance` applies to one round of selected seam cleanup.
+[Early matching](boolean_matching.md) requires a separate, explicit
+motion permission. The two limits cannot be treated as one global bound.
 Preserve protected creases, material groups,
 UV seams, normal discontinuities, corner donors and cavity winding.
 Charge cumulative motion against immutable originals, even across
@@ -277,7 +288,9 @@ classified correctly.
 
 ## 3.7h. Deferred fragment checks
 
-Test whether a caller can request skipped **construction** checks later.
+[The retained split experiment](boolean_design.md#check-a-retained-split)
+supports a later request for skipped **construction** checks on unchanged
+data. Rebuilding remains the public way to request stronger evidence.
 The ordinary mesh stays usable without retaining the entire subdivision.
 Keep retention in the benchmark until equivalence and cost are known.
 Its report informs the caller's decision to accept or reconstruct.
@@ -303,7 +316,8 @@ A final check cannot recover geometry lost earlier in the chain.
 
 ## 3.7i. Boolean fidelity
 
-Subtract a small enclosed solid from a larger one. Returning the larger
+The [cavity controls](boolean_design.md#check-the-intended-region)
+subtract a small enclosed solid from a larger one. Returning the larger
 solid unchanged could pass every mesh check while losing the cavity.
 This test needs the operands and operation. A generic mesh validator
 cannot answer it.
@@ -318,7 +332,8 @@ evidence explicitly and keep it separate from solid certification.
 
 ## 3.7j. Integration and focused benchmarks
 
-Finish the Rust and WESL paths together. Show construction alone,
+See [timings and reproduction](boolean_design.md) and the [Rust and WESL
+examples](mesh_validation.md). Show construction alone,
 the three-flag example above, explicit solid preparation and a
 caller-controlled retry. Test the reported policy, mesh lifetime,
 attribute transfer, failure isolation in a batch and all selections.

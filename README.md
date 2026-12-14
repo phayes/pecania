@@ -1096,7 +1096,7 @@ Choose [effort and tolerance](docs/mesh_booleans.md#choose-construction-work)
 before splitting with `corefine_with_options`. Effort below 0.25 skips
 independent fragment contact tests and can select an incorrect region.
 To save work on unchanged triangles while retaining the checks, use
-`Runtime::with_contact_reuse`. See [measurements and limits](docs/boolean_effort.md).
+`Runtime::with_contact_reuse`. See [timings and limits](docs/boolean_design.md).
 
 If both meshes have edges near the crossing, try
 [`match_seams`](docs/boolean_matching.md) on the unencoded intersection

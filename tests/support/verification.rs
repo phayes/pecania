@@ -50,6 +50,15 @@ impl Timer {
     }
 
     fn stop_attempts(&self, lab: &Lab, start: Instant, attempts: usize) -> Sample {
+        self.stop_stages(lab, start, attempts, 0)
+    }
+    fn stop_stages(
+        &self,
+        lab: &Lab,
+        start: Instant,
+        attempts: usize,
+        diagnostics: usize,
+    ) -> Sample {
         let wall = start.elapsed().as_secs_f64() * 1000.;
         let t = benchmark::PASS_TIMESTAMPS.take().unwrap();
         assert!((1..=PASSES).contains(&t.passes));
@@ -57,7 +66,13 @@ impl Timer {
             let mixed = label == "prepared_verify" && t.labels.iter().any(|s| s == "seam_commit");
             assert_eq!(
                 t.labels.iter().filter(|s| *s == label).count(),
-                attempts + usize::from(mixed)
+                attempts
+                    + usize::from(mixed)
+                    + if label == "prepared_verify" {
+                        diagnostics
+                    } else {
+                        0
+                    }
             );
         }
         let mut e = lab.d.create_command_encoder(&Default::default());
@@ -113,6 +128,7 @@ impl Timer {
                 "prepared_index" => sample.index += ms,
                 "prepared_cleanup" => sample.cleanup += ms,
                 "prepared_repack" => sample.repack += ms,
+                "prepared_mesh_checks" => sample.check += ms,
                 "build" => sample.build += ms,
                 "inspect" | "publish" | "capture" | "prepared_begin" | "prepared_gather"
                 | "prepared_plan" | "prepared_fit" | "prepared_contacts" | "prepared_solid"

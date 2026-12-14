@@ -9,6 +9,8 @@ use std::path::Path;
 
 #[path = "corpus/boundary.rs"]
 mod boundary;
+#[path = "corpus/design.rs"]
+mod design;
 #[path = "corpus/diagonals.rs"]
 mod diagonals;
 #[path = "corpus/differences.rs"]

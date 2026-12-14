@@ -48,10 +48,11 @@ writing a shader. Both paths use the same public WESL functions. The
 
 ## What I'd like to do next
 
-**Phase 3.7 is open.** [3.7a–e](docs/boolean_effort.md) measured which
-work improves a Boolean and which work checks it. [3.7f–j](docs/roadmap_boolean_effort.md)
-give those decisions to the caller. Return an indexed mesh from construction.
-Run final checks only when the caller requests them.
+**Phase 3.7 is complete on Metal.** [Booleans](docs/mesh_booleans.md)
+return indexed meshes with caller-selected effort and tolerance.
+[Validation](docs/mesh_validation.md) runs on request. The
+[focused benchmarks](docs/boolean_design.md) support keeping independent
+fragment contacts on by default. Checkpoint B remains separate.
 
 **Phases 3.5a and 3.5b are complete on Metal. Phase 3.5c has a working uniform remesher.**
 The [serial 3D simplification reference](docs/surface_simplification.md)
@@ -971,9 +972,9 @@ validation. [Design, evidence and acceptance tests](docs/roadmap_boolean_effort.
   qualified for an early weld.
 - [x] **3.7e.** [First Rust and WESL implementation](docs/mesh_booleans.md#choose-construction-work).
   Measured contact reuse, deferred triangle quality, indexed previews
-  and checked output. The next step replaces that API.
+  and checked output. Step f replaced that API.
 
-**Remaining work in one workgroup per job per stage**
+**Completed in one workgroup per job per stage**
 
 - [x] **3.7f.** [Return an ordinary mesh](docs/mesh_booleans.md#choose-construction-work).
   Replaced preview and automatically checked entry points without
@@ -983,15 +984,15 @@ validation. [Design, evidence and acceptance tests](docs/roadmap_boolean_effort.
 - [x] **3.7g.** [Make mesh validation composable](docs/mesh_validation.md).
   Seven independent flags report verdicts and witnesses for indexed meshes.
   Solid preparation remains an explicit request.
-- [ ] **3.7h.** [Test deferred fragment checks](docs/roadmap_boolean_effort.md#37h-deferred-fragment-checks).
-  Compare retained subdivision, immediate verification and reconstruction.
-  Include the cost of retaining data that the caller never checks.
-- [ ] **3.7i.** [Measure Boolean fidelity](docs/roadmap_boolean_effort.md#37i-boolean-fidelity).
-  Test whether inexpensive evidence catches wrong regions even when
-  the output passes all mesh checks.
-- [ ] **3.7j.** [Integrate and benchmark the API](docs/roadmap_boolean_effort.md#37j-integration-and-focused-benchmarks).
-  Finish Rust and WESL examples. Use small, paired benchmarks to
-  choose defaults and identify unnecessary work or storage.
+- [x] **3.7h.** [Replay deferred fragment checks](docs/boolean_design.md#check-a-retained-split).
+  A retained split beat rebuilding on the bunny and teapot. Immediate
+  verification finished sooner. Retention stays experimental.
+- [x] **3.7i.** [Check Boolean fidelity](docs/boolean_design.md#check-the-intended-region).
+  A misplaced cavity passed all seven checks and a volume identity.
+  Independent probes detected it.
+- [x] **3.7j.** [Integrate and benchmark the API](docs/boolean_design.md).
+  Compared construction, selected checks and explicit preparation.
+  Verified wide retry, seam collapse, sub-ULP limits and attribute guards.
 
 - [ ] **Checkpoint B, after 3.7.** Compare full 3.5–3.7 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting

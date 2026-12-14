@@ -70,7 +70,7 @@ let options = BooleanOptions { effort: 0.5, tolerance: 0.0, ..Default::default()
 | 0.25 to below 0.75 | Compact | Verified |
 | 0.75 through 1 | Wide | Verified |
 
-The default is 0.5. Set `layout` or `verify_contacts` to `Some(...)`
+The [measured default](boolean_design.md) is 0.5. Set `layout` or `verify_contacts` to `Some(...)`
 to override that choice. **Omitting contacts can produce the wrong
 region even when the selected surface passes every solid check.**
 The fast verifier reports `Linked` (9). It retains links, cut consistency,
@@ -186,6 +186,33 @@ Each call starts from the original selection. This edits the already
 selected boundary and cannot save initial intersection work. The limit
 controls eligible seam edges. A solid check gives no general bound on
 deviation from the intended Boolean region.
+
+## Retry when the compact split fills up
+
+For one pair, read the refinement report after submission. When its
+`failure` is `Some((_, RefinementFault::TooManyVertices))`, keep the
+completed cuts and original input snapshots. Drop the first split
+and any dependent plans if you want to free the compact storage.
+
+```rust
+let retry = cuts.corefine_with_options(source_capacity, BooleanOptions {
+    effort: 1.0,
+    ..Default::default()
+})?;
+let pair = retry.classify()?;
+retry.encode(&mut encoder);
+pair.encode(&mut encoder);
+let mesh = pair.construct(BooleanOp::Difference, output_capacity)?.encode(&mut encoder);
+let wanted = Checks::MANIFOLD | Checks::CLOSED | Checks::SELF_INTERSECTION;
+let checks = mesh.validate(wanted)?;
+checks.encode(&mut encoder);
+```
+
+The caller decides whether to accept the new result. Check construction
+and the requested verdicts again. The [tested example](../tests/support/seam/batch/corpus/design.rs)
+uses the original cuts, verified wide rows and zero motion. A quality
+failure on an already indexed mesh may call for a different decision,
+such as retaining it for display or authorizing a short seam collapse.
 
 ## Use the checked result
 
