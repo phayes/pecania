@@ -5,6 +5,9 @@ use mopmesh::workgroup::{
     gpu::{Intersections, Refinement, Runtime, benchmark},
 };
 
+#[path = "parallel.rs"]
+mod parallel;
+
 pub(super) fn inspect(
     lab: &Lab,
     cuts: &Intersections,
@@ -69,6 +72,16 @@ pub(super) fn inspect(
         Some(split)
     );
     assert!(record == evidence(lab, pair), "reuse changed live rows");
+    faces.fill(POISON);
+    upload(pair.faces(), &faces);
+    let mut e = lab.d.create_command_encoder(&Default::default());
+    plan.encode(&mut e);
+    pair.encode(&mut e);
+    assert_eq!(app::finish(&lab.d, &lab.q, e, &[pair.reports()]), prior);
+    assert!(
+        record == evidence(lab, pair),
+        "dirty split changed live rows"
+    );
     // Payload in face, neighbor, label, temporary and side buffers only.
     let rows = split.faces.iter().sum::<u32>();
     let live = rows * 16 + corners * 32 + pieces * (16 + 16 + 12);
@@ -99,6 +112,21 @@ fn control(device: &wgpu::Device, layout: SplitLayout, mode: Mode, flags: &[&str
     flags.push("deferred_quality");
     if layout == SplitLayout::Wide {
         flags.push("wide_split");
+    }
+    if let Some(width) = flags[0].strip_prefix("width") {
+        let source = app::shader_features(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
+            "kernels::prepared_corefine",
+            &flags[1..],
+        );
+        return benchmark::deferred_split_experiment(
+            device,
+            layout,
+            mode == Mode::Verified,
+            width.parse().unwrap(),
+            &source,
+        )
+        .unwrap();
     }
     if mode == Mode::Fast {
         flags.push("linked_only");
@@ -322,8 +350,25 @@ fn links() {
     measure(
         [
             ("scan", Mode::Fast, &["bench_scan_links"][..]),
-            ("verified", Mode::Verified, &[][..]),
-            ("incident", Mode::Fast, &[][..]),
+            ("verified", Mode::Verified, &["width64"][..]),
+            ("incident", Mode::Fast, &["width64"][..]),
+        ],
+        &[],
+        false,
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, compare active-face queues and workgroup widths"]
+fn schedule() {
+    measure(
+        [
+            ("rows", Mode::Fast, &["width64"][..]),
+            ("queued64", Mode::Fast, &["width64", "packed_split"][..]),
+            ("current", Mode::Fast, &[][..]),
+            ("queued256", Mode::Fast, &["width256", "packed_split"][..]),
+            ("rows", Mode::Verified, &["width64"][..]),
+            ("current", Mode::Verified, &[][..]),
         ],
         &[],
         false,

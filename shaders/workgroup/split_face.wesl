@@ -204,6 +204,32 @@ public fn split_face(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     return split_blocks(side,face,t,f,r,ids,cuts,0xffffffffu);
 }
 
+// Only when no nonempty cut refers to this face. Keep the original
+// guards and write just the live prefix, with exactly the same weights,
+// feature IDs and triangle order as split_blocks.
+@if(packed_split)
+public fn original_row(side: u32, t: SourceTriangle, f: FaceFeatures, units: vec3u,
+        output: ptr<storage,array<FaceSplit>,read_write>, row: u32) -> u32 {
+    if !grid_face(t,units).ok || any(f.vertices >= vec3u(EDGE_ID)) {
+        (*output)[row] = failed(BAD_CONSTRAINT);
+        return BAD_CONSTRAINT;
+    }
+    let v = array(t.a,t.b,t.c);
+    for (var j = 0u; j < 3u; j++) {
+        var w = vec3f();
+        w[j] = 1.0;
+        var key = vec2u(INVALID);
+        key[side] = f.vertices[j];
+        (*output)[row].corners[j] = Corner(v[j],key.x,w,key.y);
+    }
+    (*output)[row].pieces[0] = vec4u(0u,1u,2u,0u);
+    (*output)[row].vertices = 3u;
+    (*output)[row].count = 1u;
+    (*output)[row].status = SPLIT_OK;
+    (*output)[row].reserved = 0u;
+    return SPLIT_OK;
+}
+
 // Internal to corefinement. All candidates for this face must have
 // their blocks marked by corefine() before using the indexed scan.
 // Use split_face() for an independent call without that index.

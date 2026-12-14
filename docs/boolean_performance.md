@@ -89,8 +89,8 @@ the timer. `MASKED` uses the same plan and a stale epoch so the GPU skips
 geometry. Both numbers include scheduling and driver variability.
 
 `COUNTS` records layout, construction status, source rows, rows with
-extra corners, maximum corners, live pieces, maximum pieces per split
-lane, tree visits, candidates, segments, directed comparisons, inferred
+extra corners, maximum corners, live pieces, maximum pieces per original
+64-lane row schedule, tree visits, candidates, segments, directed comparisons, inferred
 independent tests, rays, ray tests and live and reserved bytes for split
 faces, links and classification. The independent test count assumes
 the successful exhaustive schedule, no source reuse and one evaluation
@@ -171,3 +171,40 @@ counted the incident pairs on the box suite. Run
 `corpus::design::profile::incident_limits` to force all keys into one
 bucket on 64 lanes. This also checks whole-job scan recovery for no
 spare rows, exhausted visits and exhausted comparison budgets.
+
+## 3.8d. Schedule only affected faces
+
+Use `corpus::design::profile::schedule` for the single-job comparison.
+The split stage keeps the same geometry and only changes which rows
+each [lane processes](boolean_lookup.md#scheduling-the-affected-faces).
+In two blocks of six differences the old schedule cost 59.40 ms Fast,
+including 41.98 ms splitting. A compact queue took 34.23 ms with
+64 lanes, 32.73 at 128 and 32.05 at 256. The corresponding split
+medians were 16.83, 15.53 and 14.50 ms. The 256-lane wall range
+extended to 59.58 ms. Separated operands took 11.00 ms on the old
+schedule and 7.04 ms with 128 lanes, including 0.20 ms for splitting.
+
+Use `corpus::design::profile::parallel::widths` for the 134 placements,
+in 16 batches of eight and one of six. Each warmup compares reports
+and every live split, link, label and side with the original schedule.
+Each measured run checks the terminal reports. Rotate the order per
+batch, then reverse it. Sum the two-run means for the 17 batches.
+These totals include refusal times, so they measure load on the
+pipeline. Only correct completed differences qualify for a speed target.
+
+| Schedule | Compact wall / split (ms) | Wide wall / split (ms) | 32 box pairs, wide wall (ms) |
+|---|---:|---:|---:|
+| Original, 64 lanes | 1261 / 833 | 1474 / 991 | 4.24 |
+| Queued, 64 | 828 / 401 | 1002 / 520 | 4.13 |
+| Queued, 128 | 732 / 306 | 911 / 428 | 4.31 |
+| Queued, 256 | 735 / 308 | 906 / 422 | 5.60 |
+
+Use 128 lanes where supported. The two larger widths were close on
+the full matrix. A 256-lane group slowed the 32-pair box control.
+Every pair still uses one workgroup per stage. The small control also
+runs without the research corpus.
+
+The production 128-lane rerun measured 32.98 ms Fast (32.31–34.62)
+and 126.92 ms Verified (123.85–132.44). The same run measured 60.06
+and 152.31 ms for the original schedule. The earlier `stages`, `turns`
+and `links` tests keep the 64-lane row split as their baseline.

@@ -14,6 +14,15 @@ import super::split_face::{FaceSplit,SPLIT_OK,split_face};
 import super::split_face::{TOO_DENSE,BAD_CONSTRAINT};
 @if(!bench_linear_scan)
 import super::split_face::{block_stride,split_blocks};
+@if(packed_split)
+import super::split_face::original_row;
+@if(packed_split)
+import super::intersection::NO_CUT;
+
+// The mixed-width retry relies on the original lane's successful
+// prefix. Keep its scheduling, and the stamp experiment, independent.
+@if(packed_split && (compact_first || retry_dense || bench_width_hint || bench_linear_scan || bench_contact_reuse))
+const_assert false;
 
 // Each bit covers a contiguous range of candidate rows. Aliasing
 // between source faces adds false positives only. Workgroup storage
@@ -21,6 +30,33 @@ import super::split_face::{block_stride,split_blocks};
 // extra scans. Keep the existing worst-case work bound in start().
 @if(!bench_linear_scan)
 var<workgroup> buckets: array<atomic<u32>,1024>;
+
+// The upper 512 words can mark up to 16,384 faces exactly. Keep
+// the lower 512 for candidate ranges, where aliasing is harmless.
+@if(packed_split)
+fn mark_face(i: u32, bit: u32) {
+    atomicOr(&buckets[512u+i/32u],1u << (i%32u));
+    atomicOr(&buckets[i%512u],bit);
+}
+
+// Select the lane's next set bit, in source order. At every step
+// skip is relative to the beginning of block. Each lane walks the
+// bitmap once, independent of the number of queued faces.
+@if(packed_split)
+fn next_cut(n: u32, block: ptr<function,u32>, skip: ptr<function,u32>) -> u32 {
+    while *block*32u < n {
+        var bits = atomicLoad(&buckets[512u+*block]);
+        let count = countOneBits(bits);
+        if *skip < count {
+            for (var j = 0u; j < *skip; j++) { bits &= bits-1u; }
+            *skip += WORKGROUP_SIZE;
+            return *block*32u+firstTrailingBit(bits);
+        }
+        *skip -= count;
+        *block += 1u;
+    }
+    return n;
+}
 
 public const SPLIT = 1u;
 public const NO_PAIR = 2u;
@@ -118,6 +154,15 @@ public fn corefine(index: u32, surfaces: Prepared, triangles: Surface,
     let capacity = arrayLength(output)/max(1u,arrayLength(prior));
     let rows = min(arrayLength(triangles),arrayLength(features));
     var out = start(index,surfaces,prior,rows,min(arrayLength(ids),arrayLength(cuts)),capacity);
+    @if(packed_split)
+    let queued = out.faces_a+out.faces_b <= 16384u;
+    @if(packed_split) {
+        // Unlike range hints, the active set must have no stale bits.
+        for (var i = ctx.index; i < 1024u; i += WORKGROUP_SIZE) {
+            atomicStore(&buckets[i],0u);
+        }
+        workgroupBarrier();
+    }
     @if(!bench_linear_scan) {
         if out.status == SPLIT {
             let job = (*prior)[index];
@@ -126,6 +171,14 @@ public fn corefine(index: u32, surfaces: Prepared, triangles: Surface,
             for (var k = ctx.index; k < job.count; k += WORKGROUP_SIZE) {
                 let pair = (*ids)[job.base+k];
                 let bit = 1u << (k/stride);
+                @if(packed_split)
+                if queued {
+                    let row = job.base+k;
+                    if (*cuts)[row].kind == NO_CUT && (*cuts)[row].count == 0u { continue; }
+                    if pair.x < out.faces_a { mark_face(pair.x,bit); }
+                    if pair.y < out.faces_b { mark_face(out.faces_a+pair.y,bit); }
+                    continue;
+                }
                 atomicOr(&buckets[pair.x%1024u],bit);
                 atomicOr(&buckets[(out.faces_a+pair.y)%1024u],bit);
             }
@@ -139,7 +192,30 @@ public fn corefine(index: u32, surfaces: Prepared, triangles: Surface,
         let r = (*prior)[index];
         let a = (*surfaces)[r.job.a].capture;
         let b = (*surfaces)[r.job.b].capture;
-        for (var i = ctx.index; i < a.faces+b.faces; i += WORKGROUP_SIZE) {
+        let n = a.faces+b.faces;
+        @if(packed_split)
+        if queued {
+            for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) {
+                let bits = atomicLoad(&buckets[512u+i/32u]);
+                if (bits & (1u << (i%32u))) != 0u { continue; }
+                let side = u32(i >= a.faces);
+                let row = select(a.base+i,b.base+(i-a.faces),side != 0u);
+                let status = original_row(side,(*triangles)[row],(*features)[row],r.units,output,out.base+i);
+                if status != SPLIT_OK { first = min(first,8u*i+status); }
+                if side == 0u { out.pieces_a++; } else { out.pieces_b++; }
+            }
+        }
+        @if(packed_split) var block = 0u;
+        @if(packed_split) var skip = ctx.index;
+        @if(packed_split) let bins = select(1024u,512u,queued);
+        @if(!packed_split) let bins = 1024u;
+        for (var ordinal = ctx.index; ordinal < n; ordinal += WORKGROUP_SIZE) {
+            var i = ordinal;
+            @if(packed_split)
+            if queued {
+                i = next_cut(n,&block,&skip);
+                if i >= n { break; }
+            }
             let side = u32(i >= a.faces);
             // Both passes have the same lane count. Only rows before
             // this lane's first failure are valid. Recompute the entire
@@ -161,7 +237,7 @@ public fn corefine(index: u32, surfaces: Prepared, triangles: Surface,
             let f = split_face(side,face,(*triangles)[row],(*features)[row],r,ids,cuts);
             @if(!bench_linear_scan)
             let f = split_blocks(side,face,(*triangles)[row],(*features)[row],r,ids,cuts,
-                                 atomicLoad(&buckets[i%1024u]));
+                                 atomicLoad(&buckets[i%bins]));
             (*output)[out.base+i] = f;
             if f.status != SPLIT_OK {
                 @if(bench_split_trace)
@@ -174,7 +250,7 @@ public fn corefine(index: u32, surfaces: Prepared, triangles: Surface,
                         if f.status!=TOO_DENSE {veto=1u;}
                         else if over_width(side,face,r,ids,cuts) {veto=65536u;}
                     }
-                    first = 8u*i+f.status;
+                    first = min(first,8u*i+f.status);
                     break;
                 }
             }

@@ -251,13 +251,17 @@ fn main() {
             "classify",
             &["deferred_quality", "linked_only", "wide_split"],
         ),
-        ("corefine_deferred", "corefine", &["deferred_quality"]),
+        (
+            "corefine_deferred",
+            "corefine",
+            &["deferred_quality", "packed_split"],
+        ),
         ("verify_deferred", "verify", &["deferred_quality"]),
         ("classify_deferred", "classify", &["deferred_quality"]),
         (
             "corefine_deferred_wide",
             "corefine",
-            &["deferred_quality", "wide_split"],
+            &["deferred_quality", "packed_split", "wide_split"],
         ),
         (
             "verify_deferred_wide",

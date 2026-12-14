@@ -84,6 +84,25 @@ macro_rules! split_source {
 
 mod pair;
 
+/// Isolate the splitter. Use the production verifier, classification
+/// and selection kernels for the same layout and contact policy.
+#[cfg(feature = "workgroup-bench")]
+pub fn deferred_split_experiment(
+    device: &wgpu::Device,
+    layout: SplitLayout,
+    contacts: bool,
+    lanes: u32,
+    source: &str,
+) -> Result<super::Runtime, SetupError> {
+    let mut runtime = super::Runtime::new(device);
+    let defaults = Arc::get_mut(&mut runtime.0).unwrap();
+    defaults.boolean_control = Some((layout, contacts));
+    let wide = usize::from(layout == SplitLayout::Wide);
+    let cell = &defaults.split_variants.deferred[wide][0];
+    Stage::Corefine.specialize_at(defaults, cell, source, lanes)?;
+    Ok(runtime)
+}
+
 #[cfg(feature = "workgroup-bench")]
 pub(super) fn boolean_kernels(
     defaults: &Defaults,
@@ -218,10 +237,11 @@ impl Stage {
             ),
             _ => unreachable!("only stages consuming intermediate geometry"),
         };
-        self.specialize(
+        self.specialize_at(
             defaults,
             &defaults.split_variants.deferred[usize::from(wide)][id],
             source,
+            self.deferred_lanes(&defaults.device.limits()),
         )
     }
 
@@ -252,12 +272,26 @@ impl Stage {
         cell: &'a Pipeline<ReportKernel>,
         source: &str,
     ) -> Result<&'a ReportKernel, SetupError> {
+        self.specialize_at(
+            defaults,
+            cell,
+            source,
+            self.lanes(&defaults.device.limits()),
+        )
+    }
+
+    fn specialize_at<'a>(
+        self,
+        defaults: &Defaults,
+        cell: &'a Pipeline<ReportKernel>,
+        source: &str,
+        lanes: u32,
+    ) -> Result<&'a ReportKernel, SetupError> {
         cell.get_or_init(|| {
-            let device = &defaults.device;
             ReportKernel::specialized(
-                device,
+                &defaults.device,
                 Operation::Prepared(self),
-                self.lanes(&device.limits()),
+                lanes,
                 source,
                 &[],
             )
@@ -375,8 +409,23 @@ impl Stage {
             Self::Overlaps => 7,
         }
     }
-    // These three passes distribute independent geometry checks over one
-    // group. Keep the per-lane budgets and specialize only their width.
+    // Only the deferred splitter uses an active-face bitmap. A second
+    // wave at 128 lanes improves large batches without the small-mesh
+    // cost of 256 lanes. Keep the retry pair on its original schedule.
+    fn deferred_lanes(self, limits: &wgpu::Limits) -> u32 {
+        if matches!(self, Self::Corefine) && self.fits(limits, 128, 0) {
+            return 128;
+        }
+        self.lanes(limits)
+    }
+
+    fn fits(self, limits: &wgpu::Limits, width: u32, extra_bytes: u64) -> bool {
+        width <= limits.max_compute_workgroup_size_x
+            && width <= limits.max_compute_invocations_per_workgroup
+            && Operation::Prepared(self).workgroup_bytes(width) + extra_bytes
+                <= u64::from(limits.max_compute_workgroup_storage_size)
+    }
+
     fn lanes(self, limits: &wgpu::Limits) -> u32 {
         self.lanes_reserving(limits, 0)
     }
@@ -387,11 +436,7 @@ impl Stage {
             Self::Contacts | Self::Solid | Self::Verify | Self::MeshChecks
         ) {
             for width in [256, 128] {
-                if width <= limits.max_compute_workgroup_size_x
-                    && width <= limits.max_compute_invocations_per_workgroup
-                    && Operation::Prepared(self).workgroup_bytes(width) + extra_bytes
-                        <= u64::from(limits.max_compute_workgroup_storage_size)
-                {
+                if self.fits(limits, width, extra_bytes) {
                     return width;
                 }
             }
@@ -441,6 +486,17 @@ impl Stage {
 fn validation_width(max_faces: u32, meshes: usize) -> u32 {
     let ceiling = if meshes > 6 { 128 } else { 256 };
     max_faces.clamp(DEFAULT_LANES, ceiling).next_power_of_two()
+}
+
+#[test]
+fn only_deferred_split_uses_wider_queue() {
+    let stage = Stage::Corefine;
+    let mut limits = wgpu::Limits::default();
+    assert_eq!(stage.lanes(&limits), DEFAULT_LANES);
+    assert_eq!(stage.deferred_lanes(&limits), 128);
+    limits.max_compute_workgroup_storage_size =
+        Operation::Prepared(stage).workgroup_bytes(128) as u32 - 1;
+    assert_eq!(stage.deferred_lanes(&limits), DEFAULT_LANES);
 }
 
 #[test]

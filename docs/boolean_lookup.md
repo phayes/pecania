@@ -35,6 +35,29 @@ provide precedents for representing occupied regions in one word.
 motivated checking the workgroup memory tradeoff on batches as well
 as one pair at a time.
 
+## Scheduling the affected faces
+
+The Phase 3.8 deferred-quality splitter uses `packed_split`. For up
+to 16,384 source faces, the upper half of the same 4 KiB holds one
+bit per face. The lower half holds 512 candidate range masks.
+Clear before marking. Skip only confirmed empty cuts with zero
+vertices. Every other candidate marks the affected rows, including
+point and area contacts. A barrier separates marking from reading.
+For larger jobs retain the 1,024 original range masks and schedule.
+
+The first pass over source rows checks the grid and vertex IDs and
+writes just the three original corners and one triangle if the face
+is unmarked. Its other payload is inactive. The remaining pass walks
+the bitmap in source order. Lane i splits active face ordinals i,
+i + W, i + 2W and so on for a group of width W. Each lane skips
+whole words by their population count. The final reduction takes
+the smallest failure from both passes. No successful prefix after a
+failure is used. The adaptive retry requires its original lane
+prefixes and therefore keeps the previous schedule.
+
+See [the schedule measurements](boolean_performance.md#38d-schedule-only-affected-faces)
+for the one-pair and batch tradeoff.
+
 ## Measurements
 
 M1 Max, AC power, strict Metal math on, fast math off, one workgroup

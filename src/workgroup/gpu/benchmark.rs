@@ -1,5 +1,6 @@
 //! Private hooks for integration benchmarks. Each variant has its own
 //! runtime and pipeline cache. Never install a process-wide mode switch.
+pub use super::prepared::deferred_split_experiment;
 pub use crate::compute::instrument::{PASS_TIMESTAMPS, PassTimestamps};
 
 use super::{Operation, ReportKernel, Runtime, SetupError, prepared::Stage};

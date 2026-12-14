@@ -1,0 +1,231 @@
+//! Isolate workgroup width from the rest of the prepared pipeline.
+use super::super::super::differences::{corpus_cases, for_batches};
+use super::*;
+
+fn batch(
+    lab: &Lab,
+    timer: &Timer,
+    src: &Operands,
+    jobs: &[PairJob],
+    layout: SplitLayout,
+    inspect: bool,
+) -> (Sample, Vec<u32>) {
+    let words = jobs.iter().map(|j| j.words()).collect::<Vec<_>>();
+    let start = timer.start();
+    let ids = app::storage(&lab.d, "batch", &words);
+    let cuts = src
+        .solid
+        .intersections(&ids, jobs.len() as u32, src.candidates)
+        .unwrap();
+    let split = cuts
+        .corefine_with_options(
+            src.slots,
+            BooleanOptions {
+                effort: 0.,
+                layout: Some(layout),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let pair = split.classify().unwrap();
+    let mut e = lab.d.create_command_encoder(&Default::default());
+    cuts.encode(&mut e);
+    split.encode(&mut e);
+    pair.encode(&mut e);
+    let mesh = pair
+        .construct(Op::Difference, src.slots + 4096)
+        .unwrap()
+        .encode(&mut e);
+    let mut record = app::finish(&lab.d, &lab.q, e, &[mesh.reports()]);
+    let sample = timer.stop(lab, start, false);
+    if inspect {
+        let stride = layout.face_bytes() as usize / 4;
+        let offset = layout.corners() as usize * 8;
+        let reports = read(lab, &[split.reports(), pair.reports()]);
+        let faces = read(lab, &[split.faces()]);
+        let links = read(lab, &[split.links()]);
+        let labels = read(lab, &[pair.labels()]);
+        let sides = read(lab, &[pair.sides()]);
+        record.extend_from_slice(&reports);
+        for j in 0..jobs.len() {
+            let r = RefinementReport::from_bytes_with_layout(
+                bytemuck::cast_slice(&reports[16 * j..][..16]),
+                layout,
+            )
+            .unwrap();
+            let ready = reports[16 * (jobs.len() + j) + 4] == 1;
+            if r.status != R::Linked {
+                assert!(!ready);
+                assert_eq!(r.pieces, [0, 0]);
+                continue;
+            }
+            for i in r.base..r.base + r.faces[0] + r.faces[1] {
+                let row = &faces[i as usize * stride..][..stride];
+                let n = row[stride - 3] as usize;
+                let first = i as usize * layout.pieces() as usize;
+                record.extend_from_slice(&row[stride - 4..]);
+                record.extend_from_slice(&row[..8 * row[stride - 4] as usize]);
+                record.extend_from_slice(&row[offset..][..4 * n]);
+                record.extend_from_slice(&links[4 * first..][..4 * n]);
+                if ready {
+                    record.extend_from_slice(&labels[first..][..n]);
+                    record.extend_from_slice(&sides[first..][..n]);
+                }
+            }
+        }
+    }
+    (sample, record)
+}
+
+#[test]
+#[ignore = "strict Metal, compare active rows on independent pairs"]
+fn widths() {
+    let (d, q) = super::super::super::super::super::super::device();
+    let timer = Timer::new(&d);
+    let cases = if std::env::var_os("MOPMESH_CORPUS").is_some() {
+        corpus_cases()
+    } else {
+        Vec::new()
+    };
+    for layout in [SplitLayout::Compact, SplitLayout::Wide] {
+        let labs = [
+            &["width64"][..],
+            &["width64", "packed_split"][..],
+            &["width128", "packed_split"][..],
+            &["width256", "packed_split"][..],
+        ]
+        .map(|flags| Lab {
+            runtime: control(&d, layout, Mode::Fast, flags),
+            d: d.clone(),
+            q: q.clone(),
+        });
+        for_batches(&cases, |id, chunk, boxes, shapes, jobs| {
+            let mut reference = None;
+            let inputs = labs.each_ref().map(|lab| {
+                let mut src = prepare(lab, &shapes, &jobs);
+                src.candidates = chunk.iter().map(|c| c.2).max().unwrap();
+                let (_, record) = batch(lab, &timer, &src, &jobs, layout, true);
+                if let Some(want) = &reference {
+                    assert!(
+                        *want == record,
+                        "{layout:?} batch {id} changed reports or live rows"
+                    );
+                } else {
+                    reference = Some(record);
+                }
+                src
+            });
+            let want = reference.unwrap();
+            for round in 0..2 {
+                for j in 0..labs.len() {
+                    let order = if round == 0 { j } else { labs.len() - 1 - j };
+                    let i = (order + id) % labs.len();
+                    let (s, reports) = batch(&labs[i], &timer, &inputs[i], &jobs, layout, false);
+                    assert_eq!(reports, want[..16 * jobs.len()]);
+                    println!(
+                        "PARALLEL,{layout:?},{id},{boxes},{},{round},{i},{:.6},{:.6}",
+                        jobs.len(),
+                        s.wall,
+                        s.split
+                    );
+                }
+            }
+        });
+    }
+}
+
+// Exercise the splitter alone without preparing a very large solid.
+// Repeat one valid source row. Put the only candidate on the last A
+// face and the only B face, straddling the bitmap limit in the second run.
+#[test]
+#[ignore = "strict Metal, exercise the bitmap boundary at 128 lanes"]
+fn bitmap_limit() {
+    use workgroup::config::WorkgroupConfig;
+    let (d, q) = super::super::super::super::super::super::device();
+    let code = app::shader_features(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
+        "kernels::prepared_corefine",
+        &["deferred_quality", "packed_split"],
+    );
+    let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("row fallback"),
+        source: wgpu::ShaderSource::Wgsl(code.into()),
+    });
+    let kernel = app::Kernel::new(
+        &d,
+        &module,
+        "prepared_corefine",
+        Some(WorkgroupConfig::linear(128).with_scratch_words(128)),
+    );
+    const CAP: usize = 16385;
+    let one = 1f32.to_bits();
+    let t = [0, 0, 0, one, one, 0, 0, 1, 0, one, 0, 0, 0, 0, one, 0];
+    let triangles = app::storage(&d, "triangles", &t.repeat(CAP));
+    let features = app::storage(&d, "features", &[0u32, 1, 2, 0, 0, 2, 4, 0].repeat(CAP));
+    let output = app::storage(&d, "rows", &vec![0xdeadbeefu32; CAP * 368]);
+    let report = app::storage(&d, "report", &[0u32; 16]);
+    let prior = app::storage(
+        &d,
+        "pair",
+        &[
+            0u32,
+            1,
+            1,
+            1,
+            2,
+            1,
+            0,
+            1,
+            150,
+            150,
+            150,
+            1,
+            0,
+            0,
+            0,
+            u32::MAX,
+        ],
+    );
+    for n in [16384u32, 16385] {
+        let mut desc = [0u32; 32];
+        desc[2] = n - 1;
+        desc[16 + 1] = n - 1;
+        desc[16 + 2] = 1;
+        for offset in [0, 16] {
+            desc[offset + 13] = 1;
+            desc[offset + 15] = 1;
+        }
+        let surfaces = app::storage(&d, "descriptors", &desc);
+        let candidate = app::storage(&d, "last rows", &[n - 2, 0]);
+        for kind in [5u32, 1] {
+            // unresolved, then empty in the same allocation
+            let mut cut = [0u32; 124];
+            cut[121] = kind;
+            let cuts = app::storage(&d, "cut", &cut);
+            let pass = kernel.bind(&[
+                (0, &surfaces),
+                (1, &triangles),
+                (2, &features),
+                (3, &prior),
+                (4, &candidate),
+                (5, &cuts),
+                (6, &output),
+                (7, &report),
+            ]);
+            let mut e = d.create_command_encoder(&Default::default());
+            pass.encode(&mut e, 1);
+            let raw = app::finish(&d, &q, e, &[&report, &output]);
+            if kind == 5 {
+                assert_eq!(raw[4], 6);
+                assert_eq!(raw[9..13], [0, 0, n - 2, 3]);
+            } else {
+                assert_eq!(raw[4], 1);
+                assert_eq!(raw[9..11], [n - 1, 1]);
+                for row in raw[16..].chunks_exact(368).take(n as usize) {
+                    assert_eq!(row[364..], [3, 1, 1, 0]);
+                    assert_eq!(row[192..196], [0, 1, 2, 0]);
+                }
+            }
+        }
+    }
+}
