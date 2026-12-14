@@ -179,6 +179,24 @@ fn edges_batched() {
     compare_batches(&[&["verify", "local_links", "bench_corner_scan"], &[]]);
 }
 
+#[test]
+#[ignore = "strict Metal, compare diagonal schedules to the complete graph"]
+fn diagonal_batches() {
+    compare_batches(&[
+        &["width128", "packed_split"],
+        &[
+            "width128",
+            "packed_split",
+            "path_split",
+            "bench_insertion_order",
+            "bench_all_diagonals",
+            "bench_full_visibility",
+        ],
+        &[],
+        &["width256", "packed_split", "path_split"],
+    ]);
+}
+
 fn compare_batches<const N: usize>(variants: &[&[&str]; N]) {
     let (d, q) = super::super::super::super::super::super::device();
     let timer = Timer::new(&d);

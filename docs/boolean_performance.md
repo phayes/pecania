@@ -402,3 +402,44 @@ comparison matched all active records and reports on 134 placements
 in both layouts. The sums of two-run batch means fell from 539 to
 421 ms compact and 663 to 510 wide. Medians for 32 small box jobs
 fell from 4.33 to 3.52 ms compact and 4.76 to 3.81 wide.
+
+## 3.8d. Revisit only affected diagonals
+
+The [path walker](boolean_cut_paths.md) keeps exact comparisons.
+Exclude provably disjoint edges from visibility tests. After a flip
+recheck only edges of the two replacement triangles. Keep ring
+positions and ranks in parallel masks and group output pieces by
+their lowest corner. The latter two changes bound the cost of
+choosing the next pivot and sorting the triangles of a dense face.
+
+Before adding rank masks, two seven-trial blocks measured 19.55 ms
+Fast with the original path walk, 19.20 with only the box and rank
+test, 17.64 with only the local updates and 17.10 with both. After
+adding rank masks the corresponding medians were 18.17, 18.09,
+16.48 and 16.09 ms in two nine-trial blocks. Bucketing output
+triangles cut that last time to 15.55 ms. With 256 splitter lanes,
+the final two variants took 14.90 and 14.53 ms.
+
+The production repeat in `profile::diagonal_cost` used two rotating
+blocks of eight. All four operations agreed on active geometry,
+classification and indexed output.
+
+| Schedule | Fast median (range) | Split | Verified median (range) |
+|---|---:|---:|---:|
+| Rank masks, full sweeps | 18.43 (17.82–19.01) | 12.38 | 117.68 (116.52–119.69) |
+| Local, bucketed, 128 | 15.46 (14.86–17.19) | 9.41 | 115.15 (113.39–116.99) |
+| Local, bucketed, 256 | 14.73 (14.14–15.59) | 8.60 | — |
+
+`profile::parallel::diagonal_batches` matched the complete graph
+for all 134 placements in compact and wide layouts. For the same
+three schedules the sums of two-run batch means were 403, 383 and
+397 ms compact and 479, 450 and 455 ms wide. For 32 boxes, medians
+of 20 trials were 4.03, 3.82 and 5.92 ms compact and 4.05, 4.00 and
+5.34 wide. Keep 128 lanes for batches. A separate single-pair width
+remains worth testing in the Rust planner.
+
+In `profile::split_cost`, the walker handled all 187 changed rows.
+The cumulative stage medians through collection, materialization,
+the path walk, first emission and final checks with repairs were
+1.66, 2.44, 5.51, 6.25 and 9.25 ms. Independent checks on Verified
+still take about 100 ms.

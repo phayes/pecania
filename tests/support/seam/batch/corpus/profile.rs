@@ -608,6 +608,39 @@ fn lanes() {
     );
 }
 
+#[test]
+#[ignore = "strict Metal, visibility tests and local edge updates"]
+fn diagonal_cost() {
+    let full = &[
+        "width128",
+        "packed_split",
+        "path_split",
+        "bench_insertion_order",
+        "bench_all_diagonals",
+        "bench_full_visibility",
+    ][..];
+    let local = &full[..4];
+    let repair = [local, &["bench_full_visibility"]].concat();
+    measure(
+        [
+            ("full", Mode::Fast, full),
+            ("box", Mode::Fast, &full[..5]),
+            ("dirty", Mode::Fast, &repair),
+            ("local", Mode::Fast, local),
+            ("buckets", Mode::Fast, &[][..]),
+            (
+                "buckets256",
+                Mode::Fast,
+                &["width256", "packed_split", "path_split"][..],
+            ),
+            ("full", Mode::Verified, full),
+            ("buckets", Mode::Verified, &[][..]),
+        ],
+        &[],
+        false,
+    );
+}
+
 fn measure<const N: usize>(
     variants: [(&str, Mode, &[&str]); N],
     common: &[&str],

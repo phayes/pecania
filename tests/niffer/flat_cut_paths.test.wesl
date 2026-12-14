@@ -89,3 +89,104 @@ fn test_concave_paths_preserve_the_ranked_diagonals() -> u32 {
     }
     return select(100u,0u,changed);
 }
+
+// Reach the highest rank, move previews to opposite ends of their
+// one-cell bounds, and compare every piece before and after repair.
+fn dense_walk(mirror: bool) -> u32 {
+    var p: Patch;
+    p.n = VERTICES;
+    var xyz: array<vec3f,VERTICES>;
+    var grid: TurnGrid;
+    grid.enabled = true;
+    for (var i = 0u; i < VERTICES; i++) {
+        var xy = vec2i();
+        if i < 3u {
+            xy = array(vec2i(),vec2i(24000,0),vec2i(0,24000))[i];
+            p.masks[i] = 1u << i;
+        } else {
+            let step = i-3u;
+            xy = vec2i(8000,i32(16000u*step/(VERTICES-4u)));
+            p.masks[i] = 7u;
+            if i == 3u { p.masks[i] = 3u; }
+            else if i+1u == VERTICES { p.masks[i] = 6u; }
+            else { xy.x -= i32((step*step*97u)%1800u); }
+            if i > 3u { join(&p,i-1u,i); }
+        }
+        xy = select(xy,xy.yx,mirror);
+        let delta = select(1i,-1i,(i & 1u) != 0u);
+        grid.xy[i] = max(xy+vec2i(delta,-delta),vec2i());
+        grid.x[i] = f32(xy.x);
+        p.exact[i] = grid_corner(vec3i(xy,0));
+        xyz[i] = vec3f(vec2f(xy),0.0);
+    }
+    var g: Graph;
+    var out: Pieces;
+    let sign = select(1i,-1i,mirror);
+    if !paths(&p,&g,&grid,2u,sign,&out) { return 1u; }
+    let initial = out;
+    var changed = false;
+    var table: Graph;
+    let expected = arrange(&p,2u,&table);
+    for (var step = 0u; step < 2u; step++) {
+        if step == 1u {
+            repair_paths(&p,&g,&grid,&xyz,2u,sign,&out);
+            repair(&table,p.n,&xyz);
+        }
+        let reference = emit(&table,p.n,expected);
+        if out.count == 0u || out.count != reference.count { return 2u+step; }
+        for (var k = 0u; k < out.count; k++) {
+            if any(out.triangles[k] != reference.triangles[k]) { return 4u+step; }
+            if any(out.triangles[k] != initial.triangles[k]) { changed = true; }
+        }
+    }
+    return select(6u,0u,changed);
+}
+
+@expects(0u)
+fn test_full_width_path_and_alternating_preview_error() -> u32 {
+    let result = dense_walk(false);
+    if result != 0u { return result; }
+    return dense_walk(true);
+}
+
+// The first chord from 0 to 4 is horizontal. Corner 6 lies on it
+// in the first case. Both incident edges appear two cells clear.
+// In the second case the preview gap is three and the chord is legal.
+@expects(0u)
+fn test_visibility_at_two_and_three_cells() -> u32 {
+    for (var mode = 0u; mode < 4u; mode++) {
+        let mirror = (mode & 1u) != 0u;
+        let points = array(vec2i(0,10),vec2i(30,0),vec2i(30,20),vec2i(15,5),
+            vec2i(20,10),vec2i(12,12),vec2i(9,10+i32(mode/2u)),vec2i(15,15));
+        let masks = array(1u,2u,4u,3u,7u,7u,7u,5u);
+        var p: Patch;
+        p.n = 8u;
+        var grid: TurnGrid;
+        grid.enabled = true;
+        for (var i = 0u; i < p.n; i++) {
+            let q = points[i];
+            let xy = select(q,vec2i(q.x,20-q.y),mirror);
+            let delta = select(1i,-1i,mirror);
+            grid.xy[i] = xy;
+            if i == 0u || i == 4u { grid.xy[i].y -= delta; }
+            if i == 6u { grid.xy[i].y += delta; }
+            grid.x[i] = f32(xy.x);
+            p.exact[i] = grid_corner(vec3i(xy,0));
+            p.masks[i] = masks[i];
+            if i > 3u { join(&p,i-1u,i); }
+        }
+        var g: Graph;
+        var out: Pieces;
+        if !paths(&p,&g,&grid,2u,select(1i,-1i,mirror),&out) { return 1u+mode; }
+        let reference = triangulate(&p,2u);
+        if out.count == 0u || out.count != reference.count { return 10u+mode; }
+        var chord = false;
+        for (var k = 0u; k < out.count; k++) {
+            if any(out.triangles[k] != reference.triangles[k]) { return 20u+mode; }
+            let v = out.triangles[k].xyz;
+            if any(v == vec3u()) && any(v == vec3u(4u)) { chord = true; }
+        }
+        if chord != (mode >= 2u) { return 30u+mode; }
+    }
+    return 0u;
+}

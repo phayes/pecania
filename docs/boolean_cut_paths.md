@@ -46,6 +46,17 @@ ray from the minimum are ordered by rank. The
 [certified turn test](boolean_turn_filter.md) escalates doubtful
 signs to the original homogeneous determinant.
 
+Reject a boundary edge from consideration when both ranks exceed
+the tip's rank. Lexicographic order is linear on the finite point
+set, so the edge cannot return to the chord. Also reject disjoint
+boxes with a strict gap of more than two preview cells on either
+axis. The exact coordinates of each endpoint can differ from its
+preview by at most one cell on each axis, including the two rounding
+steps. A gap of exactly two still needs testing. The pivot's two
+neighbors passed strict wedge tests. Any other vertex on the open
+chord has an incident edge touching neither the pivot nor the tip.
+That edge passes both broad tests and exposes the collinearity.
+
 Every legal chord incident to the minimum precedes all other
 diagonals in the reference order. Those chords cannot cross one
 another. Split on any one of them, retaining cyclic order with a
@@ -53,9 +64,18 @@ bit mask. If none exists the pivot must be an ear in any
 triangulation. Each child cell is independent. With three vertices
 left, check orientation and emit. The sum of cell sizes minus two
 per cell is preserved on division and decreases on emission.
-A stack with one word per vertex suffices. Order output by the
-three sorted indices, rotate the smallest first and restore the
-parent winding and directed barrier flags.
+Each stack entry has two words. One records the surviving ring
+positions. The other records exactly those vertices by rank. Use the
+lowest set rank and an inverse map to locate the pivot in constant
+time. Form each subpolygon with the same set operations on both
+words. There are at most as many entries as vertices.
+
+Order output by the three sorted indices, rotate the smallest first
+and restore the parent winding and directed barrier flags. Bucket
+triples by their smallest corner and sort only within that bucket.
+Three five-bit corner indices and a winding bit occupy the lower
+16 bits of each word. The upper bits store a one-based next index,
+with zero as the terminator. There are at most 59 triangles.
 
 ### Why a crossing cannot survive the walk
 
@@ -89,6 +109,18 @@ directed edge. This gives both triangles of a proposed flip. Apply
 the same four bounded sweeps in rank order, convexity signs, strict
 quality score and constraint exclusions. Update both triangles
 after a flip, sort the final pieces again and repeat the checks.
+
+The local update follows the same principle as CGAL and Trueform
+flip propagation and Manifold's ear queue. Only a changed incident
+triangle can change a diagonal's eligibility. Give each lower endpoint
+rank one word of pending higher ranks in the unused adjacency table.
+Initially mark all three sides of every triangle. A flip marks all
+sides of both replacements, so the four surrounding edges and the
+new diagonal are reconsidered. Even a side traversed from the higher
+endpoint sets its lower endpoint's bit. Consume pending bits in
+increasing rank order. Changes to earlier ranks wait for the next
+sweep. A change to a later rank is seen in this sweep. This skips
+only unchanged decisions and preserves the original four-sweep limit.
 There is no point motion, welding or change of precision policy.
 
 The `profile::paths` test compares all four operations under Fast
@@ -96,4 +128,7 @@ and Verified on the target. `profile::parallel::paths_batched`
 compares live records on the [corpus](boolean_corpus.md). The
 [Niffer test](../tests/niffer/flat_cut_paths.test.wesl) covers one
 and two paths in both windings, repair, a branch and a disconnected
-interior cycle. See the [timings](boolean_performance.md).
+interior cycle. It also checks a full-width path with opposing
+one-cell preview errors, verifies a flip in both windings and tests
+an obstruction at a two-cell gap that clears at three cells. See
+the [timings](boolean_performance.md).
