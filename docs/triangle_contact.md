@@ -38,6 +38,23 @@ The triple product uses wide integer arithmetic. No rounded constructed
 point participates in the decision. [Constructing and ordering cut
 vertices](cut_constructions.md) precedes any publication.
 
+### Choose the accumulator width
+
+The wide Verified sweep enables `local_contact_signs`. The same WESL
+feature works with caller-owned buffers. All grid admission checks above
+still apply. Only the integer width used to evaluate the 3D determinant
+changes. See [the implementation](../shaders/workgroup/local_span.wesl)
+and [timings](boolean_performance.md#choose-exact-3d-signs-by-local-grid-span).
+
+If the four points span less than 2²⁰ grid steps on each axis, each
+of the six signed triple products has magnitude below 2⁶⁰. Even the
+sum of their absolute values is below 2⁶³. Widen the first product
+and accumulate in signed 64-bit arithmetic. Above the cutoff, use
+the original signed 128-bit predicate. A single six-point check
+covers the plane tests for both triangles. Edge and vertex tests
+use their own four points. The check preserves exact zeros, including
+coplanarity, and never changes the input or the cut construction.
+
 ## Adjacency
 
 For independent inputs, treat every contact as significant. For pairs

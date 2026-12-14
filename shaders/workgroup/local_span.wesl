@@ -1,4 +1,4 @@
-// Benchmark exact 3D signs on the caller's original grid. Only the
+// Compute exact 3D signs on the caller's original grid. Only the
 // accumulator width changes. The existing grid admission and i32 span
 // check must precede every call, including on the wide path.
 import nibe_gpu::geom::predicates::orient3d_grid;

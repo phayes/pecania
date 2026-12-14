@@ -299,7 +299,12 @@ fn main() {
         (
             "verify_sweep_wide",
             "verify",
-            &["deferred_quality", "local_links", "wide_split"],
+            &[
+                "deferred_quality",
+                "local_links",
+                "wide_split",
+                "local_contact_signs",
+            ],
         ),
         ("classify_deferred", "classify", &["deferred_quality"]),
         (

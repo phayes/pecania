@@ -1,10 +1,12 @@
 // Exact incidence tests on the stored corners. See docs/triangle_contact.md.
 import nibe_gpu::geom::predicates::orient2d_grid;
-@if(!bench_narrow)
+// Wide Verified uses the six-point guard only for paired plane
+// signs. Every vertex or edge test checks its own four points.
+@if(!bench_narrow && !local_contact_signs)
 import nibe_gpu::geom::predicates::orient3d_grid;
-@if(bench_narrow)
+@if(bench_narrow || local_contact_signs)
 import super::local_span::orient as orient3d_grid;
-@if(bench_narrow_pair)
+@if(bench_narrow_pair || local_contact_signs)
 import super::local_span::{fits,choose};
 @if(bench_segment_contacts)
 import nibe_gpu::geom::triangle::triangle_segment_crossing_grid;
@@ -73,9 +75,9 @@ public fn compatible(a: GridFace,b: GridFace) -> bool {
 fn sides(a: GridFace, b: GridFace, small:bool) -> vec3i {
     var result: vec3i;
     for (var i = 0u; i < 3u; i++) {
-        @if(bench_narrow_pair)
+        @if(bench_narrow_pair || local_contact_signs)
         {result[i]=choose(a.p[0],a.p[1],a.p[2],b.p[i],small);}
-        @if(!bench_narrow_pair)
+        @if(!bench_narrow_pair && !local_contact_signs)
         {result[i] = orient3d_grid(a.p[0],a.p[1],a.p[2],b.p[i]);}
     }
     return result;
@@ -153,8 +155,8 @@ fn vertex_contact(o: vec3i, a: vec3i, b: vec3i, c: vec3i, d: vec3i) -> u32 {
 // Reversing both gives the other inequality. See triangle_contact.md.
 @if(!bench_segment_contacts)
 fn interval_contact(a: GridFace, b: GridFace) -> u32 {
-    @if(bench_narrow_pair) let small=fits(min(lower(a),lower(b)),max(upper(a),upper(b)));
-    @if(!bench_narrow_pair) let small=false;
+    @if(bench_narrow_pair || local_contact_signs) let small=fits(min(lower(a),lower(b)),max(upper(a),upper(b)));
+    @if(!bench_narrow_pair && !local_contact_signs) let small=false;
     let sb = sides(a,b,small);
     if separated(sb) { return DISJOINT; }
     if all(sb == vec3i()) {
@@ -225,8 +227,8 @@ public fn triangle_contact(a: SourceTriangle, b: SourceTriangle, av: vec3u, bv: 
     }
     @if(!bench_segment_contacts) return interval_contact(u,v);
     @if(bench_segment_contacts) {
-        @if(bench_narrow_pair) let small=fits(min(lower(u),lower(v)),max(upper(u),upper(v)));
-        @if(!bench_narrow_pair) let small=false;
+        @if(bench_narrow_pair || local_contact_signs) let small=fits(min(lower(u),lower(v)),max(upper(u),upper(v)));
+        @if(!bench_narrow_pair && !local_contact_signs) let small=false;
         let side = sides(u,v,small);
         if separated(side) || separated(sides(v,u,small)) { return DISJOINT; }
         let contact = select(CONTACT,COPLANAR_CONTACT,all(side == vec3i()));

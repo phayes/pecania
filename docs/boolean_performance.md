@@ -16,8 +16,8 @@ bunny and teapot, two blocks of 5 warmups and 21 measurements.
 
 | Rust, staged | A minus B | Four from one pair | Four independent |
 |---|---:|---:|---:|
-| Fast | **8.30** (7.87–28.63) | **9.58** (9.32–10.57) | 32.64 (31.78–34.39) |
-| Verified | **14.36** (13.92–15.15) | **15.71** (15.28–16.41) | 57.20 (56.29–65.10) |
+| Fast | **8.15** (7.88–8.99) | **9.51** (9.25–10.03) | 32.62 (32.12–53.91) |
+| Verified | **13.43** (13.12–14.00) | **14.84** (14.48–37.00) | 53.99 (53.53–57.34) |
 
 Run `profile::prepared_totals` with the locked research corpus.
 Both modes produced identical active outputs. All four passed the
@@ -25,8 +25,9 @@ seven mesh checks and the independent triangle-contact test. The
 region probes found no far mismatches and **14 of 780 near**. The
 [original order](#try-quality-ranked-ears-on-a-complete-pair) had
 16 near. These are sampled checks, not a containment guarantee.
-CGAL still wins this subtraction. See the
-[boundary ordering results](#ship-boundary-ranks-on-the-first-walk)
+The 8.15 ms Fast subtraction is still 4.38 ms above CGAL.
+See the [local span guard](#use-the-local-span-guard-for-wide-contact-verification)
+and [boundary ordering results](#ship-boundary-ranks-on-the-first-walk)
 for the equivalent WESL features and coverage.
 
 ## CPU controls
@@ -2968,3 +2969,50 @@ were a reserved identifier, misplaced WESL imports and Rust lint
 errors. After correction all 57 focused regressions, 299 Niffer
 tests, 50 library tests and seven shader package tests passed. Tint
 accepted 169 runtime and example shaders and 25 function exports.
+
+## Use the local span guard for wide contact verification
+
+CGAL separates fast sign decisions from exact fallback. Manifold
+uses local orientation tests during crossing construction. Trueform
+filters exact decisions during arrangement. In MopMesh the fast sign
+is itself exact on the admitted grid. The only production change
+here is in the wide Verified sweep. Leave candidate intersections,
+Fast and compact unchanged. The [span proof](triangle_contact.md#choose-the-accumulator-width)
+uses no new storage or rounding. Enable `local_contact_signs` to
+match this choice in a caller's WESL shader.
+
+Compare to all-I128 contact signs with the ranked splitter, boundary
+order and fine cut ranges held fixed. `contact_width_batches` uses
+128 split lanes and two orders for each real batch. It checks the
+live records including reports, link words, labels, attributes,
+indexed output and refusals. All 134 placements and 32 boxes matched
+in both layouts. Mean totals for the 17 wide batches went from
+1,093 to 1,080 ms. The median of 20 samples on 32 wide boxes went
+from 8.38 to 8.01 ms. The experimental compact comparison took
+820 vs 798 ms and 8.25 vs 7.81 ms. Previous compact results
+depended on the first batch, so leave that policy in place.
+
+The complete caller-owned shader (`contact_width_pairs`, 256 lanes,
+16 samples per cell) took 15.41 vs 14.86 ms Verified for one result
+and 16.46 vs 15.75 ms for all four. Fast controls gave 8.53 vs
+8.50 ms and 9.38 vs 9.34 ms. The first staged timing attempt lacked
+the Fast pipeline required for the stale-epoch control. Include
+that pipeline for `contact_width_cost` and repeat the run.
+
+With 20 measurements per variant, staged wide Verified subtraction
+went from 14.29 (14.05–14.50) to 13.44 (13.30–13.84) ms. The
+combined link and contact pass went from 7.47 to 6.68 ms on GPU.
+Separated operands took 5.56 vs 5.10 ms and a wide box subtraction
+2.21 vs 2.22 ms.
+
+Use the [first 42 production samples](#prepared-boolean-results)
+for comparison with the previous 8.30 / 9.58 ms Fast and 14.36 /
+15.71 ms Verified. A second 42-sample run measured 8.21 / 9.59 ms
+Fast and 13.55 / 14.86 ms Verified. There is a long tail on the
+four-result Verified measurement in both runs (37.00 and 36.87 ms).
+All four active results matched. Both runs passed the mesh and
+independent contact checks. Far samples still agreed with 14 of 780
+near differences. The full public selection comparison passed on
+134 placements in both layouts. The 58 focused regressions, 299
+Niffer tests, 50 library tests and seven shader package tests passed.
+Tint accepted 169 flat exports and 25 function exports.

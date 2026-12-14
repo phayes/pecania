@@ -42,6 +42,10 @@ coarser scan at all sizes. Add `wide_split` for
 32 corners per source triangle. Compact supports 24. The default
 verifier checks independent contacts. Add `local_links` to use the
 [contact sweep and topology index](corefinement.md#index-for-topology).
+Enable `local_contact_signs` for the
+[exact local span guard](triangle_contact.md#choose-the-accumulator-width)
+used by the wide Rust Verified sweep. It needs no device feature or
+extra buffer. Leave it off for an all-I128 reference.
 Add `linked_only` to omit independent contacts. This faster choice can
 miss an invalid embedding. Neither mode validates the final solid.
 

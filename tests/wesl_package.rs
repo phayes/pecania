@@ -138,6 +138,10 @@ fn check_linked_booleans(fine: bool, ranked: bool, boundary: bool) {
             compiler.options.features.set("wide_split", wide);
             compiler.options.features.set("linked_only", fast);
             compiler.options.features.set("local_links", local);
+            compiler
+                .options
+                .features
+                .set("local_contact_signs", wide && local && !fast && fine);
             compiler.options.features.set("subgroups", subgroups);
             compiler.options.features.set("bench_retained_check", true);
             compiler.options.features.set("fine_cut_ranges", fine);

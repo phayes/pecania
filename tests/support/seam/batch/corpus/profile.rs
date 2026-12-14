@@ -2268,3 +2268,33 @@ fn ranked_stops() {
         }
     }
 }
+
+// The accelerated contact verifier can be tested independently of
+// candidate construction, ray classification and the public schedule.
+#[test]
+#[ignore = "strict Metal, only change the accumulator width in contact verification"]
+fn contact_width_cost() {
+    let base = &["collective256", "bench_ranked_core"][..];
+    let guarded = &[base, &["local_contact_signs"]].concat()[..];
+    measure(
+        [
+            ("reference", Mode::Verified, base),
+            ("guarded", Mode::Verified, guarded),
+            // The masked stale-epoch control needs a Fast pipeline.
+            ("current", Mode::Fast, base),
+            ("guarded", Mode::Verified, guarded),
+            ("reference", Mode::Verified, base),
+        ],
+        &[],
+        false,
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, contact guard parity across every prepared job"]
+fn contact_width_batches() {
+    let base = &["collective128", "bench_ranked_core"][..];
+    let guarded = &[base, &["local_contact_signs"]].concat()[..];
+    println!("RANK_ORDER,Verified");
+    parallel::measure_batches(&[base, guarded], Mode::Verified);
+}

@@ -1019,3 +1019,9 @@ fn device_table_pairs() {
         ],
     );
 }
+
+#[test]
+#[ignore = "strict Metal, compare exact contact widths in a caller shader"]
+fn contact_width_pairs() {
+    compare_ranked("CONTACT_WIDTH", &[&[], &["local_contact_signs"]]);
+}
