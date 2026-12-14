@@ -777,3 +777,61 @@ check on both indexed inputs cost 12.04 ms (previously 21.53).
 Validating the inputs and making one Fast difference took 34.09 ms.
 With prepared inputs, Fast took 13.83 / 16.30 ms for one / four, and
 Verified took 19.77 / 22.38 ms.
+
+## Private repair index experiments
+
+CGAL's triangulation tracks the neighbor across a local edge, Manifold
+changes the incident halfedges on a swap and Trueform updates incidence
+while flipping. Compare [five smaller tables](boolean_cut_paths.md#repair-index-experiments)
+on the same directed edges. Keep the full general arrangement for
+unsupported cells in `profile::repair::layouts`. Fast medians from
+16 prepared differences include the fallback code. The last two
+columns use the separate paths-only kernel in `profile::repair::dense`,
+16 split timestamps each, with 256 lanes. Times in ms.
+
+| Width or representation | Logical index bytes | Fast wall | Split | Paths only split | Paths only face 571 |
+|---|---:|---:|---:|---:|---:|
+| One word per directed edge | 4,096 | 13.71 | 7.67 | 7.58 | 4.25 |
+| Two masks per vertex | 256 | 14.26 | 8.27 | 8.07 | 4.34 |
+| Byte triangle IDs | 1,024 | 14.25 | 8.22 | 8.24 | 4.28 |
+| Two packed records per word | 2,048 | 13.64 | 7.65 | 7.71 | 4.09 |
+| Native u16 | 2,048 | 13.71 | 7.55 | 7.67 | 4.04 |
+| Native f16 | 2,048 | 13.54 | 7.52 | 7.70 | 4.25 |
+
+With general fallback linked, face 571 alone took 4.10 ms in the control
+and 4.47 with masks. Verified one changed from 19.90 to 20.42.
+All five audits saw 12 faces enter repair and 224 flips, 46 on
+face 571. Injecting a contradictory triangle after the first flip
+forced 12 reference rebuilds per layout for masks and byte IDs.
+Every recovered row matched the control.
+
+The production index reuses the 4,096-byte sign table. The other
+integrated variants declare the trial bytes **in addition** to that
+table. These are logical private sizes. We have no measurements of
+physical registers, spills or occupancy. No workgroup memory changed.
+
+`profile::repair::batches` matched reports and live rows on 134
+placements in each layout. In table order, sums of two-run batch
+means were 360, 365, 377, 360, 359 and 359 ms compact, and
+422, 427, 427, 421, 421 and 420 ms wide. The 32-box medians were
+3.21–3.29 and 3.43–3.45 ms. Keep the production table. The smaller
+representations remain useful controls for sharing among lanes.
+
+`profile::repair::access_times` runs 32 private copies of face 571's
+53 final children. The following are incremental microseconds per
+round for the entire group. Subtract a common loop control from the
+median GPU time of 16 samples per mode and divide by 16 rounds.
+Build clears and inserts all children. Lookup checks all 159 directed
+sides. Update erases and reinstalls each child in cyclically rotated
+order. This isolates index accesses from predicates and selection.
+It does not simulate the frequency of flips. Compare checksums in
+each mode and use the full repair audit for correctness.
+
+| Representation | Build | Lookup | Update |
+|---|---:|---:|---:|
+| One word | 8.0 | 17.7 | 12.2 |
+| Masks | 21.6 | 171.6 | 50.3 |
+| Byte IDs | 23.7 | 136.3 | 35.4 |
+| Packed records | 26.3 | 18.6 | 42.9 |
+| Native u16 | 6.3 | 16.7 | 12.2 |
+| Native f16 | 6.4 | 18.5 | 12.5 |

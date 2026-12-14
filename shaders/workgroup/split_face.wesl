@@ -34,6 +34,11 @@ public const WEIGHTS = 5u;
 @if(path_split && bench_retile)
 const_assert false;
 
+// Isolate the logical index allocation in a benchmark limited to
+// open paths. Unsupported geometry must refuse before publication.
+@if(bench_paths_only && (!path_split || bench_full_repair || bench_index_audit || bench_split_cost || bench_turn_audit))
+const_assert false;
+
 public struct Corner {
     position: vec3f,
     a: u32,
@@ -338,8 +343,9 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     @if(path_split) var direct: Pieces;
     @if(path_split) let ready = !shared_cell && paths(&p,&g,&cells,axis,sign,&direct);
     @if(!path_split) let expected = arrange_grid(&p,axis,&g,&cells);
-    @if(path_split) var expected = 0u;
-    @if(path_split) if !ready { expected = arrange_grid(&p,axis,&g,&cells); }
+    @if(bench_paths_only) if !ready { return failed(BAD_CONSTRAINT); }
+    @if(path_split && !bench_paths_only) var expected = 0u;
+    @if(path_split && !bench_paths_only) if !ready { expected = arrange_grid(&p,axis,&g,&cells); }
     @if(bench_split_cost)
     if r.visits >= 3u && r.visits <= 5u {
         for (var k = 0u; k < p.n; k++) { out.reserved ^= g.edges[k] ^ g.left[VERTICES*k]; }
@@ -349,7 +355,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     @if(bench_retile) let attempts=3u;
     for (var attempt = 0u; attempt < attempts; attempt++) {
         @if(path_split) var pieces = direct;
-        @if(path_split) if expected != 0u || !ready { pieces = emit(&g,p.n,expected); }
+        @if(path_split && !bench_paths_only) if expected != 0u || !ready { pieces = emit(&g,p.n,expected); }
         @if(!path_split) let pieces = emit(&g,p.n,expected);
         @if(bench_thin_trace)
         var thin = 0u;
@@ -411,6 +417,8 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         }
         if fault == 0u {
             out.count = pieces.count;
+            @if(bench_index_audit || bench_force_index)
+            { out.reserved = g.repairs; }
             @if(bench_paths_trace)
             { out.reserved = u32(ready)*(1u+attempt); }
             @if(bench_turn_audit)
@@ -432,8 +440,10 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
                 expected = arrange_grid(&p,axis,&g,&cells);
                 if expected == 0u { return failed(BAD_CONSTRAINT); }
             }
-            repair(&g,p.n,&xyz);
-            continue;
+            @if(!bench_paths_only) {
+                repair(&g,p.n,&xyz);
+                continue;
+            }
         }
         var rejected = precision_failure(fault);
         @if(bench_retile) {

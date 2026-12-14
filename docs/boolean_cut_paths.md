@@ -134,6 +134,53 @@ sweep. A change to a later rank is seen in this sweep. This skips
 only unchanged decisions and preserves the original four-sweep limit.
 There is no point motion, welding or change of precision policy.
 
+### Repair index experiments
+
+The [trial module](../shaders/workgroup/repair_index.wesl) has five
+alternate private layouts plus a 32-bit control for isolated access
+timing. All use the same directed queries, scheduling
+and quality comparisons. The integrated test keeps the sign table for
+the general arrangement. The isolated `bench_paths_only` kernel drops it
+when using a trial index and refuses any cut requiring the full graph.
+Use that kernel only for the open-path experiment. None of the trial
+features are required for ordinary WESL or Rust operations.
+
+* Two words per vertex store membership of triangles 0–31 and 32–58.
+  Intersect the endpoint masks and check each common triangle's winding.
+  A missing directed side has record zero. More than two matches, two
+  with the same direction or a contradictory piece invalidates the
+  trial. In the integrated experiment rebuild the entire graph from the
+  original immutable patch. Erase both old memberships before installing
+  replacements. The opposite corner follows by subtracting the two
+  endpoint indices from the sum of the three triangle indices.
+* The byte layout holds four one-based triangle IDs per word. Read the
+  triangle to recover the opposite corner. In the other three layouts
+  each record holds `((triangle + 1) << 5) | opposite`. With 59 triangles
+  and 32 corners the maximum is 1,919, exactly representable even in
+  binary16. Test two fields per word, native unsigned 16-bit integers
+  and half floats. Clear the obsolete diagonal. Both new triangles
+  overwrite the four surrounding sides before another lookup.
+  Byte IDs also check the stored winding on lookup. Direct records
+  rely on the proven path incidence, as in production. Only the audit
+  compares their contents against an independent index.
+
+The experimental Metal harness requests `SHADER_I16` and `SHADER_F16`.
+WESL 0.6 does not know the native integer extension in the pinned wgpu
+fork. For that variant only, the test harness requires exactly one
+marked alias in the linked WGSL, specializes its declaration to `u16`
+and adds `enable wgpu_int16;` before Naga and Metal compilation.
+
+`profile::repair::access` covers every ID in both layouts, including
+31, 32 and 58, adjacent packed fields and replacement writes.
+`audit_indexes` compares both directions of every possible edge with
+the full table at initialization and after every accepted flip on the
+bunny and teapot. Contradictions refuse the audit immediately.
+Count repairs, flips and retries, and check that the dense row actually
+flipped. A separate test deliberately corrupts an indexed triangle
+after a flip. For both masks and byte IDs require rejection of the
+lookup and recovery through the immutable graph. Compare every row
+after recovery with the original control.
+
 The `profile::paths` test compares all four operations under Fast
 and Verified on the target. `profile::parallel::paths_batched`
 compares live records on the [corpus](boolean_corpus.md). The

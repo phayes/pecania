@@ -357,7 +357,7 @@ fn contact_replay() {
     });
 }
 
-fn measure_batches<const N: usize>(variants: &[&[&str]; N], mode: Mode) {
+pub(super) fn measure_batches<const N: usize>(variants: &[&[&str]; N], mode: Mode) {
     let (d, q) = test_device(variants);
     let timer = Timer::new(&d);
     let cases = if std::env::var_os("MOPMESH_CORPUS").is_some() {

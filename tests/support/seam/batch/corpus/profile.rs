@@ -11,6 +11,9 @@ mod parallel;
 #[path = "fusion.rs"]
 mod fusion;
 
+#[path = "repair.rs"]
+mod repair;
+
 #[path = "preparation.rs"]
 mod preparation;
 
@@ -163,6 +166,7 @@ fn control(device: &wgpu::Device, layout: SplitLayout, mode: Mode, flags: &[&str
             "kernels::prepared_corefine",
             &flags[1..],
         );
+        let source = repair::specialize(source, &flags);
         return benchmark::deferred_split_experiment(
             device,
             layout,
@@ -613,12 +617,16 @@ fn rounding() {
 #[test]
 #[ignore = "strict Metal, inspect and time the dense bunny face independently"]
 fn dense_face() {
+    dense_variants(&[("width128", "width128", &[]), ("width256", "width256", &[])]);
+}
+
+fn dense_variants(variants: &[(&str, &str, &[&str])]) -> Vec<u32> {
     let Some(root) = std::env::var_os("MOPMESH_CORPUS")
         .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
     else {
-        return;
+        return Vec::new();
     };
-    let (d, q) = super::super::super::super::super::device();
+    let (d, q) = test_device(&variants.iter().map(|v| v.2).collect::<Vec<_>>());
     let timer = Timer::new(&d);
     let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
     let jobs = [PairJob::new(0, 1, 1, 1)];
@@ -626,8 +634,13 @@ fn dense_face() {
     let layout = SplitLayout::Wide;
     let stride = layout.face_bytes() as usize / 4;
     let mut reference = None;
-    for width in ["width128", "width256"] {
-        let flags = [width, "packed_split", "path_split", "bench_split_subset"];
+    let mut whole = None;
+    for &(label, width, extra) in variants {
+        let flags = [
+            &[width, "packed_split", "path_split", "bench_split_subset"][..],
+            extra,
+        ]
+        .concat();
         let lab = Lab {
             runtime: control(&d, layout, Mode::Fast, &flags),
             d: d.clone(),
@@ -661,7 +674,9 @@ fn dense_face() {
             ("others", 0x8000_0000 | solo),
             ("empty", 0x7fff_ffff),
         ];
-        for round in 0..20 {
+        let force = flags.contains(&"bench_force_index");
+        let audit = force || flags.contains(&"bench_index_audit");
+        for round in 0..if audit { 1 } else { 20 } {
             for j in 0..modes.len() {
                 let i = if round < 10 { j } else { modes.len() - 1 - j };
                 let (name, filter) = modes[(i + round) % modes.len()];
@@ -678,10 +693,30 @@ fn dense_face() {
                 let timing = timer.stop(&lab, start, true);
                 assert_eq!(report[4], 5);
                 if round % 10 >= 2 {
-                    println!("DENSE,{width},{name},{round},{:.6}", timing.split);
+                    println!("DENSE,{label},{name},{round},{:.6}", timing.split);
                 }
                 if round == 0 {
-                    let raw = read(&lab, &[split.faces()]);
+                    let mut raw = read(&lab, &[split.faces()]);
+                    if audit {
+                        let mut counts = [0u32; 3];
+                        for r in raw.chunks_exact_mut(stride) {
+                            let w = std::mem::take(&mut r[stride - 1]);
+                            counts[0] += u32::from(w != 0);
+                            counts[1] += (w & 0x7fff_ffff).saturating_sub(1);
+                            counts[2] += w >> 31;
+                        }
+                        println!("FLIPS,{label},{name},{counts:?}");
+                        if matches!(name, "all" | "only") {
+                            assert!(counts[1] > 0, "{label} {name}");
+                            assert_eq!(counts[2] > 0, force, "{label} {name}");
+                        }
+                    }
+                    if name == "all" {
+                        assert!(
+                            whole.get_or_insert_with(|| raw.clone()) == &raw,
+                            "{label} full split"
+                        );
+                    }
                     let rows = raw.chunks_exact(stride);
                     let mut distribution = [0; 33];
                     for (i, row) in rows.enumerate() {
@@ -705,11 +740,12 @@ fn dense_face() {
                             );
                         }
                     }
-                    println!("DENSITY,{width},{name},{distribution:?}");
+                    println!("DENSITY,{label},{name},{distribution:?}");
                 }
             }
         }
     }
+    reference.unwrap()
 }
 
 #[test]
@@ -989,7 +1025,19 @@ fn collectives() {
 }
 
 fn test_device(variants: &[&[&str]]) -> (wgpu::Device, wgpu::Queue) {
-    if variants.iter().any(|flags| flags.contains(&"subgroups")) {
+    let mut features = wgpu::Features::empty();
+    for flags in variants {
+        if flags.contains(&"bench_native_links") {
+            features |= wgpu::Features::SHADER_I16;
+        }
+        if flags.contains(&"bench_half_links") {
+            features |= wgpu::Features::SHADER_F16;
+        }
+    }
+    if !features.is_empty() {
+        let lab = fusion::device_with(features);
+        (lab.d, lab.q)
+    } else if variants.iter().any(|flags| flags.contains(&"subgroups")) {
         let lab = fusion::subgroup_device();
         (lab.d, lab.q)
     } else {

@@ -4,6 +4,10 @@
 // all triples. Any unsupported cell falls back to the full arrangement.
 import super::arrangement::{Patch,Graph,Pieces,TurnGrid,VERTICES,PIECES,order_points,quality};
 import super::turn_filter::certified_turn;
+@if(bench_trial_index)
+import super::repair_index::{Index,insert,erase,lookup};
+@if(bench_trial_index && !bench_paths_only)
+import super::arrangement::{arrange_grid,repair,emit};
 import super::rational::projected_turn;
 
 struct Cell {
@@ -345,11 +349,29 @@ fn install(g: ptr<function,Graph>, pieces: ptr<function,Pieces>,
         schedule(g,j,k);
         schedule(g,k,i);
     }
-    let ref_id = (id+1u) << 5u;
-    (*g).left[VERTICES*i+j] = ref_id | k;
-    (*g).left[VERTICES*j+k] = ref_id | i;
-    (*g).left[VERTICES*k+i] = ref_id | j;
+    @if(!bench_trial_index || bench_index_audit) {
+        let ref_id = (id+1u) << 5u;
+        (*g).left[VERTICES*i+j] = ref_id | k;
+        (*g).left[VERTICES*j+k] = ref_id | i;
+        (*g).left[VERTICES*k+i] = ref_id | j;
+    }
     (*pieces).triangles[id] = vec4u(i,j,k,0u);
+}
+
+// For the untimed differential check compare the entire trial index
+// with the original directed entries, including absent and retired edges.
+@if(bench_index_audit)
+fn consistent(g: ptr<function,Graph>, pieces: ptr<function,Pieces>,
+              index: ptr<function,Index>, n: u32) -> bool {
+    for (var i = 0u; i < n; i++) {
+        for (var j = i+1u; j < n; j++) {
+            let pair = lookup(index,pieces,i,j);
+            if any(pair != vec3u((*g).left[VERTICES*i+j],(*g).left[VERTICES*j+i],0u)) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 // Same four sweeps, rank order, exact convexity and strict score as
@@ -360,11 +382,16 @@ public fn repair_paths(p: ptr<function,Patch>, g: ptr<function,Graph>,
     var cell: Cell;
     cell.axis = axis;
     cell.sign = sign;
+    @if(bench_trial_index) var index: Index;
+    @if(bench_index_audit || bench_force_index) { (*g).repairs = 1u; }
     for (var id = 0u; id < (*pieces).count; id++) {
         let v = (*pieces).triangles[id];
         install(g,pieces,id,v.x,v.y,v.z);
+        @if(bench_trial_index) { insert(&index,id,v.xyz); }
     }
     let n = (*p).n;
+    @if(bench_index_audit)
+    if !consistent(g,pieces,&index,n) { (*pieces).count = 0u; return; }
     for (var sweep = 0u; sweep < 4u; sweep++) {
         var changed = false;
         for (var u = 0u; u < n; u++) {
@@ -379,18 +406,57 @@ public fn repair_paths(p: ptr<function,Patch>, g: ptr<function,Graph>,
                     (*g).edges[u] &= ~(1u << v);
                 }
                 let j = (*g).order[v];
-                let a = (*g).left[VERTICES*i+j];
-                let b = (*g).left[VERTICES*j+i];
+                @if(!bench_trial_index) let a = (*g).left[VERTICES*i+j];
+                @if(!bench_trial_index) let b = (*g).left[VERTICES*j+i];
+                @if(bench_trial_index) var pair = lookup(&index,pieces,i,j);
+                @if(bench_force_index)
+                if (*g).repairs > 1u && pair.x != 0u {
+                    // Corrupt an indexed piece after a real flip. Both
+                    // membership and byte lookups must reject its winding.
+                    (*pieces).triangles[(pair.x >> 5u)-1u] = vec4u();
+                    pair = lookup(&index,pieces,i,j);
+                    if pair.z == 0u { (*pieces).count = 0u; return; }
+                }
+                @if(bench_trial_index) let a = pair.x;
+                @if(bench_trial_index) let b = pair.y;
+                @if(bench_trial_index) if pair.z != 0u {
+                    // Start the reference from the immutable patch. The
+                    // isolated memory experiment can only refuse.
+                    (*pieces).count = 0u;
+                    @if(!bench_paths_only && !bench_index_audit) {
+                        @if(bench_force_index) let repair_count = (*g).repairs | 0x80000000u;
+                        *g = Graph();
+                        @if(bench_force_index) { (*g).repairs = repair_count; }
+                        let expected = arrange_grid(p,axis,g,grid);
+                        if expected == 0u { return; }
+                        repair(g,n,xyz);
+                        *pieces = emit(g,n,expected);
+                    }
+                    return;
+                }
                 if a == 0u || b == 0u || ((*p).required[i] & (1u << j)) != 0u { continue; }
                 let k = a & 31u;
                 let l = b & 31u;
                 if turn(p,grid,&cell,k,l,j) <= 0i || turn(p,grid,&cell,l,k,i) <= 0i { continue; }
                 let prior = min(quality(xyz,i,j,k),quality(xyz,j,i,l));
                 if min(quality(xyz,k,l,j),quality(xyz,l,k,i)) <= prior { continue; }
-                (*g).left[VERTICES*i+j] = 0u;
-                (*g).left[VERTICES*j+i] = 0u;
+                @if(!bench_trial_index || bench_index_audit) {
+                    (*g).left[VERTICES*i+j] = 0u;
+                    (*g).left[VERTICES*j+i] = 0u;
+                }
+                @if(bench_trial_index) {
+                    let first = (a >> 5u)-1u;
+                    let second = (b >> 5u)-1u;
+                    erase(&index,first,vec3u(i,j,k));
+                    erase(&index,second,vec3u(j,i,l));
+                    insert(&index,first,vec3u(k,l,j));
+                    insert(&index,second,vec3u(l,k,i));
+                }
                 install(g,pieces,(a >> 5u)-1u,k,l,j);
                 install(g,pieces,(b >> 5u)-1u,l,k,i);
+                @if(bench_index_audit || bench_force_index) { (*g).repairs++; }
+                @if(bench_index_audit)
+                if !consistent(g,pieces,&index,n) { (*pieces).count = 0u; return; }
                 changed = true;
             }
         }

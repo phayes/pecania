@@ -82,7 +82,7 @@ fn kernel(d: &wgpu::Device) -> app::Kernel {
     )
 }
 
-fn sample(
+pub(super) fn sample(
     lab: &Lab,
     timer: &Timer,
     pass: &app::Pass,

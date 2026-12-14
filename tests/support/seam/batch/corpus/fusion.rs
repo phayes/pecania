@@ -59,7 +59,7 @@ fn device() -> Lab {
     device_with(wgpu::Features::empty())
 }
 
-fn device_with(features: wgpu::Features) -> Lab {
+pub(super) fn device_with(features: wgpu::Features) -> Lab {
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
     assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);

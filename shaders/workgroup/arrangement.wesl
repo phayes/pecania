@@ -101,6 +101,8 @@ fn include(p: ptr<function,Patch>, key: vec2u, mask: u32, point: RationalPoint,
 // One bit per vertex. left[VERTICES*i+j] contains those strictly to the
 // left of i -> j. Adjacency and barrier masks are symmetric.
 public struct Graph {
+    // Omit the full table only from the isolated paths benchmark.
+    @if(!bench_paths_only || !bench_trial_index)
     left: array<u32,VERTICES*VERTICES>,
     edges: array<u32,VERTICES>,
     barriers: array<u32,VERTICES>,
@@ -109,6 +111,7 @@ public struct Graph {
     @if(!bench_old_graph) before: array<u32,VERTICES>,
     @if(bench_turn_audit) counts: vec2u,
     @if(bench_split_cost) stop: u32,
+    @if(bench_index_audit || bench_force_index) repairs: u32,
 }
 
 // Only split_blocks supplies a grid. Standalone callers can pass
