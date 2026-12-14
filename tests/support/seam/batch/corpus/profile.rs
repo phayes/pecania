@@ -929,6 +929,25 @@ fn contact_witness() {
 }
 
 #[test]
+#[ignore = "strict Metal, compare exact interval and segment tests"]
+fn intervals() {
+    measure(
+        [
+            (
+                "segments",
+                Mode::Verified,
+                &["verify", "local_links", "bench_segment_contacts"][..],
+            ),
+            ("intervals", Mode::Verified, &["verify", "local_links"][..]),
+            ("production", Mode::Verified, &[][..]),
+            ("fast", Mode::Fast, &[][..]),
+        ],
+        &[],
+        false,
+    );
+}
+
+#[test]
 #[ignore = "strict Metal, grouped independent contact checks"]
 fn contacts() {
     measure(

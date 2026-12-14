@@ -32,8 +32,8 @@ wider path is available the pass reports such pairs as unresolved.
 An exactly collapsed face that survived the floating-point capture
 filter also prevents an exact decision.
 
-Use Nibe's [integer orientation predicates](https://github.com/phayes/nibe/blob/97f8c66/shaders/geom/predicates.wesl)
-and [segment test](https://github.com/phayes/nibe/blob/97f8c66/shaders/geom/triangle.wesl).
+Use Nibe's [integer orientation predicates](https://github.com/phayes/nibe/blob/97f8c66/shaders/geom/predicates.wesl).
+The benchmark control uses its [segment test](https://github.com/phayes/nibe/blob/97f8c66/shaders/geom/triangle.wesl).
 The triple product uses wide integer arithmetic. No rounded constructed
 point participates in the decision. [Constructing and ordering cut
 vertices](cut_constructions.md) precedes any publication.
@@ -48,14 +48,61 @@ face is an overlap.
 - With one shared vertex, a contact beyond the vertex must reach the
   opposite edge of at least one face. Extend the segment from the
   common vertex through any other shared point until it leaves one
-  triangle. Only the two opposite edges need testing.
+  triangle. This gives an independent test using the two opposite
+  edges. The shader checks for a common ray at the shared corner.
 - With a shared edge, noncoplanar faces can meet only on that edge.
   In one plane, project along an axis with nonzero signed area and
   check which side of the edge contains each third vertex. Equal sides
   mean overlap. Opposite sides mean only the expected adjacency.
-- With no shared IDs, test the edges of each triangle against the other
-  closed triangle. This includes contained coplanar triangles and
-  isolated point contacts.
+- With no shared IDs, compare the closed intervals where the triangles
+  meet the line common to both planes. If coplanar, test the six
+  projected edge normals for strict separation. This includes contained
+  coplanar triangles and isolated point contacts.
+
+### Shared rays
+
+Write the common corner as the origin and the two pairs of incident
+vectors as `a,b` and `c,d`. A common ray exists exactly when the columns
+`[a,b,-c,-d]` have a nonzero, nonnegative linear dependence. Neither
+pair alone can be dependent because each triangle has area. Scale any
+such dependence down far enough to remain inside both triangles.
+
+In rank three, the alternating minors span the null space. Abbreviate
+a signed determinant as `abc`. The four coefficients are
+`[bcd,-acd,-abd,abc]`. A common ray requires all nonnegative or all
+nonpositive signs, allowing zero. If `abc` and `abd` both vanish, both
+sectors lie in the same plane. Project along a nondegenerate axis.
+Each sector subtends less than half a turn, so a shared direction
+exists exactly when a boundary ray of one belongs to the other.
+Test both closed wedges using signed 2D orientations.
+
+### Comparing intervals without constructing endpoints
+
+First reject a triangle strictly on one side of the other's plane.
+Handle coplanarity separately. The two sections on the line directed by
+`L = normal(A) × normal(B)` are then nonempty. A directed edge rises
+when it starts on or below the opposite plane and ends on or above it,
+with at least one strict sign. A falling edge reverses the signs.
+A section through one vertex can have two rising or two falling edges
+at the same endpoint. Either choice gives that endpoint. When an entire
+edge is in the plane use the two other edges.
+
+For A's rising edge with vector `u`, the inward vector
+`normal(A) × u` has positive dot product with L. This endpoint is the
+lower bound of A's section. B's rising edge gives its upper bound by
+the reverse argument. Compare those two endpoints P and Q. If B's
+rising edge has vector `v`, then
+
+```text
+L · (u × v) = -(normal(A) · v)(normal(B) · u) < 0
+orient(A_start,A_end,B_start,B_end) = sign(-(Q-P) · (u × v))
+```
+
+Thus a negative orientation puts B's upper end below A's lower end.
+Both falling edges also give a negative dot product, but compare
+A's upper end with B's lower end. A positive orientation there rejects
+the pair. Equal endpoints count as contact. At most eight exact 3D
+signs are needed including the initial plane tests.
 
 ## Check a whole capture
 
@@ -108,7 +155,9 @@ closure and shell orientation before using a solid classifier.
 
 The [Metal test](../tests/flat_contact.rs) uses an independent CPU
 separating-axis test with i128 arithmetic on small integer fixtures.
-It checks 2,442 direct cases including one-ULP changes, scale limits, adjacency and
-permutations. A batch test compares counts and first contacts against
+It exercises plane-side triples on intersecting coordinate planes and
+checks thousands of shared corners against opposite-segment SAT.
+Cases include one-ULP changes, scale limits, adjacency and permutations.
+A batch test compares counts and first contacts against
 all 4,656 unordered pairs of a 97-face soup. It also checks failed
 slots and repairs a fold between two incident triangles.

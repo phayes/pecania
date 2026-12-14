@@ -1,5 +1,5 @@
 //! Exact triangle contact on stored f32 inputs. The CPU oracle uses
-//! separating axes, independent of the GPU's segment and plane tests.
+//! separating axes, independent of the GPU's exact interval and ray tests.
 #[path = "../examples/support/workgroup.rs"]
 #[allow(dead_code, unused_imports)]
 mod app;
@@ -37,8 +37,9 @@ fn intersects(a: Tri, b: Tri) -> bool {
         x[2] < y[0] || y[2] < x[0]
     };
     let (u, v) = (normal(a), normal(b));
-    assert_ne!(u, [0; 3]);
-    assert_ne!(v, [0; 3]);
+    // A collapsed first or second triangle represents the opposite
+    // segment in a shared-corner test. The other normal is still valid.
+    assert!(u != [0; 3] || v != [0; 3]);
     if separated(u) || separated(v) {
         return false;
     }
@@ -59,6 +60,8 @@ fn intersects(a: Tri, b: Tri) -> bool {
 }
 
 fn independent(a: Tri, b: Tri) -> u32 {
+    assert_ne!(normal(a), [0; 3]);
+    assert_ne!(normal(b), [0; 3]);
     if !intersects(a, b) {
         1
     } else if b.iter().all(|p| dot(normal(a), sub(*p, a[0])) == 0) {
@@ -178,6 +181,64 @@ fn contact_matches_integer_sat_and_shared_feature_rules() {
             }
         }
     }
+    // Enumerate the plane-side triples of two triangles on intersecting
+    // coordinate planes, including zero endpoints and whole edges.
+    let triples = (0..27)
+        .map(|i| [i % 3 - 1, (i / 3) % 3 - 1, i / 9 - 1].map(i128::from))
+        .filter(|s| *s != [0; 3])
+        .map(|[a, b, c]| [a, 2 * b, c])
+        .collect::<Vec<_>>();
+    for s in &triples {
+        let a = [[-2, s[0], 0], [0, s[1], 0], [3, s[2], 0]];
+        assert_ne!(normal(a), [0; 3]);
+        for t in &triples {
+            for h in [-5, -2, 0, 2, 5] {
+                let b = [[h - 2, 0, t[0]], [h, 0, t[1]], [h + 3, 0, t[2]]];
+                assert_ne!(normal(b), [0; 3]);
+                add(
+                    a,
+                    b,
+                    [0, 1, 2],
+                    [3, 4, 5],
+                    independent(a, b),
+                    [0.25, 1., 2.],
+                    false,
+                );
+            }
+        }
+    }
+    // A common point other than the apex must reach at least one
+    // opposite segment. Use independent integer SAT, including parallel
+    // and antipodal boundary rays and both argument orders.
+    for i in 0..4096 {
+        let flat = i % 3 == 0;
+        let a = random_face(&mut seed, flat);
+        let mut b = random_face(&mut seed, flat);
+        b[0] = a[0];
+        if i % 5 == 0 {
+            let direction = sub(a[1], a[0]);
+            let multiple = if i % 2 == 0 { 2 } else { -2 };
+            b[1] = std::array::from_fn(|k| a[0][k] + multiple * direction[k]);
+        }
+        if normal(b) == [0; 3] {
+            continue;
+        }
+        let extra = intersects([a[1], a[2], a[1]], b) || intersects(a, [b[1], b[2], b[1]]);
+        let actual = if extra { independent(a, b) } else { 2 };
+        let p = perms[i % 6];
+        let q = perms[(i / 6) % 6];
+        let x = p.map(|k| k as u32);
+        let y = q.map(|k| [0, 3, 4][k]);
+        add(
+            p.map(|k| a[k]),
+            q.map(|k| b[k]),
+            x,
+            y,
+            actual,
+            [1., 2., 0.5],
+            false,
+        );
+    }
     // Degeneracy, conflicting common IDs and a translated unit grid.
     add(a, [a[0]; 3], [0, 1, 2], [3, 4, 5], 5, [1.; 3], true);
     add(
@@ -227,6 +288,22 @@ fn contact_matches_integer_sat_and_shared_feature_rules() {
     let mut e = device.create_command_encoder(&Default::default());
     pass.encode(&mut e, (expected.len() as u32).div_ceil(64));
     let words = app::finish(&device, &queue, e, &[&out]);
+    let control = app::shader_features(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shaders"),
+        "flat_contact",
+        &["bench_segment_contacts"],
+    );
+    let module = device.create_shader_module(mopmesh::wgpu::ShaderModuleDescriptor {
+        label: Some("segment reference"),
+        source: mopmesh::wgpu::ShaderSource::Wgsl(control.into()),
+    });
+    let reference = app::Kernel::new(&device, &module, "check", None);
+    let mut e = device.create_command_encoder(&Default::default());
+    e.clear_buffer(&out, 0, None);
+    reference
+        .bind(&[(0, &input), (1, &out)])
+        .encode(&mut e, (expected.len() as u32).div_ceil(64));
+    let segments = app::finish(&device, &queue, e, &[&out]);
     for (i, (got, want)) in words
         .as_chunks::<2>()
         .0
@@ -236,6 +313,7 @@ fn contact_matches_integer_sat_and_shared_feature_rules() {
         .enumerate()
     {
         assert_eq!(got, want, "pair {i}, rows {:?}", &rows[i * 6..i * 6 + 6]);
+        assert_eq!(segments[2 * i..2 * i + 2], want, "reference pair {i}");
     }
 }
 

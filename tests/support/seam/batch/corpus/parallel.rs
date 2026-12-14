@@ -304,6 +304,15 @@ fn compare_batches<const N: usize>(variants: &[&[&str]; N]) {
 }
 
 #[test]
+#[ignore = "strict Metal, compare interval signs to segment tests"]
+fn interval_batches() {
+    measure_batches(
+        &[&["verify", "local_links", "bench_segment_contacts"], &[]],
+        Mode::Verified,
+    );
+}
+
+#[test]
 #[ignore = "strict Metal, independent contacts compared against directed scan"]
 fn contact_batches() {
     measure_batches(&[&["verify"], &[]], Mode::Verified);

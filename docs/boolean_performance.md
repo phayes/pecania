@@ -745,3 +745,35 @@ through the runtime measured 14.57 Fast and 27.77 Verified, with
 matched on all 134 placements. Batch sums were 362 → 362 ms compact
 and 435 → 435 ms wide. Leave direct cells opt-in for benchmarks.
 The default keeps the general stack.
+
+## Exact triangle contact without six segment tests
+
+CGAL distinguishes shared edges and vertices during self-intersection
+checks. Manifold's diagnostic can skip nearby corners, which would miss
+some contacts required here. Trueform uses signs to resolve incidence
+before more expensive construction. For MopMesh use a common-ray test
+at a shared vertex and compare closed section endpoints by orientation
+on unrelated triangles. [Derivation and degeneracies](triangle_contact.md#shared-rays).
+Retain all coordinate-range, feature-identity and nonzero-area checks.
+
+`profile::intervals` on the bunny and teapot, eight warm differences
+in two rotating blocks. The same sweep and links with the earlier
+segment test took 26.52 ms wall (26.09–27.34), including 14.21 ms
+verification. Replacing only the predicate gave 20.09 (19.53–20.50)
+and 7.51. Verified through the runtime gave 19.87 (19.58–20.46)
+and 7.72. Fast took 13.89. At fixed settings the change moved
+Verified from 2.25 to 2.11 on compact boxes, 2.33 to 2.22 on wide
+boxes and 8.81 to 5.85 on the separated pair.
+
+`profile::parallel::interval_batches` matched live rows and reports
+on all 134 placements in both layouts. Verified sums of batch means
+fell from 1,490 to 926 ms compact and 1,966 to 1,170 ms wide.
+Verification alone accounted for 1,164 → 596 and 1,580 → 789 ms.
+With 32 boxes, median end-to-end times dropped from 14.31 to 8.31 ms
+and 14.61 to 8.57 ms.
+
+With 16 samples in `profile::preparation::starting_points`, the contact
+check on both indexed inputs cost 12.04 ms (previously 21.53).
+Validating the inputs and making one Fast difference took 34.09 ms.
+With prepared inputs, Fast took 13.83 / 16.30 ms for one / four, and
+Verified took 19.77 / 22.38 ms.
