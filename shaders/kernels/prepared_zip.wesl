@@ -3,6 +3,7 @@
 // The original cross-pair search covered all unchanged cross pairs.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
+import nibe_gpu::collectives::broadcast::broadcast_u32;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_max_u32};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
@@ -204,15 +205,19 @@ fn check(m:u32,ctx:WorkgroupContext)->SeamReport {
     let cap=arrayLength(&faces)/arrayLength(&reports);
     base=6u*m*cap;
     na=r.faces_a;
-    rows=na+r.faces_b;
-    let slots=select(rows,2u*rows,r.inserted!=0u);
+    let count=r.faces_a+r.faces_b;
+    rows=count;
+    let slots=select(count,2u*count,r.inserted!=0u);
     // Child faces are packed in the chain experiment. Vertex IDs still
     // span the original sparse range, including synthetic counterparts.
-    @if(!bench_single) let n=rows+2u*r.inserted;
+    @if(!bench_single) let n=count+2u*r.inserted;
     @if(bench_single) let n=slots;
-    if original.status!=CANDIDATES || !pair_current(original.job,&descs) ||
-            rows>cap || n>slots || cap*arrayLength(&reports)>arrayLength(&links) ||
-            arrayLength(&work)/6u<arrayLength(&faces) {
+    // candidates is read-write. Make the early return before the
+    // first barrier explicitly uniform for all lanes of this pair.
+    let invalid=original.status!=CANDIDATES || !pair_current(original.job,&descs) ||
+            count>cap || n==0u || n>slots || cap*arrayLength(&reports)>arrayLength(&links) ||
+            arrayLength(&work)/6u<arrayLength(&faces);
+    if broadcast_u32(u32(invalid),0u,ctx)!=0u {
         r.status=LIMIT;
         return r;
     }
@@ -235,11 +240,12 @@ fn check(m:u32,ctx:WorkgroupContext)->SeamReport {
         }
     }
     let queue=inclusive_scan_sum_total(moved,ctx);
+    let total=broadcast_u32(queue.total,0u,ctx);
     let large=reduce_max_u32(fault,ctx);
     let missing=scratch_max_missing(ctx);
     storageBarrier();
-    if missing!=0u || large!=0u || queue.total!=r.changed ||
-            (queue.total+WORKGROUP_SIZE-1u)/WORKGROUP_SIZE>262144u/n {
+    if missing!=0u || large!=0u || total!=r.changed ||
+            (total+WORKGROUP_SIZE-1u)/WORKGROUP_SIZE>262144u/n {
         r.status=LIMIT;
         return r;
     }
@@ -278,7 +284,7 @@ fn check(m:u32,ctx:WorkgroupContext)->SeamReport {
     // against actual new boxes on BOTH operands, including edited pairs.
     // Never use a pre-snap box to prune a moved triangle.
     var checks=0u;
-    for (var k=ctx.index;k<queue.total;k+=WORKGROUP_SIZE) {
+    for (var k=ctx.index;k<total;k+=WORKGROUP_SIZE) {
         let i=work[base+k].queue;
         let lo=work[base+i].low;
         let hi=work[base+i].high;

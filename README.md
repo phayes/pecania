@@ -2142,19 +2142,20 @@ The GPU suite runs in release mode. A debug build makes the
 
 Tests of single WESL functions live in `tests/niffer/` and run with
 [niffer](https://github.com/phayes/niffer), which is installed from its own
-checkout with `cargo install --path .`. Use a build that supports Cargo
-package lookup in `niffer.toml`. Each `test_*` function in a
+checkout with `cargo install --path .`. The [launcher](tools/run_niffer.py)
+uses Cargo's locked dependencies and finds Nibe's shaders at its
+repository root, two levels above the crate. Each `test_*` function in a
 `*.test.wesl` file states its expected return value with `@expects(...)`;
 [`niffer.toml`](niffer.toml) holds the settings. Use these for functions that
 take their buffers as arguments or use none. The tests of the Rust API, which
 upload meshes and compare results with CPU models, stay in Rust.
 
 ```sh
-niffer check   # compile the WESL tests; no GPU needed
+python3 tools/run_niffer.py check   # compile the WESL tests without a GPU
 ```
 
 ```sh
-niffer test    # run them on the GPU
+python3 tools/run_niffer.py test    # run them on the GPU
 ```
 
 See the [roadmap](ROADMAP.md) for priorities, the [technical design](MOPMesh_Technical_Design.md)

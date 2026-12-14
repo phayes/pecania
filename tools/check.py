@@ -6,9 +6,11 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+NIFFER = (sys.executable, "tools/run_niffer.py")
 FEATURES = (
     ("--no-default-features",),
     ("--no-default-features", "--features", "patch-gpu"),
@@ -111,8 +113,8 @@ def shaders():
         run("cargo", "test", *RELEASE, "--no-default-features", "--features",
             "workgroup-gpu", "--lib", EXPORT, "--", "--exact", "--ignored",
             MOPMESH_WGSL_EXPORT=str(flat))
-        run("niffer", "check")
-        run("niffer", "export-wgsl", functions)
+        run(*NIFFER, "check")
+        run(*NIFFER, "export-wgsl", functions)
         tests = {p.name.removesuffix(".test.wesl")
                  for p in (ROOT / "tests/niffer").glob("*.test.wesl")}
         for directory, expected in [(flat, expected_flat()), (functions, tests)]:
@@ -164,7 +166,7 @@ def gpu():
     standalone_gpu(harness(selected))
     run(*tests, *skips)
     result = subprocess.run(
-        ["niffer", "test"], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        [*NIFFER, "test"], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, timeout=3600,
     )
     print(result.stdout, flush=True)

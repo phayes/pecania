@@ -4,6 +4,7 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_max_missing;
+import nibe_gpu::collectives::broadcast::broadcast_u32;
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_max_f32,reduce_max_u32};
 import super::super::workgroup::layout::INVALID;
@@ -636,11 +637,13 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     na=a.faces;
     start_a=a.base;
     start_b=b.base;
-    let n=na+b.faces;
-    out.faces_a=na;
+    // Use uniform descriptor reads for decisions before collectives.
+    // Module-private state is per invocation for WGSL uniformity.
+    let n=a.faces+b.faces;
+    out.faces_a=a.faces;
     out.faces_b=b.faces;
     if n>min(cap,MAX_ROWS) || r.count>262144u ||
-            a.source.vertices>3u*na || b.source.vertices>3u*b.faces {out.status=LIMIT;return out;}
+            a.source.vertices>3u*a.faces || b.source.vertices>3u*b.faces {out.status=LIMIT;return out;}
     @if(bench_boundary || !bench_no_ring) {
         begin_boundary(base,na,n);
         @if(bench_curve) if r.count>3u*n {out.status=LIMIT;return out;}
@@ -948,9 +951,12 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
             needed+=splits;
         }
         let allocation=inclusive_scan_sum_total(needed,ctx);
+        // ScanTotal also contains each lane's prefix. Broadcast only
+        // the common total before branching around later collectives.
+        let children=broadcast_u32(allocation.total,0u,ctx);
         let refused=reduce_max_u32(error,ctx);
         storageBarrier();
-        if scratch_max_missing(ctx)!=0u || allocation.total>n {out.status=LIMIT;return out;}
+        if scratch_max_missing(ctx)!=0u || children>n {out.status=LIMIT;return out;}
         if refused!=0u {
             @if(bench_match_trace || bench_ring_probe) {out.reserved=7u;}
             out.status=refused;return out;
@@ -1074,7 +1080,7 @@ fn match_pair(m:u32,ctx:WorkgroupContext)->SeamReport {
     let added_a=reduce_sum_u32(added.x,ctx);
     let added_b=reduce_sum_u32(added.y,ctx);
     // Keep the per-operand row bound of the public report as well.
-    @if(!bench_single) if added_a>na || added_b>b.faces {
+    @if(!bench_single) if added_a>a.faces || added_b>b.faces {
         @if(bench_match_trace || bench_ring_probe) {out.reserved=8u;}
         out.status=LIMIT;return out;
     }
