@@ -12,6 +12,12 @@ import super::layout::{INVALID,attribute_rows_fit};
 import super::boolean::{INTERSECTION,DIFFERENCE,REVERSE_DIFFERENCE};
 alias Scratch = ptr<storage,array<atomic<u32>>,read_write>;
 
+@if((bench_row_sides && (!bench_first_only || !fused_boolean)) || (bench_row_sizes && !bench_row_sides))
+const_assert false;
+
+@if(bench_row_sizes)
+const_assert PIECES < 64u;
+
 // Parents strictly decrease. The compare-exchange on an observed
 // root alone allows other lanes to link it concurrently. Any failure
 // to converge invalidates this trial and requires a fresh full split.
@@ -69,10 +75,12 @@ public fn mark_originals(r: RefinementReport, faces: Splits, temp: Scratch, side
     c.base = r.base;
     c.status = 2u;
     var n = 0u;
+    @if(bench_row_sides) let side_stride=1u;
+    @if(!bench_row_sides) let side_stride=PIECES;
     if r.status == 0x53454c31u && r.reserved == (0x53454c00u | op) && r.faces_a <= 65536u && r.faces_b <= 65536u &&
             r.faces_a+r.faces_b <= r.capacity && op >= 1u && op <= 4u &&
             attribute_rows_fit(r.base,r.faces_a+r.faces_b,
-                min(arrayLength(faces), min(arrayLength(temp)/6u, arrayLength(sides)/PIECES))) {
+                min(arrayLength(faces), min(arrayLength(temp)/6u, arrayLength(sides)/side_stride))) {
         n = r.faces_a+r.faces_b;
     }
     let base = 6u*r.base;
@@ -122,7 +130,14 @@ public fn mark_originals(r: RefinementReport, faces: Splits, temp: Scratch, side
         }
         let b = i >= r.faces_a;
         let want = op == INTERSECTION || (op == DIFFERENCE && b) || (op == REVERSE_DIFFERENCE && !b);
-        for (var p = 0u; p < (*faces)[row].count; p++) {
+        // A one-shot cut cell has already discarded all pieces on
+        // the other side. Only the chosen operation may use this.
+        @if(bench_row_sides) {
+            let side=select(OUTSIDE,INSIDE,keep==want);
+            @if(bench_row_sizes) { (*sides)[row]=side | ((*faces)[row].count<<2u); }
+            @if(!bench_row_sizes) { (*sides)[row]=side; }
+        }
+        @if(!bench_row_sides) for (var p = 0u; p < (*faces)[row].count; p++) {
             (*sides)[row*PIECES+p] = select(OUTSIDE,INSIDE,keep == want);
         }
     }
@@ -130,6 +145,9 @@ public fn mark_originals(r: RefinementReport, faces: Splits, temp: Scratch, side
     let missing = scratch_max_missing(ctx);
     if n != 0u && failed == 0u && missing == 0u {
         c.status = CLASSIFIED;
+        // Private handoff to one matching selector in this dispatch.
+        @if(bench_row_sides && !bench_row_sizes) { c.rounds=0x53494400u | op; }
+        @if(bench_row_sizes) { c.rounds=0x53495a00u | op; }
         c.faces_a = r.faces_a;
         c.faces_b = r.faces_b;
         c.pieces = r.pieces_a+r.pieces_b;

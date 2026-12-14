@@ -618,7 +618,12 @@ fn selection_record(
             data.extend_from_slice(&row[stride - 4..]);
             data.extend_from_slice(&row[..8 * v]);
             data.extend_from_slice(&row[first_piece..][..4 * p]);
-            data.extend_from_slice(&sides[f * layout.pieces() as usize..][..p]);
+            if k.row_sides {
+                assert_eq!((sides[f] >> 2) as usize, if k.row_sizes { p } else { 0 });
+                data.extend(std::iter::repeat_n(sides[f] & 3, p));
+            } else {
+                data.extend_from_slice(&sides[f * layout.pieces() as usize..][..p]);
+            }
         }
     }
     (data, total, repaired)
@@ -655,6 +660,10 @@ fn compare_selection_rows(tag: &str, variants: &[&[&str]]) {
             let cap = src.slots + 4096;
             let a = Pair::new(&lab, &src, &jobs, layout);
             let b = Pair::new(&lab, &src, &jobs, layout);
+            let short = tests
+                .iter()
+                .any(|k| k.row_sides)
+                .then(|| Pair::allocate(&lab, &src, &jobs, layout, true));
             for op in OPS {
                 let (expected, count, fixed) =
                     selection_record(&lab, &a, &control, layout, op, cap);
@@ -665,7 +674,18 @@ fn compare_selection_rows(tag: &str, variants: &[&[&str]]) {
                 totals[slot] += count;
                 totals[slot + 1] += jobs.len() - count;
                 for (j, test) in tests.iter().enumerate() {
-                    let (got, _, matched) = selection_record(&lab, &b, test, layout, op, cap);
+                    let (got, _, matched) = selection_record(
+                        &lab,
+                        if test.row_sides {
+                            short.as_ref().unwrap()
+                        } else {
+                            &b
+                        },
+                        test,
+                        layout,
+                        op,
+                        cap,
+                    );
                     assert_eq!(fixed, matched);
                     if expected != got {
                         let word = expected.iter().zip(&got).position(|(a, b)| a != b);
@@ -732,4 +752,201 @@ fn boundary_batches() {
 #[ignore = "strict Metal, require successful first repairs on rows with interior nodes"]
 fn boundary_repairs() {
     compare_selection_rows("repairs", &[&["bench_ear_witness", "bench_edge_order"]]);
+}
+
+#[test]
+#[ignore = "strict Metal, allocate only the scratch needed by a single selection"]
+fn row_side_cost() {
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    let lab = subgroup_device();
+    let layout = SplitLayout::Wide;
+    let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
+    let jobs = [PairJob::new(0, 1, 1, 1)];
+    let src = prepare(&lab, &shapes, &jobs);
+    let cap = 4096;
+    let opts = [
+        RETRY,
+        &[
+            "subgroups",
+            "bench_edge_order",
+            "bench_cache_rounding",
+            "fine_cut_ranges",
+        ],
+    ]
+    .concat();
+    let settings = [
+        opts.as_slice(),
+        &[&opts[..], &["bench_row_sides"]].concat(),
+        &[&opts[..], &["bench_row_sides", "bench_row_sizes"]].concat(),
+    ];
+    let kernels = settings.map(|s| selected(&lab, layout, s));
+    let pairs = [false, true].map(|slim| Pair::allocate(&lab, &src, &jobs, layout, slim));
+    for (j, pair) in pairs.iter().enumerate() {
+        let bytes = pair.bindings[6..]
+            .iter()
+            .map(wgpu::Buffer::size)
+            .sum::<u64>();
+        println!("SELECT_MEMORY,{j},{bytes}");
+    }
+    for op in OPS {
+        let expected = selection_record(&lab, &pairs[0], &kernels[0], layout, op, cap);
+        assert_eq!(expected.1, 1);
+        for p in &pairs {
+            for k in &kernels[1..] {
+                assert!(expected == selection_record(&lab, p, k, layout, op, cap));
+            }
+        }
+    }
+    // The reuse column retains allocation only. Each operation
+    // recomputes candidates, intersections and cut cells from scratch.
+    for op in OPS {
+        let reference = selection_record(&lab, &pairs[0], &kernels[0], layout, op, cap).0;
+        // After two warmups, exercise all 7 starts at each of the 6 strides.
+        for turn in 0..44 {
+            // Vary the preceding allocation as well as the starting
+            // point. All six nonzero strides permute seven variants.
+            for j in 0..7 {
+                let step = 1 + turn % 6;
+                let i = (j * step + turn) % 7;
+                let tag = [
+                    "old",
+                    "row",
+                    "slim",
+                    "size",
+                    "reuse",
+                    "reuse_slim",
+                    "reuse_size",
+                ][i];
+                let slim = matches!(i, 2 | 3 | 5 | 6);
+                let k = &kernels[[0, 1, 1, 2, 0, 1, 2][i]];
+                let start = Instant::now();
+                let new;
+                let p = if i < 4 {
+                    new = Pair::allocate(&lab, &src, &jobs, layout, slim);
+                    &new
+                } else {
+                    &pairs[usize::from(slim)]
+                };
+                let mut e = lab.d.create_command_encoder(&Default::default());
+                let output = p.encode(&lab, k, &mut e, op, cap, None);
+                let raw = app::finish(&lab.d, &lab.q, e, &[&output.reports]);
+                let ms = start.elapsed().as_secs_f64() * 1000.;
+                assert_eq!(raw, reference[..RESULT]);
+                if turn >= 2 {
+                    println!("SIDE_TIME,{op:?},{tag},{turn},{ms:.6}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, live donor and output parity with one side per row"]
+fn row_side_batches() {
+    compare_selection_rows(
+        "sides",
+        &[
+            &["bench_row_sides"],
+            &["bench_row_sides", "bench_row_sizes"],
+            &[
+                "subgroups",
+                "bench_row_sides",
+                "bench_row_sizes",
+                "bench_edge_order",
+                "bench_cache_rounding",
+                "fine_cut_ranges",
+            ],
+        ],
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, short scratch fails only its last source slot"]
+fn row_side_limits() {
+    let lab = device();
+    let shapes = [
+        Shape::default().block([8.; 3], [10.; 3], false),
+        Shape::default().block([8.3125, 8.8125, 9.3125], [11.25, 11.625, 10.875], false),
+    ];
+    let jobs = [PairJob::new(0, 1, 1, 1), PairJob::new(1, 0, 1, 1)];
+    let src = prepare(&lab, &shapes, &jobs);
+    for layout in [SplitLayout::Compact, SplitLayout::Wide] {
+        for extra in [
+            &["bench_row_sides"][..],
+            &["bench_row_sides", "bench_row_sizes"][..],
+        ] {
+            let flags = [RETRY, extra].concat();
+            let k = selected(&lab, layout, &flags);
+            let mut pair = Pair::allocate(&lab, &src, &jobs, layout, true);
+            let run = |pair: &Pair| {
+                for b in &pair.bindings[11..=12] {
+                    lab.q.write_buffer(b, 0, &vec![0xff; b.size() as usize]);
+                }
+                let mut e = lab.d.create_command_encoder(&Default::default());
+                let out = pair.encode(&lab, &k, &mut e, Op::Difference, 96, None);
+                app::finish(&lab.d, &lab.q, e, &[&out.reports, &out.counts])
+            };
+            let reference = run(&pair);
+            for j in [0, RESULT] {
+                assert_eq!(reference[j + 53], 2);
+            }
+            let n = reference[RESULT + 21] + reference[RESULT + 23] + reference[RESULT + 24];
+            let live = (reference[23] + reference[24]) as usize;
+            let prefix = read(&lab, &[&pair.bindings[12]])[..live].to_vec();
+            // Isolate the selector from the earlier scratch checks.
+            // Only in this guard test, synthesize the internal handoff.
+            let select_again = |pair: &Pair, tag: Option<u32>| {
+                let mut prior = reference[..2 * RESULT].to_vec();
+                for j in [0, RESULT] {
+                    assert_eq!(prior[j + 46], 0);
+                    assert_eq!(prior[j + 36], 2);
+                    if let Some(tag) = tag {
+                        prior[j + 36] = 1;
+                        prior[j + 46] = tag;
+                    }
+                }
+                let prior = app::storage(&lab.d, "test-only classified rows", &prior);
+                let mut e = lab.d.create_command_encoder(&Default::default());
+                let out = pair.encode(&lab, &k, &mut e, Op::Difference, 96, Some(&prior));
+                app::finish(&lab.d, &lab.q, e, &[&out.reports, &out.counts])
+            };
+            assert_eq!(select_again(&pair, None)[2 * RESULT..], [0; 4]);
+            let tag = if k.row_sizes { 0x53495a03 } else { 0x53494403 };
+            assert_eq!(
+                &select_again(&pair, Some(tag))[2 * RESULT..],
+                &reference[2 * RESULT..]
+            );
+            for bad in [0, tag ^ 1, tag ^ 0x1e00] {
+                assert_eq!(select_again(&pair, Some(bad))[2 * RESULT..], [0; 4]);
+            }
+            for (slot, words) in [(11, 6), (12, 1)] {
+                pair.bindings[slot] = buffer(&lab, 4 * u64::from(words * n - 1));
+                if slot == 12 {
+                    lab.q
+                        .write_buffer(&pair.bindings[slot], 0, bytemuck::cast_slice(&prefix));
+                    let rejected = select_again(&pair, Some(tag));
+                    assert_eq!(rejected[2 * RESULT..][..2], reference[2 * RESULT..][..2]);
+                    assert_eq!(rejected[RESULT + 53], 7);
+                    assert_eq!(rejected[2 * RESULT + 2..], [0, 0]);
+                }
+                let bad = run(&pair);
+                assert_eq!(read(&lab, &[&pair.bindings[12]])[..live], prefix);
+                for (j, factor) in [(11, 6), (12, 1)] {
+                    let words = read(&lab, &[&pair.bindings[j]]);
+                    assert!(words[factor * live..].iter().all(|&word| word == u32::MAX));
+                }
+                assert_eq!(bad[..RESULT], reference[..RESULT]);
+                assert_eq!(bad[2 * RESULT..][..2], reference[2 * RESULT..][..2]);
+                assert_eq!(bad[RESULT + 20], 0x53454c31);
+                assert_eq!(bad[RESULT + 53], 4);
+                assert_eq!(bad[2 * RESULT + 2..], [0, 0]);
+                pair.bindings[slot] = buffer(&lab, 4 * u64::from(words * n));
+                assert_eq!(run(&pair), reference);
+            }
+        }
+    }
 }

@@ -144,6 +144,7 @@ public fn mesh_boolean(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Su
         // Deliberately do not expose a reusable classification.
         var consumed = pair;
         consumed.classification.status = 2u;
+        @if(bench_row_sides) { consumed.classification.rounds=0u; }
         return Result(consumed,mesh);
     }
     @if(!bench_first_only) { return Result(pair,mesh); }

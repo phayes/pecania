@@ -96,6 +96,8 @@ struct Kernels {
     layout: SplitLayout,
     fast: bool,
     skip_rays: bool,
+    row_sides: bool,
+    row_sizes: bool,
     row_masks: bool,
     audit_heads: Option<u32>,
 }
@@ -175,6 +177,8 @@ impl Kernels {
                 },
             ),
             row_masks: features.contains(&"fine_cut_ranges"),
+            row_sides: features.contains(&"bench_row_sides"),
+            row_sizes: features.contains(&"bench_row_sizes"),
             skip_rays: features.contains(&"bench_seeds")
                 && !features.contains(&"bench_seed_audit")
                 && !features.contains(&"bench_seed_inline")
@@ -201,6 +205,15 @@ struct Pair {
 }
 impl Pair {
     fn new(lab: &Lab, src: &Operands, jobs: &[PairJob], layout: SplitLayout) -> Self {
+        Self::allocate(lab, src, jobs, layout, false)
+    }
+    fn allocate(
+        lab: &Lab,
+        src: &Operands,
+        jobs: &[PairJob],
+        layout: SplitLayout,
+        slim: bool,
+    ) -> Self {
         let count = jobs.len() as u32;
         let n = u64::from(count);
         let slots = u64::from(src.slots) * n;
@@ -223,10 +236,13 @@ impl Pair {
             buffer(lab, 8 * cuts),
             buffer(lab, Intersections::CUT_BYTES * cuts),
             buffer(lab, layout.face_bytes() * slots),
-            buffer(lab, layout.link_bytes() * slots),
-            buffer(lab, words),
-            buffer(lab, words),
-            buffer(lab, words),
+            // One-shot directed selections never read links or
+            // component labels. Bind a minimum-length placeholder
+            // for each, six scratch words and a side per source row.
+            buffer(lab, layout.link_bytes() * if slim { 1 } else { slots }),
+            buffer(lab, if slim { 4 } else { words }),
+            buffer(lab, if slim { 24 * slots } else { words }),
+            buffer(lab, if slim { 4 * slots } else { words }),
         ];
         Self {
             bindings,

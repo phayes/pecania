@@ -78,6 +78,9 @@ fn needs_split(r: ClassificationReport, faces: Splits, links: Links, lane: u32,
     return false;
 }
 
+@if(bench_row_sides && (!bench_first_only || !fused_boolean))
+const_assert false;
+
 fn choose(r: ClassificationReport, faces: Splits, sides: Sides, op: u32, lane: u32,
           ids: Output, emit: bool, start: u32) -> u32 {
     var n = 0u;
@@ -86,6 +89,18 @@ fn choose(r: ClassificationReport, faces: Splits, sides: Sides, op: u32, lane: u
     @if(!fused_boolean) let range = vec3u(lane,r.faces_a+r.faces_b,WORKGROUP_SIZE);
     for (var i = range.x; i < range.y; i += range.z) {
         let row = r.base+i;
+        @if(bench_row_sides) {
+            let word=(*sides)[row];
+            let flip=orientation(op,i>=r.faces_a,word & 3u);
+            if flip==INVALID {continue;}
+            @if(bench_row_sizes) let size=(word >> 2u) & 63u;
+            @if(!bench_row_sizes) let size=(*faces)[row].count;
+            if emit {
+                for (var k=0u;k<size;k++){(*ids)[start+n+k]=piece_id(i,k)|flip;}
+            }
+            n+=size;
+        }
+        @if(!bench_row_sides)
         for (var k = 0u; k < (*faces)[row].count; k++) {
             let s = (*sides)[row*PIECES+k];
             let flip = orientation(op,i >= r.faces_a,s);
@@ -97,6 +112,7 @@ fn choose(r: ClassificationReport, faces: Splits, sides: Sides, op: u32, lane: u
     return n;
 }
 
+@if(!bench_row_sides)
 public fn select_faces(index: u32, surfaces: Prepared, prior: Classifications, faces: Splits,
     links: Links, sides: Sides, params: Selection, ids: Output, ctx: WorkgroupContext) -> BooleanReport {
     let job = select(index,index/2u,params.operation == XOR);
@@ -118,6 +134,8 @@ public fn select_faces(index: u32, surfaces: Prepared, prior: Classifications, f
 @if(fused_boolean)
 public fn select_classified(index: u32, jobs: u32, surfaces: Prepared, r: ClassificationReport,
     faces: Splits, sides: Sides, params: Selection, ids: Output, ctx: WorkgroupContext) -> BooleanReport {
+    @if(bench_row_sides) let rows=min(arrayLength(faces),arrayLength(sides));
+    @if(!bench_row_sides)
     let rows = min(arrayLength(faces),arrayLength(sides)/PIECES);
     let out = check_selection(index,index,select(0u,jobs,params.operation < XOR),surfaces,r,rows,params,ids);
     return emit_selection(index,out,r,faces,sides,ids,0u,0u,ctx);
@@ -134,7 +152,10 @@ fn check_selection(index: u32, job: u32, jobs: u32, surfaces: Prepared, r: Class
     if job < jobs && params.operation >= UNION && params.operation <= XOR &&
         cap != 0u && index <= INVALID/cap && attribute_rows_fit(first,cap,arrayLength(ids)) {
         out.job = r.job;
-        if r.status != CLASSIFIED { out.status = NO_PAIR; }
+        @if(bench_row_sides && !bench_row_sizes) let layout_ok=r.rounds==(0x53494400u | params.operation);
+        @if(bench_row_sizes) let layout_ok=r.rounds==(0x53495a00u | params.operation);
+        @if(!bench_row_sides) let layout_ok=true;
+        if r.status != CLASSIFIED || !layout_ok { out.status = NO_PAIR; }
         else if !pair_current(r.job,surfaces) { out.status = STALE; }
         else if attribute_rows_fit(r.base,r.faces_a+r.faces_b,rows) {
             out.status = SELECTED;

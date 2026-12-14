@@ -2065,3 +2065,71 @@ weights. There were 324 such row selections in compact and 448 in
 wide across the four operations. The successful attempt, triangles,
 weights and side choices all matched the full sort. No tag is present
 in the timed build.
+
+## Store a single choice per original row
+
+The CGAL intersection pass reserves space for local records.
+Manifold sizes temporary crossing arrays for the work discovered
+and Trueform separates output streams from their index maps.
+Measure the memory for the single-operation variant independently
+of reusable pairs. This experiment has already discarded unselected
+children of a cut row. An untouched row has a single triangle.
+In both cases one side label gives the same keep and reverse
+decisions for all surviving children. Count the whole row and
+expand the same local piece IDs only in the emitting pass.
+
+Bind just one placeholder element apiece for unused links and dense
+component IDs. Keep six atomic words per original face for parents
+and votes and one word per face for its side. Slots remain disjoint.
+The shader refuses if either live range is short. The returned
+classification is consumed and cannot be used for another selection.
+Keep the full per-piece representation for all reusable pairs.
+
+On the bunny and teapot the pair buffers in bindings 6–12 shrink
+from 8,333,496 to 4,842,844 bytes. This excludes the prepared
+operands, jobs, argument buffers, selection and final output.
+The first 16-sample run used the cached endpoints, fine ranges,
+boundary order and 256 lanes with subgroups. Fresh subtraction
+took 5.26 ms (5.11–5.70) with the per-piece layout, 5.09
+(5.03–5.57) with one side but the old allocations, and 5.04
+(4.91–5.58) with the smaller buffers. Reusing the large and small
+allocations gave 5.03 and 4.88 ms. These warm runs still recompute
+every cut, allocate new output buffers, submit and read the report.
+
+In the follow-up store the piece count next to the side in bits
+2–7. Both passes can then read a dense word instead of loading a
+count from each wide face record. A private tag in the unused
+round count identifies the operation and layout until selection.
+Remove it and invalidate the status before returning. Exercise
+the second selector in isolation with a synthetic report, an
+incompatible layout, a different operation and a truncated side
+buffer. During first construction, shorten each of the two live
+ranges by one word, check the previous slot's result and ensure
+the refused slot leaves the sentinel values intact.
+
+In two initial comparisons with all seven variants, fresh per-piece
+subtraction took 5.59 and 5.33 ms, a single label in the smaller
+workspace took 5.42 and 5.21, and packing the count too took 5.28
+and 5.01. For a better balance, vary both the starting point and
+the stride across all seven variants. After two warmups, run all
+42 combinations once per operation. These are millisecond medians
+with ranges for subtraction. Deferred buffer release can still
+affect the next measurement.
+
+| Allocation and side storage | A minus B | B minus A | Intersection | Union |
+|---|---:|---:|---:|---:|
+| Fresh, per piece | 5.24 (5.09–7.59) | 5.08 | 4.85 | 5.32 |
+| Fresh, one side, full allocation | 5.16 (5.01–7.49) | 4.89 | 4.74 | 5.27 |
+| Fresh, one side, small | 4.99 (4.88–6.07) | 4.76 | 4.68 | 5.15 |
+| Fresh, side and count, small | 5.00 (4.85–5.66) | 4.82 | 4.70 | 5.07 |
+| Reuse, per piece | 4.96 (4.84–6.42) | 4.77 | 4.58 | 5.11 |
+| Reuse, one side, small | 4.93 (4.74–5.75) | 4.66 | 4.51 | 4.93 |
+| Reuse, side and count, small | 4.90 (4.75–7.16) | 4.75 | 4.56 | 5.05 |
+
+In `profile::fusion::early::row_side_batches`, all live output,
+attributes, expanded labels and reports matched on 134 placements
+and 32 boxes in both layouts, including refusals. The guard test
+`row_side_limits` also rejects the untouched consumed report.
+Use the smaller buffers with one side for single-selection experiments.
+The count optimization did not give a consistent gain. Keep the
+production selectors and reusable-pair formats unchanged.
