@@ -84,6 +84,38 @@ macro_rules! split_source {
 
 mod pair;
 
+/// Specialize only the passes that can widen independently of splitting
+/// and verification. Keep a distinct runtime for each control.
+#[cfg(feature = "workgroup-bench")]
+pub fn lane_experiment(
+    device: &wgpu::Device,
+    layout: SplitLayout,
+    contacts: bool,
+    width: u32,
+    classifier: &str,
+) -> Result<super::Runtime, SetupError> {
+    let mut runtime = super::Runtime::new(device);
+    let defaults = Arc::get_mut(&mut runtime.0).unwrap();
+    defaults.boolean_control = Some((layout, contacts));
+    let w = usize::from(layout == SplitLayout::Wide);
+    let cache = &defaults.split_variants;
+    for stage in [
+        Stage::Candidates,
+        Stage::Cuts,
+        Stage::Index,
+        Stage::Classify,
+    ] {
+        let (cell, source) = match stage {
+            Stage::Index if w == 1 => (&cache.index, split_source!("index_wide")),
+            Stage::Classify if contacts => (&cache.deferred[w][2], classifier),
+            Stage::Classify => (&cache.linked[w][1], classifier),
+            _ => (&defaults.prepared[stage as usize], stage.source()),
+        };
+        stage.specialize_at(defaults, cell, source, width)?;
+    }
+    Ok(runtime)
+}
+
 /// Isolate the splitter. Use the production verifier, classification
 /// and selection kernels for the same layout and contact policy.
 #[cfg(feature = "workgroup-bench")]
@@ -433,7 +465,14 @@ impl Stage {
     fn lanes_reserving(self, limits: &wgpu::Limits, extra_bytes: u64) -> u32 {
         if matches!(
             self,
-            Self::Contacts | Self::Solid | Self::Verify | Self::MeshChecks
+            Self::Contacts
+                | Self::Solid
+                | Self::Verify
+                | Self::MeshChecks
+                | Self::Candidates
+                | Self::Cuts
+                | Self::Classify
+                | Self::Index
         ) {
             for width in [256, 128] {
                 if self.fits(limits, width, extra_bytes) {
@@ -518,7 +557,15 @@ fn link_index_fits_without_narrowing_the_group() {
 
 #[test]
 fn validation_width_respects_device_limits() {
-    for stage in [Stage::Contacts, Stage::Solid, Stage::Verify] {
+    for stage in [
+        Stage::Contacts,
+        Stage::Solid,
+        Stage::Verify,
+        Stage::Candidates,
+        Stage::Cuts,
+        Stage::Classify,
+        Stage::Index,
+    ] {
         let mut limits = wgpu::Limits::default();
         assert_eq!(stage.lanes(&limits), 256);
         limits.max_compute_workgroup_size_x = 255;
@@ -534,7 +581,7 @@ fn validation_width_respects_device_limits() {
             assert_eq!(stage.lanes(&limits), width / 2);
         }
     }
-    assert_eq!(Stage::Classify.lanes(&wgpu::Limits::default()), 64);
+    assert_eq!(Stage::Select.lanes(&wgpu::Limits::default()), 64);
     let mut limits = wgpu::Limits::default();
     limits.max_compute_workgroup_storage_size =
         Operation::Prepared(Stage::Verify).workgroup_bytes(256) as u32 + 511;

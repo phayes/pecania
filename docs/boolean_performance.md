@@ -208,3 +208,49 @@ The production 128-lane rerun measured 32.98 ms Fast (32.31–34.62)
 and 126.92 ms Verified (123.85–132.44). The same run measured 60.06
 and 152.31 ms for the original schedule. The earlier `stages`, `turns`
 and `links` tests keep the 64-lane row split as their baseline.
+
+## Width and ray sharing
+
+Run `corpus::design::profile::lanes` with the same prepared inputs.
+Hold split, verification and selection widths fixed. Widen candidate
+traversal, cutting, classification and indexing together. Two blocks
+of seven differences measured these medians in milliseconds.
+
+| Fast | Wall | Traverse | Cut | Classify | Index |
+|---|---:|---:|---:|---:|---:|
+| 64 lanes, one lane per ray | 32.74 | 1.84 | 1.27 | 4.77 | 1.67 |
+| 256 lanes, one lane per ray | 28.21 | 0.96 | 0.52 | 3.19 | 0.49 |
+| 64 lanes, shared rays | 31.02 | 1.83 | 1.27 | 3.07 | 1.69 |
+| 128 lanes, shared rays | 28.04 | 1.45 | 0.77 | 1.71 | 0.88 |
+| 256 lanes, shared rays | 26.15 | 0.97 | 0.53 | 1.11 | 0.49 |
+
+At 256 lanes, eight rays each had 32 lanes. Classifying separated
+operands took 0.49 ms, down from 2.66. Verified wall time on the
+intersecting pair fell from 125.38 to 117.92 ms. Independent contact
+checks still dominate Verified. Fast spent 15.49 ms splitting and
+5.98 linking. Both policies still trail the CPU controls.
+
+Use `profile::parallel::lanes_batched` for the same 134 placements
+as the split experiment. All four configurations matched reports
+and live records. Summing two-run means gave 735 / 916 ms in
+compact / wide with the original 64 lanes, 624 / 798 at 128 and
+596 / 774 at 256. For 32 small box jobs, the medians of 20 trials
+were 4.09 / 4.32, 4.02 / 4.08 and 4.24 / 4.41 ms respectively.
+The current runtime favors 256 lanes for the large jobs. This costs
+0.09–0.15 ms on those small batches compared with the old width.
+One box pair (12 faces each) took 2.24 / 2.30 ms at 256, close
+to 2.24 / 2.32 ms at the old width.
+
+Run `corpus::design::profile::prepared_totals` for one difference,
+four selections from one shared split and classification, and four
+independently planned operations on the same prepared solids. Each
+independent operation includes its own submission and blocking
+report readback. The shared case reads all four reports together.
+Use two blocks of five warmups and 21 trials, rotating and reversing
+order. Inspect all four results before timing. Check terminal reports
+on every trial.
+
+| Policy | One, ms (range) | Four shared | Four independent |
+|---|---:|---:|---:|
+| Fast | 26.18 (25.49–30.32) | 28.84 (28.02–48.08) | 104.65 (102.77–122.66) |
+| Verified | 118.83 (117.19–134.95) | 121.09 (119.64–134.95) | 475.17 (470.48–497.06) |

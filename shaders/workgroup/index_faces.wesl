@@ -1,6 +1,7 @@
 // Compact corner identities to dense vertex IDs, keeping source attributes
 // per corner. Buckets hold immutable corner references, never floating keys.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
+import super::stripe::stripe;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
@@ -55,7 +56,8 @@ public fn index_faces(index: u32, prior: Reports, faces: Splits, origins: Origin
     var exhausted = 0u;
     var budget = 262144u;
     var bad = 0u;
-    for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) {
+    let rows = stripe(ctx.index,n);
+    for (var i = rows.first; i < rows.end; i += rows.step) {
         let a = at(faces,origins,r.source_base,first,i);
         let key = corner_key(a);
         let bucket = hash_combine(key.x,key.y)%r.faces;
@@ -85,7 +87,7 @@ public fn index_faces(index: u32, prior: Reports, faces: Splits, origins: Origin
     else if over != 0u { r.status = WORK_LIMIT; }
     if r.status != SELECTED { n = 0u; }
     var vertex = plan.through-own;
-    for (var i = ctx.index; i < n; i += WORKGROUP_SIZE) {
+    for (var i = rows.first; i < rows.end && n != 0u; i += rows.step) {
         if (*indices)[first*3u+i] == i {
             let a = at(faces,origins,r.source_base,first,i);
             (*positions)[first*3u+vertex] = vec4f(a.position,1.0);

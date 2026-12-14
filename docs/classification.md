@@ -40,6 +40,16 @@ classification use different widths. Bind the original, unmodified
 verification output. The classification pass needs eight storage
 bindings.
 
+When there are at least two lanes per query and each side has
+at most 131,072 pieces, up to 32 lanes share each ray. They test
+disjoint source rows and combine crossing parity in the high bit
+of the temporary query slot. A relative piece ID fits in 23 bits.
+If any lane is uncertain, replay in source order to preserve the
+first failure and test count. The half-budget limit allows both
+passes within the same 262,144 visits per lane.
+The preflight budget is per physical lane, so the same job may
+fit a wider group even if a narrow classifier returns `Resource`.
+
 Check the [64-byte report](../src/workgroup/classification.rs) in
 `pair.reports()` for each job. Only `Classified` authorizes reading
 labels. Check `matches` on the same live descriptors or call

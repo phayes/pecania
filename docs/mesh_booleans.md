@@ -332,7 +332,9 @@ one free scratch word per lane. Allocate a fresh empty destination with
 three vertex and three edge slots per face, up to 65,536 faces per
 output. A request for zero allocates one. The index uses four words of
 temporary storage per reserved face. Both fan walks and bucket walks
-have a 262,144-step budget per lane. The earlier [refinement limits](corefinement.md#refusals-and-limits)
+have a 262,144-step budget per lane. A wider indexing workgroup
+can admit jobs that reached `WorkLimit` at a smaller width.
+The earlier [refinement limits](corefinement.md#refusals-and-limits)
 usually dominate. Check [strict Metal math](numerical_contract.md)
 when compiling custom consumers.
 

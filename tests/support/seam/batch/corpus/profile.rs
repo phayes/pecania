@@ -131,6 +131,21 @@ fn control(device: &wgpu::Device, layout: SplitLayout, mode: Mode, flags: &[&str
     if mode == Mode::Fast {
         flags.push("linked_only");
     }
+    if let Some(width) = flags[0].strip_prefix("lanes") {
+        let source = app::shader_features(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
+            "kernels::prepared_classify",
+            &flags[1..],
+        );
+        return benchmark::lane_experiment(
+            device,
+            layout,
+            mode == Mode::Verified,
+            width.parse().unwrap(),
+            &source,
+        )
+        .unwrap();
+    }
     let sources = ["corefine", "verify", "classify"].map(|stage| {
         app::shader_features(
             concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
@@ -375,6 +390,36 @@ fn schedule() {
     );
 }
 
+#[test]
+#[ignore = "strict Metal, partition ordered work and cooperate on representative rays"]
+fn lanes() {
+    measure(
+        [
+            (
+                "serial64",
+                Mode::Fast,
+                &["lanes64", "bench_serial_rays"][..],
+            ),
+            (
+                "serial256",
+                Mode::Fast,
+                &["lanes256", "bench_serial_rays"][..],
+            ),
+            ("current", Mode::Fast, &[][..]),
+            ("team64", Mode::Fast, &["lanes64"][..]),
+            ("team128", Mode::Fast, &["lanes128"][..]),
+            (
+                "serial64",
+                Mode::Verified,
+                &["lanes64", "bench_serial_rays"][..],
+            ),
+            ("current", Mode::Verified, &[][..]),
+        ],
+        &[],
+        false,
+    );
+}
+
 fn measure<const N: usize>(
     variants: [(&str, Mode, &[&str]); N],
     common: &[&str],
@@ -477,6 +522,71 @@ fn measure<const N: usize>(
                     let trial = cases[i].attempt(mode, 1, false);
                     let values = trial.stages.map(|x| format!("{x:.6}")).join(",");
                     println!("PHASE,{name},{variant},{mode:?},{round},{values}");
+                }
+            }
+        }
+    }
+}
+
+// Match the CPU study's warmup and sampling counts. Resolve timestamps
+// after each blocking readback. The four separate operations pay for
+// four plans, submissions and readbacks, excluding timestamp resolution.
+#[test]
+#[ignore = "strict Metal, matched one and four prepared measurements"]
+fn prepared_totals() {
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    let (d, q) = super::super::super::super::super::device();
+    let lab = Lab {
+        runtime: Runtime::new(&d),
+        d,
+        q,
+    };
+    let timer = Timer::new(&lab.d);
+    let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
+    let fixture = Fixture {
+        lab: &lab,
+        timer: &timer,
+        name: "teapot",
+        profile: Some(&shapes),
+        source: prepare(&lab, &shapes, &[PairJob::new(0, 1, 1, 1)]),
+        cap: 4096,
+        layout: SplitLayout::Wide,
+    };
+    let fast = fixture.attempt(Mode::Fast, 4, true);
+    let full = fixture.attempt(Mode::Verified, 4, true);
+    assert!(fast.record == full.record);
+    let cases = [
+        (Mode::Fast, 1),
+        (Mode::Verified, 4),
+        (Mode::Fast, 4),
+        (Mode::Verified, 1),
+        (Mode::Fast, 0),
+        (Mode::Verified, 0),
+    ];
+    for block in 0..2 {
+        for round in 0..26 {
+            for j in 0..cases.len() {
+                let k = (j + round) % cases.len();
+                let (mode, n) = cases[if block == 0 { k } else { cases.len() - 1 - k }];
+                let reference = if mode == Mode::Fast { &fast } else { &full };
+                let mut elapsed = 0.;
+                if n == 0 {
+                    for (o, op) in OPS.iter().enumerate() {
+                        let one = fixture.attempt_ops(mode, std::slice::from_ref(op), false);
+                        assert_eq!(one.terminal, reference.terminal[16 * o..][..16]);
+                        elapsed += one.stages[0];
+                    }
+                } else {
+                    let trial = fixture.attempt(mode, n, false);
+                    assert_eq!(trial.terminal, reference.terminal[..16 * n]);
+                    elapsed = trial.stages[0];
+                }
+                if round >= 5 {
+                    println!("PREPARED,{block},{},{mode:?},{n},{elapsed:.6}", round - 5);
                 }
             }
         }

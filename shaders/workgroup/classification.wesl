@@ -54,7 +54,7 @@ public fn offset(id: u32) -> u32 {
     return piece_face(id)*PIECES+piece_local(id);
 }
 
-fn membership(r: RefinementReport, faces: Splits, i: u32, k: u32,
+fn membership(r: RefinementReport, faces: Splits, i: u32, k: u32, lane: u32, lanes: u32,
               tests: ptr<function,u32>) -> u32 {
     let a = fragment(faces,r.base+i,k).t;
     let g = grid_face(a,face_units(a));
@@ -65,7 +65,7 @@ fn membership(r: RefinementReport, faces: Splits, i: u32, k: u32,
     let start = select(0u,r.faces_a,i < r.faces_a);
     let end = select(r.faces_a,r.faces_a+r.faces_b,i < r.faces_a);
     // The root queue preflights this lane's opposite-piece visits.
-    for (var j = start; j < end; j++) {
+    for (var j = start+lane; j < end; j += lanes) {
         let row = r.base+j;
         for (var l = 0u; l < (*faces)[row].count; l++) {
             // READY checked each owner. Cull on the same stored positions
@@ -279,9 +279,41 @@ public fn classify(index: u32, surfaces: Prepared, prior: Refinements, faces: Sp
     if over != 0u { out.status = RESOURCE; return out; }
     var first = INVALID;
     var tests = 0u;
+    // Usually only a few components need a query. Assign spare lanes
+    // to disjoint source rows along the same ray. The queue contains
+    // relative slots (< 2^17 * 59), so its high bit can accumulate XOR.
+    @if(!bench_serial_rays)
+    // Allow one full replay on uncertainty without exceeding the
+    // 262144 visits per lane. Each lane can help only one ray.
+    let team = select(1u,clamp(WORKGROUP_SIZE/max(1u,plan.total),1u,32u),
+                      max(pieces_a,pieces_b) <= 131072u);
+    @if(!bench_serial_rays)
+    var uncertain = 0u;
+    @if(!bench_serial_rays) {
+        storageBarrier(); // Finish preflight reads before writing parity.
+        let q = ctx.index/team;
+        if team > 1u && q < plan.total {
+            let p = atomicLoad(&(*temp)[base+q]) & 0x7fffffffu;
+            let partial = membership(r,faces,p/PIECES,p%PIECES,ctx.index%team,team,&tests);
+            if partial == 0u { uncertain = 1u; }
+            if partial == INSIDE { atomicXor(&(*temp)[base+q],0x80000000u); }
+        }
+        storageBarrier();
+    }
+    @if(!bench_serial_rays)
+    let errors = reduce_sum_u32(uncertain,ctx);
+    @if(!bench_serial_rays)
+    let cooperative = team > 1u && errors == 0u;
+    @if(bench_serial_rays)
+    let cooperative = false;
+    // Recover the original first uncertain crossing and test counts
+    // in source order. No extra contact can be classified as a miss.
+    if !cooperative { tests = 0u; }
     for (var q = ctx.index; q < plan.total; q += WORKGROUP_SIZE) {
-        let p = atomicLoad(&(*temp)[base+q]);
-        let side = membership(r,faces,p/PIECES,p%PIECES,&tests);
+        let slot = atomicLoad(&(*temp)[base+q]);
+        let p = slot & 0x7fffffffu;
+        var side = select(OUTSIDE,INSIDE,(slot >> 31u) != 0u);
+        if !cooperative { side = membership(r,faces,p/PIECES,p%PIECES,0u,1u,&tests); }
         if side == 0u { first = min(first,p); }
         (*sides)[base+p] = side;
     }

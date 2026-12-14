@@ -84,14 +84,38 @@ between them. One lane can own a small face. Lanes can cooperate on a
 dense face inside the same workgroup. Bound every queue, traversal,
 scratch range and retry. A failed slot exposes no live output.
 
+### Two execution paths
+
+1. **Single dispatch.** A caller's WESL entry point should be able
+   to call a workgroup function on resident prepared operands, then
+   consume its indexed output in the same shader. All lanes enter the
+   function together. Include candidate traversal through indexing,
+   synchronize every storage handoff and publish a uniform outcome.
+   Report the required device limits, scratch, binding layout and
+   failure behavior. An indirect dispatch or a sequence of passes in
+   one submission would still require a separate entry point.
+2. **Reusable prepared pair.** Prepare one immutable arrangement and
+   classification for a pair of epochs. Select any of the four
+   operations later or use several outputs in the same submission.
+   Measure retained memory, first construction and incremental
+   selection separately. A failed selection must leave the pair usable.
+
+Experiment with fusion during workgroup optimization. There is no
+latency prerequisite. Compare one dispatch with independent stage
+widths, including compilation cost, occupancy constraints, refusals,
+output parity, small batches and the densest supported case. Keep a
+portable staged path on devices below the fused binding limits.
+
 ## Order of work
 
 The [first measurements](boolean_performance.md) isolate live labels,
 partner loads and a sign filter. Splitting still took 122 ms after
 the first changes, so we tested 3.8e on the original full arrangement
 before changing triangulation. This gives an exact control for the
-same requests. Test 3.8c on the same triangles next. The working
-resolution policy and selection experiments remain open.
+same requests. A corner index now accelerates Fast links on the
+same triangles. Scheduling affected faces together exposed a single
+dense split as the next bottleneck. The working resolution policy
+and selection experiments remain open.
 
 **Compare two schedules before committing to a layout.** Keep the
 full split as a control. In 3.8b prototype selection from directed

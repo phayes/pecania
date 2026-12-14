@@ -1,6 +1,7 @@
 // A-lane ranges count, scan and replay exact-box candidates for B.
 // One linear workgroup per pair. Never apply the self-pair ID filter.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
+import super::stripe::stripe;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
@@ -31,7 +32,8 @@ fn walk(a: PreparedDesc, b: PreparedDesc, triangles: Surface, nodes: Nodes, lane
     var r = Walk(0u,0u,CANDIDATES);
     let n = bvh_node_count(b.tree.count);
     if n == 0u { return r; }
-    for (var i = lane; i < a.capture.faces; i += WORKGROUP_SIZE) {
+    let rows = stripe(lane,a.capture.faces);
+    for (var i = rows.first; i < rows.end; i += rows.step) {
         let bounds = triangle_bounds((*triangles)[a.capture.base+i]);
         var q = bvh_overlap(b.tree,bounds);
         var steps = 0u;

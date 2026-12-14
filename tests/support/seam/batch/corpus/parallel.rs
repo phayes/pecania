@@ -46,8 +46,38 @@ fn batch(
         let links = read(lab, &[split.links()]);
         let labels = read(lab, &[pair.labels()]);
         let sides = read(lab, &[pair.sides()]);
+        let cut_reports = read(lab, &[cuts.reports()]);
+        let candidates = read(lab, &[cuts.faces()]);
+        let contacts = read(lab, &[cuts.cuts()]);
+        let positions = read(lab, &[mesh.positions()]);
+        let indices = read(lab, &[mesh.triangles()]);
+        let origins = read(lab, &[mesh.origins()]);
         record.extend_from_slice(&reports);
+        record.extend_from_slice(&cut_reports);
         for j in 0..jobs.len() {
+            let c = &cut_reports[16 * j..][..16];
+            if c[4] == 2 {
+                // INTERSECTIONS
+                for i in c[6] as usize..(c[6] + c[5]) as usize {
+                    record.extend_from_slice(&candidates[2 * i..][..2]);
+                    // Six 20-word vertices, then count, kind and
+                    // coplanarity. Exclude unused vertices and padding.
+                    let cut = &contacts[124 * i..][..124];
+                    record.extend_from_slice(&cut[120..123]);
+                    record.extend_from_slice(&cut[..20 * cut[120] as usize]);
+                }
+            }
+            let result = BooleanReport::from_bytes_with_layout(
+                bytemuck::cast_slice(&record[16 * j..][..16]),
+                layout,
+            )
+            .unwrap();
+            if result.status == Status::Indexed {
+                let base = j * result.capacity as usize;
+                record.extend_from_slice(&positions[12 * base..][..4 * result.vertices as usize]);
+                record.extend_from_slice(&indices[3 * base..][..3 * result.faces as usize]);
+                record.extend_from_slice(&origins[base..][..result.faces as usize]);
+            }
             let r = RefinementReport::from_bytes_with_layout(
                 bytemuck::cast_slice(&reports[16 * j..][..16]),
                 layout,
@@ -80,6 +110,26 @@ fn batch(
 #[test]
 #[ignore = "strict Metal, compare active rows on independent pairs"]
 fn widths() {
+    compare_batches(&[
+        &["width64"],
+        &["width64", "packed_split"],
+        &["width128", "packed_split"],
+        &["width256", "packed_split"],
+    ]);
+}
+
+#[test]
+#[ignore = "strict Metal, compare cooperative rays and lane counts"]
+fn lanes_batched() {
+    compare_batches(&[
+        &["lanes64", "bench_serial_rays"],
+        &["lanes64"],
+        &["lanes128"],
+        &["lanes256"],
+    ]);
+}
+
+fn compare_batches(variants: &[&[&str]; 4]) {
     let (d, q) = super::super::super::super::super::super::device();
     let timer = Timer::new(&d);
     let cases = if std::env::var_os("MOPMESH_CORPUS").is_some() {
@@ -88,13 +138,7 @@ fn widths() {
         Vec::new()
     };
     for layout in [SplitLayout::Compact, SplitLayout::Wide] {
-        let labs = [
-            &["width64"][..],
-            &["width64", "packed_split"][..],
-            &["width128", "packed_split"][..],
-            &["width256", "packed_split"][..],
-        ]
-        .map(|flags| Lab {
+        let labs = variants.map(|flags| Lab {
             runtime: control(&d, layout, Mode::Fast, flags),
             d: d.clone(),
             q: q.clone(),
@@ -116,10 +160,14 @@ fn widths() {
                 src
             });
             let want = reference.unwrap();
-            for round in 0..2 {
+            for round in 0..if boxes { 20 } else { 2 } {
                 for j in 0..labs.len() {
-                    let order = if round == 0 { j } else { labs.len() - 1 - j };
-                    let i = (order + id) % labs.len();
+                    let order = if round % 2 == 0 {
+                        j
+                    } else {
+                        labs.len() - 1 - j
+                    };
+                    let i = (order + id + round / 2) % labs.len();
                     let (s, reports) = batch(&labs[i], &timer, &inputs[i], &jobs, layout, false);
                     assert_eq!(reports, want[..16 * jobs.len()]);
                     println!(
@@ -221,7 +269,7 @@ fn bitmap_limit() {
             } else {
                 assert_eq!(raw[4], 1);
                 assert_eq!(raw[9..11], [n - 1, 1]);
-                for row in raw[16..].chunks_exact(368).take(n as usize) {
+                for row in raw[16..].as_chunks::<368>().0.iter().take(n as usize) {
                     assert_eq!(row[364..], [3, 1, 1, 0]);
                     assert_eq!(row[192..196], [0, 1, 2, 0]);
                 }

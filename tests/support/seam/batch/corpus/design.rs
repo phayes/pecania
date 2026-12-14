@@ -150,6 +150,10 @@ struct Trial {
 }
 impl Fixture<'_> {
     fn attempt(&self, mode: Mode, n: usize, inspect: bool) -> Trial {
+        self.attempt_ops(mode, &OPS[..n], inspect)
+    }
+
+    fn attempt_ops(&self, mode: Mode, ops: &[Op], inspect: bool) -> Trial {
         let lab = self.lab;
         let src = &self.source;
         let fast = matches!(mode, Mode::Fast | Mode::Late | Mode::Rebuild | Mode::Stale);
@@ -172,7 +176,7 @@ impl Fixture<'_> {
         pair.encode(&mut e);
         let mut outputs = vec![];
         let mut reports = vec![];
-        for op in &OPS[..n] {
+        for op in ops {
             let mesh = pair.construct(*op, self.cap).unwrap().encode(&mut e);
             let row = match mode {
                 Mode::Solid | Mode::Trim => mesh
@@ -217,8 +221,15 @@ impl Fixture<'_> {
             record = evidence(lab, &pair);
             if self.profile.is_some() {
                 profile::inspect(lab, &cuts, &split, &r, &pair, &record);
+                // Wider workgroups must preserve both the candidate order
+                // and the queue's terminal membership evidence.
+                let report = read(lab, &[cuts.reports()]);
+                let count = report[5] as usize;
+                record.extend_from_slice(&report);
+                record.extend_from_slice(&read(lab, &[cuts.faces()])[..2 * count]);
+                record.extend_from_slice(&read(lab, &[pair.reports()]));
             }
-            for (mesh, op) in outputs.iter().zip(OPS) {
+            for (mesh, op) in outputs.iter().zip(ops.iter().copied()) {
                 let (live, shape, row) = audit(lab, mesh, op);
                 if let Some([a, b]) = self.profile {
                     assert_eq!(row.failed, Checks::empty(), "{row:?}");
@@ -339,7 +350,7 @@ impl Fixture<'_> {
             }
         }
         if mode == Mode::Rebuild {
-            let full = self.attempt(Mode::Verified, n, inspect);
+            let full = self.attempt_ops(Mode::Verified, ops, inspect);
             later = full.first;
             assert!(record == full.record, "reconstruction changed geometry");
         }

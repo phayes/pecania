@@ -95,6 +95,13 @@ the walk to emit pairs. This trades a second traversal for avoiding
 per-face offsets. Compare the use of prefix sums in
 [Collision-Streams](https://gamma.cs.unc.edu/CSTREAMS/i3d.pdf).
 
+The Rust runtime chooses 256, 128 or 64 lanes within device limits.
+At the two larger widths, subdivide each of the 64 original sequences
+into adjacent intervals before the prefix sum. This keeps candidate
+IDs stable. The same partition preserves vertex IDs in indexing.
+The visit limit applies to each physical lane, so wider groups can
+complete some walks that previously exhausted the budget.
+
 The [solid certificate](solid_queries.md) allows up to 65,536 faces
 per operand. A lane gets 262,144 visits per walk by default. Clamp to
 `u32::MAX / WORKGROUP_SIZE` before counting so neither total wraps.
