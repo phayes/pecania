@@ -47,6 +47,130 @@ fn mark_face(i: u32, bit: u32) {
     atomicOr(&buckets[i%512u],bit);
 }
 
+// Pack similar rows into consecutive invocations. At most 4,096
+// source rows fit four disjoint bitmaps. With more rows use the
+// original bitmap and row order. This changes scheduling only.
+@if(bench_face_bands && !packed_split)
+const_assert false;
+
+@if(bench_band_ballot && (!subgroups || !bench_face_bands))
+const_assert false;
+
+@if(bench_face_bands)
+fn band_for(i: u32, a: u32, r: PairReport, ids: Candidates, cuts: Cuts) -> u32 {
+    let blocks = atomicLoad(&buckets[i%512u]);
+    @if(!bench_band_count) let n = countOneBits(blocks);
+    @if(bench_band_count) var n = 0u;
+    @if(bench_band_count) {
+        let side = u32(i >= a);
+        let face = select(i,i-a,side != 0u);
+        let stride = block_stride(r.count);
+        var bits = blocks;
+        while bits != 0u && n < 13u {
+            let k = stride*firstTrailingBit(bits);
+            bits &= bits-1u;
+            let end = min(k+stride,r.count);
+            for (var j = k; j < end && n < 13u; j++) {
+                let row = r.base+j;
+                if (*ids)[row][side] == face && (*cuts)[row].count != 0u { n++; }
+            }
+        }
+    }
+    return u32(n<13u)+u32(n<7u)+u32(n<3u);
+}
+
+@if(bench_face_bands)
+fn next_band(n: u32, block: ptr<function,u32>, skip: ptr<function,u32>) -> u32 {
+    let words = max(1u,(n+31u)/32u);
+    let count = select(words,4u*words,n<=4096u);
+    while *block < count {
+        var bits = atomicLoad(&buckets[512u+*block]);
+        // Keep the original active set immutable for all readers.
+        // The most expensive rows are those in none of the three
+        // smaller bands, including every row above the size limit.
+        if *block < words && n <= 4096u {
+            let base = 512u+*block;
+            bits &= ~(atomicLoad(&buckets[base+words]) | atomicLoad(&buckets[base+2u*words])
+                   | atomicLoad(&buckets[base+3u*words]));
+        }
+        let hits = countOneBits(bits);
+        if *skip < hits {
+            for (var j=0u;j<*skip;j++) { bits &= bits-1u; }
+            *skip += WORKGROUP_SIZE;
+            return (*block%words)*32u+firstTrailingBit(bits);
+        }
+        *skip -= hits;
+        *block += 1u;
+    }
+    return n;
+}
+
+@if(bench_band_ballot)
+var<workgroup> band_rows: atomic<u32>;
+
+@if(bench_face_bands)
+fn distribute_faces(a: u32, rows_in: u32, r: PairReport, ids: Candidates, cuts: Cuts, ctx: WorkgroupContext) -> u32 {
+    // A count pass can cost an entire second scan of the pair.
+    // Where this would exceed the existing per-lane row limit, keep
+    // the three extra masks empty. next_band then walks source order.
+    @if(bench_band_count)
+    let scans = max(1u,(rows_in+WORKGROUP_SIZE-1u)/WORKGROUP_SIZE);
+    @if(bench_band_count)
+    let n = select(0u,rows_in,r.count <= 131072u/scans);
+    @if(!bench_band_count) let n = rows_in;
+    let words = (n+31u)/32u;
+    var lane = ctx.index;
+    var portable = true;
+    @if(bench_band_ballot) {
+        // Require every subgroup to be full. In this layout active
+        // rank coincides with the ballot bit. The local invocation
+        // index is never assumed to be a subgroup index.
+        let rank = subgroupExclusiveAdd(1u);
+        if ctx.index == 0u { atomicStore(&band_rows,select(0u,n,n<=4096u)); }
+        workgroupBarrier();
+        // Follow Nibe's layout check. One mismatching lane switches
+        // the entire workgroup to the portable mask builder.
+        @if(bench_force_band_layout) let mismatch = ctx.index == 1u;
+        @if(!bench_force_band_layout) let mismatch = false;
+        if mismatch || ctx.subgroup_size != 32u || ctx.num_subgroups*32u != WORKGROUP_SIZE ||
+                ctx.index != ctx.subgroup_id*32u+rank {
+            atomicStore(&band_rows,0u);
+        }
+        let rows = workgroupUniformLoad(&band_rows);
+        if rows != 0u {
+            portable = false;
+            lane = ctx.subgroup_id*32u + rank;
+            for (var first = 0u; first < rows; first += WORKGROUP_SIZE) {
+                let i = first+lane;
+                var band = 4u;
+                if i < rows && (atomicLoad(&buckets[512u+i/32u]) & (1u << (i%32u))) != 0u {
+                    band = band_for(i,a,r,ids,cuts);
+                }
+                for (var j=1u;j<4u;j++) {
+                    let mask = subgroupBallot(band == j).x;
+                    if rank == 0u && i < rows {
+                        atomicStore(&buckets[512u+i/32u+j*words],mask);
+                    }
+                }
+            }
+        }
+    }
+    if portable && n <= 4096u {
+        // Mark the three smaller bands beside the active set.
+        for (var i=lane;i<n;i+=WORKGROUP_SIZE) {
+            let index = 512u+i/32u;
+            let bit = 1u << (i%32u);
+            if (atomicLoad(&buckets[index]) & bit) == 0u { continue; }
+            let band = band_for(i,a,r,ids,cuts);
+            if band != 0u {
+                atomicOr(&buckets[index+band*words],bit);
+            }
+        }
+    }
+    workgroupBarrier();
+    return lane;
+}
+
 // Select the lane's next set bit, in source order. At every step
 // skip is relative to the beginning of block. Each lane walks the
 // bitmap once, independent of the number of queued faces.
@@ -201,6 +325,9 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
         }
         workgroupBarrier();
     }
+    @if(bench_face_bands)
+    let packed_lane = distribute_faces(out.faces_a,select(0u,out.faces_a+out.faces_b,out.status==SPLIT),pair,ids,cuts,ctx);
+    @if(!bench_face_bands) let packed_lane = ctx.index;
     var first = INVALID;
     @if(bench_width_hint || compact_first) var veto=0u;
     @if(retry_dense) var prefix = true;
@@ -224,14 +351,15 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
             }
         }
         @if(packed_split) var block = 0u;
-        @if(packed_split) var skip = ctx.index;
+        @if(packed_split) var skip = packed_lane;
         @if(packed_split) let bins = select(1024u,512u,queued);
         @if(!packed_split) let bins = 1024u;
-        for (var ordinal = ctx.index; ordinal < n; ordinal += WORKGROUP_SIZE) {
+        for (var ordinal = packed_lane; ordinal < n; ordinal += WORKGROUP_SIZE) {
             var i = ordinal;
             @if(packed_split)
             if queued {
-                i = next_cut(n,&block,&skip);
+                @if(bench_face_bands) { i = next_band(n,&block,&skip); }
+                @if(!bench_face_bands) { i = next_cut(n,&block,&skip); }
                 if i >= n { break; }
             }
             @if(bench_split_subset)
@@ -271,7 +399,9 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
                         else if over_width(side,face,r,ids,cuts) {veto=65536u;}
                     }
                     first = min(first,8u*i+f.status);
-                    break;
+                    // A later band can have an earlier source row.
+                    @if(bench_face_bands) { continue; }
+                    @if(!bench_face_bands) { break; }
                 }
             }
             if side == 0u { out.pieces_a += f.count; }

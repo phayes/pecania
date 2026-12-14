@@ -444,12 +444,32 @@ pub(super) fn measure_batches<const N: usize>(variants: &[&[&str]; N], mode: Mod
 #[test]
 #[ignore = "strict Metal, exercise the bitmap boundary at 128 lanes"]
 fn bitmap_limit() {
+    exercise_bitmap(&[], &[16384, 16385]);
+}
+
+#[test]
+#[ignore = "strict Metal, check band storage with a partial and a full last word"]
+fn bands_limit() {
+    for &i in &[1, 2, 4, 5] {
+        exercise_bitmap(BAND_FLAGS[i].1, &[4095, 4096, 4097, 16384, 16385]);
+    }
+    exercise_bitmap(
+        &[BAND_FLAGS[5].1, &["bench_force_band_layout"]].concat(),
+        &[4095, 4096],
+    );
+}
+
+fn exercise_bitmap(flags: &[&str], limits: &[u32]) {
     use workgroup::config::WorkgroupConfig;
-    let (d, q) = super::super::super::super::super::super::device();
+    let (d, q) = test_device(&[flags]);
     let code = app::shader_features(
         concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
         "kernels::prepared_corefine",
-        &["deferred_quality", "packed_split", "path_split"],
+        &[
+            &["deferred_quality", "packed_split", "path_split"][..],
+            flags,
+        ]
+        .concat(),
     );
     let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("row fallback"),
@@ -490,7 +510,7 @@ fn bitmap_limit() {
             u32::MAX,
         ],
     );
-    for n in [16384u32, 16385] {
+    for &n in limits {
         let mut desc = [0u32; 32];
         desc[2] = n - 1;
         desc[16 + 1] = n - 1;
@@ -500,6 +520,58 @@ fn bitmap_limit() {
             desc[offset + 15] = 1;
         }
         let surfaces = app::storage(&d, "descriptors", &desc);
+        if n == 4096 {
+            // 127 expensive A rows and the lone B row occupy the
+            // first 128 scheduled positions. Lane zero must still
+            // see the cheaper failure on A row zero after its own.
+            let mut ids = vec![[0u32, 0]];
+            for _ in 0..13 {
+                ids.extend((1..128).map(|i| [i, 0]));
+            }
+            let count = ids.len() as u32;
+            let mixed = app::storage(&d, "two bands", &ids);
+            let mut cut = [0u32; 124];
+            cut[120] = 1;
+            cut[121] = 5;
+            let unresolved = app::storage(&d, "faults", &cut.repeat(count as usize));
+            let many = app::storage(
+                &d,
+                "many",
+                &[
+                    0u32,
+                    1,
+                    1,
+                    1,
+                    2,
+                    count,
+                    0,
+                    count,
+                    150,
+                    150,
+                    150,
+                    count,
+                    0,
+                    0,
+                    0,
+                    u32::MAX,
+                ],
+            );
+            let pass = kernel.bind(&[
+                (0, &surfaces),
+                (1, &triangles),
+                (2, &features),
+                (3, &many),
+                (4, &mixed),
+                (5, &unresolved),
+                (6, &output),
+                (7, &report),
+            ]);
+            let mut e = d.create_command_encoder(&Default::default());
+            pass.encode(&mut e, 1);
+            let raw = app::finish(&d, &q, e, &[&report]);
+            assert_eq!(raw[4], 6);
+            assert_eq!(raw[9..13], [0, 0, 0, 3]);
+        }
         let candidate = app::storage(&d, "last rows", &[n - 2, 0]);
         for kind in [5u32, 1] {
             // unresolved, then empty in the same allocation

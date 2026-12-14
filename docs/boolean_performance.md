@@ -1437,3 +1437,104 @@ slot first and assert its success bit individually wherever full Fast
 succeeds. A forced bad stored turn on each of the four attempts on the
 31-corner face must leave a precision refusal on face 571, an empty
 row and two zero output counts.
+
+## Group cut faces by work within one workgroup
+
+The [CGAL study](boolean_corefinement_study.md) identifies the local
+work on one dense triangle. [Manifold](boolean_manifold_study.md)
+separates simple and complex contours and [Trueform](boolean_trueform_study.md)
+groups local replacements. Measure grouping the live rows before
+assigning lanes. This experiment still assigns one face per lane at
+a time. The separate question of cooperating on one face remains.
+
+The existing 512-word active set has room for three additional masks
+up to 4,096 faces. Estimate work either by counting occupied ranges
+in each row's bucket, including aliases, or by looking up actual
+nonempty cuts. Group rows with 13 or more, 7–12, 3–6 and 0–2,
+in that order. Derive the first group as the complement of the
+remaining three within the original active set. Above 4,096 rows
+keep the old schedule. Reordering rows requires continuing after a
+refusal to reduce the smallest source witness across **all** groups.
+
+The portable path sets bits by atomic OR. The subgroup version
+adds one workgroup scalar for uniform iteration bounds, with no
+other new workgroup arrays. When every subgroup is full and has
+32 lanes, use active rank from `subgroupExclusiveAdd`, as in Nibe,
+and one `subgroupBallot` per small group of rows. Rank zero publishes
+three words per block. Do not infer a subgroup lane from the local
+invocation index. See the [WGSL subgroup built-ins](https://www.w3.org/TR/WGSL/#subgroup-builtin-functions).
+Use the portable path on other layouts.
+
+`profile::bands_dense` reconstructed the hit counts and schedules
+from the ordered candidate and cut buffers. The locked pair had
+187 active rows in six blocks of 32, with 27 in the last block.
+At width 256 the measured device had eight full 32-lane subgroups
+in local invocation order. All three faces with 17–32 corners
+already occupied the same subgroup. The range estimate put all
+three in the second subgroup. The actual cut count placed all
+three in the first. The ordinal of face 571 changed from 29 to
+55 and 2 respectively, counting from zero. The four group sizes
+were 0/0/32/155 by range and 3/5/38/141 by cut count.
+
+| Schedule at 256 lanes, GPU ms | Whole split | Only 571 | Exclude 571 | Empty |
+|---|---:|---:|---:|---:|
+| Source order | 7.86 | 4.17 | 6.00 | 0.19 |
+| By range | 7.74 | 4.38 | 6.00 | 0.36 |
+| By cuts | 8.67 | 4.62 | 6.54 | 0.61 |
+| Source order with Nibe subgroups | 7.66 | 4.18 | 5.88 | 0.18 |
+| By range with ballots | 7.59 | 4.34 | 5.87 | 0.36 |
+| By cuts with ballots | 8.15 | 4.54 | 6.49 | 0.60 |
+
+Medians over two rotating blocks of eight. Every complete split
+matched the reference rows. `profile::parallel::bands_limit` checks
+the two bitmap transitions, including stale bytes and a partial
+last word. At 4,096 faces it also forces 128 expensive failures to
+precede the cheaper failure on row zero. Both schedules reported
+row zero.
+
+At 256 lanes the locked pair tests co-location only. No invocation
+gets a second affected row. Test queueing at 128 with the corpus.
+The following are the initial profile medians at width 256, in ms,
+with sums of the batch wall times at 128 averaged over two orders.
+Use 12 rotating samples for `profile::bands_profile`, two blocks of
+eight for `profile::fusion::bands_fused` and the usual 134 placements
+for `profile::bands_batches`. The first staged experiment passed the
+splitter flags through to the verifier and failed shader creation.
+Limit them to the packed splitter.
+
+| Schedule | Staged Fast | Fused Fast 1 / 4 | Fused Verified 1 / 4 | Compact batch | Wide batch |
+|---|---:|---:|---:|---:|---:|
+| Source order | 12.75 | 13.40 / 14.23 | 20.25 / 21.13 | 345 | 421 |
+| By range | 12.87 | 13.27 / 14.28 | 20.18 / 21.09 | 343 | 409 |
+| By cuts | 13.80 | 14.01 / 14.80 | 20.96 / 21.71 | 373 | 438 |
+| Source order with Nibe subgroups | 12.78 | 13.22 / 14.30 | 20.14 / 21.26 | 340 | 403 |
+| By range with ballots | 12.88 | 13.32 / 14.34 | 20.13 / 21.05 | 341 | 407 |
+| By cuts with ballots | 13.46 | 14.06 / 15.00 | 20.89 / 21.77 | 372 | 441 |
+
+All staged schedules matched active rows and refusals on the corpus
+and the additional 32 boxes. The latter took 3.14–3.40 ms compact
+and 3.34–3.51 wide across the six medians. Fused controls compared
+all four selections against the staged reference. The cost of
+grouping by cut count was consistent and the small differences with
+range estimates did not transfer reliably between configurations.
+Keep source order.
+
+In `profile::fusion::early::bands_selected`, A minus B took 6.22,
+6.19, 6.48, 6.35, 6.01 and 6.47 ms respectively over 16 timed runs
+per schedule. This isolated result for the single-operation experiment
+does not justify switching the full pipeline.
+
+The final diagnostic also checks the subgroup mapping against local
+indices, following Nibe. A mismatch anywhere, including the forced
+mismatch on one lane, takes the portable path. The ballot version
+uses one atomic word in place of the original scalar. For a count
+pass reserve half the 262,144 candidate reads per lane for the actual
+split. If twice the product of row count per lane (rounded up) and
+candidate count would exceed that budget, skip counting and leave
+the three additional masks empty. The range estimate does not scan
+any candidate rows.
+
+The guarded repeat matched the corpus and the forced fallback
+controls. Full split medians in the same order were 7.46, 7.54,
+8.20, 7.49, 7.61 and 8.10 ms. Thus even the small initial change
+from assigning ranges did not repeat on this pair.

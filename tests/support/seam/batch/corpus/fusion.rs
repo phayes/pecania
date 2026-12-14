@@ -335,6 +335,15 @@ fn candidate_tables() {
     );
 }
 
+#[test]
+#[ignore = "strict Metal, dense schedules in the caller's shader"]
+fn bands_fused() {
+    compare_fused(
+        "BANDS_FUSED",
+        BAND_FLAGS.map(|(tag, flags)| (256, tag, flags)),
+    );
+}
+
 fn compare_fused<const N: usize>(tag: &str, variants: [(u32, &str, &[&str]); N]) {
     let Some(root) = std::env::var_os("MOPMESH_CORPUS")
         .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))

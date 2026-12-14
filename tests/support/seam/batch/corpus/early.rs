@@ -146,13 +146,27 @@ fn selected(lab: &Lab, layout: SplitLayout, flags: &[&str]) -> Kernels {
     Kernels::with_features(lab, layout, true, 256, &features)
 }
 
+#[test]
+#[ignore = "strict Metal, cost-based scheduling during single-selection construction"]
+fn bands_selected() {
+    for (label, flags) in BAND_FLAGS {
+        let tag = format!("SELECTED_{label}");
+        let options = [RETRY, flags].concat();
+        compare_selected(&tag, &options);
+    }
+}
+
 fn compare_selected(tag: &str, flags: &[&str]) {
     let Some(root) = std::env::var_os("MOPMESH_CORPUS")
         .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
     else {
         return;
     };
-    let lab = device();
+    let lab = if flags.contains(&"subgroups") {
+        subgroup_device()
+    } else {
+        device()
+    };
     let layout = SplitLayout::Wide;
     let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
     let jobs = [PairJob::new(0, 1, 1, 1)];

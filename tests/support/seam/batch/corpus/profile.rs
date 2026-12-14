@@ -144,6 +144,15 @@ fn control(device: &wgpu::Device, layout: SplitLayout, mode: Mode, flags: &[&str
             let mut features = flags[1..].to_vec();
             if stage == "corefine" {
                 features.extend(["packed_split", "path_split"]);
+            } else {
+                // Verification also imports the split report. The
+                // schedule is only valid in the packed splitter.
+                features.retain(|f| {
+                    !matches!(
+                        *f,
+                        "bench_face_bands" | "bench_band_ballot" | "bench_band_count"
+                    )
+                });
             }
             if stage == "verify" {
                 features.push("local_links");
@@ -756,6 +765,18 @@ fn dense_variants(variants: &[(&str, &str, &[&str])]) -> Vec<u32> {
                         }
                     }
                     if name == "all" {
+                        if label == "proxy32" {
+                            let reports = read(&lab, &[cuts.reports()]);
+                            let ids = read(&lab, &[cuts.faces()]);
+                            let live = read(&lab, &[cuts.cuts()]);
+                            band_traffic(
+                                shapes[0].faces.len(),
+                                src.slots as usize,
+                                &raw,
+                                &ids[..2 * reports[5] as usize],
+                                &live,
+                            );
+                        }
                         assert!(
                             whole.get_or_insert_with(|| raw.clone()) == &raw,
                             "{label} full split"
@@ -1346,6 +1367,101 @@ fn candidate_limits() {
             }
         }
     }
+}
+
+// Reconstruct the schedules from the live ordered IDs outside the
+// timer. In the portable case these are consecutive blocks of 32
+// local invocations, not a claim about hardware subgroup placement.
+fn band_traffic(faces_a: usize, slots: usize, rows: &[u32], ids: &[u32], live: &[u32]) {
+    let n = rows.len() / slots;
+    let mut buckets = [0u32; 512];
+    let mut degree = vec![0u32; slots];
+    let mut active = vec![false; slots];
+    let width = ids.len() / 2;
+    let stride = width.div_ceil(32);
+    for (k, pair) in ids.as_chunks::<2>().0.iter().enumerate() {
+        let cut = &live[124 * k..][..124];
+        if cut[120] == 0 && cut[121] == 1 {
+            continue;
+        }
+        for i in [pair[0] as usize, faces_a + pair[1] as usize] {
+            active[i] = true;
+            degree[i] += u32::from(cut[120] != 0);
+            buckets[i % 512] |= 1 << (k / stride);
+        }
+    }
+    let mut order: Vec<_> = (0..slots).filter(|&i| active[i]).collect();
+    assert_eq!(order.len(), 187);
+    for policy in ["order", "proxy", "count"] {
+        let mut totals = [0; 4];
+        let band = |i: usize| {
+            let count = match policy {
+                "proxy" => buckets[i % 512].count_ones(),
+                "count" => degree[i],
+                _ => 13,
+            };
+            usize::from(count < 3) + usize::from(count < 7) + usize::from(count < 13)
+        };
+        order.sort_unstable_by_key(|&i| (band(i), i));
+        for &i in &order {
+            totals[band(i)] += 1;
+        }
+        let mut dense = Vec::new();
+        for group in order.chunks(32) {
+            dense.push(
+                group
+                    .iter()
+                    .filter(|&&i| rows[(i + 1) * n - 4] >= 17)
+                    .count(),
+            );
+        }
+        let i = order.iter().position(|&i| i == 571).unwrap();
+        println!("BAND_TRAFFIC,{policy},{totals:?},{dense:?},{i}");
+    }
+}
+
+const BAND_FLAGS: [(&str, &[&str]); 6] = [
+    ("order", &[]),
+    ("proxy", &["bench_face_bands"]),
+    ("count", &["bench_face_bands", "bench_band_count"]),
+    ("nibe", &["subgroups"]),
+    (
+        "proxy32",
+        &["subgroups", "bench_face_bands", "bench_band_ballot"],
+    ),
+    (
+        "count32",
+        &[
+            "subgroups",
+            "bench_face_bands",
+            "bench_band_ballot",
+            "bench_band_count",
+        ],
+    ),
+];
+
+#[test]
+#[ignore = "strict Metal, compare the dense face and complete split under each schedule"]
+fn bands_dense() {
+    dense_variants(&BAND_FLAGS.map(|(tag, flags)| (tag, "width256", flags)));
+}
+
+#[test]
+#[ignore = "strict Metal, schedules at fixed 256 lanes on the full pipeline"]
+fn bands_profile() {
+    let variants = BAND_FLAGS.map(|(_, f)| [&["collective256"][..], f].concat());
+    measure(
+        std::array::from_fn::<_, 6, _>(|i| (BAND_FLAGS[i].0, Mode::Fast, variants[i].as_slice())),
+        &[],
+        false,
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, audit schedules and witnesses through all 134 placements"]
+fn bands_batches() {
+    let variants = BAND_FLAGS.map(|(_, f)| [&["collective128"][..], f].concat());
+    parallel::measure_batches(&variants.each_ref().map(Vec::as_slice), Mode::Fast);
 }
 
 fn test_device(variants: &[&[&str]]) -> (wgpu::Device, wgpu::Queue) {
