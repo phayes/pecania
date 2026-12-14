@@ -835,3 +835,40 @@ each mode and use the full repair audit for correctness.
 | Packed records | 26.3 | 18.6 | 42.9 |
 | Native u16 | 6.3 | 16.7 | 12.2 |
 | Native f16 | 6.4 | 18.5 | 12.5 |
+
+## Packed previews and coarse boxes
+
+CGAL and Trueform filter orientation tests before using exact arithmetic.
+Manifold's polygon clipping checks visibility and winding at local
+vertices. Here [coarse rejection](boolean_turn_filter.md#packed-cells-and-coarse-rejection)
+uses a gap large enough to prove the full box test would also reject.
+Both the integer and half-precision filters rejected 1,013 of 2,556
+visited boundary edges on the bunny and teapot, including 443 of 664
+on face 571. Counts include partial walks before fallback and edges
+the rank and endpoint tests also remove. These are opportunities to skip a box check, not a count of
+avoided exact predicates.
+
+`profile::preview::previews` and `profile::preview::dense` use two
+blocks and 16 samples per variant, 256 lanes and fixed wide rows.
+The face column uses the isolated split replay. Medians in ms.
+
+| Variant | Fast one | Fast split | Face 571 | Verified one |
+|---|---:|---:|---:|---:|
+| Control | 13.75 | 7.83 | 4.23 | 20.06 |
+| Packed cells | 13.88 | 7.87 | 4.18 | 20.04 |
+| Integer boxes | 13.84 | 7.72 | 4.05 | — |
+| Half boxes | 13.77 | 7.83 | 4.06 | 19.90 |
+| Packed and half boxes | 13.94 | 7.70 | 4.07 | — |
+
+Keep the portable full cells and original box test. The filters had
+no repeatable end-to-end gain. Packing saved 128 logical bytes per
+wide face but required recomputing the initial truncated coordinates.
+
+At fixed width 128, `profile::preview::batches` matched all active
+records and refusals on both layouts across 134 placements. In table
+order, sums of two-run batch means for the split were 185.1, 185.5,
+185.8, 186.2 and 185.4 ms compact and 224.4, 224.3, 223.8, 225.1
+and 224.6 ms wide. Both audit variants checked every early rejection
+against the closed boxes. `profile::preview::limits` checks all
+32,768 coordinates and injects a wrong rejection at the inclusive
+two-unit boundary to test the detector.

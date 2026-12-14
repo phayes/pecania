@@ -118,8 +118,27 @@ public struct Graph {
 // arbitrary rational constructions to arrange without a rounded preview.
 public struct TurnGrid {
     enabled: bool,
-    xy: array<vec2i,VERTICES>,
+    @if(!bench_packed_preview) xy: array<vec2i,VERTICES>,
+    @if(bench_packed_preview) packed_xy: array<u32,VERTICES>,
+    @if(bench_gap_audit || bench_gap_check) stats: vec3u,
+    @if(bench_path_counts) path_counts: vec3u,
     x: array<f32,VERTICES>,
+}
+
+// Each final preview cell is in [0,32767] by construction. Pre-shift
+// coordinates can be much larger and are never packed.
+@if(bench_packed_preview)
+public fn pack_preview(q: vec2i) -> u32 {
+    return u32(q.x) | (u32(q.y) << 16u);
+}
+
+public fn preview(g: ptr<function,TurnGrid>, i: u32) -> vec2i {
+    @if(!bench_packed_preview)
+    return (*g).xy[i];
+    @if(bench_packed_preview) {
+        let w = (*g).packed_xy[i];
+        return vec2i(i32(w & 65535u),i32(w >> 16u));
+    }
 }
 
 // Lexicographic 3D order is common to every overlapping face. It
@@ -171,7 +190,7 @@ fn prepare(p: ptr<function,Patch>, g: ptr<function,Graph>, axis: u32,
                 let boundary = (*grid).enabled &&
                     ((*p).masks[i] | (*p).masks[j] | (*p).masks[k]) != 7u;
                 if (*grid).enabled && !boundary {
-                    s = certified_turn((*grid).xy[i],(*grid).xy[j],(*grid).xy[k]);
+                    s = certified_turn(preview(grid,i),preview(grid,j),preview(grid,k));
                 }
                 @if(bench_turn_audit) {
                     let exact = projected_turn((*p).exact[i],(*p).exact[j],(*p).exact[k],axis);

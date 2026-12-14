@@ -13,6 +13,8 @@ import super::cuts::{Cuts,linked,EDGE_ID};
 import super::arrangement::{Patch,Graph,TurnGrid,CutIndex,include_indexed,arrange_grid,repair,emit,VERTICES,PIECES};
 @if(path_split)
 import super::arrangement::Pieces;
+@if(bench_packed_preview)
+import super::arrangement::pack_preview;
 @if(path_split)
 import super::cut_paths::paths;
 @if(path_split && !bench_full_repair)
@@ -32,6 +34,16 @@ public const WEIGHTS = 5u;
 // Retiling reads the full graph's sign masks. The path repair uses
 // that same allocation for incident triangles instead.
 @if(path_split && bench_retile)
+const_assert false;
+
+// Diagnostics share one reserved word per face.
+@if((bench_gap_audit && bench_path_counts) || ((bench_gap_audit || bench_path_counts) &&
+    (bench_index_audit || bench_force_index || bench_paths_trace || bench_turn_audit ||
+     bench_thin_trace || bench_split_trace || bench_split_cost)))
+const_assert false;
+
+@if((bench_gap_audit || bench_gap_check) && (!path_split || bench_full_visibility ||
+    (!bench_half_visibility && !bench_integer_visibility)))
 const_assert false;
 
 // Isolate the logical index allocation in a benchmark limited to
@@ -230,13 +242,21 @@ public fn turn_grid(face: ptr<function,FaceSplit>, axis: u32, grid: ptr<function
     for (var i = 0u; i < (*face).vertices; i++) {
         let p = (*face).corners[i].position;
         let q = truncate_point(vec2f(p[x],p[y]),scale);
-        (*grid).xy[i] = q;
+        @if(!bench_packed_preview) { (*grid).xy[i] = q; }
         low = min(low,q);
         high = max(high,q);
     }
     let shift = cell_shift(high-low);
     for (var i = 0u; i < (*face).vertices; i++) {
-        (*grid).xy[i] = cell((*grid).xy[i],low,shift);
+        @if(!bench_packed_preview)
+        { (*grid).xy[i] = cell((*grid).xy[i],low,shift); }
+        @if(bench_packed_preview) {
+            // Recompute the large intermediate instead of keeping a
+            // second full-width array alive just for the conversion.
+            let p = (*face).corners[i].position;
+            let q = cell(truncate_point(vec2f(p[x],p[y]),scale),low,shift);
+            (*grid).packed_xy[i] = pack_preview(q);
+        }
     }
     (*grid).enabled = true;
 }
@@ -342,6 +362,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     { turn_grid(&out,axis,&cells); }
     @if(path_split) var direct: Pieces;
     @if(path_split) let ready = !shared_cell && paths(&p,&g,&cells,axis,sign,&direct);
+    @if(bench_gap_check) if cells.stats.z != 0u { return failed(BAD_CONSTRAINT); }
     @if(!path_split) let expected = arrange_grid(&p,axis,&g,&cells);
     @if(bench_paths_only) if !ready { return failed(BAD_CONSTRAINT); }
     @if(path_split && !bench_paths_only) var expected = 0u;
@@ -419,6 +440,15 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
             out.count = pieces.count;
             @if(bench_index_audit || bench_force_index)
             { out.reserved = g.repairs; }
+            @if(bench_gap_audit) {
+                if cells.stats.z != 0u || cells.stats.x > 65535u { return failed(BAD_CONSTRAINT); }
+                out.reserved = cells.stats.x | (cells.stats.y << 16u);
+            }
+            @if(bench_path_counts) {
+                let counts = cells.path_counts;
+                if any(counts > vec3u(16383u,511u,511u)) { return failed(BAD_CONSTRAINT); }
+                out.reserved = counts.x | (counts.y << 14u) | (counts.z << 23u);
+            }
             @if(bench_paths_trace)
             { out.reserved = u32(ready)*(1u+attempt); }
             @if(bench_turn_audit)

@@ -66,6 +66,27 @@ boundary, triangulation of a disk has 3n − 3 − b edges by Euler's
 formula. Once that many edges exist no further diagonal is admissible.
 Emission still checks triangle count, winding and every rounded child.
 
+## Packed cells and coarse rejection
+
+`profile::preview` tests a smaller storage format and a separate
+visibility filter. Neither changes the represented points, the
+caller tolerance or the predicates used to emit a rounded triangle.
+In the packed variant, compute extrema before narrowing. Recalculate
+the truncated point once the shifts are known. Both 15-bit cells then
+fit in one word, one coordinate in each half. Widen before subtracting.
+This takes 128 bytes for 32 previews in place of 256, excluding the
+x coordinates used for sorting.
+
+For the optional visibility filter, shift the nonnegative final cells
+right by four. All resulting integers and their differences are between
+−2047 and 2047. Thus both integer and binary16 subtraction are exact.
+Only a coarse gap of at least two cells can reject the edge. The
+smallest such gap in the original cells is 17, attained at the last
+index in one block and the first index two blocks later. This exceeds
+the two-cell uncertainty of the pair. Keep the original visibility
+tests otherwise. Test all 32,768 cell indices and compare every
+rejection with the full-width closed boxes on the corpus.
+
 ## Controls
 
 Use the [stage driver](boolean_performance.md#reproduce) with
@@ -82,6 +103,13 @@ The bunny and teapot requested 14,850 turns. Masks proved 606 zeros
 and the grid certified 14,162 signs, leaving 82 wide evaluations.
 The same placements matched all active records and the four selected
 meshes. The [quality and region checks](boolean_performance.md#correctness)
-were unchanged. These figures describe the current turn table. Recount
-when a triangulation algorithm changes the requests. Given this small
-remaining count, defer a wider floating-point tier and a Nibe API.
+were unchanged. These figures describe the general arrangement.
+
+The path walk with local diagonal repair requests 5,160 signs including
+repeated triples, partial walks before fallback and turns during repairs.
+Six are proved zeros by incidence and 173 reach the
+wide predicate. Face 571 alone requests 735 signs, two incidence zeros
+and 30 wide evaluations. Count these with `profile::preview::dense`.
+This changes the case for an intermediate filter. Try retaining the
+larger integer values already computed before the final shift before
+introducing a floating expansion or adding a Nibe API.

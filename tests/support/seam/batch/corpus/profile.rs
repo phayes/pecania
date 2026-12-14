@@ -11,6 +11,9 @@ mod parallel;
 #[path = "fusion.rs"]
 mod fusion;
 
+#[path = "preview.rs"]
+mod preview;
+
 #[path = "repair.rs"]
 mod repair;
 
@@ -675,7 +678,9 @@ fn dense_variants(variants: &[(&str, &str, &[&str])]) -> Vec<u32> {
             ("empty", 0x7fff_ffff),
         ];
         let force = flags.contains(&"bench_force_index");
-        let audit = force || flags.contains(&"bench_index_audit");
+        let gap = flags.contains(&"bench_gap_audit");
+        let turns = flags.contains(&"bench_path_counts");
+        let audit = force || gap || turns || flags.contains(&"bench_index_audit");
         for round in 0..if audit { 1 } else { 20 } {
             for j in 0..modes.len() {
                 let i = if round < 10 { j } else { modes.len() - 1 - j };
@@ -697,7 +702,41 @@ fn dense_variants(variants: &[(&str, &str, &[&str])]) -> Vec<u32> {
                 }
                 if round == 0 {
                     let mut raw = read(&lab, &[split.faces()]);
-                    if audit {
+                    if gap {
+                        let mut totals = [0; 2];
+                        for (i, r) in raw.chunks_exact_mut(stride).enumerate() {
+                            if r[stride - 2] != 1 {
+                                continue;
+                            }
+                            let w = r[stride - 1];
+                            let stats = [w & 65535, w >> 16];
+                            assert!(stats[1] <= stats[0]);
+                            totals[0] += stats[0];
+                            totals[1] += stats[1];
+                            if i == 571 {
+                                println!("GAP,{label},571,{stats:?}");
+                            }
+                            r[stride - 1] = 0;
+                        }
+                        println!("GAP,{label},{name},{totals:?}");
+                    }
+
+                    if turns {
+                        let mut totals = [0; 3];
+                        for (i, r) in raw.chunks_exact_mut(stride).enumerate() {
+                            let w = r[stride - 1];
+                            let stats = [w & 16383, (w >> 14) & 511, w >> 23];
+                            for (t, v) in totals.iter_mut().zip(stats) {
+                                *t += v;
+                            }
+                            if i == 571 {
+                                println!("REQUESTS,{label},571,{stats:?}");
+                            }
+                            r[stride - 1] = 0;
+                        }
+                        println!("REQUESTS,{label},{name},{totals:?}");
+                    }
+                    if force || flags.contains(&"bench_index_audit") {
                         let mut counts = [0u32; 3];
                         for r in raw.chunks_exact_mut(stride) {
                             let w = std::mem::take(&mut r[stride - 1]);
@@ -1030,7 +1069,7 @@ fn test_device(variants: &[&[&str]]) -> (wgpu::Device, wgpu::Queue) {
         if flags.contains(&"bench_native_links") {
             features |= wgpu::Features::SHADER_I16;
         }
-        if flags.contains(&"bench_half_links") {
+        if flags.contains(&"bench_half_links") || flags.contains(&"bench_half_visibility") {
             features |= wgpu::Features::SHADER_F16;
         }
     }

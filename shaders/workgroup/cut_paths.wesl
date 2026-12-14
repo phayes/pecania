@@ -2,13 +2,14 @@
 // and every cut path is traversed twice, in opposite directions.
 // Recover the original lexicographic diagonals without a table of
 // all triples. Any unsupported cell falls back to the full arrangement.
-import super::arrangement::{Patch,Graph,Pieces,TurnGrid,VERTICES,PIECES,order_points,quality};
+import super::arrangement::{Patch,Graph,Pieces,TurnGrid,VERTICES,PIECES,order_points,quality,preview};
 import super::turn_filter::certified_turn;
 @if(bench_trial_index)
 import super::repair_index::{Index,insert,erase,lookup};
 @if(bench_trial_index && !bench_paths_only)
 import super::arrangement::{arrange_grid,repair,emit};
 import super::rational::projected_turn;
+@if(bench_half_visibility) enable f16;
 
 struct Cell {
     axis: u32,
@@ -21,9 +22,14 @@ struct Cell {
 
 fn turn(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>, cell: ptr<function,Cell>,
         i: u32, j: u32, k: u32) -> i32 {
-    if ((*p).masks[i] | (*p).masks[j] | (*p).masks[k]) != 7u { return 0i; }
-    let fast = certified_turn((*grid).xy[i],(*grid).xy[j],(*grid).xy[k]);
+    @if(bench_path_counts) { (*grid).path_counts.x++; }
+    if ((*p).masks[i] | (*p).masks[j] | (*p).masks[k]) != 7u {
+        @if(bench_path_counts) { (*grid).path_counts.y++; }
+        return 0i;
+    }
+    let fast = certified_turn(preview(grid,i),preview(grid,j),preview(grid,k));
     if fast != 0i { return fast*(*cell).sign; }
+    @if(bench_path_counts) { (*grid).path_counts.z++; }
     let s = projected_turn((*p).exact[i],(*p).exact[j],(*p).exact[k],(*cell).axis);
     return s*(*cell).sign;
 }
@@ -31,6 +37,29 @@ fn turn(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>, cell: ptr<function
 fn after(bits: u32, i: u32) -> u32 {
     let high = bits & (0xfffffffeu << i);
     return firstTrailingBit(select(bits,high,high != 0u));
+}
+
+// Shift only nonnegative 15-bit cell indices. In half precision all
+// values and differences are integers between -2047 and 2047.
+// A gap of two coarse cells implies an original gap of at least 17.
+@if(bench_half_visibility || bench_integer_visibility)
+public fn coarse_gap(a: vec2i, b: vec2i, c: vec2i, d: vec2i) -> bool {
+    let x = min(a,b) >> vec2u(4u);
+    let y = max(c,d) >> vec2u(4u);
+    let u = min(c,d) >> vec2u(4u);
+    let v = max(a,b) >> vec2u(4u);
+    @if(bench_half_visibility) {
+        return any(vec2h(x)-vec2h(y) >= vec2h(2.0h)) || any(vec2h(u)-vec2h(v) >= vec2h(2.0h));
+    }
+    @if(!bench_half_visibility) {
+        return any(x-y >= vec2i(2i)) || any(u-v >= vec2i(2i));
+    }
+}
+
+@if(bench_gap_audit || bench_gap_check)
+public fn gap_stats(separated: bool, low: vec2i, high: vec2i, u: vec2i, v: vec2i) -> vec3u {
+    let overlap = all(min(u,v) <= high) && all(max(u,v) >= low);
+    return vec3u(1u,u32(separated),u32(separated && overlap));
 }
 
 // The pivot is the least vertex. Every collinear vertex before the
@@ -45,8 +74,8 @@ fn clear_segment(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<funct
                  cell: ptr<function,Cell>, bits: u32, pivot: u32, tip: u32) -> bool {
     let i = (*cell).ring[pivot];
     let j = (*cell).ring[tip];
-    let a = (*grid).xy[i];
-    let b = (*grid).xy[j];
+    let a = preview(grid,i);
+    let b = preview(grid,j);
     let low = min(a,b)-vec2i(2);
     let high = max(a,b)+vec2i(2);
     let rank = (*g).rank[j];
@@ -59,8 +88,15 @@ fn clear_segment(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<funct
         pos = after(bits,pos);
         if pos == pivot { return true; }
         let y = (*cell).ring[pos];
-        let u = (*grid).xy[x];
-        let v = (*grid).xy[y];
+        let u = preview(grid,x);
+        let v = preview(grid,y);
+        @if(bench_half_visibility || bench_integer_visibility) {
+            let separated = coarse_gap(a,b,u,v);
+            @if(bench_gap_audit || bench_gap_check) {
+                (*grid).stats += gap_stats(separated,low,high,u,v);
+            }
+            if separated { x = y; continue; }
+        }
         if x != j && y != j && min((*g).rank[x],(*g).rank[y]) < rank &&
            all(min(u,v) <= high) && all(max(u,v) >= low) {
             let sx = turn(p,grid,cell,i,j,x);
