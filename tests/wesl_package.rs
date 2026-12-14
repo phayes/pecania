@@ -131,8 +131,20 @@ fn caller_owned_booleans_link_with_both_layouts_and_verifiers() {
             compiler.options.features.set("linked_only", fast);
             compiler.options.features.set("local_links", local);
             compiler.options.features.set("subgroups", subgroups);
+            compiler.options.features.set("bench_retained_check", true);
+            let compiler = compiler.with_resolver(resolver);
+            if local {
+                let retained = compiler
+                    .compile_module(&"package::workgroup_retained".parse().unwrap())
+                    .unwrap()
+                    .to_string();
+                if subgroups {
+                    validate_with(&retained, naga::valid::Capabilities::SUBGROUP);
+                } else {
+                    validate(&retained);
+                }
+            }
             let compiled = compiler
-                .with_resolver(resolver)
                 .compile_module(&"package::workgroup_fused".parse().unwrap())
                 .unwrap();
             let source = compiled.to_string();

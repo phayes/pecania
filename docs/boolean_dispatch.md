@@ -141,3 +141,80 @@ may require a wider group to complete.
 
 The [timings](boolean_performance.md) compare the same resident
 operands and all four outputs. The fused route is opt-in.
+
+## Retain only changed rows
+
+If you expect several selections, call
+[`retain_pair`](../shaders/workgroup/sparse_pair.wesl) with the
+successful classification and live face and side arrays. The
+[example](../examples/shaders/workgroup_retained.wesl) can consume
+the result of `workgroup_fused` in a later dispatch. All lanes may
+also call directly after `prepare_pair` in the same shader. Use
+`fused_boolean`, the original split layout and the same workgroup
+and strict arithmetic rules as above.
+
+```wgsl
+let saved = retain_pair(i, jobs, pair.classification, &surfaces, &triangles,
+    &features, &faces, &sides, &directory, &scratch, ctx);
+let mesh = select_retained(i, jobs, saved, &surfaces, &triangles, &features,
+    &directory, selection, &origins, &scratch, &positions, &indices, &counts, ctx);
+```
+
+Bind equal disjoint ranges for each job. In addition to ordinary
+output storage, allocate one 80-byte `RetainedPair` per job and
+a directory of W words per job. A word is four bytes. Let F be the
+combined face capacity of the two input slots and N their live
+face count. The directory needs N words plus the sum of
+`1 + pieces + 9 * corners` over the changed source faces. A wide
+replacement takes at most 348 words, a compact one at most 260.
+The caller can set a smaller budget and retry. Allocate W + 3F
+atomic scratch words per job for either call. For a known directory
+size D, packing alone needs D + N scratch words and subsequent
+selection needs D + 3N. Scratch can be reused after each call.
+
+Only `saved.status == RETAINED` authorizes this snapshot. On
+`CAPACITY` read `saved.words` for the required directory size,
+check scratch and repeat from the same dense classification. Take
+the maximum over jobs. A capacity probe may use one directory word
+per job. It still inspects the live rows. On any failure disregard
+all directory contents for the slot. Do not use a report from a
+previous attempt. Calling selection on a failed snapshot yields
+no mesh. In the example, binding 19 reads the previous fused output.
+Bindings 20 and 21 hold the saved report and directory. Binding 22
+receives one 16-word output report per slot. Bindings 1–3 keep
+descriptors, triangles and features live. Binding 14 holds scratch.
+The retention call also reads 8 and 12. Subsequent selections use
+13 for origins, 15–17 for mesh output and 18 for the two-word
+`Selection` value.
+
+Keep the same report, directory, job index, job count, descriptors,
+captured triangles and features together until the last selection.
+Recapture invalidates the snapshot. Slot status, sizes and epochs
+are checked. The allocation identity and immutability of every
+input, including the directory itself, remain caller obligations.
+Release dense split and classification storage when the last dense
+consumer finishes. Keep source attributes for transfer. For an
+emitted origin and corner number 0–2, `retained_corner` returns
+the original pair of feature IDs, position and weights, applying
+the selected winding.
+
+Each original triangle must match the captured positions, IDs,
+basis weights, corner order and barrier flags before it can be
+implicit. Other rows retain all active corners, packed triangle
+indices and classifications. This includes rows cut only in the
+interior. Off-seam vertex identities use separate ranges on the
+two operands. Generated and sparse identities get a single
+representative from a collision-checked hash during packing.
+Selection uses an atomic minimum per identity and the same prefix
+order as the dense indexer. Repeated selections avoid rehashing
+every emitted corner. Compare each selected position with its
+representative before publishing. Packing checks all generated
+identities, including ones a particular selection might omit.
+The limit of 262,144 hash visits per lane applies to the pair in
+this path and to the selected corners in the dense path. Refusals
+can differ. On resource exhaustion the original dense pair is still
+available for selection if its storage was preserved.
+
+A packed snapshot reduces retained storage,
+with the original construction peak plus the packing buffers
+during the handoff.

@@ -991,3 +991,46 @@ Keep the ray policy in production. The timing improvement on the
 target is small and skipping unresolved rays can change refusal
 behavior. The experiment is available to measure discovery and
 propagation costs, with no extra workgroup allocation.
+
+## Smaller retained pair
+
+Trueform indexes replacements by original face. Manifold preserves
+source IDs across selection. CGAL separates patch classification
+from output construction. The optional
+[sparse snapshot](boolean_dispatch.md#retain-only-changed-rows)
+keeps unchanged faces in their prepared operands and assigns each
+vertex key a reusable identity. Only 187 of 2,150 source rows need
+explicit geometry. Retain 57,944 bytes of directory and payload plus
+an 80-byte report, compared with 4,773,272 bytes for the dense example.
+Both need descriptors. The sparse version also keeps 137,600 bytes of
+captured triangles and 68,800 bytes of features. Even charging both
+to retention, the comparison is 264,424 vs 4,773,272 bytes excluding
+descriptors. Output-independent packing needs the dense pair to stay
+live during the handoff.
+
+`profile::fusion::sparse::archive_cost` uses a separate submission
+for each operation after classification. The sizing pass is outside
+timing and the test allocates the reported size. With these buffers
+allocated, packing including readback took 0.55 ms (0.53–0.74).
+Both selectors allocate fresh output and indexing scratch and wait
+for a report. Scratch is 65,536 bytes dense and 83,744 sparse.
+Two blocks of nine measured samples per variant, rotating order
+then reversed, 256 lanes and 4,096 output slots per operation.
+
+| Additional selection | Dense ms | Sparse ms | Sparse range |
+|---|---:|---:|---:|
+| A minus B | 1.00 | 0.61 | 0.56–0.78 |
+| B minus A | 0.95 | 0.61 | 0.53–0.79 |
+| Union | 1.25 | 0.65 | 0.59–0.96 |
+| Intersection | 0.71 | 0.58 | 0.53–0.92 |
+
+The `archive_batches` test compared all four dense and sparse
+selections on both layouts, including every live position, index,
+origin and the eight words of each emitted corner donor. Of 134
+placements, 91 compact and 112 wide classifications succeeded. All
+other slots remained refused. The 32 box pairs also passed.
+`archive_guards` covers stale and swapped jobs, exact and undersized
+buffers, a failed neighbor slot, poisoned reuse, empty intersection
+and inadequate output capacity. A deliberately corrupted position
+at a shared off-seam vertex caused a stitch mismatch with empty
+output counts in both layouts.

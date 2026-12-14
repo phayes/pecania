@@ -4,6 +4,9 @@ use super::*;
 use std::time::Instant;
 use workgroup::config::WorkgroupConfig;
 
+#[path = "sparse.rs"]
+mod sparse;
+
 const RESULT: usize = 68;
 // Confirm the actual mapping before interpreting timings. Neither the
 // caller nor the library requires this layout on other devices.

@@ -946,7 +946,7 @@ pub(super) fn link_example(name: &str, read_only: bool) -> String {
     }
     let mut compiler = wesl::Compiler::default();
     compiler.options.features.set("mesh_read_only", read_only);
-    if name == "workgroup_fused" {
+    if matches!(name, "workgroup_fused" | "workgroup_retained") {
         for feature in [
             "fused_boolean",
             "deferred_quality",

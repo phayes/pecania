@@ -1166,6 +1166,8 @@ fn flat_export_wgsl() {
     write("flat_projection.wgsl", &link_test_shader("flat_projection"));
     write("flat_contact.wgsl", &link_test_shader("flat_contact"));
     write("flat_cuts.wgsl", &link_test_shader("flat_cuts"));
+    write("flat_preview.wgsl", &link_test_shader("flat_preview"));
+    write("flat_repair.wgsl", &link_test_shader("flat_repair"));
     write("flat_tolerance.wgsl", &link_test_shader("flat_tolerance"));
     write("flat_field.wgsl", &link_test_shader("flat_field"));
     write(
@@ -1205,6 +1207,7 @@ fn flat_export_wgsl() {
         ("workgroup_curves", false),
         ("workgroup_boolean", false),
         ("workgroup_fused", false),
+        ("workgroup_retained", false),
         ("workgroup_indexed", false),
         ("workgroup_mesh_checks", false),
         ("workgroup_sign_comparison", false),
@@ -1249,6 +1252,21 @@ pub(crate) fn link_test_shader(name: &str) -> String {
         resolver.add_package(package);
     }
     let mut compiler = wesl::Compiler::default();
+    // Export portable variants. The Metal tests additionally cover
+    // native narrow storage and half-precision arithmetic.
+    if name == "flat_preview" {
+        for f in [
+            "bench_packed_preview",
+            "bench_integer_visibility",
+            "bench_gap_check",
+            "path_split",
+        ] {
+            compiler.options.features.set(f, true);
+        }
+    }
+    if name == "flat_repair" {
+        compiler.options.features.set("bench_membership", true);
+    }
     if matches!(
         name,
         "flat_normal_jobs" | "flat_fan_cache" | "flat_prepared_bench"
