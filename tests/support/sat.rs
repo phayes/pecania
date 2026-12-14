@@ -5,6 +5,9 @@ use super::pairs::Shape;
 #[cfg(feature = "workgroup-bench")]
 #[path = "audit.rs"]
 pub mod audit;
+#[cfg(feature = "workgroup-bench")]
+#[path = "cut_rings.rs"]
+pub mod cut_rings;
 type Vec3 = [i128; 3];
 type Tri = [Vec3; 3];
 fn sub(a: Vec3, b: Vec3) -> Vec3 {

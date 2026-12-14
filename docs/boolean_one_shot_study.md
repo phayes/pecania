@@ -252,3 +252,54 @@ one-shot configuration only where the complete path itself succeeds.
 This study changes neither the default effort nor the validation
 contract. See the [dispatcher criteria](boolean_dispatch.md#when-a-single-operation-is-known)
 for the remaining API and performance gates.
+
+## How much does selecting before triangulation buy on large faces?
+
+Manifold can discard a loop before filling it. CGAL's local
+triangulation can handle domains with additional constrained
+boundaries. Trueform retains the subdivision of a changed source
+face across selections. Compare the storage each strategy would need
+for a [simple ring walk](../shaders/workgroup/cut_paths.wesl).
+
+Run `corpus::trace::ring_widths` with the same prepared corpus.
+The [integer reconstruction](../tests/support/cut_rings.rs)
+starts from the input vertices. It identifies proper edge crossings
+by plane signs, connects incident segments by source edge and
+opposite face, and orders boundary hits using exact positive
+fractions. Walk forward along a triangle edge and across the cut
+to the next boundary. The sign before entering the cut determines
+which side of the opposite solid this ring belongs to. Check
+that every subsequent vote in the ring agrees. Remaining closed
+contours need a different walk. This is a size study on transverse
+inputs. It does not move vertices or emit any triangles.
+
+The 40 wide overflows again affected 19 pairs. Seven faces in four
+pairs contained a closed interior contour. On Holder and Roller, Z
+the original face had **three boundary corners and an interior loop
+of 76 vertices**. On Cable and Holder, Z the largest source face had
+107 corners and five rings. Its largest outside ring had 49 vertices
+and the largest inside had 104. The original bunny face 571 had
+three rings, up to 31 outside and 19 inside.
+
+The table counts pairs among the 19 where **all** oversized faces
+fit the stated ring limit. Exclude a pair if any oversized face
+has an interior contour. Columns for single selections charge only
+their retained rings. Smaller source faces stay on the ordinary
+splitter. The initial gathering step would still need to hold all
+the keys, including the ones in discarded rings.
+
+| Corners per ring | Both sides | A minus B | B minus A | Intersection | Union |
+|---|---:|---:|---:|---:|---:|
+| 32 | 3 | 5 | 8 | 5 | 8 |
+| 48 | 8 | 11 | 11 | 11 | 11 |
+| 64 | 13 | 13 | 15 | 13 | 15 |
+| 80 | 14 | 14 | 15 | 14 | 15 |
+| 112 | 15 | 15 | 15 | 15 | 15 |
+
+Choosing a single operation gives **26 of 76** requests that would
+fit 32-corner rings with an enlarged key store. A 64-corner walk
+would fit **56 of 76**. These are storage opportunities only. A
+practical extension needs an overflow key store, a way to connect
+inner boundaries, and explicit checks of each new diagonal after
+rounding. Even the largest ring budget here leaves 16 requests
+outside this walk.

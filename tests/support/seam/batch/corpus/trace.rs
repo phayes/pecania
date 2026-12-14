@@ -293,3 +293,70 @@ fn candidate_blocks() {
         }
     });
 }
+
+#[test]
+#[ignore = "opt-in corpus, exact transverse ring sizes before f32 export"]
+fn ring_widths() {
+    if std::env::var_os("MOPMESH_CORPUS").is_none() {
+        return;
+    }
+    let cases = super::differences::corpus_cases();
+    assert_eq!(cases.len(), 134);
+    let data = cases
+        .iter()
+        .map(|(name, meshes, _)| {
+            let faces = sat::cut_rings::inspect(meshes);
+            for f in &faces {
+                println!(
+                    "RING_SIZE,{name},{},{},{},{},{},{},{},{:?}",
+                    f.side, f.row, f.width, f.boundary, f.rings, f.peak[0], f.peak[1], f.islands
+                );
+            }
+            faces
+        })
+        .collect::<Vec<_>>();
+    for (original, total, placements, closed) in [(24, 105, 41, 9), (32, 40, 19, 7)] {
+        let oversized = data
+            .iter()
+            .map(|batch| {
+                batch
+                    .iter()
+                    .filter(|f| f.width > original)
+                    .collect::<Vec<_>>()
+            })
+            .filter(|batch| !batch.is_empty())
+            .collect::<Vec<_>>();
+        assert_eq!(oversized.len(), placements);
+        assert_eq!(oversized.iter().map(Vec::len).sum::<usize>(), total);
+        assert_eq!(
+            oversized
+                .iter()
+                .flatten()
+                .filter(|f| !f.islands.is_empty())
+                .count(),
+            closed
+        );
+        for bound in [24, 32, 48, 64, 80, 112] {
+            let mut complete = 0;
+            let mut single = [0; 4];
+            for rows in &oversized {
+                if rows.iter().any(|f| !f.islands.is_empty()) {
+                    continue;
+                }
+                complete += usize::from(rows.iter().all(|f| f.peak.iter().all(|&n| n <= bound)));
+                for (count, inside) in single.iter_mut().zip([
+                    [false, true],
+                    [true, false],
+                    [true, true],
+                    [false, false],
+                ]) {
+                    *count += usize::from(
+                        rows.iter()
+                            .all(|f| f.peak[usize::from(inside[f.side])] <= bound),
+                    );
+                }
+            }
+            println!("RING_FIT,{original},{bound},{placements},{complete},{single:?}");
+        }
+    }
+}
