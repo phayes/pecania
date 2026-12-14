@@ -3016,3 +3016,53 @@ near differences. The full public selection comparison passed on
 134 placements in both layouts. The 58 focused regressions, 299
 Niffer tests, 50 library tests and seven shader package tests passed.
 Tint accepted 169 flat exports and 25 function exports.
+
+## Check one-shot coverage against ranked Fast
+
+Manifold propagates the winding of original components, CGAL chooses
+oriented patches of the complete split and Trueform retains classified
+cells across operations. Compare the component experiment against
+today's ranked Fast split. The [earlier comparison](#classify-unseeded-shells-in-one-shot-experiments)
+used lexicographic Fast, which had four fewer successes in wide storage.
+
+`profile::fusion::early::ranked_coverage` uses the complete fused
+Fast algorithm with ranked ears, boundary order, fine cut ranges
+and local links. Use one small one-shot workspace per slot with a
+single side per row, cached rounding, the same boundary ordering,
+ear priority and repair. Compare seeded selection with and without
+component probes. Every case uses 256 lanes. Repeat with subgroups
+for both one-shot variants against the same portable control.
+
+Across 134 placements × four choices in each layout, including
+quality failures, the counts with probes were as follows.
+
+| Layout | Both emitted | Fast alone | One-shot alone | Neither | Seeded matches without probes |
+|---|---:|---:|---:|---:|---:|
+| Compact | 320 | 44 | 4 | 168 | 300 |
+| Wide | 388 | 64 | 4 | 80 | 368 |
+
+Both workgroup variants agreed on coverage. All 128 box operations
+also matched. On common outputs the seven checks lost no passing
+flags. The position sets, source corners and weights, oriented
+cell boundaries, untouched labels and indexed counts matched.
+Interior diagonals can change. Of the Fast-only operations, 24 in
+each layout failed one-shot classification. The other 20 compact
+and 40 wide attempts failed the restricted path walk or constraint
+collection. None of those failures published counts. Full Fast
+passed all seven checks on 38 of the 44 compact misses and 45
+of the 64 wide misses. Recovery matters even for callers who
+require the full set of output checks.
+
+All four additional one-shot outputs in either layout came from
+`teapot,blub,3,y`. Full Fast refused with a precision failure on
+row 1986. They passed the independent contact audit and all 792 far
+probes, but failed the frame quality check. There were 29 near
+differences in 792 samples in each layout. They cannot count as
+additional quality successes. Across all emitted one-shot results
+214 compact and 242 wide passed all seven checks. The remaining
+110 compact and 150 wide failed only quality.
+
+The [production decision](boolean_dispatch.md#when-a-single-operation-is-known)
+needs both a guard on apparent successes and recovery on refusals.
+Measure their cost on the same workloads. The primitive cannot stand
+in for a reusable classification or a pair-wide contact verdict.

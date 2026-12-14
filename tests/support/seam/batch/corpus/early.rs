@@ -388,12 +388,47 @@ const PROBE_COUNT: usize = 32 + 9;
 const PROBE_TESTS: usize = 32 + 12;
 
 fn selected_batches(tag: &str, flags: &[&str]) {
+    selection_coverage(tag, flags, BooleanTriangulation::Lexicographic);
+}
+
+// Compare the actual small one-shot workspace with the current
+// complete Fast schedule. Track both the unseeded recovery and
+// the plain, seeded-only algorithm on the same resident operands.
+#[test]
+#[ignore = "strict Metal, one-shot coverage against the ranked Fast schedule"]
+fn ranked_coverage() {
+    for (tag, extra) in [
+        ("GATE_PORTABLE", &[][..]),
+        ("GATE_SUBGROUP", &["subgroups"][..]),
+    ] {
+        let flags = [
+            RETRY,
+            &[
+                "fine_cut_ranges",
+                "boundary_order",
+                "bench_cache_rounding",
+                "bench_row_sides",
+                "bench_unseeded",
+                "bench_gap_labels",
+            ],
+            extra,
+        ]
+        .concat();
+        selection_coverage(tag, &flags, BooleanTriangulation::Ranked);
+    }
+}
+
+fn selection_coverage(tag: &str, flags: &[&str], order: BooleanTriangulation) {
     use super::super::super::super::differences::{corpus_cases, for_batches};
     if std::env::var_os("MOPMESH_CORPUS").is_none() {
         return;
     }
     let cases = corpus_cases();
-    let lab = device();
+    let lab = if flags.contains(&"subgroups") {
+        subgroup_device()
+    } else {
+        device()
+    };
     for layout in [SplitLayout::Compact, SplitLayout::Wide] {
         let early = selected(&lab, layout, flags);
         let original = flags.contains(&"bench_ear_retry").then(|| {
@@ -408,7 +443,25 @@ fn selected_batches(tag: &str, flags: &[&str]) {
                 selected(&lab, layout, &[])
             }
         });
-        let full = Kernels::new(&lab, layout, true, 256);
+        let ranked = matches!(order, BooleanTriangulation::Ranked);
+        let full = if ranked {
+            Kernels::with_features(
+                &lab,
+                layout,
+                true,
+                256,
+                &[
+                    "local_links",
+                    "fine_cut_ranges",
+                    "ranked_ears",
+                    "boundary_order",
+                ],
+            )
+        } else {
+            Kernels::new(&lab, layout, true, 256)
+        };
+        // Low bits indicate seeded, with probes and full respectively.
+        let mut coverage = [[0u32; 8]; 2];
         let mut summary = [[0u32; 10]; 4];
         let stride = layout.face_bytes() as usize / 4;
         for_batches(&cases, |id, chunk, boxes, shapes, jobs| {
@@ -416,7 +469,7 @@ fn selected_batches(tag: &str, flags: &[&str]) {
             src.candidates = chunk.iter().map(|c| c.2).max().unwrap();
             let cap = src.slots + 4096;
             let dense = Pair::new(&lab, &src, &jobs, layout);
-            let test = Pair::new(&lab, &src, &jobs, layout);
+            let test = Pair::allocate(&lab, &src, &jobs, layout, early.row_sides);
             let mut saved = None;
             for (k, op) in OPS.into_iter().enumerate() {
                 let control = original.as_ref().map(|kernel| {
@@ -450,6 +503,41 @@ fn selected_batches(tag: &str, flags: &[&str]) {
                     if let Some(previous) = &control {
                         let prior = &previous[RESULT * i..][..RESULT];
                         assert_eq!(&prior[..4], &jobs[i].words());
+                        if ranked {
+                            let seeded = prior[53] == 2;
+                            let mask = usize::from(seeded)
+                                + 2 * usize::from(ok)
+                                + 4 * usize::from(admitted);
+                            coverage[usize::from(boxes)][mask] += 1;
+                            if boxes {
+                                assert_eq!(mask, 7);
+                            }
+                            if ok && !admitted {
+                                // Do not count these as gains. The discarded side
+                                // prevented a complete stored triangulation.
+                                assert_eq!(chunk[i].0, "teapot,blub,3,y");
+                                assert_eq!([d[20], d[27], d[28]], [6, 1986, 4]);
+                                assert_eq!(check[i].failed, Checks::QUALITY);
+                            }
+                            if mask != 0 && mask != 7 {
+                                println!(
+                                    "GATE_CASE,{tag},{layout:?},{op:?},{mask},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                                    d[20],
+                                    d[27],
+                                    d[28],
+                                    d[36],
+                                    r[20],
+                                    r[27],
+                                    r[28],
+                                    r[36],
+                                    prior[20],
+                                    prior[36],
+                                    baseline[i].passed().bits(),
+                                    check[i].passed().bits(),
+                                    chunk[i].0
+                                );
+                            }
+                        }
                         if flags.contains(&"bench_unseeded") {
                             assert!(
                                 ok || prior[53] != 2,
@@ -563,7 +651,11 @@ fn selected_batches(tag: &str, flags: &[&str]) {
                     for j in first..end {
                         if faces[(j + 1) * stride - 3] == 1 {
                             let v = j * layout.pieces() as usize;
-                            assert_eq!(sides[v], votes[v], "{layout:?} {id} {op:?} {i} row {j}");
+                            assert_eq!(
+                                sides[v],
+                                votes[if early.row_sides { j } else { v }],
+                                "{layout:?} {id} {op:?} {i} row {j}"
+                            );
                         }
                     }
                     let positions = |data: &[u32]| {
@@ -582,6 +674,16 @@ fn selected_batches(tag: &str, flags: &[&str]) {
             }
             println!("{tag},{layout:?},{id},{boxes},{summary:?}");
         });
+        if ranked {
+            println!("GATE_TOTAL,{tag},{layout:?},{coverage:?}");
+            assert_eq!(coverage[0].iter().sum::<u32>(), 4 * cases.len() as u32);
+            assert_eq!(coverage[1][7], 128);
+            let expected = match layout {
+                SplitLayout::Compact => [168, 0, 0, 4, 44, 0, 20, 300],
+                SplitLayout::Wide => [80, 0, 0, 4, 64, 0, 20, 368],
+            };
+            assert_eq!(coverage[0], expected, "{tag} {layout:?}");
+        }
         for s in summary {
             // Refuse any loss of a previously positive verdict.
             // Some outputs fail the separate frame quality test.

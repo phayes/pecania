@@ -18,6 +18,49 @@ records the staged passes and returns one `PreparedPair` for multiple
 Keep the staged path for XOR, tolerance cleanup, early seam matching,
 adaptive retry and devices with fewer bindings.
 
+## When a single operation is known
+
+A one-dispatch call to `mesh_boolean` already works. It builds both
+sides of the subdivision, verifies or links them, and can return a
+reusable classification. The [one-shot experiment](boolean_performance.md#store-a-single-choice-per-original-row)
+uses a different algorithm. It walks the boundaries of both sides but
+triangulates just the requested cells. A result from that experiment
+cannot be reused or treated as `Linked`.
+
+The first production candidate is a direct Fast call with one indexed
+result, ranked ears, no optional cleanup and ordinary transverse cuts.
+Keep `encode_pair`, `prepare_pair` and the existing `mesh_boolean`
+contract reusable. A caller requesting Verified needs contact evidence
+even for omitted cells. A final solid check alone cannot establish
+[region agreement](boolean_design.md#check-the-intended-region).
+Keep the default effort on compact Verified.
+
+The [coverage comparison](boolean_performance.md#check-one-shot-coverage-against-ranked-fast)
+shows why both successful and refused attempts need scrutiny.
+Four checks should precede automatic dispatch.
+
+1. Require the same current input evidence and epochs. Prove that the
+   surviving source edges close with one reversed neighbor and the
+   cut marks agree. Check construction keys, rounded positions,
+   orientation, [crossing order](corefinement.md) and directed votes.
+   Justify any omitted test that can affect the surviving region.
+2. Route unsupported geometry, ambiguous components or a failed proof
+   to the complete path before publishing a result. Reuse intact cuts
+   only if they match the original request. A short or failed slot
+   leaves zero live counts and the correct diagnostic. Keep the
+   fallback in the caller's workgroup for a single-dispatch guarantee.
+   Measure the space needed for both paths.
+3. Compare the actual dispatcher with ranked Fast using both layouts,
+   all four operations, near-contact adversaries and the repeated-cut
+   chains. Check winding, contacts, region probes, donor attributes,
+   all seven validation flags and refusal witnesses. Account for any
+   new success as well as a lost one.
+4. Charge the guards, allocation and fallback to the end-to-end cost.
+   Measure common jobs, worst-case retries and mixed batches with
+   portable collectives and supported subgroups. Use the
+   [promotion criteria](roadmap_boolean_corefinement.md#38h-integration-and-promotion)
+   to decide which workloads benefit.
+
 ## Call inside your own shader
 
 Link [the fusion module](../shaders/workgroup/fusion.wesl) with
