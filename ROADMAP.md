@@ -1,6 +1,6 @@
 # Implementation roadmap
 
-Updated 13 December 2026. This is the delivery checklist. A check marks
+Updated 14 December 2026. This is the delivery checklist. A check marks
 completion within the stated coverage. Production readiness has separate
 [acceptance gates](#acceptance-gates).
 
@@ -11,7 +11,7 @@ completion within the stated coverage. Production readiness has separate
 | [Workgroup algorithms and tools](#phase-35-workgroup-algorithms-and-tools) | Geometry, analysis, smoothing, simplification and remeshing |
 | [Prepared geometry, direct mesh Booleans and SDFs](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs) | Spatial queries, triangle cuts and field extraction |
 | [Boolean effort and optional validation](#phase-37-boolean-effort-and-optional-validation) | Tune construction cost and geometric drift, then choose which mesh properties to check |
-| [Faster direct mesh Booleans](#phase-38-faster-direct-mesh-booleans) | Carry connectivity through the cut, triangulate locally and evaluate wider predicates in Nibe |
+| [Faster direct mesh Booleans](#phase-38-faster-direct-mesh-booleans) | Production Fast, the 3.5 ms target, rejected experiments and next measurements |
 | [Workgroup API milestones](#workgroup-api-milestones) | Completed steps and independent consumer tests |
 | [API design and consumer examples](docs/api_design.md) | Aspirational code that may change as we implement it |
 | [README](README.md) | Implemented APIs, runnable examples and buffer contracts |
@@ -49,87 +49,29 @@ writing a shader. Both paths use the same public WESL functions. The
 
 ## What I'd like to do next
 
-**Next is [Phase 3.8, faster direct mesh Booleans](#phase-38-faster-direct-mesh-booleans).**
-The goal is to **beat CGAL on a single Boolean**. On the
-[bunny and teapot](docs/boolean_corefinement_study.md),
-finding the intersections took 3 ms. Splitting faces, finding neighbors
-and classifying fragments took 184 ms. Start by measuring the work on
-live fragments and reconstructing links from source adjacency. Keep one
-workgroup per pair or output per stage through this redesign.
+**Continue [Phase 3.8](#phase-38-faster-direct-mesh-booleans) on the production
+Fast path.** One warm bunny minus teapot subtraction took **5.44 ms** with
+fresh storage and attribute donors on the M1 Max. The [3.5 ms target](docs/roadmap_boolean_corefinement.md#beating-cgal)
+is still open. The first priority is to find where the remaining time
+goes on this path, including the time spent recovering difficult cuts.
 
-**Booleans target practical [GPU precision](docs/boolean_precision.md).**
-Zero requests no extra cleanup. Phase 3.8 allows consistent local
-repairs at `f32` resolution, including removal of tiny gaps or slivers.
+1. Profile direct success, early routing and late recovery from the same
+   cuts. Separate GPU time from allocation, submission and report readback.
+2. [Repeat mixed batches](docs/roadmap_boolean_corefinement.md#measure-mixed-batch-latency-and-sustained-throughput)
+   with the public workspace. Compare latency through the final report
+   and sustained throughput. Measure four selections from a retained pair
+   separately.
+3. Check region fidelity, projection quality and recapture before changing
+   [working precision](docs/boolean_precision.md). Keep the portable
+   workgroup path and the independent checks in Verified.
 
-**Phase 3.7 is complete on Metal.** Retain its caller controls for
-[construction](docs/mesh_booleans.md) and [optional validation](docs/mesh_validation.md).
-Measure both Fast and the default policy with independent contact checks.
-Use the [3.8 results at Checkpoint B](docs/refactor_plan.md#checkpoint-b-choose-the-first-device-workload)
-before considering device-wide edits.
+Use [Checkpoint B](#checkpoint-b) to decide whether one connected mesh
+needs multiple writer workgroups. Phase 4 remains paused after G2.
+[Second-backend testing](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
+still needs hardware. The [detailed checklist](#refactor-phases) records
+earlier results and the remaining remeshing work.
 
-**Phases 3.5a and 3.5b are complete on Metal. Phase 3.5c has a working uniform remesher.**
-The [serial 3D simplification reference](docs/surface_simplification.md)
-covers an odd face target, a folded strip with a seam and fully
-protected meshes. The [GPU cost comparison](docs/surface_simplification.md#scoring-endpoints-in-wesl)
-checks repeated merges. The [single-winner GPU control](docs/surface_simplification.md#one-gpu-winner-per-mesh)
-checks greedy selection, including [near ties](docs/surface_simplification.md#use-the-rust-pass). [Compatible edits](docs/surface_simplification.md#concurrent-edits-in-one-workgroup)
-reduced the number of rounds. [Matched face counts](docs/simplification_comparison.md)
-show a speed gain and a local error tradeoff. A [WESL application](tests/shaders/flat_greedy.wesl)
-sets pins and budgets on the GPU. A [Rust application](examples/simplify_surface.rs)
-preserves a road and refreshes normals in the same submission. A [bounded point query](docs/projection.md)
-checks projection onto the original triangles. The [WESL mesh pass](docs/projection.md#project-a-whole-mesh-in-wesl)
-publishes only complete meshes. [Rust callers](docs/projection.md#reuse-a-surface-from-rust)
-can reuse a capture across edits. The [serial remesher](docs/uniform_remeshing.md)
-measures shape loss in both directions. The [GPU selector](docs/uniform_remeshing.md#select-one-edit-in-wesl)
-chooses an edit per mesh. A [topology trial](docs/uniform_remeshing.md#apply-a-topology-trial-in-wesl)
-carries protected geometry through compaction. The [motion pass](docs/uniform_remeshing.md#evaluate-projected-motion-in-wesl)
-relaxes and projects a trial and checks both directions of surface error.
-The [numerical contract](docs/numerical_contract.md) now covers the Metal
-compiler settings and predicate limits. The [bounded loop](docs/uniform_remeshing.md#run-from-rust)
-publishes the last accepted round, reports remaining violations and
-supports [growth and retry](examples/remesh_surface.rs). Phase 3.6a
-adds [prepared point queries](docs/prepared_geometry.md#query-a-snapshot)
-using that same capture. A broader verification sweep remains open.
-The [smoothing comparison](docs/smoothing_comparison.md)
-showed why a local quality check matters even when aggregate error improves.
-[Phases 3.6a–m](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
-are complete on Metal. [Two nine-cut tests](docs/repeated_booleans.md)
-use the published boundary at each step. [Measurements](docs/boolean_benchmarks.md)
-show the cost of single-part cuts, independent batches and validation.
-[3.6i](docs/boolean_verification.md) cut the 64-sided bore from about
-1.27 s to 0.24 s on an M1 Max with one workgroup per pair and exact
-predicates. [3.6j](docs/boolean_seams.md) compared indexed verification,
-alignment, welding and seam simplification. [3.6k](docs/boolean_matching.md)
-matches complete crossing loops before cutting and falls back per pair.
-[Protected cleanup](docs/boolean_cleanup.md) can also edit a selected
-boundary before final validation. [3.6l](docs/boolean_rounds.md) found
-that longer intervals recovered more complete seams in one pass.
-A [validation trial](docs/boolean_rounds.md#is-reducing-that-count-the-first-priority)
-saved 41% of total time on one dense mixed job by widening self-contact
-and orientation checks from 64 to 256 lanes within one workgroup.
-The [production default](docs/boolean_validation.md) now chooses 64,
-128 or 256 lanes based on face capacity, mesh count and device limits.
-In the [fragment verification experiments](docs/fragment_verification.md),
-testing each fragment pair for contact once and querying the prepared
-BVHs reduced total time on the dense mixed seam by 30%. Smaller cuts
-often ran fastest with a scan and one contact test per fragment pair.
-The public verifier shares the exact contact test while retaining
-both directions for topology checks. It scans by default and offers
-[adaptive traversal](docs/boolean_adaptive.md) for spatially ordered inputs.
-[3.6m](docs/boolean_whole.md) compared whole-boundary refinement and
-zippering. The [combined experiment](docs/boolean_combined.md) welded
-16 of 18 pairs with a wider search, consistent boundary selection
-and the original motion limit. [Independent boundary choices](docs/boolean_strips.md)
-and partial welding then handled 20 of 22 pairs with at least one
-certified weld. The public matcher now uses independent boundaries
-and improved spacing. [Shared verification](docs/boolean_shared.md)
-runs known full cuts alongside residual cuts. Partial welding remains
-experimental because a collision can still require a second expensive
-pass. At Checkpoint B, include recapture
-and output checks when comparing the remaining bottlenecks with
-device workloads. The
-[second-backend benchmark](#refactor-phase-0--foundations-done-except-04-which-needs-hardware)
-still needs hardware.
+### Delivery order
 
 | Order | Work | Evidence to take forward |
 |---|---|---|
@@ -137,7 +79,7 @@ still needs hardware.
 | 2 | [Checkpoint A](docs/workgroup_workloads.md) complete | Measured work on Metal and estimated storage. Selected the first applications and test cases. |
 | 3 | [Phase 3.5a](#phase-35-workgroup-algorithms-and-tools) complete on Metal | Measured shape error, triangle quality and cost for three constrained smoothing rules with refreshed normals. |
 | 4 | Phase 3.5b complete on Metal | Compared greedy and concurrent [3D simplification](docs/surface_simplification.md) with hard constraints and scalar error. |
-| 5 | Phase 3.5c | Remesh toward a target edge length and measure shape and surface error. |
+| 5 | [Phase 3.5c](docs/uniform_remeshing.md) implemented on Metal | The uniform remesher measures surface error and supports growth and retry. Broader verification remains open. |
 | 6 | [Phases 3.6a–h](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs) complete on Metal | Verified direct mesh Booleans, repeated cuts and preparation reuse. Compared extraction, smooth blending and closing. |
 | 7 | [3.6i. Faster direct mesh Booleans](docs/boolean_verification.md) complete on Metal | Balanced fragments in one workgroup, culled distant boxes and measured reuse of prepared solid checks. |
 | 8 | [3.6j. Matched seams](docs/boolean_seams.md) complete on Metal | A known loop saved 27–28% on the larger timed pair. Compare early short-edge removal with postprocessing. |
@@ -145,8 +87,8 @@ still needs hardware.
 | 10 | [3.6l. Partial seam matches](docs/boolean_rounds.md) complete on Metal | Direct transfer saved 23–36% on longer intervals. Independent loops saved about 11–13%. Extra rounds reached the same cases as direct transfer. |
 | 11 | [3.6m. Whole-boundary matching](docs/boolean_whole.md) complete on Metal | Compared boundary refinement and adaptive zippering against 3.6l. [Independent matching and spacing](docs/boolean_strips.md) recovered opposing rings and improved short splits. |
 | 12 | [3.7. Boolean effort and optional validation](docs/roadmap_boolean_effort.md) complete on Metal | Return ordinary indexed meshes. Let callers choose effort, motion and final checks independently. |
-| 13 | [3.8. Faster direct mesh Booleans](docs/roadmap_boolean_corefinement.md) next | Preserve adjacency, reduce triangulation work and measure filtered predicates, including software wide floats in Nibe. |
-| 14 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
+| 13 | [3.8. Faster direct mesh Booleans](docs/roadmap_boolean_corefinement.md) in progress | One-shot Fast and reusable pairs are available. Measure production recovery, throughput and the gap to CGAL. |
+| 14 | **[Checkpoint B](#checkpoint-b)** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
 | 15 | [Resume Phase 4 if justified](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
 
 The numbers preserve the history of the experiments already done in
@@ -371,7 +313,7 @@ aspirational. The [README](README.md) documents what callers can use today.
   exercise the [paired cases](docs/api_design.md#how-we-will-test-the-design)
   with application-owned buffers, including a mixed pipeline with no
   intermediate readback. Registry packaging and other backends remain open.
-- **Workgroup algorithms planned.** For each [Phase 3.5 algorithm](#phase-35-workgroup-algorithms-and-tools),
+- **Workgroup algorithm coverage.** For each [Phase 3.5 algorithm](#phase-35-workgroup-algorithms-and-tools),
   run the default operation from Rust and from an application-owned WESL
   shader. Build a variation using public WESL functions. Check all three
   against independent references, including constraints and failures.
@@ -425,12 +367,12 @@ These apply to the refactor phases and everything after them.
 
 ### Initial-release numeric representation
 
-The initial release stores geometry in `f32` and integer data in
-`u32`/`i32`. Connectivity indices and arena word offsets use `u32`.
-Wider arithmetic stays local to geometric decisions. Today it uses
-multiword integers. [Phase 3.8e](docs/roadmap_boolean_corefinement.md#38e-filtered-predicates-and-nibe)
-will assess software wide floats as an intermediate filter. The experiment
-keeps the mesh format, binding widths and final rounding contract intact.
+The initial release stores geometry in `f32` and indices, integer data
+and arena word offsets in `u32` or `i32`. Wider arithmetic stays local
+to geometric decisions. [Wide Verified contacts](docs/triangle_contact.md#choose-the-accumulator-width)
+use exact multiword integer arithmetic with a local span guard.
+[Phase 3.8e](docs/roadmap_boolean_corefinement.md#38e-filtered-predicates-and-nibe)
+retains exact fallback. Software floating expansions remain deferred.
 
 Host-side `u64`/`usize` size calculations, overflow checks and wgpu API arguments
 remain appropriate. Capacity beyond the
@@ -446,8 +388,10 @@ with a one-unit residual and avoids overflowing when comparing
 rational heights. See the [predicate oracle](tests/flat_grid.rs)
 and the [error calculation](docs/heightfield.md).
 
-Subword packing, 16-bit variants, native 64-bit GPU requirements and
-wider stored coordinates remain outside the roadmap.
+[Temporary packing and 16-bit arithmetic](docs/roadmap_boolean_corefinement.md#certified-reduced-precision)
+were tested inside Boolean kernels. The public mesh format stays at
+32 bits. Requiring native 64-bit GPU arithmetic or wider stored
+coordinates remains out of scope.
 
 ## Refactor phases
 
@@ -746,7 +690,7 @@ describe the workloads in delivery order.
 
 ### Phase 3.6 prepared geometry, direct mesh Booleans and SDFs
 
-**BLUF.** Phase 3.6 delivers [direct mesh-to-mesh Booleans](docs/mesh_booleans.md)
+Phase 3.6 delivers [direct mesh-to-mesh Booleans](docs/mesh_booleans.md)
 on the workgroup tier. Cut intersecting triangles, preserve retained
 triangles away from the cut and reuse one prepared pair across operations.
 The exact 3.6 cut remains a reference for [3.8 precision tests](docs/boolean_precision.md).
@@ -815,8 +759,8 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
   [Two nine-cut sequences](docs/repeated_booleans.md) verify published
   geometry, topology and attributes at every step. [Timing, memory and
   measured drift](docs/boolean_benchmarks.md) cover reuse, retries,
-  batch size and validation limits. These 3.6 runs used the original
-  no-repair policy, superseded by [3.8](docs/boolean_precision.md).
+  batch size and validation limits. These 3.6 runs are the no-repair
+  control for the [working precision proposal](docs/boolean_precision.md).
 - [x] **3.6i. [Faster direct mesh Booleans in one workgroup](docs/boolean_verification.md).**
   - [x] Compared fresh, reused and repeated cuts with the original
     shaders in two 21-round runs. Checked successes and refusals.
@@ -934,7 +878,7 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
   - [x] [Skip empty candidate ranges during splitting](docs/boolean_lookup.md).
     A 4 KiB workgroup index preserved the raw split bytes on all 134
     placements. On the 51 valid differences it saved a median 11.3%
-    in splitting and 2.1% overall. Verification still takes the most time.
+    in splitting and 2.1% overall. Verification dominated that run.
   - [x] [Repair the masked contact band before matching](docs/boolean_boundary.md).
     One-ring growth cleared 63 pinched boundaries. Neither matcher
     welded any of the 134 real placements. Even choosing separate
@@ -963,20 +907,20 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
 
 ### Phase 3.7 Boolean effort and optional validation
 
-**BLUF.** A Boolean returns an ordinary indexed mesh. Effort controls
+A Boolean returns an ordinary indexed mesh. Effort controls
 construction work. Tolerance controls additional seam cleanup. The caller
 can use the mesh immediately, run checks such as
 `mesh.validate(Checks::MANIFOLD | Checks::CLOSED | Checks::SELF_INTERSECTION)`,
 or explicitly request solid certification. Construction never runs final
 validation. [Design, evidence and acceptance tests](docs/roadmap_boolean_effort.md).
-The [3.8 precision decision](docs/boolean_precision.md) supersedes
-the original zero-motion policy.
+The [3.8 precision proposal](docs/boolean_precision.md) allows local repairs
+at working resolution. Its automatic motion rule is still open.
 
 **Completed experiments and first implementation**
 
 - [x] **3.7a.** [Measure construction work](docs/boolean_effort.md#where-the-time-goes)
-  on 134 placements. Keep diagonal repair. Keep omission of fragment
-  contact tests experimental.
+  on 134 placements. The initial trial kept diagonal repair and tested
+  skipping fragment contacts. Step 3.7f exposed that choice through effort.
 - [x] **3.7b.** [Audit stored geometry](docs/boolean_slivers.md) across
   four selections. Report topology, contact, winding, triangle quality
   and sampled region agreement separately.
@@ -1000,10 +944,10 @@ the original zero-motion policy.
   tolerance enables short-edge cleanup.
 - [x] **3.7g.** [Make mesh validation composable](docs/mesh_validation.md).
   Seven independent flags report verdicts and witnesses for indexed meshes.
-  Solid preparation remains an explicit request.
+  Solid validation remains an explicit request.
 - [x] **3.7h.** [Replay deferred fragment checks](docs/boolean_design.md#check-a-retained-split).
   A retained split beat rebuilding on the bunny and teapot. Immediate
-  verification finished sooner. Retention stays experimental.
+  verification finished sooner. Deferred verification remains experimental.
 - [x] **3.7i.** [Check Boolean fidelity](docs/boolean_design.md#check-the-intended-region).
   A misplaced cavity passed all seven checks and a volume identity.
   Independent probes detected it.
@@ -1013,76 +957,86 @@ the original zero-motion policy.
 
 ### Phase 3.8 Faster direct mesh Booleans
 
-**Beat CGAL on one warm bunny minus teapot difference.** The fastest
-[measured CGAL result](docs/boolean_corefinement_study.md#what-cgal-actually-did)
-was 3.66 ms. MopMesh Fast took 190.41 ms. Treat 10 ms as an intermediate
-milestone. [Remeasure both on the same machine](docs/roadmap_boolean_corefinement.md#beating-cgal)
-and report Fast, Verified and batch throughput separately.
+**In progress on Metal.** The goal is to beat CGAL on one Boolean.
+Fast crossed the 10 ms milestone. The next target is **3.5 ms**
+for one prepared bunny minus teapot subtraction with
+fresh planning, attribute donors and a blocking report read. The last
+[CPU comparison](docs/boolean_performance.md#cpu-controls) measured CGAL
+at 3.77 ms. Rerun the controls together before claiming a win.
 
-**Support two ways to compose Booleans.** [One WESL call](docs/boolean_dispatch.md)
-now produces a complete indexed result inside a caller's workgroup
-in one dispatch. A retained pair supports multiple selections without
-repeating intersection, subdivision or classification. Continue to
-compare the two schedules as the geometry algorithms change.
+| Prepared Fast on M1 Max, wide rows | With donors | Geometry only |
+|---|---:|---:|
+| Fresh plan | 5.44 ms | 5.27 ms |
+| Reused `BooleanWorkspace` | 5.21 ms | 5.00 ms |
 
-**Build the neighbors as we split the mesh.** Keep the prepared inputs,
-consistent feature identities and reusable pair data. Replace
-the all-triples turn table and global neighbor search on ordinary cuts.
-Use CGAL as an algorithmic reference and an independent CPU comparison.
-Implement the Rust and WESL algorithms independently, without copying CGAL
-code or adding a runtime dependency.
+[These medians](docs/boolean_boundary_selection.md#prepared-subtraction-with-a-reusable-workspace)
+cover 72 calls per method with 256 lanes and 32-lane subgroups. Workspace
+calls recompute cuts. For four operations on unchanged inputs,
+[retain the pair](docs/mesh_booleans.md#record-the-passes) and reuse
+its classification. The library default remains compact Verified.
 
-**Select before triangulating where possible.** The
-[Manifold study](docs/boolean_manifold_study.md) suggests sharing
-crossings and membership, then building only the requested boundary.
-Test it against full subdivision with one and four selections. Port
-useful Manifold routines under their Apache 2.0 terms. Keep the
-[working precision](docs/boolean_precision.md) explicit in both paths.
+**Delivered and measured**
 
-**Share a sparse subdivision for multiple outputs.** In the
-[three-library comparison](docs/boolean_trueform_study.md), Manifold
-was fastest on one prepared difference (1.26 ms). Trueform was fastest
-on all four results (2.11 ms). Its graph stored children for just 187
-of 2,150 faces. Test both schedules before fixing the storage layout.
-Use Trueform for ideas and timing only. No code ports or dependency.
+- [x] **3.8a.** [Separate capture and optional validation](docs/roadmap_boolean_corefinement.md#explicit-geometry-validation).
+  Measure indexed arrays, prepared operands, changing cutters and retained
+  pairs. Defer unused stage setup and [reuse temporary storage](docs/mesh_booleans.md#reuse-temporary-storage).
+- [x] **3.8b–d.** [Construct the selected boundary](docs/boolean_boundary_selection.md#from-cuts-to-output).
+  Use directed crossings, ranked ears, holes and sparse overflow pages.
+  Keep [indexed links and optional sparse retention](docs/roadmap_boolean_corefinement.md#38c-local-links-and-sparse-storage)
+  for complete pairs.
+- [x] **3.8e.** [Choose exact widths by span](docs/roadmap_boolean_corefinement.md#choose-exact-arithmetic-by-local-span).
+  The 20-bit guard accelerates wide Verified contacts while preserving
+  the full grid and exact fallback.
+- [x] **3.8f–g.** [Classify source vertices for one selection](docs/roadmap_boolean_corefinement.md#38f-classification-and-selection).
+  Complete pairs share labels. Verified keeps its independent
+  [contact sweep](docs/roadmap_boolean_corefinement.md#38g-independent-contact-verification).
+- [x] **3.8h.** Ship [one-shot ranked Fast](docs/boolean_dispatch.md#when-a-single-operation-is-known)
+  at zero tolerance on supported devices, including complete Fast recovery
+  within the dispatch. [Shared scratch](docs/roadmap_boolean_corefinement.md#reuse-workgroup-scratch-across-phases)
+  reduced the linked footprint from 13,696 to 5,536 bytes at 256 lanes
+  with subgroups.
 
-The [study](docs/boolean_corefinement_study.md) separates measurements
-from hypotheses. The [implementation plan](docs/roadmap_boolean_corefinement.md)
-defines the comparisons, failure paths and promotion criteria.
-The [3.8 measurements](docs/boolean_performance.md) track work in progress.
+**What we tried and rejected**
 
-- [ ] **3.8a. [Reproduce the baseline](docs/roadmap_boolean_corefinement.md#38a-baseline-and-low-risk-changes).**
-  Time construction by stage. Test live labels and cheaper partner reads.
-  Compare automatic precision with the original no-repair control.
-- [ ] **3.8b. [Prepare adjacency and trace cuts](docs/roadmap_boolean_corefinement.md#38b-prepared-adjacency-and-cut-paths).**
-  Share directed crossing events, test early classification and bypass
-  separated pairs beyond the working resolution and permitted travel.
-- [ ] **3.8c. [Build links locally](docs/roadmap_boolean_corefinement.md#38c-local-links-and-sparse-storage).**
-  Compare every directed link against the current verifier before changing triangulation.
-  Keep unchanged faces implicit and allocate children only for changed faces.
-- [ ] **3.8d. [Triangulate along cut paths](docs/roadmap_boolean_corefinement.md#38d-triangulate-cut-faces).**
-  Compare selected loops, polygon ear clipping and incremental constrained triangulation.
-  Share work on the busiest faces within the group.
-- [ ] **3.8e. [Filter expensive predicates](docs/roadmap_boolean_corefinement.md#38e-filtered-predicates-and-nibe).**
-  Prove simple zeros and bound `f32` error. Count remaining decisions before
-  testing `f48` or higher precision in Nibe against direct integer fallback.
-- [ ] **3.8f. [Classify from the seam](docs/roadmap_boolean_corefinement.md#38f-classification-and-selection).**
-  Compare early selection with one shared classification for all four outputs.
-  Retain containment and coincidence handling.
-- [ ] **3.8g. [Reduce verification work](docs/roadmap_boolean_corefinement.md#38g-independent-contact-verification).**
-  Measure the verified default separately. Require proof before omitting any contact.
-- [ ] **3.8h. [Integrate and decide](docs/roadmap_boolean_corefinement.md#38h-integration-and-promotion).**
-  Rerun CGAL, Manifold and Trueform for one and four outputs.
-  Check wall time, throughput, storage, refusals and region fidelity.
-  Publish the measured policy in Rust and WESL.
+- [Eager grid caching and keeping a best ear per eight tips](docs/roadmap_boolean_corefinement.md#one-shot-changes)
+  gave no reliable speedup. A vector scan saved about 0.10 ms of GPU time.
+- [Fully implicit uncut rows](docs/roadmap_boolean_corefinement.md#one-shot-changes)
+  made stitching slower. Geometry-only calls keep positions and skip
+  unused donor fields.
+- [Dynamic scheduling for ordinary dense rings](docs/roadmap_boolean_corefinement.md#schedule-dense-faces-dynamically)
+  lost all 34 complete-pair batch comparisons. Keep subgroup clipping for
+  oversized one-shot faces. [Other experiments](docs/roadmap_boolean_corefinement.md#earlier-experiments)
+  cover repair storage, narrower filters, candidate traversal and links.
+
+**Next measurements**
+
+- [ ] [Profile recovery](docs/roadmap_boolean_corefinement.md#reduce-one-shot-recovery-latency)
+  on the current shader. Measure the slowest dense rows and discarded work
+  before choosing another parallel schedule.
+- [ ] [Repeat sustained throughput](docs/roadmap_boolean_corefinement.md#measure-mixed-batch-latency-and-sustained-throughput)
+  at 8, 32, 128 and 512 jobs. Include real refusals, peak storage and
+  caller-owned scratch. The previous kernel averaged 0.63 ms per mesh
+  across a batch of 512 repeated subtractions.
+- [ ] [Check working resolution](docs/roadmap_boolean_corefinement.md#38a-baseline-and-low-risk-changes)
+  and preserve protected features. All 536 real operations passed solid
+  checks with sufficient overflow space. [217 lacked usable projection
+  frames](docs/boolean_boundary_selection.md#output-checks).
+- [ ] [Rerun the CPU comparison](docs/roadmap_boolean_corefinement.md#beating-cgal)
+  for one and four materialized results. Include Fast and Verified,
+  preparation, recapture and output checks with clearly separated timings.
+
+The [detailed plan](docs/roadmap_boolean_corefinement.md) records the
+controls, deferred ideas and acceptance tests for each step.
 
 ### Checkpoint B
 
-- [ ] **After 3.8.** Compare full 3.5–3.8 pipelines on one large
-  connected mesh and batches of smaller ones. Identify the limiting
-  operation, expected benefit of partitioning, quality requirements and
-  costs the device tier must beat. Keep improving the workgroup tools
-  if no measured workload warrants a general scheduler.
+- [ ] **After the [3.8 comparison](docs/roadmap_boolean_corefinement.md#38h-integration-and-promotion).**
+  Compare full 3.5–3.8 pipelines on one large connected mesh and on
+  independent batches. Include recapture, output checks, peak memory
+  and recovery. Identify the limiting operation and estimate whether
+  partitioning can pay for coordination while preserving quality.
+  [Choose a device workload](docs/refactor_plan.md#checkpoint-b-choose-the-first-device-workload)
+  only if those measurements justify multiple writers.
 
 The constrained triangulation experiment is local to a cut face. A
 general triangulation API, Loop subdivision and midpoint subdivision
