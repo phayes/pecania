@@ -182,6 +182,7 @@ fn recovery_link() {
         &["bench_mixed_recovery"][..],
         &["wide_split", "bench_one_frame", "subgroups"][..],
         &["wide_split", "bench_route_events", "bench_route_edges"][..],
+        COUNTED,
     ] {
         let flags = [
             &[
@@ -600,6 +601,11 @@ fn print_diff(lab: &Lab, lhs: &Pair, rhs: &Pair, a: &Run, b: &Run, layout: Split
     }
 }
 
+const COUNTED: &[&str] = &[
+    "bench_route_events",
+    "bench_route_edges",
+    "bench_route_count",
+];
 const EVENTS: &[&str] = &["bench_route_events"];
 const EDGES: &[&str] = &["bench_route_events", "bench_route_edges"];
 
@@ -711,5 +717,205 @@ fn route_cost() {
                 }
             }
         }
+    }
+}
+
+// Recompute widths from key sets rather than relying on event multiplicity.
+fn audit_counts(
+    lab: &Lab,
+    pair: &Pair,
+    layout: SplitLayout,
+    result: &Run,
+) -> (usize, usize, usize) {
+    use super::super::super::super::trace::sizes;
+    let raw = read(lab, &[&pair.bindings[6], &pair.bindings[7]]);
+    let (ids, cuts) = raw.split_at(2 * pair.candidates as usize * pair.count as usize);
+    let mut checked = 0;
+    let mut over = 0;
+    let mut skipped = 0;
+    for i in 0..pair.count as usize {
+        let r = result.report(i);
+        assert_eq!(r[4], 2);
+        let packet = PairReport::from_bytes(bytemuck::cast_slice(&r[..16])).unwrap();
+        let a = r[23] as usize;
+        let n = a + r[24] as usize;
+        let sized = sizes(packet, n, a, ids, cuts);
+        // Only transverse segments have the stated multiplicities.
+        let mut hits = vec![0usize; n];
+        let mut boundary = vec![false; n];
+        let mut proper = true;
+        for k in packet.base as usize..(packet.base + packet.count) as usize {
+            let row = &cuts[124 * k..][..124];
+            if row[120] == 0 {
+                continue;
+            }
+            if row[120] != 2 || row[121] != 3 || !matches!(row[56], 1 | 2) {
+                proper = false;
+                break;
+            }
+            for (side, f) in [ids[2 * k] as usize, a + ids[2 * k + 1] as usize]
+                .into_iter()
+                .enumerate()
+            {
+                for j in [16, 36] {
+                    let on_edge = row[j + side] != 7;
+                    hits[f] += 1 + usize::from(on_edge);
+                    boundary[f] |= on_edge;
+                }
+            }
+        }
+        if !proper {
+            continue;
+        }
+        for (f, &w) in sized.iter().enumerate() {
+            assert_eq!(hits[f], 2 * (w - 3), "slot {i}, row {f}");
+        }
+        checked += n;
+        let large = sized
+            .iter()
+            .filter(|&&w| w > layout.corners() as usize)
+            .count();
+        over += large;
+        let capacity = r[46] >> 28 == 7 && r[46] & 4 != 0;
+        assert_eq!(capacity, large != 0 && n <= 4096);
+        if capacity {
+            assert_eq!(r[46], 0x7000_0004);
+        }
+        if large == 0 && n <= 4096 {
+            let isolated = (0..n).any(|j| hits[j] != 0 && !boundary[j]);
+            assert_eq!(r[46] >> 28 == 7, isolated);
+        }
+        skipped += usize::from(capacity);
+    }
+    (checked, over, skipped)
+}
+
+#[test]
+#[ignore = "strict Metal, check early width decisions against actual keys and normal replay"]
+fn count_batches() {
+    use super::super::super::super::differences::{corpus_cases, for_batches};
+    if std::env::var_os("MOPMESH_CORPUS").is_none() {
+        return;
+    }
+    let cases = corpus_cases();
+    assert_eq!(cases.len(), 134);
+    let lab = device();
+    for layout in [SplitLayout::Compact, SplitLayout::Wide] {
+        let normal = plan(&lab, layout, &[], Some(&[]));
+        let counted = plan(&lab, layout, &[], Some(COUNTED));
+        let mut totals = [0usize; 6];
+        let mut stats = [0usize; 3];
+        for_batches(&cases, |_, chunk, boxes, shapes, jobs| {
+            let mut src = prepare(&lab, &shapes, &jobs);
+            src.candidates = chunk.iter().map(|c| c.2).max().unwrap();
+            let cap = src.slots + 4096;
+            let pair = Pair::new(&lab, &src, &jobs, layout);
+            for op in OPS {
+                let a = run(&lab, &pair, &normal, op, cap);
+                let b = run(&lab, &pair, &counted, op, cap);
+                if matches!(op, Op::Difference) {
+                    let (n, m, k) = audit_counts(&lab, &pair, layout, &b);
+                    if !boxes {
+                        stats[0] += n;
+                        stats[1] += m;
+                        stats[2] += k;
+                    }
+                }
+                for i in 0..jobs.len() {
+                    b.same_retry(&a, i, cap);
+                    let r = b.report(i);
+                    let bin = match r[46] >> 28 {
+                        0 => 0,
+                        6 => 1,
+                        7 if r[46] & 4 != 0 => 2,
+                        7 => 3,
+                        _ => 4,
+                    };
+                    totals[if boxes { 5 } else { bin }] += 1;
+                }
+            }
+        });
+        println!("COUNT_BATCHES,{layout:?},{totals:?},{stats:?}");
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, matched end-to-end cost of real mixed attempts including failed slots"]
+fn mixed_cost() {
+    use super::super::super::super::differences::{corpus_cases, for_batches};
+    if std::env::var_os("MOPMESH_CORPUS").is_none() {
+        return;
+    }
+    let cases = corpus_cases();
+    assert_eq!(cases.len(), 134);
+    for groups in [false, true] {
+        let lab = if groups { subgroup_device() } else { device() };
+        let flags = if groups { &["subgroups"][..] } else { &[] };
+        let layout = SplitLayout::Wide;
+        let kernels = [
+            plan(&lab, layout, flags, None),
+            plan(&lab, layout, flags, Some(&[])),
+            plan(&lab, layout, flags, Some(EDGES)),
+            plan(&lab, layout, flags, Some(COUNTED)),
+        ];
+        for_batches(&cases, |batch, chunk, boxes, shapes, jobs| {
+            let mut src = prepare(&lab, &shapes, &jobs);
+            src.candidates = chunk.iter().map(|c| c.2).max().unwrap();
+            let cap = src.slots + 4096;
+            let fresh = || Pair::new(&lab, &src, &jobs, layout);
+            for op in OPS {
+                // Keep diagnostics and geometry readback outside the samples.
+                // Charge every allocation, refusal and fallback to its batch.
+                let p = fresh();
+                let reference = kernels.each_ref().map(|k| run(&lab, &p, k, op, cap));
+                let [full, trial, edges, routed] = &reference;
+                let mut bins = [0u32; 5];
+                for j in 0..jobs.len() {
+                    routed.same_retry(trial, j, cap);
+                    edges.same_retry(trial, j, cap);
+                    let r = routed.report(j);
+                    if r[20] != DIRECT {
+                        routed.same_retry(full, j, cap);
+                    }
+                    if full.report(j)[53] == 2 {
+                        assert_eq!(r[53], 2);
+                    }
+                    if r[53] == 2 && r[55] != 0 {
+                        assert!(routed.checks[j].passed().contains(Checks::SOLID));
+                    }
+                    let bin = match (r[46] >> 28, r[53] == 2) {
+                        (0, true) => 0,
+                        (6 | 7, true) => 1,
+                        (_, true) => 2,
+                        (6 | 7, false) => 3,
+                        (_, false) => 4,
+                    };
+                    bins[bin] += 1;
+                }
+                let [direct, early, retry, declined, failed] = bins;
+                println!(
+                    "MIX_ROUTE,{groups},{batch},{boxes},{op:?},{direct},{early},{retry},{declined},{failed}"
+                );
+                for turn in 0..10 {
+                    for j in 0..4 {
+                        let k = (turn / 2 + j) % 4;
+                        let k = if turn % 2 == 0 { k } else { 3 - k };
+                        let start = Instant::now();
+                        let pair = fresh();
+                        let mut e = lab.d.create_command_encoder(&Default::default());
+                        let out = pair.encode(&lab, &kernels[k], &mut e, op, cap, None);
+                        let words = app::finish(&lab.d, &lab.q, e, &[&out.reports, &out.counts]);
+                        let ms = start.elapsed().as_secs_f64() * 1000.;
+                        assert_eq!(
+                            words, reference[k].raw,
+                            "{groups} {batch} {op:?} {k} {turn}"
+                        );
+                        if turn >= 2 {
+                            println!("MIX_COST,{groups},{batch},{op:?},{k},{turn},{ms:.6}");
+                        }
+                    }
+                }
+            }
+        });
     }
 }

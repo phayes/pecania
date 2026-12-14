@@ -7,7 +7,11 @@ import super::layout::{INVALID,attribute_rows_fit};
 import super::prepared::{Prepared,FaceFeatures};
 import super::layout::packed_edge;
 @if(bench_route_edges)
-import super::direct_eligibility::{begin,segment};
+import super::direct_eligibility::begin;
+@if(bench_route_edges && !bench_route_count)
+import super::direct_eligibility::segment;
+@if(bench_route_count)
+import super::direct_eligibility::count_segment;
 @if(bench_narrow_stats)
 import super::local_span::visit;
 import super::projection::Surface;
@@ -123,7 +127,12 @@ public fn construct_candidates(index: u32, surfaces: Prepared, triangles: Surfac
                             }
                         }
                     }
-                    @if(bench_route_edges) if c.kind==CUT_SEGMENT {
+                    @if(bench_route_count) if c.kind==CUT_SEGMENT {
+                        count_segment(ids,a.faces,a.faces+b.faces,
+                            vec2u(c.vertices[0].on_a,c.vertices[0].on_b),
+                            vec2u(c.vertices[1].on_a,c.vertices[1].on_b),c.vertices[2].on_a);
+                    }
+                    @if(bench_route_edges && !bench_route_count) if c.kind==CUT_SEGMENT {
                         segment(ids,c.vertices[0].on_a&c.vertices[1].on_a,
                             c.vertices[0].on_b&c.vertices[1].on_b,c.vertices[2].on_a);
                     }

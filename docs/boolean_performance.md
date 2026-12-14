@@ -3452,3 +3452,100 @@ Both runs avoided most of the cost of attempting an unsupported
 selection on slab and carved. The extra edge test made little
 difference on the bunny. The confidence to dispatch automatically
 depends on how these jobs interact in a real batch.
+
+### Count corners while constructing the crossings
+
+Manifold counts new vertices on each participating face before assembly.
+CGAL records nodes on the source edges and Trueform propagates boundary
+splits between adjacent faces. For a proper transverse intersection on
+closed meshes, estimate the workspace with a local incidence identity.
+
+- An endpoint on a source edge is on the interior of one opposite
+  triangle. Its key occurs once on this source triangle.
+- An endpoint interior to this triangle is on the edge of the other
+  surface. Both triangles incident on that edge provide the same key.
+- Each segment contributes two endpoint occurrences plus the number
+  on the source boundary. Their sum on the source triangle is twice
+  the number of added corners. Include the three originals separately.
+
+`bench_route_count` replaces the two bitmaps in
+[direct eligibility](../shaders/workgroup/direct_eligibility.wesl)
+with a byte per face for up to 4,096 source triangles. The high bit
+records boundary incidence. The first addition to pass 42 compact
+or 58 wide records the decision to run complete Fast. Each addition
+is at most four. Any carry into another byte therefore implies a
+decision to take the complete path, even if the atomic recording it
+executes later. Read the result after all contributions finish.
+Skip count and boundary checks on larger jobs. Missing transverse
+votes and point or area events still take the complete path.
+
+No decision here publishes an output or a refusal. The ordinary
+complete split owns its failure reason and witness. The first
+attempt retains all its capacity and geometry tests. This avoids
+relying on an inferred count when input assumptions fail.
+
+[`count_batches`](../tests/support/seam/batch/corpus/recovery.rs)
+reconstructed the corner sets from the actual keys and compared
+every event sum with twice the added key count. All 207,072 real
+source rows agreed. The compact trial detected 105 oversized
+rows on 41 pairs. Wide found all [40 on 19 pairs](boolean_one_shot_study.md#why-wide-fast-declined-21-pairs).
+The live selected positions, indices, donors, public diagnostics
+and refusals matched ordinary recovery on all 536 real operations
+and 128 box controls per layout.
+
+| Layout | Direct | Early width | Early boundary or vote | Attempt then retry |
+|---|---:|---:|---:|---:|
+| Compact | 322 | 164 | 16 | 34 |
+| Wide | 390 | 76 | 28 | 42 |
+
+Use `mixed_cost` for prepared wide pairs in corpus order. Each
+operation gets 16 batches of eight pairs and one of six. There are
+68 real batch calls across the four operations. Test a separate
+32-pair box control for each operation. Include fresh pair and
+result allocation, submission, and synchronous report and count
+reads. Before timing, compare the three experimental schedules and
+check each fallback against full Fast. Check the reports and counts
+again on every measurement. Each run uses two warmups and eight
+samples with rotating and alternating order, 256 lanes, strict Metal.
+Sum equal-numbered samples across the calls in each group. Report
+the median and range of those eight totals in milliseconds. Count a
+win when the per-batch median using corner counts beats full Fast.
+The batches have different costs and can include failed jobs.
+
+The first portable run totaled 1,510.9 ms complete, 1,545.7
+trying direct, 1,514.8 checking edges and 1,333.3 counting corners.
+The first subgroup totals were 1,492.2, 1,525.9, 1,483.2 and
+1,315.7 ms. Counting won 50 and 51 of the 68 batch comparisons,
+respectively. Both runs won all 16 fully direct batches but just
+six of 16 with a late retry and no refusal.
+
+Before repeating, make the internal width reason take precedence
+over any secondary diagnosis. If addition overflows a byte, the
+adjacent boundary information can depend on scheduling. The width
+decision already disqualifies the whole job. The test requires code
+`0x70000004` on all those handoffs. No difference in output was
+observed in the first run.
+
+| Collectives | Batches | Complete Fast | Try direct | Check edges | Count corners | Count beat full |
+|---|---|---:|---:|---:|---:|---:|
+| Portable | All direct | 313.3 (310.0–314.9) | 218.5 (216.6–220.9) | 218.4 (216.7–222.4) | 219.0 (216.3–224.9) | 16/16 |
+| Portable | Early handoff only | 646.3 (640.9–664.4) | 728.2 (724.4–733.5) | 692.5 (689.5–699.2) | 558.7 (553.9–562.0) | 26/28 |
+| Portable | Retry and all succeeded | 323.3 (321.8–325.8) | 328.2 (325.3–330.5) | 325.4 (321.9–327.4) | 325.5 (321.7–326.7) | 6/16 |
+| Portable | Retry and some refused | 214.6 (211.8–244.4) | 259.2 (257.1–265.0) | 258.0 (256.8–263.6) | 218.9 (215.3–227.1) | 4/8 |
+| Portable | All real | 1498.0 (1489.5–1532.1) | 1535.4 (1528.1–1539.2) | 1496.8 (1486.3–1502.3) | 1322.4 (1313.6–1326.0) | 52/68 |
+| Portable | Box controls | 18.5 (17.3–20.0) | 15.7 (14.6–17.2) | 15.4 (14.8–16.8) | 15.7 (15.1–17.1) | 4/4 |
+| Subgroups | All direct | 317.4 (314.2–321.0) | 222.4 (219.1–227.2) | 220.3 (217.7–224.0) | 223.3 (220.6–225.0) | 16/16 |
+| Subgroups | Early handoff only | 646.3 (641.6–664.8) | 730.1 (725.0–737.5) | 694.3 (689.4–701.1) | 557.4 (553.9–562.0) | 25/28 |
+| Subgroups | Retry and all succeeded | 331.9 (325.9–342.8) | 334.2 (330.2–340.5) | 335.3 (327.8–339.3) | 333.4 (330.3–342.7) | 6/16 |
+| Subgroups | Retry and some refused | 213.4 (212.5–214.3) | 258.6 (257.2–280.4) | 256.1 (254.5–277.1) | 217.0 (216.4–217.9) | 4/8 |
+| Subgroups | All real | 1508.5 (1502.7–1529.8) | 1547.3 (1537.9–1582.7) | 1508.5 (1493.6–1531.7) | 1329.5 (1325.4–1339.8) | 51/68 |
+| Subgroups | Box controls | 15.3 (14.8–16.7) | 13.5 (13.0–14.2) | 13.2 (12.8–13.8) | 13.2 (13.0–14.3) | 4/4 |
+
+In both repeats the early width decision saved about 12% of total
+wall time across the real requests. It prevented **76** late retries
+on width and 28 more on unsupported geometry. Of the remaining 42
+late retries, 36 succeeded and six failed. Early handoff only means
+at least one immediate use of complete Fast and no late retry in that
+batch. Counting won only ten of the 24 batches with late retries.
+The one-shot path still needs real throughput and worst-case latency
+measurements before automatic use. This changes no public policy.
