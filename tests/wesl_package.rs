@@ -101,6 +101,60 @@ fn downstream_shader_can_link_packaged_library() {
 }
 
 #[test]
+fn caller_owned_one_shot_preserves_four_word_options() {
+    let mut resolver = wesl::resolver::StandardResolver::new("unused");
+    for package in mopmesh::shader_packages() {
+        resolver.add_package(package);
+    }
+    for groups in [false, true] {
+        let mut compiler = wesl::Compiler::default();
+        for flag in [
+            "fused_boolean",
+            "one_shot",
+            "linked_only",
+            "deferred_quality",
+            "local_links",
+            "packed_split",
+            "path_split",
+            "fine_cut_ranges",
+            "ranked_ears",
+            "boundary_order",
+        ] {
+            compiler.options.features.set(flag, true);
+        }
+        compiler.options.features.set("subgroups", groups);
+        let wgsl = compiler
+            .with_resolver(&resolver)
+            .compile_module(&"mopmesh::kernels::prepared_one".parse().unwrap())
+            .unwrap()
+            .to_string();
+        validate_with(
+            &wgsl,
+            if groups {
+                naga::valid::Capabilities::SUBGROUP
+            } else {
+                naga::valid::Capabilities::empty()
+            },
+        );
+        let module = naga::front::wgsl::parse_str(&wgsl).unwrap();
+        let options = module
+            .global_variables
+            .iter()
+            .find(|(_, v)| {
+                v.binding
+                    .as_ref()
+                    .is_some_and(|b| b.group == 0 && b.binding == 18)
+            })
+            .unwrap()
+            .1;
+        assert!(matches!(
+            module.types[options.ty].inner,
+            naga::TypeInner::Struct { span: 16, .. }
+        ));
+    }
+}
+
+#[test]
 fn caller_owned_booleans_link_with_both_layouts_and_verifiers() {
     for fine in [false, true] {
         for (ranked, boundary) in [(false, false), (true, false), (true, true)] {
@@ -311,7 +365,11 @@ fn all_linked_runtime_shaders_match_required_capabilities() {
     // Guard against a dropped output hidden by an old include in OUT_DIR.
     let patch = if cfg!(feature = "patch-gpu") { 29 } else { 0 };
     let workgroup = if cfg!(feature = "workgroup-gpu") {
-        106
+        106 + if cfg!(feature = "workgroup-bench") {
+            4
+        } else {
+            0
+        }
     } else {
         0
     };
@@ -320,7 +378,10 @@ fn all_linked_runtime_shaders_match_required_capabilities() {
         assert!(names.insert(name), "duplicate runtime shader {name}");
         eprintln!("Checking {name}");
         match name {
-            "flat_prepared_one_subgroups.wgsl" | "flat_prepared_one_wide_subgroups.wgsl" => {
+            "flat_prepared_one_subgroups.wgsl"
+            | "flat_prepared_one_wide_subgroups.wgsl"
+            | "flat_prepared_cells_subgroups.wgsl"
+            | "flat_prepared_cells_wide_subgroups.wgsl" => {
                 validate_with(wgsl, naga::valid::Capabilities::SUBGROUP);
             }
             _ => validate(wgsl),
@@ -339,6 +400,14 @@ fn all_linked_runtime_shaders_match_required_capabilities() {
         "flat_relax_start.wgsl",
         "flat_relax_step.wgsl",
         "flat_surface_capture.wgsl",
+        #[cfg(feature = "workgroup-bench")]
+        "flat_prepared_cells.wgsl",
+        #[cfg(feature = "workgroup-bench")]
+        "flat_prepared_cells_wide.wgsl",
+        #[cfg(feature = "workgroup-bench")]
+        "flat_prepared_cells_subgroups.wgsl",
+        #[cfg(feature = "workgroup-bench")]
+        "flat_prepared_cells_wide_subgroups.wgsl",
         "flat_prepared_one.wgsl",
         "flat_prepared_one_wide.wgsl",
         "flat_prepared_one_subgroups.wgsl",

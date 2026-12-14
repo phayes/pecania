@@ -25,26 +25,24 @@ Use [`Intersections::encode_one`](../src/workgroup/gpu/prepared/pair/one.rs)
 for a single indexed result. The operation is known **before** splitting.
 For ranked Fast with zero tolerance, the Rust runtime chooses the
 [one-shot kernel](../shaders/kernels/prepared_one.wesl) on capable devices.
-A workgroup walks both sides of each crossing and triangulates only the
-cells it needs. The final `BooleanReport` authorizes one indexed output.
-The donor rows remain available for attribute interpolation. They cannot
-authorize another choice, a linked subdivision or contact verification.
+Each workgroup [classifies source vertices](boolean_boundary_selection.md),
+assembles retained loops and triangulates the selected surface. It
+can keep islands, cut holes and use spare rows for large faces. The
+final `BooleanReport` authorizes one indexed output. Donor rows supply
+attributes for only the referenced pieces. Use `boolean::corner` to
+follow sparse origins. Call `encode_geometry` for geometry alone.
 
-A workgroup uses the complete Fast construction on point or area events,
-unsupported crossing votes, or a detected interior loop or oversized row.
-The early capacity test covers up to 4,096 source faces. Larger jobs
-still check every limit during construction. An ambiguous component,
-weak frame on a selected cut, unmatched seam, invalid vertex fan or
-failed indexing causes a complete retry from the same immutable cuts.
-Only the last attempt publishes its result. Both attempts use the same
-job stride and reserve the complete scratch allocation. A late retry
-can be slower than starting with the full construction.
+Point and area events, unsupported crossings, insufficient scratch,
+invalid turns, unmatched seams and bad vertex fans can trigger
+complete Fast recovery. The workgroup starts over from the original
+cuts. Only the final attempt publishes counts and a report. Both
+attempts reserve the complete scratch allocation. A late retry can
+be slower than starting with the full construction.
 
-Fast omits independent fragment contact checks. An indexed output can
-represent the wrong region. The direct frame guard controls retries.
-Complete Fast may still produce a thin triangle. Request final validation
-when needed. See [the output checks](mesh_validation.md) and
-[the comparison with other libraries](boolean_one_shot_study.md).
+Fast omits independent fragment contact checks. An indexed output
+can represent the wrong region. Thin children may retain their
+orientation while lacking usable projection frames. Request
+[the output checks](mesh_validation.md) as needed.
 
 Use a job buffer of exactly 16 bytes per job and a device with at least
 20 storage bindings per compute stage and per group. The runtime uses
@@ -66,7 +64,10 @@ workgroup bytes for early routing. At 256 lanes the totals are 13,648
 bytes portable and 13,696 with subgroups. Use the standard private
 bitmap and neighbor index. Shared atomic scratch is unsupported here.
 In the Rust kernel binding 18 starts with `Selection` followed by
-`PairLimits`. Binding 19 is a 64-byte mesh report per job. The example
+`PairLimits` and a u32 weight flag. The Rust pipeline enables
+`optional_weights` for this fifth word. Without this feature the WESL
+entry point still takes four words and supplies weights. Binding 19
+is a 64-byte mesh report per job. The example
 for repeated selections uses a different options and report layout.
 
 Keep `encode_pair`, `prepare_pair` and `mesh_boolean` for repeated

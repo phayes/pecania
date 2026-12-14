@@ -206,9 +206,10 @@ pub(super) fn transfer_indexed(
         .zip(origins)
         .zip(weights)
         .map(|((tri, &word), weights)| {
-            let face = ((word & 0x7fffffff) >> 6) as usize;
+            let origin = mopmesh::workgroup::BooleanOrigin(word);
+            let face = origin.source_face() as usize;
             let mut p = inputs[face];
-            let reverse = word >> 31 != 0;
+            let reverse = origin.reversed();
             if op == Op::Difference {
                 assert_eq!(reverse, face >= a.faces.len());
             }

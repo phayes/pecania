@@ -45,6 +45,37 @@ impl SplitLayout {
         2 * self.corners() - 5
     }
 
+    /// Extra face rows for one oversized transverse boundary, including
+    /// its three original corners in `corners`. Sum the extra rows for
+    /// all oversized faces in a job and add to its source face count.
+    /// Only direct boundary selection uses this space. Above 128 corners
+    /// the row needs another construction.
+    pub const fn boundary_overflow_rows(self, corners: u32) -> Option<u32> {
+        if corners > 128 {
+            None
+        } else if corners <= self.corners() {
+            Some(0)
+        } else {
+            // Each donor page repeats the parent corners. Reserve for
+            // the complete triangulation before selecting the live side.
+            Some((2 * corners - 5).div_ceil((self.corners() - 3) / 3))
+        }
+    }
+
+    /// Per-job capacity for direct selection. Start with the combined
+    /// source face count. Supply one corner count per potentially
+    /// oversized face, including its three parent vertices. Estimates
+    /// may be conservative. Use the maximum per-job result for a batch.
+    pub fn boundary_face_capacity(
+        self,
+        source_faces: u32,
+        widths: impl IntoIterator<Item = u32>,
+    ) -> Option<u32> {
+        widths.into_iter().try_fold(source_faces, |rows, n| {
+            rows.checked_add(self.boundary_overflow_rows(n)?)
+        })
+    }
+
     pub const fn face_bytes(self) -> u64 {
         32 * self.corners() as u64 + self.link_bytes() + 16
     }
@@ -58,6 +89,15 @@ impl SplitLayout {
 fn report_limits_and_witnesses_follow_the_split_layout() {
     use super::{BooleanReport, ClassificationReport};
     use SplitLayout::{Compact, Wide};
+    assert_eq!(Compact.boundary_overflow_rows(24), Some(0));
+    assert_eq!(Wide.boundary_overflow_rows(32), Some(0));
+    assert_eq!(Compact.boundary_overflow_rows(35), Some(10));
+    assert_eq!(Wide.boundary_overflow_rows(35), Some(8));
+    assert_eq!(Wide.boundary_overflow_rows(128), Some(28));
+    assert_eq!(Compact.boundary_overflow_rows(129), None);
+    assert_eq!(Wide.boundary_face_capacity(512, [24, 35, 128]), Some(548));
+    assert_eq!(Wide.boundary_face_capacity(512, [129]), None);
+    assert_eq!(Compact.boundary_face_capacity(u32::MAX, [25]), None);
     let bytes = |w: [u32; 16]| w.map(u32::to_le_bytes).as_flattened().to_vec();
     assert_eq!((Compact.face_bytes(), Compact.link_bytes()), (1472, 688));
     assert_eq!((Wide.face_bytes(), Wide.link_bytes()), (1984, 944));

@@ -31,8 +31,14 @@ import super::corefine::{SELECTED_CELLS,split_for_operation};
 @if((one_shot && !bench_recovery_control) || bench_route_edges)
 import super::direct_eligibility::finish as route;
 import super::index_faces::index_selection;
+@if(one_shot && !bench_cells)
+import super::corefine::{start as preflight,SPLIT};
+@if(one_shot && !bench_cells)
+import super::direct_boundary::construct as construct_boundary;
 @if(bench_narrow_stats)
 import super::local_span::{clear,report,route};
+@if((bench_cells && !one_shot) || (bench_recovery_control && !bench_cells))
+const_assert false;
 @if(bench_narrow_stats && (!subgroups || !local_links || bench_first_only))
 const_assert false;
 
@@ -219,7 +225,7 @@ fn try_fast(index:u32, jobs:Jobs, surfaces:Prepared, triangles:Surface,
         features:Features, nodes:Nodes, checks:Solids, limits:PairLimits,
         ids:Candidates, cuts:Cuts, faces:Splits, links:Links, labels:Words,
         temp:Scratch, sides:Words, selection:Selection, origins:Origins, scratch:Scratch,
-        positions:Positions, indices:Words, counts:Counts, ctx:WorkgroupContext)->Result {
+        positions:Positions, indices:Words, counts:Counts, weights:bool, ctx:WorkgroupContext)->Result {
     let count=arrayLength(jobs);
     let found=pair_candidates(index,jobs,surfaces,triangles,nodes,checks,limits,ids,ctx);
     if ctx.index==0u {result.pair.cuts=found;}
@@ -236,7 +242,31 @@ fn try_fast(index:u32, jobs:Jobs, surfaces:Prepared, triangles:Surface,
     @if((one_shot && !bench_recovery_control) || bench_route_edges) let blocked=route(ctx);
     @if((one_shot && !bench_recovery_control) || bench_route_edges) if blocked!=0u {reason=0x70000000u | blocked;}
     @if((one_shot && !bench_recovery_control) || bench_route_events) if resolved.points!=0u || resolved.areas!=0u {reason=0x60000000u;}
-    let start=u32(reason!=0u || op<UNION || op>REVERSE_DIFFERENCE);
+    @if(one_shot && !bench_cells)
+    // A loop without a parent edge can be a retained island. Only this
+    // route may attempt it. Oversized rows need spare pages. The
+    // vertex pass still validates every crossing vote and event.
+    let dense=reason==0x70000004u;
+    @if(one_shot && !bench_cells)
+    if (reason==0u || reason==0x70000002u || dense) && op>=UNION && op<=REVERSE_DIFFERENCE {
+        let bounds=preflight(index,count,surfaces,resolved,min(arrayLength(triangles),arrayLength(features)),
+            min(arrayLength(ids),arrayLength(cuts)),arrayLength(faces)/max(1u,count));
+        if ctx.index==0u {result.pair.refinement=bounds;}
+        let input=workgroupUniformLoad(&result.pair.refinement);
+        let n=input.faces_a+input.faces_b;
+        if input.status==SPLIT && (!dense || n<input.capacity) {
+            let direct=construct_boundary(index,count,input,resolved,surfaces,triangles,
+                features,nodes,ids,cuts,faces,links,labels,temp,sides,selection,origins,
+                scratch,positions,indices,counts,weights,dense || n>4096u,ctx);
+            if ctx.index==0u {result.mesh=direct;}
+            // End every provisional read and write before full recovery.
+            storageBarrier();
+            let done=workgroupUniformLoad(&result.mesh.status);
+            if done==INDEXED {return workgroupUniformLoad(&result);}
+        }
+    }
+    @if(one_shot && !bench_cells) let start=1u;
+    @if(bench_cells) let start=u32(reason!=0u || op<UNION || op>REVERSE_DIFFERENCE);
     for(var attempt=start;attempt<2u;attempt++){
         // Start over from immutable cuts for the complete attempt.
         let operation=select(op,0u,attempt==1u);
@@ -299,6 +329,18 @@ fn try_fast(index:u32, jobs:Jobs, surfaces:Prepared, triangles:Surface,
     @if(!bench_recovery_control) {return workgroupUniformLoad(&result);}
 }
 
+// With weights=false only the indexed mesh is public. Retry from the
+// original cuts on any unsupported or ambiguous boundary.
+@if(one_shot && !bench_cells)
+public fn mesh_boolean_boundary(index:u32,jobs:Jobs,surfaces:Prepared,triangles:Surface,
+        features:Features,nodes:Nodes,checks:Solids,limits:PairLimits,
+        ids:Candidates,cuts:Cuts,faces:Splits,links:LinkArg,labels:Words,
+        temp:Scratch,sides:Words,selection:Selection,origins:Origins,scratch:Scratch,
+        positions:Positions,indices:Words,counts:Counts,weights:bool,ctx:WorkgroupContext)->BooleanReport {
+    return try_fast(index,jobs,surfaces,triangles,features,nodes,checks,limits,ids,cuts,
+        faces,links,labels,temp,sides,selection,origins,scratch,positions,indices,counts,weights,ctx).mesh;
+}
+
 // The only reusable output of this call is the indexed mesh and its
 // donors. No partial refinement or classification leaves the workgroup.
 @if(one_shot)
@@ -308,7 +350,7 @@ public fn mesh_boolean_one(index: u32, jobs: Jobs, surfaces: Prepared, triangles
         temp: Scratch, sides: Sides, selection: Selection, origins: Origins, scratch: Scratch,
         positions: Positions, indices: Words, counts: Counts, ctx: WorkgroupContext) -> BooleanReport {
     return try_fast(index,jobs,surfaces,triangles,features,nodes,checks,limits,ids,cuts,
-        faces,links,labels,temp,sides,selection,origins,scratch,positions,indices,counts,ctx).mesh;
+        faces,links,labels,temp,sides,selection,origins,scratch,positions,indices,counts,true,ctx).mesh;
 }
 
 @if(fused_boolean)
@@ -319,7 +361,7 @@ public fn mesh_boolean(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Su
         positions: Positions, indices: Words, counts: Counts, ctx: WorkgroupContext) -> Result {
     @if(bench_recovery_control)
     return try_fast(index,jobs,surfaces,triangles,features,nodes,checks,limits,ids,cuts,
-        faces,links,labels,temp,sides,selection,origins,scratch,positions,indices,counts,ctx);
+        faces,links,labels,temp,sides,selection,origins,scratch,positions,indices,counts,true,ctx);
     @if(!bench_recovery_control && !bench_first_only)
     let pair = prepare_pair(index,jobs,surfaces,triangles,features,nodes,checks,limits,
         ids,cuts,faces,links,labels,temp,sides,ctx);

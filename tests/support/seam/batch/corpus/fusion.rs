@@ -10,6 +10,9 @@ mod complete;
 #[path = "early.rs"]
 mod early;
 
+#[path = "boundary_selection.rs"]
+mod boundary_selection;
+
 #[path = "production.rs"]
 mod production;
 

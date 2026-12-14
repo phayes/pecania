@@ -5,6 +5,7 @@ import super::classification::{INSIDE,ALIGNED,OPPOSED};
 import super::verify_split::{piece_face,piece_local,REVERSED};
 import super::layout::INVALID;
 import super::split_face::{Corner,Splits};
+import super::boundary_pages::page_row;
 
 public const UNION = 1u;
 public const INTERSECTION = 2u;
@@ -72,7 +73,7 @@ public fn orientation(op: u32, from_b: bool, side: u32) -> u32 {
 // An origin packs the job-relative piece ID and an optional winding flip.
 // The caller takes the source triangle from A or B according to faces_a.
 public fn corner(faces: Splits, source_base: u32, origin: u32, k: u32) -> Corner {
-    let row = source_base+piece_face(origin);
+    let row = page_row(faces,source_base+piece_face(origin),origin);
     let t = (*faces)[row].pieces[piece_local(origin)];
     let j = select(k,3u-k,k != 0u && (origin & REVERSED) != 0u);
     return (*faces)[row].corners[t[j]];

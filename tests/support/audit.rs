@@ -286,6 +286,24 @@ pub fn audit_with_tolerance(
     op: Op,
     budget: f64,
 ) -> Result<Audit, AuditError> {
+    sample(a, b, out, op, budget, 32)
+}
+
+// Check both sides of every face of both inputs and the result for
+// selections where there is no successful complete reference mesh.
+#[cfg(feature = "workgroup-bench")]
+pub fn audit_every_face(a: &Shape, b: &Shape, out: &Shape, op: Op) -> Result<Audit, AuditError> {
+    sample(a, b, out, op, 0., usize::MAX)
+}
+
+fn sample(
+    a: &Shape,
+    b: &Shape,
+    out: &Shape,
+    op: Op,
+    budget: f64,
+    limit: usize,
+) -> Result<Audit, AuditError> {
     use AuditError::*;
     if !budget.is_finite() || !(0.0..=64.).contains(&budget) {
         return Err(UnsupportedTolerance);
@@ -314,7 +332,7 @@ pub fn audit_with_tolerance(
     ];
     for (ts, shape) in meshes.iter().zip([a, b, out]) {
         let mut samples = std::collections::BTreeSet::new();
-        samples.extend((0..ts.len()).step_by(ts.len().div_ceil(32).max(1)));
+        samples.extend((0..ts.len()).step_by(ts.len().div_ceil(limit).max(1)));
         for shell in topology(shape).ok_or(UnsupportedOperand)? {
             samples.insert(shell[0]);
         }

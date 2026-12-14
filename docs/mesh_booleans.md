@@ -47,6 +47,42 @@ Fast can select the wrong region even if the mesh passes solid checks.
 Keep the default verification for inputs where omitted contacts matter.
 For separate selections or stage reports, use the reusable API below.
 
+### Select the boundary directly
+
+Use `encode_one` for the indexed result with attribute donors. When
+only positions and triangles matter, `encode_geometry` takes the same
+arguments and returns an `IndexedMesh`. It skips weight projection on
+the direct path.
+
+```rust
+let mesh = geometry.intersections(&jobs, 1, 1024)?
+    .encode_geometry(&mut encoder, 512, BooleanOptions::fast(), BooleanOp::Difference, 1024)?;
+```
+
+Both methods have the same device requirements and staged fallbacks.
+Vertex numbers, piece order and valid diagonals can differ from a
+complete pair. A selected result can succeed when the complete pair cannot
+triangulate all its cells. Check the report before using the output.
+
+Both methods can triangulate around holes and use spare face rows
+for oversized transverse cuts up to 128 corners per source triangle.
+For example, if the two operands have 512 faces in total, passing
+520 as the face capacity gives a wide job eight spare rows. This
+covers one 35-corner face. To sum several estimates, use
+`SplitLayout::Wide.boundary_face_capacity(512, [35, 128])`, which
+returns `Some(548)`. The count includes three parent vertices per
+face. Use the largest per-job estimate for a batch. When the pool
+is too small, recovery can still decline the operation.
+
+Both try alternate diagonals on a failed row. Both may retain a thin
+output triangle if its stored orientation is correct. Attribute
+transfer projects onto the validated input triangle or its known
+edge. Request `Checks::QUALITY` before projecting onto any Fast result.
+Recovery can still compute weights and both methods reserve the full
+retry storage.
+See [direct boundary construction](boolean_boundary_selection.md)
+for the algorithm, caller-owned shaders, limitations and timings.
+
 ## Record the passes
 
 ```rust
@@ -409,7 +445,22 @@ threshold is involved.
 An origin packs the relative [piece ID](corefinement.md) with bit 31
 set for reversal. Decode with `piece_face` and `piece_local`. The source
 face belongs to A below `faces_a` and B otherwise. Use `source_base`
-to address the original pair. The [WESL consumer](../examples/shaders/workgroup_boolean.wesl)
+to address the original pair. For one-shot Fast, use WESL
+`boolean::corner` to follow [sparse donor pages](boolean_boundary_selection.md#holes-and-large-faces)
+when bits 23–30 are nonzero. For Rust readback, keep exactly one
+job's rows, including spare pages. Use the layout recorded by the
+result, and use only live origins for the matching output.
+
+```rust
+let stride = layout.face_bytes() as usize / 4;
+let start = report.source_base as usize * stride;
+let job = &rows[start..][..face_capacity as usize * stride];
+let origin = mopmesh::workgroup::BooleanOrigin(word);
+let source = origin.source_face();
+let corners = origin.corners(layout, job).expect("live donor piece");
+```
+
+The [WESL consumer](../examples/shaders/workgroup_boolean.wesl)
 copies the donor's material, interpolates UVs in that face and honors
 the output winding. A shared vertex may have a different UV on each
 incident face. Reverse directed normals as well if carrying them.

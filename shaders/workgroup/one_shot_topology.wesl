@@ -6,6 +6,8 @@ import nibe_gpu::collectives::reduce::reduce_max_u32;
 import super::boolean::{BooleanReport,Origins,INDEXED,NON_MANIFOLD,RESOURCE,WORK_LIMIT,STITCH_MISMATCH};
 import super::layout::INVALID;
 import super::split_face::Splits;
+@if(one_shot && !bench_cells)
+import super::boundary_pages::page_row;
 @if(one_shot || bench_one_marks)
 import super::verify_split::{piece_face,piece_local,REVERSED};
 @if(bench_fan_fault)
@@ -34,7 +36,9 @@ fn mark(r:BooleanReport, faces:Splits, origins:Origins, s:Range, i:u32)->u32 {
     let f=piece_face(origin);
     let part=piece_local(origin);
     let edge=select(i%3u,2u-i%3u,(origin&REVERSED)!=0u);
-    let mask=(*faces)[r.source_base+f].pieces[part].w;
+    var row=r.source_base+f;
+    @if(one_shot && !bench_cells) {row=page_row(faces,row,origin);}
+    let mask=(*faces)[row].pieces[part].w;
     var flag=(mask>>edge)&1u;
     @if(bench_fan_fault)
     if s.first!=0u && r.operation==UNION && i==0u {flag^=1u;}

@@ -11,29 +11,53 @@ pub(in super::super) fn weights(
     origins: &[u32],
     shape: &Shape,
 ) -> Vec<[[f64; 3]; 3]> {
-    let stride = layout.face_bytes() as usize / 4;
-    let at = 8 * layout.corners() as usize;
+    assert_eq!(origins.len(), shape.faces.len());
     origins
         .iter()
         .zip(&shape.faces)
         .map(|(&word, tri)| {
-            let face = ((word & 0x7fff_ffff) >> 6) as usize;
-            let piece = (word & 63) as usize;
-            let row = &raw[face * stride..][..stride];
-            assert_eq!(row[stride - 2], 1);
-            assert!(piece < row[stride - 3] as usize);
+            let corners = mopmesh::workgroup::BooleanOrigin(word)
+                .corners(layout, raw)
+                .unwrap();
             [0, 1, 2].map(|k| {
-                let j = if k == 0 || word >> 31 == 0 { k } else { 3 - k };
-                let c = row[at + 4 * piece + j] as usize;
-                assert!(c < row[stride - 4] as usize);
-                let v = shape.xyz[tri[k] as usize];
-                for axis in 0..3 {
-                    assert_eq!(f32::from_bits(row[8 * c + axis]), v[axis]);
-                }
-                [0, 1, 2].map(|axis| f64::from(f32::from_bits(row[8 * c + 4 + axis])))
+                let point = shape.xyz[tri[k] as usize];
+                assert_eq!(corners[k].position, point[..3]);
+                corners[k].weights.map(f64::from)
             })
         })
         .collect()
+}
+
+fn sequence(case: usize) -> (Shape, Vec<Shape>, Vec<[f64; 3]>) {
+    match case {
+        0 => {
+            let (slab, t) = chain::holes();
+            (slab, t, vec![])
+        }
+        1 => chain::cuts([4.875, 1.875, 5.5]),
+        2 => chain::cuts([6.5625, 2.8125, 2.5]),
+        3 => chain::cuts([6.5, 3., 2.5]),
+        4 => chain::cuts([6.640625, 2.765625, 2.3125]),
+        _ => unreachable!(),
+    }
+}
+
+fn check_step(shape: &Shape, initial: &Shape, tools: &[Shape], centers: &[[f64; 3]]) -> f64 {
+    let step = tools.len();
+    sat::check(shape);
+    let batch = Batch::build(&[shape.input()]).unwrap();
+    let topology = batch.mesh(0).unwrap().surface_topology().unwrap();
+    assert_eq!((topology.components(), topology.boundary_loops()), (1, 0));
+    let vol = volume(shape);
+    if centers.is_empty() {
+        assert_eq!(topology.total_genus(), step as u32);
+        assert!((vol - (2304. - 16. * step as f64)).abs() < 1e-4);
+        chain::slab_membership(shape, initial, tools);
+    } else {
+        assert_eq!(topology.total_genus(), 0);
+        chain::carved_membership(shape, vol, step, centers);
+    }
+    vol
 }
 
 fn replay(
@@ -45,17 +69,7 @@ fn replay(
     variant: usize,
     case: usize,
 ) -> usize {
-    let (initial, tools, centers) = match case {
-        0 => {
-            let (slab, t) = chain::holes();
-            (slab, t, vec![])
-        }
-        1 => chain::cuts([4.875, 1.875, 5.5]),
-        2 => chain::cuts([6.5625, 2.8125, 2.5]),
-        3 => chain::cuts([6.5, 3., 2.5]),
-        4 => chain::cuts([6.640625, 2.765625, 2.3125]),
-        _ => unreachable!(),
-    };
+    let (initial, tools, centers) = sequence(case);
     let mut current = initial.clone();
     let mut paints = chain::styles(&current, 0);
     let jobs = [PairJob::new(0, 1, 1, 1)];
@@ -73,8 +87,8 @@ fn replay(
         let trial = (variant != 0).then(|| run(lab, &p, k, op, cap));
         let result = trial.as_ref().unwrap_or(&reference);
         let r = result.report(0);
-        // Compare the guarded control with the automatic public path, including
-        // failures. Use the public donor rows for the attribute transfer below.
+        // Compare the guarded control with the matching cell implementation, including
+        // failures. Use its donor rows for the attribute transfer below.
         let published = if variant == 2 {
             let input = app::storage(&lab.d, "history job", &jobs[0].words());
             let mut e = lab.d.create_command_encoder(&Default::default());
@@ -86,7 +100,7 @@ fn replay(
                 .solid
                 .intersections(&input, 1, src.candidates)
                 .unwrap()
-                .encode_one(&mut e, src.slots, options, op, cap)
+                .benchmark_cells(&mut e, src.slots, options, op, cap)
                 .unwrap();
             assert!(value.is_single_dispatch());
             let raw = app::finish(
@@ -162,19 +176,7 @@ fn replay(
                 .collect(),
             faces: result.triangles(0, cap).to_vec(),
         };
-        sat::check(&shape);
-        let batch = Batch::build(&[shape.input()]).unwrap();
-        let topology = batch.mesh(0).unwrap().surface_topology().unwrap();
-        assert_eq!((topology.components(), topology.boundary_loops()), (1, 0));
-        let vol = volume(&shape);
-        if case == 0 {
-            assert_eq!(topology.total_genus(), step as u32);
-            assert!((vol - (2304. - 16. * step as f64)).abs() < 1e-4);
-            chain::slab_membership(&shape, &initial, &tools[..step]);
-        } else {
-            assert_eq!(topology.total_genus(), 0);
-            chain::carved_membership(&shape, vol, step, &centers);
-        }
+        let vol = check_step(&shape, &initial, &tools[..step], &centers);
         let origins = &result.origins[..shape.faces.len()];
         let donor = published.as_ref().map_or(&p.bindings[8], |m| m.faces());
         let rows = read(lab, &[donor]);
@@ -233,5 +235,90 @@ fn indexed_history() {
                 assert_eq!(steps, [9, 9, 6, 9, 9]);
             }
         }
+    }
+}
+
+// Recapture actual indexed results, including the new triangulations,
+// before the next cut. A changed diagonal can affect a later operation.
+#[test]
+#[ignore = "strict Metal, attribute transfer and topology after each boundary subtraction"]
+fn boundary_history() {
+    use crate::booleans::one::{DIRECT_BOUNDARY, options, reports, upload};
+    let jobs = [PairJob::new(0, 1, 1, 1)];
+    let layout = SplitLayout::Wide;
+    let stride = layout.face_bytes() as usize / 4;
+    let op = Op::Difference;
+    for groups in [false, true] {
+        let lab = if groups { subgroup_device() } else { device() };
+        let input = upload(&lab, &jobs);
+        let mut direct = 0;
+        let steps = [0, 1, 2, 3, 4].map(|case| {
+            let (initial, tools, centers) = sequence(case);
+            let mut current = initial.clone();
+            let mut paints = chain::styles(&current, 0);
+            let cap = if case == 0 { 1024 } else { 2048 };
+            for (idx, tool) in tools.iter().enumerate() {
+                let step = idx + 1;
+                let src = prepare(&lab, &[current.clone(), tool.clone()], &jobs);
+                let mut e = lab.d.create_command_encoder(&Default::default());
+                let out = src
+                    .solid
+                    .intersections(&input, 1, src.slots * 8)
+                    .unwrap()
+                    .encode_one(
+                        &mut e,
+                        src.slots + super::super::production::extra_rows(layout),
+                        options(layout),
+                        op,
+                        cap,
+                    )
+                    .unwrap();
+                assert!(out.is_single_dispatch());
+                let raw = app::finish(&lab.d, &lab.q, e, &[out.reports()]);
+                let r = reports(&raw, layout)[0];
+                if r.status != Status::Indexed {
+                    println!("BOUNDARY_HISTORY_REFUSAL,{groups},{case},{step},{r:?}");
+                    assert_eq!(r.status, Status::NoPair);
+                    return idx;
+                }
+                let (record, shape, check) = audit(&lab, &out, op);
+                assert!(
+                    check.passed().contains(Checks::ALL),
+                    "{groups} {case} {step} {check:?}"
+                );
+                let vol = check_step(&shape, &initial, &tools[..step], &centers);
+                let origins = &record[record.len() - shape.faces.len()..];
+                let rows = read(&lab, &[out.faces()]);
+                let selected = rows[stride - 1] == DIRECT_BOUNDARY;
+                direct += usize::from(selected);
+                let coords = weights(layout, &rows, origins, &shape);
+                let (next, error) = chain::transfer_indexed(
+                    &shape,
+                    op,
+                    (origins, &coords),
+                    &current,
+                    &paints,
+                    tool,
+                    step as u32,
+                );
+                for id in 0..=step as u32 {
+                    assert!(next.iter().any(|paint| paint.id == id));
+                }
+                if case == 0 {
+                    assert_eq!(error, 0.);
+                } else {
+                    assert!(error < 1e-5);
+                }
+                println!(
+                    "BOUNDARY_HISTORY,{groups},{case},{step},{selected},{vol:.10},{error:.12}"
+                );
+                paints = next;
+                current = shape;
+            }
+            tools.len()
+        });
+        println!("BOUNDARY_HISTORY_TOTAL,{groups},{steps:?},{direct}");
+        assert_eq!(steps, [9, 9, 6, 9, 9]);
+        assert_eq!(direct, 26);
     }
 }

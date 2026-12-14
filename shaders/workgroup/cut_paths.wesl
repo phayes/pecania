@@ -25,7 +25,7 @@ import super::rational::short_turn;
 @if((boundary_order && ((!ranked_ears && (!bench_ear_retry || !bench_first_only)) || bench_chord_capture || bench_full_repair)) || ((bench_edge_audit || bench_edge_lists) && !boundary_order))
 const_assert false;
 
-struct Cell {
+public struct Cell {
     axis: u32,
     sign: i32,
     ring: array<u32,VERTICES>,
@@ -34,7 +34,7 @@ struct Cell {
     count: u32,
 }
 
-fn turn(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>, cell: ptr<function,Cell>,
+public fn turn(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>, cell: ptr<function,Cell>,
         i: u32, j: u32, k: u32) -> i32 {
     @if(bench_path_counts) { (*grid).path_counts.x++; }
     if ((*p).masks[i] | (*p).masks[j] | (*p).masks[k]) != 7u {
@@ -169,7 +169,7 @@ fn clear_segment(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<funct
 
 // The general emitter orders triples by increasing (min, middle, max)
 // then winds the two larger indices to agree with the parent.
-fn append(cell: ptr<function,Cell>, a: u32, b: u32, c: u32) -> bool {
+public fn append(cell: ptr<function,Cell>, a: u32, b: u32, c: u32) -> bool {
     let low = min(a,min(b,c));
     let high = max(a,max(b,c));
     let mid = a+b+c-low-high;
@@ -474,6 +474,75 @@ fn fill_ears(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>,
     return turn(p,grid,cell,a,b,c) > 0i && append(cell,a,b,c);
 }
 
+// Selected transverse boundaries already have a successor at every live
+// corner. A three- or four-corner ring needs no general priority queue.
+// Test both stored diagonals with the same exact turn and tie rules.
+@if(one_shot && !bench_cells)
+fn small_ring(p:ptr<function,Patch>,grid:ptr<function,TurnGrid>,
+              cell:ptr<function,Cell>,size:u32)->bool {
+    let a=(*cell).ring[0];
+    let b=(*cell).ring[1];
+    let c=(*cell).ring[2];
+    if size==3u {
+        return turn(p,grid,cell,a,b,c)>0i && append(cell,a,b,c);
+    }
+    let d=(*cell).ring[3];
+    let ac=min(ear_priority(grid,cell,0u,1u,2u),ear_priority(grid,cell,2u,3u,0u));
+    let bd=min(ear_priority(grid,cell,3u,0u,1u),ear_priority(grid,cell,1u,2u,3u));
+    for(var trial=0u;trial<2u;trial++){
+        if (ac>bd)==(trial==0u) {
+            if turn(p,grid,cell,a,b,c)>0i && turn(p,grid,cell,c,d,a)>0i {
+                return append(cell,a,b,c) && append(cell,c,d,a);
+            }
+        } else {
+            if turn(p,grid,cell,d,a,b)>0i && turn(p,grid,cell,b,c,d)>0i {
+                return append(cell,d,a,b) && append(cell,b,c,d);
+            }
+        }
+    }
+    return false;
+}
+
+// Consume a retained cycle once. Exhaust paths with an original edge
+// first. The rest must be wholly interior and still have to triangulate
+// in parent winding. A hole cannot be tiled by positive exact turns.
+@if(one_shot && !bench_cells)
+public fn next_ring(p:ptr<function,Patch>,cell:ptr<function,Cell>,
+                    remaining:ptr<function,u32>,starts:u32)->u32 {
+    let seeds=(*remaining)&starts;
+    let start=firstTrailingBit(select(*remaining,seeds,seeds!=0u));
+    var v=start;
+    var size=0u;
+    loop {
+        if v>=(*p).n || ((*remaining)&(1u<<v))==0u || size>=VERTICES {return 0u;}
+        if seeds==0u && (*p).masks[v]!=7u {return 0u;}
+        (*remaining)&=~(1u<<v);
+        (*cell).ring[size]=v;
+        size++;
+        v=firstTrailingBit((*p).selected[v]);
+        if v==start {break;}
+    }
+    return size;
+}
+
+@if(one_shot && !bench_cells)
+public fn fill_selected(p:ptr<function,Patch>,grid:ptr<function,TurnGrid>,
+                  axis:u32,sign:i32,live:u32,starts:u32,pieces:ptr<function,Pieces>)->bool {
+    var cell:Cell;
+    cell.axis=axis;
+    cell.sign=sign;
+    var remaining=live;
+    while remaining!=0u {
+        let size=next_ring(p,&cell,&remaining,starts);
+        if size<3u {return false;}
+        if size<=4u {
+            if !small_ring(p,grid,&cell,size) {return false;}
+        } else if !fill_ears(p,grid,&cell,size) {return false;}
+    }
+    write_pieces(p,&cell,pieces);
+    return cell.count!=0u && (*pieces).count==cell.count;
+}
+
 // Build the boundary in parent winding, then consume each directed
 // boundary edge exactly once. A terminal entered from the boundary
 // continues along its constraint. One entered from a cut turns onto
@@ -674,7 +743,7 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
     return true;
 }
 
-fn write_pieces(p: ptr<function,Patch>, cell: ptr<function,Cell>, pieces: ptr<function,Pieces>) {
+public fn write_pieces(p: ptr<function,Patch>, cell: ptr<function,Cell>, pieces: ptr<function,Pieces>) {
     @if(!bench_insertion_order) var low = 0u;
     @if(!bench_insertion_order) var link = 0u;
     for (var k = 0u; k < (*cell).count; k++) {

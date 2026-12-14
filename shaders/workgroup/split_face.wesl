@@ -223,14 +223,14 @@ fn collect(p: ptr<function,Patch>, side: u32, face: u32, r: PairReport,
     return SPLIT_OK;
 }
 
-fn orientation(t: GridFace, axis: u32) -> i32 {
+public fn orientation(t: GridFace, axis: u32) -> i32 {
     if !t.ok { return 0i; }
     return orient2d_grid(planar(t.p[0],axis),planar(t.p[1],axis),planar(t.p[2],axis));
 }
 
 // A nonzero turn on the requested axis also proves nondegeneracy.
 // Keep all three coordinate and span checks, including the dropped axis.
-fn child_turn(t: SourceTriangle, axis: u32) -> i32 {
+public fn child_turn(t: SourceTriangle, axis: u32) -> i32 {
     return orientation(grid_coordinates(t,face_units(t)),axis);
 }
 
@@ -256,8 +256,34 @@ public fn predicate_triangle(a: vec3f, b: vec3f, c: vec3f) -> SourceTriangle {
     return SourceTriangle(a,0.0,b,HIT,c,vec3f());
 }
 
-fn materialize(out: ptr<function,FaceSplit>, p: ptr<function,Patch>, units: vec3u,
-               original: SourceTriangle, cuts:Cuts, base:u32, side:u32) -> u32 {
+// A transverse key identifies either a source edge or a face interior.
+// For an edge, project onto that segment directly. Masking an interior
+// projection and rescaling can slide a crossing along a thin triangle.
+// Distances from both ends avoid cancellation near the endpoints.
+@if(one_shot && !bench_cells)
+public fn donor(t:SourceTriangle,p:vec3f,mask:u32)->vec3f {
+    if t.kind!=HIT || !point_supported(p) {return vec3f();}
+    var w=vec3f();
+    if mask==7u {
+        let hit=project_triangle(t,p);
+        if hit.status!=HIT {return vec3f();}
+        w=hit.barycentric;
+    } else {
+        if mask>7u || countOneBits(mask)!=2u {return vec3f();}
+        let i=firstTrailingBit(mask);
+        let j=firstLeadingBit(mask);
+        let v=array(t.a,t.b,t.c);
+        let e=v[j]-v[i];
+        w[i]=max(0.0,dot(e,v[j]-p));
+        w[j]=max(0.0,dot(e,p-v[i]));
+    }
+    let total=w.x+w.y+w.z;
+    if !(total>0.0) {return vec3f();}
+    return w/total;
+}
+
+public fn materialize(out: ptr<function,FaceSplit>, p: ptr<function,Patch>, units: vec3u,
+               original: SourceTriangle, cuts:Cuts, base:u32, side:u32, direct:bool, weights:bool) -> u32 {
     for (var i = 0u; i < (*p).n; i++) {
         let key = (*p).key[i];
         if i < 3u {
@@ -290,6 +316,15 @@ fn materialize(out: ptr<function,FaceSplit>, p: ptr<function,Patch>, units: vec3
                 { (*out).reserved = 1u; }
                 return PRECISION;
             }
+        }
+        @if(one_shot && !bench_cells) if direct {
+            var coord=vec3f();
+            if weights {
+                coord=donor(original,rounded.xyz,(*p).masks[i]);
+                if all(coord==vec3f()) {return WEIGHTS;}
+            }
+            (*out).corners[i] = Corner(rounded.xyz,key.x,coord,key.y);
+            continue;
         }
         @if(!bench_cache_projection)
         let h = project_triangle(original,rounded.xyz);
@@ -360,15 +395,21 @@ public fn turn_grid(face: ptr<function,FaceSplit>, axis: u32, grid: ptr<function
 // strict first-pass tests. Rebuild in the original order on any
 // uncertainty, including a poor frame acceptable for deferred quality.
 @if(ranked_ears)
-fn checked_cells(out:ptr<function,FaceSplit>,pieces:ptr<function,Pieces>,
-                 axis:u32,sign:i32)->bool {
+public fn checked_cells(out:ptr<function,FaceSplit>,pieces:ptr<function,Pieces>,
+                 axis:u32,sign:i32,defer:bool)->bool {
     if (*pieces).count==0u {return false;}
     for(var i=0u;i<(*pieces).count;i++){
         let v=(*pieces).triangles[i];
         let a=(*out).corners[v.x].position;
         let b=(*out).corners[v.y].position;
         let c=(*out).corners[v.z].position;
-        let child=source_triangle(a,b,c);
+        var child=source_triangle(a,b,c);
+        @if(one_shot && !bench_cells)
+        if defer && child.kind!=HIT {
+            // Only the child turn test can use the predicate
+            // record. Keep the same range and stored turn as complete Fast.
+            child=predicate_triangle(a,b,c);
+        }
         if child.kind!=HIT || child_turn(child,axis)!=sign {return false;}
     }
     // Test the worst case. Reject even the final valid child,
@@ -460,7 +501,7 @@ public fn split_cells(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         out.vertices = p.n;
         return out;
     }
-    let status = materialize(&out,&p,r.units,t,cuts,r.base,side);
+    let status = materialize(&out,&p,r.units,t,cuts,r.base,side,false,true);
     @if(bench_split_trace)
     if status == PRECISION { return precision_failure(1u+out.reserved); }
     if status != SPLIT_OK { return failed(status); }
@@ -530,7 +571,7 @@ public fn split_cells(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
                 return out;
             }
             @if(bench_shared_trace) { out.reserved=2u; }
-            if checked_cells(&out,&direct,axis,sign) {
+            if checked_cells(&out,&direct,axis,sign,false) {
                 @if(one_shot) {out.reserved=p.labels;}
                 @if(bench_shared_trace) { out.reserved=1u; }
                 // The stress control also runs the original order and

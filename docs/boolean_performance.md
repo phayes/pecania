@@ -8,8 +8,10 @@ one-shot and staged Fast alongside the fourth CPU reference.
 
 ## Prepared Boolean results
 
-For one Fast subtraction the [public one-shot path](#production-one-shot-fast)
-measured **5.68 ms** with subgroups and **5.88–5.93 ms** portable.
+See the [matched Fast comparison](boolean_boundary_selection.md#measured-cost)
+for the current single-subtraction latency and batches of requests
+accepted by both one-shot algorithms. The [original one-shot timings](#production-one-shot-fast)
+below predate direct boundary construction.
 The staged rows below remain the reference for reusable selections.
 
 `BooleanOptions` now defaults to `BooleanTriangulation::Ranked`.
@@ -3213,7 +3215,7 @@ region was selected.
 ### Retry from the same cuts inside one dispatch
 
 The original [caller-owned `bench_one_retry` trial](../shaders/workgroup/fusion.wesl)
-now uses `one_shot` with
+uses `one_shot` and `bench_cells` with
 `bench_recovery_control` for instrumentation. Keep the original
 candidate report and immutable cut rows including the private crossing
 direction and cached endpoint conversions. The first attempt uses
@@ -3801,6 +3803,11 @@ unmeasured here. No production or one-shot schedule changed.
 
 ## Production one-shot Fast
 
+This section records the initial promotion of the cell algorithm.
+The [boundary algorithm](boolean_boundary_selection.md) now handles
+one-shot Fast. Build with `workgroup-bench` to compare it with the
+former cell implementation via `benchmark_cells`.
+
 The [Rust call](mesh_booleans.md#construct-one-result) chooses a
 [dedicated entry point](../shaders/kernels/prepared_one.wesl) before
 subdivision. Use the early event and corner-count checks with the
@@ -3810,7 +3817,7 @@ only the mesh report, and Rust also retains the face records for donor
 interpolation. The [schedule](boolean_dispatch.md#when-a-single-operation-is-known)
 falls back to the staged implementation on smaller devices.
 
-On the M1 Max, [`production_batches`](../tests/support/seam/batch/corpus/production.rs)
+On the M1 Max, [`cell_batches`](../tests/support/seam/batch/corpus/production.rs)
 ran all four operations for 134 placements from the research corpus.
 Each row below covers 536 requests per collective implementation.
 Portable and 32-lane subgroup counts matched. Every 64-byte mesh report

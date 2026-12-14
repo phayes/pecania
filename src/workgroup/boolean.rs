@@ -44,6 +44,133 @@ pub enum BooleanStatus {
     StitchMismatch,
 }
 
+/// A job-relative packed source piece from a live Boolean output.
+/// Always decode the logical face separately from the physical page.
+/// The input mesh for faces at or above `report.source_faces[0]` is B.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BooleanOrigin(pub u32);
+
+/// One interpolated corner of a selected piece in output winding order.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BooleanCorner {
+    pub position: [f32; 3],
+    /// Construction key on operands A and B.
+    pub key: [u32; 2],
+    /// Barycentric coordinates on the original input triangle.
+    pub weights: [f32; 3],
+}
+
+impl BooleanOrigin {
+    pub const fn source_face(self) -> u32 {
+        (self.0 >> 6) & 0x1ffff
+    }
+
+    /// Zero for an ordinary source row, otherwise a one-based donor page.
+    pub const fn page(self) -> u32 {
+        (self.0 >> 23) & 255
+    }
+
+    pub const fn local_piece(self) -> u32 {
+        self.0 & 63
+    }
+
+    pub const fn reversed(self) -> bool {
+        self.0 >> 31 != 0
+    }
+
+    /// Follow an origin into the donor rows for **one job**. Pass exactly
+    /// the face capacity worth of u32 words starting at `report.source_base`
+    /// rows, including any spare rows. Only use live origins from the
+    /// matching result, before cleanup. Returns None for a missing row,
+    /// invalid reference or incomplete piece. Geometry-only calls do not
+    /// provide donors.
+    pub fn corners(self, layout: super::SplitLayout, rows: &[u32]) -> Option<[BooleanCorner; 3]> {
+        let stride = layout.face_bytes() as usize / 4;
+        let at = layout.corners() as usize * 8;
+        let row = |i: usize| rows.get(i.checked_mul(stride)?..)?.get(..stride);
+        let face = self.source_face() as usize;
+        let mut source = row(face)?;
+        let piece = self.local_piece() as usize;
+        let page = self.page() as usize;
+        if page != 0 {
+            // Keep this lookup in sync with boundary_pages::page_row.
+            let per = (layout.corners() as usize - 3) / 3;
+            let offset = source[at] as usize;
+            if source[stride - 2] != 0x53504c31
+                || offset == 0
+                || piece >= per
+                || (page - 1) * per + piece >= source[stride - 3] as usize
+            {
+                return None;
+            }
+            source = row(face.checked_add(offset)?.checked_add(page - 1)?)?;
+        }
+        let vertices = source[stride - 4] as usize;
+        let count = source[stride - 3] as usize;
+        if source[stride - 2] != 1
+            || count > layout.pieces() as usize
+            || piece >= count
+            || vertices > layout.corners() as usize
+        {
+            return None;
+        }
+        let corner = |k: usize| {
+            let index = source[at + 4 * piece + k] as usize;
+            if index >= vertices {
+                return None;
+            }
+            let v = &source[8 * index..];
+            Some(BooleanCorner {
+                position: [0, 1, 2].map(|j| f32::from_bits(v[j])),
+                key: [v[3], v[7]],
+                weights: [4, 5, 6].map(|j| f32::from_bits(v[j])),
+            })
+        };
+        let mut tri = [corner(0)?, corner(1)?, corner(2)?];
+        if self.reversed() {
+            tri.swap(1, 2);
+        }
+        Some(tri)
+    }
+}
+
+#[test]
+fn ordinary_and_paged_donors_use_the_same_parent_and_winding() {
+    use super::SplitLayout::{Compact, Wide};
+    let last = BooleanOrigin(0xffff_ffff);
+    assert_eq!(
+        (last.source_face(), last.page(), last.local_piece()),
+        (131071, 255, 63)
+    );
+    for layout in [Compact, Wide] {
+        let stride = layout.face_bytes() as usize / 4;
+        let at = 8 * layout.corners() as usize;
+        let mut rows = vec![0; 4 * stride];
+        let out = &mut rows[stride..2 * stride];
+        out[stride - 4..stride - 1].copy_from_slice(&[3, 1, 1]);
+        out[at..at + 3].copy_from_slice(&[0, 1, 2]);
+        for k in 0..3 {
+            out[8 * k + 3] = k as u32;
+            out[8 * k + 4 + k] = 1f32.to_bits();
+        }
+        let origin = BooleanOrigin((1 << 6) | (1 << 31));
+        let expected = origin.corners(layout, &rows).unwrap();
+        assert_eq!(expected.map(|v| v.key[0]), [0, 2, 1]);
+        rows.copy_within(stride..2 * stride, 3 * stride);
+        rows[2 * stride - 2] = 0x53504c31;
+        rows[2 * stride - 3] = 1 + (layout.corners() - 3) / 3;
+        rows[stride + at] = 1;
+        let paged = BooleanOrigin(origin.0 | (2 << 23));
+        assert_eq!(paged.source_face(), origin.source_face());
+        assert_eq!(paged.corners(layout, &rows), Some(expected));
+        assert_eq!(paged.corners(layout, &rows[..3 * stride]), None);
+        assert_eq!(BooleanOrigin(paged.0 | 1).corners(layout, &rows), None);
+        assert_eq!(origin.corners(layout, &rows), None);
+        rows[stride + at] = u32::MAX;
+        assert_eq!(paged.corners(layout, &rows), None);
+    }
+}
+
 /// A single output slot. Only Valid authorizes using a checked mesh.
 /// Indexed marks complete geometry without a solid certificate.
 /// Never use one half of a failed XOR.

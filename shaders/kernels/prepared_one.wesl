@@ -11,12 +11,16 @@ import super::super::workgroup::split_face::FaceSplit;
 import super::super::workgroup::verify_split::Neighbors;
 import super::super::workgroup::selection::Selection;
 import super::super::workgroup::boolean::BooleanReport;
+@if(!optional_weights)
 import super::super::workgroup::fusion::mesh_boolean_one;
+@if(optional_weights)
+import super::super::workgroup::fusion::mesh_boolean_boundary;
 
 // The first two words are also the Selection consumed by certify.
 struct Options {
     selection: Selection,
     limits: PairLimits,
+    @if(optional_weights) weights:u32,
 }
 
 // Immutable prepared inputs. Bind one epoch-checked job per slot.
@@ -49,6 +53,11 @@ struct Options {
 fn prepared_one(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let i = group.x;
     if i >= arrayLength(&reports) { return; }
+    @if(optional_weights)
+    let mesh = mesh_boolean_boundary(i,&jobs,&surfaces,&triangles,&features,&nodes,&checks,
+        options.limits,&ids,&cuts,&faces,&links,&labels,&temp,&sides,options.selection,
+        &origins,&scratch,&positions,&indices,&counts,options.weights!=0u,ctx);
+    @if(!optional_weights)
     let mesh = mesh_boolean_one(i,&jobs,&surfaces,&triangles,&features,&nodes,&checks,
         options.limits,&ids,&cuts,&faces,&links,&labels,&temp,&sides,options.selection,
         &origins,&scratch,&positions,&indices,&counts,ctx);

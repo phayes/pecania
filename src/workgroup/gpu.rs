@@ -1258,6 +1258,16 @@ impl<R> ReportPass<R> {
 fn workgroup_limits_match_specialized_linked_shaders() {
     let wide = [prepared::Stage::One, prepared::Stage::OneSubgroups]
         .map(|stage| (Operation::Prepared(stage), stage.wide_one_source()));
+    #[cfg(feature = "workgroup-bench")]
+    let reference = [prepared::Stage::One, prepared::Stage::OneSubgroups]
+        .into_iter()
+        .flat_map(|stage| {
+            use crate::workgroup::SplitLayout::{Compact, Wide};
+            [Compact, Wide]
+                .map(move |layout| (Operation::Prepared(stage), stage.cell_source(layout)))
+        });
+    #[cfg(not(feature = "workgroup-bench"))]
+    let reference = std::iter::empty();
     let operations = [
         Operation::Validate(Default::default()),
         Operation::Inspect(Default::default()),
@@ -1332,6 +1342,7 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         .into_iter()
         .map(|op| (op, op.source()))
         .chain(wide)
+        .chain(reference)
     {
         let module = naga::front::wgsl::parse_str(source).unwrap();
         let info = naga::valid::Validator::new(

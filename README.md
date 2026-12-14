@@ -1091,6 +1091,10 @@ For [one indexed result](docs/mesh_booleans.md#construct-one-result),
 call `cuts.encode_one(&mut encoder, source_capacity, options, operation, output_capacity)`.
 `BooleanOptions::fast()` uses wide rows and automatically runs eligible
 jobs in [one dispatch](docs/boolean_dispatch.md#when-a-single-operation-is-known).
+It constructs the [selected boundary](docs/mesh_booleans.md#select-the-boundary-directly)
+and can use spare source rows for oversized cuts. Use `BooleanOrigin`
+or WESL `boolean::corner` to follow donor pages. When attributes are
+unnecessary, `cuts.encode_geometry` returns just the indexed mesh.
 The default options keep contact verification enabled.
 
 For several operations, use `cuts.encode_pair` once and call

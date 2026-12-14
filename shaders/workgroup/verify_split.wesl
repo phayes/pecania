@@ -28,6 +28,8 @@ import super::pair::pair_current;
 import super::reuse_contacts::{record,proven};
 import super::corefine::{RefinementReport,Refinements,SPLIT,NO_PAIR,STALE,CAPACITY,RESOURCE,FAILED,LIMIT};
 import super::split_face::{Splits,corner_key,SPLIT_OK};
+@if(one_shot && !bench_cells)
+import super::boundary_pages::page_row;
 @if(deferred_quality)
 import super::split_face::predicate_triangle;
 import super::arrangement::{VERTICES,PIECES};
@@ -86,7 +88,9 @@ public alias Links = ptr<storage,array<Neighbors>,read_write>;
 public const REVERSED = 0x80000000u;
 
 public fn piece_id(face: u32, piece: u32) -> u32 { return (face << 6u) | piece; }
-public fn piece_face(id: u32) -> u32 { return (id & 0x7fffffffu) >> 6u; }
+// The maximum of 65,536 faces per operand fits 17 bits. Direct
+// boundaries use bits 23..30 to locate sparse donor pages.
+public fn piece_face(id: u32) -> u32 { return (id >> 6u) & 0x1ffffu; }
 public fn piece_local(id: u32) -> u32 { return id & 63u; }
 
 public struct Fragment {
@@ -612,8 +616,12 @@ fn seed_votes(code: u32, order: i32) -> u32 {
 // and negates both signs, so one direction suffices.
 @if((local_links && deferred_quality && !bench_corner_scan) || bench_one_seams)
 fn crossing_order(r: RefinementReport, faces: Splits, task: vec4u) -> i32 {
-    let i = r.base+piece_face(task.x);
-    let j = r.base+piece_face(task.y);
+    var i = r.base+piece_face(task.x);
+    var j = r.base+piece_face(task.y);
+    @if(one_shot && !bench_cells) {
+        i=page_row(faces,i,task.x);
+        j=page_row(faces,j,task.y);
+    }
     let before = crossing(original(faces,i),original(faces,j),task.z);
     if before == 2i || before == 0i { return before; }
     let a = link_partner(faces,i,piece_local(task.x));

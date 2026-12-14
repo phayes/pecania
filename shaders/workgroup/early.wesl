@@ -6,6 +6,8 @@ import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import super::classification::{CLASSIFIED,ClassificationReport,Sides,INSIDE,OUTSIDE};
 import super::split_face::{Splits,corner_key};
+@if(one_shot && !bench_cells)
+import super::boundary_pages::{SPILLED,PER_PAGE,PAGE_SHIFT,page_row};
 import super::arrangement::PIECES;
 import super::corefine::{RefinementReport,SELECTED_CELLS};
 import super::layout::{INVALID,attribute_rows_fit};
@@ -250,10 +252,19 @@ public fn mark_originals(r: RefinementReport, faces: Splits, temp: Scratch, side
 // Look for exactly one marked edge with the two construction keys.
 // Return its piece, corner IDs in cut order, and direction.
 @if(one_shot || bench_one_seams)
-fn halfedge(faces:Splits, row:u32, key_a:vec2u, key_b:vec2u) -> vec4u {
+fn halfedge(faces:Splits, source:u32, key_a:vec2u, key_b:vec2u) -> vec4u {
     var found=vec4u(INVALID);
-    for (var i=0u;i<(*faces)[row].count;i++){
-        let t=(*faces)[row].pieces[i];
+    @if(one_shot && !bench_cells) let spill=(*faces)[source].status==SPILLED;
+    for (var i=0u;i<(*faces)[source].count;i++){
+        var row=source;
+        var local=i;
+        var page=0u;
+        @if(one_shot && !bench_cells) if spill {
+            page=(i/PER_PAGE+1u)<<PAGE_SHIFT;
+            row=page_row(faces,source,page);
+            local=i%PER_PAGE;
+        }
+        let t=(*faces)[row].pieces[local];
         var bits=t.w & 7u;
         while bits!=0u {
             let k=firstTrailingBit(bits);
@@ -265,7 +276,7 @@ fn halfedge(faces:Splits, row:u32, key_a:vec2u, key_b:vec2u) -> vec4u {
             let forward=all(a==key_a) && all(b==key_b);
             if !forward && !(all(a==key_b) && all(b==key_a)) {continue;}
             if found.x!=INVALID {return vec4u(INVALID);}
-            found=vec4u(i,select(y,x,forward),select(x,y,forward),u32(forward));
+            found=vec4u(page|local,select(y,x,forward),select(x,y,forward),u32(forward));
         }
     }
     return found;
@@ -275,7 +286,7 @@ fn halfedge(faces:Splits, row:u32, key_a:vec2u, key_b:vec2u) -> vec4u {
 // Compare on the original grid and after rounding. This is weaker
 // than linking both halves and never authorizes a complete pair.
 @if(one_shot || bench_one_seams)
-fn seam_ok(r:RefinementReport, faces:Splits, ids:Candidates, cuts:Cuts, at:u32, op:u32)->bool {
+public fn seam_ok(r:RefinementReport, faces:Splits, ids:Candidates, cuts:Cuts, at:u32, op:u32)->bool {
     let job=(*ids)[at];
     if job.x>=r.faces_a || job.y>=r.faces_b {return false;}
     let a=r.base+job.x;
@@ -296,13 +307,19 @@ fn seam_ok(r:RefinementReport, faces:Splits, ids:Candidates, cuts:Cuts, at:u32, 
     let inside=direction==2u;
     if (left.w!=0u)!=(inside==(op==INTERSECTION || op==REVERSE_DIFFERENCE)) ||
         (right.w!=0u)!=(!inside==(op==INTERSECTION || op==DIFFERENCE)) {return false;}
-    var start=(*faces)[a].corners[left.y].position;
-    let end=(*faces)[a].corners[left.z].position;
+    var left_row=a;
+    var right_row=b;
+    @if(one_shot && !bench_cells) {
+        left_row=page_row(faces,a,left.x);
+        right_row=page_row(faces,b,right.x);
+    }
+    var start=(*faces)[left_row].corners[left.y].position;
+    let end=(*faces)[left_row].corners[left.z].position;
     // Both boxes lie in [0,3]. Keep the edge nondegenerate and
     // force its first endpoint to disagree across operands.
     @if(bench_one_fault) if r.base!=0u && op==REVERSE_DIFFERENCE {start.x+=8.0;}
-    if all(start==end) || any(start!=(*faces)[b].corners[right.y].position) ||
-        any(end!=(*faces)[b].corners[right.z].position) {return false;}
+    if all(start==end) || any(start!=(*faces)[right_row].corners[right.y].position) ||
+        any(end!=(*faces)[right_row].corners[right.z].position) {return false;}
     let axis=select(select(2u,1u,start.y!=end.y),0u,start.x!=end.x);
     return selected_crossing(r,faces,piece_id(job.x,left.x),piece_id(r.faces_a+job.y,right.x),axis);
 }

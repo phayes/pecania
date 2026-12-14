@@ -81,6 +81,8 @@ pub(super) struct SplitKernels {
     first: Pipeline<ReportKernel>,
     retry: Pipeline<ReportKernel>,
     one_wide: Pipeline<ReportKernel>,
+    #[cfg(feature = "workgroup-bench")]
+    cells: [Pipeline<ReportKernel>; 2],
     corefine: Pipeline<ReportKernel>,
     verify: Pipeline<ReportKernel>,
     classify: Pipeline<ReportKernel>,
@@ -476,6 +478,31 @@ impl Stage {
             &cells[id],
             source,
             self.deferred_lanes(&defaults.device.limits()),
+        )
+    }
+
+    #[cfg(feature = "workgroup-bench")]
+    pub(super) fn cell_source(self, layout: SplitLayout) -> &'static str {
+        match (self, layout) {
+            (Self::One, SplitLayout::Compact) => split_source!("cells"),
+            (Self::One, SplitLayout::Wide) => split_source!("cells_wide"),
+            (Self::OneSubgroups, SplitLayout::Compact) => split_source!("cells_subgroups"),
+            (Self::OneSubgroups, SplitLayout::Wide) => split_source!("cells_wide_subgroups"),
+            _ => unreachable!("cell benchmark uses a one-shot stage"),
+        }
+    }
+
+    #[cfg(feature = "workgroup-bench")]
+    fn cell_kernel(
+        self,
+        defaults: &Defaults,
+        layout: SplitLayout,
+    ) -> Result<&ReportKernel, SetupError> {
+        let slot = usize::from(layout == SplitLayout::Wide);
+        self.specialize(
+            defaults,
+            &defaults.split_variants.cells[slot],
+            self.cell_source(layout),
         )
     }
 

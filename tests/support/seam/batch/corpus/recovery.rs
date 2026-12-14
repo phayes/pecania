@@ -14,7 +14,7 @@ const COMMON: &[&str] = &[
     "ranked_ears",
     "boundary_order",
 ];
-const DISPATCH: &[&str] = &["one_shot", "bench_recovery_control"];
+const DISPATCH: &[&str] = &["one_shot", "bench_cells", "bench_recovery_control"];
 
 fn plan(lab: &Lab, layout: SplitLayout, extra: &[&str], mode: Option<&[&str]>) -> Kernels {
     let mut flags = [COMMON, extra].concat();

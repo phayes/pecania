@@ -241,7 +241,7 @@ public struct RefinementReport {
 
 public alias Refinements = ptr<storage,array<RefinementReport>,read>;
 
-fn start(index: u32, jobs: u32, surfaces: Prepared, p: PairReport, rows: u32, slots: u32,
+public fn start(index: u32, jobs: u32, surfaces: Prepared, p: PairReport, rows: u32, slots: u32,
          capacity: u32) -> RefinementReport {
     var r: RefinementReport;
     r.first = INVALID;

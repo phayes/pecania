@@ -196,10 +196,22 @@ fn main() {
             "verify",
             &["indexed_verify", "adaptive_verify", "wide_split"],
         ),
-        ("one", "one", &[]),
-        ("one_wide", "one", &["wide_split"]),
-        ("one_subgroups", "one", &["subgroups"]),
-        ("one_wide_subgroups", "one", &["wide_split", "subgroups"]),
+        ("one", "one", &["optional_weights"]),
+        ("one_wide", "one", &["optional_weights", "wide_split"]),
+        ("one_subgroups", "one", &["optional_weights", "subgroups"]),
+        (
+            "one_wide_subgroups",
+            "one",
+            &["optional_weights", "wide_split", "subgroups"],
+        ),
+        ("cells", "one", &["bench_cells"]),
+        ("cells_wide", "one", &["bench_cells", "wide_split"]),
+        ("cells_subgroups", "one", &["bench_cells", "subgroups"]),
+        (
+            "cells_wide_subgroups",
+            "one",
+            &["bench_cells", "wide_split", "subgroups"],
+        ),
         ("corefine_first", "corefine", &["compact_first"]),
         ("corefine_retry", "corefine", &["wide_split", "retry_dense"]),
         ("corefine_wide", "corefine", &["wide_split"]),
@@ -336,6 +348,9 @@ fn main() {
     let extra = variants
         .iter()
         .filter(|_| enabled("CARGO_FEATURE_WORKGROUP_GPU"))
+        .filter(|(name, _, _)| {
+            !name.starts_with("cells") || enabled("CARGO_FEATURE_WORKGROUP_BENCH")
+        })
         .map(|(name, kernel, _)| {
             (
                 format!("flat_prepared_{name}"),
