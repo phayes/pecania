@@ -1229,3 +1229,138 @@ fn discard_only_unselected_slivers() {
         }
     }
 }
+
+#[test]
+#[ignore = "strict Metal, reuse an encoded pair across submissions after dropping its plans"]
+fn encode_pair_matches_explicit_passes() {
+    use mopmesh::workgroup::SplitLayout;
+    use mopmesh::workgroup::gpu::{BooleanOptions, BooleanTriangulation as Order, PreparedPair};
+    let (d, q) = app::device();
+    let shapes = [
+        Shape::default().block([8.; 3], [10.; 3], false),
+        Shape::default().block([8.3125, 8.8125, 9.3125], [11.25, 11.625, 10.875], false),
+    ];
+    let source = Batch::build(&shapes.iter().map(Shape::input).collect::<Vec<_>>()).unwrap();
+    let gpu = source.upload(&d).unwrap();
+    let xyz = shapes
+        .iter()
+        .flat_map(|s| s.xyz.iter().copied())
+        .collect::<Vec<_>>();
+    let points = app::storage(&d, "positions", &xyz);
+    let positions = gpu.positions(&points).unwrap();
+    let geometry = gpu
+        .prepare_geometry(&positions, Preparation::new(32))
+        .unwrap();
+    let checked = geometry.validate_solid().unwrap();
+    let mut e = d.create_command_encoder(&Default::default());
+    positions.mark_written(&mut e);
+    geometry.encode_capture(&mut e);
+    checked.encode_validation(&mut e);
+    q.submit([e.finish()]);
+    let jobs = app::storage(
+        &d,
+        "two live jobs and an expired one",
+        &[
+            PairJob::new(0, 1, 1, 1).words(),
+            PairJob::new(1, 0, 1, 1).words(),
+            PairJob::new(0, 1, 2, 1).words(),
+        ],
+    );
+    for (src, options) in [
+        (&*checked, BooleanOptions::default()),
+        (
+            &geometry,
+            BooleanOptions {
+                effort: 0.,
+                layout: Some(SplitLayout::Wide),
+                triangulation: Order::Lexicographic,
+                ..Default::default()
+            },
+        ),
+    ] {
+        let prepare = |shortcut: bool| {
+            let mut e = d.create_command_encoder(&Default::default());
+            let cuts = src.intersections(&jobs, 3, 256).unwrap();
+            let pair = if shortcut {
+                // A setup error must leave the same encoder usable.
+                let bad = BooleanOptions {
+                    effort: f32::NAN,
+                    ..options
+                };
+                assert!(
+                    src.intersections(&jobs, 3, 256)
+                        .unwrap()
+                        .encode_pair(&mut e, 24, bad)
+                        .is_err()
+                );
+                assert!(
+                    src.intersections(&jobs, 3, 256)
+                        .unwrap()
+                        .encode_pair(&mut e, u32::MAX, options)
+                        .is_err()
+                );
+                cuts.encode_pair(&mut e, 24, options).unwrap()
+            } else {
+                let split = cuts.corefine_with_options(24, options).unwrap();
+                let pair = split.classify().unwrap();
+                cuts.encode(&mut e);
+                split.encode(&mut e);
+                pair.encode(&mut e);
+                pair
+            };
+            assert_eq!(pair.policy(), options.policy().unwrap());
+            let reports = app::finish(&d, &q, e, &[pair.reports()]);
+            (pair, reports)
+        };
+        let (original, expected) = prepare(false);
+        let (prepared, actual) = prepare(true);
+        assert_eq!(actual, expected);
+        assert_eq!(prepared.policy(), original.policy());
+        for op in [
+            Op::Difference,
+            Op::ReverseDifference,
+            Op::Intersection,
+            Op::Union,
+            Op::Xor,
+        ] {
+            let select = |pair: &PreparedPair| {
+                let mut e = d.create_command_encoder(&Default::default());
+                let result = pair.construct(op, 96).unwrap().encode(&mut e);
+                let data = app::finish(
+                    &d,
+                    &q,
+                    e,
+                    &[
+                        result.reports(),
+                        result.positions(),
+                        result.triangles(),
+                        result.origins(),
+                    ],
+                );
+                let n = 3 * op.slots() as usize;
+                let (reports, data) = data.split_at(n * 16);
+                let (pos, data) = data.split_at(n * 96 * 12);
+                let (tri, origins) = data.split_at(n * 96 * 3);
+                let mut live = reports.to_vec();
+                for (i, r) in reports.as_chunks::<16>().0.iter().enumerate() {
+                    let row = BooleanReport::from_bytes_with_layout(
+                        bytemuck::cast_slice(r),
+                        pair.layout(),
+                    )
+                    .unwrap();
+                    if i < 2 * op.slots() as usize {
+                        assert_eq!(row.status, S::Indexed);
+                    } else {
+                        assert_ne!(row.status, S::Indexed);
+                        assert_eq!((row.vertices, row.faces), (0, 0));
+                    }
+                    live.extend_from_slice(&pos[i * 96 * 12..][..row.vertices as usize * 4]);
+                    live.extend_from_slice(&tri[i * 96 * 3..][..row.faces as usize * 3]);
+                    live.extend_from_slice(&origins[i * 96..][..row.faces as usize]);
+                }
+                live
+            };
+            assert_eq!(select(&prepared), select(&original));
+        }
+    }
+}

@@ -23,18 +23,29 @@ use mopmesh::workgroup::{BooleanOp, PairJob, gpu::Preparation};
 // Both are on their first capture. Supply a storage buffer of pair jobs.
 let jobs = storage(&device, "A and B", &[PairJob::new(0, 1, 1, 1).words()]);
 let geometry = gpu.prepare_geometry(&positions, Preparation::new(256))?;
-let cuts = geometry.intersections(&jobs, 1, 1024)?;
-let split = cuts.corefine_with_options(512, Default::default())?;
-let pair = split.classify()?;
-
 positions.mark_written(&mut encoder);
 geometry.encode_capture(&mut encoder);
-cuts.encode(&mut encoder);
-split.encode(&mut encoder);
-pair.encode(&mut encoder);
+
+let pair = geometry.intersections(&jobs, 1, 1024)?
+    .encode_pair(&mut encoder, 512, Default::default())?;
 
 let union = pair.construct(BooleanOp::Union, 1024)?.encode(&mut encoder);
 let hole = pair.construct(BooleanOp::Difference, 1024)?.encode(&mut encoder);
+```
+
+Each job can have up to 1,024 candidate face pairs and 512 combined
+original input faces in this example. `encode_pair` records all stages through classification.
+Reuse the returned `PreparedPair` for more selections, including in later
+submissions. Leave the captured operands unchanged. To inspect stage
+reports, keep the individual plans and record the same commands explicitly.
+
+```rust
+let cuts = geometry.intersections(&jobs, 1, 1024)?;
+let split = cuts.corefine_with_options(512, Default::default())?;
+let pair = split.classify()?;
+cuts.encode(&mut encoder);
+split.encode(&mut encoder);
+pair.encode(&mut encoder);
 ```
 
 **Unchecked inputs must be closed manifold solids.** Supply consistent
@@ -50,11 +61,11 @@ validation plan reuses the same geometry and spatial index.
 
 ```rust
 let checked = geometry.validate_solid()?;
-let cuts = checked.intersections(&jobs, 1, 1024)?;
 positions.mark_written(&mut encoder);
 geometry.encode_capture(&mut encoder);
 checked.encode_validation(&mut encoder);
-cuts.encode(&mut encoder);
+let pair = checked.intersections(&jobs, 1, 1024)?
+    .encode_pair(&mut encoder, 512, Default::default())?;
 ```
 
 Use `geometry.validate_solid_with_budget(tests, visits)` to change the

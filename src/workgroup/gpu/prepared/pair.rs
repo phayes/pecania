@@ -445,6 +445,33 @@ impl Intersections {
         self.refinement(face_capacity, policy, true, None)
     }
 
+    /// Record intersections, refinement and classification, in order.
+    /// The returned pair is ready for any number of selections after
+    /// these commands execute. Keep its captures and job epochs fixed.
+    ///
+    /// Record capture and any requested input validation first. Choose
+    /// a capacity at least as large as the combined original face count
+    /// of each job to avoid a capacity refusal.
+    /// Setup finishes before writing commands. GPU refusals are still
+    /// per job and propagate to the selected meshes.
+    ///
+    /// For separate stage reports or timing, use
+    /// [`Self::corefine_with_options`] and [`Refinement::classify`].
+    /// This convenience method records the same staged dispatches.
+    pub fn encode_pair(
+        self,
+        encoder: &mut wgpu::CommandEncoder,
+        face_capacity: u32,
+        options: BooleanOptions,
+    ) -> Result<PreparedPair, SetupError> {
+        let split = self.corefine_with_options(face_capacity, options)?;
+        let pair = split.classify()?;
+        self.encode(encoder);
+        split.encode(encoder);
+        pair.encode(encoder);
+        Ok(pair)
+    }
+
     /// Apply the batch policy before splitting. Classification remains
     /// reusable across operations. The same policy drives seam cleanup.
     pub fn corefine_with_options(
@@ -820,8 +847,11 @@ use crate::workgroup::ClassificationReport;
 
 /// One operation-independent classification for each ordered pair.
 /// Keep the two sources and refinement unchanged during reuse.
+/// [Intersections::encode_pair] records the whole preparation.
+/// If you planned the stages individually, record [Self::encode]
+/// after encoding the refinement.
 #[derive(Debug)]
-#[must_use = "encode before reading the classification"]
+#[must_use = "use the prepared pair for selections or classification reports"]
 pub struct PreparedPair {
     pub(super) policy: BooleanPolicy,
     pub(super) configured: bool,
@@ -837,7 +867,7 @@ pub struct PreparedPair {
 
 impl Refinement {
     /// Classify a single seed per noncoincident region. Requires a
-    /// complete links and both original snapshots at the same epochs.
+    /// full set of links and both original snapshots at the same epochs.
     pub fn classify(&self) -> Result<PreparedPair, SetupError> {
         self.classification(self.reports())
     }
@@ -898,6 +928,9 @@ impl PreparedPair {
     pub fn layout(&self) -> SplitLayout {
         self.layout
     }
+    /// Record just the classification pass. [Intersections::encode_pair]
+    /// has already recorded it. Reuse the result across selections
+    /// without recording this pass again.
     pub fn encode(&self, e: &mut wgpu::CommandEncoder) {
         self.pass.encode(e);
     }

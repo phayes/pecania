@@ -12,8 +12,9 @@ returning, including when another lane wrote the vertex.
 For repeated operations, keep a prepared pair. The first call returns
 its classification even if the selected mesh needed a larger capacity.
 The example's `select_again` entry point uses the same pair later.
-From Rust the existing [staged API](mesh_booleans.md#record-the-passes)
-also shares one `PreparedPair` between multiple `construct` calls.
+From Rust, [`Intersections::encode_pair`](mesh_booleans.md#record-the-passes)
+records the staged passes and returns one `PreparedPair` for multiple
+`construct` calls.
 Keep the staged path for XOR, tolerance cleanup, early seam matching,
 adaptive retry and devices with fewer bindings.
 
