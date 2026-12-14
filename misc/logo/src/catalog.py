@@ -5,12 +5,10 @@ from pathlib import Path
 import sys
 from xml.etree import ElementTree as ET
 
-HERE = Path(__file__).resolve().parent
-CHECKPOINTS = HERE.parents[1]/'checkpoints'
-sys.path.insert(0, str(CHECKPOINTS/'C'))
 from projection import position
 
-MASTER = (CHECKPOINTS/'E/pecania-orbit.svg').read_text()
+HERE = Path(__file__).resolve().parent
+MASTER = (HERE/'base.svg').read_text(encoding='utf-8')
 DISC = ET.fromstring(MASTER).find('.//*[@id="disc"]')
 CENTER = complex(float(DISC.get('cx')),float(DISC.get('cy')))
 RADIUS = float(DISC.get('r'))

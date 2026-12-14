@@ -1,16 +1,2 @@
 __pycache__/
-*.zip
-# Local concept sheets and early sketches
-/concepts/
-# The original working files are preserved in checkpoints/A.
-/fisher.py
-/mopmesh.svg
-/mopmesh-mark.svg
-/stars.csv
-# Generated preview copies and ad hoc exports
-/pecania/sky/?-pecania.png
-/pecania/sky/custom.svg
-/pecania/comparison.png
-/pecania/didot/*.png
-/pecania/orbit/on-*.png
-/pecania/orbit/pecania-orbit.png
+/src/custom.svg

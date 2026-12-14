@@ -1,4 +1,3 @@
-// The browser preview and the exported SVGs use this same renderer.
 const colours = ['#a8caff','#bcd8ff','#d5e8ff','#e8f2ff','#fffaf1','#ffe9cc',
                  '#ffdaaa','#ffcc89','#ffb87a','#ffa478','#ff9367','#eff4ff'];
 function colour(bv){
@@ -12,7 +11,6 @@ function star(x,y,r,style){
 }
 function render(data,opts){
   const {stars,base,disc,names}=data;
-  if(opts.hide) return {svg:base,count:0,highlights:0};
   // Keep catalogue IDs stable and label only the heavy-line star groups.
   const labelled=base.replace(/<g id="at-(\d+)"[^>]*>/g,(tag,id)=>{
     const star=names[id];
