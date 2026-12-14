@@ -608,3 +608,43 @@ path, two blocks of eight took 13.92 (13.57–14.55) versus 13.50
 7.60. At 128 lanes wall time fell from 15.00 to 14.54. Verified
 at 256 was tied at 26.51 versus 26.50. The separate staged runtime
 measured 13.80 Fast and 26.43 Verified.
+
+## Subgroup baseline
+
+Manifold uses parallel scans for offsets. CGAL distributes independent
+intersection candidates and Trueform groups carrier ranges before
+writing them. Keep those schedules fixed here and vary just Nibe's
+collectives. With the `subgroups` feature Nibe can reduce within each
+hardware subgroup and check that its prefixes are in workgroup index
+order. The Metal probe observed two, four and eight ordered 32-lane
+subgroups at widths 64, 128 and 256. The benchmark requires that
+layout on its probe before timing. This does not guarantee the
+mapping in a different kernel. `profile::fusion::collective_guards`
+covers stale epochs, refusals and selection retries at all three widths.
+
+Run `profile::collectives` and `profile::fusion::fused_collectives` on
+the same adapter with subgroup support requested for both variants.
+Both use fresh output storage and blocking readback. Times below are
+wall medians of two rotating blocks of eight on bunny and teapot, in
+ms. Width applies to subdivision in the staged path and to the whole
+workgroup in the fused path. The four outputs share one classification.
+
+| Mode | Width | Staged one, portable → subgroup | Fused one | Fused four |
+|---|---:|---:|---:|---:|
+| Fast | 128 | 14.48 → 14.69 | 18.41 → 18.34 | 21.51 → 21.43 |
+| Fast | 256 | 13.87 → 13.79 | 14.30 → 14.31 | 16.36 → 16.21 |
+| Verified | 128 | 27.18 → 27.26 | 39.93 → 40.46 | 43.86 → 43.46 |
+| Verified | 256 | 26.42 → 26.50 | 27.90 → 27.87 | 30.42 → 29.72 |
+
+At 256 the staged Fast blocks took 13.85 and 13.90 ms portable,
+13.79 and 13.73 ms with subgroups. Fused Verified four had substantial
+variation (29.76 and 30.82 vs 29.44 and 31.99). Leave the portable
+Rust default in place. Callers can enable [Nibe collectives](boolean_dispatch.md#sizes-and-limits)
+in WESL. Sharing one dense polygon among lanes is a separate experiment.
+
+In `profile::parallel::collective_batches` both layouts and both
+verification policies agreed on reports and live rows for 134 placements.
+With 128 split lanes, sums of two-run batch means changed from 363 to
+359 ms compact and 443 to 427 wide in Fast. Verified took 1,513 → 1,510
+and 1,988 → 1,982. For 32 boxes the 20-run medians were 3.24 → 3.16
+and 3.59 → 3.51 Fast, 14.72 → 14.95 and 14.97 → 15.25 Verified.

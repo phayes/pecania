@@ -139,6 +139,72 @@ pub fn deferred_split_experiment(
     Ok(runtime)
 }
 
+/// Compare the Nibe subgroup path at fixed launch widths with the
+/// portable kernels. Keep the device, scratch and durable rows identical.
+#[cfg(feature = "workgroup-bench")]
+pub fn collective_experiment(
+    device: &wgpu::Device,
+    layout: SplitLayout,
+    contacts: bool,
+    split_width: u32,
+    sources: [&str; 7],
+) -> Result<super::Runtime, SetupError> {
+    let mut runtime = super::Runtime::new(device);
+    let defaults = Arc::get_mut(&mut runtime.0).unwrap();
+    defaults.boolean_control = Some((layout, contacts));
+    defaults.split_variants.fixed_split = true;
+    let w = usize::from(layout == SplitLayout::Wide);
+    let cache = &defaults.split_variants;
+    for (stage, source) in [
+        Stage::Candidates,
+        Stage::Cuts,
+        Stage::Corefine,
+        Stage::Verify,
+        Stage::Classify,
+        Stage::Select,
+        Stage::Index,
+    ]
+    .into_iter()
+    .zip(sources)
+    {
+        let cell = match stage {
+            Stage::Corefine => &cache.deferred[w][0],
+            Stage::Verify if contacts => &cache.deferred[w][1],
+            Stage::Verify => &cache.linked[w][0],
+            Stage::Classify if contacts => &cache.deferred[w][2],
+            Stage::Classify => &cache.linked[w][1],
+            Stage::Select if w == 1 => &cache.select,
+            Stage::Index if w == 1 => &cache.index,
+            _ => &defaults.prepared[stage as usize],
+        };
+        let lanes = if matches!(stage, Stage::Corefine) {
+            split_width
+        } else {
+            stage.lanes(&device.limits())
+        };
+        let op = Operation::Prepared(stage);
+        let extra = if matches!(stage, Stage::Verify) {
+            LINK_INDEX_BYTES
+        } else {
+            0
+        };
+        cell.get_or_init(|| {
+            ReportKernel::with_layout(
+                device,
+                op,
+                lanes,
+                source,
+                &[],
+                op.slots(),
+                op.workgroup_bytes(lanes) + extra + 48,
+            )
+        })
+        .as_ref()
+        .map_err(Clone::clone)?;
+    }
+    Ok(runtime)
+}
+
 /// Benchmark only verification, keeping the production
 /// split schedule and all remaining passes unchanged.
 #[cfg(feature = "workgroup-bench")]

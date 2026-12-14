@@ -79,6 +79,17 @@ At W = 256 the total is 5,424 bytes for the scan and 13,616 with
 `local_links` in either mode. Account for any additional workgroup
 memory used by the caller.
 
+For devices with subgroup support, enable the `subgroups` WESL feature
+throughout the linked program and request `wgpu::Features::SUBGROUP`
+on the device. Use a one-dimensional workgroup. This extends the
+workgroup context with subgroup built-ins
+and lets Nibe use hardware reductions and ordered scans. Budget another
+48 bytes of workgroup memory for this configuration (13,664 bytes with
+`local_links` at 256 lanes). Nibe checks the invocation order at run
+time before using subgroup prefixes. No particular mapping from local
+indices to subgroup lanes is required. Leave the feature off for the
+portable implementation. The staged Rust runtime uses portable kernels.
+
 Use N jobs, C candidate slots per job, F combined source face slots
 per job and M output triangles per job. Use nonzero bindings and
 1 ≤ M ≤ 65,536. Use P = 43 for compact or 59 for wide. All counts

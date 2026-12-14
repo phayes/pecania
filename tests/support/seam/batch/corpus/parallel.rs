@@ -164,6 +164,14 @@ pub(super) fn append_live(
 }
 
 #[test]
+#[ignore = "strict Metal, active storage across portable and subgroup collectives"]
+fn collective_batches() {
+    for mode in [Mode::Fast, Mode::Verified] {
+        measure_batches(&[&["collective128"], &["collective128", "subgroups"]], mode);
+    }
+}
+
+#[test]
 #[ignore = "strict Metal, compare all coordinates and witnesses with bitwise division"]
 fn rounding_batches() {
     compare_batches(&[
@@ -305,7 +313,7 @@ fn contact_replay() {
 }
 
 fn measure_batches<const N: usize>(variants: &[&[&str]; N], mode: Mode) {
-    let (d, q) = super::super::super::super::super::super::device();
+    let (d, q) = test_device(variants);
     let timer = Timer::new(&d);
     let cases = if std::env::var_os("MOPMESH_CORPUS").is_some() {
         corpus_cases()

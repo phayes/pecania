@@ -116,6 +116,44 @@ fn control(device: &wgpu::Device, layout: SplitLayout, mode: Mode, flags: &[&str
     if layout == SplitLayout::Wide {
         flags.push("wide_split");
     }
+    if let Some(width) = flags[0].strip_prefix("collective") {
+        let sources = [
+            "candidates",
+            "cuts",
+            "corefine",
+            "verify",
+            "classify",
+            "select",
+            "index",
+        ]
+        .map(|stage| {
+            let mut features = flags[1..].to_vec();
+            if stage == "corefine" {
+                features.extend(["packed_split", "path_split"]);
+            }
+            if stage == "verify" {
+                features.push("local_links");
+            }
+            if mode == Mode::Fast {
+                features.push("linked_only");
+            }
+            let source = app::shader_features(
+                concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
+                &format!("kernels::prepared_{stage}"),
+                &features,
+            );
+            assert_eq!(source.contains("subgroupAdd"), flags.contains(&"subgroups"));
+            source
+        });
+        return benchmark::collective_experiment(
+            device,
+            layout,
+            mode == Mode::Verified,
+            width.parse().unwrap(),
+            sources.each_ref().map(String::as_str),
+        )
+        .unwrap();
+    }
     if let Some(width) = flags[0].strip_prefix("width") {
         let source = app::shader_features(
             concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
@@ -901,12 +939,48 @@ fn contacts() {
     );
 }
 
+#[test]
+#[ignore = "strict Metal, Nibe collectives with portable and subgroup execution"]
+fn collectives() {
+    measure(
+        [
+            ("portable128", Mode::Fast, &["collective128"][..]),
+            ("nibe128", Mode::Fast, &["collective128", "subgroups"][..]),
+            ("portable256", Mode::Fast, &["collective256"][..]),
+            ("nibe256", Mode::Fast, &["collective256", "subgroups"][..]),
+            ("portable128", Mode::Verified, &["collective128"][..]),
+            (
+                "nibe128",
+                Mode::Verified,
+                &["collective128", "subgroups"][..],
+            ),
+            ("portable256", Mode::Verified, &["collective256"][..]),
+            (
+                "nibe256",
+                Mode::Verified,
+                &["collective256", "subgroups"][..],
+            ),
+        ],
+        &[],
+        false,
+    );
+}
+
+fn test_device(variants: &[&[&str]]) -> (wgpu::Device, wgpu::Queue) {
+    if variants.iter().any(|flags| flags.contains(&"subgroups")) {
+        let lab = fusion::subgroup_device();
+        (lab.d, lab.q)
+    } else {
+        super::super::super::super::super::device()
+    }
+}
+
 fn measure<const N: usize>(
     variants: [(&str, Mode, &[&str]); N],
     common: &[&str],
     audit_turns: bool,
 ) {
-    let (d, q) = super::super::super::super::super::device();
+    let (d, q) = test_device(&variants.map(|(_, _, flags)| flags));
     let timer = Timer::new(&d);
     let cube = |l, h| Shape::default().block([l; 3], [h; 3], false);
     let mut fixtures = vec![(
@@ -958,10 +1032,16 @@ fn measure<const N: usize>(
             });
             let mut reference = None;
             if *cap == 96 && variants[0].1 == Mode::Fast && variants[2].1 == Mode::Fast {
+                let reports = link_reports(&cases[0], false);
                 assert_eq!(
-                    link_reports(&cases[0], false),
+                    reports,
                     link_reports(&cases[2], variants[2].0 == "incident")
                 );
+                for ((_, mode, flags), case) in variants.iter().zip(&cases) {
+                    if *mode == Mode::Fast && flags.contains(&"subgroups") {
+                        assert_eq!(reports, link_reports(case, false));
+                    }
+                }
             }
             for ((variant, mode, _), case) in variants.iter().zip(&cases) {
                 println!("CONTROL,{name},{variant},{mode:?}");

@@ -5,16 +5,71 @@ use std::time::Instant;
 use workgroup::config::WorkgroupConfig;
 
 const RESULT: usize = 68;
+// Confirm the actual mapping before interpreting timings. Neither the
+// caller nor the library requires this layout on other devices.
+pub(super) fn subgroup_device() -> Lab {
+    let lab = device_with(wgpu::Features::SUBGROUP);
+    for lanes in [64, 128, 256] {
+        probe(&lab, lanes);
+    }
+    lab
+}
+
+fn probe(lab: &Lab, lanes: u32) {
+    let code = r#"
+        @group(0) @binding(0) var<storage, read_write> stats: array<vec4u>;
+        @compute @workgroup_size(256)
+        fn widths(@builtin(local_invocation_index) i: u32,
+                  @builtin(subgroup_id) group: u32,
+                  @builtin(subgroup_size) width: u32,
+                  @builtin(num_subgroups) count: u32) {
+            stats[i] = vec4u(width, count, group, subgroupExclusiveAdd(1u));
+        }
+    "#;
+    let module = lab.d.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("subgroup layout"),
+        source: wgpu::ShaderSource::Wgsl(
+            code.replace("size(256)", &format!("size({lanes})")).into(),
+        ),
+    });
+    let kernel = app::Kernel::new(&lab.d, &module, "widths", None);
+    let stats = buffer(lab, u64::from(lanes) * 16);
+    let mut encoder = lab.d.create_command_encoder(&Default::default());
+    kernel.bind(&[(0, &stats)]).encode(&mut encoder, 1u32);
+    let raw = app::finish(&lab.d, &lab.q, encoder, &[&stats]);
+    let mapped = raw
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .enumerate()
+        .all(|(i, v)| v[2] * v[0] + v[3] == i as u32);
+    println!("SUBGROUP,{lanes},{},{},ordered={mapped}", raw[0], raw[1]);
+    assert!(
+        mapped
+            && raw
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|v| v[0] == 32 && v[1] == lanes / 32),
+        "this comparison requires ordered 32-lane subgroups"
+    );
+}
+
 fn device() -> Lab {
+    device_with(wgpu::Features::empty())
+}
+
+fn device_with(features: wgpu::Features) -> Lab {
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
     assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
+    assert!(adapter.features().contains(features));
     println!(
         "FUSION_STORAGE_LIMIT,{}",
         adapter.limits().max_storage_buffers_per_shader_stage
     );
     let (d, q) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features: wgpu::Features::TIMESTAMP_QUERY,
+        required_features: wgpu::Features::TIMESTAMP_QUERY | features,
         required_limits: wgpu::Limits {
             max_storage_buffers_per_shader_stage: 20,
             ..Default::default()
@@ -214,6 +269,78 @@ fn fused_boxes() {
             for width in [64, 128, 256] {
                 let kernels = Kernels::new(&lab, layout, fast, width);
                 check_boxes(&lab, &kernels);
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, fused subgroup failures and stale epochs"]
+fn collective_guards() {
+    let lab = subgroup_device();
+    for layout in [SplitLayout::Compact, SplitLayout::Wide] {
+        for fast in [true, false] {
+            for width in [64, 128, 256] {
+                check_boxes(
+                    &lab,
+                    &Kernels::with_features(
+                        &lab,
+                        layout,
+                        fast,
+                        width,
+                        &["local_links", "subgroups"],
+                    ),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, caller chooses Nibe subgroup collectives"]
+fn fused_collectives() {
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    let lab = subgroup_device();
+    let timer = Timer::new(&lab.d);
+    let layout = SplitLayout::Wide;
+    let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
+    let case = Fixture {
+        lab: &lab,
+        timer: &timer,
+        name: "teapot",
+        profile: Some(&shapes),
+        source: prepare(&lab, &shapes, &[PairJob::new(0, 1, 1, 1)]),
+        cap: 4096,
+        layout,
+    };
+    for mode in [Mode::Fast, Mode::Verified] {
+        let reference = case.attempt(mode, 4, true);
+        let variants = [(128, false), (128, true), (256, false), (256, true)];
+        let kernels = variants.map(|(width, subgroups)| {
+            let features = if subgroups {
+                &["local_links", "subgroups"][..]
+            } else {
+                &["local_links"][..]
+            };
+            let k = Kernels::with_features(&lab, layout, mode == Mode::Fast, width, features);
+            trial(&k, &case, 4, &reference, true);
+            k
+        });
+        for round in 0..20 {
+            for j in 0..8 {
+                let i = (j + round) % 8;
+                let i = if round < 10 { i } else { 7 - i };
+                let n = if i < 4 { 1 } else { 4 };
+                let k = i % 4;
+                let (width, subgroups) = variants[k];
+                let ms = trial(&kernels[k], &case, n, &reference, false);
+                if round % 10 >= 2 {
+                    println!("COLLECTIVE,{mode:?},{width},{subgroups},{n},{round},{ms:.6}");
+                }
             }
         }
     }

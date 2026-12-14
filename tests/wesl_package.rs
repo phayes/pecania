@@ -103,7 +103,14 @@ fn downstream_shader_can_link_packaged_library() {
 #[test]
 fn caller_owned_booleans_link_with_both_layouts_and_verifiers() {
     for wide in [false, true] {
-        for (fast, local) in [(false, false), (false, true), (true, true)] {
+        for (fast, local, subgroups) in [
+            (false, false, false),
+            (false, true, false),
+            (true, true, false),
+            (false, false, true),
+            (false, true, true),
+            (true, true, true),
+        ] {
             let mut resolver = wesl::resolver::StandardResolver::new(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/examples/shaders"
@@ -123,11 +130,19 @@ fn caller_owned_booleans_link_with_both_layouts_and_verifiers() {
             compiler.options.features.set("wide_split", wide);
             compiler.options.features.set("linked_only", fast);
             compiler.options.features.set("local_links", local);
+            compiler.options.features.set("subgroups", subgroups);
             let compiled = compiler
                 .with_resolver(resolver)
                 .compile_module(&"package::workgroup_fused".parse().unwrap())
                 .unwrap();
-            validate(&compiled.to_string());
+            let source = compiled.to_string();
+            assert_eq!(source.contains("@builtin(subgroup_id)"), subgroups);
+            assert_eq!(source.contains("subgroupInclusiveAdd"), subgroups);
+            if subgroups {
+                validate_with(&source, naga::valid::Capabilities::SUBGROUP);
+            } else {
+                validate(&source);
+            }
         }
     }
 }
@@ -156,13 +171,14 @@ fn compile_consumer(name: &str, read_only: bool) -> String {
 }
 
 fn validate(wgsl: &str) {
+    validate_with(wgsl, naga::valid::Capabilities::empty());
+}
+
+fn validate_with(wgsl: &str, capabilities: naga::valid::Capabilities) {
     let module = naga::front::wgsl::parse_str(wgsl).expect("valid WGSL syntax");
-    naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::empty(),
-    )
-    .validate(&module)
-    .expect("portable WGSL validation");
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), capabilities)
+        .validate(&module)
+        .expect("WGSL validation with requested capabilities");
 }
 
 #[cfg(any(feature = "workgroup-gpu", feature = "patch-gpu"))]
