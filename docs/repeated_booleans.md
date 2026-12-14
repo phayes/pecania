@@ -20,10 +20,12 @@ explains why a rounded embedding needs separate protection. MopMesh
 rechecks the published geometry and retains explicit precision refusals.
 
 ```rust
-let left = output.batch().prepare_solid(
+let geometry = output.batch().prepare_geometry(
     output.positions(), Preparation::new(report.faces.max(1))
 )?;
-left.encode(&mut encoder);
+let left = geometry.validate_solid()?;
+geometry.encode_capture(&mut encoder);
+left.encode_validation(&mut encoder);
 let operands = left.pack_with(&cutters, &mut encoder)?;
 // For a single output mesh and zero-based local cutter number i.
 // Its fresh capture and the fixed cutters are each at epoch 1.

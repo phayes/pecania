@@ -131,7 +131,11 @@ fn classify_uniform_regions_once() {
             .collect::<Vec<_>>(),
     );
     let positions = gpu.positions(&points).unwrap();
-    let solid = gpu.prepare_solid(&positions, Preparation::new(32)).unwrap();
+    let solid = gpu
+        .prepare_geometry(&positions, Preparation::new(32))
+        .unwrap()
+        .validate_solid()
+        .unwrap();
     let data = app::storage(
         &d,
         "pairs",
@@ -147,7 +151,8 @@ fn classify_uniform_regions_once() {
     let retry = short.classify().unwrap();
     let mut e = d.create_command_encoder(&Default::default());
     positions.mark_written(&mut e);
-    solid.encode(&mut e);
+    solid.encode_capture(&mut e);
+    solid.encode_validation(&mut e);
     cuts.encode(&mut e);
     short.encode(&mut e);
     retry.encode(&mut e);

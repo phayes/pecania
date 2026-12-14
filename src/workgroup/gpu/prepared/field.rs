@@ -125,8 +125,9 @@ impl Runtime {
             .map_err(Clone::clone)?
             .for_batch(&batch, &counts, &triangles)?;
         let positions = batch.positions(&points)?;
-        let check =
-            batch.prepare_solid_with_budget(&positions, Preparation::new(cap), tests, visits)?;
+        let check = batch
+            .prepare_geometry(&positions, Preparation::new(cap))?
+            .validate_solid_with_budget(tests, visits)?;
         let finish = Stage::CheckField.kernel(defaults)?.bind_rows(
             n as u32,
             n,
@@ -162,7 +163,8 @@ impl FieldPass {
         self.extract.encode(encoder);
         self.build.encode(encoder);
         out.positions.mark_written(encoder);
-        self.check.encode(encoder);
+        self.check.encode_capture(encoder);
+        self.check.encode_validation(encoder);
         out.finish.encode(encoder);
         out.positions.mark_written(encoder);
         out

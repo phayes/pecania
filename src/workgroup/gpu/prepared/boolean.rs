@@ -308,7 +308,9 @@ impl IndexedMesh {
             .map_err(Clone::clone)?
             .for_batch(&batch, &self.sizes, &self.triangles)?;
         let positions = batch.positions(&self.points)?;
-        let check = batch.prepare_solid(&positions, Preparation::new(cap))?;
+        let check = batch
+            .prepare_geometry(&positions, Preparation::new(cap))?
+            .validate_solid()?;
         let finish = Stage::Certify.kernel(defaults)?.bind_rows(
             count,
             u64::from(source.jobs),
@@ -359,7 +361,8 @@ impl SolidPreparation {
         e.copy_buffer_to_buffer(&self.prefix, 0, result.batch.mesh(), 0, self.prefix.size());
         self.build.encode(e);
         result.positions.mark_written(e);
-        self.check.encode(e);
+        self.check.encode_capture(e);
+        self.check.encode_validation(e);
         result.finish.encode(e);
         // A refusal may have retired all rows of its transient mesh.
         result.positions.mark_written(e);

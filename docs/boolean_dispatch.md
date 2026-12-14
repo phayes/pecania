@@ -41,6 +41,15 @@ if r.mesh.status == INDEXED {
 }
 ```
 
+For each source slot, bind the current validation report or explicitly
+supply `pair::assume_solid()` at binding 5. Rust exposes the correct
+binding as `pair_evidence()` on either handle. The caller who skips
+validation warrants a consistently wound closed manifold with no
+self-intersections and correct shell and cavity orientation. Otherwise
+a successful result can represent the wrong region. A zero row blocks
+the pair, as does a failed or expired validation. An assumption never
+allows contact reuse or signed queries.
+
 All lanes call together with the same job index, options and bindings.
 Supply the current workgroup context with at least one free scratch
 word per lane. All arrays occupy disjoint storage. Each job has its
@@ -98,7 +107,7 @@ and ranges must fit in `u32` and in the device binding limit.
 | Bindings in example | Required size in bytes |
 |---|---:|
 | 0, jobs | 16N |
-| 1–5, prepared data | Use the matching descriptors, triangle, feature, BVH and solid buffers |
+| 1–5, prepared data | Use the matching descriptors, triangle, feature, BVH and pair evidence buffers |
 | 6, 7, candidate IDs and cuts | 8NC and 496NC |
 | 8, split faces | 1,472NF compact or 1,984NF wide |
 | 9, links | 16NFP |

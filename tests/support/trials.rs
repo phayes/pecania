@@ -96,11 +96,14 @@ impl Lab {
             .positions(&app::storage(&self.d, "simplified", &shape.xyz))
             .unwrap();
         let solid = gpu
-            .prepare_solid(&positions, Preparation::new(shape.faces.len() as u32))
+            .prepare_geometry(&positions, Preparation::new(shape.faces.len() as u32))
+            .unwrap()
+            .validate_solid()
             .unwrap();
         let mut encoder = self.d.create_command_encoder(&Default::default());
         positions.mark_written(&mut encoder);
-        solid.encode(&mut encoder);
+        solid.encode_capture(&mut encoder);
+        solid.encode_validation(&mut encoder);
         let words = app::finish(&self.d, &self.q, encoder, &[solid.reports()]);
         let report = SolidReport::from_bytes(bytemuck::cast_slice(&words)).unwrap();
         assert_eq!(report.status, SolidStatus::Solid, "{report:?}");
@@ -116,7 +119,9 @@ impl Lab {
         let positions = gpu.positions(&points).unwrap();
         let limit = shapes.iter().map(|s| s.faces.len() as u32).max().unwrap();
         let solid = gpu
-            .prepare_solid(&positions, Preparation::new(limit))
+            .prepare_geometry(&positions, Preparation::new(limit))
+            .unwrap()
+            .validate_solid()
             .unwrap();
         let slots = jobs
             .iter()
@@ -154,7 +159,8 @@ impl Lab {
     ) -> Classified {
         if capture {
             src.positions.mark_written(e);
-            src.solid.encode(e);
+            src.solid.encode_capture(e);
+            src.solid.encode_validation(e);
         }
         self.classify_with(src, SplitPolicy::Compact, e)
     }

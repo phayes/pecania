@@ -16,7 +16,8 @@ use mopmesh::{
 pub(super) fn source(lab: &Lab, shapes: &[Shape], e: &mut wgpu::CommandEncoder) -> Operands {
     let src = lab.operands(shapes, &[(0, 0)], 1);
     src.positions.mark_written(e);
-    src.solid.encode(e);
+    src.solid.encode_capture(e);
+    src.solid.encode_validation(e);
     src
 }
 pub(super) fn recapture(
@@ -26,9 +27,12 @@ pub(super) fn recapture(
 ) -> PreparedSolid {
     let solid = out
         .batch()
-        .prepare_solid(out.positions(), Preparation::new(faces.max(1)))
+        .prepare_geometry(out.positions(), Preparation::new(faces.max(1)))
+        .unwrap()
+        .validate_solid()
         .unwrap();
-    solid.encode(e);
+    solid.encode_capture(e);
+    solid.encode_validation(e);
     solid
 }
 pub(super) fn pair(
@@ -315,7 +319,8 @@ fn repeat_cut_and_retry() {
     let b = source(&lab, &t[..1], &mut e);
     let freeze = a.solid.pack_with(&b.solid, &mut e).unwrap();
     // Queue a new epoch before using the immutable copy.
-    b.solid.encode(&mut e);
+    b.solid.encode_capture(&mut e);
+    b.solid.encode_validation(&mut e);
     let jobs = app::storage(
         &lab.d,
         "old and wrong epoch",

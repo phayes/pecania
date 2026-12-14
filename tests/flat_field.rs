@@ -628,11 +628,14 @@ fn optional_remeshing() {
             let pass = gpu.remesh(out.positions(), plan).unwrap();
             let checked = pass
                 .output()
-                .prepare_solid(pass.positions(), Preparation::new(2048))
+                .prepare_geometry(pass.positions(), Preparation::new(2048))
+                .unwrap()
+                .validate_solid()
                 .unwrap();
             original.encode(&mut e);
             pass.encode(&mut e);
-            checked.encode(&mut e);
+            checked.encode_capture(&mut e);
+            checked.encode_validation(&mut e);
             let raw = app::finish(
                 &lab.device,
                 &lab.queue,

@@ -155,7 +155,8 @@ impl Experiment {
         let src = lab.operands(inputs, &[(0, 1)], 4096);
         let mut e = lab.d.create_command_encoder(&Default::default());
         src.positions.mark_written(&mut e);
-        src.solid.encode(&mut e);
+        src.solid.encode_capture(&mut e);
+        src.solid.encode_validation(&mut e);
         let jobs = app::storage(&lab.d, "pair", &PairJob::new(0, 1, 1, 1).words());
         // Reserve the same downstream storage. A weld needs no candidate
         // array, so leave the unused intersection handle at minimum capacity.

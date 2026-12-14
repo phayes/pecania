@@ -22,7 +22,7 @@ pub use pair::{
     BooleanOptions, BooleanPolicy, Intersections, PackedSolids, PreparedPair, Refinement, SeamPair,
     SeamReport, SeamStatus,
 };
-pub use solid::PreparedSolid;
+pub use solid::{PreparedGeometry, PreparedSolid};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug)]

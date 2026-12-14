@@ -591,7 +591,8 @@ impl Case {
             let src = source();
             let mut e = lab.d.create_command_encoder(&Default::default());
             src.positions.mark_written(&mut e);
-            src.solid.encode(&mut e);
+            src.solid.encode_capture(&mut e);
+            src.solid.encode_validation(&mut e);
             let ready = select_only.then(|| lab.classify(&src, false, &mut e));
             lab.q.submit([e.finish()]).unwrap();
             lab.d.poll(wgpu::PollType::wait_indefinitely()).unwrap();

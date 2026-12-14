@@ -372,7 +372,11 @@ fn query_mesh_in_place_and_refuse_stale_or_unresolved() {
     let pos = gpu
         .positions(&app::storage(&lab.device, "box", &xyz))
         .unwrap();
-    let solid = gpu.prepare_solid(&pos, Preparation::new(12)).unwrap();
+    let solid = gpu
+        .prepare_geometry(&pos, Preparation::new(12))
+        .unwrap()
+        .validate_solid()
+        .unwrap();
     let g = SampleGrid::dense([21, 13, 13], [1.5, 2.5, 2.5], 0.25);
     let cube = Source::Solid { mesh: 0, epoch: 1 };
     let ball = sphere(0.75, 0.75);
@@ -389,7 +393,8 @@ fn query_mesh_in_place_and_refuse_stale_or_unresolved() {
     };
     let mut e = lab.device.create_command_encoder(&Default::default());
     pos.mark_written(&mut e);
-    solid.encode(&mut e);
+    solid.encode_capture(&mut e);
+    solid.encode_validation(&mut e);
     let out = run(&lab, e, &[base, stale, budget], None, Some(&solid), 3072);
     for (r, want) in out
         .iter()
@@ -527,10 +532,15 @@ fn query_mesh_in_place_and_refuse_stale_or_unresolved() {
     let local_pos = gpu
         .positions(&app::storage(&lab.device, "unresolved box", &local))
         .unwrap();
-    let local_solid = gpu.prepare_solid(&local_pos, Preparation::new(12)).unwrap();
+    let local_solid = gpu
+        .prepare_geometry(&local_pos, Preparation::new(12))
+        .unwrap()
+        .validate_solid()
+        .unwrap();
     let mut e = lab.device.create_command_encoder(&Default::default());
     local_pos.mark_written(&mut e);
-    local_solid.encode(&mut e);
+    local_solid.encode_capture(&mut e);
+    local_solid.encode_validation(&mut e);
     let spec = BlendJob {
         domain: SampleGrid::dense([3; 3], [2f32.powi(-32); 3], 1.),
         ..base

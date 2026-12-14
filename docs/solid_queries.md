@@ -2,18 +2,26 @@
 
 ## Prepare a solid and query it
 
+### Current API
+
+Capture once. Record the validation checks on that same capture.
+Reusing the check without recapturing continues to inspect the old
+snapshot, even if the caller has since moved the source vertices.
+
 ```rust
-let solid = gpu.prepare_solid(&positions, Preparation::new(4096))?;
+let geometry = gpu.prepare_geometry(&positions, Preparation::new(4096))?;
+let solid = geometry.validate_solid()?;
 let distances = solid.signed_distance(&jobs, count)?;
 positions.mark_written(&mut encoder);
-solid.encode(&mut encoder);
+geometry.encode_capture(&mut encoder);
+solid.encode_validation(&mut encoder);
 distances.encode(&mut encoder);
 ```
 
 Use the same validated, disjoint allocation as a [prepared
-surface](prepared_geometry.md). The solid handle requests both
-features and an index. It records simplicial topology inspection,
-capture, self-contact tests and orientation in sequence. It shares
+surface](prepared_geometry.md). Geometry preparation requests features
+and an index. Validation records simplicial topology inspection,
+self-contact tests and orientation in sequence. It shares
 the topology scratch with other batch operations. Keep them ordered
 on one queue. The handle can serve any number of subsequent queries.
 
@@ -30,7 +38,7 @@ on one queue. The handle can serve any number of subsequent queries.
   mesh and allocation.
 
 The [contact limits](triangle_contact.md#check-a-whole-capture)
-apply. `prepare_solid_with_budget` supplies the same per-lane limits
+apply. `geometry.validate_solid_with_budget(tests, visits)` supplies the same per-lane limits
 separately to contact and orientation. A refusal leaves no partial
 orientation counts. At 65,536 faces the default test budget averages
 32 tests per face with 256 lanes, 16 with 128 lanes or 8 with 64 lanes.

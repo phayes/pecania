@@ -353,7 +353,8 @@ fn mixed_batch() {
     }
     let mut e = lab.d.create_command_encoder(&Default::default());
     src.positions.mark_written(&mut e);
-    src.solid.encode(&mut e);
+    src.solid.encode_capture(&mut e);
+    src.solid.encode_validation(&mut e);
     let early = src
         .solid
         .intersections(&jobs, 3, 4096)

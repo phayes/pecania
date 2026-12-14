@@ -10,11 +10,13 @@ use mopmesh::workgroup::{PairJob, gpu::Preparation};
 
 let job = PairJob::new(0, 1, 1, 1);
 let jobs = storage(&device, "ordered pairs", &[job.words()]);
-let solid = gpu.prepare_solid(&positions, Preparation::new(4096))?;
+let geometry = gpu.prepare_geometry(&positions, Preparation::new(4096))?;
+let solid = geometry.validate_solid()?;
 let cuts = solid.intersections(&jobs, 1, 1024)?;
 
 positions.mark_written(&mut encoder);
-solid.encode(&mut encoder);
+geometry.encode_capture(&mut encoder);
+solid.encode_validation(&mut encoder);
 cuts.encode(&mut encoder);
 ```
 

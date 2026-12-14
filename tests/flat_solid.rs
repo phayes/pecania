@@ -204,8 +204,9 @@ fn check_orientation_against_nesting_and_keep_surface_queries() {
     let values = app::storage(&device, "shells", &xyz);
     let pos = gpu.positions(&values).unwrap();
     let plan = Preparation::new(40).with_refit();
-    let check = gpu.prepare_solid(&pos, plan).unwrap();
-    let limited = gpu.prepare_solid_with_budget(&pos, plan, 0, 0).unwrap();
+    let geometry = gpu.prepare_geometry(&pos, plan).unwrap();
+    let check = geometry.validate_solid().unwrap();
+    let limited = geometry.validate_solid_with_budget(0, 0).unwrap();
     let surface = check.surface();
     let work = app::storage(
         &device,
@@ -215,8 +216,9 @@ fn check_orientation_against_nesting_and_keep_surface_queries() {
     let nearest = surface.nearest(&work, 1).unwrap();
     let mut e = device.create_command_encoder(&Default::default());
     pos.mark_written(&mut e);
-    limited.encode(&mut e);
-    check.encode(&mut e);
+    geometry.encode_capture(&mut e);
+    limited.encode_validation(&mut e);
+    check.encode_validation(&mut e);
     nearest.encode(&mut e);
     let data = app::finish(
         &device,
@@ -324,7 +326,11 @@ fn sign_boundary_and_distance_agree_with_analytic_solids() {
     let pos = gpu
         .positions(&app::storage(&device, "shells", &xyz))
         .unwrap();
-    let solid = gpu.prepare_solid(&pos, Preparation::new(40)).unwrap();
+    let solid = gpu
+        .prepare_geometry(&pos, Preparation::new(40))
+        .unwrap()
+        .validate_solid()
+        .unwrap();
     let mut jobs = Vec::new();
     let mut oracle = Vec::new();
     for x in -5..=5 {
@@ -455,7 +461,8 @@ fn sign_boundary_and_distance_agree_with_analytic_solids() {
     let limited = solid.signed_distance_with_budget(&input, 1, 0, 0).unwrap();
     let mut e = device.create_command_encoder(&Default::default());
     pos.mark_written(&mut e);
-    solid.encode(&mut e);
+    solid.encode_capture(&mut e);
+    solid.encode_validation(&mut e);
     limited.encode(&mut e);
     all.encode(&mut e);
     let data = app::finish(
@@ -538,8 +545,16 @@ fn validation_widths_preserve_reports_and_refuse_partial_checks() {
         let gpu = runtime.upload(&batch).unwrap();
         let pos = gpu.positions(&values).unwrap();
         let plan = Preparation::new(288);
-        let check = gpu.prepare_solid(&pos, plan).unwrap();
-        let limited = gpu.prepare_solid_with_budget(&pos, plan, 0, 0).unwrap();
+        let check = gpu
+            .prepare_geometry(&pos, plan)
+            .unwrap()
+            .validate_solid()
+            .unwrap();
+        let limited = gpu
+            .prepare_geometry(&pos, plan)
+            .unwrap()
+            .validate_solid_with_budget(0, 0)
+            .unwrap();
         // Each cube contributes [9,8,9,8,5,4,5,4,1,0,1,0] pairs by face.
         // Striding 24 cubes gives maxima of 14, 15 and 29 at 256, 128 and 64 lanes.
         let probes = [14, 15].map(|limit| {
@@ -550,8 +565,10 @@ fn validation_widths_preserve_reports_and_refuse_partial_checks() {
         });
         let mut e = device.create_command_encoder(&Default::default());
         pos.mark_written(&mut e);
-        limited.encode(&mut e);
-        check.encode(&mut e);
+        limited.encode_capture(&mut e);
+        limited.encode_validation(&mut e);
+        check.encode_capture(&mut e);
+        check.encode_validation(&mut e);
         for probe in &probes {
             probe.encode(&mut e);
         }
@@ -613,4 +630,122 @@ fn validation_widths_preserve_reports_and_refuse_partial_checks() {
         }
         assert_eq!(run(&shared, batch), (reference, expected));
     }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn validation_is_separate_and_bound_to_the_capture() {
+    use mopmesh::workgroup::{PairJob, PairReport, PairStatus as P};
+    let (device, queue) = app::device();
+    let shapes = fixture();
+    let n = shapes.len();
+    let batch = Batch::build(&shapes.iter().map(Shape::input).collect::<Vec<_>>()).unwrap();
+    let gpu = batch.upload(&device).unwrap();
+    let xyz = shapes
+        .iter()
+        .flat_map(|s| s.xyz.iter().copied())
+        .collect::<Vec<_>>();
+    let values = app::storage(&device, "shells", &xyz);
+    let pos = gpu.positions(&values).unwrap();
+    let g = gpu.prepare_geometry(&pos, Preparation::new(40)).unwrap();
+    let checked = g.validate_solid().unwrap();
+    let limited = g.validate_solid_with_budget(0, 0).unwrap();
+    let missing = g.validate_solid().unwrap();
+    assert_eq!(checked.surface().descriptors(), g.surface().descriptors());
+    let jobs = |epoch, offset| {
+        app::storage(
+            &device,
+            "original epochs",
+            &(0..n as u32)
+                .map(|b| PairJob::new(0, b + offset, epoch, epoch).words())
+                .collect::<Vec<_>>(),
+        )
+    };
+    let jobs1 = jobs(1, 0);
+    let pairs = |s: &mopmesh::workgroup::gpu::PreparedGeometry, jobs| {
+        s.intersections(jobs, n as u32, 512).unwrap()
+    };
+    let raw = pairs(&g, &jobs1);
+    let valid = pairs(&checked, &jobs1);
+    let budget = pairs(&limited, &jobs1);
+    let pending = pairs(&missing, &jobs1);
+    let mut e = device.create_command_encoder(&Default::default());
+    pos.mark_written(&mut e);
+    g.encode_capture(&mut e);
+    raw.encode(&mut e);
+    checked.encode_validation(&mut e);
+    limited.encode_validation(&mut e);
+    valid.encode(&mut e);
+    budget.encode(&mut e);
+    pending.encode(&mut e);
+    let packed = g.pack_with(&checked, &mut e).unwrap();
+    let combined = packed
+        .intersections(&jobs(1, n as u32), n as u32, 512)
+        .unwrap();
+    combined.encode(&mut e);
+    let result = app::finish(
+        &device,
+        &queue,
+        e,
+        &[
+            raw.reports(),
+            valid.reports(),
+            budget.reports(),
+            pending.reports(),
+            combined.reports(),
+            g.pair_evidence(),
+        ],
+    );
+    let (pairs, assumptions) = result.split_at(5 * n * 16);
+    assert!(
+        assumptions
+            .chunks_exact(8)
+            .all(|row| SolidReport::from_bytes(bytemuck::cast_slice(row)).is_none())
+    );
+    let rows = read::<_, 64>(pairs, PairReport::from_bytes);
+    for i in [0, 2, 4, 5, 8] {
+        assert_eq!(rows[i].status, P::Intersections);
+        assert_eq!(rows[i], rows[n + i]);
+        assert_eq!(rows[4 * n + i].status, P::Intersections);
+    }
+    // These inputs have usable triangles but violate the unchecked
+    // preconditions. Contact enumeration alone need not diagnose them.
+    for i in [1, 3, 6, 7] {
+        assert_eq!(rows[i].status, P::Intersections);
+    }
+    for i in [1, 3, 6, 7, 9, 10] {
+        assert_eq!(rows[n + i].status, P::NotSolid);
+        assert_eq!(rows[4 * n + i].status, P::NotSolid);
+    }
+    for i in [9, 10] {
+        assert!(!matches!(rows[i].status, P::Intersections | P::Candidates));
+    }
+    assert!(rows[2 * n..4 * n].iter().all(|r| r.status == P::NotSolid));
+
+    let jobs2 = jobs(2, 0);
+    let stale = checked.intersections(&jobs2, 1, 512).unwrap();
+    let mut e = device.create_command_encoder(&Default::default());
+    g.encode_capture(&mut e);
+    raw.encode(&mut e);
+    stale.encode(&mut e);
+    combined.encode(&mut e);
+    // A new job cannot use earlier validation. Independent copies remain current.
+    let words = app::finish(
+        &device,
+        &queue,
+        e,
+        &[raw.reports(), stale.reports(), combined.reports()],
+    );
+    let rows = read::<_, 64>(&words, PairReport::from_bytes);
+    assert!(rows[..n].iter().all(|r| r.status == P::Stale));
+    assert_eq!(rows[n].status, P::NotSolid);
+    assert_eq!(rows[n + 1].status, P::Intersections);
+    let mut e = device.create_command_encoder(&Default::default());
+    checked.encode_validation(&mut e);
+    stale.encode(&mut e);
+    let words = app::finish(&device, &queue, e, &[stale.reports()]);
+    assert_eq!(
+        read::<_, 64>(&words, PairReport::from_bytes)[0].status,
+        P::Intersections
+    );
 }

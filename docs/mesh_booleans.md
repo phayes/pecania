@@ -22,13 +22,13 @@ use mopmesh::workgroup::{BooleanOp, PairJob, gpu::Preparation};
 // Two solids at slots 0 and 1 in the same coordinate frame.
 // Both are on their first capture. Supply a storage buffer of pair jobs.
 let jobs = storage(&device, "A and B", &[PairJob::new(0, 1, 1, 1).words()]);
-let solid = gpu.prepare_solid(&positions, Preparation::new(256))?;
-let cuts = solid.intersections(&jobs, 1, 1024)?;
+let geometry = gpu.prepare_geometry(&positions, Preparation::new(256))?;
+let cuts = geometry.intersections(&jobs, 1, 1024)?;
 let split = cuts.corefine_with_options(512, Default::default())?;
 let pair = split.classify()?;
 
 positions.mark_written(&mut encoder);
-solid.encode(&mut encoder);
+geometry.encode_capture(&mut encoder);
 cuts.encode(&mut encoder);
 split.encode(&mut encoder);
 pair.encode(&mut encoder);
@@ -36,6 +36,36 @@ pair.encode(&mut encoder);
 let union = pair.construct(BooleanOp::Union, 1024)?.encode(&mut encoder);
 let hole = pair.construct(BooleanOp::Difference, 1024)?.encode(&mut encoder);
 ```
+
+**Unchecked inputs must be closed manifold solids.** Supply consistent
+local winding, outward shells, inward cavities and no self-intersections.
+A wrong input can yield the wrong region even on a successful Verified
+pair. The default verification checks contacts between fragments. It
+does not certify either source or the selected output.
+
+To require topology, self-contact and orientation checks including
+nested shells, plan the intersections on the checked handle. Record
+validation after the capture and before using the handle. Each
+validation plan reuses the same geometry and spatial index.
+
+```rust
+let checked = geometry.validate_solid()?;
+let cuts = checked.intersections(&jobs, 1, 1024)?;
+positions.mark_written(&mut encoder);
+geometry.encode_capture(&mut encoder);
+checked.encode_validation(&mut encoder);
+cuts.encode(&mut encoder);
+```
+
+Use `geometry.validate_solid_with_budget(tests, visits)` to change the
+per-lane limits independently of Boolean effort. Only the checked
+handle supports signed distance. A failed, missing or expired check
+blocks the pair. Inspect `checked.reports()`, `checked.topology()` and
+`checked.contacts()` for the reason. Reuse that handle unchanged for
+another pair. Calling `geometry.intersections` directly always assumes
+that the caller has established the input conditions. Mix independently
+checked and unchecked batches with `pack_with`. The copy preserves each
+slot's validation requirements.
 
 To try [early snapping and seam matching](boolean_matching.md), consume
 the unencoded intersection plan with `cuts.match_seams(...)` instead.

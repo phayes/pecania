@@ -1,6 +1,6 @@
 use super::{
-    Input, PreparedSolid, ReportPass, ReportReadback, SetupError, Stage, input, params, require,
-    storage, storage_limit,
+    Input, ReportPass, ReportReadback, SetupError, Stage, input, params, require,
+    solid::PreparedGeometry, storage, storage_limit,
 };
 use crate::workgroup::{PairJob, PairReport, SplitLayout, SplitPolicy};
 mod seam;
@@ -24,7 +24,8 @@ pub struct Intersections {
     cuts: wgpu::Buffer,
 }
 
-/// A read-only pair-query snapshot of two prepared batches. Each slot
+/// A read-only snapshot of two Boolean inputs. Each retains its own
+/// validation requirement. An unchecked slot still relies on the caller. Each slot
 /// keeps its original epoch and local face, edge and vertex identities.
 /// A later recapture of either input does not update this snapshot.
 #[derive(Debug)]
@@ -37,7 +38,7 @@ pub struct PackedSolids {
     reports: wgpu::Buffer,
 }
 
-impl PreparedSolid {
+impl PreparedGeometry {
     fn pair_buffers(&self) -> Result<PackedSolids, SetupError> {
         let s = self.surface();
         Ok(PackedSolids {
@@ -49,7 +50,7 @@ impl PreparedSolid {
                 .ok_or(SetupError::MissingPreparedCapabilities)?
                 .clone(),
             nodes: s.nodes().clone(),
-            reports: self.reports().clone(),
+            reports: self.pair_evidence().clone(),
         })
     }
 
@@ -929,7 +930,7 @@ impl RetainedSplit {
     /// epochs on device. Fresh scratch leaves the original links intact.
     pub fn diagnose(
         &self,
-        operands: &PreparedSolid,
+        operands: &super::PreparedSolid,
     ) -> Result<ReportPass<RefinementReport>, SetupError> {
         if operands.surface().descriptors() != &self.descriptors
             || self.defaults.boolean_control.is_some()

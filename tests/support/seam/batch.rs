@@ -144,7 +144,8 @@ fn prepare(lab: &Lab, shapes: &[Shape], jobs: &[PairJob]) -> Operands {
     let src = lab.operands(shapes, &ids, CANDIDATES);
     let mut e = lab.d.create_command_encoder(&Default::default());
     src.positions.mark_written(&mut e);
-    src.solid.encode(&mut e);
+    src.solid.encode_capture(&mut e);
+    src.solid.encode_validation(&mut e);
     lab.q.submit([e.finish()]);
     src
 }

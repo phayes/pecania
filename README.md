@@ -1067,8 +1067,12 @@ boxes. The box query reports the required capacity on overflow.
 See the [Metal measurements](docs/prepared_benchmark.md) for the cost
 of capture, indexing and refitting.
 
-For closed meshes, use [`prepare_solid`](docs/solid_queries.md)
-to check topology, [self-intersections](docs/triangle_contact.md) and
+For closed meshes, [prepare geometry](docs/mesh_booleans.md#record-the-passes)
+with `gpu.prepare_geometry(&positions, plan)?` and record
+`geometry.encode_capture(&mut encoder)`. Explicitly request
+`let solid = geometry.validate_solid()?` and record
+`solid.encode_validation(&mut encoder)` to check
+topology, [self-intersections](docs/triangle_contact.md) and
 orientation, including cavities. Query containment and signed distance
 at individual points with `solid.signed_distance(&jobs, count)?`.
 Check each result for unresolved cases.

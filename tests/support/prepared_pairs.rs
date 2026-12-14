@@ -208,7 +208,11 @@ fn collect_all_overlaps_and_retry_short_pairs() {
             .collect::<Vec<_>>(),
     );
     let p = gpu.positions(&xyz).unwrap();
-    let solid = gpu.prepare_solid(&p, Preparation::new(100)).unwrap();
+    let solid = gpu
+        .prepare_geometry(&p, Preparation::new(100))
+        .unwrap()
+        .validate_solid()
+        .unwrap();
     let good = [
         (0, 1),
         (1, 0),
@@ -243,7 +247,8 @@ fn collect_all_overlaps_and_retry_short_pairs() {
     let limited = solid.intersections_with_budget(&buf, n, 8, 0).unwrap();
     let mut e = d.create_command_encoder(&Default::default());
     p.mark_written(&mut e);
-    solid.encode(&mut e);
+    solid.encode_capture(&mut e);
+    solid.encode_validation(&mut e);
     count.encode(&mut e);
     short.encode(&mut e);
     limited.encode(&mut e);

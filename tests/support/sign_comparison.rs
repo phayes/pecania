@@ -28,7 +28,11 @@ fn downstream_pseudonormal_comparison() {
     let positions = gpu
         .positions(&app::storage(&device, "points", &xyz))
         .unwrap();
-    let solid = gpu.prepare_solid(&positions, Preparation::new(24)).unwrap();
+    let solid = gpu
+        .prepare_geometry(&positions, Preparation::new(24))
+        .unwrap()
+        .validate_solid()
+        .unwrap();
     let surface = solid.surface();
     let mut jobs = Vec::new();
     let mut oracle = Vec::new();
@@ -70,7 +74,8 @@ fn downstream_pseudonormal_comparison() {
     ]);
     let mut e = device.create_command_encoder(&Default::default());
     positions.mark_written(&mut e);
-    solid.encode(&mut e);
+    solid.encode_capture(&mut e);
+    solid.encode_validation(&mut e);
     run.encode(&mut e, (jobs.len() as u32).div_ceil(64));
     let data = app::finish(&device, &queue, e, &[&out]);
     let rows = data.as_chunks::<12>().0;

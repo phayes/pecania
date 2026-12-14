@@ -2,7 +2,7 @@
 use super::{INVALID, PreparedReport, QueryStatus, report::decode_words};
 
 /// One ordered pair in the same batch. Epochs must be nonzero and
-/// name the captures used by the solid checks.
+/// name the current captures, including any requested checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PairJob {
     pub a: u32,

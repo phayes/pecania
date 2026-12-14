@@ -1,4 +1,4 @@
-// One ordered pair of certified solids in a prepared batch.
+// One ordered pair of prepared operands in a common frame.
 // The owning allocation must be the same across all passes.
 import super::prepared::{PreparedDesc,Prepared};
 import super::projection::{HIT,EMPTY};
@@ -37,6 +37,24 @@ public alias Reports = ptr<storage,array<PairReport>,read>;
 public alias Candidates = ptr<storage,array<vec2u>,read>;
 @if(fused_boolean)
 public alias Candidates = ptr<storage,array<vec2u>,read_write>;
+
+// Explicit pair-only policy. Never pass it off as a certificate. The
+// caller warrants a closed consistently oriented manifold, no self-
+// intersections and correct shell nesting. Otherwise even a verified
+// split can select the wrong region. Use actual check_solid results
+// when validation is required, including failed or unresolved results.
+public fn assume_solid() -> SolidReport {
+    return SolidReport(0x4153534du,0u,0u,0u,0u,0u,0xffffffffu,0xffffffffu);
+}
+
+public fn admissible(d: PreparedDesc, row: SolidReport) -> bool {
+    if certified(d,row) { return true; }
+    let marker = assume_solid();
+    return row.status == marker.status && row.epoch == 0u && row.faces == 0u
+        && row.components == 0u && row.reversed == 0u && row.ambiguous == 0u
+        && row.first_reversed == marker.first_reversed && row.first_ambiguous == marker.first_ambiguous
+        && d.capture.usable == d.capture.faces;
+}
 
 public fn certified(d: PreparedDesc, cert: SolidReport) -> bool {
     if d.status == EMPTY && d.capture.faces == 0u {

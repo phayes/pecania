@@ -23,7 +23,8 @@ fn capture(lab: &Lab, shapes: &[Shape], candidates: u32, mixed: bool) -> Replay 
     let src = lab.operands(shapes, &[(0, 1)], candidates);
     let mut e = d.create_command_encoder(&Default::default());
     src.positions.mark_written(&mut e);
-    src.solid.encode(&mut e);
+    src.solid.encode_capture(&mut e);
+    src.solid.encode_validation(&mut e);
     let jobs = app::storage(d, "job", &PairJob::new(0, 1, 1, 1).words());
     let cuts = || src.solid.intersections(&jobs, 1, candidates).unwrap();
     let cutter = cuts();

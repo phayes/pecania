@@ -702,7 +702,8 @@ fn case_times() {
                         _ => {
                             fresh = lab.operands(&f.shapes, &f.jobs, f.candidates);
                             fresh.positions.mark_written(&mut e);
-                            fresh.solid.encode(&mut e);
+                            fresh.solid.encode_capture(&mut e);
+                            fresh.solid.encode_validation(&mut e);
                             let reports = app::finish(&lab.d, &lab.q, e, &[fresh.solid.reports()]);
                             let time = timer.elapsed().as_secs_f64() * 1000.;
                             for row in reports.as_chunks::<8>().0 {

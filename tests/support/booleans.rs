@@ -49,7 +49,11 @@ fn direct_operations_on_the_same_classification() {
         .collect::<Vec<_>>();
     let points = app::storage(&d, "operands", &xyz);
     let positions = gpu.positions(&points).unwrap();
-    let solid = gpu.prepare_solid(&positions, Preparation::new(32)).unwrap();
+    let solid = gpu
+        .prepare_geometry(&positions, Preparation::new(32))
+        .unwrap()
+        .validate_solid()
+        .unwrap();
     let data = app::storage(
         &d,
         "pairs",
@@ -63,7 +67,8 @@ fn direct_operations_on_the_same_classification() {
     let pair = split.classify().unwrap();
     let mut e = d.create_command_encoder(&Default::default());
     positions.mark_written(&mut e);
-    solid.encode(&mut e);
+    solid.encode_capture(&mut e);
+    solid.encode_validation(&mut e);
     cuts.encode(&mut e);
     split.encode(&mut e);
     pair.encode(&mut e);
@@ -344,7 +349,11 @@ fn provenance(policy: SplitPolicy) {
         .collect::<Vec<_>>();
     let points = app::storage(&d, "source", &xyz);
     let positions = gpu.positions(&points).unwrap();
-    let solid = gpu.prepare_solid(&positions, Preparation::new(48)).unwrap();
+    let solid = gpu
+        .prepare_geometry(&positions, Preparation::new(48))
+        .unwrap()
+        .validate_solid()
+        .unwrap();
     let jobs = [(0, 1), (1, 2), (0, 3), (0, 0)];
     let data = app::storage(
         &d,
@@ -356,7 +365,8 @@ fn provenance(policy: SplitPolicy) {
     let pair = split.classify().unwrap();
     let mut e = d.create_command_encoder(&Default::default());
     positions.mark_written(&mut e);
-    solid.encode(&mut e);
+    solid.encode_capture(&mut e);
+    solid.encode_validation(&mut e);
     cuts.encode(&mut e);
     split.encode(&mut e);
     pair.encode(&mut e);
@@ -793,19 +803,33 @@ fn contact_and_quality_controls() {
         (SplitPolicy::Wide, true),
     ];
     let mut controls: Vec<Vec<u32>> = Vec::new();
-    for (index, rt) in [Runtime::new(&d), Runtime::with_contact_reuse(&d)]
-        .into_iter()
-        .enumerate()
+    // Caller assumptions must force full self-contact checks in the
+    // reuse verifier. Compare both policies with the ordinary verifier.
+    for (index, rt) in [
+        Runtime::new(&d),
+        Runtime::with_contact_reuse(&d),
+        Runtime::with_contact_reuse(&d),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let gpu = rt.upload(&batch).unwrap();
         let positions = gpu.positions(&points).unwrap();
-        let solid = gpu.prepare_solid(&positions, Preparation::new(32)).unwrap();
-        let cuts = solid
-            .intersections(&ids, requests.len() as u32, 400)
+        let geometry = gpu
+            .prepare_geometry(&positions, Preparation::new(32))
             .unwrap();
         let mut e = d.create_command_encoder(&Default::default());
         positions.mark_written(&mut e);
-        solid.encode(&mut e);
+        geometry.encode_capture(&mut e);
+        let checked = (index != 2).then(|| geometry.validate_solid().unwrap());
+        if let Some(pass) = &checked {
+            pass.encode_validation(&mut e);
+        }
+        let cuts = checked
+            .as_deref()
+            .unwrap_or(&geometry)
+            .intersections(&ids, requests.len() as u32, 400)
+            .unwrap();
         cuts.encode(&mut e);
         q.submit([e.finish()]);
         for (case, (policy, late)) in cases.into_iter().enumerate() {
@@ -978,7 +1002,8 @@ fn discard_only_unselected_slivers() {
     let pair = late.classify().unwrap();
     let mut e = lab.d.create_command_encoder(&Default::default());
     src.positions.mark_written(&mut e);
-    src.solid.encode(&mut e);
+    src.solid.encode_capture(&mut e);
+    src.solid.encode_validation(&mut e);
     cut.encode(&mut e);
     strict.encode(&mut e);
     late.encode(&mut e);

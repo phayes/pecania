@@ -277,7 +277,8 @@ fn cleanup_batch(policy: mopmesh::workgroup::SplitPolicy) {
     let src = lab.operands(&s, &[(0, 1), (1, 0)], 4096);
     let mut e = lab.d.create_command_encoder(&Default::default());
     src.positions.mark_written(&mut e);
-    src.solid.encode(&mut e);
+    src.solid.encode_capture(&mut e);
+    src.solid.encode_validation(&mut e);
     let set = lab.classify_with(&src, policy, &mut e);
     let p = &set.pair;
     let select = |options, attrs| p.construct_with_cleanup(Op::Difference, 1400, options, attrs);

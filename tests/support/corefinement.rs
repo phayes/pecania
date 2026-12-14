@@ -118,7 +118,11 @@ fn split_triangles_cover_their_source_and_share_cut_links() {
             .collect::<Vec<_>>(),
     );
     let positions = gpu.positions(&source).unwrap();
-    let solid = gpu.prepare_solid(&positions, Preparation::new(32)).unwrap();
+    let solid = gpu
+        .prepare_geometry(&positions, Preparation::new(32))
+        .unwrap()
+        .validate_solid()
+        .unwrap();
     let jobs = [
         (0, 1),
         (1, 0),
@@ -142,7 +146,8 @@ fn split_triangles_cover_their_source_and_share_cut_links() {
     assert!(intersections.corefine(u32::MAX).is_err());
     let mut e = d.create_command_encoder(&Default::default());
     positions.mark_written(&mut e);
-    solid.encode(&mut e);
+    solid.encode_capture(&mut e);
+    solid.encode_validation(&mut e);
     intersections.encode(&mut e);
     short.encode(&mut e);
     ready.encode(&mut e);
@@ -368,7 +373,11 @@ fn reject_overcrowded_and_thin_cuts_without_affecting_neighbors() {
             .collect::<Vec<_>>(),
     );
     let positions = gpu.positions(&source).unwrap();
-    let solid = gpu.prepare_solid(&positions, Preparation::new(50)).unwrap();
+    let solid = gpu
+        .prepare_geometry(&positions, Preparation::new(50))
+        .unwrap()
+        .validate_solid()
+        .unwrap();
     let jobs = [(0, 1), (2, 3), (2, 2), (4, 5), (6, 7), (8, 9), (8, 10)];
     let data = app::storage(
         &d,
@@ -379,7 +388,8 @@ fn reject_overcrowded_and_thin_cuts_without_affecting_neighbors() {
     let check = cuts.corefine(60).unwrap();
     let mut e = d.create_command_encoder(&Default::default());
     positions.mark_written(&mut e);
-    solid.encode(&mut e);
+    solid.encode_capture(&mut e);
+    solid.encode_validation(&mut e);
     cuts.encode(&mut e);
     check.encode(&mut e);
     let raw = app::finish(&d, &q, e, &[check.reports(), gpu.mesh(), &source]);

@@ -12,7 +12,7 @@ import super::prepared::{PreparedDesc,Prepared,Nodes,FEATURES,INDEX,triangle_bou
 import super::projection::{Surface,HIT,EMPTY};
 import super::solid::Solids;
 import super::contact::{face_units,grid_face};
-import super::pair::{PairJob,PairReport,certified,CANDIDATES,STALE,NOT_SOLID,LIMIT,CAPACITY,RANGE,RESOURCE};
+import super::pair::{PairJob,PairReport,admissible,CANDIDATES,STALE,NOT_SOLID,LIMIT,CAPACITY,RANGE,RESOURCE};
 
 public struct PairLimits {
     capacity: u32,
@@ -106,7 +106,7 @@ public fn pair_candidates(index: u32, jobs: ptr<storage,array<PairJob>,read>,
             r.status = NOT_SOLID;
             if job.epoch_a == 0u || job.epoch_b == 0u || a.epoch != job.epoch_a || b.epoch != job.epoch_b {
                 r.status = STALE;
-            } else if certified(a,(*checks)[job.a]) && certified(b,(*checks)[job.b]) {
+            } else if admissible(a,(*checks)[job.a]) && admissible(b,(*checks)[job.b]) {
                 r.status = RESOURCE;
                 if ready(a,job.epoch_a,triangles,nodes) && ready(b,job.epoch_b,triangles,nodes) {
                     r.status = CANDIDATES;
