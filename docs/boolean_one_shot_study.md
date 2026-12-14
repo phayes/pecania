@@ -7,7 +7,7 @@ take CGAL's lesson that adjacency can be maintained during refinement.
 Keep an explicit decision about the geometry *after* rounding to
 `f32`. A correct pairing of indices alone cannot settle that question.
 
-## What the three libraries actually build
+## What the four libraries actually build
 
 - **Manifold** chooses an operation early. It finds signed intersections
   in both edge–face directions. Winding propagates along uncut edges.
@@ -35,6 +35,12 @@ Keep an explicit decision about the geometry *after* rounding to
   bunny and teapot only 187 of 2,150 source faces need children.
   Its integer lattice and graph diagnostics apply during construction.
   We can check the exported coordinates independently.
+- **[BoolMesh](boolean_boolmesh_study.md)** computes directional
+  edge crossings and winding on prepared operands, then sizes and
+  assembles the chosen output before triangulation. Four calls repeat
+  that work. Its single-precision comparison is limited to the
+  bunny and teapot. The larger corpus study covers the original three
+  libraries.
 
 MopMesh's [one-shot trial](boolean_performance.md#check-one-shot-coverage-against-ranked-fast)
 already skips triangulation of rejected cells. It takes its original
@@ -162,6 +168,7 @@ floating point value through text. The trial used 17 significant digits.
 | `epick-four-`, `epeck-four-` | CGAL 6.1.1, `corefine_and_compute_boolean_operations` with all four destinations |
 | `m-four-`, `m-fourIDs-` | Manifold 4.0 series, four independent operations, `GetMeshGL`, default grouping or one face ID per source triangle |
 | `t-`, `t-graph-` | Trueform 9c39e59e9ded, prepared inputs, 32-bit lattice, zero input tolerance, direct calls or one graph and four selections |
+| `boolmesh-` | Separate [BoolMesh f32 run](boolean_boolmesh_study.md) with `MOPMESH_EXPORT_ENGINE=boolmesh` |
 
 Run [the ignored test](../tests/support/seam/batch/corpus/exports.rs)
 with strict Metal. `MOPMESH_EXPORT_CASE` restricts a diagnostic replay

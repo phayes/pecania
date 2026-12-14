@@ -1,5 +1,21 @@
 # Reference implementations
 
+## Direct mesh Booleans
+
+Consult all four implementations before changing the Boolean pipeline.
+These checkouts are independent of the production crate. Only Manifold
+is approved for direct ports. Use the others for ideas and comparison.
+
+| Reference | Checkout | Study |
+|---|---|---|
+| CGAL | `/opt/cgal` | [Local refinement and adjacency](../docs/boolean_corefinement_study.md) |
+| Manifold | `/opt/manifold` | [Classify before triangulating](../docs/boolean_manifold_study.md) |
+| Trueform | `/opt/trueform` | [Reusable arrangement](../docs/boolean_trueform_study.md) |
+| [BoolMesh 0.2.3](https://github.com/komietty/boolmesh/tree/951372ea556fd5418e7087dc6f728cb3f4bb4768) | `/opt/boolmesh` | [Single-precision Rust implementation and timings](../docs/boolean_boolmesh_study.md) |
+
+BoolMesh is MPL-2.0. Only the standalone benchmark links it. Its Cargo
+manifest and lockfile are separate from MopMesh.
+
 ## RXMesh
 
 - Source: https://github.com/owensgroup/RXMesh

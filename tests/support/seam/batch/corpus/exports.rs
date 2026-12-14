@@ -3,6 +3,34 @@
 //! All operations on the exported surfaces start from their f32 positions.
 use super::*;
 
+// Export the same placed operands used for prepared_totals, without a
+// second implementation of corpus placement in external drivers.
+#[test]
+#[ignore = "opt-in research fixtures for native benchmarks"]
+fn prepared_inputs() {
+    use std::io::{BufWriter, Write};
+    let Some(root) = std::env::var_os("MOPMESH_BOOLEAN_EXPORTS") else {
+        return;
+    };
+    let Some((_, pair)) = inputs() else {
+        return;
+    };
+    let base = Path::new(&root).join("bunny-teapot-x");
+    std::fs::create_dir_all(&base).unwrap();
+    for (name, shape) in ["a.off", "b.off"].into_iter().zip(pair) {
+        let path = base.join(name);
+        let mut out = BufWriter::new(std::fs::File::create_new(&path).unwrap());
+        writeln!(out, "OFF\n{} {} 0", shape.xyz.len(), shape.faces.len()).unwrap();
+        for [x, y, z, _] in shape.xyz {
+            writeln!(out, "{x:.17} {y:.17} {z:.17}").unwrap();
+        }
+        for [a, b, c] in shape.faces {
+            writeln!(out, "3 {a} {b} {c}").unwrap();
+        }
+        out.flush().unwrap();
+    }
+}
+
 fn off(path: &Path) -> Shape {
     let text = std::fs::read_to_string(path).unwrap();
     let mut fields = text.split_whitespace();
@@ -60,6 +88,18 @@ fn native_outputs() {
         return;
     };
     let only = std::env::var("MOPMESH_EXPORT_CASE").ok();
+    let engines: &[&str] = match std::env::var("MOPMESH_EXPORT_ENGINE").as_deref() {
+        Ok("boolmesh") => &["boolmesh"],
+        Err(std::env::VarError::NotPresent) => &[
+            "epick-four",
+            "epeck-four",
+            "m-four",
+            "m-fourIDs",
+            "t",
+            "t-graph",
+        ],
+        _ => panic!("expected MOPMESH_EXPORT_ENGINE=boolmesh or unset"),
+    };
     let mut visited = 0;
     let mut expected = 0;
     let mut found = 0;
@@ -77,14 +117,7 @@ fn native_outputs() {
                 "input mismatch {tag} {file}"
             );
         }
-        for engine in [
-            "epick-four",
-            "epeck-four",
-            "m-four",
-            "m-fourIDs",
-            "t",
-            "t-graph",
-        ] {
+        for engine in engines {
             let mut meshes = Vec::new();
             let mut operations = Vec::new();
             for (op, name) in
@@ -138,10 +171,17 @@ fn native_outputs() {
                     report.witness(Checks::QUALITY).unwrap_or(u32::MAX),
                     report.min_altitude_ratio.unwrap_or(-1.)
                 );
+                if *engine == "boolmesh" && stem == "bunny-teapot-x" {
+                    assert_eq!(report.passed(), Checks::ALL);
+                    assert!(audit.agrees_at_far_samples(), "{audit:?}");
+                }
                 found += 1;
             }
         }
     }
     assert!(visited != 0 && found != 0);
     println!("NATIVE_TOTAL,{visited},{found},{expected}");
+    if engines == ["boolmesh"] {
+        assert_eq!(found, expected, "missing or empty BoolMesh outputs");
+    }
 }
