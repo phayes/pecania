@@ -1,6 +1,6 @@
 # Refactor plan: two tiers on one flat kernel
 
-Updated 12 December 2026. This plan explains the phase numbers and the
+Updated 13 December 2026. This plan explains the phase numbers and the
 engineering decisions behind them. Use the [roadmap](../ROADMAP.md#what-id-like-to-do-next)
 for priorities, the [README](../README.md) for current usage and the
 [paired Rust and WESL sketches](api_design.md) for the approved direction.
@@ -8,11 +8,11 @@ The sketches are aspirational and will evolve during implementation.
 
 Phases 1–3 are implemented on Metal. A [second backend](#phase-0-foundations)
 remains open. The [implementation notes](workgroup_next.md) record the
-workgroup results and the Phase 4.0 experiments. With the [flip comparison](flip_comparison.md)
-complete on Metal, finish [Phase 3.5](#phase-35-workgroup-algorithms-and-tools)
-and [Phase 3.6](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)
-before deciding whether to build a general partitioner. Phase numbers preserve the earlier
-experiments. The roadmap gives the execution order.
+workgroup results and the Phase 4.0 experiments. The next step is
+[Phase 3.8](roadmap_boolean_corefinement.md). Measure the redesigned
+single-workgroup Booleans before deciding whether to build a general
+partitioner. Phase numbers preserve the earlier experiments. The roadmap
+gives the execution order.
 
 ## Bottom line
 
@@ -710,12 +710,26 @@ Allow independent reads and writes to disjoint sample or staging rows
 across workgroups. Keep one topology writer per output mesh. A scan over
 grid cells does not require patch ownership, ribbons or a device mesh API.
 
+### Phase 3.7 Boolean effort and optional validation
+
+[Phase 3.7](roadmap_boolean_effort.md) completed the caller contract
+on Metal. Effort, permitted motion and final checks are independent
+choices. Keep indexed output separate from explicit solid preparation.
+
+### Phase 3.8 Faster direct mesh Booleans
+
+The [one-pair study](boolean_corefinement_study.md) points to local
+triangulation and inherited adjacency. [Test both](roadmap_boolean_corefinement.md)
+on the workgroup tier. Keep independent contact checks available and
+enabled by default. Evaluate software wide-float filters in Nibe without
+changing stored positions or replacing the exact fallback.
+
 #### Checkpoint B. Choose the first device workload
 
-After the [3.6h acceptance checks](roadmap_mopmesh_sdf.md#36h-repeated-operations-and-end-to-end-benchmarks)
-and [3.6i single-workgroup measurements](boolean_verification.md#what-to-do-next),
-include both 3.5 and 3.6 in the comparison. Optional closing in 3.6g
-does not delay this decision. Separate one-time
+After the [3.8 integration decision](roadmap_boolean_corefinement.md#38h-integration-and-promotion),
+compare the full 3.5–3.8 applications. Retain the
+[3.6h workloads](roadmap_mopmesh_sdf.md#36h-repeated-operations-and-end-to-end-benchmarks)
+and [3.7 caller choices](boolean_design.md). Separate one-time
 preparation from repeated queries. Measure intersection, splitting,
 verification, classification and output construction separately. Compare first and
 subsequent operations on one prepared pair with successive cuts on

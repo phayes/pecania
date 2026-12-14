@@ -5,6 +5,10 @@ earlier first mesh on these cuts. When callers need the checks every
 time, doing them up front was cheaper. Topology alone added little on
 the real cut. A well-formed mesh can still enclose the wrong region.
 
+The [follow-up profile](boolean_corefinement_study.md) breaks down
+the bunny and teapot timing and motivates the
+[Phase 3.8 plan](roadmap_boolean_corefinement.md).
+
 ## Choose work
 
 Use [`corefine_with_options`](mesh_booleans.md#choose-construction-work)

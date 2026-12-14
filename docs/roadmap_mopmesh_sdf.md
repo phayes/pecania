@@ -10,6 +10,11 @@ closing have separate controls.
 [Delivery and acceptance](#phase-36-delivery-and-acceptance)
 follow 3.5c and precede [Checkpoint B](refactor_plan.md#checkpoint-b-choose-the-first-device-workload).
 
+This page records Phase 3.6. For current caller choices see
+[Phase 3.7](roadmap_boolean_effort.md). The next direct Boolean work
+is [Phase 3.8](roadmap_boolean_corefinement.md). Its redesign leaves
+the field extraction and blending path independent.
+
 ## Scope and rationale
 
 The [roadmap](../ROADMAP.md#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs)

@@ -11,6 +11,7 @@ completion within the stated coverage. Production readiness has separate
 | [Workgroup algorithms and tools](#phase-35-workgroup-algorithms-and-tools) | Geometry, analysis, smoothing, simplification and remeshing |
 | [Prepared geometry, direct mesh Booleans and SDFs](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs) | Spatial queries, triangle cuts and field extraction |
 | [Boolean effort and optional validation](#phase-37-boolean-effort-and-optional-validation) | Tune construction cost and geometric drift, then choose which mesh properties to check |
+| [Faster direct mesh Booleans](#phase-38-faster-direct-mesh-booleans) | Carry connectivity through the cut, triangulate locally and evaluate wider predicates in Nibe |
 | [Workgroup API milestones](#workgroup-api-milestones) | Completed steps and independent consumer tests |
 | [API design and consumer examples](docs/api_design.md) | Aspirational code that may change as we implement it |
 | [README](README.md) | Implemented APIs, runnable examples and buffer contracts |
@@ -48,11 +49,18 @@ writing a shader. Both paths use the same public WESL functions. The
 
 ## What I'd like to do next
 
-**Phase 3.7 is complete on Metal.** [Booleans](docs/mesh_booleans.md)
-return indexed meshes with caller-selected effort and tolerance.
-[Validation](docs/mesh_validation.md) runs on request. The
-[focused benchmarks](docs/boolean_design.md) support keeping independent
-fragment contacts on by default. Checkpoint B remains separate.
+**Next is [Phase 3.8, faster direct mesh Booleans](#phase-38-faster-direct-mesh-booleans).**
+Carry connectivity through the cut. On the [bunny and teapot](docs/boolean_corefinement_study.md),
+finding the intersections took 3 ms. Splitting faces, finding neighbors
+and classifying fragments took 184 ms. Start by measuring the work on
+live fragments and reconstructing links from source adjacency. Keep one
+workgroup per pair or output per stage through this redesign.
+
+**Phase 3.7 is complete on Metal.** Retain its caller controls for
+[construction](docs/mesh_booleans.md) and [optional validation](docs/mesh_validation.md).
+Measure both Fast and the default policy with independent contact checks.
+Use the [3.8 results at Checkpoint B](docs/refactor_plan.md#checkpoint-b-choose-the-first-device-workload)
+before considering device-wide edits.
 
 **Phases 3.5a and 3.5b are complete on Metal. Phase 3.5c has a working uniform remesher.**
 The [serial 3D simplification reference](docs/surface_simplification.md)
@@ -131,9 +139,10 @@ still needs hardware.
 | 9 | [3.6k. Early matching and Boolean cleanup](docs/boolean_matching.md) complete on Metal | Early matching saved 34% on the dense pocket and 40% on the uneven one with motion permitted and final solid checks included. |
 | 10 | [3.6l. Partial seam matches](docs/boolean_rounds.md) complete on Metal | Direct transfer saved 23–36% on longer intervals. Independent loops saved about 11–13%. Extra rounds reached the same cases as direct transfer. |
 | 11 | [3.6m. Whole-boundary matching](docs/boolean_whole.md) complete on Metal | Compared boundary refinement and adaptive zippering against 3.6l. [Independent matching and spacing](docs/boolean_strips.md) recovered opposing rings and improved short splits. |
-| 12 | [3.7. Boolean effort and optional validation](docs/roadmap_boolean_effort.md) in progress | Give callers construction controls and independent checks on any indexed triangle mesh. Use focused benchmarks to guide the design. |
-| 13 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
-| 14 | [Resume Phase 4 if justified](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
+| 12 | [3.7. Boolean effort and optional validation](docs/roadmap_boolean_effort.md) complete on Metal | Return ordinary indexed meshes. Let callers choose effort, motion and final checks independently. |
+| 13 | [3.8. Faster direct mesh Booleans](docs/roadmap_boolean_corefinement.md) next | Preserve adjacency, reduce triangulation work and measure filtered predicates, including software wide floats in Nibe. |
+| 14 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
+| 15 | [Resume Phase 4 if justified](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
 
 The numbers preserve the history of the experiments already done in
 Phase 4.0. The table gives the development order. The [first release](#release)
@@ -411,12 +420,12 @@ These apply to the refactor phases and everything after them.
 
 ### Initial-release numeric representation
 
-The initial release uses native 32-bit GPU values: `u32`/`i32` for integer
-data and `f32` for geometry. Connectivity indices and arena word offsets use
-`u32`. Vectors and records may contain multiple independent 32-bit fields.
-There is no 16-bit storage/arithmetic variant, subword numeric packing,
-native 64-bit GPU representation or paired-float precision path. The
-only wider arithmetic is local to exact geometry.
+The initial release stores geometry in `f32` and integer data in
+`u32`/`i32`. Connectivity indices and arena word offsets use `u32`.
+Wider arithmetic stays local to geometric decisions. Today it uses
+multiword integers. [Phase 3.8e](docs/roadmap_boolean_corefinement.md#38e-filtered-predicates-and-nibe)
+will assess software wide floats as an intermediate filter. The experiment
+keeps the mesh format, binding widths and final rounding contract intact.
 
 Host-side `u64`/`usize` size calculations, overflow checks and wgpu API arguments
 remain appropriate. Capacity beyond the
@@ -432,8 +441,8 @@ with a one-unit residual and avoids overflowing when comparing
 rational heights. See the [predicate oracle](tests/flat_grid.rs)
 and the [error calculation](docs/heightfield.md).
 
-Packing and alternative numeric widths are outside the committed roadmap.
-Reconsider them only for a measured need through a separate design decision.
+Subword packing, 16-bit variants, native 64-bit GPU requirements and
+wider stored coordinates remain outside the roadmap.
 
 ## Refactor phases
 
@@ -994,14 +1003,52 @@ validation. [Design, evidence and acceptance tests](docs/roadmap_boolean_effort.
   Compared construction, selected checks and explicit preparation.
   Verified wide retry, seam collapse, sub-ULP limits and attribute guards.
 
-- [ ] **Checkpoint B, after 3.7.** Compare full 3.5–3.7 pipelines on one large
+### Phase 3.8 Faster direct mesh Booleans
+
+**Build the neighbors as we split the mesh.** Keep the prepared inputs,
+exact feature identities and shared pair for all four selections. Replace
+the all-triples turn table and global neighbor search on ordinary cuts.
+Use CGAL as an algorithmic reference and an independent CPU comparison.
+Implement the Rust and WESL algorithms independently, without copying CGAL
+code or adding a runtime dependency.
+
+The [study](docs/boolean_corefinement_study.md) separates measurements
+from hypotheses. The [implementation plan](docs/roadmap_boolean_corefinement.md)
+defines the comparisons, failure paths and promotion criteria. All steps
+are open. The earlier prototypes are controls.
+
+- [ ] **3.8a. [Reproduce the baseline](docs/roadmap_boolean_corefinement.md#38a-baseline-and-low-risk-changes).**
+  Time construction by stage. Test live labels and cheaper partner reads.
+- [ ] **3.8b. [Prepare adjacency and trace cuts](docs/roadmap_boolean_corefinement.md#38b-prepared-adjacency-and-cut-paths).**
+  Share edge splits and bypass pairs beyond the permitted motion range.
+- [ ] **3.8c. [Build links locally](docs/roadmap_boolean_corefinement.md#38c-local-links-and-sparse-storage).**
+  Compare every directed link against the current verifier before changing triangulation.
+  Test sparse storage for changed faces.
+- [ ] **3.8d. [Triangulate along cut paths](docs/roadmap_boolean_corefinement.md#38d-triangulate-cut-faces).**
+  Compare polygon ear clipping and incremental constrained triangulation.
+  Share work on the busiest faces within the group.
+- [ ] **3.8e. [Filter expensive predicates](docs/roadmap_boolean_corefinement.md#38e-filtered-predicates-and-nibe).**
+  Prove simple zeros and bound `f32` error. Count remaining decisions before
+  testing `f48` or higher precision in Nibe against direct integer fallback.
+- [ ] **3.8f. [Classify from the seam](docs/roadmap_boolean_corefinement.md#38f-classification-and-selection).**
+  Seed patches at transverse crossings. Retain containment and coincidence handling.
+- [ ] **3.8g. [Reduce verification work](docs/roadmap_boolean_corefinement.md#38g-independent-contact-verification).**
+  Measure the verified default separately. Require proof before omitting any contact.
+- [ ] **3.8h. [Integrate and decide](docs/roadmap_boolean_corefinement.md#38h-integration-and-promotion).**
+  Compare latency, batch throughput, storage, refusals and region fidelity.
+  Publish the measured policy in Rust and WESL.
+
+### Checkpoint B
+
+- [ ] **After 3.8.** Compare full 3.5–3.8 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting
   operation, expected benefit of partitioning, quality requirements and
   costs the device tier must beat. Keep improving the workgroup tools
   if no measured workload warrants a general scheduler.
 
-General constrained Delaunay triangulation, Loop subdivision and midpoint
-subdivision remain unscheduled.
+The constrained triangulation experiment is local to a cut face. A
+general triangulation API, Loop subdivision and midpoint subdivision
+remain unscheduled.
 
 ### Refactor phase 4 — Device tier on the kernel: paused after G2
 

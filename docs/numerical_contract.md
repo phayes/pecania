@@ -87,6 +87,12 @@ candidate or use an exact fallback. In particular, [mesh Booleans](prepared_geom
 need robust intersection classifications and consistent shared cut points
 before emitting topology.
 
+[Phase 3.8e](roadmap_boolean_corefinement.md#38e-filtered-predicates-and-nibe)
+proposes a bounded filter between floating estimates and exact rational
+decisions. Software wide floats are experimental. The plan preserves
+the original construction for uncertain signs and checks the stored
+children separately after rounding.
+
 ## Verification sweep
 
 Keep this sweep separate from implementing the operations. Compare identical

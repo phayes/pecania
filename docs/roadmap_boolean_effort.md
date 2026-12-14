@@ -14,6 +14,9 @@ Step g added [composable mesh checks](mesh_validation.md). Steps h–j
 produced the [design measurements](boolean_design.md). The sections
 below record the design and acceptance criteria.
 
+[Phase 3.8](roadmap_boolean_corefinement.md) takes these caller choices
+forward while changing how the GPU splits faces and connects fragments.
+
 ## Caller experience
 
 From an intersection plan and immutable prepared operands, record

@@ -1,0 +1,381 @@
+# Phase 3.8. Faster direct mesh Booleans
+
+**Carry connectivity through the cut.** Split a shared source edge once,
+triangulate only the affected faces and keep their neighbors as we go.
+Use the resulting seam to classify ordinary crossings. Reserve expensive
+arithmetic for decisions whose signs are still unknown.
+
+This is the next [workgroup milestone](../ROADMAP.md#phase-38-faster-direct-mesh-booleans).
+The [CGAL comparison and MopMesh replays](boolean_corefinement_study.md)
+motivate the design. They cover one real difference. The steps below
+are proposed work. Use CGAL to understand algorithms and compare results.
+Write the implementation independently in MopMesh and Nibe. Do not copy
+CGAL code, translate its implementation or require it to run MopMesh.
+
+## What callers keep
+
+- Direct mesh union, intersection, A minus B and B minus A from one
+  immutable classified pair. Keep the existing [XOR convention](mesh_booleans.md).
+  No sampled field or device mesh is involved.
+- The [3.7 contract](roadmap_boolean_effort.md). Effort chooses work
+  and capacity. Independent fragment contacts remain enabled by
+  default. Omitting them can produce a wrong region. Report `Linked`
+  and `Verified` distinctly. Neither status certifies the final mesh.
+- Zero tolerance permits no deliberate motion. Positive tolerance
+  controls the existing bounded cleanup. Early matching needs its
+  own permission. A predicate filter never spends a motion allowance.
+- Ordinary indexed output with source faces, winding, interpolation
+  weights and protected attribute seams. The caller chooses
+  [validation flags](mesh_validation.md) and whether to prepare a solid.
+  Construction never runs a final validator or silently moves a vertex
+  to make a check pass.
+
+Keep one workgroup per pair or output per stage. Different pairs may run
+concurrently. Record stages into one submission without CPU decisions
+between them. One lane can own a small face. Lanes can cooperate on a
+dense face inside the same workgroup. Bound every queue, traversal,
+scratch range and retry. A failed slot exposes no live output.
+
+## Order of work
+
+Establish controls first. Test new links with the old triangles and new
+triangulation with the old verifier. This separates an incorrect cut
+from an incorrect neighbor. Integrate only after both pass independently.
+
+| Step | Change one thing | Keep as control |
+|---|---|---|
+| 3.8a | Visit only live fragments | Stock 3.7, forced compact and wide |
+| 3.8b | Record original adjacency and ordered cut paths | Existing exact feature keys and cuts |
+| 3.8c | Construct local links, then try sparse storage | Exhaustive link builder on identical splits |
+| 3.8d | Triangulate polygons along the cut using exact signs | Current arrangement and full contact checks |
+| 3.8e | Count remaining signs, then test filters | Exact rational predicates on identical requests |
+| 3.8f | Seed patch membership at crossings | Symbolic rays against the rounded split |
+| 3.8g | Check geometric contacts independently | Exhaustive verified result |
+| 3.8h | Choose the production schedule | Matched complete Rust and WESL runs |
+
+### Who handles a fallback
+
+| Trigger | Recovery in the proposed schedule |
+|---|---|
+| Declined early weld | The existing masked GPU stages cut the original pair in the same submission. |
+| Unsupported path or no admissible triangulation | Mark the face. A subsequent workgroup stage in the same submission runs the reference arrangement on its intact cut data. |
+| Unsupported local link pattern | Route that pair to the exhaustive link builder in a later stage of the same submission. Use the same children. |
+| Uncertain predicate | Resolve in the lane using exact arithmetic. Only batch independent requests as an experiment. |
+| Missing membership seed | Run the existing ray query in the classification stage. |
+| Capacity exhausted | Report failure. A larger fixed layout needs a new caller submission. Measure any explicitly scheduled [adaptive retry](boolean_width.md) separately. |
+
+Pre-encode the recovery stages. Mask inactive jobs on the GPU. Bound
+each automatic retry to one attempt and record the reason. Count the
+reserved fallback scratch even when unused. Test reuse of a bounded
+per-pair workspace for successive failed faces before claiming any
+sparse storage savings. Time a single fallback in a mixed batch and
+forced recovery on every face. Compare active data against the same
+reference route. Never publish a partially recovered pair.
+
+### 3.8a Baseline and low-risk changes
+
+Start from [the focused driver](../tests/support/seam/batch/corpus/design.rs).
+Add reproducible, benchmark-only phase timestamps and counters for
+active rows, maximum corners and work per lane, comparisons, fallbacks,
+contact tests, retries and live versus reserved bytes. Time ordinary
+builds separately from counter instrumentation.
+
+First restrict label initialization, clearing, joining and compression to
+live slots. Keep the existing offsets and representative IDs. Separately
+test loading only positions and keys for a link partner when independent
+contacts are disabled. Retain the owner's validity check, seam order,
+winding, duplicate detection and failure witnesses. Compare all active
+records bit for bit, including after buffer reuse with poisoned padding.
+
+Reproduce the known-triangle diagnostic only as a cost control. It
+measured 11.77 ms even with the answer supplied. To pursue a 10 ms
+single-pair stretch target we must also reduce the cost of collecting,
+rounding, checking and storing the split. No latency target relaxes a
+geometric requirement.
+
+### 3.8b Prepared adjacency and cut paths
+
+1. Capture the opposite face and local edge for each directed source
+   edge alongside [prepared features](prepared_geometry.md). Compare
+   a compact optional table against deriving it from the captured
+   edge IDs. Validate opposite orientation and reciprocity once.
+   Use mesh-local IDs, allocation identity, capture epochs and placement.
+   Recapture invalidates every dependent row even if counts match.
+   Include preparation cost and storage for one use and repeated cutters.
+2. Test conservative whole-solid bounds in the first GPU stage. Expand
+   each by all permitted travel, including any early weld radius.
+   Only a strict gap after expansion can mask subsequent cutting.
+   For disjoint solids return A for A minus B, B for B minus A, both
+   boundaries for union and an empty intersection. Honor ordinary
+   output ownership, attribute and capacity rules. Test touching boxes
+   and sub-tolerance gaps with matching enabled and disabled. Zero
+   boundary crossings alone cannot exclude nesting.
+3. Preserve the [exact intersection stage](intersection_curves.md).
+   Group occurrences by the pair of source feature IDs. Confirm masks
+   and rational positions agree before sharing a node. Keep the exact
+   construction or a reproducible handle to it. Sort each original
+   edge's nodes once, with opposite faces consuming reversed intervals.
+   Round shared positions once. Interpolation remains per face corner.
+4. Record the ordered segments on each affected face. Distinguish
+   transverse paths with distinct boundary endpoints from interior
+   loops, branches, tangencies, shared edges and coplanar overlap.
+   A closed spatial seam can still be an open path on each face.
+   Preserve the current treatment of point and area contacts.
+
+Compare captured incidence, path coverage, endpoints, orientation,
+precision refusals and attribute origins with the current splitter.
+Prove the grouping under face permutation and swapped operands.
+Keep [complete early welds](boolean_matching.md) separate from exact
+cuts. A rejected proposal restarts from the immutable inputs. Reuse
+adjacency after motion only where its validity is established.
+
+### 3.8c Local links and sparse storage
+
+Use the current child triangles first. Resolve each directed side using
+its endpoint keys and the smallest applicable neighborhood.
+
+| Side | Source of the reverse link |
+|---|---|
+| Intact source edge | Original opposite face and its incident child |
+| New diagonal inside a source face | Local triangle adjacency |
+| Part of a divided source edge | Reversed interval on the opposite source face |
+
+Across operands, pair marked seam segments by canonical endpoint keys.
+Keep coincident triangle twins and relative orientation separate from
+same-surface neighbors. Check cracks, missing or duplicate reverses,
+barrier agreement and crossing order after rounding. An edge match
+does not rule out a collision elsewhere.
+
+First compare every live link, twin, barrier and fault with the
+[scan](../shaders/workgroup/verify_split.wesl). Exercise deliberately
+broken inputs. Fall back to the original builder for unsupported
+configurations. A contradicted invariant is a failure, never permission
+to skip a check.
+
+Then compare dense rows with a source-face directory. An unchanged
+face can reference its prepared row. A changed face names a range of
+corners, children and links. Count and prefix-sum the live ranges within
+the group. Test the cost of extra indirection against the bytes saved
+through classification, selection, cleanup and recapture. Keep compact
+and wide controls, bounded growth, per-job isolation and unambiguous
+source IDs. A dense face must never force partial publication.
+
+### 3.8d Triangulate cut faces
+
+Keep the [current arrangement](corefinement.md#construction) as the exact
+control and fallback. Compare two independently implemented candidates.
+Measure predicate counts and time with exact signs on all three paths.
+Keep the earlier filtered prototype separate until 3.8e.
+
+- **Cut paths and ear clipping.** Walk the original boundary and one
+  transverse path into two simple polygons. Remove one admissible ear
+  at a time, evaluating only necessary signs. Preserve every required
+  edge, collinear split vertex and winding. Extend to multiple
+  noncrossing paths only after the single-path case agrees. The
+  31-corner face in the study has two paths. A single-path shortcut
+  misses that face and 29 others.
+- **Incremental constrained triangulation.** Insert ordered boundary
+  nodes, then interior points and required segments. Recover constraints
+  locally. Compare optional legal diagonal flips for triangle quality
+  with the existing repair pass. Start without Delaunay flips.
+  Adding them requires a bounded exact in-circle predicate for
+  projected rational points, an independent oracle and a consistent
+  tie rule. Nibe's integer-grid predicate alone does not establish it.
+
+See [Manifold's triangulation discussion](https://github.com/elalish/manifold/wiki/Manifold-Library)
+and [CGAL's constrained Delaunay description](https://doc.cgal.org/latest/Triangulation_2/classCGAL_1_1Constrained__Delaunay__triangulation__2.html)
+for background. Keep coplanar cells on the shared deterministic
+reference path so both operands agree on diagonals. Initially route
+closed interior loops, holes, branches, mixed contacts and ambiguous
+order to that path too. Retry from intact cut data with a bounded
+budget. On exhaustion report a refusal with no live partial geometry.
+
+Both candidates decide admissibility on the original exact cuts.
+During construction, **even in Fast**, check each child's orientation
+again on the rounded positions. Preserve the existing local diagonal
+repair and the selected quality policy. Test an exact ear that inverts
+after rounding at zero tolerance. Try a legal alternative within the
+local repair budget. If repair fails, give the reference arrangement
+one attempt, then refuse. Never emit the inverted child or move a vertex
+to rescue it. Final mesh validation remains optional.
+
+Start with one lane per small face. For a dense polygon of `n` corners,
+compare a single lane against the whole group testing candidate ears
+in parallel. Reduce to one admissible ear by stable key, update its
+neighbors and repeat for at most `n − 3` removals. Check the last
+triangle. If no ear qualifies, flag recovery. Process these polygons
+one at a time. Use the layout's fixed round limit and mask finished
+work so every lane reaches every barrier. Keep incremental insertion
+serial within a face initially. Record the busiest lane, private and shared
+storage, predicate counts and time including retries. Independently
+check edge coverage, no crossings, no holes, quality, area and attributes.
+Allow different legal diagonals when the intended region and seams agree.
+
+### 3.8e Filtered predicates and Nibe
+
+**First remove avoidable decisions.** Of 682 fallbacks in the trial
+filter, [614 were exact zeros](boolean_corefinement_study.md#two-independent-replays).
+More precision alone cannot prove collinearity from a small determinant.
+At most 68 of those calls could have been resolved by proving a nonzero
+sign. Repeat the count on the decisions actually requested in 3.8d.
+
+1. For three corners on one original triangle, prove zero if their
+   exact barycentric support masks omit a common source vertex. This
+   catches the shared-edge case. Require valid masks from the same
+   exact construction. A failed mask test proves nothing. Include all
+   eight other exact zeros in the fallback tests. Do not infer the
+   orientation of a stored child or a moved seam this way.
+2. Test [adaptive signs](https://www.cs.cmu.edu/~quake/robust.html)
+   with a conservative `f32` error interval. Cover input conversion,
+   rational construction, projection, subtraction, products and addition.
+   A positive lower bound or negative upper bound decides the sign.
+   If zero remains possible, escalate. Keep an explicit unresolved
+   state distinct from exact zero.
+3. Send unresolved requests directly to the existing
+   [exact homogeneous turn](../shaders/workgroup/rational.wesl)
+   in the same lane. Count remaining nonzero cases and the time they
+   cost on the slowest lanes. If removing that work would barely affect
+   latency or throughput, stop here before adding float helpers to Nibe.
+4. Otherwise compare an intermediate wide filter with direct integer
+   fallback on identical requests. Include conversion, divergence,
+   registers and spills. Test a compact queue only for independent
+   signs within one cooperative ear round, with a single bounded drain
+   before choosing the ear. Include barriers and queue cost. Resolve
+   dependent requests inline. Compare all paths with an independent CPU
+   rational oracle. Keep exact fallback at every effort and explicitly
+   refuse unsupported exact ranges.
+
+#### How to evaluate f48 and higher precision
+
+Here `f48` is a research target of roughly 48 significant binary digits.
+Two `f32` components occupy 64 bits. They do not automatically provide
+48 reliable bits, a wider exponent range or IEEE double semantics.
+Keep vertex storage, output rounding and the public options unchanged.
+
+| Candidate | What to establish | When to stop |
+|---|---|---|
+| Two-component expansion, high and low `f32` | Bound the residual through normalized addition, subtraction, products and determinant signs | Drop it if the compiler contract cannot support the proof or if exact integers win |
+| Three-component expansion or explicitly scaled integer significand | Measure a stronger filter above 48 bits on remaining hard nonzero cases | Skip if the two-component trial leaves mostly exact zeros or too little work to amortize the extra state |
+| Exact multiword integer path | Preserve exact zero, orientation and rational ordering in the current supported domain | Always retain a sound terminal decision or explicit refusal |
+
+Use the original grid data, either through the defining edge and
+plane as in [Attene's indirect predicates](https://arxiv.org/abs/2105.09772)
+or through bounded approximations of the homogeneous rows. Widening a
+rounded cut point cannot recover lost information.
+
+Apply the same range guard to both floating tiers. The existing bound
+for each exact turn term is 347 bits. Before converting, use integer bit
+lengths to scale each projected row `(x, y, d)` by a factor of `2^k`
+so its largest magnitude lies in `[½, 1)`. This preserves the determinant
+sign without division. Bound discarded bits. Allow up to one ULP for
+[WGSL integer conversion](https://www.w3.org/TR/WGSL/#floating-point-conversion).
+If any intermediate or residual may exceed the normal range or lose
+information to flushing outside the bound, return unresolved. Exercise
+both sides of the guard with scaled and translated inputs.
+
+The [pinned Nibe](https://github.com/phayes/nibe/tree/97f8c6628b0f6b6367c1d046fcf8274b3f86257a)
+already supplies [wide integers](https://github.com/phayes/nibe/blob/97f8c6628b0f6b6367c1d046fcf8274b3f86257a/src/shaders/math/integer/wide.wesl.j2)
+and [grid predicates and floating estimates](https://github.com/phayes/nibe/blob/97f8c6628b0f6b6367c1d046fcf8274b3f86257a/src/shaders/geom/predicates.wesl.j2).
+Prototype reusable scalar arithmetic and error bounds in Nibe under
+`src/shaders/math/float/`. Keep feature masks, rational cut provenance,
+projection and fallback scheduling in MopMesh. Specify the domain,
+normalization, error, exceptional cases and cost before publishing a
+helper. Test generated WESL and a pinned MopMesh consumer. Defer a
+general floating-point type until another operation justifies it.
+
+[Double-word error bounds](https://doi.org/10.1145/3121432) and their
+[formal analysis](https://doi.org/10.1145/3484514) depend on the
+arithmetic model. [WGSL permits reassociation and fusion](https://www.w3.org/TR/WGSL/#reassociation-and-fusion).
+Do not assume that `fma` recovers an exact product residual. Account
+for contraction, rounding, flush-to-zero, overflow, cancellation and
+scaling in the generated shader. Guard the range before unsafe operations.
+Select exact-only WESL at pipeline creation by default. Enable a filter
+only for compiler and backend configurations covered by the proof.
+Compare active records with the forced exact-only variant on each.
+Strict Metal math is required for these trials and does not by itself
+prove an error bound. See the [numerical contract](numerical_contract.md).
+
+Require independent exact tests for adjacent floats, exact zeros,
+near cancellation, halfway rounding, large translations, small scales,
+nearly coplanar and cocircular inputs and sign changes under permutation.
+A single wrong certified sign disqualifies the filter. Passing samples
+alone cannot certify it. Promote a Nibe helper only with a defensible
+bound and a repeatable end-to-end win over `f32` plus exact fallback.
+A documented decision to skip a wider tier completes this experiment.
+
+### 3.8f Classification and selection
+
+Join live fragments across non-barrier edges. At a transverse seam
+test each third vertex against both opposite incident triangles with
+exact signs on the stored positions. Seed patch membership only where
+both tests agree strictly. Check consistency around the seam. In Fast
+these seeds can still select the wrong region if an unexpected contact
+went undetected. Test nearly tangent crossings against the ray control.
+Use [symbolic membership](classification.md#how-it-works) on the
+opposite rounded split for unseeded patches and nested shells. Retain
+coincident twins for aligned and opposed patches. Route ambiguous
+or non-transverse seeds to rays and refuse contradictory evidence.
+A traversal of the original BVH must conservatively
+cover the rounded split, including motion, before it can prune queries.
+
+Compare the partition and side of every active piece against the ray
+control on identical splits. Check all four selections, orientation
+reversal, attribute origins and empty outputs. The baseline cast only
+eight rays on the motivating case. Retain this optimization only if
+the benefit covers discovery and propagation.
+
+### 3.8g Independent contact verification
+
+With local links available, isolate the remaining cost of detecting
+unintended contacts on the stored geometry. Keep the verified default
+as a first-class workload. On the wide fixture the old combined
+link and contact stage alone took 97.86 ms.
+
+Compare the exhaustive scan, [adaptive BVH](boolean_adaptive.md) and
+[proved source reuse](boolean_effort.md#can-we-inherit-unchanged-contacts)
+on the same splits. Reuse a prior contact verdict only for unchanged
+geometry and incidence from the same immutable certified source.
+Test changed against changed, changed against unchanged, and across
+operands. Include distant faces that become candidates after motion
+or rounding. A seam neighborhood alone is insufficient. Preserve
+the checks needed for cracks and shared vertices even in Fast.
+
+Match the exhaustive reference on adversarial contacts, refusals and
+witnesses. Include proof and traversal costs. A missed contact blocks
+promotion. Do not charge final validation to either construction path.
+
+### 3.8h Integration and promotion
+
+Use [strict Metal settings](numerical_contract.md#compile-a-custom-pipeline)
+with fast math off for correctness and timing. Compare matched workloads
+after warmup in rotating order. Repeat promising comparisons with order
+reversed. Report sample counts, medians, ranges, GPU stage times,
+wall time, peak bytes and all failed attempts. Separate preparation,
+one selection, four selections, optional validation, recapture and
+repeated cuts. Use focused cases to choose the design.
+
+| Question | Controls |
+|---|---|
+| Is the common path faster? | Bunny minus teapot with fixed wide rows, Fast and Verified. Small boxes, separated operands, sparse and dense cuts. Compare compact refusal plus caller retry separately. |
+| Does it handle hard topology? | Nested shells, identical inputs, tangencies, coplanar overlap, coincident opposite winding, branches, slivers and the [precision refusals](repeated_booleans.md#precision-refusals). |
+| Does it scale within the workgroup? | One dense face, many small jobs, a mixed batch with a slow or failed slot, bounds just below and above each capacity and scratch limit. |
+| Does it preserve caller choices? | Tolerance zero, permitted early weld, declined weld, protected cleanup, explicit checks, stale epochs and reusing a failed output slot. |
+| Is the solid the one requested? | Independent membership probes, contacts, components, winding and volume, including the [misplaced cavity](boolean_design.md#check-the-intended-region). Repeat both nine-cut chains. |
+
+For unchanged algorithms compare active records exactly. For alternate
+triangulations compare geometry and region semantics with independent
+references at output precision. Check the requested properties and
+[all seven flags](mesh_validation.md) outside the construction timer.
+Record quality failures separately from topology, embedding and
+set errors. Preserve the agreed success cases at matched policy.
+Investigate any new refusal or disagreement before promotion.
+
+Ship a change only where the complete workload improves reproducibly
+without hiding a regression in verified work, memory, batching or
+fidelity. Keep the cheaper schedule elsewhere. Update Rust planning,
+WESL functions and bindings, report decoders, scratch sizing, examples
+and independent consumers together. Keep a benchmark reference without
+a second compatibility API. Record negative results, the chosen
+schedule and remaining bottleneck for [Checkpoint B](refactor_plan.md#checkpoint-b-choose-the-first-device-workload).
+The 10 ms goal is a stretch target for one warm Fast difference from
+prepared operands, separate from the verified and batched targets.

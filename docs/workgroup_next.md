@@ -1,6 +1,6 @@
 # Workgroup implementation notes and device experiments
 
-Updated 12 December 2026. These notes record what was built and measured.
+Updated 13 December 2026. These notes record what was built and measured.
 The [roadmap](../ROADMAP.md#what-id-like-to-do-next) tracks priorities.
 See the [README](../README.md) for current Rust and WESL usage and the
 [API design](api_design.md) for aspirational consumer examples.
@@ -357,7 +357,7 @@ exercise the [planning and reporting conventions](api_design.md#conventions-to-p
 on fixed junctions. The consumer names a global element, checks the
 published revision and recovers from a refusal. Keep slot counts, priority
 encoding, copying and scheduling private. Revisit arbitrary partitions,
-ribbon maintenance and slicing only if [Checkpoint B after Phase 3.6](refactor_plan.md#checkpoint-b-choose-the-first-device-workload)
+ribbon maintenance and slicing only if [Checkpoint B after Phase 3.8](refactor_plan.md#checkpoint-b-choose-the-first-device-workload)
 identifies a workload that needs multiple topology writers.
 
 #### F1. Report only published splits
