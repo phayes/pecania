@@ -372,7 +372,7 @@ fn checked_cells(out:ptr<function,FaceSplit>,pieces:ptr<function,Pieces>,
     }
     // Test the worst case. Reject even the final valid child,
     // then verify that every live output matches the original walk.
-    @if(bench_shared_force) if (*pieces).count!=0u {
+    @if(bench_shared_force || bench_edge_retry_fault) if (*pieces).count!=0u {
         @if(bench_shared_trace) { (*out).reserved=4u; }
         return false;
     }
@@ -503,7 +503,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     @if(path_split && !ranked_ears) let ready = !shared_cell && paths(&p,&g,&cells,axis,sign,&direct);
     // An audit disagreement must escape any fallback, including
     // the benchmark that keeps only the selected cells.
-    @if(bench_four_audit) if p.rank_mismatch {return failed(7u);}
+    @if(bench_four_audit || bench_edge_audit) if p.rank_mismatch {return failed(7u);}
     @if(bench_gap_check) if cells.stats.z != 0u { return failed(BAD_CONSTRAINT); }
     @if(!path_split) let expected = arrange_grid(&p,axis,&g,&cells);
     @if(bench_fine_audit && bench_paths_only) if cells.mismatch { return failed(7u); }
@@ -586,6 +586,8 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
             out.pieces[i] = v;
         }
         @if(bench_ear_exhaust) if p.n == 31u { fault = 7u; }
+        // Send the first accepted selection through repair and retry.
+        @if(bench_edge_retry_fault && bench_ear_retry) if attempt<2u {fault=7u;}
         if fault == 0u {
             out.count = pieces.count;
             @if(bench_first_only) { out.reserved = p.labels; }
@@ -649,7 +651,9 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
             p.original_order = true;
             g = Graph();
             direct = Pieces();
-            if !paths(&p,&g,&cells,axis,sign,&direct) { return failed(BAD_CONSTRAINT); }
+            let rebuilt=paths(&p,&g,&cells,axis,sign,&direct);
+            @if(bench_edge_audit || bench_four_audit) if p.rank_mismatch {return failed(7u);}
+            if !rebuilt { return failed(BAD_CONSTRAINT); }
             continue;
         }
         var rejected = precision_failure(fault);

@@ -696,3 +696,67 @@ pub(super) fn compare_ranked(tag: &str, flags: &[&[&str]]) {
         }
     }
 }
+
+#[test]
+#[ignore = "strict Metal, local versus complete point orders"]
+fn edge_ranking() {
+    compare_ranked(
+        "EDGE_RANK",
+        &[
+            &[],
+            &["bench_edge_order"],
+            &["bench_edge_order", "bench_edge_lists"],
+            &[
+                "bench_edge_order",
+                "bench_edge_lists",
+                "bench_cache_rounding",
+            ],
+        ],
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, compare edge successors, rebuilds and exact output to staged"]
+fn edge_pairs() {
+    for mode in [Mode::Fast, Mode::Verified] {
+        for extra in [
+            &["bench_edge_audit", "bench_cache_rounding"][..],
+            &["bench_edge_audit"][..],
+            &["bench_cache_rounding"][..],
+            &[][..],
+        ] {
+            let flags = [
+                &[
+                    "local_links",
+                    "fine_cut_ranges",
+                    "ranked_ears",
+                    "bench_edge_order",
+                    "bench_edge_lists",
+                ][..],
+                extra,
+            ]
+            .concat();
+            compare_mode_batches(&flags, mode);
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, delay interior ranks on complete pairs, with and without the audit"]
+fn edge_boundary() {
+    for mode in [Mode::Fast, Mode::Verified] {
+        for extra in [&["bench_edge_audit"][..], &[][..]] {
+            let flags = [
+                &[
+                    "local_links",
+                    "fine_cut_ranges",
+                    "ranked_ears",
+                    "bench_edge_order",
+                ][..],
+                extra,
+            ]
+            .concat();
+            compare_mode_batches(&flags, mode);
+        }
+    }
+}

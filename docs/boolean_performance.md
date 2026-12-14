@@ -2454,3 +2454,110 @@ Injecting an impossible score of 2 produced diagnostic reason 7
 in both selection schedules. That error took precedence over a
 simultaneous ordinary split failure and both output counts stayed
 zero. As usual the diagnostic requires sufficient workgroup scratch.
+
+## Order points on individual source edges
+
+CGAL sorts split nodes along each original halfedge. Manifold
+orders crossings on partly retained edges. Trueform propagates
+edge-local split orders around face rings. For a reusable ranked
+pair, try the [delayed ordering](#delay-interior-ranks-during-a-single-selection)
+previously measured on one selection. Also compare three bitmasks
+of points, one per source edge. An edge with one new point needs
+two assignments and no comparison. An edge with more points sorts
+only its two endpoints and its own points. The lexicographic
+comparator and orientation of the walk stay unchanged.
+
+A complete path can skip
+all the interior ranks when every child passes strict checks.
+The general arrangement, the lexicographic retry and stored-position
+repairs all require full ranks. The audit independently rebuilds
+the forward links from a complete sort. Compare the unaudited
+kernel separately because the audit fills in all missing ranks.
+
+In `profile::fusion::complete::edge_ranking` run 16 warm trials
+per column at 256 lanes. Rotate the order, reverse for the second
+block, allocate a fresh wide pair and read back the reports. All
+four indexed outputs matched the original ranked implementation.
+Medians and subtraction ranges in ms on the bunny and teapot.
+
+| Points ordered | Fast one | Four | Verified one | Four |
+|---|---:|---:|---:|---:|
+| Complete sort | 8.75 (8.60–8.93) | 9.68 | 15.78 (15.55–34.99) | 16.70 |
+| Boundary together | 8.46 (8.26–8.70) | 9.40 | 15.44 (15.18–15.82) | 16.40 |
+| Three edge lists | 8.65 (8.44–8.98) | 9.59 | 15.49 (15.25–15.87) | 16.46 |
+| Lists and cached rounding | 8.60 (8.40–8.97) | 9.53 | 15.40 (15.11–39.41) | 16.30 |
+
+Both Fast blocks favored the single boundary sort over the
+complete sort (8.47 vs 8.76 and 8.45 vs 8.73). Verified gained
+in both blocks too. Keep the extra branching of per-edge lists
+and the storage traffic of cached rounding experimental.
+
+A repeat gave 8.97, 8.70, 8.59 and 8.58 ms Fast and 15.86,
+15.77, 15.59 and 15.42 ms Verified in the same order. Four
+operations took 10.01, 9.59, 9.69 and 9.50 ms Fast and 16.71,
+16.57, 16.58 and 16.51 Verified. The per-edge lists traded places
+with the unified sort, but the latter improved on the full sort
+in every block.
+
+`edge_pairs` and `edge_boundary` matched the staged ranked
+implementation on all 134 placements and 32 box pairs in both
+layouts and modes. Cover all four combinations of the audit
+and cached rounding with edge lists. Cover the unified boundary
+order with and without the audit. Each comparison includes link
+and label records, reports, indexed difference and refusals.
+The first one-shot comparison at 256 lanes with Nibe subgroups
+and cached rounding took 5.26 ms vs 5.39 ms with edge lists.
+Reverse difference, intersection and union took 5.20 vs 5.26,
+5.17 vs 5.23 and 5.31 vs 5.45 ms respectively.
+
+The one-shot selectors matched their own all-point reference for
+all four operations. The compact layout emitted 304 results and
+declined 232. Wide emitted 372 and declined 164. Both layouts also
+accepted all 128 box operations. These tests include combining
+the successor audit with the rounding cache.
+
+A deliberate boundary self-link returned reason 7 ahead of a
+simultaneous ordinary split error. The original one-shot retry
+would have collapsed any discrepancy into an ordinary refusal.
+Run the audit check again after that rebuild. Inject the self-link
+only during the retry in a separate run. Both selectors reported
+the discrepancy with zero output counts.
+
+The first staged microbenchmark stopped in its masked control.
+That control uses Fast with an expired epoch, but its usual third
+column had a fixed Verified kernel. Keep the setup refusal and
+choose a Fast column explicitly. Put Fast in the third slot too,
+so the two Fast variants run the additional damaged-link checks.
+
+At fixed 128-lane width, `profile::boundary_batches` measured
+the totals below in ms over 134 placements. Each number averages
+the two orders of each of 17 batches. Each box timing is the
+median for a separate 32-job batch over 20 repetitions. Check
+the complete active data before timing and terminal reports in
+each timed sample.
+
+| Order | Full sort, two runs | Boundary, two runs | Boxes, full | Boxes, boundary |
+|---|---:|---:|---:|---:|
+| Fast compact | 335 / 345 | 312 / 321 | 2.83 / 3.64 | 2.85 / 3.55 |
+| Fast wide | 374 / 377 | 368 / 373 | 3.08 / 3.06 | 3.03 / 2.98 |
+| Verified compact | 816 / 818 | 789 / 793 | 8.01 / 8.14 | 8.01 / 8.11 |
+| Verified wide | 1,093 / 1,122 | 1,089 / 1,112 | 8.34 / 9.08 | 8.33 / 9.02 |
+
+The corrected `profile::boundary_cost` comparison ran twice at
+256 lanes with eight observations per column per run. All live
+words matched on all four outputs, as did the reports in the
+damaged-link tests. The wide forced-retry error test also passed.
+
+| Staged, bunny and teapot | Wall median, two runs | Wall range, repeat | GPU split, two runs |
+|---|---:|---:|---:|
+| Fast, full | 8.38 / 8.39 | 8.20–8.82 | 3.25 / 3.29 |
+| Fast, boundary | 8.26 / 8.25 | 7.94–8.52 | 3.03 / 2.99 |
+| Verified, full | 14.57 / 14.53 | 14.19–15.03 | 3.24 / 3.30 |
+| Verified, boundary | 14.45 / 14.45 | 14.04–15.14 | 3.02 / 3.01 |
+
+The small controls were noisy. Fast on compact boxes went from
+3.30 to 3.52 ms on the first run and 2.16 to 2.01 on the repeat.
+Separated Fast changed from 2.60 to 2.70 then 2.71 to 2.61.
+The split in the separated case stayed within 0.01 ms throughout.
+Use the simpler unified boundary order for ranked triangulation.
+It adds no caller storage and keeps the original fallbacks.

@@ -18,7 +18,7 @@ import super::cuts::Cuts;
 @if(bench_width_hint || compact_first)
 import super::arrangement::WIDE_VERTICES;
 import super::split_face::{FaceSplit,SPLIT_OK,split_face};
-@if(bench_width_hint || compact_first || retry_dense || bench_four_fault)
+@if(bench_width_hint || compact_first || retry_dense || bench_four_fault || bench_edge_fault)
 import super::split_face::{TOO_DENSE,BAD_CONSTRAINT};
 @if(!bench_linear_scan)
 import super::split_face::{block_stride,split_blocks};
@@ -450,7 +450,7 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
     }
     @if(bench_width_hint || compact_first) let vetoes=reduce_sum_u32(veto,ctx);
     // Force an ordinary failure in opposition to a real audit error.
-    @if(bench_four_fault) if ctx.index==0u {first=BAD_CONSTRAINT;}
+    @if(bench_four_fault || bench_edge_fault) if ctx.index==0u {first=BAD_CONSTRAINT;}
     @if(!bench_four_audit && !bench_edge_audit)
     let failed = reduce_min_u32(first,ctx);
     @if(bench_four_audit || bench_edge_audit)

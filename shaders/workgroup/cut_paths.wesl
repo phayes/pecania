@@ -18,7 +18,7 @@ import super::chord_probe::{begin_record,record_query};
 import super::rational::short_turn;
 @if(bench_half_visibility) enable f16;
 
-@if((bench_edge_order && (!bench_ear_retry || !bench_first_only || bench_chord_capture || bench_full_repair)) || (bench_edge_audit && !bench_edge_order))
+@if((bench_edge_order && ((!ranked_ears && (!bench_ear_retry || !bench_first_only)) || bench_chord_capture || bench_full_repair)) || ((bench_edge_audit || bench_edge_lists) && !bench_edge_order))
 const_assert false;
 
 struct Cell {
@@ -333,7 +333,7 @@ fn blocker(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>,
     return 32u;
 }
 
-@if(bench_four_fault && !bench_four_audit)
+@if((bench_four_fault && !bench_four_audit) || (bench_edge_fault && !bench_edge_audit) || (bench_edge_retry_fault && !bench_edge_fault))
 const_assert false;
 
 @if((bench_four_scores && !ranked_ears && (!bench_cell_ears || bench_first_ear || !bench_ear_both)) || ((bench_four_finish || bench_four_audit) && !bench_four_scores))
@@ -477,6 +477,7 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
     // Separately inject an unsupported path before any cell is built.
     @if(bench_shared_branches) if n==5u {return false;}
     if n < 5u || n > VERTICES || !(*grid).enabled { return false; }
+    @if(bench_edge_lists) var edge_points: vec3u;
     var boundary = 7u;
     for (var i = 0u; i < n; i++) {
         let mask = (*p).masks[i];
@@ -490,6 +491,8 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
             let j = firstTrailingBit((*p).required[i]);
             if j >= n || (mask | (*p).masks[j]) != 7u { return false; }
             boundary |= 1u << i;
+            // Each mask lacks exactly the vertex opposite its edge.
+            @if(bench_edge_lists) {edge_points[firstTrailingBit(mask^7u)] |= 1u << i;}
         }
     }
     @if(!bench_edge_order) let ordered=n;
@@ -499,17 +502,36 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
     // A retry with the original diagonals needs all interior ranks.
     @if(bench_edge_order)
     let ordered=select(countOneBits(boundary),n,(*p).original_order);
-    @if(bench_edge_order)
+    @if(bench_edge_lists)
+    if boundary==7u || ((*p).original_order && !order_points(p,g,grid)) {return false;}
+    @if(bench_edge_order && !bench_edge_lists)
     if boundary==7u || !order_subset(p,g,grid,select(boundary,0xffffffffu,(*p).original_order)) {return false;}
     @if(bench_chord_capture) { begin_record(p,g,grid,axis); }
     var forward: array<u32,VERTICES>;
     for (var i = 0u; i < 3u; i++) {
         let j = (i+1u)%3u;
         let mask = (1u << i) | (1u << j);
+        @if(bench_edge_lists) var limit=ordered;
+        @if(!bench_edge_lists) let limit=ordered;
+        @if(bench_edge_lists) if !(*p).original_order {
+            // The ranked fill never reads ranks. Link singleton points
+            // directly and sort just the endpoints and nodes of each
+            // multiply cut edge. Every retry restores the full order.
+            let points=edge_points[(i+2u)%3u];
+            if points==0u {forward[i]=j;continue;}
+            if (points & (points-1u))==0u {
+                let v=firstTrailingBit(points);
+                forward[i]=v;
+                forward[v]=j;
+                continue;
+            }
+            limit=2u+countOneBits(points);
+            if !order_subset(p,g,grid,points|mask) {return false;}
+        }
         let reverse = (*g).rank[i] > (*g).rank[j];
         var a = i;
-        for (var k = 0u; k < ordered; k++) {
-            let b = (*g).order[select(k,ordered-1u-k,reverse)];
+        for (var k = 0u; k < limit; k++) {
+            let b = (*g).order[select(k,limit-1u-k,reverse)];
             if (*p).masks[b] == mask {
                 forward[a] = b;
                 a = b;
@@ -517,7 +539,11 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
         }
         forward[a] = j;
     }
+    @if(bench_edge_fault && !bench_edge_retry_fault) {forward[0]=0u;}
+    @if(bench_edge_retry_fault) if (*p).original_order {forward[0]=0u;}
     @if(bench_edge_audit) {
+        if (*p).rank_mismatch {return false;}
+        (*p).rank_mismatch=true;
         if !order_points(p,g,grid) {return false;}
         for (var i=0u;i<3u;i++) {
             let j=(i+1u)%3u;
@@ -531,6 +557,7 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
             }
             if forward[a]!=j {return false;}
         }
+        (*p).rank_mismatch=false;
     }
     var cell: Cell;
     cell.axis = axis;

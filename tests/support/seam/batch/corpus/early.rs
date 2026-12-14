@@ -1347,6 +1347,48 @@ fn four_ties() {
 #[test]
 #[ignore = "strict Metal, rank errors outrank ordinary declines in both selectors"]
 fn four_audit_failure() {
+    audit_failure(&["bench_four_scores", "bench_four_audit", "bench_four_fault"]);
+}
+
+#[test]
+#[ignore = "strict Metal, reject a boundary self-link before any fallback"]
+fn edge_audit_failure() {
+    audit_failure(&[
+        "bench_edge_order",
+        "bench_edge_lists",
+        "bench_edge_audit",
+        "bench_edge_fault",
+    ]);
+    // A unified boundary sort succeeds once. Force a second walk
+    // and inject a self-link only in the restored full order.
+    audit_failure(&[
+        "bench_edge_order",
+        "bench_edge_audit",
+        "bench_edge_fault",
+        "bench_edge_retry_fault",
+    ]);
+}
+
+#[test]
+#[ignore = "strict Metal, reject a bad link on a wide edge-list retry"]
+fn edge_retry_wide() {
+    audit_layout(
+        SplitLayout::Wide,
+        &[
+            "bench_edge_order",
+            "bench_edge_lists",
+            "bench_edge_audit",
+            "bench_edge_fault",
+            "bench_edge_retry_fault",
+        ],
+    );
+}
+
+fn audit_failure(flags: &[&str]) {
+    audit_layout(SplitLayout::Compact, flags);
+}
+
+fn audit_layout(layout: SplitLayout, flags: &[&str]) {
     let lab = device();
     let shapes = [
         Shape::default().block([8.; 3], [10.; 3], false),
@@ -1354,10 +1396,8 @@ fn four_audit_failure() {
     ];
     let jobs = [PairJob::new(0, 1, 1, 1)];
     let src = prepare(&lab, &shapes, &jobs);
-    let layout = SplitLayout::Compact;
     let p = Pair::new(&lab, &src, &jobs, layout);
     for early in [false, true] {
-        let flags = &["bench_four_scores", "bench_four_audit", "bench_four_fault"];
         let k = if early {
             selected(&lab, layout, &[RETRY, flags].concat())
         } else {
@@ -1376,4 +1416,42 @@ fn four_audit_failure() {
         assert_ne!(r[53], 2);
         assert_eq!(&r[RESULT..], &[0, 0]);
     }
+}
+
+#[test]
+#[ignore = "strict Metal, edge lists on the first selection only"]
+fn edge_lists() {
+    for (tag, opts) in [("UNIFIED", &[][..]), ("LISTS", &["bench_edge_lists"][..])] {
+        let flags = [
+            RETRY,
+            &[
+                "subgroups",
+                "bench_cache_rounding",
+                "bench_edge_order",
+                "fine_cut_ranges",
+            ][..],
+            opts,
+        ]
+        .concat();
+        compare_selected(&format!("EARLY_LIST_{tag}"), &flags);
+    }
+    compare_selection_rows(
+        "lists",
+        &[
+            &["bench_edge_order", "bench_edge_lists", "bench_edge_audit"],
+            &[
+                "bench_edge_order",
+                "bench_edge_audit",
+                "bench_cache_rounding",
+            ],
+            &[
+                "bench_edge_order",
+                "bench_edge_lists",
+                "bench_cache_rounding",
+                "fine_cut_ranges",
+                "subgroups",
+                "bench_row_sides",
+            ],
+        ],
+    );
 }

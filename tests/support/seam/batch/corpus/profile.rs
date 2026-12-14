@@ -1663,7 +1663,8 @@ fn measure<const N: usize>(
                 layout,
             });
             let mut reference = None;
-            if *cap == 96 && variants[0].1 == Mode::Fast && variants[2].1 == Mode::Fast {
+            let third_fast = variants.get(2).is_some_and(|v| v.1 == Mode::Fast);
+            if *cap == 96 && variants[0].1 == Mode::Fast && third_fast {
                 let reports = link_reports(&cases[0], false);
                 assert_eq!(
                     reports,
@@ -1698,8 +1699,18 @@ fn measure<const N: usize>(
             }
             // Same allocations, dispatches and readback, with an invalid
             // capture epoch masking geometric work on device.
+            // Stale uses Fast. A fixed Verified kernel must reject
+            // that request, even when the job has an outdated epoch.
+            let masked = if third_fast {
+                2
+            } else {
+                variants
+                    .iter()
+                    .position(|v| v.1 == Mode::Fast)
+                    .expect("masked control requires a Fast variant")
+            };
             for round in 0..11 {
-                let trial = cases[2].ordered(Mode::Stale, 1, false);
+                let trial = cases[masked].ordered(Mode::Stale, 1, false);
                 println!(
                     "MASKED,{name},{round},{:.6},{:.6}",
                     trial.stages[0], trial.stages[8]
@@ -1875,5 +1886,48 @@ fn row_mask_staged_batches() {
     for mode in [Mode::Fast, Mode::Verified] {
         println!("ROW_BATCH_MODE,{mode:?}");
         parallel::measure_batches(&[control, test], mode);
+    }
+}
+
+// Compile both ranked splitters into the same fixed benchmark slot.
+// The feature supplied here determines the actual order. All other
+// stages and the width are identical within each comparison.
+#[test]
+#[ignore = "strict Metal, time the same reusable pair with complete and boundary orders"]
+fn boundary_cost() {
+    let old = &[
+        "width256",
+        "path_split",
+        "packed_split",
+        "fine_cut_ranges",
+        "ranked_ears",
+    ][..];
+    let new = &[old, &["bench_edge_order"]].concat()[..];
+    measure(
+        [
+            ("all", Mode::Fast, old),
+            ("all", Mode::Verified, old),
+            ("boundary", Mode::Fast, new),
+            ("boundary", Mode::Verified, new),
+        ],
+        &[],
+        false,
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, compare boundary order to complete ranks for every batch"]
+fn boundary_batches() {
+    let old = &[
+        "width128",
+        "path_split",
+        "packed_split",
+        "fine_cut_ranges",
+        "ranked_ears",
+    ][..];
+    let new = &[old, &["bench_edge_order"]].concat()[..];
+    for mode in [Mode::Fast, Mode::Verified] {
+        println!("RANK_ORDER,{mode:?}");
+        parallel::measure_batches(&[old, new], mode);
     }
 }
