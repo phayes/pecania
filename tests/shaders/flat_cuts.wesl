@@ -2,9 +2,8 @@ import mopmesh::workgroup::projection::source_triangle;
 import mopmesh::workgroup::orientation::crosses_probe;
 import mopmesh::workgroup::intersection::triangle_cut;
 import mopmesh::workgroup::rational::{RationalPoint,rounded_point,ordered_output,projected_turn};
-import mopmesh::workgroup::turn_filter::certified_turn;
 import mopmesh::workgroup::split_face::{FaceSplit,turn_grid};
-import mopmesh::workgroup::arrangement::{TurnGrid,VERTICES};
+import mopmesh::workgroup::arrangement::{TurnGrid,VERTICES,preview_turn};
 
 struct Job {
     a: array<vec4f,3>,
@@ -96,7 +95,7 @@ fn filter_turn(@builtin(global_invocation_id) pos: vec3u) {
     for (var k = 0u; k < 3u; k++) {
         var grid: TurnGrid;
         turn_grid(&face,k,&grid);
-        turns[i][k] = certified_turn(grid.xy[0],grid.xy[1],grid.xy[2]);
+        turns[i][k] = preview_turn(&grid,0u,1u,2u);
     }
 }
 

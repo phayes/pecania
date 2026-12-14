@@ -2,8 +2,7 @@
 // and every cut path is traversed twice, in opposite directions.
 // Recover the original lexicographic diagonals without a table of
 // all triples. Any unsupported cell falls back to the full arrangement.
-import super::arrangement::{Patch,Graph,Pieces,TurnGrid,VERTICES,PIECES,order_points,quality,preview};
-import super::turn_filter::certified_turn;
+import super::arrangement::{Patch,Graph,Pieces,TurnGrid,VERTICES,PIECES,order_points,quality,preview,preview_turn};
 @if(bench_trial_index)
 import super::repair_index::{Index,insert,erase,lookup};
 @if(bench_trial_index && !bench_paths_only)
@@ -27,7 +26,11 @@ fn turn(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>, cell: ptr<function
         @if(bench_path_counts) { (*grid).path_counts.y++; }
         return 0i;
     }
-    let fast = certified_turn(preview(grid,i),preview(grid,j),preview(grid,k));
+    let fast = preview_turn(grid,i,j,k);
+    @if(bench_fine_audit)
+    if fast != 0i && fast != projected_turn((*p).exact[i],(*p).exact[j],(*p).exact[k],(*cell).axis) {
+        (*grid).mismatch = true;
+    }
     if fast != 0i { return fast*(*cell).sign; }
     @if(bench_path_counts) { (*grid).path_counts.z++; }
     let s = projected_turn((*p).exact[i],(*p).exact[j],(*p).exact[k],(*cell).axis);

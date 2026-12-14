@@ -66,6 +66,30 @@ boundary, triangulation of a disk has 3n − 3 − b edges by Euler's
 formula. Once that many edges exist no further diagonal is admissible.
 Emission still checks triangle count, winding and every rounded child.
 
+## Before coarsening
+
+The `profile::fine` comparison keeps q from step 1. Its absolute
+value is below 2²⁴, so each signed difference has magnitude below
+2²⁵. The exact two-product difference fits a signed 64-bit word
+because its magnitude is below 2⁵¹. B is at most 6 × (2²⁵ − 1) + 6,
+which fits in 28 bits. In two's complement the closed uncertainty
+interval consists exactly of
+
+- high word zero with low word at most B, or
+- high word all ones with low word at least 2³² − B.
+
+Outside it the top bit gives the certified sign. Nibe's integer
+products and subtraction implement this comparison without hardware
+64-bit arithmetic. The same two-unit closed box padding remains
+valid on this finer grid. Its coordinates and padded extrema fit i32.
+
+The mixed version retains both arrays. It uses the 15-bit grid for
+visibility and the first orientation test, then the larger grid only
+for an undecided orientation. Its extra private array takes 256 bytes
+for a wide face and 192 for a compact face. In both versions uncertainty
+still ends in the original homogeneous predicate. Neither version
+introduces a floating arithmetic assumption or changes rounding.
+
 ## Packed cells and coarse rejection
 
 `profile::preview` tests a smaller storage format and a separate
@@ -110,6 +134,8 @@ repeated triples, partial walks before fallback and turns during repairs.
 Six are proved zeros by incidence and 173 reach the
 wide predicate. Face 571 alone requests 735 signs, two incidence zeros
 and 30 wide evaluations. Count these with `profile::preview::dense`.
-This changes the case for an intermediate filter. Try retaining the
-larger integer values already computed before the final shift before
-introducing a floating expansion or adding a Nibe API.
+In `profile::fine::dense`, keeping the larger integers from step 1
+eliminated only four of the wide evaluations. The direct and mixed
+filters both needed 169 exact turns, including all 30 on face 571.
+Here the 15-bit cells already preserve nearly all useful information
+from the rounded cut points.

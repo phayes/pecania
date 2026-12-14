@@ -11,6 +11,8 @@ mod parallel;
 #[path = "fusion.rs"]
 mod fusion;
 
+#[path = "fine.rs"]
+mod fine;
 #[path = "preview.rs"]
 mod preview;
 

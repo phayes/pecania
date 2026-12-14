@@ -872,3 +872,28 @@ and 224.6 ms wide. Both audit variants checked every early rejection
 against the closed boxes. `profile::preview::limits` checks all
 32,768 coordinates and injects a wrong rejection at the inclusive
 two-unit boundary to test the detector.
+
+## Finer integer previews
+
+CGAL and Trueform both distinguish an uncertain sign from a zero.
+Manifold uses local orientation at polygon vertices. Test the
+[unshifted integer filter](boolean_turn_filter.md#before-coarsening)
+on the decisions requested by the path walker and local repairs.
+`profile::fine::compare` used two blocks of six timed runs. The
+isolated face used 16 trials of `profile::fine::dense`. Medians
+in ms for a single pair at 256 lanes with wide rows.
+
+| Integer filter | Fast wall | Fast split | Face 571 | Verified wall | Wide evaluations |
+|---|---:|---:|---:|---:|---:|
+| 15-bit | 13.97 | 7.84 | 4.11 | 19.98 | 173 |
+| Before shifting | 13.92 | 7.91 | 4.20 | 20.11 | 169 |
+| Both in sequence | 13.84 | 7.83 | 4.31 | 20.07 | 169 |
+
+Fast block medians changed from 14.12 to 13.69 in the control and
+from 13.79 to 14.14 with both filters. Keep the 15-bit filter.
+At 128 lanes the two-run batch means summed to 185.3, 183.7 and
+184.9 ms compact and 224.6, 222.0 and 225.4 ms wide for the split.
+Both audits recomputed the accepted signs on the original rational
+points. All live records and refusals agreed on 134 placements in
+both layouts. The standalone sign tests also agreed with the CPU
+expansion and Niffer checked both signs at B and one unit either side.

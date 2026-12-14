@@ -5,6 +5,11 @@ import super::rational::{RationalPoint,compare_points,projected_turn};
 import super::layout::INVALID;
 import super::triangle::triangle_frame;
 import super::turn_filter::certified_turn;
+@if(bench_fine_turns || bench_mixed_turns)
+import super::turn_filter::fine_turn;
+
+@if(bench_fine_turns && (bench_packed_preview || bench_half_visibility || bench_integer_visibility || bench_mixed_turns))
+const_assert false;
 
 public const WIDE_VERTICES = 32u;
 public const WIDE_PIECES = 2u * WIDE_VERTICES - 5u;
@@ -122,6 +127,8 @@ public struct TurnGrid {
     @if(bench_packed_preview) packed_xy: array<u32,VERTICES>,
     @if(bench_gap_audit || bench_gap_check) stats: vec3u,
     @if(bench_path_counts) path_counts: vec3u,
+    @if(bench_mixed_turns) fine: array<vec2i,VERTICES>,
+    @if(bench_fine_audit) mismatch: bool,
     x: array<f32,VERTICES>,
 }
 
@@ -138,6 +145,20 @@ public fn preview(g: ptr<function,TurnGrid>, i: u32) -> vec2i {
     @if(bench_packed_preview) {
         let w = (*g).packed_xy[i];
         return vec2i(i32(w & 65535u),i32(w >> 16u));
+    }
+}
+
+public fn preview_turn(grid: ptr<function,TurnGrid>, i: u32,j: u32,k: u32) -> i32 {
+    let a = preview(grid,i);
+    let b = preview(grid,j);
+    let c = preview(grid,k);
+    @if(bench_fine_turns) return fine_turn(a,b,c);
+    @if(!bench_fine_turns) {
+        let coarse = certified_turn(a,b,c);
+        @if(bench_mixed_turns) if coarse == 0i {
+            return fine_turn((*grid).fine[i],(*grid).fine[j],(*grid).fine[k]);
+        }
+        return coarse;
     }
 }
 
@@ -190,12 +211,15 @@ fn prepare(p: ptr<function,Patch>, g: ptr<function,Graph>, axis: u32,
                 let boundary = (*grid).enabled &&
                     ((*p).masks[i] | (*p).masks[j] | (*p).masks[k]) != 7u;
                 if (*grid).enabled && !boundary {
-                    s = certified_turn(preview(grid,i),preview(grid,j),preview(grid,k));
+                    s = preview_turn(grid,i,j,k);
                 }
-                @if(bench_turn_audit) {
+                @if(bench_turn_audit || bench_fine_audit) {
                     let exact = projected_turn((*p).exact[i],(*p).exact[j],(*p).exact[k],axis);
-                    if (boundary || s != 0i) && s != exact { return false; }
-                    (*g).counts += vec2u(u32(boundary),u32(!boundary && s == 0i));
+                    if (boundary || s != 0i) && s != exact {
+                        @if(bench_fine_audit) { (*grid).mismatch = true; }
+                        return false;
+                    }
+                    @if(bench_turn_audit) { (*g).counts += vec2u(u32(boundary),u32(!boundary && s == 0i)); }
                 }
                 if !boundary && s == 0i {
                     s = projected_turn((*p).exact[i],(*p).exact[j],(*p).exact[k],axis);

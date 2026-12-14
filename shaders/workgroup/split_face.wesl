@@ -243,11 +243,14 @@ public fn turn_grid(face: ptr<function,FaceSplit>, axis: u32, grid: ptr<function
         let p = (*face).corners[i].position;
         let q = truncate_point(vec2f(p[x],p[y]),scale);
         @if(!bench_packed_preview) { (*grid).xy[i] = q; }
-        low = min(low,q);
-        high = max(high,q);
+        @if(bench_mixed_turns) { (*grid).fine[i] = q; }
+        @if(!bench_fine_turns) {
+            low = min(low,q);
+            high = max(high,q);
+        }
     }
-    let shift = cell_shift(high-low);
-    for (var i = 0u; i < (*face).vertices; i++) {
+    @if(!bench_fine_turns) let shift = cell_shift(high-low);
+    @if(!bench_fine_turns) for (var i = 0u; i < (*face).vertices; i++) {
         @if(!bench_packed_preview)
         { (*grid).xy[i] = cell((*grid).xy[i],low,shift); }
         @if(bench_packed_preview) {
@@ -364,6 +367,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     @if(path_split) let ready = !shared_cell && paths(&p,&g,&cells,axis,sign,&direct);
     @if(bench_gap_check) if cells.stats.z != 0u { return failed(BAD_CONSTRAINT); }
     @if(!path_split) let expected = arrange_grid(&p,axis,&g,&cells);
+    @if(bench_fine_audit && bench_paths_only) if cells.mismatch { return failed(7u); }
     @if(bench_paths_only) if !ready { return failed(BAD_CONSTRAINT); }
     @if(path_split && !bench_paths_only) var expected = 0u;
     @if(path_split && !bench_paths_only) if !ready { expected = arrange_grid(&p,axis,&g,&cells); }
@@ -375,6 +379,9 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     @if(!bench_retile) let attempts=2u;
     @if(bench_retile) let attempts=3u;
     for (var attempt = 0u; attempt < attempts; attempt++) {
+        // Audit the walk even if it bailed, and the repair on retry.
+        // Code 7 is distinct from every ordinary construction refusal.
+        @if(bench_fine_audit) if cells.mismatch { return failed(7u); }
         @if(path_split) var pieces = direct;
         @if(path_split && !bench_paths_only) if expected != 0u || !ready { pieces = emit(&g,p.n,expected); }
         @if(!path_split) let pieces = emit(&g,p.n,expected);

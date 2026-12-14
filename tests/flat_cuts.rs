@@ -493,17 +493,23 @@ fn homogeneous_turns_agree_with_signed_expansion() {
 }
 
 fn check_filter(input: &[u32], expected: &[[u32; 3]]) {
-    let got = run("filter_turn", input, expected.len(), 4);
-    let mut accepted = 0;
-    for (i, (actual, want)) in got.as_chunks::<4>().0.iter().zip(expected).enumerate() {
-        for k in 0..3 {
-            if actual[k] != 0 {
-                assert_eq!(actual[k], want[k], "wrong certified turn {i} axis {k}");
-                accepted += 1;
+    for flags in [
+        &[][..],
+        &["bench_fine_turns"][..],
+        &["bench_mixed_turns"][..],
+    ] {
+        let got = run_with("filter_turn", input, expected.len(), 4, flags);
+        let mut accepted = 0;
+        for (i, (actual, want)) in got.as_chunks::<4>().0.iter().zip(expected).enumerate() {
+            for k in 0..3 {
+                if actual[k] != 0 {
+                    assert_eq!(actual[k], want[k], "wrong certified turn {i} axis {k}");
+                    accepted += 1;
+                }
             }
         }
+        assert!(accepted > 0 && accepted < 3 * expected.len(), "{flags:?}");
     }
-    assert!(accepted > 0 && accepted < 3 * expected.len());
 }
 
 #[test]

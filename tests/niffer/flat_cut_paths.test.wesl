@@ -5,6 +5,29 @@ import mopmesh::workgroup::layout::INVALID;
 import mopmesh::workgroup::rational::grid_corner;
 import mopmesh::workgroup::cut_paths::{paths,repair_paths};
 
+import mopmesh::workgroup::turn_filter::fine_turn;
+
+@expects(0u)
+fn test_fine_filter_uses_both_words_and_an_inclusive_error_bound() -> u32 {
+    // D = 3*y and B = 2*(3+y)+6, so D-B = y-12.
+    for (var y = 11i; y <= 13i; y++) {
+        let a = vec2i(-9,7);
+        let b = a+vec2i(3,0);
+        let c = a+vec2i(0,y);
+        let sign = i32(y > 12i);
+        if fine_turn(a,b,c) != sign || fine_turn(b,a,c) != -sign { return u32(y); }
+    }
+    let m = 0xffffffi;
+    let p = vec2i(-m);
+    let q = vec2i(m,-m);
+    let r = vec2i(-m,m);
+    if fine_turn(p,q,r) != 1i || fine_turn(p,r,q) != -1i { return 1u; }
+    // Low word zero, and a negative determinant with high word -1.
+    let v = vec2i(65536,0);
+    if fine_turn(vec2i(),v,v.yx) != 1i || fine_turn(vec2i(),v.yx,v) != -1i { return 2u; }
+    return 0u;
+}
+
 fn join(p: ptr<function,Patch>, a: u32, b: u32) {
     (*p).required[a] |= 1u << b;
     (*p).required[b] |= 1u << a;

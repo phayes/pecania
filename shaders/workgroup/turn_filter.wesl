@@ -1,3 +1,5 @@
+import super::rational::determinant;
+
 // Certified orientation of rational points using only the bits of their
 // nearest-even previews. See docs/boolean_turn_filter.md for the bound.
 // Coordinates must be exact zero or rounded to a normal binary32 value.
@@ -25,6 +27,20 @@ public fn cell_shift(span: vec2i) -> vec2u {
 
 public fn cell(q: vec2i, low: vec2i, shift: vec2u) -> vec2i {
     return vec2i(vec2u(q-low) >> shift);
+}
+
+// Before coarsening all differences fit in 25 magnitude bits. The
+// determinant fits i64 and the error in a single signed word. Compare
+// the two-word result with [-bound,bound] without narrowing it.
+public fn fine_turn(a: vec2i, b: vec2i, c: vec2i) -> i32 {
+    let u = b-a;
+    let v = c-a;
+    let error = abs(u)+abs(v)+abs(b-c);
+    let bound = u32(error.x+error.y+6i);
+    let det = determinant(u,v).words;
+    if (det.y == 0u && det.x <= bound) ||
+       (det.y == 0xffffffffu && det.x >= 0u-bound) { return 0i; }
+    return select(1i,-1i,(det.y >> 31u) != 0u);
 }
 
 // Return zero for UNKNOWN, never as proof of collinearity. The linear
