@@ -1136,3 +1136,71 @@ results, compared with 13.80 and 14.68 ms sparse. In Verified the
 figures are 20.68 and 21.72 dense, 20.93 and 21.77 sparse. Dense
 storage is competitive for repeated selections now. Choose the
 sparse snapshot to free the much larger face and side buffers.
+
+### Select cut cells before triangulation
+
+Manifold uses the direction of each crossing to select surviving
+boundaries. CGAL's patched faces and Trueform's changed-face slots
+suggest a way to test this separately on each cut source triangle.
+Use the existing exact segment endpoints in lexicographic order.
+The original plane tests already give signs for every triangle
+vertex against the opposite plane. For a transverse endpoint, one
+input edge pierces one opposing face interior. Follow that edge
+in face winding to the endpoint and turn along the segment into
+the face. The side of this cell is the sign at the preceding
+vertex of the edge. Reversing the segment switches sides.
+Interchanging operands switches sides as well, since the cross
+product of their normals reverses. Require both endpoints to
+predict opposite signs, then store one direction outside the two
+live endpoint records.
+
+Label each cell during the existing boundary walk. Every incident
+cut edge must vote the same way. Skip the triangulation of rejected
+cells, counting their ring sizes minus two against the expected
+triangle count. Do not assume every retained cell includes an
+original vertex. Keep both the rounded child-turn check and
+quality repair. Reject missing or conflicting votes and route
+nontransverse or unsupported geometry away from this trial.
+The isolated kernel always returns a resource refusal with no live
+split. It cannot be mistaken for a complete subdivision. Each timed
+attempt must also echo a tagged operation in the reserved report
+word. An untagged request or earlier failure cannot pass as a
+completed measurement.
+
+The isolated `profile::survivors::selected_cells` run used two
+blocks of eight measured samples after two warmups, cycling then
+reversing test order. Wide rows, 256 lanes. Each GPU time includes
+only the indicated stage. Computing the directed votes cost little
+on this case, with 0.507 ms for ordinary cuts and 0.512 ms for
+directed cuts. Both split variants use the transverse walker only.
+An earlier run before the completion marker measured 0.509 and
+0.525 ms respectively for
+cuts and 7.50 vs 5.44 ms for the A minus B split. These timings
+exclude untouched-face membership and all subsequent output work.
+
+| Subdivision | Child triangles | On face 571 | Median GPU ms | Range |
+|---|---:|---:|---:|---:|
+| All cells | 1,079 | 53 | 7.55 | 7.46–8.42 |
+| A minus B | 554 | 29 | 5.43 | 5.37–5.96 |
+| B minus A | 525 | 24 | 5.06 | 4.92–5.59 |
+| Union | 564 | 29 | 5.42 | 5.36–5.95 |
+| Intersection | 515 | 24 | 4.95 | 4.90–5.26 |
+
+All 187 changed rows agreed with the ray classification on every
+directed boundary edge, barrier bit, corner key, position and
+weight. The full splitter retries quality repair for a whole face,
+even if the triggering child would be omitted here. The resulting
+diagonals differed on rows 194, 578 and 790 for A minus B and union,
+and on 398, 506, 515, 586 and 787 for intersection and B minus A.
+Matching boundaries alone does not certify the output embedding.
+
+`survivor_batches` compares each operation wherever both the
+isolated trial and Fast classification finish. This covered 86 of
+91 admitted compact and 102 of 112 admitted wide jobs on the 134
+placements, plus all 32 box pairs. All compared boundaries agreed.
+The isolated kernel also reached the end of subdivision for one
+otherwise refused compact job and one or two refused wide jobs
+depending on the operation. There is no evidence that those jobs
+could safely publish. `survivor_guards` checks reversed operands,
+reordered faces, rotated corners, missing and conflicting votes,
+unsupported operations and coplanar overlaps.

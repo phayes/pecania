@@ -19,6 +19,9 @@ mod preview;
 #[path = "repair.rs"]
 mod repair;
 
+#[path = "survivors.rs"]
+mod survivors;
+
 #[path = "preparation.rs"]
 mod preparation;
 

@@ -304,7 +304,13 @@ public fn split_intersections(index: u32, jobs: u32, surfaces: Prepared, triangl
     }
     // Stage timings use the visit count as a stop code. Even a full
     // execution of this instrumented pipeline publishes no split.
-    @if(bench_split_cost || bench_split_subset) {
+    // A survivors trial omits cells and cannot serve as a subdivision.
+    // Echo a tagged request only after all participating rows finish.
+    @if(bench_survivors) if out.status == SPLIT &&
+        pair.visits >= 0x53454c01u && pair.visits <= 0x53454c04u {
+        out.reserved = pair.visits;
+    }
+    @if(bench_split_cost || bench_split_subset || bench_survivors) {
         out.status = RESOURCE;
         out.pieces_a = 0u;
         out.pieces_b = 0u;

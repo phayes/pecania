@@ -309,8 +309,10 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
     cell.axis = axis;
     cell.sign = sign;
     let expected = 2u*n-2u-countOneBits(boundary);
+    @if(bench_survivors) var skipped = 0u;
     var open = boundary;
     for (var loop_id = 0u; loop_id < n && open != 0u; loop_id++) {
+        @if(bench_survivors) var votes = 0u;
         let start = firstTrailingBit(open);
         var v = start;
         var edge = true;
@@ -332,14 +334,27 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
                 var chain = (*p).required[u];
                 if (*p).masks[u] == 7u { chain &= ~(1u << previous); }
                 if countOneBits(chain) != 1u { return false; }
+                @if(bench_survivors) {
+                    votes |= select(1u,2u,((*p).selected[u] & chain) != 0u);
+                }
                 v = firstTrailingBit(chain);
                 edge = (boundary & (1u << v)) != 0u;
             }
             previous = u;
             if v == start && edge { break; }
         }
+        @if(bench_survivors) {
+            if size < 3u || votes == 0u || votes == 3u { return false; }
+            if votes == 1u {
+                skipped += size-2u;
+                continue;
+            }
+        }
         if size < 3u || !fill(p,g,grid,&cell,size) { return false; }
     }
+    @if(bench_survivors)
+    if open != 0u || cell.count == 0u || cell.count+skipped != expected { return false; }
+    @if(!bench_survivors)
     if open != 0u || cell.count != expected { return false; }
     write_pieces(p,&cell,pieces);
     return true;

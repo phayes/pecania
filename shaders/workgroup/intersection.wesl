@@ -139,6 +139,24 @@ fn overlay(out: ptr<function,TriangleCut>, u: GridFace, v: GridFace) -> bool {
     return true;
 }
 
+// At a transverse endpoint exactly one triangle edge pierces a
+// face interior. The forward cell enters the cut from the edge's
+// preceding vertex, so its side is the sign there. A and B keep
+// opposite sides of the same directed segment. Return the side for
+// A when the cut starts at this endpoint (1 outside, 2 inside).
+@if(bench_survivors)
+fn entering(v: CutVertex, a: vec3i, b: vec3i) -> u32 {
+    let edge_a = v.on_b == 7u;
+    if edge_a == (v.on_a == 7u) { return 0u; }
+    let mask = select(v.on_b,v.on_a,edge_a);
+    if mask >= 7u || countOneBits(mask) != 2u { return 0u; }
+    let opposite = firstTrailingBit(7u ^ mask);
+    let signs = select(b,a,edge_a);
+    let before = signs[(opposite+1u)%3u];
+    if before*signs[(opposite+2u)%3u] != -1i { return 0u; }
+    return select(1u,2u,(before < 0i) == edge_a);
+}
+
 // Choose the same units for every pair whose coordinates will be
 // compared. Units, operand slots and face IDs live with the caller.
 public fn triangle_cut(a: SourceTriangle, b: SourceTriangle, units: vec3u) -> TriangleCut {
@@ -162,6 +180,13 @@ public fn triangle_cut(a: SourceTriangle, b: SourceTriangle, units: vec3u) -> Tr
     }
     if out.count == 1u { out.kind = CUT_POINT; }
     if out.count == 2u { out.kind = CUT_SEGMENT; }
+    @if(bench_survivors) if out.kind == CUT_SEGMENT && out.coplanar == 0u {
+        let start = entering(out.vertices[0],t,s);
+        let end = entering(out.vertices[1],t,s);
+        // This private experiment uses a spare word outside the two
+        // live endpoints. Reject unsupported or contradictory votes.
+        if start+end == 3u { out.vertices[2].on_a = start; }
+    }
     if out.count > 2u {
         if out.coplanar == 0u { return unresolved(); }
         out.kind = CUT_AREA;

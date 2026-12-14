@@ -25,6 +25,9 @@ import super::arrangement::{WIDE_VERTICES,WIDE_PIECES};
 @if(bench_retile)
 import super::retile::retile;
 
+@if(bench_survivors && (!bench_paths_only || !path_split || bench_general_events))
+const_assert false;
+
 public const SPLIT_OK = 1u;
 public const TOO_DENSE = 2u;
 public const BAD_CONSTRAINT = 3u;
@@ -135,11 +138,25 @@ fn collect(p: ptr<function,Patch>, side: u32, face: u32, r: PairReport,
             let j = include_indexed(p,b.key,select(b.on_a,b.on_b,side == 1u),b.point,&lookup);
             if j == VERTICES { return TOO_DENSE; }
             if j == INVALID || i == j { return BAD_CONSTRAINT; }
+            @if(bench_survivors) {
+                let direction = (*cuts)[row].vertices[2].on_a;
+                if direction < 1u || direction > 2u || (*cuts)[row].coplanar != 0u ||
+                    ((*p).required[i] & (1u << j)) != 0u { return BAD_CONSTRAINT; }
+                // Benchmark only. The operation replaces visits in the
+                // completed cut report before this isolated dispatch.
+                let op = r.visits ^ 0x53454c00u;
+                if op < 1u || op > 4u { return BAD_CONSTRAINT; }
+                let inside = (direction == 2u) != (side == 1u);
+                let want = op == 2u || (op == 3u && side == 1u) || (op == 4u && side == 0u);
+                if inside == want { (*p).selected[i] |= 1u << j; }
+                else { (*p).selected[j] |= 1u << i; }
+            }
             (*p).required[i] |= 1u << j;
             (*p).required[j] |= 1u << i;
             continue;
         }
         let c = (*cuts)[row];
+        @if(bench_survivors) if c.count != 0u { return BAD_CONSTRAINT; }
         if c.count > 6u || c.kind == CUT_UNRESOLVED { return BAD_CONSTRAINT; }
         if c.kind == CUT_AREA { *shared_cell = true; }
         var indices: array<u32,6>;

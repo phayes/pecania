@@ -32,6 +32,7 @@ public struct Patch {
     exact: array<RationalPoint,VERTICES>,
     masks: array<u32,VERTICES>,
     required: array<u32,VERTICES>,
+    @if(bench_survivors) selected: array<u32,VERTICES>,
 }
 
 fn equal_hit(a: RationalPoint, b: RationalPoint) -> bool {
