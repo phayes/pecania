@@ -10,6 +10,7 @@ completion within the stated coverage. Production readiness has separate
 | [How workgroups process a mesh](docs/workgroup_parallelism.md) | What each lane does, when lanes cooperate and when to use more groups |
 | [Workgroup algorithms and tools](#phase-35-workgroup-algorithms-and-tools) | Geometry, analysis, smoothing, simplification and remeshing |
 | [Prepared geometry, direct mesh Booleans and SDFs](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs) | Spatial queries, triangle cuts and field extraction |
+| [Boolean effort and optional validation](#phase-37-boolean-effort-and-optional-validation) | Tune construction cost and geometric drift, then choose which mesh properties to check |
 | [Workgroup API milestones](#workgroup-api-milestones) | Completed steps and independent consumer tests |
 | [API design and consumer examples](docs/api_design.md) | Aspirational code that may change as we implement it |
 | [README](README.md) | Implemented APIs, runnable examples and buffer contracts |
@@ -46,6 +47,11 @@ writing a shader. Both paths use the same public WESL functions. The
   building and tested until its replacement meets the Phase 4 checks.
 
 ## What I'd like to do next
+
+**Phase 3.7 is open.** [3.7a–e](docs/boolean_effort.md) measured which
+work improves a Boolean and which work checks it. [3.7f–j](docs/roadmap_boolean_effort.md)
+give those decisions to the caller. Return an indexed mesh from construction.
+Run final checks only when the caller requests them.
 
 **Phases 3.5a and 3.5b are complete on Metal. Phase 3.5c has a working uniform remesher.**
 The [serial 3D simplification reference](docs/surface_simplification.md)
@@ -121,10 +127,10 @@ still needs hardware.
 | 6 | [Phases 3.6a–h](#phase-36-prepared-geometry-direct-mesh-booleans-and-sdfs) complete on Metal | Verified direct mesh Booleans, repeated cuts and preparation reuse. Compared extraction, smooth blending and closing. |
 | 7 | [3.6i. Faster direct mesh Booleans](docs/boolean_verification.md) complete on Metal | Balanced fragments in one workgroup, culled distant boxes and measured reuse of prepared solid checks. |
 | 8 | [3.6j. Matched seams](docs/boolean_seams.md) complete on Metal | A known loop saved 27–28% on the larger timed pair. Compare early short-edge removal with postprocessing. |
-| 9 | [3.6k. Early matching and Boolean cleanup](docs/boolean_matching.md) complete on Metal | Early matching saved 34% on the dense pocket and 40% on the uneven one. Use it when drift is acceptable. Keep the final solid checks. |
+| 9 | [3.6k. Early matching and Boolean cleanup](docs/boolean_matching.md) complete on Metal | Early matching saved 34% on the dense pocket and 40% on the uneven one with motion permitted and final solid checks included. |
 | 10 | [3.6l. Partial seam matches](docs/boolean_rounds.md) complete on Metal | Direct transfer saved 23–36% on longer intervals. Independent loops saved about 11–13%. Extra rounds reached the same cases as direct transfer. |
 | 11 | [3.6m. Whole-boundary matching](docs/boolean_whole.md) complete on Metal | Compared boundary refinement and adaptive zippering against 3.6l. [Independent matching and spacing](docs/boolean_strips.md) recovered opposing rings and improved short splits. |
-| 12 | [3.7. Boolean effort and optional validation](docs/roadmap_boolean_effort.md) | Choose preview or checked output, reuse proved contacts, and apply a separate seam tolerance when appropriate. |
+| 12 | [3.7. Boolean effort and optional validation](docs/roadmap_boolean_effort.md) in progress | Give callers construction controls and independent checks on any indexed triangle mesh. Use focused benchmarks to guide the design. |
 | 13 | **Checkpoint B** | Decide whether a measured bottleneck warrants patch coordination. Keep the single-writer approach where it suffices. |
 | 14 | [Resume Phase 4 if justified](docs/refactor_plan.md#phase-4-the-device-tier-on-the-kernel) | For a workload that needs multiple writers, test general partitions and repeated edits before choosing a public device API. |
 
@@ -941,10 +947,14 @@ never fall back to sampling. [Design and acceptance tests](docs/roadmap_mopmesh_
 
 ### Phase 3.7 Boolean effort and optional validation
 
-**BLUF.** Checked compact Booleans remain the default. Opt into an
-[indexed preview](docs/mesh_booleans.md#preview-and-defer-validation),
-reuse certified contacts, or defer the triangle quality cutoff until
-selection. [Decisions and original design](docs/roadmap_boolean_effort.md).
+**BLUF.** A Boolean returns an ordinary indexed mesh. Effort controls
+construction work. Tolerance controls deliberate motion. The caller
+can use the mesh immediately, run checks such as
+`mesh.validate(Checks::MANIFOLD | Checks::CLOSED | Checks::SELF_INTERSECTION)`,
+or explicitly request solid certification. Construction never runs final
+validation. [Design, evidence and acceptance tests](docs/roadmap_boolean_effort.md).
+
+**Completed experiments and first implementation**
 
 - [x] **3.7a.** [Measure construction work](docs/boolean_effort.md#where-the-time-goes)
   on 134 placements. Keep diagonal repair. Keep omission of fragment
@@ -955,13 +965,32 @@ selection. [Decisions and original design](docs/roadmap_boolean_effort.md).
 - [x] **3.7c.** [Reuse proved contacts](docs/boolean_effort.md#can-we-inherit-unchanged-contacts)
   from one immutable, certified operand. Compare against exhaustive
   and adaptive verification, including proof cost.
-- [x] **3.7d.** [Sweep distance independently](docs/boolean_effort.md#what-does-a-distance-budget-buy).
+- [x] **3.7d.** [Test seam tolerance](docs/boolean_effort.md#what-does-a-distance-budget-buy).
   Short seam collapses recovered 18 more checked differences on top
   of 74 with deferred quality and wide storage. No real placement
   qualified for an early weld.
-- [x] **3.7e.** [Expose measured choices](docs/mesh_booleans.md#choose-construction-work).
-  Require validation before solid use. Keep previews separate in Rust
-  and WESL. Carry required recapture and checking costs into Checkpoint B.
+- [x] **3.7e.** [First Rust and WESL implementation](docs/mesh_booleans.md#choose-construction-work).
+  Measured contact reuse, deferred triangle quality, indexed previews
+  and checked output. The next step replaces that API.
+
+**Remaining work in one workgroup per job per stage**
+
+- [ ] **3.7f.** [Return an ordinary mesh](docs/roadmap_boolean_effort.md#37f-construction).
+  Replace preview and automatically checked entry points in Rust and
+  WESL without compatibility wrappers. Expose construction effort and
+  independent tolerance. Measure the fast path with diagonal repair.
+- [ ] **3.7g.** [Make mesh validation composable](docs/roadmap_boolean_effort.md#37g-mesh-validation).
+  Support bitwise check selection, per-check results and witnesses.
+  Require an explicit request for a solid certificate.
+- [ ] **3.7h.** [Test deferred fragment checks](docs/roadmap_boolean_effort.md#37h-deferred-fragment-checks).
+  Compare retained subdivision, immediate verification and reconstruction.
+  Include the cost of retaining data that the caller never checks.
+- [ ] **3.7i.** [Measure Boolean fidelity](docs/roadmap_boolean_effort.md#37i-boolean-fidelity).
+  Test whether inexpensive evidence catches wrong regions even when
+  the output passes all mesh checks.
+- [ ] **3.7j.** [Integrate and benchmark the API](docs/roadmap_boolean_effort.md#37j-integration-and-focused-benchmarks).
+  Finish Rust and WESL examples. Use small, paired benchmarks to
+  choose defaults and identify unnecessary work or storage.
 
 - [ ] **Checkpoint B, after 3.7.** Compare full 3.5–3.7 pipelines on one large
   connected mesh and batches of smaller ones. Identify the limiting

@@ -1,46 +1,56 @@
 # Phase 3.7. Boolean effort, geometric tolerance and optional validation
 
-**BLUF.** Use the [direct Boolean API](mesh_booleans.md) for checked
-solids or a preview that can be validated later. Keep the checked
-compact path as the default. See [measurements](boolean_effort.md),
-[sliver analysis](boolean_slivers.md) and
-[the roadmap](../ROADMAP.md#phase-37-boolean-effort-and-optional-validation).
+**A Boolean returns an ordinary indexed triangle mesh.** The caller
+chooses how much effort to spend building it and how much deliberate
+motion to allow. Construction ends once the indexed result is complete.
+The caller alone decides whether, when and what to validate.
 
-## What shipped
+[Phase 3.7 is open](../ROADMAP.md#phase-37-boolean-effort-and-optional-validation).
+Steps a–e produced the [measurements](boolean_effort.md) and the
+[current API](mesh_booleans.md). Steps f–j below replace that API in
+Rust and WESL. Remove the preview mode, automatically checked Boolean
+calls and associated public types. Update consumers in the same change.
+There is no compatibility layer or deprecation period.
 
-| Caller need | Decision |
-|---|---|
-| Show indexed geometry | `pair.preview(...)` stops before output topology and solid checks. Only `Indexed` rows can be displayed. Gate both XOR slots together. |
-| Publish a checked result | `pair.select(...)` remains the default. For an existing candidate use `candidate.validate()` without repeating construction. Check for `Valid`. |
-| Avoid repeated contact tests | `Runtime::with_contact_reuse` runs the scan and reuses proved pairs on the same immutable operand. It still checks every changed and cross-operand pair. |
-| Keep a tiny intermediate triangle | Use `corefine_for_selection` with compact or wide rows. Require positive stored orientation on every child and the original quality policy on the published surface. |
-| Permit motion | `preview_with_cleanup` and `select_with_cleanup` accept explicit mesh-unit limits. Preserve protected attributes and review changed features. |
+## Caller experience
 
-The proposed numerical levels below became independent choices.
-The most aggressive path lost existing results. A single quality
-slider would also conflate drift with the cost of validation. Of 134
-real differences, current compact checks accepted 51. Applying triangle
-quality to the selected output raised this to 66 in compact storage
-and 74 with wide storage. A separate limit of 1/256 at extent 3
-raised the wide count to 92. The distance was chosen on this corpus.
-Treat it as an experiment, never a universal tolerance.
+Proposed Rust usage, with GPU encoding and submission omitted for clarity.
 
-The test harness reports detailed geometry diagnostics. The public
-candidate supports complete validation. A public menu of individual
-diagnostics, chains of unchecked previews, device-wide scheduling
-and a general surface error guarantee remain outside this release.
-The independent distance check covers a single tested cleanup step.
-No broader Boolean fidelity claim follows from it.
+```rust,ignore
+let mesh = boolean(&a, &b, BooleanOp::Difference, BooleanOptions {
+    effort: 0.5,
+    tolerance: 0.0,
+    ..Default::default()
+})?;
 
-## Original design and research questions
+// Inspect the construction status before using the result.
+let construction = mesh.reports();
+// GPU checks gate each slot on its construction report.
+let report = mesh.validate(
+    Checks::MANIFOLD | Checks::CLOSED | Checks::SELF_INTERSECTION
+)?;
 
-The remaining sections preserve the initial hypotheses. The illustrative
-names, ordinal levels and diagnostic API below describe the proposal.
-Use the shipped names above for implementation. All routes use direct
-triangle mesh Booleans, one workgroup per job per stage and
-[strict Metal math](numerical_contract.md) with fast math disabled.
-Start with two checked, immutable input solids in the same coordinate
-frame.
+// Only a consumer requiring a certified solid needs this separate call.
+let solid = mesh.prepare_solid()?;
+```
+
+Here `?` handles setup errors. GPU work returns per-slot reports.
+Check construction status before reading any mesh. A refusal has no
+live data. A failed property is a diagnostic on the returned mesh.
+A renderer can consume positions, triangle indices and provenance
+on success. A tool can inspect a seam, request more checks later,
+or retry with more effort if a particular check fails. The caller
+decides whether to keep the original mesh. Validating it never repairs
+it, spends a motion budget or starts a retry.
+
+Use direct mesh Booleans on two prepared, immutable input solids in the
+same frame. Use one policy per dispatch. Share one workgroup per
+pair per subdivision stage across operations. Use one per output
+mesh per validation stage, including each XOR slot, and one per pair
+for the joint XOR decision. Use
+[`metal_strict_math`](numerical_contract.md) with fast math disabled.
+GPU consumers must be able to request and read the same checks as
+Rust consumers without an intervening host readback.
 
 ## What should a good f32 Boolean deliver?
 
@@ -64,237 +74,324 @@ A watertight mesh can enclose the wrong region. A skinny triangle can
 belong to a perfectly embedded surface. A mesh that looks fine on screen
 can still be a poor operand for a second cut. Report these separately.
 
-## Three caller decisions
+## 3.7f. Construction
 
-1. **Effort, 0–3.** How much work should construction spend on local
-   repairs, intermediate checks and retries?
-2. **Tolerance, in mesh units.** How much deliberate geometric change
-   may construction introduce? Zero preserves the input and intersection
-   constraints subject to ordinary representation error.
-3. **Validation.** Which properties should be checked on the actual
-   output, and when? A user can skip this for display, request specific
-   diagnostics, or require a checked solid.
+### Choose effort before splitting
 
-Effort does not encode a probability of success. A higher level can
-return fewer meshes by catching a defect earlier. A lower level must
-never silently increase the caller's tolerance. Validation examines
-the geometry it receives and never changes it.
+Expose one effort control with optional overrides for the individual
+decisions below. Start with a normalized range from 0 to 1 mapped to
+a few discrete construction policies. A setting of 0.5 selects a work
+budget. It promises neither half the runtime nor a 50% chance of success.
+Report the effective settings, work limits, storage used and retries.
 
-### Proposed effort presets
+Use compact rows below 0.75 and wide rows from 0.75 upward unless
+the caller explicitly specifies a layout. Below 0.25 the caller opts
+into skipping independent fragment contact tests. At 0.25 and above,
+including the 0.5 default, verify contacts. Keep diagonal repair,
+positive stored orientation and one round of short-edge cleanup at
+positive tolerance in all three policies. Reject nonfinite settings,
+effort outside [0, 1] and negative tolerance. Higher effort increases
+the allowed work. It may find defects that prevent returning a mesh.
+Keep stricter rejection thresholds as explicit overrides. Put overrides,
+layout and contact policy on `BooleanOptions`. Keep a separate
+construction report alongside the mesh, including any skipped tests.
+Require deterministic live geometry for identical inputs and settings.
 
-| Level | Construction and repair | Intermediate geometric checks | Starting use case |
+**Fast construction can return the wrong Boolean region even if every
+mesh check passes.** Make skipped contact tests an explicit choice.
+Retain verified construction by default. Only the caller can decide
+whether that risk is appropriate.
+
+| Control | Less work | Additional work to measure |
+|---|---|---|
+| Triangulation | First usable split as an experimental control | Local diagonal repair, then bounded alternative triangulations |
+| Fragment contacts | Build required links and skip independent contact tests | Check changed and cross-operand pairs, reuse proved contacts or scan exhaustively |
+| Intermediate triangle quality | Accept thin children with supported coordinates and positive stored orientation | Spend more work improving their shape before selection |
+| Split capacity | Compact rows | Selective wider splitting within the caller's memory budget |
+| Seam cleanup | Leave the selected seam alone | Collapse short edges or simplify under explicit motion and feature constraints |
+| Recovery | One attempt | Retry specific construction failures from immutable inputs within a stated budget |
+
+Keep diagonal repair in the first fast policy. Omitting it lost
+[11 of 51 original meshes](boolean_effort.md#reliability-at-each-shortcut)
+even before final checks. Test proved contact reuse against exhaustive
+scans at the same assurance level. A proof that saves a repeated
+test costs no correctness. Spending extra time rejecting skinny
+intermediate triangles can reduce the number of usable results.
+
+Pass effort and tolerance to the planner **before** choosing the
+splitter and verifier. Reuse a subdivision and classification for
+union, intersection and both differences where possible. If an edit
+depends on the selection, keep it local to that output and account
+for any lost reuse. Respect explicit [storage limits](boolean_width.md)
+and report any [traversal choice](boolean_adaptive.md). A retry inside
+construction can respond to a failed split. Only a caller can retry
+in response to a final validation report.
+
+### Required construction work
+
+The [fragment verifier](../shaders/workgroup/verify_split.wesl)
+constructs directed neighbors and coincident twins as well as testing
+for unwanted contacts. The [classifier](classification.md) needs
+those links and consistent cut barriers at every effort setting.
+
+| Work | Fast trial | Verified with reuse | Exhaustive reference |
 |---|---|---|---|
-| **0 Fast** | Keep the first usable triangulation. Try a preview path that accepts thin, positively oriented children. No discretionary repairs or retries. | Build the links needed for classification. Omit independent fragment contact predicates where safe to do so. | Interactive preview |
-| **1 Standard** | Add inexpensive local diagonal flips and seam consistency checks. | Check cross-operand pairs and every pair involving a changed face. Reuse certified unchanged pairs where eligible. | Procedural rendering |
-| **2 Robust** | Use the current strict triangle quality policy and constrained local repair. | Preserve the current full fragment checks as the reference. | Existing direct Boolean workflows |
-| **3 Thorough** | Add bounded recovery for difficult faces, beginning with selective wider splitting when storage permits. | Recheck every changed region and retain the full reference checks. | Maximize validated yield under a stated work and storage budget |
+| Discover intersections and construct cuts | Keep | Keep | Keep |
+| Keys, edge directions, links, twins, crossing order and classification | Keep | Keep | Keep |
+| Independent post-split tests on unchanged faces of one certified input | Skip | Reuse if proved, otherwise check | Check |
+| Independent post-split tests involving a changed face or opposite operands | Skip | Check | Check |
+| Final output validation | Caller only | Caller only | Caller only |
 
-Keep the presets provisional until measured. The compatibility baseline
-is level 2 with zero deliberate drift, compact rows and full final
-validation. Existing callers can already choose [split width](boolean_width.md)
-and [verification traversal](boolean_adaptive.md) independently. Keep
-those choices available. Report the effective policy, capacity and any
-retry. Do not silently allocate wide storage for a compact request.
+Retain finite-coordinate and arithmetic-range guards, buffer bounds,
+index and count checks, epochs, complete writes and work limits. Refuse
+collapsed or reversed children, ambiguous classification and unresolved
+required links. A collapsed child loses its side and a reversal swaps
+inside and outside for the classifier. Never silently drop a triangle.
 
-### What can actually be skipped?
-
-The [fragment verifier](../shaders/workgroup/verify_split.wesl) currently
-does two jobs. It constructs directed neighbor links and coincident
-twins, and it checks for unwanted geometric contact. The
-[classifier](classification.md) needs the links and consistent cut
-barriers to determine which regions belong to each solid. Simply
-removing the verification dispatch would break classification.
-
-| Post-split work | 0 | 1 | 2 | 3 |
-|---|---|---|---|---|
-| Two unchanged faces from the same certified input | Skip | Reuse if proved | Check | Check |
-| Changed against unchanged, or two changed faces | Skip | Check | Check | Check |
-| Opposite operands, including apparently unchanged faces | Skip | Check | Check | Check |
-| Keys, edge direction, required links, twins, cut consistency and classification | Keep | Keep | Keep | Keep |
-
-The first three rows refer only to independent **post-split** contact
-tests. Every level still discovers intersections and performs the
-predicates needed to construct the result. Keep finite coordinates,
-valid indices and counts, supported arithmetic ranges, buffer bounds,
-epoch checks, complete writes and work limits. Refuse ambiguous
-classification, collapsed or reversed children and unresolved required
-links. Never drop a difficult triangle merely to finish a job.
+A successful construction exposes a complete indexed mesh and its
+attribute donors. An empty Boolean is a success distinct from a refusal.
+Expose no partial or stale rows. For XOR, establish completeness of
+both slots together, including an empty second slot. Defer building
+output connectivity until a consumer or requested check needs it.
+A complete mesh may still have holes, self-intersections or poor triangles.
 
 ### Tolerance and representability
 
-For the first comparison, disable deliberate motion. Then sweep
-tolerance independently at fixed effort. Record coordinate magnitudes,
-local `f32` spacing, mesh scale and the smallest relevant feature. Include
-translated and scaled versions of the same inputs. Report when a user
-budget falls below resolvable spacing. Never round that budget up
-without the caller's knowledge.
+Bound the cumulative travel of each edited donor by `tolerance` in mesh
+units. Effort determines which permitted edits to attempt. At zero,
+the default, skip every motion pass and improve triangulation only by
+reconnecting existing points. Ordinary representation error still applies.
+Only the caller can increase this budget. At positive tolerance,
+report which edits actually ran and what displacement was measured.
 
-Try early snapping, merging close vertices, collapsing short edges and
-replacing a narrow seam. Preserve protected creases, material groups,
+Test zero motion and one explicit short-edge limit on a known seam.
+Use a scaled or translated copy to check behavior below the local
+`f32` spacing. Report an unresolvable budget without rounding it up.
+
+Apply the budget to supported early matching and selected seam cleanup.
+Preserve protected creases, material groups,
 UV seams, normal discontinuities, corner donors and cavity winding.
 Charge cumulative motion against immutable originals, even across
 rounds. Removing a feature or bridging a gap changes topology and
-requires an explicit policy. A distance budget alone cannot tell a
+requires a separate opt-in and is disabled here. A distance budget alone cannot tell a
 decorative groove from a functional through-hole.
 
-Measure displacement at donors and surface deviation in both directions.
-A vertex travel cap alone cannot bound a new triangle's interior or
-the surface removed by a collapse. Label sampled estimates as estimates.
+Check displacement at donors and reuse the existing two-way distance
+test for the cleanup fixture.
+A vertex travel cap alone does not generally bound a new triangle's
+interior or the surface removed by a collapse. Label estimates as such.
 Only advertise a surface error guarantee when the entire affected
 surface has a conservative bound. Report fidelity separately from a
 solid certificate.
 
-## Optional output validation
+## 3.7g. Mesh validation
 
-Split the proposed interface at the point where indexed positions,
-triangles and provenance are available. Let a preview stop there before
-manifold construction and final solid checks. A caller that needs
-connectivity can build it explicitly. Preserve the existing checked
-path as a convenience that performs all required steps.
+Implement `mesh.validate(checks)` for indexed triangle meshes from
+Booleans, field extraction, remeshing and imported data. The flags
+combine with bitwise OR. Omit all final validation passes and scratch
+unless requested. An empty mask requests no checks. A subsequent
+request can inspect the same unchanged buffers.
 
-```rust,ignore
-// Proposed API sketch. Record GPU work without intermediate host readback.
-let options = BooleanOptions {
-    effort: BooleanEffort::Fast,
-    tolerance: 0.0,
-};
-let candidate = pair.construct(BooleanOp::Difference, options, &mut encoder)?;
-
-// Optional, on the very same indexed buffers.
-let diagnostics = candidate.validate(Checks::Topology, &mut encoder)?;
-let solid = candidate.prepare_solid(&mut encoder)?;
-```
-
-Here `pair` denotes the prepared operands **before** the split. Effort
-must be available before choosing the splitter and verifier. Retain a
-shared subdivision and classification across union, intersection and
-both differences when the construction policy permits it. If an
-operation-specific seam gives a material improvement, measure the cost
-of losing reuse and bind its result to that operation.
-
-Use distinct Rust handles and matching WESL report states.
-
-- **Candidate** exposes complete indexed triangles and positions for
-  display or inspection. These may have holes or self-intersections.
-  Never label them `BooleanStatus::Valid` based on construction alone.
-- **Diagnostics** record passed, failed, unresolved and unrequested
-  checks separately. Allow topology, orientation, self-contact and
-  triangle quality reports. Include the first witness and the affected
-  face IDs where available. Check prerequisites or report them missing.
-- **Certified solid** requires the existing complete solid checks on
-  the same immutable buffers and generation. Editing or recapturing
-  invalidates the certificate. A successful solid check alone cannot
-  establish that the chosen Boolean operation was correct.
-- **Refusal** exposes no partial or stale output. Distinguish it from
-  a legitimate empty Boolean. A failed optional check may leave the
-  original candidate available for inspection, without granting it
-  any new capabilities.
-
-Keep unchecked candidates out of APIs requiring a prepared solid.
-For [repeated cuts](repeated_booleans.md), compare validation after
-every step with reusing a current certificate. A deferred-validation
-chain is a separate experiment. First identify the invariants needed
-by the next cut and measure error accumulation against the checked
-chain. Keep the last certified state for restart. A final check cannot
-recover geometry silently lost in an earlier operation.
-
-## Experiments and delivery order
-
-### 3.7a. Measure the fastest usable candidate
-
-Start with the [134 intersecting placements](boolean_corpus.md#checks)
-from ten GPU-accepted models. Keep input refusals and noncontact controls
-separate. The [compact baseline](boolean_diagonals.md) produced 51
-validated differences, 59 first precision refusals and 24 first width
-refusals. All 59 first failed on thin children. Seventeen also had an
-overfull face. The [wider policies](boolean_width.md#measurements)
-recovered five more differences. Treat capacity and precision as
-separate causes.
-
-Run an aggressive level 0 trial first, then isolate the contributions
-on identical placements. Change one item at a time and measure the
-combined path as well.
-
-1. Stop after indexing. Retain all existing intermediate checks.
-2. Keep connectivity construction while skipping independent fragment
-   contact tests. Audit the resulting links and classifications.
-3. Measure greedy repair on and off, recording both work saved and
-   new failures.
-4. Sweep the relative altitude cutoff below the current
-   [1/4096](../shaders/workgroup/triangle.wesl) in an isolated candidate
-   path. Check the sign of the stored triangle independently. Audit
-   every later use of its frame, barycentric weights and normals.
-   Do not weaken the shared triangle predicate globally.
-5. Repeat with wide capacity to expose failures hidden by an earlier
-   refusal. Keep the coordinate frame, cuts and operation fixed.
-
-There is substantial work worth measuring. In the [historical dense
-pocket run](fragment_hybrid_timings.csv), fragment verification took
-about 270 ms and final checks 222 ms of 639 ms wall time. An earlier
-[isolated replay](fragment_verification.md) measured 15 ms for boxes
-and links versus 104 ms for full verification on a 64-sided bore.
-These runs used different schedules. Re-measure against current
-production. Treat a 2–3× preview speedup as a hypothesis.
-
-### 3.7b. Validate every candidate outside the construction timer
-
-Run the ordinary solid checks and an independent audit on **every**
-candidate, including previews. An audit that shares the strict altitude
-cutoff cannot tell us whether rejected skinny triangles are geometrically
-valid. Use independent topology and exact orientation/contact checks
-on the stored `f32` coordinates, including adjacent-face overlap.
-Use analytic volumes and independent inside/outside probes or reference
-Booleans to detect a plausible closed mesh enclosing the wrong region.
-Record inconclusive results explicitly. CPU reference work belongs in
-the test harness only.
-
-The [measured curve](boolean_effort.md#where-the-time-goes) compares
-variants on common jobs and includes the cost of refusals. It replaces
-the initial four-level table. The [operation matrix](boolean_slivers.md#outcomes)
-separates indexed results from certified selections. Sample agreement
-is weaker than a guarantee over the whole Boolean region.
-
-Show success per attempted job and defect rates per returned candidate.
-Separate legitimate empty outputs. Count all faults per job as well as
-the first refusal. Report time to a validated result including optional
-checks, failed attempts and retries, alongside time to first display.
-Measure GPU stages, wall time, preparation, readback and storage
-separately. Rotate execution order after warmup. Test singleton pairs,
-mixed batches, repeated operations and adversarial inputs. Include
-nearly coplanar cuts, slivers, narrow cavities, protected seams and
-known collision cases. Preserve reproducible fixtures and raw results.
-
-### 3.7c. Revisit unchanged-face contact reuse first
-
-The [historical experiment](boolean_verification.md#what-prepared-geometry-can-save)
-saved about 19% wall time on disjoint inputs, 11–12% on a local edit
-and 4% on a 64-sided bore. It predates today's one-test-per-pair
-verifier. Compare against the current scan and adaptive traversal with
-the cost of establishing identity included.
-
-Prove both faces came from the same certified operand and snapshot.
-Compare source IDs, ordered position bits, incidence, cut flags and
-opposite keys against immutable source rows. An epoch or producer
-stamp alone is insufficient. Test stale, truncated and mismatched
-buffers and compare input BVH traversal against exhaustive contacts.
-If proof is unavailable, perform the ordinary test. Geometric tolerance
-does not authorize inheriting a certificate for moved geometry.
-
-### 3.7d. Revisit the remaining experiments under explicit drift
-
-| Experiment | Decision and next test |
+| Proposed flag | Pass condition |
 |---|---|
-| [Shared partial welding](boolean_shared.md) | Synthetic all-partial batches saved about 16–20%. One collision added 28–42%. No real placement reached partial verification. First improve proposal coverage, then measure preview and certified costs separately, including collision retries. |
-| [Adaptive boundary growth](boolean_boundary.md) | Growth cleared 63 pinched boundaries. No measurable pair of surviving rims fit the combined 0.20 travel budget. Try narrower bands, inserted counterparts, local simplification and operation-specific removal. Measure missing features as well as gap closure. |
-| [Zippering and curve matching](boolean_whole.md) | Compare moving and remeshing a local boundary against the current independent matcher at equal tolerance. Allow bridging only when explicitly permitted. Measure normal changes, distortion and cost across four selections. |
-| [Whole-face retriangulation](boolean_retile.md) | Seven repaired faces recovered no complete jobs. Keep the search as a diagnostic. Reconsider it if changed point sets or quality policies yield additional valid operations. |
+| `Checks::MANIFOLD` | Distinct simplicial faces, one or two faces per edge and a single fan per vertex. Boundary fans are allowed. |
+| `Checks::CLOSED` | Every edge has exactly two incident faces. A pinched vertex can still fail `MANIFOLD`. |
+| `Checks::NONDEGENERATE` | Every stored triangle has nonzero area. |
+| `Checks::SELF_INTERSECTION` | No pair contacts beyond its shared topological feature. Include coplanar overlaps between adjacent faces. |
+| `Checks::WINDING` | The two incident faces at each interior edge traverse it in opposite directions. Open boundaries are allowed. |
+| `Checks::ORIENTATION` | All shells face the correct way for the enclosed volume, including cavities. Requires contact and topology work. |
+| `Checks::QUALITY` | Triangles meet the requested numerical thresholds. Report minimum edge length and altitude relative to longest edge. |
 
-### 3.7e. Decide what to ship
+Use index identity throughout. Coincident vertices with different IDs
+remain distinct. Duplicate faces violate the simplicial manifold rule
+and overlap. Repeated indices fail the manifold and area checks.
+For `NONDEGENERATE` use exact collinearity on the stored coordinates
+where supported. Use the [default triangle frame](../shaders/workgroup/triangle.wesl)
+for `QUALITY`, including the 1/4096 relative altitude cutoff. The flag
+API uses documented default work budgets.
 
-Keep only presets with a measurable benefit on representative workloads.
-Require regression parity for the existing checked API, including stale
-inputs, refusals, attributes and empty results. Demonstrate that no
-unchecked result can acquire a solid certificate through reuse, skipped
-work or failed validation. Publish the measured tradeoffs and examples
-for Rust and WESL. Carry the cost of required checks and recapture into
-Checkpoint B alongside preview throughput.
+Define the same flag bits and per-mesh report layout in Rust and WESL.
+Each property has four outcomes. A completed test can **pass** or
+**fail**. An inconclusive test is **unresolved**. Everything the caller
+left out is **unrequested**. Record the first witness and relevant face,
+edge or vertex IDs where available. Preserve counts, reasons and the
+mesh generation. A failed check leaves the mesh available for inspection.
+
+Keep local winding useful on open surfaces. A consistently wound disk
+passes `MANIFOLD` and `WINDING`, fails `CLOSED` and leaves `ORIENTATION`
+unresolved. The latter requires a [closed, consistently wound, embedded
+manifold](solid_queries.md#which-way-should-each-face-point). One open
+component blocks that verdict for the whole mesh. A reversed cavity
+can pass `WINDING` and fail `ORIENTATION`. Compare [Open3D's boundary
+options](https://www.open3d.org/docs/latest/tutorial/geometry/mesh.html)
+and [CGAL's orientation of closed shells](https://doc.cgal.org/latest/PMP_Mesh_repair/).
+
+For a complete empty result with zero vertices and faces, report
+`Empty` separately. Requested structural, winding, nondegeneracy and
+self-intersection checks pass with zero elements. Orientation and
+quality are unresolved for lack of a surface. Return no invented minima.
+An explicit preparation can certify emptiness for [operations that
+accept empty operands](../shaders/workgroup/pair.wesl).
+
+Plan only the requested checks and their prerequisites. Share incidence,
+capture and BVH work where useful. Distinguish prerequisite work from
+the requested verdicts. A topology-only request must avoid geometric
+contact and orientation passes. Check buffer and index safety before
+dereferencing imported data. Unsupported predicate ranges, unavailable
+prerequisites, skipped faces and exhausted budgets cannot count as a
+pass. Run independent checks even when another property fails.
+
+Test each flag alone, selected combinations, the empty mask and repeated
+calls. Two shells sharing just one vertex ID fail `MANIFOLD` even with
+every edge closed. Adjacent overlap fails `SELF_INTERSECTION`. A bad
+index blocks dependent checks before any unsafe read. A skinny embedded
+triangle can pass `NONDEGENERATE` and fail `QUALITY`. Compare with
+the [independent audit](boolean_slivers.md#what-we-can-conclude).
+In particular, a quality failure must not masquerade as a collision.
+If a [contact predicate](triangle_contact.md) cannot handle a triangle,
+report that limitation.
+
+### Explicit solid certification
+
+`mesh.prepare_solid()` borrows the mesh and requires all seven properties,
+including quality, plus successful [capture](solid_queries.md) for
+nonempty inputs. A subsequent cut needs a usable triangle frame for
+each operand face, so a sliver can prevent preparation even on a
+geometrically valid surface. On failure only the diagnostic is usable. Start with
+fresh checks. Any later reuse needs explicit evidence from the caller
+for the same buffers, generation, coverage and policy. Run missing checks.
+Require positive evidence for every required property before granting
+a solid handle. An edit, replacement or recapture invalidates stale
+evidence. A partial mask or a construction success cannot grant a
+certificate. Preserve the empty-result rules for solid consumers.
+
+A solid certificate describes the stored mesh. Keep a separate record
+of the construction checks that actually ran. Even full validation of
+the output cannot retroactively establish that every fragment was
+classified correctly.
+
+## 3.7h. Deferred fragment checks
+
+Test whether a caller can request skipped **construction** checks later.
+The ordinary mesh stays usable without retaining the entire subdivision.
+Keep retention in the benchmark until equivalence and cost are known.
+Its report informs the caller's decision to accept or reconstruct.
+
+1. Compare immediate verification, retaining the split and checking it
+   later, and reconstructing from the same prepared operands.
+2. Establish whether the omitted contact tests only veto a result.
+   Compare links, labels, selection, positions, provenance and weights
+   against immediate verification. Invalidate deferred evidence on an
+   epoch or allocation mismatch. Test known collisions and work limits.
+3. On late failure, report the operation failure to the caller. Preserve
+   the original mesh for diagnosis. Never upgrade the operation based on
+   output checks alone. Require reconstruction if equivalence fails.
+4. Measure latency to first mesh, time through every requested check,
+   retained bytes and cost when the caller never asks for verification.
+   Include one selection and four selections sharing one split.
+
+For [repeated cuts](repeated_booleans.md), require explicit preparation
+or reuse of a current certificate. Leave chains on unchecked operands
+experimental until the next cut's preconditions,
+restart from a certified state and error accumulation are understood.
+A final check cannot recover geometry lost earlier in the chain.
+
+## 3.7i. Boolean fidelity
+
+Subtract a small enclosed solid from a larger one. Returning the larger
+solid unchanged could pass every mesh check while losing the cavity.
+This test needs the operands and operation. A generic mesh validator
+cannot answer it.
+
+Try a GPU volume identity such as `V(A) = V(A − B) + V(A ∩ B)`
+and a few independent inside/outside probes on the cavity fixture.
+Include a misplaced component with the correct volume. Account for
+obtaining extra selections, rounding and reduction error. Report
+near-surface disagreements and unresolved probes separately. Shared
+classification errors can survive a volume identity. Label sampled
+evidence explicitly and keep it separate from solid certification.
+
+## 3.7j. Integration and focused benchmarks
+
+Finish the Rust and WESL paths together. Show construction alone,
+the three-flag example above, explicit solid preparation and a
+caller-controlled retry. Test the reported policy, mesh lifetime,
+attribute transfer, failure isolation in a batch and all selections.
+For XOR require both slots to finish. An empty second slot is valid.
+A failed or unresolved required check on either nonempty slot prevents
+the pair from satisfying the caller's request.
+
+Check exports and consumers for leftover `preview`, `preview_ready`,
+`select` with automatic checks, their cleanup variants and the
+Boolean-specific candidate and validation types. Replace the preview
+shader example. Keep the historical CSV mode names only for interpreting
+experiments. The original reproduction commands apply to `3a31568`.
+
+Use short paired benchmarks as each design decision arises. Reuse
+a simple box pair, a representative real cut and a known sliver.
+Run the same prepared inputs on each side of a comparison.
+
+| Design question | Focused comparison |
+|---|---|
+| What should the fast setting do? | Keep repair, toggle independent fragment contacts and compare time to mesh and actual output. |
+| Does selecting checks save work? | Compare construction alone, topology only, the three-flag mask and explicit solid preparation. Inspect dispatches and scratch allocations. |
+| Is retaining a split worthwhile? | On one shared pair, compare time and retained bytes with immediate verification and a fresh reconstruction. |
+| When does tolerance help? | Use the seam fixture to compare one permitted cleanup with zero motion at the same effort. |
+
+Record the timing, storage, individual check outcomes and any
+refusal or retry that affects the choice. Keep the independent audit
+outside the timer. Reuse the existing corpus results below for context.
+Finish when the controls work end to end and the examples show the
+cost of the choices a caller can make.
+
+## Evidence from 3.7a–e
+
+These are measurements of the first implementation. They inform the
+next experiments. Its public API is scheduled for replacement.
+
+### Construction and checking costs
+
+On the same **91** compact A minus B results from 134 placements,
+the fast experiment kept diagonal repair and deferred triangle quality.
+It skipped independent fragment contact tests. All four timings below
+include construction from prepared operands on an M1 Max.
+
+| Fragment contacts | Stop after indexing | Also run output checks |
+|---|---:|---:|
+| Full | 132.0 ms | 172.2 ms |
+| Omitted | 81.4 ms | 119.7 ms |
+
+To reproduce, join [results](boolean_effort.csv) and
+[timings](boolean_effort_times.csv) on models, extent, axis and mode.
+Take median wall time over the common `Indexed` placements of `thin`
+and `lean`, using `preview` and respectively `checked` or `diagnostic`.
+The [published 51-job comparison](boolean_effort.md#where-the-time-goes)
+uses a different population. These are separate end-to-end runs.
+The diagnostic route withheld certification. The two constructions
+matched on link and mesh digests and on all 66 output check successes.
+This does not establish equivalence for other inputs.
+
+### What to carry forward
+
+- **3.7a.** [Isolated trials](boolean_effort.md#reliability-at-each-shortcut)
+  measured skipping contact tests, retaining thin children, removing
+  greedy repair and widening storage. Keep the compact exhaustive run
+  as a benchmark control.
+- **3.7b.** The [independent audit](boolean_slivers.md) distinguished
+  geometric validity from numerical quality across four selections.
+  All 91 compact differences passed its embedding tests on the supported
+  grid. Near-surface probes sometimes disagreed even for the reference.
+- **3.7c.** [Proved contact reuse](boolean_effort.md#can-we-inherit-unchanged-contacts)
+  saved 8.3% across 17 mixed batches. Require proof of source identity
+  and unchanged geometry. Fall back to the ordinary test if proof fails.
+- **3.7d.** [Seam cleanup](boolean_effort.md#what-does-a-distance-budget-buy)
+  raised the count passing solid checks from 74 to 92 of 112 wide meshes
+  at a short-edge limit of 1/256 for extent 3. That value was tuned on
+  this corpus. No early matching proposal qualified in 3,216 real trials.
+  Keep [partial welding](boolean_shared.md), [boundary growth](boolean_boundary.md),
+  [zippering](boolean_whole.md) and [retriangulation](boolean_retile.md)
+  experimental until they improve the measured tradeoff.
+- **3.7e.** The [first implementation](boolean_effort.md#production-combinations)
+  demonstrated that indexed geometry can be consumed before solid checks
+  and that later validation can reuse the buffers. Use those fixtures
+  to check the new Rust and WESL paths.
