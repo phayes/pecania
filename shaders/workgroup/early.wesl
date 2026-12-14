@@ -91,12 +91,17 @@ public fn mark_originals(r: RefinementReport, faces: Splits, temp: Scratch, side
     c.base = r.base;
     c.status = 2u;
     var n = 0u;
+    // Jobs can be on different attempts concurrently. A retry uses
+    // PIECES words per source row. Even a six-word direct attempt
+    // must start inside that same job's full allocation.
+    @if(bench_one_retry) let temp_stride=PIECES;
+    @if(!bench_one_retry) let temp_stride=6u;
     @if(bench_row_sides) let side_stride=1u;
     @if(!bench_row_sides) let side_stride=PIECES;
     if r.status == 0x53454c31u && r.reserved == (0x53454c00u | op) && r.faces_a <= 65536u && r.faces_b <= 65536u &&
             r.faces_a+r.faces_b <= r.capacity && op >= 1u && op <= 4u &&
             attribute_rows_fit(r.base,r.faces_a+r.faces_b,
-                min(arrayLength(faces), min(arrayLength(temp)/6u, arrayLength(sides)/side_stride))) {
+                min(arrayLength(faces), min(arrayLength(temp)/temp_stride, arrayLength(sides)/side_stride))) {
         n = r.faces_a+r.faces_b;
     }
     let rows=n;
@@ -108,7 +113,7 @@ public fn mark_originals(r: RefinementReport, faces: Splits, temp: Scratch, side
         // this from an empty intersection curve.
         n=0u;
     }
-    let base = 6u*r.base;
+    let base = temp_stride*r.base;
     let votes = base+3u*n;
     let lane = ctx.index;
     var bad = 0u;

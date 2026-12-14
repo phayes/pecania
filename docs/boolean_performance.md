@@ -3198,3 +3198,138 @@ in both comparisons after rounding. Portable results varied across
 runs. These measurements exclude a full retry. Keep the check in the
 dispatcher trial. Closing the selected mesh does not establish which
 region was selected.
+
+### Retry from the same cuts inside one dispatch
+
+The [caller-owned experiment](../shaders/workgroup/fusion.wesl)
+`bench_one_retry` makes a single Fast selection. Keep the original
+candidate report and immutable cut rows including the private crossing
+direction and cached endpoint conversions. The first attempt uses
+the **complete splitter's ranked order** on the retained loops.
+It gets the same strict first walk, original-order retry and repair
+schedule as that splitter. This differs from the earlier one-shot
+ear experiment. The direct attempt uses component probes, the
+retained seam check and the marked vertex fan check. The version
+with `bench_one_frame` also requires usable child frames on this attempt.
+
+Allow exactly one retry. Reconstruct every source row from the same
+cuts, retaining both sides. Run the complete Fast link, classification,
+selection and indexing passes. The workgroup chooses the next attempt
+only after reading a uniform result and finishing all reads of the
+previous split. The caller cannot observe the provisional counts
+during the call. The consumed classification has status 2 on every
+return. The private `rounds` field records the initial decline.
+Its high nibble is 0 for direct, 1 for split, 2 for seam, 3 for
+labels, 4 for selection, indexing or fan checks and 5 for forced
+replay. For split failures bits 20–27 give the reason and the low 20
+give the witness, with all ones for no row. Full recovery can still
+fail and must then leave both output counts at zero.
+
+This combines Manifold's early choice, CGAL's per-operation admission
+and the separation of construction from selection used by Trueform.
+No host round trip, additional dispatch or inter-workgroup wait.
+The experiment reserves **all** buffers for a complete pair. On the
+bunny and teapot, bindings 6–12 occupy 8,333,496 bytes. Allow another
+327,680 bytes for 4,096 output slots including index scratch. These
+figures exclude resident inputs, reports and driver overhead.
+The first attempt uses dense side storage to keep the same layout
+throughout. The small one-shot allocation is insufficient.
+
+[The recovery tests](../tests/support/seam/batch/corpus/recovery.rs)
+check the portable and subgroup shaders through Naga. On strict Metal,
+`mixed_recovery` runs all four operations on eight slots including
+a stale epoch, a forced retry, overlapping and coincident cubes,
+containment, vertex contact and a gap. Reuse the same pair buffers
+with output capacities 96, 1 and 96. An initial assertion incorrectly
+required shell orientation on an empty result. The corrected test
+requires precisely the [documented empty verdict](mesh_validation.md)
+and zero counts where the requested region is empty.
+
+The initial mixed corpus run found a cross-job write. On the X placement
+of Blub and Roller, compact A minus B had 1,652 pieces and all 376
+edge marks in common with the control. Every stored corner, triangle
+and neighbor matched. The first differences were 768 representative
+labels and 738 side decisions. Two roots were queried instead of six.
+The resulting 564 faces failed shell orientation. The control's 354
+passed all seven checks. This reproduced on the first focused replay.
+
+The first attempt used six temporary words per row to locate a job.
+The complete retry used `PIECES`, which is 43 compact or 59 wide.
+With 1,944 rows reserved per job, the second direct job started at word
+11,664 inside the first compact job's full allocation of 83,592 words.
+A barrier inside one workgroup cannot fix that overlap. Both attempts
+now validate and use the complete spacing. `recovery_repeat` checks a
+stale leading slot and the untouched tail of every live direct slot
+against poison. It repeats the failing eight-job batch 32 times with the
+original sequence of prior calls. The existing production and direct-only
+shaders each use just one spacing. The collision was specific to combining
+the two in this trial.
+
+Run `recovery_batches` for the same 134 placements with four
+operations, both layouts, portable and subgroup collectives. Classify
+only the returned **nonempty** results with all seven validation
+flags. Compare each retry against the independent complete Fast
+dispatch including counts, witnesses, mesh reports, live positions,
+indices and origins. For direct successes compare live source corners,
+oriented cell boundaries and positions against the complete operation
+where available. Check the requested region independently with integer
+contact and membership probes on every direct result in the first
+policy. No distant disagreement or loss of a passing check was found.
+The 32 box controls also passed all 128 requests per layout.
+
+| Layout and first attempt | Direct | Recovered | Refused | Passed six solid flags | Passed all seven |
+|---|---:|---:|---:|---:|---:|
+| Compact, report quality separately | 322 | 44 | 170 | 366 | 251 |
+| Compact, retry weak frames | 213 | 151 | 172 | 364 | 251 |
+| Compact, always recover | 0 | 364 | 172 | 364 | 251 |
+| Wide, report quality separately | 390 | 64 | 82 | 454 | 286 |
+| Wide, retry weak frames | 241 | 211 | 84 | 452 | 286 |
+| Wide, always recover | 0 | 452 | 84 | 452 | 284 |
+
+The two extra results per layout were union and B minus A on
+[Teapot and Blub, Y](boolean_one_shot_study.md#where-a-successful-return-can-mislead).
+The other two requests on that placement were declined with this
+ranked order. The two extras passed the six solid checks and failed
+frame quality. With quality reported separately, 40 of the 64 wide
+recoveries followed a rejected constraint and 24 followed a component
+label failure. Of the 82 unsuccessful wide jobs, 72 started with a
+capacity failure, four with an unsupported constraint, four with a
+precision failure and two with failed labels. The first reported
+failure can differ from the complete split's first failure on the
+same placement.
+
+A frame guard shifts 149 wide requests to the complete path. It
+gives the same coverage as Fast in this sample. It **does not**
+guarantee usable frames in the final mesh. The complete Fast fallback
+can itself emit thin triangles. For a consumer requiring strong
+frames check the final result explicitly.
+
+Portable and 32-lane subgroup counts agreed throughout. The controls
+for `recovery_cost` and `recovery_throughput` time fresh allocations and
+a blocking report read with 256 lanes on the bunny and teapot. Rotate
+and alternate order after two warmups. Take 24 measurements for one
+operation and 16 for a batch of eight. Use only the runs with corrected
+slot spacing. The forced case includes a complete first attempt,
+including indexing, before replay.
+
+| One subtraction, ms | Portable | Subgroups | Portable repeat | Subgroups repeat |
+|---|---:|---:|---:|---:|
+| Complete Fast | 8.59 (8.29–9.20) | 8.62 (8.36–9.02) | 8.51 (8.29–8.98) | 8.60 (8.30–10.16) |
+| Direct with retry | 5.64 (5.49–6.29) | 5.73 (5.44–6.17) | 5.64 (5.44–6.37) | 5.66 (5.38–6.01) |
+| Also retry weak frames | 5.65 (5.47–6.19) | 5.78 (5.42–6.24) | 5.68 (5.46–6.49) | 5.65 (5.41–6.49) |
+| Forced retry | 11.77 (11.44–12.42) | 11.71 (11.50–12.10) | 11.77 (11.37–12.27) | 11.91 (11.42–12.85) |
+
+| Eight wide subtractions, ms | Complete Fast | All direct | Force one retry | Force all retries |
+|---|---:|---:|---:|---:|
+| 32-lane subgroups | 19.43 (18.91–20.02) | 13.09 (12.75–13.63) | 19.31 (18.98–20.82) | 26.09 (25.56–26.85) |
+
+For one prepared subtraction this recovers about a third of the full
+Fast wall time. One forced retry in eight brings the batch back to
+about the full Fast time. A retry on every call costs more than using
+full Fast throughout. The CPU CGAL control remains faster on one pair.
+Keep the single-dispatch trial experimental. Preserve complete pair
+construction for repeated selections and Verified. Before changing
+automatic routing, measure mixed real jobs and refusal costs, exercise
+the repeated-cut and attribute tests and provide a separate result
+contract for a consumed selection. The diagnostic use of `rounds` is
+internal to this experiment.

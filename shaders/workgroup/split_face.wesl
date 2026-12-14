@@ -42,7 +42,7 @@ const_assert false;
 @if(bench_ear_retry && (!bench_cell_ears || bench_lex_split || bench_retile || !deferred_quality))
 const_assert false;
 
-@if(bench_survivors && (!bench_paths_only || !path_split || bench_general_events))
+@if(bench_survivors && ((!bench_paths_only && !bench_one_retry) || !path_split || bench_general_events))
 const_assert false;
 
 public const SPLIT_OK = 1u;
@@ -181,7 +181,7 @@ fn collect(p: ptr<function,Patch>, side: u32, face: u32, r: PairReport,
                 if i==first_a { (*p).endpoint[i]=2u*k+1u; }
                 if j==first_b { (*p).endpoint[j]=2u*k+2u; }
             }
-            @if(bench_survivors) {
+            @if(bench_survivors) if !(*p).complete {
                 let direction = (*cuts)[row].vertices[2].on_a;
                 if direction < 1u || direction > 2u || (*cuts)[row].coplanar != 0u ||
                     ((*p).required[i] & (1u << j)) != 0u { return BAD_CONSTRAINT; }
@@ -199,7 +199,7 @@ fn collect(p: ptr<function,Patch>, side: u32, face: u32, r: PairReport,
             continue;
         }
         let c = (*cuts)[row];
-        @if(bench_survivors) if c.count != 0u { return BAD_CONSTRAINT; }
+        @if(bench_survivors) if !(*p).complete && c.count != 0u { return BAD_CONSTRAINT; }
         if c.count > 6u || c.kind == CUT_UNRESOLVED { return BAD_CONSTRAINT; }
         if c.kind == CUT_AREA { *shared_cell = true; }
         var indices: array<u32,6>;
@@ -427,6 +427,9 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     if !grid.ok || any(f.vertices >= vec3u(EDGE_ID)) { return failed(BAD_CONSTRAINT); }
     var p: Patch;
     p.n = 3u;
+    // A zero visit tag is private to the complete retry. Neither
+    // pass mutates the candidate report stored by the caller.
+    @if(bench_one_retry) {p.complete=r.visits==0u;}
     for (var k = 0u; k < 3u; k++) {
         p.key[k] = vec2u(INVALID);
         p.key[k][side] = f.vertices[k];
@@ -508,6 +511,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
             }
             @if(bench_shared_trace) { out.reserved=2u; }
             if checked_cells(&out,&direct,axis,sign) {
+                @if(bench_one_retry) {out.reserved=p.labels;}
                 @if(bench_shared_trace) { out.reserved=1u; }
                 // The stress control also runs the original order and
                 // repair on every eligible row, including this success.
@@ -523,6 +527,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         // partially constructed diagonal and triangle before retry.
         g=Graph();
         direct=Pieces();
+        @if(bench_one_retry) {p.labels=0u;}
     }
     @if(bench_ranked_cost) if stop!=0u {return out;}
     @if(ranked_ears) let ready = p.original_order && paths(&p,&g,&cells,axis,sign,&direct);
@@ -534,6 +539,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     @if(!path_split) let expected = arrange_grid(&p,axis,&g,&cells);
     @if(bench_fine_audit && bench_paths_only) if cells.mismatch { return failed(7u); }
     @if(bench_paths_only) if !ready { return failed(BAD_CONSTRAINT); }
+    @if(bench_one_retry) if !p.complete && !ready {return failed(BAD_CONSTRAINT);}
     @if(path_split && !bench_paths_only) var expected = 0u;
     @if(path_split && !bench_paths_only) if !ready { expected = arrange_grid(&p,axis,&g,&cells); }
     @if(bench_split_cost)
@@ -621,7 +627,8 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         if fault == 0u {
             // Test the frame guard after the usual attempts. Never
             // choose different diagonals just to pass this experiment.
-            @if(bench_one_frame) if weak_frame {return failed(4u);}
+            @if(bench_one_frame && !bench_one_retry) if weak_frame {return failed(4u);}
+            @if(bench_one_frame && bench_one_retry) if !p.complete && weak_frame {return failed(4u);}
             out.count = pieces.count;
             @if(bench_first_only) { out.reserved = p.labels; }
             // Record the successful attempt beside the three votes

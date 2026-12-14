@@ -305,7 +305,9 @@ const_assert false;
     bench_repair_capture || bench_cache_audit || bench_full_repair || bench_trial_index))
 const_assert false;
 
-@if(ranked_ears && (bench_cell_ears || bench_fine_turns || !path_split || bench_first_only || bench_survivors || bench_ear_retry || !deferred_quality || bench_paths_only || bench_retile || bench_lex_split || bench_split_cost || bench_ear_exhaust))
+@if(ranked_ears && (bench_cell_ears || bench_fine_turns || !path_split ||
+    ((bench_first_only || bench_survivors) && !bench_one_retry) ||
+    bench_ear_retry || !deferred_quality || bench_paths_only || bench_retile || bench_lex_split || bench_split_cost || bench_ear_exhaust))
 const_assert false;
 
 @if(bench_cell_ears && (!bench_first_only || bench_fine_turns))
@@ -598,7 +600,7 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
                 var chain = (*p).required[u];
                 if (*p).masks[u] == 7u { chain &= ~(1u << previous); }
                 if countOneBits(chain) != 1u { return false; }
-                @if(bench_survivors) {
+                @if(bench_survivors) if !(*p).complete {
                     votes |= select(1u,2u,((*p).selected[u] & chain) != 0u);
                 }
                 v = firstTrailingBit(chain);
@@ -607,7 +609,7 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
             previous = u;
             if v == start && edge { break; }
         }
-        @if(bench_survivors) {
+        @if(bench_survivors) if !(*p).complete {
             if size < 3u || votes == 0u || votes == 3u { return false; }
             @if(bench_first_only) {
                 let vertices = used & 7u;

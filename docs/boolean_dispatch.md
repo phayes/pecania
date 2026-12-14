@@ -35,6 +35,14 @@ even for omitted cells. A final solid check alone cannot establish
 [region agreement](boolean_design.md#check-the-intended-region).
 Keep the default effort on compact Verified.
 
+The [in-dispatch retry trial](boolean_performance.md#retry-from-the-same-cuts-inside-one-dispatch)
+now checks the complete selected vertex fans, verifies the donor marks
+and retries a failed selection using the unchanged cuts. This is still a
+benchmark feature. It reserves the complete pair's scratch. Use the same
+per-job stride for both attempts even when only six words per source row
+are live on the first. Different workgroups can be in different stages
+of the same call.
+
 The [coverage comparison](boolean_performance.md#check-one-shot-coverage-against-ranked-fast)
 shows why both successful and refused attempts need scrutiny.
 Four checks should precede automatic dispatch.
