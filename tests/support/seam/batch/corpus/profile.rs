@@ -134,6 +134,16 @@ fn control(device: &wgpu::Device, layout: SplitLayout, mode: Mode, flags: &[&str
     if mode == Mode::Fast {
         flags.push("linked_only");
     }
+    if let Some(case) = flags[0].strip_prefix("verify") {
+        assert!(mode == Mode::Fast);
+        let source = app::shader_features(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
+            "kernels::prepared_verify",
+            &flags[1..],
+        );
+        let limit = (!case.is_empty()).then(|| case.parse().unwrap());
+        return benchmark::link_experiment(device, layout, &source, limit).unwrap();
+    }
     if let Some(width) = flags[0].strip_prefix("lanes") {
         let source = app::shader_features(
             concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
@@ -274,7 +284,7 @@ fn incident_limits() {
         label: Some("incident stress"),
         source: wgpu::ShaderSource::Wgsl(code.into()),
     });
-    for case in 0..4 {
+    for case in 0..6 {
         let kernel = app::Kernel::specialized(
             &lab.d,
             &module,
@@ -294,7 +304,7 @@ fn incident_limits() {
         pass.encode(&mut e, 1u32);
         let raw = app::finish(&lab.d, &lab.q, e, &[split.reports(), split.links()]);
         let mut expected = scan[..16].to_vec();
-        if case == 0 {
+        if case == 0 || case >= 4 {
             expected[14] = incident;
         }
         assert_eq!(raw[..16], expected, "case {case}");
@@ -370,6 +380,73 @@ fn links() {
             ("scan", Mode::Fast, &["bench_scan_links"][..]),
             ("verified", Mode::Verified, &["width64"][..]),
             ("incident", Mode::Fast, &["width64"][..]),
+        ],
+        &[],
+        false,
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, crossing-order rejection during queued verification"]
+fn edge_witness() {
+    use crate::corefine::rings;
+    use mopmesh::workgroup::RefinementFault;
+    let (d, q) = super::super::super::super::super::device();
+    let job = PairJob::new(0, 1, 1, 1);
+    let h = 8_388_640.;
+    let shapes = [rings(h, true), rings(h, false)];
+    for layout in [SplitLayout::Compact, SplitLayout::Wide] {
+        let mut reference = None;
+        for flags in [
+            &["verify"][..],
+            &[][..],
+            &["verify4", "local_links", "bench_link_limits"][..],
+            &["verify5", "local_links", "bench_link_limits"][..],
+        ] {
+            let lab = Lab {
+                runtime: control(&d, layout, Mode::Fast, flags),
+                d: d.clone(),
+                q: q.clone(),
+            };
+            let src = prepare(&lab, &shapes, &[job]);
+            let jobs = app::storage(&lab.d, "pair", &job.words());
+            let cuts = src.solid.intersections(&jobs, 1, src.candidates).unwrap();
+            let split = cuts
+                .corefine_with_options(
+                    src.slots,
+                    BooleanOptions {
+                        layout: Some(layout),
+                        effort: 0.,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            cuts.encode(&mut e);
+            split.encode(&mut e);
+            let raw = app::finish(&lab.d, &lab.q, e, &[split.reports()]);
+            let r = RefinementReport::from_bytes_with_layout(bytemuck::cast_slice(&raw), layout)
+                .unwrap();
+            assert_eq!(r.status, R::Failed);
+            assert_eq!(r.failure.unwrap().1, RefinementFault::CrossingOrder);
+            assert_eq!(r.pieces, [0, 0]);
+            assert_eq!(*reference.get_or_insert(r), r);
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, compare queued seam checks with corner links and full scan"]
+fn edges() {
+    measure(
+        [
+            ("scan", Mode::Fast, &["verify"][..]),
+            (
+                "corners",
+                Mode::Fast,
+                &["verify", "local_links", "bench_corner_scan"][..],
+            ),
+            ("incident", Mode::Fast, &[][..]),
         ],
         &[],
         false,

@@ -155,7 +155,7 @@ width retry, retain their original 64-lane schedule.
 
 ### Link index for Fast
 
-The Rust topology-only variant can [index incident triangles](../shaders/workgroup/verify_split.wesl)
+The topology-only variant can [index incident triangles](../shaders/workgroup/verify_split.wesl)
 without allocating a second buffer. Each lane counts its fragments
 during preflight. A prefix sum assigns one temporary record per live
 fragment, striped across the unused ends of the neighbor rows. If the
@@ -163,15 +163,28 @@ widest row has M children and there are N rows, at most N × (PIECES − M)
 records fit. The live neighbor writes cannot alias this scratch.
 
 The workgroup inserts each of a triangle's three corner keys into
-one of 2,048 buckets. The head array takes 8 KiB. The temporary
-record holds three next pointers and the original fragment ID. After
-workgroup and storage barriers, lanes visit these records cyclically.
-Every candidate must match the full key. Check the position even
-for a single shared key. Process a shared edge or twin exactly once
-in each direction, at the first matching corner of the owner.
-Preflight already proved that each triangle has three distinct keys.
-The ordinary barrier, reverse, twin, winding and crossing tests still
-apply. Insertion order cannot change a valid unique link.
+one of 2,047 buckets. The head array including one queue counter
+takes 8 KiB. The temporary record holds three next pointers and the
+original fragment ID. After workgroup and storage barriers, lanes
+visit these records cyclically. Check the position for every full
+key match. Count a pair at the owner's earliest shared corner.
+
+For each common corner, look for the owner's next key on either
+side of the partner's corner. Preflight proved local keys distinct,
+so this identifies the outgoing edge and its direction uniquely.
+Check the barrier on that edge. A match on both incident edges means
+all three keys match. Check all three barriers, record a twin only
+at corner zero and reject a duplicate within an operand.
+
+For two shared keys across operands, the A fragment puts the pair
+and comparison axis in a queue following the temporary records.
+Each pair has only one common edge. Both endpoints match exactly,
+so reversing the comparison chooses the same axis, exchanges the
+two determinant products and negates both signs. Invalid inputs
+remain invalid in either direction. After barriers the workgroup
+distributes these order checks over all lanes. If the queue fills,
+the A owner checks further crossings immediately. A failed check
+triggers the same scan as before.
 
 This suffices for topology because a pair with no shared key cannot
 contribute to these tests. It cannot certify contact between unrelated

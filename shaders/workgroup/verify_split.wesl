@@ -473,8 +473,11 @@ var<workgroup> heads: array<atomic<u32>,2048>;
 @if(local_links && linked_only && deferred_quality)
 fn bucket(key: vec2u) -> u32 {
     @if(bench_link_limits) { return 0u; }
-    @if(!bench_link_limits)
-    return ((key.x*2654435761u) ^ (key.y*2246822519u)) >> 21u;
+    @if(!bench_link_limits) {
+        let h = ((key.x*2654435761u) ^ (key.y*2246822519u)) >> 21u;
+        @if(bench_corner_scan) return h;
+        @if(!bench_corner_scan) return min(h,2046u);
+    }
 }
 
 // One record per live fragment striped over the unused ends of the
@@ -484,7 +487,99 @@ fn spare(n: u32, ordinal: u32) -> u32 {
     return piece_id(ordinal%n,PIECES-1u-ordinal/n);
 }
 
-@if(local_links && linked_only && deferred_quality)
+// The last head is a workgroup counter. Keep the jobs after the
+// incident lists in spare rows. Every job is one A-to-B order test
+// on a seam edge. The reverse predicate exchanges the two products
+// and negates both signs, so one direction suffices.
+@if(local_links && linked_only && deferred_quality && !bench_corner_scan)
+fn crossing_ok(r: RefinementReport, faces: Splits, task: vec4u) -> bool {
+    let i = r.base+piece_face(task.x);
+    let j = r.base+piece_face(task.y);
+    let before = crossing(original(faces,i),original(faces,j),task.z);
+    if before == 2i { return false; }
+    if before == 0i { return true; }
+    let a = link_partner(faces,i,piece_local(task.x));
+    let b = link_partner(faces,j,piece_local(task.y));
+    return crossing(a.t,b.t,task.z) == before;
+}
+
+@if(local_links && linked_only && deferred_quality && !bench_corner_scan)
+fn pair_edge(r: RefinementReport, faces: Splits,
+        output: ptr<storage,array<Neighbors>,read_write>, owner: u32,
+        first_task: u32, capacity: u32, visits: ptr<function,u32>, tests: ptr<function,u32>) -> bool {
+    let i = piece_face(owner);
+    let k = piece_local(owner);
+    let a = link_partner(faces,r.base+i,k);
+    if a.t.kind != HIT { return false; }
+    let p = array(a.t.a,a.t.b,a.t.c);
+    var result = Check(vec4u(INVALID),0u,0u,INVALID);
+    for (var x = 0u; x < 3u; x++) {
+        let key = a.keys[x];
+        let next = (x+1u)%3u;
+        let prev = (x+2u)%3u;
+        let diff = p[x] != p[next];
+        let axis = select(select(2u,1u,diff.y),0u,diff.x);
+        var node = atomicLoad(&heads[bucket(key)]);
+        while node != INVALID {
+            if *visits == 0u { return false; }
+            *visits -= 1u;
+            let slot = node >> 2u;
+            let y = node & 3u;
+            let item = (*output)[r.base+piece_face(slot)].links[piece_local(slot)];
+            node = item[y];
+            let other = item.w;
+            if other == owner { continue; }
+            let j = piece_face(other);
+            let row = r.base+j;
+            let v = (*faces)[row].pieces[piece_local(other)];
+            let corner = (*faces)[row].corners[v[y]];
+            if any(key != corner_key(corner)) { continue; }
+            // Check every shared position, even a lone meeting point.
+            if any(p[x] != corner.position) { return false; }
+            let u = corner_key((*faces)[row].corners[v[(y+1u)%3u]]);
+            let w = corner_key((*faces)[row].corners[v[(y+2u)%3u]]);
+            let forward = all(u == a.keys[next]);
+            let reverse = all(w == a.keys[next]);
+            let outgoing = forward || reverse;
+            let incoming = all(u == a.keys[prev]) || all(w == a.keys[prev]);
+            // Count a directed pair once at its first common corner. At x == 1
+            // the prior corner is 0. At x == 2 both others are earlier.
+            if x == 0u || (!incoming && (x == 1u || !outgoing)) {
+                @if(bench_link_limits)
+                if LIMIT_CASE == 3u && *tests >= 1u { return false; }
+                if *tests >= min(32768u,INVALID/WORKGROUP_SIZE) { return false; }
+                *tests += 1u;
+            }
+            if !outgoing { continue; }
+            let edge = select(y,(y+2u)%3u,reverse);
+            if ((v.w >> edge) & 1u) != ((a.flags >> x) & 1u) { return false; }
+            if (i < r.faces_a) == (j < r.faces_a) {
+                if !reverse || incoming || result.links[x] != INVALID { return false; }
+                result.links[x] = other;
+            } else {
+                result.along |= 1u << x;
+                if incoming {
+                    if x == 0u {
+                        if result.links.w != INVALID { return false; }
+                        result.links.w = other | select(0u,REVERSED,reverse);
+                    }
+                } else if i < r.faces_a {
+                    let index = atomicAdd(&heads[2047u],1u);
+                    let task = vec4u(owner,other,axis,0u);
+                    if index < capacity {
+                        let job = spare(r.faces_a+r.faces_b,first_task+index);
+                        (*output)[r.base+piece_face(job)].links[piece_local(job)] = task;
+                    } else if !crossing_ok(r,faces,task) { return false; }
+                }
+            }
+        }
+    }
+    if finish_links(result,a.flags) != 0u { return false; }
+    (*output)[r.base+i].links[k] = result.links;
+    return true;
+}
+
+@if(local_links && linked_only && deferred_quality && bench_corner_scan)
 fn link_incident(r: RefinementReport, faces: Splits,
         output: ptr<storage,array<Neighbors>,read_write>, owner: u32,
         visits: ptr<function,u32>, tests: ptr<function,u32>) -> bool {
@@ -547,7 +642,8 @@ fn incident_pass(r: RefinementReport, faces: Splits,
     let missing = scratch_max_missing(ctx);
     let ok = enabled && missing == 0u && n != 0u && range.total <= (PIECES-width)*n;
     for (var i = ctx.index; i < 2048u; i += WORKGROUP_SIZE) {
-        atomicStore(&heads[i],INVALID);
+        @if(bench_corner_scan) { atomicStore(&heads[i],INVALID); }
+        @if(!bench_corner_scan) { atomicStore(&heads[i],select(INVALID,0u,i == 2047u)); }
     }
     workgroupBarrier();
     if ok {
@@ -570,6 +666,10 @@ fn incident_pass(r: RefinementReport, faces: Splits,
     workgroupBarrier();
     storageBarrier();
     var failed = u32(!ok);
+    @if(!bench_corner_scan)
+    var capacity = select(0u,(PIECES-width)*n-range.total,ok);
+    @if(!bench_corner_scan && bench_link_limits)
+    if LIMIT_CASE >= 4u { capacity = min(capacity,LIMIT_CASE-4u); }
     if ok {
         var visits = 262144u;
         @if(bench_link_limits)
@@ -577,7 +677,24 @@ fn incident_pass(r: RefinementReport, faces: Splits,
         for (var i = ctx.index; i < range.total; i += WORKGROUP_SIZE) {
             let slot = spare(n,i);
             let owner = (*output)[r.base+piece_face(slot)].links[piece_local(slot)].w;
+            @if(bench_corner_scan)
             if !link_incident(r,faces,output,owner,&visits,tests) { failed = 1u; break; }
+            @if(!bench_corner_scan)
+            if !pair_edge(r,faces,output,owner,range.total,capacity,&visits,tests) { failed = 1u; break; }
+        }
+    }
+    @if(!bench_corner_scan) {
+        workgroupBarrier();
+        storageBarrier();
+        // A dense row can leave space for the index alone. Any jobs
+        // beyond the queue were checked in place by their A owner.
+        let tasks = min(capacity,atomicLoad(&heads[2047u]));
+        if ok {
+            for (var q = ctx.index; q < tasks; q += WORKGROUP_SIZE) {
+                let slot = spare(n,range.total+q);
+                let task = (*output)[r.base+piece_face(slot)].links[piece_local(slot)];
+                if !crossing_ok(r,faces,task) { failed = 1u; break; }
+            }
         }
     }
     // Only publish success for the whole pair. Repeat the original
@@ -665,7 +782,7 @@ public fn verify_faces(index: u32, jobs: u32, surfaces: Prepared, prior: Refinem
                 for (var k = 0u; k < m; k++) {
                     let t = (*faces)[row].pieces[k];
                     if any(t.xyz >= vec3u(n)) || t.w > 7u { fault = 1u; break; }
-                    @if(!bench_directed_contact)
+                    @if(!bench_directed_contact || (local_links && linked_only && deferred_quality))
                     {
                         let x = corner_key((*faces)[row].corners[t.x]);
                         let y = corner_key((*faces)[row].corners[t.y]);

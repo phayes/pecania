@@ -135,6 +135,38 @@ pub fn deferred_split_experiment(
     Ok(runtime)
 }
 
+/// Benchmark only Fast neighbor construction, keeping the production
+/// split schedule and all remaining passes unchanged.
+#[cfg(feature = "workgroup-bench")]
+pub fn link_experiment(
+    device: &wgpu::Device,
+    layout: SplitLayout,
+    source: &str,
+    limit_case: Option<u32>,
+) -> Result<super::Runtime, SetupError> {
+    let mut runtime = super::Runtime::new(device);
+    let defaults = Arc::get_mut(&mut runtime.0).unwrap();
+    defaults.boolean_control = Some((layout, false));
+    let wide = usize::from(layout == SplitLayout::Wide);
+    let cell = &defaults.split_variants.linked[wide][0];
+    // Require room for the indexed kernel on every control, even
+    // the scan. A silent device fallback would mask the comparison.
+    let lanes = Stage::Verify.lanes(&device.limits());
+    let op = Operation::Prepared(Stage::Verify);
+    let limit = limit_case.map(|value| ("1004", f64::from(value)));
+    let kernel = ReportKernel::with_layout(
+        device,
+        op,
+        lanes,
+        source,
+        limit.as_slice(),
+        op.slots(),
+        op.workgroup_bytes(lanes) + LINK_INDEX_BYTES,
+    )?;
+    cell.set(Ok(kernel)).expect("fresh runtime");
+    Ok(runtime)
+}
+
 #[cfg(feature = "workgroup-bench")]
 pub(super) fn boolean_kernels(
     defaults: &Defaults,

@@ -173,7 +173,13 @@ fn paths_batched() {
     ]);
 }
 
-fn compare_batches(variants: &[&[&str]; 4]) {
+#[test]
+#[ignore = "strict Metal, queued and immediate order checks on the same split"]
+fn edges_batched() {
+    compare_batches(&[&["verify", "local_links", "bench_corner_scan"], &[]]);
+}
+
+fn compare_batches<const N: usize>(variants: &[&[&str]; N]) {
     let (d, q) = super::super::super::super::super::super::device();
     let timer = Timer::new(&d);
     let cases = if std::env::var_os("MOPMESH_CORPUS").is_some() {
@@ -196,8 +202,16 @@ fn compare_batches(variants: &[&[&str]; 4]) {
                 if let Some(want) = &reference {
                     if *want != record {
                         let first = record.iter().zip(want).position(|(v, w)| v != w);
+                        if let Some(i) = first.filter(|i| *i < jobs.len() * 64) {
+                            let start = i / 16 * 16;
+                            panic!(
+                                "{layout:?} batch {id} report mismatch at {i}, expected {:?}, got {:?}",
+                                &want[start..][..16],
+                                &record[start..][..16]
+                            );
+                        }
                         panic!(
-                            "{layout:?} batch {id} changed reports or live rows at word {first:?}"
+                            "{layout:?} batch {id} changed live rows at word {first:?}"
                         );
                     }
                 } else {

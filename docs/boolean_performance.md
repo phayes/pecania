@@ -366,3 +366,39 @@ preparing the pair. The final entry points passed the same output
 and batch comparisons. `fused_boxes` covers refusals, slot identity,
 stale captures and reuse after scratch poisoning at all three widths
 and both layouts in both modes.
+
+## 3.8c. Queue seam order tests
+
+The [neighbor pass](corefinement.md#link-index-for-fast) combines
+the incident-face search from the Trueform study with the explicit
+edge direction used by CGAL and Manifold. Handle ordinary matches
+during the corner walk. Collect cross-operand order predicates and
+run them once per pair on the whole workgroup. Use the existing
+8 KiB index and unused neighbor rows. Keep the scan for recovery.
+
+Run `profile::edges` for two blocks of three Fast differences on the
+same 128-lane subdivision and 256-lane linker. Times below are
+milliseconds on the bunny and teapot.
+
+| Verifier | Wall median (range) | Link median | Directed tests |
+|---|---:|---:|---:|
+| Full scan | 50.86 (50.29–51.40) | 32.81 | 75,772 |
+| Immediate checks | 24.17 (23.99–25.02) | 6.03 | 49,782 |
+| Queued checks | 19.74 (19.25–20.28) | 1.41 | 49,782 |
+
+The queued block medians were 19.30 and 20.09 ms. Subdivision took
+13.53 ms. The three variants matched live output records for all four
+Boolean operations.
+This changes only Fast. The `incident_limits` cases force
+zero and one queue slot. `edge_witness` compares both witnesses and the full
+report on a rounded crossing that no longer has the correct order,
+including both forced overflow cases.
+
+In the first version, a 41-child row in compact batch 14 left
+524 queue slots. Replaying a full scan kept the mesh but changed
+43,128 checks to 83,586. Checking excess crossings in place restored
+the original count. The final `profile::parallel::edges_batched`
+comparison matched all active records and reports on 134 placements
+in both layouts. The sums of two-run batch means fell from 539 to
+421 ms compact and 663 to 510 wide. Medians for 32 small box jobs
+fell from 4.33 to 3.52 ms compact and 4.76 to 3.81 wide.
