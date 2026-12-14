@@ -176,7 +176,7 @@ public fn order_points(p: ptr<function,Patch>, g: ptr<function,Graph>,
 
 // With the ear schedule only edge nodes need a rank until a
 // stored child fails. The exact comparison on ties is unchanged.
-@if(bench_edge_order)
+@if(boundary_order)
 public fn order_subset(p: ptr<function,Patch>, g: ptr<function,Graph>,
                        grid: ptr<function,TurnGrid>, subset:u32) -> bool {
     let n=(*p).n;
@@ -186,13 +186,13 @@ public fn order_subset(p: ptr<function,Patch>, g: ptr<function,Graph>,
 
 fn rank_points(p: ptr<function,Patch>, g: ptr<function,Graph>,
                grid: ptr<function,TurnGrid>, subset:u32) -> bool {
-    @if(bench_edge_order) var pending=subset;
-    @if(bench_edge_order) let n=min((*p).n,countOneBits(pending));
-    @if(!bench_edge_order) let n=(*p).n;
+    @if(boundary_order) var pending=subset;
+    @if(boundary_order) let n=min((*p).n,countOneBits(pending));
+    @if(!boundary_order) let n=(*p).n;
     for (var pos=0u;pos<n;pos++) {
-        @if(bench_edge_order) let i=firstTrailingBit(pending);
-        @if(bench_edge_order) {pending &= pending-1u;}
-        @if(!bench_edge_order) let i=pos;
+        @if(boundary_order) let i=firstTrailingBit(pending);
+        @if(boundary_order) {pending &= pending-1u;}
+        @if(!boundary_order) let i=pos;
         var j = pos;
         while j > 0u {
             let k = (*g).order[j-1u];

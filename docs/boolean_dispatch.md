@@ -23,11 +23,15 @@ Link [the fusion module](../shaders/workgroup/fusion.wesl) with
 `fused_boolean`. This feature gives intermediate storage pointers
 read-write access within the shader. Compile the existing read-only
 consumers separately. Use `deferred_quality`, `packed_split`,
-`path_split`, `fine_cut_ranges` and `ranked_ears` to match the Rust
-`corefine_with_options` default. The [triangulation policy](mesh_booleans.md)
-is independent of verification and layout. Omit `ranked_ears` for
-lexicographic diagonals. With it, every supported face needs a
-complete valid triangulation on both sides of its cuts. Unsupported
+`path_split`, `fine_cut_ranges`, `ranked_ears` and `boundary_order`
+to match the Rust `corefine_with_options` default.
+The [triangulation policy](mesh_booleans.md)
+is independent of verification and layout. Omit both `ranked_ears`
+and `boundary_order` for lexicographic diagonals. With ranked ears,
+`boundary_order` postpones interior ranks until a retry or repair.
+Omit only `boundary_order` to compare with a full sort. Every
+supported face needs a complete valid triangulation on both sides
+of its cuts. Unsupported
 paths go to the general arrangement. Failed ears and bad stored
 children retry with the original order in the same invocation.
 No extra buffers, motion or dispatch are required.

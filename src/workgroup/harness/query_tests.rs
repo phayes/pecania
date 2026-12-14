@@ -954,6 +954,7 @@ pub(super) fn link_example(name: &str, read_only: bool) -> String {
             "path_split",
             "fine_cut_ranges",
             "ranked_ears",
+            "boundary_order",
             "wide_split",
             "linked_only",
             "local_links",

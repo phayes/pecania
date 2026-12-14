@@ -1,7 +1,7 @@
 // Exact arrangement and checked materialization of one source face.
 import nibe_gpu::geom::predicates::orient2d_grid;
 import super::layout::INVALID;
-@if(bench_edge_order)
+@if(boundary_order)
 import super::arrangement::order_points;
 @if(fine_cut_ranges)
 import super::cut_ranges::{detail,offsets};
@@ -619,11 +619,11 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
             var xyz: array<vec3f,VERTICES>;
             for (var i = 0u; i < p.n; i++) { xyz[i] = out.corners[i].position; }
             @if(path_split && !bench_full_repair) if ready {
-                @if(bench_edge_order)
+                @if(boundary_order)
                 if !p.original_order && !order_points(&p,&g,&cells) {return failed(BAD_CONSTRAINT);}
                 // The forced dense failure must enter repair with a
                 // complete inverse permutation, even on the first pass.
-                @if(bench_ear_exhaust && bench_edge_order)
+                @if(bench_ear_exhaust && boundary_order)
                 if p.n==31u {
                     for (var v=0u; v<p.n; v++) {
                         if g.rank[v]>=p.n || g.order[g.rank[v]]!=v {return failed(BAD_CONSTRAINT);}

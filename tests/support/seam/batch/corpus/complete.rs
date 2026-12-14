@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 fn kernels(lab: &Lab, layout: SplitLayout, fast: bool, ears: bool) -> Kernels {
     let mut flags = vec!["local_links", "fine_cut_ranges"];
     if ears {
-        flags.push("ranked_ears");
+        flags.extend(["ranked_ears", "boundary_order"]);
     }
     Kernels::with_features(lab, layout, fast, 256, &flags)
 }
@@ -373,6 +373,7 @@ fn complete_recovery() {
                 "local_links",
                 "fine_cut_ranges",
                 "ranked_ears",
+                "boundary_order",
                 "bench_shared_trace",
             ];
             if forced {
@@ -509,6 +510,7 @@ fn stage_batches() {
                     "local_links",
                     "fine_cut_ranges",
                     "ranked_ears",
+                    "boundary_order",
                     "bench_shared_force",
                 ],
             );
@@ -646,6 +648,10 @@ fn large_compact_pair() {
 }
 
 pub(super) fn compare_ranked(tag: &str, flags: &[&[&str]]) {
+    time_ranked(tag, flags, &["boundary_order"]);
+}
+
+fn time_ranked(tag: &str, flags: &[&[&str]], common: &[&str]) {
     let Some(root) = std::env::var_os("MOPMESH_CORPUS")
         .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
     else {
@@ -673,6 +679,7 @@ pub(super) fn compare_ranked(tag: &str, flags: &[&[&str]]) {
                 256,
                 &[
                     &["local_links", "ranked_ears", "fine_cut_ranges"][..],
+                    common,
                     extra,
                 ]
                 .concat(),
@@ -700,18 +707,15 @@ pub(super) fn compare_ranked(tag: &str, flags: &[&[&str]]) {
 #[test]
 #[ignore = "strict Metal, local versus complete point orders"]
 fn edge_ranking() {
-    compare_ranked(
+    time_ranked(
         "EDGE_RANK",
         &[
             &[],
-            &["bench_edge_order"],
-            &["bench_edge_order", "bench_edge_lists"],
-            &[
-                "bench_edge_order",
-                "bench_edge_lists",
-                "bench_cache_rounding",
-            ],
+            &["boundary_order"],
+            &["boundary_order", "bench_edge_lists"],
+            &["boundary_order", "bench_edge_lists", "bench_cache_rounding"],
         ],
+        &[],
     );
 }
 
@@ -730,7 +734,7 @@ fn edge_pairs() {
                     "local_links",
                     "fine_cut_ranges",
                     "ranked_ears",
-                    "bench_edge_order",
+                    "boundary_order",
                     "bench_edge_lists",
                 ][..],
                 extra,
@@ -751,7 +755,7 @@ fn edge_boundary() {
                     "local_links",
                     "fine_cut_ranges",
                     "ranked_ears",
-                    "bench_edge_order",
+                    "boundary_order",
                 ][..],
                 extra,
             ]

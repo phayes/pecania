@@ -122,7 +122,7 @@ fn ear_no_repair() {
     // The final row records the number of attempts, even on refusal.
     for extra in [
         &["bench_ear_exhaust"][..],
-        &["bench_ear_exhaust", "bench_edge_order"][..],
+        &["bench_ear_exhaust", "boundary_order"][..],
     ] {
         let flags = [RETRY, extra].concat();
         let kernel = selected(&lab, layout, &flags);
@@ -768,15 +768,11 @@ fn compare_selection_rows(tag: &str, variants: &[&[&str]]) {
 fn boundary_selection() {
     for (tag, extra) in [
         ("ALL", &[][..]),
-        ("EDGE", &["bench_edge_order"][..]),
-        ("ROUND", &["bench_edge_order", "bench_cache_rounding"][..]),
+        ("EDGE", &["boundary_order"][..]),
+        ("ROUND", &["boundary_order", "bench_cache_rounding"][..]),
         (
             "MASK",
-            &[
-                "bench_edge_order",
-                "bench_cache_rounding",
-                "fine_cut_ranges",
-            ][..],
+            &["boundary_order", "bench_cache_rounding", "fine_cut_ranges"][..],
         ),
     ] {
         let flags = [RETRY, &["subgroups"][..], extra].concat();
@@ -790,18 +786,18 @@ fn boundary_batches() {
     compare_selection_rows(
         "boundary",
         &[
-            &["bench_edge_order", "bench_edge_audit"],
-            &["bench_edge_order"],
+            &["boundary_order", "bench_edge_audit"],
+            &["boundary_order"],
             &[
                 "subgroups",
-                "bench_edge_order",
+                "boundary_order",
                 "bench_cache_rounding",
                 "fine_cut_ranges",
                 "bench_cache_audit",
             ],
             &[
                 "subgroups",
-                "bench_edge_order",
+                "boundary_order",
                 "bench_cache_rounding",
                 "fine_cut_ranges",
             ],
@@ -812,7 +808,7 @@ fn boundary_batches() {
 #[test]
 #[ignore = "strict Metal, require successful first repairs on rows with interior nodes"]
 fn boundary_repairs() {
-    compare_selection_rows("repairs", &[&["bench_ear_witness", "bench_edge_order"]]);
+    compare_selection_rows("repairs", &[&["bench_ear_witness", "boundary_order"]]);
 }
 
 #[test]
@@ -833,7 +829,7 @@ fn row_side_cost() {
         RETRY,
         &[
             "subgroups",
-            "bench_edge_order",
+            "boundary_order",
             "bench_cache_rounding",
             "fine_cut_ranges",
         ],
@@ -917,7 +913,7 @@ fn row_side_batches() {
                 "subgroups",
                 "bench_row_sides",
                 "bench_row_sizes",
-                "bench_edge_order",
+                "boundary_order",
                 "bench_cache_rounding",
                 "fine_cut_ranges",
             ],
@@ -1245,7 +1241,7 @@ fn four_choices() {
             &[
                 "subgroups",
                 "bench_cache_rounding",
-                "bench_edge_order",
+                "boundary_order",
                 "fine_cut_ranges",
             ][..],
             extra,
@@ -1268,7 +1264,7 @@ fn four_batches() {
                 "bench_four_finish",
                 "subgroups",
                 "bench_cache_rounding",
-                "bench_edge_order",
+                "boundary_order",
                 "fine_cut_ranges",
             ],
         ],
@@ -1296,6 +1292,7 @@ fn four_pairs() {
             &[
                 "local_links",
                 "ranked_ears",
+                "boundary_order",
                 "fine_cut_ranges",
                 "bench_four_scores",
                 "bench_four_finish",
@@ -1312,7 +1309,14 @@ fn four_ties() {
     let lab = device();
     for opts in [
         &[][..],
+        &["boundary_order"][..],
         &["bench_four_scores", "bench_four_finish", "bench_four_audit"][..],
+        &[
+            "boundary_order",
+            "bench_four_scores",
+            "bench_four_finish",
+            "bench_four_audit",
+        ][..],
     ] {
         let flags = [
             &[
@@ -1354,7 +1358,7 @@ fn four_audit_failure() {
 #[ignore = "strict Metal, reject a boundary self-link before any fallback"]
 fn edge_audit_failure() {
     audit_failure(&[
-        "bench_edge_order",
+        "boundary_order",
         "bench_edge_lists",
         "bench_edge_audit",
         "bench_edge_fault",
@@ -1362,7 +1366,7 @@ fn edge_audit_failure() {
     // A unified boundary sort succeeds once. Force a second walk
     // and inject a self-link only in the restored full order.
     audit_failure(&[
-        "bench_edge_order",
+        "boundary_order",
         "bench_edge_audit",
         "bench_edge_fault",
         "bench_edge_retry_fault",
@@ -1375,7 +1379,7 @@ fn edge_retry_wide() {
     audit_layout(
         SplitLayout::Wide,
         &[
-            "bench_edge_order",
+            "boundary_order",
             "bench_edge_lists",
             "bench_edge_audit",
             "bench_edge_fault",
@@ -1427,7 +1431,7 @@ fn edge_lists() {
             &[
                 "subgroups",
                 "bench_cache_rounding",
-                "bench_edge_order",
+                "boundary_order",
                 "fine_cut_ranges",
             ][..],
             opts,
@@ -1438,14 +1442,10 @@ fn edge_lists() {
     compare_selection_rows(
         "lists",
         &[
-            &["bench_edge_order", "bench_edge_lists", "bench_edge_audit"],
+            &["boundary_order", "bench_edge_lists", "bench_edge_audit"],
+            &["boundary_order", "bench_edge_audit", "bench_cache_rounding"],
             &[
-                "bench_edge_order",
-                "bench_edge_audit",
-                "bench_cache_rounding",
-            ],
-            &[
-                "bench_edge_order",
+                "boundary_order",
                 "bench_edge_lists",
                 "bench_cache_rounding",
                 "fine_cut_ranges",

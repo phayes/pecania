@@ -1902,7 +1902,7 @@ fn boundary_cost() {
         "fine_cut_ranges",
         "ranked_ears",
     ][..];
-    let new = &[old, &["bench_edge_order"]].concat()[..];
+    let new = &[old, &["boundary_order"]].concat()[..];
     measure(
         [
             ("all", Mode::Fast, old),
@@ -1925,7 +1925,7 @@ fn boundary_batches() {
         "fine_cut_ranges",
         "ranked_ears",
     ][..];
-    let new = &[old, &["bench_edge_order"]].concat()[..];
+    let new = &[old, &["boundary_order"]].concat()[..];
     for mode in [Mode::Fast, Mode::Verified] {
         println!("RANK_ORDER,{mode:?}");
         parallel::measure_batches(&[old, new], mode);

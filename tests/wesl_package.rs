@@ -103,13 +103,13 @@ fn downstream_shader_can_link_packaged_library() {
 #[test]
 fn caller_owned_booleans_link_with_both_layouts_and_verifiers() {
     for fine in [false, true] {
-        for ranked in [false, true] {
-            check_linked_booleans(fine, ranked);
+        for (ranked, boundary) in [(false, false), (true, false), (true, true)] {
+            check_linked_booleans(fine, ranked, boundary);
         }
     }
 }
 
-fn check_linked_booleans(fine: bool, ranked: bool) {
+fn check_linked_booleans(fine: bool, ranked: bool, boundary: bool) {
     for wide in [false, true] {
         for (fast, local, subgroups) in [
             (false, false, false),
@@ -142,6 +142,7 @@ fn check_linked_booleans(fine: bool, ranked: bool) {
             compiler.options.features.set("bench_retained_check", true);
             compiler.options.features.set("fine_cut_ranges", fine);
             compiler.options.features.set("ranked_ears", ranked);
+            compiler.options.features.set("boundary_order", boundary);
             let compiler = compiler.with_resolver(resolver);
             if local {
                 let retained = compiler
@@ -172,13 +173,13 @@ fn check_linked_booleans(fine: bool, ranked: bool) {
 #[test]
 fn fused_workgroup_storage_tracks_live_allocations() {
     for fine in [false, true] {
-        for ranked in [false, true] {
-            check_workgroup_storage(fine, ranked);
+        for (ranked, boundary) in [(false, false), (true, false), (true, true)] {
+            check_workgroup_storage(fine, ranked, boundary);
         }
     }
 }
 
-fn check_workgroup_storage(fine: bool, ranked: bool) {
+fn check_workgroup_storage(fine: bool, ranked: bool, boundary: bool) {
     for subgroups in [false, true] {
         for fast in [false, true] {
             for (words, small) in [(0u32, false), (0, true), (2048, false), (1024, true)] {
@@ -209,6 +210,7 @@ fn check_workgroup_storage(fine: bool, ranked: bool) {
                 compiler.options.features.set("compact_link_heads", small);
                 compiler.options.features.set("fine_cut_ranges", fine);
                 compiler.options.features.set("ranked_ears", ranked);
+                compiler.options.features.set("boundary_order", boundary);
                 let source = compiler
                     .with_resolver(resolver)
                     .compile_module(&"package::workgroup_fused".parse().unwrap())

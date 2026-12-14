@@ -20,6 +20,7 @@ impl Archive {
             "path_split",
             "fine_cut_ranges",
             "ranked_ears",
+            "boundary_order",
             "local_links",
             "bench_retained_check",
         ];
@@ -223,7 +224,12 @@ fn archive_guards() {
             layout,
             true,
             256,
-            &["local_links", "fine_cut_ranges", "ranked_ears"],
+            &[
+                "local_links",
+                "fine_cut_ranges",
+                "ranked_ears",
+                "boundary_order",
+            ],
         );
         let archive = Archive::new(&lab, layout);
         let pair = Pair::new(&lab, &src, &jobs, layout);
@@ -415,7 +421,12 @@ fn archive_cost() {
         layout,
         true,
         256,
-        &["local_links", "fine_cut_ranges", "ranked_ears"],
+        &[
+            "local_links",
+            "fine_cut_ranges",
+            "ranked_ears",
+            "boundary_order",
+        ],
     );
     let archive = Archive::new(&lab, layout);
     let pair = Pair::new(&lab, &src, &jobs, layout);
@@ -486,7 +497,12 @@ fn archive_batches() {
             layout,
             true,
             256,
-            &["local_links", "fine_cut_ranges", "ranked_ears"],
+            &[
+                "local_links",
+                "fine_cut_ranges",
+                "ranked_ears",
+                "boundary_order",
+            ],
         );
         let archive = Archive::new(&lab, layout);
         let mut ok = 0;
@@ -605,7 +621,12 @@ fn archive_first() {
             layout,
             fast,
             256,
-            &["local_links", "fine_cut_ranges", "ranked_ears"],
+            &[
+                "local_links",
+                "fine_cut_ranges",
+                "ranked_ears",
+                "boundary_order",
+            ],
         );
         let archive = Archive::with_mode(&lab, layout, fast);
         let run = |sparse: bool, how_many: usize, inspect: bool| {

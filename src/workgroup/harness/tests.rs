@@ -1166,6 +1166,19 @@ fn flat_export_wgsl() {
     write("flat_projection.wgsl", &link_test_shader("flat_projection"));
     write("flat_contact.wgsl", &link_test_shader("flat_contact"));
     write("flat_cuts.wgsl", &link_test_shader("flat_cuts"));
+    write(
+        "flat_quad.wgsl",
+        &link_test_features(
+            "flat_quad",
+            &[
+                "ranked_ears",
+                "boundary_order",
+                "path_split",
+                "deferred_quality",
+                "packed_split",
+            ],
+        ),
+    );
     write("flat_chords.wgsl", &link_test_shader("flat_chords"));
     write(
         "flat_chord_capture.wgsl",

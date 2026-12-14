@@ -16,8 +16,8 @@ bunny and teapot, two blocks of 5 warmups and 21 measurements.
 
 | Rust, staged | A minus B | Four from one pair | Four independent |
 |---|---:|---:|---:|
-| Fast | **8.47** (8.22–9.00) | **9.96** (9.56–10.69) | 33.65 (33.20–58.01) |
-| Verified | **14.55** (14.17–32.29) | **15.91** (15.63–17.34) | 58.26 (57.61–80.31) |
+| Fast | **8.30** (7.87–28.63) | **9.58** (9.32–10.57) | 32.64 (31.78–34.39) |
+| Verified | **14.36** (13.92–15.15) | **15.71** (15.28–16.41) | 57.20 (56.29–65.10) |
 
 Run `profile::prepared_totals` with the locked research corpus.
 Both modes produced identical active outputs. All four passed the
@@ -26,7 +26,7 @@ region probes found no far mismatches and **14 of 780 near**. The
 [original order](#try-quality-ranked-ears-on-a-complete-pair) had
 16 near. These are sampled checks, not a containment guarantee.
 CGAL still wins this subtraction. See the
-[staged and caller shader comparison](#make-ranked-diagonals-the-default)
+[boundary ordering results](#ship-boundary-ranks-on-the-first-walk)
 for the equivalent WESL features and coverage.
 
 ## CPU controls
@@ -2281,7 +2281,8 @@ records from the original algorithm, including the four selections.
 Choose `BooleanOptions.triangulation` once for a reusable pair.
 In WESL enable `ranked_ears` together with `path_split` and
 `deferred_quality`. The shipped Rust pipelines also use
-`packed_split` and `fine_cut_ranges`. Keep
+`packed_split` and `fine_cut_ranges`. Subsequent builds also use
+[`boundary_order`](#order-points-on-individual-source-edges). Keep
 `BooleanTriangulation::Lexicographic` for repeatable comparisons
 with older builds. The lower-level strict and selection refinement
 entry points retain that order. Historical starting-point controls
@@ -2561,3 +2562,50 @@ Separated Fast changed from 2.60 to 2.70 then 2.71 to 2.61.
 The split in the separated case stayed within 0.01 ms throughout.
 Use the simpler unified boundary order for ranked triangulation.
 It adds no caller storage and keeps the original fallbacks.
+
+## Ship boundary ranks on the first walk
+
+Enable `boundary_order` for both Rust ranked variants and the
+[fused and retained examples](boolean_dispatch.md). As in the
+CGAL halfedge, Manifold crossing and Trueform edge-order studies,
+a point only enters a boundary chain on its own edge. Sort the
+union of those chains once per face, then scan it in the direction
+of each original edge. No change to the ABI, storage or geometry.
+General arrangements and recovery still build the full order.
+
+In `stage_batches`, Fast went from 346 ms for the original
+lexicographic order to 319 ms for the public ranked order in
+compact storage. Wide changed from 413 to 375 ms. Verified went
+from 943 to 828 ms compact and 1,163 to 1,109 ms wide. Each is
+the sum of the means for two orders of the 17 batches. The
+independent checks on all four outputs gave the same totals as
+[the earlier complete pair](#try-quality-ranked-ears-on-a-complete-pair).
+Forced refusals after filling all 53 children of face 571 still
+reproduced all four original results. The 144-row compact singleton
+and the 32 box pairs also matched.
+
+`archive_first`, 16 samples, wide, 256 lanes, milliseconds.
+The archive stores only the replacement rows for later selections.
+The dense pair retains all rows and their side labels.
+
+| Fused | Fast one | Four | Verified one | Four |
+|---|---:|---:|---:|---:|
+| Dense | 8.39 (8.26–8.66) | 9.34 | 15.44 (15.17–46.51) | 16.34 |
+| Archive | 8.74 (8.55–9.16) | 9.62 | 15.73 (15.53–29.84) | 16.59 |
+
+For the [42-sample public measurements](#prepared-boolean-results),
+the two Fast subtraction blocks took 8.34 and 8.21 ms. Verified
+took 14.32 and 14.37 ms. With all points ranked, the preceding
+public build took 8.47 and 14.55 ms overall, and 9.96 and 15.91
+for all four. The fixed-kernel comparisons above isolate the sort.
+Run-to-run differences include changes in scheduling and clock speed.
+For instance, a separate 16-trial `stage_cost` comparison during
+the same test suite gave 8.73 vs 13.62 ms Fast and 15.11 vs 20.09 ms
+Verified for ranked vs lexicographic diagonals.
+
+A second 42-sample run gave 8.32 ms Fast (7.81–8.95) and 14.40 ms
+Verified (14.03–15.46), or 9.58 and 15.74 ms for the four selections.
+Four independent calls took 32.77 and 57.64 ms. In the accompanying
+eight-trial `boundary_cost` run, GPU splitting dropped from 3.58 to
+3.10 ms Fast and from 3.42 to 3.16 ms Verified. The quadrilateral
+audit and forced tie cases also passed with boundary ordering enabled.

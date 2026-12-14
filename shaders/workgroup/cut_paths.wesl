@@ -8,7 +8,7 @@ import super::repair_index::{Index,insert,erase,lookup};
 @if(bench_trial_index && !bench_paths_only)
 import super::arrangement::{arrange_grid,repair,emit};
 import super::rational::projected_turn;
-@if(bench_edge_order)
+@if(boundary_order)
 import super::arrangement::order_subset;
 @if(bench_repair_capture)
 import super::repair_probe::{begin_repair,observe,flip_step};
@@ -18,7 +18,7 @@ import super::chord_probe::{begin_record,record_query};
 import super::rational::short_turn;
 @if(bench_half_visibility) enable f16;
 
-@if((bench_edge_order && ((!ranked_ears && (!bench_ear_retry || !bench_first_only)) || bench_chord_capture || bench_full_repair)) || ((bench_edge_audit || bench_edge_lists) && !bench_edge_order))
+@if((boundary_order && ((!ranked_ears && (!bench_ear_retry || !bench_first_only)) || bench_chord_capture || bench_full_repair)) || ((bench_edge_audit || bench_edge_lists) && !boundary_order))
 const_assert false;
 
 struct Cell {
@@ -495,16 +495,16 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
             @if(bench_edge_lists) {edge_points[firstTrailingBit(mask^7u)] |= 1u << i;}
         }
     }
-    @if(!bench_edge_order) let ordered=n;
-    @if(!bench_edge_order) if boundary == 7u || !order_points(p,g,grid) { return false; }
+    @if(!boundary_order) let ordered=n;
+    @if(!boundary_order) if boundary == 7u || !order_points(p,g,grid) { return false; }
     // materialize already rejected rounded coincidences. Identical
     // exact points could not have survived with different rounding.
     // A retry with the original diagonals needs all interior ranks.
-    @if(bench_edge_order)
+    @if(boundary_order)
     let ordered=select(countOneBits(boundary),n,(*p).original_order);
     @if(bench_edge_lists)
     if boundary==7u || ((*p).original_order && !order_points(p,g,grid)) {return false;}
-    @if(bench_edge_order && !bench_edge_lists)
+    @if(boundary_order && !bench_edge_lists)
     if boundary==7u || !order_subset(p,g,grid,select(boundary,0xffffffffu,(*p).original_order)) {return false;}
     @if(bench_chord_capture) { begin_record(p,g,grid,axis); }
     var forward: array<u32,VERTICES>;

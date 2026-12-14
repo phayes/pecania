@@ -264,6 +264,7 @@ fn main() {
                 "path_split",
                 "fine_cut_ranges",
                 "ranked_ears",
+                "boundary_order",
             ],
         ),
         (
@@ -275,6 +276,7 @@ fn main() {
                 "path_split",
                 "fine_cut_ranges",
                 "ranked_ears",
+                "boundary_order",
                 "wide_split",
             ],
         ),
