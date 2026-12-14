@@ -69,6 +69,84 @@ fn check_output(
 #[test]
 #[ignore = "strict Metal, directed cells and original vertices, without full verification"]
 fn original_components() {
+    compare_selected("EARLY_TOTAL", &[]);
+}
+
+#[test]
+#[ignore = "strict Metal, quality order on the selected cells"]
+fn ear_priority() {
+    compare_selected("EARLY_PRIORITY", &["bench_cell_ears"]);
+}
+
+#[test]
+#[ignore = "strict Metal, cyclic order on the selected cells"]
+fn ear_first() {
+    compare_selected("EARLY_FIRST", &["bench_cell_ears", "bench_first_ear"]);
+}
+
+#[test]
+#[ignore = "strict Metal, score both triangles of the final quadrilateral"]
+fn ear_quad() {
+    compare_selected("EARLY_QUAD", &["bench_cell_ears", "bench_ear_both"]);
+}
+
+#[test]
+#[ignore = "strict Metal, skipping repair must expose collapsed children"]
+fn ear_no_repair() {
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    let lab = device();
+    let layout = SplitLayout::Wide;
+    let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
+    let jobs = [PairJob::new(0, 1, 1, 1)];
+    let src = prepare(&lab, &shapes, &jobs);
+    for (flags, witness) in [
+        (&["bench_lex_split"][..], 515),
+        (&["bench_cell_ears", "bench_lex_split"][..], 415),
+    ] {
+        let kernel = selected(&lab, layout, flags);
+        let pair = Pair::new(&lab, &src, &jobs, layout);
+        let mut e = lab.d.create_command_encoder(&Default::default());
+        let out = pair.encode(&lab, &kernel, &mut e, Op::Difference, 4096, None);
+        let raw = app::finish(&lab.d, &lab.q, e, &[&out.reports, &out.counts]);
+        assert_eq!(
+            [raw[4], raw[20], raw[27], raw[28], raw[36], raw[53]],
+            [2, 6, witness, 4, 2, 4]
+        );
+        assert_eq!(&raw[RESULT..], &[0, 0]);
+    }
+    // Force a stored child failure on every pass of the dense face.
+    // The final row records the number of attempts, even on refusal.
+    let flags = [RETRY, &["bench_ear_exhaust"]].concat();
+    let kernel = selected(&lab, layout, &flags);
+    let pair = Pair::new(&lab, &src, &jobs, layout);
+    let mut e = lab.d.create_command_encoder(&Default::default());
+    let out = pair.encode(&lab, &kernel, &mut e, Op::Difference, 4096, None);
+    let raw = app::finish(
+        &lab.d,
+        &lab.q,
+        e,
+        &[&out.reports, &out.counts, &pair.bindings[8]],
+    );
+    assert_eq!([raw[20], raw[27], raw[28], raw[53]], [6, 571, 4, 4]);
+    assert_eq!(&raw[RESULT..RESULT + 2], &[0, 0]);
+    let end = RESULT + 2 + 572 * layout.face_bytes() as usize / 4;
+    assert_eq!(&raw[end - 3..end], &[0, 4, 4]);
+}
+
+fn selected(lab: &Lab, layout: SplitLayout, flags: &[&str]) -> Kernels {
+    let features = [
+        &["bench_survivors", "bench_first_only", "bench_paths_only"][..],
+        flags,
+    ]
+    .concat();
+    Kernels::with_features(lab, layout, true, 256, &features)
+}
+
+fn compare_selected(tag: &str, flags: &[&str]) {
     let Some(root) = std::env::var_os("MOPMESH_CORPUS")
         .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
     else {
@@ -81,13 +159,7 @@ fn original_components() {
     let src = prepare(&lab, &shapes, &jobs);
     let cap = 4096;
     let full = Kernels::new(&lab, layout, true, 256);
-    let early = Kernels::with_features(
-        &lab,
-        layout,
-        true,
-        256,
-        &["bench_survivors", "bench_first_only", "bench_paths_only"],
-    );
+    let early = selected(&lab, layout, flags);
     let run = |prune: bool, op: Op, audit: bool| {
         let start = Instant::now();
         let pair = Pair::new(&lab, &src, &jobs, layout);
@@ -155,7 +227,7 @@ fn original_components() {
             let (ms, report, _) = run(prune, OPS[i / 2], false);
             assert_eq!(report, reference[i / 2]);
             if round % 10 >= 2 {
-                println!("EARLY_TOTAL,{prune},{:?},{round},{ms:.6}", OPS[i / 2]);
+                println!("{tag},{prune},{:?},{round},{ms:.6}", OPS[i / 2]);
             }
         }
     }
@@ -260,6 +332,36 @@ fn diagnostics(lab: &Lab, out: &Output, n: u32, cap: u32) -> Vec<MeshCheckReport
 #[test]
 #[ignore = "strict Metal, selective construction and final mesh checks for every attempted placement"]
 fn early_batches() {
+    selected_batches("EARLY_BATCH", &[]);
+}
+
+#[test]
+#[ignore = "strict Metal, ear clipping quality and contact outcomes at each placement"]
+fn ear_batches() {
+    selected_batches("EAR_PRIORITY_BATCH", &["bench_cell_ears"]);
+}
+
+#[test]
+#[ignore = "strict Metal, score the remaining quadrilateral across the corpus"]
+fn ear_quad_batches() {
+    selected_batches("EAR_QUAD_BATCH", &["bench_cell_ears", "bench_ear_both"]);
+}
+
+const RETRY: &[&str] = &["bench_cell_ears", "bench_ear_both", "bench_ear_retry"];
+
+#[test]
+#[ignore = "strict Metal, retry stored-coordinate failures in the original order"]
+fn ear_recovery() {
+    compare_selected("EARLY_RETRY", RETRY);
+}
+
+#[test]
+#[ignore = "strict Metal, check recovery at each precision refusal"]
+fn ear_recovery_batches() {
+    selected_batches("EAR_RETRY_BATCH", RETRY);
+}
+
+fn selected_batches(tag: &str, flags: &[&str]) {
     use super::super::super::super::differences::{corpus_cases, for_batches};
     if std::env::var_os("MOPMESH_CORPUS").is_none() {
         return;
@@ -267,13 +369,10 @@ fn early_batches() {
     let cases = corpus_cases();
     let lab = device();
     for layout in [SplitLayout::Compact, SplitLayout::Wide] {
-        let early = Kernels::with_features(
-            &lab,
-            layout,
-            true,
-            256,
-            &["bench_survivors", "bench_first_only", "bench_paths_only"],
-        );
+        let early = selected(&lab, layout, flags);
+        let original = flags
+            .contains(&"bench_ear_retry")
+            .then(|| selected(&lab, layout, &[]));
         let full = Kernels::new(&lab, layout, true, 256);
         let mut summary = [[0u32; 10]; 4];
         let stride = layout.face_bytes() as usize / 4;
@@ -285,6 +384,11 @@ fn early_batches() {
             let test = Pair::new(&lab, &src, &jobs, layout);
             let mut saved = None;
             for (k, op) in OPS.into_iter().enumerate() {
+                let control = original.as_ref().map(|kernel| {
+                    let mut e = lab.d.create_command_encoder(&Default::default());
+                    let c = test.encode(&lab, kernel, &mut e, op, cap, None);
+                    app::finish(&lab.d, &lab.q, e, &[&c.reports])
+                });
                 let mut e = lab.d.create_command_encoder(&Default::default());
                 let a = dense.encode(&lab, &full, &mut e, op, cap, saved.as_ref());
                 let b = test.encode(&lab, &early, &mut e, op, cap, None);
@@ -308,9 +412,35 @@ fn early_batches() {
                     assert_ne!(r[36], 1);
                     let ok = r[53] == 2;
                     let admitted = d[53] == 2;
+                    if let Some(previous) = &control {
+                        let prior = &previous[RESULT * i..][..RESULT];
+                        assert_eq!(&prior[..4], &jobs[i].words());
+                        if admitted {
+                            assert_eq!(ok, prior[53] == 2, "{layout:?} {op:?} {}", chunk[i].0);
+                        }
+                    }
+                    if layout == SplitLayout::Wide
+                        && chunk[i].0 == "holder,grille,3,y"
+                        && matches!(op, Op::Union | Op::ReverseDifference)
+                    {
+                        assert!(admitted);
+                        if flags.contains(&"bench_cell_ears") && !flags.contains(&"bench_ear_retry")
+                        {
+                            assert!(!ok);
+                            assert_eq!([r[20], r[27], r[28]], [6, 1020, 4]);
+                        } else {
+                            assert!(ok);
+                        }
+                    }
                     let stats = &mut summary[k];
                     stats[usize::from(ok) + 2 * usize::from(admitted)] += 1;
                     if !ok {
+                        if admitted {
+                            println!(
+                                "EARLY_REFUSAL,{tag},{layout:?},{id},{op:?},{i},{},{},{},{},{}",
+                                r[20], r[27], r[28], r[53], chunk[i].0
+                            );
+                        }
                         assert_eq!(&counts[i * 2..][..2], &[0, 0]);
                         continue;
                     }
@@ -368,7 +498,7 @@ fn early_batches() {
                     );
                 }
             }
-            println!("EARLY_BATCH,{layout:?},{id},{boxes},{summary:?}");
+            println!("{tag},{layout:?},{id},{boxes},{summary:?}");
         });
         for s in summary {
             // Refuse any loss of a previously positive verdict.

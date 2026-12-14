@@ -1349,3 +1349,91 @@ and all distant probes passed on the locked pair. The earlier
 near-boundary disagreement remains. Fast is 3.45 times the fastest
 CGAL difference on this run. The 7.60 ms split alone exceeds the
 entire CPU target.
+
+## Ear order for the first operation
+
+Follow the [Manifold study](boolean_manifold_study.md#what-went-wrong-with-the-first-triangulation)
+on positive ears. Use the local projected domain of the [CGAL
+study](boolean_corefinement_study.md) and, as in the [Trueform
+study](boolean_trueform_study.md), change only the local region after
+each edit. Keep this comparison inside the single-selection experiment.
+The diagonals can differ. These are no longer the canonical stored rows
+for a reusable pair.
+
+A tip must be strictly convex. Reject it if any other live vertex
+is in or on the proposed triangle. Exclude vertices outside the
+preview box expanded by two cells. Resolve every remaining sign with
+the existing certified filter and exact fallback. Track tips by
+ring position in a bit mask. Only the two neighbors can change shape
+after a clip. If another vertex blocks the ear, remember the tip in
+that vertex's mask. Wake it on removal of the blocker. A stale entry
+can only cause another test. Each outer iteration removes a corner or
+refuses. Each attempt within it clears one bit.
+
+Compare the lowest available ring index, maximum signed double area
+divided by longest squared edge, and the same priority with the last
+quadrilateral scored by its worse child. Use the two independently
+scaled preview axes in the score. No score certifies an orientation.
+Keep the original stored-coordinate checks and repair failed patches.
+With repair disabled, A minus B failed precision at row 515 in the
+original order and 415 in priority order. `ear_no_repair` pins both
+refusals and checks that no counts were published.
+
+`profile::fusion::early` times one fresh wide operation at 256 lanes.
+Use two blocks of eight after two warmups each, alternating with the
+dense Fast control, then reversing the order. No preparation,
+independent checks or retries in the interval. Millisecond medians
+from the second run, with subtraction ranges.
+
+| Order | A minus B | B minus A | Intersection | Union |
+|---|---:|---:|---:|---:|
+| Original early selection | 7.95 (7.46–9.20) | 7.39 | 7.43 | 7.88 |
+| First available | 7.31 (6.80–8.08) | 6.48 | 6.71 | 7.10 |
+| Priority | 6.81 (6.48–7.40) | 5.94 | 5.93 | 6.77 |
+| Priority and both final children | 5.89 (5.54–6.58) | 5.63 | 5.56 | 6.01 |
+
+First-run A minus B medians for the three ear orders were 7.04,
+6.57 and 5.82 ms. The priority-only intersection had one 54.60 ms
+outlier in the second run. All four outputs on each path passed
+the seven checks, independent contact tests and distant probes.
+Near-boundary disagreements were 12, 11 and 14 of 780 respectively
+against 15 for the original early selection. Do not infer a change
+in precision guarantees.
+
+Across the 134 placements, priority alone emitted 304 compact and
+370 wide results, of which 203 and 231 passed all seven checks. All
+240 other outputs failed quality alone. Of the 12 outputs the dense
+Fast path refused, every one failed quality. Compared with the earlier
+single-operation experiment, two additional wide refusals in batch
+15 job 0 were precision failures on row 1020, for union and B minus A.
+
+Scoring both final children repeated at 5.85 ms and produced the same
+aggregate results and refusal set on both layouts. The two additional
+failures came from `holder,grille,3,y`. Test a bounded local retry
+on each failed stored-coordinate check after repair. Reuse immutable
+corners, projection and directed constraints. Clear the three-corner
+votes, graph and triangles, rebuild using the original order and allow
+the usual repair on those diagonals. A second failure ends the attempt.
+This does not recover unsupported cell types.
+
+The retry recovered both holder–grille outputs. Their frame quality
+still failed. Among the cases the complete Fast path accepted, the
+148 (layout, placement, operation) refusals now matched the original
+early path individually. Of 676 emitted meshes, 434 passed all checks
+and 242 failed quality alone. There were no unresolved checks. All 32
+small box jobs passed separately. First retry timings were 6.19 ms
+for A minus B (5.87–6.63), 5.90 for B minus A, 5.77 for intersection
+and 6.41 for union. The `ear_recovery_batches` and `ear_quad_batches`
+tests compare against the complete selection and pin the precision
+witness with and without the retry.
+
+Keep this path experimental. It still needs every component seeded,
+only supports transverse cuts, and neither verifies the resulting
+links nor proves embedding. The full Fast and Verified paths keep
+their original diagonals.
+
+For the recovery comparison, run the earlier selection on the same
+slot first and assert its success bit individually wherever full Fast
+succeeds. A forced bad stored turn on each of the four attempts on the
+31-corner face must leave a precision refusal on face 571, an empty
+row and two zero output counts.

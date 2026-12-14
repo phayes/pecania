@@ -266,6 +266,123 @@ fn fill(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<function,TurnG
     return top == 0u;
 }
 
+// Operation-specific experiment. An ear is a consecutive triple
+// with a strict turn and no other active vertex in the closed
+// triangle. Crossings and vertices on the diagonal must not slip
+// through an approximate priority. Only turn() decides the signs.
+@if((bench_first_ear && bench_ear_both) || ((bench_first_ear || bench_ear_both) && !bench_cell_ears))
+const_assert false;
+
+@if(bench_cell_ears && (!bench_first_only || bench_fine_turns))
+const_assert false;
+
+@if(bench_cell_ears)
+fn before(bits: u32,i: u32) -> u32 {
+    let below = bits & ((1u << i)-1u);
+    return firstLeadingBit(select(bits,below,below != 0u));
+}
+
+@if(bench_cell_ears)
+fn blocker(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>,
+           cell: ptr<function,Cell>, a: u32, b: u32, c: u32, others: u32) -> u32 {
+    let x = preview(grid,a);
+    let y = preview(grid,b);
+    let z = preview(grid,c);
+    let low = min(x,min(y,z))-vec2i(2i);
+    let high = max(x,max(y,z))+vec2i(2i);
+    var rest = others;
+    while rest != 0u {
+        let i = firstTrailingBit(rest);
+        rest &= rest-1u;
+        let v = (*cell).ring[i];
+        let q = preview(grid,v);
+        if any(q < low) || any(q > high) { continue; }
+        if turn(p,grid,cell,c,a,v) >= 0i && turn(p,grid,cell,a,b,v) >= 0i &&
+           turn(p,grid,cell,b,c,v) >= 0i { return i; }
+    }
+    return 32u;
+}
+
+@if(bench_cell_ears && !bench_first_ear)
+fn ear_priority(grid: ptr<function,TurnGrid>, cell: ptr<function,Cell>,
+                a: u32,b: u32,c: u32) -> f32 {
+    let x = preview(grid,(*cell).ring[a]);
+    let u = preview(grid,(*cell).ring[b])-x;
+    let v = preview(grid,(*cell).ring[c])-x;
+    let d = (u.x*v.y-u.y*v.x)*(*cell).sign;
+    let span = max(dot(u,u),max(dot(v,v),dot(u-v,u-v)));
+    return f32(d)/f32(max(span,1i));
+}
+
+@if(bench_cell_ears)
+fn fill_ears(p: ptr<function,Patch>, grid: ptr<function,TurnGrid>,
+             cell: ptr<function,Cell>, size: u32) -> bool {
+    var bits = 0xffffffffu >> (32u-size);
+    // Rank with projected preview cells. Both dimensions fit in
+    // [0,32767]. Scores may be tied or inaccurate without changing
+    // the acceptance criteria. A negative score only delays a tip.
+    var priorities: array<f32,VERTICES>;
+    var wake: array<u32,VERTICES>;
+    var ready = 0u;
+    var dirty = bits;
+    for (var count = size; count > 3u; count--) {
+        @if(bench_ear_both) if count == 4u { dirty = bits; }
+        dirty &= bits;
+        ready |= dirty;
+        @if(!bench_first_ear)
+        while dirty != 0u {
+            let i = firstTrailingBit(dirty);
+            dirty &= dirty-1u;
+            let a = before(bits,i);
+            let c = after(bits,i);
+            priorities[i] = ear_priority(grid,cell,a,i,c);
+            @if(bench_ear_both) if count == 4u {
+                priorities[i] = min(priorities[i],ear_priority(grid,cell,a,c,after(bits,c)));
+            }
+        }
+        var found = false;
+        while ready != 0u {
+            var tip = firstTrailingBit(ready);
+            @if(!bench_first_ear) {
+                var rest = ready & (ready-1u);
+                while rest != 0u {
+                    let j = firstTrailingBit(rest);
+                    rest &= rest-1u;
+                    if priorities[j] > priorities[tip] { tip = j; }
+                }
+            }
+            let flag = 1u << tip;
+            ready &= ~flag;
+            let left = before(bits,tip);
+            let right = after(bits,tip);
+            let a = (*cell).ring[left];
+            let b = (*cell).ring[tip];
+            let c = (*cell).ring[right];
+            if turn(p,grid,cell,a,b,c) <= 0i { continue; }
+            let near = (1u << left) | (1u << right);
+            let stopped = blocker(p,grid,cell,a,b,c,bits & ~(near | flag));
+            if stopped < 32u {
+                wake[stopped] |= flag;
+                continue;
+            }
+            if !append(cell,a,b,c) { return false; }
+            bits &= ~flag;
+            // A retained blocker still rules out this same ear.
+            // Recheck the two changed triples and any tips whose
+            // blocker disappeared. Stale notifications are harmless.
+            dirty = near | wake[tip];
+            found = true;
+            break;
+        }
+        if !found { return false; }
+    }
+    let i = firstTrailingBit(bits);
+    let a = (*cell).ring[i];
+    let b = (*cell).ring[after(bits,i)];
+    let c = (*cell).ring[before(bits,i)];
+    return turn(p,grid,cell,a,b,c) > 0i && append(cell,a,b,c);
+}
+
 // Build the boundary in parent winding, then consume each directed
 // boundary edge exactly once. A terminal entered from the boundary
 // continues along its constraint. One entered from a cut turns onto
@@ -356,7 +473,16 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
                 continue;
             }
         }
-        if size < 3u || !fill(p,g,grid,&cell,size) { return false; }
+        if size < 3u { return false; }
+        @if(bench_cell_ears && !bench_ear_retry)
+        if !fill_ears(p,grid,&cell,size) { return false; }
+        @if(bench_ear_retry) {
+            if (*p).original_order {
+                if !fill(p,g,grid,&cell,size) { return false; }
+            } else if !fill_ears(p,grid,&cell,size) { return false; }
+        }
+        @if(!bench_cell_ears)
+        if !fill(p,g,grid,&cell,size) { return false; }
     }
     @if(bench_survivors)
     if open != 0u || cell.count == 0u || cell.count+skipped != expected { return false; }

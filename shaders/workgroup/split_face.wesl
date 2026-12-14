@@ -25,6 +25,12 @@ import super::arrangement::{WIDE_VERTICES,WIDE_PIECES};
 @if(bench_retile)
 import super::retile::retile;
 
+@if(bench_ear_exhaust && !bench_ear_retry)
+const_assert false;
+
+@if(bench_ear_retry && (!bench_cell_ears || bench_lex_split || bench_retile || !deferred_quality))
+const_assert false;
+
 @if(bench_survivors && (!bench_paths_only || !path_split || bench_general_events))
 const_assert false;
 
@@ -394,9 +400,12 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         for (var k = 0u; k < p.n; k++) { out.reserved ^= g.edges[k] ^ g.left[VERTICES*k]; }
         return out;
     }
-    @if(!bench_retile) let attempts=2u;
+    @if(!bench_retile && !bench_ear_retry) let attempts=2u;
+    @if(bench_ear_retry) let attempts=4u;
     @if(bench_retile) let attempts=3u;
     for (var attempt = 0u; attempt < attempts; attempt++) {
+        @if(bench_ear_retry) let initial = attempt%2u == 0u;
+        @if(!bench_ear_retry) let initial = attempt == 0u;
         // Audit the walk even if it bailed, and the repair on retry.
         // Code 7 is distinct from every ordinary construction refusal.
         @if(bench_fine_audit) if cells.mismatch { return failed(7u); }
@@ -423,7 +432,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
                 reason = 4u;
                 // Preserve the usual repair schedule before relaxing shape.
                 @if(deferred_quality && !bench_lex_split)
-                let last = attempt != 0u || shared_cell || p.n < 5u;
+                let last = !initial || shared_cell || p.n < 5u;
                 @if(deferred_quality && bench_lex_split)
                 let last = true;
                 @if(deferred_quality)
@@ -461,6 +470,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
             }
             out.pieces[i] = v;
         }
+        @if(bench_ear_exhaust) if p.n == 31u { fault = 7u; }
         if fault == 0u {
             out.count = pieces.count;
             @if(bench_first_only) { out.reserved = p.labels; }
@@ -485,7 +495,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
             return out;
         }
         @if(!bench_lex_split)
-        if attempt == 0u && !shared_cell && p.n >= 5u {
+        if initial && !shared_cell && p.n >= 5u {
             var xyz: array<vec3f,VERTICES>;
             for (var i = 0u; i < p.n; i++) { xyz[i] = out.corners[i].position; }
             @if(path_split && !bench_full_repair) if ready {
@@ -501,7 +511,21 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
                 continue;
             }
         }
+        @if(bench_ear_retry)
+        if attempt == 1u {
+            // Both the first triangulation and its repair failed on
+            // stored positions. Retry only this face. Keep immutable
+            // corners, turns and input constraints. Rebuild all votes,
+            // ranks, repair state and child triangles from scratch.
+            p.labels = 0u;
+            p.original_order = true;
+            g = Graph();
+            direct = Pieces();
+            if !paths(&p,&g,&cells,axis,sign,&direct) { return failed(BAD_CONSTRAINT); }
+            continue;
+        }
         var rejected = precision_failure(fault);
+        @if(bench_ear_exhaust) { rejected.reserved = attempt+1u; }
         @if(bench_retile) {
             // A shared cell is excluded. Failure after successful
             // retiling is a distinct diagnostic invariant violation.
