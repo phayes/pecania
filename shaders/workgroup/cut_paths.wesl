@@ -8,6 +8,8 @@ import super::repair_index::{Index,insert,erase,lookup};
 @if(bench_trial_index && !bench_paths_only)
 import super::arrangement::{arrange_grid,repair,emit};
 import super::rational::projected_turn;
+@if(bench_repair_capture)
+import super::repair_probe::{begin_repair,observe,flip_step};
 @if(bench_chord_capture)
 import super::chord_probe::{begin_record,record_query};
 @if(bench_short_turns)
@@ -585,6 +587,7 @@ public fn repair_paths(p: ptr<function,Patch>, g: ptr<function,Graph>,
     var cell: Cell;
     cell.axis = axis;
     cell.sign = sign;
+    @if(bench_repair_capture) { begin_repair((*p).n,pieces); }
     @if(bench_trial_index) var index: Index;
     @if(bench_index_audit || bench_force_index) { (*g).repairs = 1u; }
     for (var id = 0u; id < (*pieces).count; id++) {
@@ -637,6 +640,7 @@ public fn repair_paths(p: ptr<function,Patch>, g: ptr<function,Graph>,
                     }
                     return;
                 }
+                @if(bench_repair_capture) { observe(i,j,a,b); }
                 if a == 0u || b == 0u || ((*p).required[i] & (1u << j)) != 0u { continue; }
                 let k = a & 31u;
                 let l = b & 31u;
@@ -655,6 +659,7 @@ public fn repair_paths(p: ptr<function,Patch>, g: ptr<function,Graph>,
                     insert(&index,first,vec3u(k,l,j));
                     insert(&index,second,vec3u(l,k,i));
                 }
+                @if(bench_repair_capture) { flip_step(); }
                 install(g,pieces,(a >> 5u)-1u,k,l,j);
                 install(g,pieces,(b >> 5u)-1u,l,k,i);
                 @if(bench_index_audit || bench_force_index) { (*g).repairs++; }

@@ -1767,3 +1767,92 @@ over 17 compact batches was 352 ms fused vs 342 ms staged in Fast, and
 1,021 vs 903 ms in Verified. The corresponding wide totals were 420 vs
 402 and 1,341 vs 1,164 ms. Reducing atomic traffic this way costs more
 than it saves on this device. Keep individual reservations by default.
+
+## One repair index per subgroup
+
+Manifold's clipped neighbors, CGAL's local edge flips and Trueform's
+queued cavity updates suggest keeping a small amount of mutable
+incidence next to the triangles. Here we isolate its placement and
+encoding from geometry and diagonal choice.
+
+`profile::chords::repair_owners` captures the actual directed
+requests and accepted flips after the path walk. The 187 affected
+faces must match the production split. Twelve repair traces contain
+1,006 queries and 224 flips. Face 571 contributes 202 queries and
+46 flips. A CPU walk reconstructs each answer from current triangle
+incidence, checks both orientations and the complete pair of mask
+words, and compares the final triangles with production up to cyclic
+rotation and order. Every measured pass writes every directed result and
+triangle into poisoned output. An untimed audit also checks all pair and
+final vertex masks. Unused output must stay poisoned.
+
+One private control assigns one face per invocation. In the subgroup
+variants each of 32 lanes owns either a row of 32 directed records
+or two membership words, plus two triangle slots. Lanes fetch the
+two endpoint rows or masks by shuffle, or publish masks in ordinary
+workgroup scratch with barriers before and after publishing. Each
+flip is broadcast before the next query. Rank comes from a subgroup scan.
+The harness requires eight 32-lane subgroups. Padded subgroups stay
+in the loop and never access a missing slot. Longest traces go first.
+One, three and eight slots take 12, four and two rounds respectively
+for all faces. Including padding and inactive subgroups, they execute
+8,048, 3,216 and 2,032 subgroup query iterations for 1,006 live queries.
+No reservations, retries or exact signs are needed during replay.
+
+The logical shared index per face is 4,096 bytes for full rows or
+256 bytes for masks. The latter use 64 ordinary scratch words per
+slot in the scratch variant. Its configured arena sizes are 256, 256
+and 512 words including the 256-word minimum. With only 511 words for
+eight slots the entire output remains poisoned. No compiler allocation,
+spill or occupancy counters are available through the timing harness.
+
+The initial prototype derived the diagnostic masks in every timed trial
+and published all scratch words before each query. GPU timestamp medians
+in ms follow. Each cell shows two independent runs, each with 16
+measurements after warmup in rotating and reversed orders.
+Absolute times varied substantially. Compare layouts within a column
+and run.
+
+| Incidence | Face 571 | All 12 repairs |
+|---|---:|---:|
+| Private table | 1.275 / 0.513 | 0.842 / 0.472 |
+| Private masks | 0.734 / 0.232 | 0.620 / 0.302 |
+| Shared table, one slot | 0.579 / 0.184 | 1.730 / 0.882 |
+| Shared table, three | 0.578 / 0.184 | 0.759 / 0.361 |
+| Shared table, eight | 0.578 / 0.184 | 0.471 / 0.236 |
+| Mask shuffle, one | 0.650 / 0.203 | 2.007 / 0.986 |
+| Mask shuffle, three | 0.648 / 0.203 | 0.797 / 0.405 |
+| Mask shuffle, eight | 0.650 / 0.203 | 0.518 / 0.261 |
+| Mask scratch, one | 0.701 / 0.220 | 2.475 / 1.056 |
+| Mask scratch, three | 0.701 / 0.221 | 0.865 / 0.440 |
+| Mask scratch, eight | 0.705 / 0.222 | 0.574 / 0.293 |
+
+The full shared table with eight slots led both runs. The final
+diagnostic mask costs an extra 32 entries per vertex for tables,
+so private and shared table controls include a serial or distributed
+scan respectively. This cost favored sharing. Remove mask conversion from
+the timed path, retaining it in the audit. For scratch, precompute a
+uniform publication schedule from the frozen decisions. Publish before
+the first query and whenever any slot has a new mask to read. One bit
+per query controls the barriers for all eight groups. A barrier and
+uniform load synchronize the schedule every 32 queries. This gives scratch
+the benefit of knowing the flips in advance, unavailable in a live walk.
+
+| Revised replay | Face 571 | All 12 repairs |
+|---|---:|---:|
+| Private table | 0.411 / 0.422 | 0.268 / 0.166 |
+| Private masks | 0.695 / 0.695 | 0.473 / 0.328 |
+| Shared table, one | 0.553 / 0.553 | 1.322 / 0.811 |
+| Shared table, three | 0.554 / 0.554 | 0.546 / 0.432 |
+| Shared table, eight | 0.554 / 0.553 | 0.363 / 0.254 |
+| Mask shuffle, one | 0.637 / 0.636 | 1.630 / 1.133 |
+| Mask shuffle, three | 0.636 / 0.636 | 0.654 / 0.520 |
+| Mask shuffle, eight | 0.636 / 0.635 | 0.426 / 0.299 |
+| Mask scratch, one | 0.653 / 0.653 | 1.676 / 1.306 |
+| Mask scratch, three | 0.654 / 0.655 | 0.687 / 0.545 |
+| Mask scratch, eight | 0.661 / 0.661 | 0.477 / 0.334 |
+
+The private table led both revised runs in both workloads. Timings
+include transcript writes and skip the geometric decision itself.
+These isolated results do not establish a wall-time gain for a complete
+Boolean. Keep production repair unchanged.

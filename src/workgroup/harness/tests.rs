@@ -1253,6 +1253,32 @@ pub(crate) fn link_test_shader(name: &str) -> String {
 }
 
 #[test]
+fn repair_owners_link_and_validate() {
+    for flags in [
+        &[][..],
+        &["subgroups"][..],
+        &["subgroups", "bench_shared_masks"][..],
+        &["bench_owner_table"][..],
+        &["subgroups", "bench_owner_table"][..],
+    ] {
+        for audit in [false, true] {
+            let mut opts = flags.to_vec();
+            if audit {
+                opts.push("bench_owner_audit");
+            }
+            let source = link_test_features("flat_repair_owners", &opts);
+            let module = naga::front::wgsl::parse_str(&source).unwrap();
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::SUBGROUP,
+            )
+            .validate(&module)
+            .unwrap();
+        }
+    }
+}
+
+#[test]
 fn chord_subgroups_link_and_validate() {
     for flags in [
         &["subgroups"][..],

@@ -1,5 +1,8 @@
 // Capture the actual chord sequence during the ordinary locked split.
+@if(bench_chord_capture)
 import mopmesh::workgroup::chord_probe::{capture_slot,captures};
+@if(bench_repair_capture)
+import mopmesh::workgroup::repair_probe::{capture_slot,captures};
 import mopmesh::workgroup::projection::SourceTriangle;
 import mopmesh::workgroup::prepared::FaceFeatures;
 import mopmesh::workgroup::intersection::TriangleCut;
@@ -24,6 +27,14 @@ fn capture(@builtin(local_invocation_index) i: u32) {
     captures[i].n = 0u;
     captures[i].count = 0u;
     let f = split_face(r.x,r.y,sources[r.z],features[r.z],reports[0],&pairs,&cuts);
+    @if(bench_repair_capture) {
+        // An unchanged row had no repair trace. Check it against the
+        // same production piece IDs before accepting that absence.
+        let pieces=captures[i].pieces;
+        captures[i].pieces=0u;
+        if pieces==0u { captures[i].n=f.vertices; }
+        else if pieces!=f.count { return; }
+    }
     if f.status != SPLIT_OK || f.vertices != captures[i].n || r.w >= arrayLength(&reference) { return; }
     if f.count != reference[r.w].count || f.vertices != reference[r.w].vertices { return; }
     for (var j=0u;j<f.count;j++) {

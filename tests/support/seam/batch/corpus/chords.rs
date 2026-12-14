@@ -27,7 +27,15 @@ struct Stream {
     dense: usize,
 }
 
-fn stream(lab: &Lab, root: &Path) -> Stream {
+struct Capture {
+    traces: wgpu::Buffer,
+    raw: Vec<u32>,
+    data: Vec<u32>,
+    tasks: Vec<[u32; 4]>,
+    stride: usize,
+}
+
+fn capture_split(lab: &Lab, root: &Path, repair: bool) -> Capture {
     let shapes = real(root, "teapot", [0.47, 0.043, -0.029]);
     let jobs = [PairJob::new(0, 1, 1, 1)];
     let ids = app::storage(&lab.d, "jobs", &jobs[0].words());
@@ -73,7 +81,8 @@ fn stream(lab: &Lab, root: &Path) -> Stream {
     assert_eq!(tasks.len(), 187);
     tasks.sort_by_key(|r| r[3] != 571);
     assert_eq!(tasks[0][3], 571);
-    let traces = app::storage(&lab.d, "polygon queries", &vec![0u32; tasks.len() * ROW]);
+    let width = if repair { REPAIR_ROW } else { ROW };
+    let traces = app::storage(&lab.d, "polygon queries", &vec![0u32; tasks.len() * width]);
     let faces = app::storage(&lab.d, "source rows", &tasks);
     let capture = kernel(
         lab,
@@ -83,7 +92,11 @@ fn stream(lab: &Lab, root: &Path) -> Stream {
             "path_split",
             "deferred_quality",
             "bench_paths_only",
-            "bench_chord_capture",
+            if repair {
+                "bench_repair_capture"
+            } else {
+                "bench_chord_capture"
+            },
         ],
         "capture",
     );
@@ -100,6 +113,23 @@ fn stream(lab: &Lab, root: &Path) -> Stream {
     let mut e = lab.d.create_command_encoder(&Default::default());
     pass.encode(&mut e, 1);
     let data = app::finish(&lab.d, &lab.q, e, &[&traces]);
+    Capture {
+        traces,
+        raw,
+        data,
+        tasks,
+        stride,
+    }
+}
+
+fn stream(lab: &Lab, root: &Path) -> Stream {
+    let Capture {
+        traces,
+        raw,
+        data,
+        tasks,
+        stride,
+    } = capture_split(lab, root, false);
     let mut ids = vec![];
     let mut clear = vec![];
     let mut dense = 0;
@@ -266,6 +296,244 @@ fn visibility() {
                     if round % 10 >= 2 {
                         println!("CHORD_TIME,{subset},{name},{round},{ms:.6}");
                     }
+                }
+            }
+        }
+    }
+}
+
+const REPAIR_ROW: usize = 64 + LIMIT * 4;
+const REPAIR_RESULTS: usize = 128 + LIMIT * 4;
+
+// Reconstruct each directed table from triangle incidence on the
+// CPU. Every final triangle must survive production's cyclic reorder.
+fn verify_repair(capture: &Capture, s: usize, results: &mut [u32]) -> usize {
+    let row = &capture.data[s * REPAIR_ROW..][..REPAIR_ROW];
+    let [n, pieces, count, flips]: [u32; 4] = row[..4].try_into().unwrap();
+    assert!((5..=32).contains(&n) && (1..=59).contains(&pieces));
+    assert!((1..=LIMIT).contains(&(count as usize)));
+    let unpack = |t: u32| [t & 31, (t >> 5) & 31, (t >> 10) & 31];
+    let encode = |[i, j, k]: [u32; 3]| i | (j << 5) | (k << 10);
+    let mut tris = row[4..][..pieces as usize]
+        .iter()
+        .copied()
+        .map(unpack)
+        .collect::<Vec<_>>();
+    for t in &tris {
+        assert!(t.iter().all(|&i| i < n));
+    }
+    let mut writes = 0;
+    for (q, &[edge, a, b, changed]) in row[64..]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .take(count as usize)
+        .enumerate()
+    {
+        let i = edge & 31;
+        let j = edge >> 5;
+        assert!(i < n && j < n && i != j && changed <= 1);
+        let mut expected = [0; 4];
+        for (id, t) in tris.iter().enumerate() {
+            if !t.contains(&i) || !t.contains(&j) {
+                continue;
+            }
+            let x = t.iter().position(|&v| v == i).unwrap();
+            let side = usize::from(t[(x + 1) % 3] != j);
+            assert_eq!(expected[side], 0);
+            expected[side] = ((id as u32 + 1) << 5) | t[(x + 2 - side) % 3];
+            expected[2 + id / 32] |= 1 << (id % 32);
+        }
+        assert_eq!([a, b], expected[..2], "trace {s} step {q}");
+        results[128 + 4 * q..][..4].copy_from_slice(&expected);
+        if changed == 1 {
+            assert!(a > 0 && b > 0);
+            let (k, l) = (a & 31, b & 31);
+            tris[(a >> 5) as usize - 1] = [k, l, j];
+            tris[(b >> 5) as usize - 1] = [l, k, i];
+            writes += 1;
+        }
+    }
+    assert_eq!(writes, flips);
+    results[..128].fill(0);
+    for (id, &tri) in tris.iter().enumerate() {
+        for v in tri {
+            results[4 * v as usize + id / 32] |= 1 << (id % 32);
+        }
+        results[4 * (id % 32) + 2 + id / 32] = encode(tri);
+    }
+    let canonical = |[i, j, k]: [u32; 3]| [i, j, k].min([j, k, i]).min([k, i, j]);
+    let mut ours = tris.into_iter().map(canonical).collect::<Vec<_>>();
+    let face = capture.tasks[s][3] as usize;
+    let production = &capture.raw[64 + capture.stride * face + 8 * 32..][..4 * pieces as usize];
+    let mut reference = production
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&[i, j, k, _]| canonical([i, j, k]))
+        .collect::<Vec<_>>();
+    ours.sort_unstable();
+    reference.sort_unstable();
+    assert_eq!(ours, reference, "production pieces for {face}");
+    flips as usize
+}
+
+#[test]
+#[ignore = "strict Metal, shared incidence on the original sequence of flips"]
+fn repair_owners() {
+    use workgroup::config::WorkgroupConfig;
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    let lab = fusion::subgroup_device();
+    let timer = Timer::new(&lab.d);
+    let capture = capture_split(&lab, Path::new(&root), true);
+    let mut active = vec![];
+    let mut total = 0u32;
+    for (s, row) in capture.data.as_chunks::<REPAIR_ROW>().0.iter().enumerate() {
+        let face = capture.tasks[s][3] as usize;
+        let end = 64 + capture.stride * (face + 1);
+        assert_eq!(row[..2], capture.raw[end - 4..end - 2], "face {face}");
+        if row[2] > 0 {
+            active.push(s as u32);
+            total += row[2];
+            println!(
+                "REPAIR_WORK,{face},{},{},{},{}",
+                row[0], row[1], row[2], row[3]
+            );
+        }
+    }
+    active.sort_by_key(|&i| std::cmp::Reverse(capture.data[i as usize * REPAIR_ROW + 2]));
+    assert_eq!(active.len(), 12);
+    assert!(active.contains(&0));
+    println!("REPAIR_STEPS,{total}");
+    let build = |name: &str, shared: bool, slots: u32, short: bool, audit: bool| {
+        let mut flags = vec![];
+        let mut config = WorkgroupConfig::linear(256);
+        if slots > 0 {
+            flags.push("subgroups");
+        }
+        if name == "table" {
+            flags.push("bench_owner_table");
+        }
+        if audit {
+            flags.push("bench_owner_audit");
+        }
+        if shared {
+            flags.push("bench_shared_masks");
+            config = config.with_scratch_words((slots * 64).max(256) - u32::from(short));
+        }
+        let src = app::shader_features(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shaders"),
+            "flat_repair_owners",
+            &flags,
+        );
+        let module = lab.d.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("repair index replay"),
+            source: wgpu::ShaderSource::Wgsl(src.into()),
+        });
+        app::Kernel::new(&lab.d, &module, "replay", Some(config))
+    };
+    let options = [
+        ("table", false, 0),
+        ("table", false, 1),
+        ("table", false, 3),
+        ("table", false, 8),
+        ("private", false, 0),
+        ("shuffle", false, 1),
+        ("shuffle", false, 3),
+        ("shuffle", false, 8),
+        ("scratch", true, 1),
+        ("scratch", true, 3),
+        ("scratch", true, 8),
+    ];
+    let kernels = options.map(|(tag, shared, slots)| {
+        (
+            tag,
+            slots,
+            build(tag, shared, slots, false, false),
+            build(tag, shared, slots, false, true),
+        )
+    });
+    for (tag, ids) in [("571", &[0][..]), ("all", active.as_slice())] {
+        let poison = vec![u32::MAX; ids.len() * REPAIR_RESULTS];
+        let mut expected = poison.clone();
+        let mut flips = 0;
+        for (&s, row) in ids.iter().zip(expected.as_chunks_mut::<REPAIR_RESULTS>().0) {
+            flips += verify_repair(&capture, s as usize, row);
+        }
+        assert_eq!(flips, if tag == "571" { 46 } else { 224 });
+        let out = app::storage(&lab.d, "checked repair trace", &poison);
+        let bind = |slots: u32, k: &app::Kernel| {
+            let mut input = vec![ids.len() as u32, slots];
+            input.extend_from_slice(ids);
+            // The replay can precompute the union of publication
+            // points for every slot in each workgroup round. A live
+            // algorithm would have to discover the flips online.
+            if slots > 0 {
+                let mut published = 0;
+                for round in ids.chunks(slots as usize) {
+                    let mut updates = [0u32; LIMIT / 32];
+                    updates[0] = 1;
+                    for &s in round {
+                        let row = &capture.data[s as usize * REPAIR_ROW..][..REPAIR_ROW];
+                        for q in 1..row[2] as usize {
+                            if row[64 + 4 * (q - 1) + 3] != 0 {
+                                updates[q / 32] |= 1 << (q % 32);
+                            }
+                        }
+                    }
+                    published += updates.iter().map(|x| x.count_ones()).sum::<u32>();
+                    input.extend_from_slice(&updates);
+                }
+                assert!(published > 0);
+            }
+            let plan = app::storage(&lab.d, "repair order", &input);
+            k.bind(&[(0, &capture.traces), (1, &plan), (2, &out)])
+        };
+        let passes = kernels
+            .each_ref()
+            .map(|(name, slots, k, _)| (*name, *slots, bind(*slots, k)));
+        let short = bind(8, &build("scratch", true, 8, true, false));
+        assert!(sample(&lab, &timer, &short, &[&out]).1 == poison);
+        for (name, slots, _, audit) in &kernels {
+            lab.q.write_buffer(&out, 0, bytemuck::cast_slice(&poison));
+            let pass = bind(*slots, audit);
+            let data = sample(&lab, &timer, &pass, &[&out]).1;
+            assert!(data == expected, "{tag} {name} {slots} full audit");
+        }
+        // Timed versions return every directed pair and triangle,
+        // omitting the extra membership reconstruction on tables.
+        for (&s, row) in ids.iter().zip(expected.as_chunks_mut::<REPAIR_RESULTS>().0) {
+            for owner in row[..128].as_chunks_mut::<4>().0 {
+                owner[..2].fill(0);
+            }
+            let count = capture.data[s as usize * REPAIR_ROW + 2] as usize;
+            for query in row[128..][..4 * count].as_chunks_mut::<4>().0 {
+                query[2..].fill(0);
+            }
+        }
+        for round in 0..20 {
+            for j in 0..passes.len() {
+                let i = (round + j) % passes.len();
+                let (name, slots, pass) =
+                    &passes[if round < 10 { i } else { passes.len() - 1 - i }];
+                lab.q.write_buffer(&out, 0, bytemuck::cast_slice(&poison));
+                let (ms, raw) = sample(&lab, &timer, pass, &[&out]);
+                assert_eq!(raw.len(), expected.len());
+                if let Some(i) = raw.iter().zip(&expected).position(|(a, b)| a != b) {
+                    panic!(
+                        "{tag} {name} {slots} record {} word {} got {} expected {}",
+                        i / REPAIR_RESULTS,
+                        i % REPAIR_RESULTS,
+                        raw[i],
+                        expected[i]
+                    );
+                }
+                if round % 10 >= 2 {
+                    println!("REPAIR_REPLAY,{tag},{name},{slots},{round},{ms:.6}");
                 }
             }
         }
