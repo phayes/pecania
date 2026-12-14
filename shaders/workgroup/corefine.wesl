@@ -31,7 +31,9 @@ import super::intersection::NO_CUT;
 // complement, the whole job or just queue setup. A partial split must
 // never be passed to verification.
 @if(bench_split_subset)
-fn skip_row(i: u32, subset: u32) -> bool {
+fn skip_row(i: u32, request: u32) -> bool {
+    @if(bench_ranked_cost) let subset=request & 0x87ffffffu;
+    @if(!bench_ranked_cost) let subset=request;
     return subset != 0u && ((i+1u == (subset & 0x7fffffffu)) == ((subset >> 31u) != 0u));
 }
 

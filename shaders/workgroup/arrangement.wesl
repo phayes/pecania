@@ -120,7 +120,7 @@ public struct Graph {
     rank: array<u32,VERTICES>,
     @if(!bench_old_graph) before: array<u32,VERTICES>,
     @if(bench_turn_audit) counts: vec2u,
-    @if(bench_split_cost) stop: u32,
+    @if(bench_split_cost || bench_ranked_cost) stop: u32,
     @if(bench_index_audit || bench_force_index) repairs: u32,
 }
 

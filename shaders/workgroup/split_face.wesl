@@ -415,8 +415,14 @@ public fn original_row(side: u32, t: SourceTriangle, f: FaceFeatures, units: vec
 // Internal to corefinement. All candidates for this face must have
 // their blocks marked by corefine() before using the indexed scan.
 // Use split_face() for an independent call without that index.
+@if(bench_ranked_cost && (!bench_split_subset || !path_split || !ranked_ears || bench_split_cost || fused_boolean || bench_team_ears))
+const_assert false;
+
 public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
                 r: PairReport, ids: Candidates, cuts: Cuts, blocks: u32) -> FaceSplit {
+    // This diagnostic always returns RESOURCE from corefine.
+    // The top bit of visits belongs to the row-complement selector.
+    @if(bench_ranked_cost) let stop=(r.visits>>27u)&15u;
     let grid = grid_face(t,r.units);
     if !grid.ok || any(f.vertices >= vec3u(EDGE_ID)) { return failed(BAD_CONSTRAINT); }
     var p: Patch;
@@ -431,6 +437,11 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     let gathered = collect(&p,side,face,r,ids,cuts,&shared_cell,blocks);
     if gathered != SPLIT_OK { return failed(gathered); }
     var out: FaceSplit;
+    @if(bench_ranked_cost) if stop==1u {
+        out.status=SPLIT_OK;
+        out.vertices=p.n;
+        return out;
+    }
     @if(bench_split_cost)
     if r.visits == 1u {
         out.status = SPLIT_OK;
@@ -444,6 +455,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     out.vertices = p.n;
     out.status = SPLIT_OK;
     @if(bench_split_cost) if r.visits == 2u { return out; }
+    @if(bench_ranked_cost) if stop==2u {return out;}
     if p.n == 3u {
         // Preserve source order and avoid wide predicates away from cuts.
         var flags = 0u;
@@ -480,11 +492,20 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     var cells: TurnGrid;
     @if(!bench_exact_turns)
     { turn_grid(&out,axis,&cells); }
+    @if(bench_ranked_cost) {
+        g.stop=stop;
+        if stop==3u {out.reserved=u32(cells.enabled);return out;}
+    }
     @if(path_split) var direct: Pieces;
     @if(ranked_ears)
     if !shared_cell {
         @if(bench_shared_trace) { out.reserved=3u; }
         if paths(&p,&g,&cells,axis,sign,&direct) {
+            @if(bench_ranked_cost) if stop>=4u && stop<=7u {
+                out.reserved=direct.count;
+                if stop==7u {out.pieces=direct.triangles;}
+                return out;
+            }
             @if(bench_shared_trace) { out.reserved=2u; }
             if checked_cells(&out,&direct,axis,sign) {
                 @if(bench_shared_trace) { out.reserved=1u; }
@@ -494,11 +515,13 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         } else {
             @if(bench_shared_trace) if p.original_order {out.reserved=5u;}
         }
+        @if(bench_ranked_cost) if stop!=0u {return out;}
         // The preview and the cut records are immutable. Clear every
         // partially constructed diagonal and triangle before retry.
         g=Graph();
         direct=Pieces();
     }
+    @if(bench_ranked_cost) if stop!=0u {return out;}
     @if(ranked_ears) let ready = p.original_order && paths(&p,&g,&cells,axis,sign,&direct);
     @if(path_split && !ranked_ears) let ready = !shared_cell && paths(&p,&g,&cells,axis,sign,&direct);
     // An audit disagreement must escape any fallback, including

@@ -2790,3 +2790,44 @@ accounting for more than the total difference of 812 vs 797 ms.
 In the last two compact batches the guard cost 2–4 ms per batch.
 Treat wide Verified as the promotion candidate. Keep a full-width
 control and check the production route separately.
+
+### Time the ranked split on the dense row and its complement
+
+`profile::ranked_stops` uses one compiled strict Metal shader, 256
+lanes, the ranked order, boundary ranks and the production cut mask.
+Bits 27–30 of the benchmark visit count select a stop. The high bit
+still selects the complement. The normal corefinement interface never
+sees these bits. The subset diagnostic always returns a resource
+refusal with both piece totals zero, even when every row runs to
+completion. Each stop checks unused rows against poison and checks
+the count on bunny row 571 (31 corners, 53 triangles). Reading a
+partial row is confined to this test.
+
+These are cumulative GPU medians in milliseconds for the bunny and
+teapot. Each run rotates all 36 combinations of stop and subset, with
+eight samples in each direction after warmup. All rows share the
+queue and the lane reductions. Rows removed from one subgroup can
+overlap other subgroups. Differences between stops include the work
+to expose the intermediate result and can be negative within noise.
+
+| Through | All | Only 571 | Except 571 | Empty |
+|---|---:|---:|---:|---:|
+| Gather cuts | .571 | .445 | .529 | .174 |
+| Materialize stored points | 1.070 | .884 | .895 | .174 |
+| Projection and grid | 1.123 | .937 | .950 | .174 |
+| Boundary successors | 1.241 | 1.025 | 1.097 | .174 |
+| Trace rings | 1.304 | 1.061 | 1.155 | .175 |
+| Clip ears and record triangles | 2.717 | 1.931 | 2.112 | .178 |
+| Emit ordered pieces | 2.792 | 1.980 | 2.155 | .174 |
+| Check first walk | 2.906 | 2.093 | 2.260 | .174 |
+| Include retries | 2.980 | 2.107 | 2.355 | .175 |
+
+The table is the second run. Its two direction medians on the whole
+split were 2.991 and 2.973. The first run overlapped a host build and
+varied more, at 3.095 and 3.612. It measured 3.286 overall, 2.422 for
+571 and 2.591 for the other rows. Both runs put the largest increase
+between tracing and completing the ears. Even without row 571 this
+step adds around a millisecond. Parallelizing only this row leaves
+the others on the critical path. The complete retry cost on the
+second run is small. Separating scratch might still speed up the
+first walk by reducing lane-local storage.

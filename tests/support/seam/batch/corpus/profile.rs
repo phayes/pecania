@@ -2158,3 +2158,113 @@ fn span_batches() {
         parallel::measure_batches(&[base, a, b, c, d], mode);
     }
 }
+
+// Stop at successive points in one compiled ranked split. The
+// returned report is deliberately unusable, even on a complete run.
+#[test]
+#[ignore = "strict Metal, time 571 and the full split with boundary order"]
+fn ranked_stops() {
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    let (d, q) = test_device(&[]);
+    let timer = Timer::new(&d);
+    let layout = SplitLayout::Wide;
+    let flags = &[
+        "width256",
+        "packed_split",
+        "fine_cut_ranges",
+        "path_split",
+        "ranked_ears",
+        "boundary_order",
+        "bench_split_subset",
+        "bench_ranked_cost",
+        "bench_shared_trace",
+    ];
+    let lab = Lab {
+        runtime: control(&d, layout, Mode::Fast, flags),
+        d,
+        q,
+    };
+    let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
+    let job = PairJob::new(0, 1, 1, 1);
+    let ids = app::storage(&lab.d, "job", &job.words());
+    let src = prepare(&lab, &shapes, &[job]);
+    let cuts = src.solid.intersections(&ids, 1, src.candidates).unwrap();
+    // The fixed benchmark slot is keyed by Lexicographic. Its replacement
+    // above compiles only the ranked first walk and production retry.
+    let split = cuts
+        .corefine_with_options(
+            src.slots,
+            BooleanOptions {
+                triangulation: BooleanTriangulation::Lexicographic,
+                effort: 0.,
+                layout: Some(layout),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut e = lab.d.create_command_encoder(&Default::default());
+    cuts.encode(&mut e);
+    assert_eq!(app::finish(&lab.d, &lab.q, e, &[cuts.reports()])[4], 2);
+    let cases = [
+        ("all", 0u32),
+        ("only", 572),
+        ("others", 0x8000_0000 | 572),
+        ("empty", 0x07ff_ffff),
+    ];
+    let stride = layout.face_bytes() as usize / 4;
+    for round in 0..18 {
+        for step in 0..36 {
+            let id = (step + round) % 36;
+            let id = if round < 9 { id } else { 35 - id };
+            let (name, subset) = cases[id % 4];
+            let stop = (id / 4) as u32;
+            let request = subset | (stop << 27);
+            if round == 0 {
+                lab.q
+                    .write_buffer(split.faces(), 0, &vec![0xff; split.faces().size() as usize]);
+            }
+            lab.q
+                .write_buffer(cuts.reports(), 44, bytemuck::bytes_of(&request));
+            let start = timer.start();
+            let mut e = lab.d.create_command_encoder(&Default::default());
+            let report = split.benchmark_split(&mut e);
+            let words = app::finish(&lab.d, &lab.q, e, &[report]);
+            let timing = timer.stop(&lab, start, true);
+            assert_eq!(words[4], 5);
+            assert_eq!(&words[9..11], &[0, 0]);
+            if round % 9 != 0 {
+                println!("RANK_STOP,{name},{stop},{round},{:.6}", timing.split);
+            }
+            if round == 0 {
+                let raw = read(&lab, &[split.faces()]);
+                for (i, row) in raw.chunks_exact(stride).enumerate() {
+                    let live = match name {
+                        "all" => true,
+                        "others" => i != 571,
+                        "only" => i == 571,
+                        _ => false,
+                    };
+                    if !live {
+                        assert!(row.iter().all(|&w| w == u32::MAX));
+                        continue;
+                    }
+                    assert_eq!(row[stride - 2], 1, "{name}, stop {stop}, row {i}");
+                    if i == 571 {
+                        assert_eq!(row[stride - 4], 31);
+                        if (5..=7).contains(&stop) {
+                            assert_eq!(row[stride - 1], 53);
+                        }
+                        if stop == 0 || stop == 8 {
+                            assert_eq!(row[stride - 3], 53);
+                            assert_eq!(row[stride - 1], 1);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -559,6 +559,10 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
         }
         (*p).rank_mismatch=false;
     }
+    @if(bench_ranked_cost) if (*g).stop==4u {
+        (*pieces).count=forward[0];
+        return true;
+    }
     var cell: Cell;
     cell.axis = axis;
     cell.sign = sign;
@@ -611,6 +615,10 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
             }
         }
         if size < 3u { return false; }
+        @if(bench_ranked_cost) if (*g).stop==5u {
+            (*pieces).count+=size-2u;
+            continue;
+        }
         @if(bench_cell_ears && !bench_ear_retry)
         if !fill_ears(p,grid,&cell,size) { return false; }
         @if(bench_ear_retry || ranked_ears) {
@@ -625,6 +633,10 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
         }
         @if(!bench_cell_ears && !ranked_ears)
         if !fill(p,g,grid,&cell,size) { return false; }
+    }
+    @if(bench_ranked_cost) {
+        if (*g).stop==5u {return open==0u && (*pieces).count==expected;}
+        if (*g).stop==6u {(*pieces).count=cell.count;return true;}
     }
     @if(bench_survivors)
     if open != 0u || cell.count == 0u || cell.count+skipped != expected { return false; }
