@@ -1,7 +1,8 @@
 //! Private hooks for integration benchmarks. Each variant has its own
 //! runtime and pipeline cache. Never install a process-wide mode switch.
 pub use super::prepared::{
-    collective_experiment, deferred_split_experiment, lane_experiment, link_experiment,
+    candidate_experiment, collective_experiment, deferred_split_experiment, lane_experiment,
+    link_experiment,
 };
 pub use crate::compute::instrument::{PASS_TIMESTAMPS, PassTimestamps};
 

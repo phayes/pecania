@@ -777,3 +777,17 @@ fn plane_pairs() {
         ],
     );
 }
+
+#[test]
+#[ignore = "strict Metal, sibling stack with the current ranked kernels"]
+fn stacked_pairs() {
+    compare_ranked(
+        "STACK_PAIRS",
+        &[
+            &[],
+            &["bench_walk_stack", "bench_walk_small"],
+            &["bench_walk_stack"],
+            &["bench_walk_stack", "bench_walk_required"],
+        ],
+    );
+}

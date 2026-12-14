@@ -133,6 +133,14 @@ fn control(device: &wgpu::Device, layout: SplitLayout, mode: Mode, flags: &[&str
     if layout == SplitLayout::Wide {
         flags.push("wide_split");
     }
+    if let Some(width) = flags[0].strip_prefix("search") {
+        let source = app::shader_features(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
+            "kernels::prepared_candidates",
+            &flags[1..],
+        );
+        return benchmark::candidate_experiment(device, width.parse().unwrap(), &source).unwrap();
+    }
     if let Some(width) = flags[0].strip_prefix("collective") {
         let sources = [
             "candidates",
@@ -145,6 +153,12 @@ fn control(device: &wgpu::Device, layout: SplitLayout, mode: Mode, flags: &[&str
         ]
         .map(|stage| {
             let mut features = flags[1..].to_vec();
+            if flags.contains(&"bench_ranked_core") {
+                features.retain(|f| *f != "bench_ranked_core");
+                if stage == "corefine" {
+                    features.extend(["fine_cut_ranges", "ranked_ears", "boundary_order"]);
+                }
+            }
             if stage == "corefine" {
                 features.extend(["packed_split", "path_split"]);
             } else {
@@ -1411,10 +1425,10 @@ fn candidate_limits() {
     let shapes = [a, b];
     let jobs = [PairJob::new(0, 1, 1, 1)];
     let ids = app::storage(&d, "jobs", &jobs[0].words());
-    for width in ["collective64", "collective128", "collective256"] {
+    for width in ["search64", "search128", "search256"] {
         let mut controls = None;
         let lanes = width
-            .strip_prefix("collective")
+            .strip_prefix("search")
             .unwrap()
             .parse::<usize>()
             .unwrap();
@@ -1423,6 +1437,9 @@ fn candidate_limits() {
             &[width, "bench_walk_replay"][..],
             &[width, "bench_walk_empty"][..],
             &[width, "bench_walk_8"][..],
+            &[width, "bench_walk_stack", "bench_walk_overflow"][..],
+            &[width, "bench_walk_stack", "bench_walk_small"][..],
+            &[width, "bench_walk_stack"][..],
             &[width][..],
         ] {
             let lab = Lab {
@@ -1962,4 +1979,136 @@ fn plane_batches() {
         ],
         Mode::Fast,
     );
+}
+
+#[test]
+#[ignore = "strict Metal, compare a bounded pending-child stack to the prepared cursor"]
+fn stacked_cost() {
+    measure(
+        [
+            (
+                "cursor",
+                Mode::Fast,
+                &["collective256", "bench_ranked_core"][..],
+            ),
+            (
+                "stack4",
+                Mode::Fast,
+                &[
+                    "collective256",
+                    "bench_ranked_core",
+                    "bench_walk_stack",
+                    "bench_walk_small",
+                ][..],
+            ),
+            (
+                "stack16",
+                Mode::Fast,
+                &["collective256", "bench_ranked_core", "bench_walk_stack"][..],
+            ),
+            (
+                "cursor",
+                Mode::Verified,
+                &["collective256", "bench_ranked_core"][..],
+            ),
+            (
+                "stack16",
+                Mode::Verified,
+                &["collective256", "bench_ranked_core", "bench_walk_stack"][..],
+            ),
+        ],
+        &[],
+        false,
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, compare pending-child stack orders, budgets and candidate counts"]
+fn stacked_batches() {
+    parallel::measure_batches(
+        &[
+            &["collective128", "bench_ranked_core"],
+            &[
+                "collective128",
+                "bench_ranked_core",
+                "bench_walk_stack",
+                "bench_walk_small",
+            ],
+            &["collective128", "bench_ranked_core", "bench_walk_stack"],
+            &[
+                "collective128",
+                "bench_ranked_core",
+                "bench_walk_stack",
+                "bench_walk_overflow",
+            ],
+        ],
+        Mode::Fast,
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, count stack replays independently of timings"]
+fn stacked_load() {
+    let Some(root) = std::env::var_os("MOPMESH_CORPUS")
+        .filter(|_| std::env::var("MOPMESH_STANFORD_RESEARCH").as_deref() == Ok("1"))
+    else {
+        return;
+    };
+    let (d, q) = test_device(&[]);
+    let shapes = real(Path::new(&root), "teapot", [0.47, 0.043, -0.029]);
+    let jobs = [PairJob::new(0, 1, 1, 1)];
+    let ids = app::storage(&d, "jobs", &jobs[0].words());
+    let mut reference = None;
+    for w in ["search64", "search128", "search256"] {
+        for (depth, flags) in [
+            (
+                0,
+                &[
+                    w,
+                    "bench_walk_stack",
+                    "bench_walk_audit",
+                    "bench_walk_overflow",
+                ][..],
+            ),
+            (
+                4,
+                &[
+                    w,
+                    "bench_walk_stack",
+                    "bench_walk_audit",
+                    "bench_walk_small",
+                ][..],
+            ),
+            (16, &[w, "bench_walk_stack", "bench_walk_audit"][..]),
+        ] {
+            let lab = Lab {
+                runtime: control(&d, SplitLayout::Wide, Mode::Fast, flags),
+                d: d.clone(),
+                q: q.clone(),
+            };
+            let operands = prepare(&lab, &shapes, &jobs);
+            let cuts = operands.solid.intersections(&ids, 1, 4096).unwrap();
+            let mut e = d.create_command_encoder(&Default::default());
+            cuts.encode(&mut e);
+            let mut raw = app::finish(&d, &q, e, &[cuts.reports(), cuts.faces()]);
+            assert_eq!(raw[4], 2);
+            assert_eq!(raw[5], 989);
+            let audit = std::mem::take(&mut raw[11]);
+            let lanes = w.strip_prefix("search").unwrap().parse::<u32>().unwrap();
+            assert_eq!(audit >> 16, lanes);
+            let replays = audit & 65535;
+            assert!(replays <= lanes);
+            println!("STACK_LOAD,{w},{depth},{replays}");
+            if depth == 0 {
+                assert_ne!(replays, 0);
+            } else if depth == 16 {
+                assert_eq!(replays, 0);
+            }
+            if let Some(ref old) = reference {
+                assert!(raw == *old);
+            } else {
+                reference = Some(raw);
+            }
+        }
+    }
 }

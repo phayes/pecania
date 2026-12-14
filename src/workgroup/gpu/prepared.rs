@@ -94,6 +94,21 @@ macro_rules! split_source {
 
 mod pair;
 
+/// Override the candidate traversal alone. The collective experiment
+/// sets the splitter width and uses device defaults for this pass.
+#[cfg(feature = "workgroup-bench")]
+pub fn candidate_experiment(
+    device: &wgpu::Device,
+    width: u32,
+    source: &str,
+) -> Result<super::Runtime, SetupError> {
+    let mut runtime = super::Runtime::new(device);
+    let defaults = Arc::get_mut(&mut runtime.0).unwrap();
+    let stage = Stage::Candidates;
+    stage.specialize_at(defaults, &defaults.prepared[stage as usize], source, width)?;
+    Ok(runtime)
+}
+
 /// Specialize only the passes that can widen independently of splitting
 /// and verification. Keep a distinct runtime for each control.
 #[cfg(feature = "workgroup-bench")]

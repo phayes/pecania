@@ -1328,8 +1328,8 @@ In the first `profile::candidate_storage` run, 16 rotating samples at
 256 lanes, Fast search took 0.97 ms with replay, 0.96 with 8, 0.97
 with 16, 0.85 with 32 and 0.57 with 64. Verified search also fell
 from 0.97 to 0.57 ms. Wall medians fell from 13.66 to 12.98 and
-19.79 to 19.51 ms respectively. At 128 lanes the 17 batches of 134
-placements totaled 363 to 349 ms compact and 438 to 409 ms wide
+19.79 to 19.51 ms respectively. With 256 search and 128 split lanes,
+the 17 batches of 134 placements totaled 363 to 349 ms compact and 438 to 409 ms wide
 (average of the forward and reverse schedules).
 
 A second run added an empty-list control and 18 samples per staged
@@ -2639,8 +2639,8 @@ The staged `plane_cost` control uses lexicographic splitting at
 256 lanes. Median GPU cut times over 12 measurements were 0.514,
 0.490 and 0.473 ms Fast, and 0.509, 0.490 and 0.473 ms Verified,
 in order of original, retained volumes and shared signs. Fast wall
-times were 13.08, 12.85 and 12.91 ms. At 128 lanes `plane_batches`
-matched the live records on all 134 placements and 32 box pairs.
+times were 13.08, 12.85 and 12.91 ms. With 256 lanes for cuts and
+128 for splitting, `plane_batches` matched the live records on all 134 placements and 32 box pairs.
 The sums of the 17 mean batch times for two orders were 349, 343
 and 340 ms compact and 425, 412 and 410 ms wide.
 
@@ -2658,3 +2658,55 @@ incidence path disabled. The 216 large-coordinate cases must produce
 segments, including 72 orientations of a tilted interval with both
 endpoints on shared edges. The independent 2,088-case halfspace test
 and the grid-limit test also passed.
+
+## Keep pending siblings during candidate search
+
+CGAL filters faces with boxes before running edge tests. Manifold
+and Trueform both retain pending tree work on a stack. Try a private
+stack of four or sixteen child and parent pairs in MopMesh. Visit the
+left subtree before the right and charge one visit for entry and one
+for each accepted child as in Nibe's cursor. Test every leaf again
+against the actual source box. The prepared boxes include padding
+for projection. A stack overflow, inconsistent parent, out-of-range
+ID or budget limit replays only that lane with the original cursor
+before publication. The existing second walk for over 64 hits is
+unchanged. Each lane needs 32 or 128 additional private bytes.
+
+`candidate_limits` matched all pair words and IDs for widths 64, 128
+and 256 with a short candidate allocation, the minimum visit limit,
+one visit fewer, forced overflow, and more than 64 hits on one lane.
+`stacked_batches` matched the active outputs on all 134 placements and
+32 box jobs in both layouts. With 256 search lanes and 128 split lanes the wide totals for two runs
+were 369 and 375 ms with the cursor, 370 and 387 with four entries
+and 368 and 376 with sixteen. A startup outlier on the first compact
+batch in the cursor control makes the compact sums hard to compare.
+
+Fused `stacked_pairs` matched all four indexed outputs and reports
+in both modes. The 16-entry variant also matched when any successful
+use of cursor recovery would have refused the job. With recovery
+allowed, two 16-sample runs measured 8.59 and 8.58 ms Fast for the
+cursor, 8.88 and 8.91 with four entries, 8.91 and 8.65 with sixteen.
+On the repeat, four outputs took 9.48, 9.87 and 9.63 ms. Verified
+one took 15.53, 15.78 and 15.60 ms, four 16.46, 16.66 and 16.49 ms.
+The sixteen-entry runs included four-output outliers over 40 ms.
+
+The separate `stacked_load` probe exposed a benchmark problem. The
+staged `collective` option selects subdivision width only. At a nominal
+width of 64 it recorded 102 lanes replaying. Use `search` for candidate
+tests, assert the actual workgroup width in the GPU result, and repeat
+`candidate_limits` at each width. Both tests passed. Here are the
+numbers of lanes using cursor recovery for the 989 ordered candidates.
+
+| Search lanes | Forced zero slots | Four | Sixteen |
+|---|---:|---:|---:|
+| 64 | 58 | 29 | 0 |
+| 128 | 82 | 32 | 0 |
+| 256 | 102 | 35 | 0 |
+
+At 256 lanes, two 10-trial staged Fast comparisons measured GPU
+search at 0.570 and 0.571 ms using the cursor, 0.646 and 0.665 with
+four slots, 0.513 and 0.554 with sixteen. Wall medians were 8.12
+and 7.99, 8.09 and 8.23, 8.06 and 8.13 ms respectively. Verified
+took 14.19 and 14.10 with the cursor, 14.18 and 14.28 with sixteen.
+Keep the production cursor. Even without overflow the complete fused
+job lost time and the staged improvement failed to repeat.
