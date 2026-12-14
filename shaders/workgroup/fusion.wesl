@@ -21,6 +21,8 @@ import super::selection::{Selection,select_classified};
 import super::early::mark_originals;
 @if(bench_one_seams)
 import super::early::check_seams;
+@if(bench_one_fans)
+import super::one_shot_topology::check_fans;
 import super::boolean::{Origins,BooleanReport};
 import super::index_faces::index_selection;
 @if(bench_narrow_stats)
@@ -29,6 +31,10 @@ import super::local_span::{clear,report,route};
 const_assert false;
 
 @if(((bench_one_seams || bench_one_frame) && (!bench_first_only || !linked_only)) || (bench_one_fault && !bench_one_seams))
+const_assert false;
+
+@if((bench_one_fans && !bench_one_seams) || (bench_one_marks && !bench_one_fans) ||
+    ((bench_fan_fault || bench_fan_pinch) && !bench_one_marks))
 const_assert false;
 
 public struct Pair {
@@ -207,7 +213,12 @@ public fn mesh_boolean(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Su
         var consumed = pair;
         consumed.classification.status = 2u;
         @if(bench_row_sides) { consumed.classification.rounds=0u; }
-        return Result(consumed,mesh);
+        @if(bench_one_fans) {
+            let checked=check_fans(index,mesh,faces,origins,indices,scratch,counts,ctx);
+            if ctx.index==0u {result.mesh=checked;}
+            return Result(consumed,workgroupUniformLoad(&result.mesh));
+        }
+        @if(!bench_one_fans) {return Result(consumed,mesh);}
     }
     @if(!bench_first_only) { return Result(pair,mesh); }
 }

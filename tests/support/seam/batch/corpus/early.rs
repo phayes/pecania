@@ -1737,3 +1737,82 @@ fn one_shot_faults() {
         assert!(selection_record(&lab, &p, &good, layout, op, 96) == want);
     }
 }
+
+const FANS: &[&str] = &["bench_one_seams", "bench_one_fans", "bench_one_marks"];
+
+#[test]
+#[ignore = "strict Metal, isolate selected links and donor marks"]
+fn one_shot_fans() {
+    for (tag, features) in [
+        ("FAN_PORTABLE", &[][..]),
+        ("FAN_SUBGROUP", &["subgroups"][..]),
+    ] {
+        time_one_shot(
+            tag,
+            features,
+            [
+                &[&FANS[..1], PROBES].concat(),
+                &[&FANS[..2], PROBES].concat(),
+                &[FANS, PROBES].concat(),
+                &[FANS, PROBES, &["bench_one_frame"]].concat(),
+            ],
+        );
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, all retained fans with donor marks"]
+fn one_shot_fan_batches() {
+    guard_batches(FANS);
+}
+
+#[test]
+#[ignore = "strict Metal, break index, incidence, provenance, budget or fan in just one slot"]
+fn one_shot_fan_faults() {
+    let a = Shape::default().block([0.; 3], [2.; 3], false);
+    let b = Shape::default().block([1., 0.5, 0.25], [3., 2.5, 2.25], false);
+    let c = Shape::default().block([4.; 3], [5.; 3], false);
+    let jobs = [PairJob::new(0, 1, 1, 1); 2];
+    let lab = device();
+    let layout = SplitLayout::Compact;
+    let flags = [
+        RETRY,
+        FANS,
+        PROBES,
+        &[
+            "boundary_order",
+            "bench_cache_rounding",
+            "fine_cut_ranges",
+            "bench_row_sides",
+        ],
+    ]
+    .concat();
+    let good = selected(&lab, layout, &flags);
+    for (shapes, feature, ops) in [
+        ([a.clone(), b], "bench_fan_fault", &OPS[..]),
+        ([a, c], "bench_fan_pinch", &[Op::Union][..]),
+    ] {
+        let src = prepare(&lab, &shapes, &jobs);
+        let fault = selected(&lab, layout, &[&flags[..], &[feature]].concat());
+        let p = Pair::allocate(&lab, &src, &jobs, layout, true);
+        for &op in ops {
+            let want = selection_record(&lab, &p, &good, layout, op, 96);
+            assert_eq!(want.1, 2);
+            if feature == "bench_fan_pinch" {
+                assert_eq!(want.0[55..57], [24, 16]);
+            }
+            let (got, n, _) = selection_record(&lab, &p, &fault, layout, op, 96);
+            assert_eq!(got[..RESULT], want.0[..RESULT]);
+            assert_eq!(n, 1, "{op:?} {feature}");
+            let reason = match op {
+                Op::Union if feature == "bench_fan_fault" => 12,
+                Op::ReverseDifference => 8,
+                _ => 9,
+            };
+            assert_eq!(got[RESULT + 53], reason, "{op:?} {feature}");
+            assert_eq!(got[RESULT + 55..RESULT + 57], [0, 0]);
+            assert_eq!(got[2 * RESULT + 2..2 * RESULT + 4], [0, 0]);
+            assert!(selection_record(&lab, &p, &good, layout, op, 96) == want);
+        }
+    }
+}

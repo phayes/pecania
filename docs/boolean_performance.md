@@ -3139,3 +3139,62 @@ found 19 first failures at the row capacity and two turned children
 after rounding. Only 40 of 207,072 rows crossed the wide limit. Include
 an oversized-row control when evaluating the complete fallback. These
 runs measure coverage outside timing.
+
+### Check the complete selected topology
+
+Use [`one_shot_topology`](../shaders/workgroup/one_shot_topology.wesl)
+only after the private one-shot indexer has finished. The indexer
+already requires exactly matching keys and equal finite positions
+for merged corners. Reuse the same four words of scratch per
+reserved triangle for one head per vertex and three list entries
+per face. No additional storage binding or dispatch. A closed
+triangular surface has at least three incident triangles per vertex,
+so the heads fit in the first word per reserved triangle. Refuse
+if that condition fails.
+
+Each lane walks the list of incident corners of a vertex. Find the
+unique successor whose incoming edge reverses the current outgoing
+edge. Require the first return to the start after exactly as many
+steps as there are corners, with at least three. This checks for
+disconnected fans as well as unpaired or multiply paired edges.
+A valid fan of degree `d` costs `d*d` comparisons. Limit each lane
+to 262,144. With `bench_one_marks`, use both triangle origins and
+their winding flips to require a matching mark on both sides of each
+crossing and no change of operand along an unmarked edge. This applies
+to transverse intersections. A separate [crossing check](#check-the-retained-half-of-each-crossing)
+still tests the order of the two retained sheets.
+
+The design draws on the paired edges and pinch handling in Manifold,
+the incident patch traversal in CGAL and the operand edge connectivity
+in Trueform. MopMesh builds this temporary index on the selected
+result. It does not contain the omitted cells or validate embedding.
+
+- `one_shot_fan_faults` omitted an incidence, sent a corner out of
+  range, flipped a donor mark and forced traversal exhaustion. Two
+  disjoint cubes then shared a single vertex with no unmatched edge.
+  Each corruption suppressed both counts in the second slot, kept
+  the first report unchanged and allowed a fresh successful call.
+- `one_shot_fan_batches` compared the same 134 placements and 32
+  overlapping boxes, four operations, compact and wide, with portable
+  collectives and 32-lane subgroups. The [coverage table](#check-one-shot-coverage-against-ranked-fast)
+  was unchanged. All 324 compact and 392 wide results and all 128 box
+  results per layout passed the six solid checks.
+- `one_shot_fans` compared active reports, selected rows, votes,
+  donor IDs, positions and indices outside timing for all four
+  operations. Time one wide bunny subtraction with 256 lanes, fresh
+  allocations and a blocking report read. Keep the seam guard and
+  component probes in each version. Use 16 measurements after two
+  warmups, rotating and alternating order.
+
+| One subtraction, ms | Portable | Subgroups | Portable repeat | Subgroups repeat |
+|---|---:|---:|---:|---:|
+| Seams and probes | 5.62 (5.07–5.86) | 5.20 (5.09–5.76) | 5.85 (5.42–6.28) | 5.36 (5.09–5.69) |
+| Also pair edges and check fans | 5.60 (5.44–6.59) | 5.56 (5.34–6.00) | 6.11 (5.81–6.61) | 5.66 (5.40–6.22) |
+| Also check marks | 5.62 (5.46–5.99) | 5.56 (5.43–6.03) | 6.15 (5.83–6.55) | 5.72 (5.44–5.97) |
+| Also require usable frames | 5.72 (5.49–6.31) | 5.53 (5.38–5.99) | 6.16 (5.79–6.51) | 5.72 (5.41–6.36) |
+
+On this device the subgroup check including donor marks cost 0.36 ms
+in both comparisons after rounding. Portable results varied across
+runs. These measurements exclude a full retry. Keep the check in the
+dispatcher trial. Closing the selected mesh does not establish which
+region was selected.
