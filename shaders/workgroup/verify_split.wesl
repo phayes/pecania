@@ -27,6 +27,11 @@ import super::split_face::{Splits,corner_key,SPLIT_OK};
 @if(deferred_quality)
 import super::split_face::predicate_triangle;
 import super::arrangement::{VERTICES,PIECES};
+@if(bench_packed_heads)
+import super::packed_heads::{EMPTY_HALF,fits,head_half,replace_half};
+
+@if(bench_packed_heads && (!compact_link_heads || !local_links || !deferred_quality || bench_corner_scan))
+const_assert false;
 
 public const VERIFIED = 8u;
 @if(bench_links || linked_only)
@@ -501,6 +506,68 @@ fn spare(n: u32, ordinal: u32) -> u32 {
     return piece_id(ordinal%n,PIECES-1u-ordinal/n);
 }
 
+// In the packed experiment first_task is also the number of
+// fragments, including when no queue slots remain.
+@if(bench_packed_heads)
+fn packed_bucket(key:vec2u) -> u32 {
+    @if(bench_link_limits) { return (key.x ^ key.y)&1u; }
+    @if(!bench_link_limits) {
+        let h = ((key.x*2654435761u) ^ (key.y*2246822519u)) >> 21u;
+        return min(h,2u*TASK_COUNTER-1u);
+    }
+}
+
+@if(bench_packed_heads)
+fn expand_head(n:u32, h:u32) -> u32 {
+    if h == EMPTY_HALF { return INVALID; }
+    return (spare(n,h>>2u)<<2u) | (h&3u);
+}
+
+@if(bench_packed_heads)
+fn first_head(n:u32,count:u32,key:vec2u) -> u32 {
+    if !fits(count) { return atomicLoad(&heads[head_base+bucket(key)]); }
+    let h = packed_bucket(key);
+    return expand_head(n,head_half(atomicLoad(&heads[head_base+h/2u]),h));
+}
+
+@if(bench_packed_heads)
+fn add_head(n:u32, count:u32, cursor:u32, slot:u32, x:u32, key:vec2u,
+        incomplete:ptr<function,u32>) -> u32 {
+    if !fits(count) {
+        return atomicExchange(&heads[head_base+bucket(key)],(slot<<2u)|x);
+    }
+    let h = packed_bucket(key);
+    // Allow one attempt per potentially contending invocation at
+    // the supported widths. This is a work cap, not a fairness claim.
+    var bound = clamp(WORKGROUP_SIZE,64u,256u);
+    @if(bench_link_limits)
+    if LIMIT_CASE == 6u || (LIMIT_CASE == 7u && cursor == 0u && x == 2u) { bound = 0u; }
+    let old = replace_half(&heads[head_base+h/2u],h,cursor,x,bound,incomplete);
+    return expand_head(n,old);
+}
+
+// Use the same complete insert and lookup functions on either side
+// of the encoding limit, including the last possible real handle.
+// One result per insertion, one workgroup, no geometry required.
+@if(bench_head_probe && bench_packed_heads && !shared_boolean_scratch)
+public fn head_probe(index:u32, count:u32, out:ptr<storage,array<vec4u>,read_write>) {
+    let n = 4096u;
+    for (var i=index;i<HEAD_WORDS;i+=WORKGROUP_SIZE) { atomicStore(&heads[i],INVALID); }
+    workgroupBarrier();
+    for (var i=index;i<count;i+=WORKGROUP_SIZE) {
+        let key = vec2u(i,37u);
+        let slot = spare(n,i);
+        var failed = 0u;
+        let corner=select(i%3u,2u,i+1u==count);
+        let old = add_head(n,count,i,slot,corner,key,&failed);
+        (*out)[i] = vec4u(old,0u,failed,u32(fits(count)));
+    }
+    workgroupBarrier();
+    for (var i=index;i<count;i+=WORKGROUP_SIZE) {
+        (*out)[i].y = first_head(n,count,vec2u(i,37u));
+    }
+}
+
 // Only the fused benchmark reads this private handoff. Each lane
 // overwrites its own count on every call. A failed index or any inline
 // work disables the entire queue. The row contents stay in storage.
@@ -561,6 +628,9 @@ fn pair_edge(r: RefinementReport, faces: Splits,
         let prev = (x+2u)%3u;
         let diff = p[x] != p[next];
         let axis = select(select(2u,1u,diff.y),0u,diff.x);
+        @if(bench_packed_heads)
+        var node = first_head(r.faces_a+r.faces_b,first_task,key);
+        @if(!bench_packed_heads)
         var node = atomicLoad(&heads[head_base+bucket(key)]);
         while node != INVALID {
             if *visits == 0u { return false; }
@@ -852,7 +922,8 @@ fn incident_pass(r: RefinementReport, faces: Splits,
     if LIMIT_CASE == 1u { width = PIECES; }
     let range = inclusive_scan_sum_total(owned,ctx);
     let missing = scratch_max_missing(ctx);
-    let ok = enabled && missing == 0u && n != 0u && range.total <= (PIECES-width)*n;
+    var ok = enabled && missing == 0u && n != 0u && range.total <= (PIECES-width)*n;
+    @if(bench_packed_heads) var incomplete = 0u;
     for (var i = ctx.index; i < HEAD_WORDS; i += WORKGROUP_SIZE) {
         @if(bench_corner_scan) { atomicStore(&heads[head_base+i],INVALID); }
         @if(!bench_corner_scan) { atomicStore(&heads[head_base+i],select(INVALID,0u,i == TASK_COUNTER)); }
@@ -867,8 +938,14 @@ fn incident_pass(r: RefinementReport, faces: Splits,
                 let v = (*faces)[row].pieces[k];
                 var item = vec4u(0u,0u,0u,piece_id(i,k));
                 for (var x = 0u; x < 3u; x++) {
-                    let h = bucket(corner_key((*faces)[row].corners[v[x]]));
-                    item[x] = atomicExchange(&heads[head_base+h],(slot << 2u) | x);
+                    let key = corner_key((*faces)[row].corners[v[x]]);
+                    @if(bench_packed_heads) {
+                        item[x] = add_head(n,range.total,cursor,slot,x,key,&incomplete);
+                    }
+                    @if(!bench_packed_heads) {
+                        let h = bucket(key);
+                        item[x] = atomicExchange(&heads[head_base+h],(slot << 2u) | x);
+                    }
                 }
                 (*output)[r.base+piece_face(slot)].links[piece_local(slot)] = item;
                 cursor++;
@@ -877,6 +954,11 @@ fn incident_pass(r: RefinementReport, faces: Splits,
     }
     workgroupBarrier();
     storageBarrier();
+    @if(bench_packed_heads) {
+        let failed_writes = reduce_sum_u32(incomplete,ctx);
+        let short = scratch_max_missing(ctx);
+        ok = ok && failed_writes == 0u && short == 0u;
+    }
     var failed = u32(!ok);
     @if(!bench_corner_scan)
     var capacity = select(0u,(PIECES-width)*n-range.total,ok);

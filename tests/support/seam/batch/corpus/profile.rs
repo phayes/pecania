@@ -304,6 +304,16 @@ fn link_reports(case: &Fixture<'_>, incident: bool) -> Vec<RefinementReport> {
 #[test]
 #[ignore = "strict Metal, force collisions and whole-job retries"]
 fn incident_limits() {
+    check_incident_limits(false);
+}
+
+#[test]
+#[ignore = "strict Metal, force adjacent hot buckets and exhaust all packed CAS attempts"]
+fn packed_limits() {
+    check_incident_limits(true);
+}
+
+fn check_incident_limits(packed: bool) {
     use workgroup::config::WorkgroupConfig;
     let (d, q) = super::super::super::super::super::device();
     let layout = SplitLayout::Compact;
@@ -335,21 +345,25 @@ fn incident_limits() {
     let faces = read(&lab, &[split.faces()]);
     let incident = crate::booleans::directed_pairs(&faces, layout);
     assert!(incident < scan[14]);
+    let mut features = vec![
+        "linked_only",
+        "deferred_quality",
+        "local_links",
+        "bench_link_limits",
+    ];
+    if packed {
+        features.extend(["compact_link_heads", "bench_packed_heads"]);
+    }
     let code = app::shader_features(
         concat!(env!("CARGO_MANIFEST_DIR"), "/shaders"),
         "kernels::prepared_verify",
-        &[
-            "linked_only",
-            "deferred_quality",
-            "local_links",
-            "bench_link_limits",
-        ],
+        &features,
     );
     let module = lab.d.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("incident stress"),
         source: wgpu::ShaderSource::Wgsl(code.into()),
     });
-    for case in 0..6 {
+    for case in 0..if packed { 8 } else { 6 } {
         let kernel = app::Kernel::specialized(
             &lab.d,
             &module,
@@ -369,7 +383,9 @@ fn incident_limits() {
         pass.encode(&mut e, 1u32);
         let raw = app::finish(&lab.d, &lab.q, e, &[split.reports(), split.links()]);
         let mut expected = scan[..16].to_vec();
-        if case == 0 || case >= 4 {
+        // Weak exchange can fail even without a competing write.
+        // The hot word may legitimately trigger exhaustive replay.
+        if matches!(case, 0 | 4 | 5) && !(packed && raw[14] == scan[14]) {
             expected[14] = incident;
         }
         assert_eq!(raw[..16], expected, "case {case}");

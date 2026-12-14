@@ -1661,3 +1661,51 @@ holding seven atomic and five ordinary words, with garbage in the
 remaining atomic storage. Compare with the unmodified shader and
 verify both prefixes and the reported shortages when either arena
 is one word short. Refusals publish zero counts.
+
+## Keep two incident heads per atomic word
+
+[CGAL](boolean_corefinement_study.md) follows incident halfedges.
+[Manifold](boolean_manifold_study.md) uses small integer handles
+to follow paired edges. [Trueform](boolean_trueform_study.md)
+connects edge paths through a contiguous index. Here only the head
+needs a new handle. Leave the rest of the chain at full width.
+
+`bench_packed_heads` uses `compact_link_heads` and pairs 2,046 heads
+in 1,023 words. Word 1,023 remains a full-width task counter.
+A half contains the dense fragment ordinal shifted left two bits
+and a corner number 0–2. The last real handle is 0xfffe. The empty
+value is 0xffff. Expand ordinals with the existing spare-row mapping.
+Above 16,384 fragments use 1,023 full-width heads. No change to the
+contact sweep, tail storage or caller allocation.
+
+The update preserves the other half of the atomic word. Weak
+compare-exchange has a finite attempt budget, one per workgroup lane
+at supported widths. Exhaustion by any lane triggers a full scan
+even if only one write failed. There is no scheduling fairness
+assumption. In `packed_limits` give every insertion a zero budget
+in one run and give just the third corner of the first ordinal
+a zero budget in another. Compare the scan witness, counts and live links in both.
+`packed_boundaries` walks every chain for 16,383, 16,384 and 16,385
+inserts. `packed_offsets` uses a caller-held prefix.
+
+On the bunny and teapot the two larger bucket counts gave identical
+work totals of 99,230 visits and 29,412 false hits. All 41 Fast calls
+per variant including warmups had 49,782 directed checks on 3,042
+pieces. No replay. The first trial with a 32-attempt ceiling took
+13.45/14.11 ms Fast and 20.36/21.23 Verified for one/four selections.
+
+Final `packed_cost` medians in ms, 256 lanes, two rotating blocks
+of eight measured calls per column. Subtraction ranges in parentheses.
+
+| Heads | Fast one | Fast four | Verified one | Verified four |
+|---|---:|---:|---:|---:|
+| 2,047 | 13.28 (12.85–13.88) | 14.18 | 20.28 (19.99–21.70) | 21.23 |
+| 1,023 | 13.63 (13.32–14.16) | 14.61 | 20.37 (20.20–22.66) | 21.41 |
+| 2,046 packed | 13.41 (12.93–14.44) | 14.32 | 20.51 (19.99–22.31) | 21.22 |
+
+`packed_batches` matched staged records on all 134 placements and
+32 boxes in both layouts and modes. Two passes over wide batches
+averaged 417 ms Fast and 1,256 ms Verified, versus 403 and 1,162
+staged. Wide boxes took 4.73 and 11.07 ms versus 3.54 and 8.62.
+Keep packing experimental. The smaller table saved the same memory
+and packing did not consistently improve both verification modes.

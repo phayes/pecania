@@ -165,7 +165,9 @@ impl Kernels {
             layout,
             fast,
             audit_heads: (fast && features.contains(&"shared_boolean_scratch")).then_some(
-                if features.contains(&"compact_link_heads") {
+                if features.contains(&"bench_packed_heads") {
+                    2046
+                } else if features.contains(&"compact_link_heads") {
                     1023
                 } else {
                     2047
@@ -573,6 +575,9 @@ fn trial(k: &Kernels, case: &Fixture<'_>, n: usize, verified: &Trial, inspect: b
     let mut record = Vec::new();
     assert_eq!(raw[20], if k.fast { 9 } else { 8 });
     assert_eq!(raw[36], 1);
+    if let Some(heads) = k.audit_heads {
+        println!("HEAD_CHECKS,{heads},{},{}", raw[25] + raw[26], raw[30]);
+    }
     if inspect {
         let b = &pair.bindings;
         let rows = read(lab, &[&b[8], &b[9], &b[10], &b[12]]);
@@ -582,8 +587,18 @@ fn trial(k: &Kernels, case: &Fixture<'_>, n: usize, verified: &Trial, inspect: b
         record = live_rows(k.layout, faces, links, labels, sides);
         if let Some(heads) = k.audit_heads {
             // A recovery scan counts every directed pair.
-            assert_eq!(raw[30], crate::booleans::directed_pairs(faces, k.layout));
-            chain_load(faces, k.layout, heads);
+            let total = raw[25] + raw[26];
+            if raw[30] == crate::booleans::directed_pairs(faces, k.layout) {
+                let actual = if heads == 2046 && total > 16384 {
+                    1023
+                } else {
+                    heads
+                };
+                chain_load(faces, k.layout, actual);
+            } else {
+                assert_eq!(u64::from(raw[30]), u64::from(total) * u64::from(total - 1));
+                println!("ARENA_REPLAY,{heads},{total}");
+            }
         }
         record.extend_from_slice(&raw[..16]);
         record.extend_from_slice(&read(lab, &[&b[6]])[..2 * raw[5] as usize]);
@@ -1056,6 +1071,16 @@ fn vertex_guards() {
 #[test]
 #[ignore = "strict Metal, arena guard words, stale reuse, caller-owned memory and exhaustion"]
 fn arena_limits() {
+    arena_checks(false);
+}
+
+#[test]
+#[ignore = "strict Metal, nonzero caller offset with paired incident heads"]
+fn packed_offsets() {
+    arena_checks(true);
+}
+
+fn arena_checks(packed: bool) {
     let lab = subgroup_device();
     let cube = |l, h| Shape::default().block([l; 3], [h; 3], false);
     let jobs = [PairJob::new(0, 1, 1, 1)];
@@ -1091,6 +1116,12 @@ fn arena_limits() {
                     "shared_boolean_scratch",
                     "bench_arena_caller",
                 ];
+                if packed {
+                    if !small || !short.is_empty() {
+                        continue;
+                    }
+                    flags.push("bench_packed_heads");
+                }
                 if !fast {
                     flags.push("subgroups");
                 }
@@ -1175,4 +1206,108 @@ fn chain_load(faces: &[u32], layout: SplitLayout, heads: u32) {
         "ARENA_LOAD,{heads},{visits},{},{live},{peak}",
         visits - hits
     );
+}
+
+#[test]
+#[ignore = "strict Metal, 16-bit incident chain capacity and mixed half-word collisions"]
+fn packed_boundaries() {
+    let lab = device();
+    let code = app::shader_features(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shaders"),
+        "flat_packed_heads",
+        &[
+            "deferred_quality",
+            "local_links",
+            "compact_link_heads",
+            "bench_packed_heads",
+            "bench_head_probe",
+            "wide_split",
+        ],
+    );
+    let module = lab.d.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("pack heads"),
+        source: wgpu::ShaderSource::Wgsl(code.into()),
+    });
+    let kernel = app::Kernel::new(
+        &lab.d,
+        &module,
+        "test_heads",
+        Some(WorkgroupConfig::linear(256)),
+    );
+    for n in [16383u32, 16384, 16385] {
+        let packed = n <= 16384;
+        let output = buffer(&lab, u64::from(n) * 16);
+        let mut e = lab.d.create_command_encoder(&Default::default());
+        kernel.bind(&[(0, &output)]).encode(&mut e, 1);
+        let raw = app::finish(&lab.d, &lab.q, e, &[&output]);
+        let mut bins =
+            std::collections::BTreeMap::<u32, (u32, std::collections::BTreeMap<u32, u32>)>::new();
+        for (i, &[prev, first, failed, small]) in raw.as_chunks::<4>().0.iter().enumerate() {
+            let i = i as u32;
+            assert_eq!((failed, small), (0, u32::from(packed)));
+            let h = i.wrapping_mul(2654435761) ^ 37u32.wrapping_mul(2246822519);
+            let b = if packed {
+                (h >> 21).min(2045)
+            } else {
+                (h >> 22).min(1022)
+            };
+            let slot = ((i % 4096) << 6) | (58 - i / 4096);
+            let (start, chain) = bins.entry(b).or_insert_with(|| (first, Default::default()));
+            assert_eq!(*start, first);
+            let corner = if i + 1 == n { 2 } else { i % 3 };
+            assert!(chain.insert((slot << 2) | corner, prev).is_none());
+        }
+        assert_eq!(bins.len(), if packed { 2046 } else { 1023 });
+        for (_, (mut id, mut chain)) in bins {
+            assert!(chain.len() > 1);
+            while id != u32::MAX {
+                id = chain.remove(&id).expect("head or link outside its bucket");
+            }
+            assert!(chain.is_empty());
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, compare full and packed incident heads in one dispatch"]
+fn packed_cost() {
+    compare_fused(
+        "HALVES",
+        [
+            (256, "reuse", &["subgroups", "shared_boolean_scratch"][..]),
+            (
+                256,
+                "small",
+                &["subgroups", "shared_boolean_scratch", "compact_link_heads"][..],
+            ),
+            (
+                256,
+                "halves",
+                &[
+                    "subgroups",
+                    "shared_boolean_scratch",
+                    "compact_link_heads",
+                    "bench_packed_heads",
+                ][..],
+            ),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, packed verification, live links and refusals"]
+fn packed_batches() {
+    for mode in [Mode::Fast, Mode::Verified] {
+        println!("PACKED_CASE,{mode:?}");
+        compare_mode_batches(
+            &[
+                "local_links",
+                "subgroups",
+                "shared_boolean_scratch",
+                "compact_link_heads",
+                "bench_packed_heads",
+            ],
+            mode,
+        );
+    }
 }
