@@ -909,6 +909,11 @@ fn compare_mode_batches(flags: &[&str], mode: Mode) {
                 time
             };
             run(true);
+            // Auditing recomputes every consumed cache entry. Only
+            // time the variants intended to remove work.
+            if flags.contains(&"bench_cache_audit") {
+                return;
+            }
             for round in 0..if boxes { 12 } else { 2 } {
                 let staged = || {
                     parallel::batch_mode(&lab, &timer, &src, &jobs, layout, false, mode)
@@ -1445,6 +1450,45 @@ fn reservation_guards() {
             assert_eq!(adds, requests);
         } else {
             assert!(adds < requests);
+        }
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, convert segment endpoints during candidate construction"]
+fn endpoint_cost() {
+    compare_fused(
+        "ENDPOINTS",
+        [
+            (256, "face", &["subgroups"][..]),
+            (256, "round", &["subgroups", "bench_cache_rounding"][..]),
+            (
+                256,
+                "project",
+                &[
+                    "subgroups",
+                    "bench_cache_rounding",
+                    "bench_cache_projection",
+                ][..],
+            ),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, endpoint values, barycentrics and refusals across all placements"]
+fn endpoint_batches() {
+    for mode in [Mode::Fast, Mode::Verified] {
+        for (project, audit) in [(false, true), (true, true), (false, false), (true, false)] {
+            let mut flags = vec!["local_links", "subgroups", "bench_cache_rounding"];
+            if project {
+                flags.push("bench_cache_projection");
+            }
+            if audit {
+                flags.push("bench_cache_audit");
+            }
+            println!("ENDPOINT_CASE,{mode:?},{project},{audit}");
+            compare_mode_batches(&flags, mode);
         }
     }
 }

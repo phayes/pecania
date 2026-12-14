@@ -35,6 +35,7 @@ public struct Patch {
     @if(bench_survivors) selected: array<u32,VERTICES>,
     @if(bench_first_only) labels: u32,
     @if(bench_ear_retry) original_order: bool,
+    @if(bench_cache_rounding) endpoint: array<u32,VERTICES>,
 }
 
 fn equal_hit(a: RationalPoint, b: RationalPoint) -> bool {

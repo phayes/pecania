@@ -522,3 +522,19 @@ fn selected_batches(tag: &str, flags: &[&str]) {
         }
     }
 }
+
+#[test]
+#[ignore = "strict Metal, convert segment endpoints before directed cell selection"]
+fn endpoint_selection() {
+    for (tag, extra) in [
+        ("FACE", &[][..]),
+        ("ROUND", &["bench_cache_rounding"][..]),
+        (
+            "PROJECT",
+            &["bench_cache_rounding", "bench_cache_projection"][..],
+        ),
+    ] {
+        let flags = [RETRY, &["subgroups"][..], extra].concat();
+        compare_selected(&format!("EARLY_CACHE_{tag}"), &flags);
+    }
+}

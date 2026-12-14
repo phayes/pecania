@@ -7,8 +7,17 @@ import super::layout::{INVALID,attribute_rows_fit};
 import super::prepared::{Prepared,FaceFeatures};
 import super::layout::packed_edge;
 import super::projection::Surface;
+@if(bench_cache_rounding)
+import super::rational::rounded_point;
+@if(bench_cache_projection)
+import super::projection::project_triangle;
 import super::intersection::{CutVertex,TriangleCut,triangle_cut,CUT_POINT,CUT_SEGMENT,CUT_AREA,CUT_UNRESOLVED};
 import super::pair::{PairReport,Reports,Candidates,pair_current,CANDIDATES,INTERSECTIONS,STALE,RANGE,RESOURCE};
+
+@if(bench_cache_rounding && (!fused_boolean || !path_split || bench_general_events))
+const_assert false;
+@if((bench_cache_projection || bench_cache_audit) && !bench_cache_rounding)
+const_assert false;
 
 @if(!fused_boolean)
 public alias Cuts = ptr<storage,array<TriangleCut>,read>;
@@ -90,6 +99,24 @@ public fn construct_candidates(index: u32, surfaces: Prepared, triangles: Surfac
                         c.vertices[j].key = vec2u(x,y);
                     }
                     if fault != 0u { break; }
+                    // Private to this dispatch. Two unused vertex records
+                    // hold endpoint conversions. Slot 2 still belongs to
+                    // the directed survivor experiment. Neither result
+                    // authorizes a repair or bypasses exact incidence.
+                    @if(bench_cache_rounding)
+                    if c.kind==CUT_SEGMENT && c.count==2u {
+                        for(var j=0u;j<2u;j++) {
+                            let p=rounded_point(c.vertices[j].point,r.units);
+                            c.vertices[3u+j].point.xyz[0].words=vec4u(bitcast<vec3u>(p.xyz),u32(p.ok));
+                            @if(bench_cache_projection)
+                            if p.ok {
+                                let x=project_triangle(u,p.xyz);
+                                let y=project_triangle(v,p.xyz);
+                                c.vertices[3u+j].point.xyz[1].words=vec4u(bitcast<vec3u>(x.barycentric),x.status);
+                                c.vertices[3u+j].point.xyz[2].words=vec4u(bitcast<vec3u>(y.barycentric),y.status);
+                            }
+                        }
+                    }
                     (*cuts)[r.base+i] = c;
                     if c.kind == CUT_UNRESOLVED { r.first_unresolved = i; break; }
                     r.points += u32(c.kind == CUT_POINT);

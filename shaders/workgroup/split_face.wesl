@@ -7,6 +7,10 @@ import super::triangle::point_supported;
 import super::prepared::FaceFeatures;
 import super::contact::{grid_face,grid_coordinates,face_units,planar,GridFace};
 import super::rational::{grid_corner,rounded_point};
+@if(bench_cache_rounding)
+import super::rational::RoundedPoint;
+@if(bench_cache_projection)
+import super::projection::Projection;
 import super::pair::{Candidates,PairReport};
 import super::intersection::{CUT_UNRESOLVED,CUT_AREA,CUT_SEGMENT};
 import super::cuts::{Cuts,linked,EDGE_ID};
@@ -137,14 +141,24 @@ fn collect(p: ptr<function,Patch>, side: u32, face: u32, r: PairReport,
         // the same key, coordinate, incidence and capacity checks.
         @if(path_split && !bench_general_events)
         if (*cuts)[row].kind == CUT_SEGMENT && (*cuts)[row].count == 2u {
+            @if(bench_cache_rounding) let first_a=(*p).n;
             let a = (*cuts)[row].vertices[0];
             let i = include_indexed(p,a.key,select(a.on_a,a.on_b,side == 1u),a.point,&lookup);
             if i == VERTICES { return TOO_DENSE; }
             if i == INVALID { return BAD_CONSTRAINT; }
+            @if(bench_cache_rounding) let first_b=(*p).n;
             let b = (*cuts)[row].vertices[1];
             let j = include_indexed(p,b.key,select(b.on_a,b.on_b,side == 1u),b.point,&lookup);
             if j == VERTICES { return TOO_DENSE; }
             if j == INVALID || i == j { return BAD_CONSTRAINT; }
+            @if(bench_cache_rounding) {
+                // Use only the record which installed p.exact. An
+                // equal point from another plane may have a different
+                // denominator and must not change a range refusal.
+                // start() limits k to fewer than 262144 candidates.
+                if i==first_a { (*p).endpoint[i]=2u*k+1u; }
+                if j==first_b { (*p).endpoint[j]=2u*k+2u; }
+            }
             @if(bench_survivors) {
                 let direction = (*cuts)[row].vertices[2].on_a;
                 if direction < 1u || direction > 2u || (*cuts)[row].coplanar != 0u ||
@@ -220,7 +234,7 @@ public fn predicate_triangle(a: vec3f, b: vec3f, c: vec3f) -> SourceTriangle {
 }
 
 fn materialize(out: ptr<function,FaceSplit>, p: ptr<function,Patch>, units: vec3u,
-               original: SourceTriangle) -> u32 {
+               original: SourceTriangle, cuts:Cuts, base:u32, side:u32) -> u32 {
     for (var i = 0u; i < (*p).n; i++) {
         let key = (*p).key[i];
         if i < 3u {
@@ -230,7 +244,22 @@ fn materialize(out: ptr<function,FaceSplit>, p: ptr<function,Patch>, units: vec3
             (*out).corners[i] = Corner(pos[i],key.x,w,key.y);
             continue;
         }
+        @if(!bench_cache_rounding)
         let rounded = rounded_point((*p).exact[i],units);
+        @if(bench_cache_rounding) let ref_id=(*p).endpoint[i];
+        @if(bench_cache_rounding) var rounded:RoundedPoint;
+        @if(bench_cache_rounding) {
+            if ref_id==0u {
+                rounded=rounded_point((*p).exact[i],units);
+            } else {
+                let value=(*cuts)[base+(ref_id-1u)/2u].vertices[3u+(ref_id-1u)%2u].point.xyz[0].words;
+                rounded=RoundedPoint(bitcast<vec3f>(value.xyz),value.w==1u);
+                @if(bench_cache_audit) {
+                    let check=rounded_point((*p).exact[i],units);
+                    if any(value!=vec4u(bitcast<vec3u>(check.xyz),u32(check.ok))) {return BAD_CONSTRAINT;}
+                }
+            }
+        }
         if !rounded.ok { return PRECISION; }
         for (var j = 0u; j < i; j++) {
             if all((*out).corners[j].position == rounded.xyz) {
@@ -239,7 +268,22 @@ fn materialize(out: ptr<function,FaceSplit>, p: ptr<function,Patch>, units: vec3
                 return PRECISION;
             }
         }
+        @if(!bench_cache_projection)
         let h = project_triangle(original,rounded.xyz);
+        @if(bench_cache_projection) var h:Projection;
+        @if(bench_cache_projection) {
+            if ref_id==0u {
+                h=project_triangle(original,rounded.xyz);
+            } else {
+                let value=(*cuts)[base+(ref_id-1u)/2u].vertices[3u+(ref_id-1u)%2u].point.xyz[side+1u].words;
+                h.barycentric=bitcast<vec3f>(value.xyz);
+                h.status=value.w;
+                @if(bench_cache_audit) {
+                    let check=project_triangle(original,rounded.xyz);
+                    if any(value!=vec4u(bitcast<vec3u>(check.barycentric),check.status)) {return BAD_CONSTRAINT;}
+                }
+            }
+        }
         if h.status != HIT { return WEIGHTS; }
         // Attribute interpolation is approximate. Preserve exact
         // source-edge zeros even if projection moved off that edge.
@@ -344,7 +388,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         out.vertices = p.n;
         return out;
     }
-    let status = materialize(&out,&p,r.units,t);
+    let status = materialize(&out,&p,r.units,t,cuts,r.base,side);
     @if(bench_split_trace)
     if status == PRECISION { return precision_failure(1u+out.reserved); }
     if status != SPLIT_OK { return failed(status); }

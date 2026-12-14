@@ -1856,3 +1856,62 @@ The private table led both revised runs in both workloads. Timings
 include transcript writes and skip the geometric decision itself.
 These isolated results do not establish a wall-time gain for a complete
 Boolean. Keep production repair unchanged.
+
+## Reuse endpoint conversions across both source faces
+
+CGAL retains the constructed node independently of conversion to an
+output coordinate. Manifold associates positions with crossing events.
+Trueform emits created points from the same frame as the source points.
+The fused experiment `bench_cache_rounding` rounds the two endpoints
+of a segment when the candidate is constructed. An optional
+`bench_cache_projection` also computes the two source projections.
+Both use inactive vertex slots 3 and 4, disjoint from the direction
+in slot 2. No wider cut, extra binding or workgroup allocation.
+The patch holds one additional private word per possible corner.
+
+Only the row installing the exact rational can supply that corner's
+cached value. An earlier prototype updated the reference on every
+matching key. Although two constructions may represent the same point,
+their denominator sizes can differ. Preserve the first representation
+even on a range refusal. A point installed by general collection keeps
+the ordinary conversion. Original vertices, incidence, duplicate
+checks, accepted status and weight normalization all use the original
+rules. The existing storage barrier before splitting orders all reads.
+Cache-enabled tests build and consume these cuts inside the same
+dispatch. The cache has no meaning for a subsequent selection.
+
+`profile::fusion::endpoint_batches` audits both variants separately
+by recomputing consumed values at the point of use, including statuses
+and bit patterns. A mismatch refuses the patch. The timed kernels omit
+the extra computation. Both audit and timed variants matched the live records
+and reports from the staged control on 134 placements per layout and
+the 32-box batch, for Fast and Verified. This bit comparison is specific
+to the strict Metal build and the inputs that reached these checks.
+Neither variant depends on a floating point estimate to authorize a cut.
+
+Summed mean ms for two passes over the 17 corpus batches per layout.
+Each cell pairs the staged reference with the fused trial. The staged
+runs use their own launch widths, so the table measures the full cost
+difference including fusion.
+
+| Mode | Rounding, compact | Rounding, wide | Both, compact | Both, wide |
+|---|---:|---:|---:|---:|
+| Fast | 343 / 345 | 406 / 414 | 344 / 352 | 404 / 416 |
+| Verified | 907 / 977 | 1,149 / 1,259 | 910 / 980 | 1,151 / 1,259 |
+
+Two runs of `profile::fusion::endpoint_cost`, median wall ms at 256
+lanes with subgroups, 16 trials per entry per run.
+
+| Fused | Fast one | Fast four | Verified one | Verified four |
+|---|---:|---:|---:|---:|
+| Per face | 13.00 / 13.24 | 14.26 / 14.25 | 20.43 / 20.45 | 21.43 / 21.32 |
+| Round per segment | 12.96 / 13.10 | 13.82 / 14.06 | 20.25 / 20.32 | 21.07 / 21.14 |
+| Also project | 12.92 / 13.16 | 14.20 / 14.32 | 20.26 / 20.32 | 21.27 / 21.26 |
+
+`profile::fusion::early::endpoint_selection` with ear recovery measured
+6.20 / 6.03 ms per subtraction, 5.95 / 5.99 with rounding and 6.02 /
+6.04 with projection too. All four selections passed the seven checks,
+independent contacts and distant membership tests. The 14 near-boundary
+disagreements in 780 probes persisted. The projection variant included
+one 54.4 ms intersection. Timings overlap. Keep both experiments off
+by default. They leave the sparse retained format unchanged.
