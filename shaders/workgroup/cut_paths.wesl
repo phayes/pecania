@@ -8,6 +8,8 @@ import super::repair_index::{Index,insert,erase,lookup};
 @if(bench_trial_index && !bench_paths_only)
 import super::arrangement::{arrange_grid,repair,emit};
 import super::rational::projected_turn;
+@if(bench_edge_order)
+import super::arrangement::order_subset;
 @if(bench_repair_capture)
 import super::repair_probe::{begin_repair,observe,flip_step};
 @if(bench_chord_capture)
@@ -15,6 +17,9 @@ import super::chord_probe::{begin_record,record_query};
 @if(bench_short_turns)
 import super::rational::short_turn;
 @if(bench_half_visibility) enable f16;
+
+@if((bench_edge_order && (!bench_ear_retry || !bench_first_only || bench_chord_capture || bench_full_repair)) || (bench_edge_audit && !bench_edge_order))
+const_assert false;
 
 struct Cell {
     axis: u32,
@@ -417,7 +422,15 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
             boundary |= 1u << i;
         }
     }
-    if boundary == 7u || !order_points(p,g,grid) { return false; }
+    @if(!bench_edge_order) let ordered=n;
+    @if(!bench_edge_order) if boundary == 7u || !order_points(p,g,grid) { return false; }
+    // materialize already rejected rounded coincidences. Identical
+    // exact points could not have survived with different rounding.
+    // A retry with the original diagonals needs all interior ranks.
+    @if(bench_edge_order)
+    let ordered=select(countOneBits(boundary),n,(*p).original_order);
+    @if(bench_edge_order)
+    if boundary==7u || !order_subset(p,g,grid,select(boundary,0xffffffffu,(*p).original_order)) {return false;}
     @if(bench_chord_capture) { begin_record(p,g,grid,axis); }
     var forward: array<u32,VERTICES>;
     for (var i = 0u; i < 3u; i++) {
@@ -425,14 +438,29 @@ public fn paths(p: ptr<function,Patch>, g: ptr<function,Graph>, grid: ptr<functi
         let mask = (1u << i) | (1u << j);
         let reverse = (*g).rank[i] > (*g).rank[j];
         var a = i;
-        for (var k = 0u; k < n; k++) {
-            let b = (*g).order[select(k,n-1u-k,reverse)];
+        for (var k = 0u; k < ordered; k++) {
+            let b = (*g).order[select(k,ordered-1u-k,reverse)];
             if (*p).masks[b] == mask {
                 forward[a] = b;
                 a = b;
             }
         }
         forward[a] = j;
+    }
+    @if(bench_edge_audit) {
+        if !order_points(p,g,grid) {return false;}
+        for (var i=0u;i<3u;i++) {
+            let j=(i+1u)%3u;
+            let mask=(1u<<i)|(1u<<j);
+            var a=i;
+            for (var k=0u;k<n;k++) {
+                let b=(*g).order[select(k,n-1u-k,(*g).rank[i]>(*g).rank[j])];
+                if (*p).masks[b]!=mask {continue;}
+                if forward[a]!=b {return false;}
+                a=b;
+            }
+            if forward[a]!=j {return false;}
+        }
     }
     var cell: Cell;
     cell.axis = axis;

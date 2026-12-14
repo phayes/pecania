@@ -2015,3 +2015,53 @@ of dense vs sparse retention (16 measurements), Fast one / four cost
 13.40 / 14.29 vs 13.32 / 14.22 ms. Verified cost 20.42 / 21.40
 vs 20.39 / 21.21 ms. The primary reason to use sparse retention
 remains the smaller footprint.
+
+## Delay interior ranks during a single selection
+
+CGAL orders the nodes of a source edge for successive splits.
+Manifold orders events on partly retained edges and chooses ears
+by a separate priority. Trueform's sparse arrangement keeps stream
+order separate from the lookup of replacement faces. In our
+transverse experiment, a cell boundary depends on the order along
+the three source edges. The priority queue needs no global ranks.
+Try sorting only the source corners and the extra boundary points.
+Keep their relative 3D lexicographic order, including exact tie
+breaks. The stored-position check already rejects coincident points.
+Before any diagonal repair or retry, restore the full order from
+the original records.
+
+The audit independently rebuilds all three boundary walks from the
+full order. The unaudited variant must also match, since the audit
+itself leaves full ranks in the graph. Compare the live corners,
+weights, indices, origins, per-piece labels, reports and counts
+for every operation. Reuse the same storage across successive
+operations. Force failure of all four attempts on face 571 and
+check the refusal witness and zero output counts.
+
+Two runs of `profile::fusion::early::boundary_selection` at
+256 lanes with subgroups. Each run uses two blocks with the usual
+reversal and 16 measured trials per operation, including fresh
+allocation. Medians in milliseconds with ranges for A minus B.
+
+| Sort and cache | A minus B | B minus A | Intersection | Union |
+|---|---:|---:|---:|---:|
+| Full order | 5.95 (5.88–6.15) / 6.13 (5.95–6.35) | 5.86 / 5.75 | 5.79 / 5.63 | 6.04 / 6.23 |
+| Boundary | 5.64 (5.52–6.07) / 5.61 (5.54–6.34) | 5.59 / 5.52 | 5.49 / 5.38 | 5.68 / 5.68 |
+| Boundary and cached rounding | 5.81 (5.45–6.09) / 5.58 (5.45–62.56) | 5.19 / 5.43 | 5.18 / 5.44 | 5.83 / 5.65 |
+| Both with fine ranges | 5.33 (5.15–5.69) / 5.55 (5.23–5.77) | 5.14 / 5.20 | 5.15 / 5.12 | 5.43 / 5.52 |
+
+In `boundary_batches`, all four variants including the two audits
+matched the control. Among 536 operations per layout, compact
+produced 304 meshes and 232 refusals. Wide produced 372 and 164.
+All 128 box operations succeeded in each layout. These are comparisons
+with the experimental one-shot control, whose coverage and validation
+differ from Fast. The dense exhaustion test now checks the complete
+inverse permutation before entering repair as well as the final refusal.
+
+The untimed `boundary_repairs` comparison tags the successful attempt
+in two bits above the original votes. Count only first repairs with
+a demonstrably interior corner, using the three nonzero interpolation
+weights. There were 324 such row selections in compact and 448 in
+wide across the four operations. The successful attempt, triangles,
+weights and side choices all matched the full sort. No tag is present
+in the timed build.

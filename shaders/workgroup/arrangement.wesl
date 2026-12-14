@@ -170,9 +170,29 @@ public fn preview_turn(grid: ptr<function,TurnGrid>, i: u32,j: u32,k: u32) -> i3
 // also orders any collinear chain regardless of the projection axis.
 public fn order_points(p: ptr<function,Patch>, g: ptr<function,Graph>,
                        grid: ptr<function,TurnGrid>) -> bool {
-    let n = (*p).n;
-    for (var i = 0u; i < n; i++) {
-        var j = i;
+    return rank_points(p,g,grid,0xffffffffu);
+}
+
+// With the ear schedule only edge nodes need a rank until a
+// stored child fails. The exact comparison on ties is unchanged.
+@if(bench_edge_order)
+public fn order_subset(p: ptr<function,Patch>, g: ptr<function,Graph>,
+                       grid: ptr<function,TurnGrid>, subset:u32) -> bool {
+    let n=(*p).n;
+    if n==0u || n>VERTICES {return false;}
+    return rank_points(p,g,grid,subset & (0xffffffffu >> (32u-n)));
+}
+
+fn rank_points(p: ptr<function,Patch>, g: ptr<function,Graph>,
+               grid: ptr<function,TurnGrid>, subset:u32) -> bool {
+    @if(bench_edge_order) var pending=subset;
+    @if(bench_edge_order) let n=min((*p).n,countOneBits(pending));
+    @if(!bench_edge_order) let n=(*p).n;
+    for (var pos=0u;pos<n;pos++) {
+        @if(bench_edge_order) let i=firstTrailingBit(pending);
+        @if(bench_edge_order) {pending &= pending-1u;}
+        @if(!bench_edge_order) let i=pos;
+        var j = pos;
         while j > 0u {
             let k = (*g).order[j-1u];
             // Nearest rounding is monotone. Equal x previews still need

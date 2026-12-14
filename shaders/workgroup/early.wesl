@@ -95,7 +95,8 @@ public fn mark_originals(r: RefinementReport, faces: Splits, temp: Scratch, side
     }
     storageBarrier();
     for (var i = lane; i < n; i += WORKGROUP_SIZE) {
-        let mask = (*faces)[r.base+i].reserved;
+        @if(bench_ear_witness) let mask = (*faces)[r.base+i].reserved & ~192u;
+        @if(!bench_ear_witness) let mask = (*faces)[r.base+i].reserved;
         if mask == 0u { continue; }
         let ids = keys(r,i,faces);
         if ids.x == INVALID || mask >> 3u != 7u { bad = 1u; continue; }

@@ -1,6 +1,8 @@
 // Exact arrangement and checked materialization of one source face.
 import nibe_gpu::geom::predicates::orient2d_grid;
 import super::layout::INVALID;
+@if(bench_edge_order)
+import super::arrangement::order_points;
 @if(fine_cut_ranges)
 import super::cut_ranges::{detail,offsets};
 import super::projection::{SourceTriangle,project_triangle,source_triangle,HIT};
@@ -30,6 +32,9 @@ import super::turn_filter::{exponent,truncate_point,cell_shift,cell};
 import super::arrangement::{WIDE_VERTICES,WIDE_PIECES};
 @if(bench_retile)
 import super::retile::retile;
+
+@if(bench_ear_witness && (!bench_ear_retry || !bench_first_only || bench_ear_exhaust))
+const_assert false;
 
 @if(bench_ear_exhaust && !bench_ear_retry)
 const_assert false;
@@ -535,6 +540,9 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
         if fault == 0u {
             out.count = pieces.count;
             @if(bench_first_only) { out.reserved = p.labels; }
+            // Record the successful attempt beside the three votes
+            // without disturbing any live corner or triangle.
+            @if(bench_ear_witness) { out.reserved |= attempt << 6u; }
             @if(bench_index_audit || bench_force_index)
             { out.reserved = g.repairs; }
             @if(bench_gap_audit) {
@@ -560,6 +568,16 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
             var xyz: array<vec3f,VERTICES>;
             for (var i = 0u; i < p.n; i++) { xyz[i] = out.corners[i].position; }
             @if(path_split && !bench_full_repair) if ready {
+                @if(bench_edge_order)
+                if !p.original_order && !order_points(&p,&g,&cells) {return failed(BAD_CONSTRAINT);}
+                // The forced dense failure must enter repair with a
+                // complete inverse permutation, even on the first pass.
+                @if(bench_ear_exhaust && bench_edge_order)
+                if p.n==31u {
+                    for (var v=0u; v<p.n; v++) {
+                        if g.rank[v]>=p.n || g.order[g.rank[v]]!=v {return failed(BAD_CONSTRAINT);}
+                    }
+                }
                 repair_paths(&p,&g,&cells,&xyz,axis,sign,&direct);
                 continue;
             }

@@ -120,21 +120,26 @@ fn ear_no_repair() {
     }
     // Force a stored child failure on every pass of the dense face.
     // The final row records the number of attempts, even on refusal.
-    let flags = [RETRY, &["bench_ear_exhaust"]].concat();
-    let kernel = selected(&lab, layout, &flags);
-    let pair = Pair::new(&lab, &src, &jobs, layout);
-    let mut e = lab.d.create_command_encoder(&Default::default());
-    let out = pair.encode(&lab, &kernel, &mut e, Op::Difference, 4096, None);
-    let raw = app::finish(
-        &lab.d,
-        &lab.q,
-        e,
-        &[&out.reports, &out.counts, &pair.bindings[8]],
-    );
-    assert_eq!([raw[20], raw[27], raw[28], raw[53]], [6, 571, 4, 4]);
-    assert_eq!(&raw[RESULT..RESULT + 2], &[0, 0]);
-    let end = RESULT + 2 + 572 * layout.face_bytes() as usize / 4;
-    assert_eq!(&raw[end - 3..end], &[0, 4, 4]);
+    for extra in [
+        &["bench_ear_exhaust"][..],
+        &["bench_ear_exhaust", "bench_edge_order"][..],
+    ] {
+        let flags = [RETRY, extra].concat();
+        let kernel = selected(&lab, layout, &flags);
+        let pair = Pair::new(&lab, &src, &jobs, layout);
+        let mut e = lab.d.create_command_encoder(&Default::default());
+        let out = pair.encode(&lab, &kernel, &mut e, Op::Difference, 4096, None);
+        let raw = app::finish(
+            &lab.d,
+            &lab.q,
+            e,
+            &[&out.reports, &out.counts, &pair.bindings[8]],
+        );
+        assert_eq!([raw[20], raw[27], raw[28], raw[53]], [6, 571, 4, 4]);
+        assert_eq!(&raw[RESULT..RESULT + 2], &[0, 0]);
+        let end = RESULT + 2 + 572 * layout.face_bytes() as usize / 4;
+        assert_eq!(&raw[end - 3..end], &[0, 4, 4]);
+    }
 }
 
 fn selected(lab: &Lab, layout: SplitLayout, flags: &[&str]) -> Kernels {
@@ -549,4 +554,182 @@ fn row_mask_selection() {
         let flags = [RETRY, &["subgroups"][..], extra].concat();
         compare_selected(&format!("EARLY_ROW_{tag}"), &flags);
     }
+}
+
+// Capture only live words, including the intermediate donor rows
+// while this operation owns them. A consumed pair cannot select again.
+fn selection_record(
+    lab: &Lab,
+    pair: &Pair,
+    k: &Kernels,
+    layout: SplitLayout,
+    op: Op,
+    cap: u32,
+) -> (Vec<u32>, usize, usize) {
+    let mut e = lab.d.create_command_encoder(&Default::default());
+    let output = pair.encode(lab, k, &mut e, op, cap, None);
+    let raw = app::finish(&lab.d, &lab.q, e, &[&output.reports, &output.counts]);
+    let jobs = pair.count as usize;
+    let (reports, counts) = raw.split_at(RESULT * jobs);
+    let mut data = raw.clone();
+    let rows = read(lab, &[&pair.bindings[8]]);
+    let sides = read(lab, &[&pair.bindings[12]]);
+    let positions = read(lab, &[&output.positions]);
+    let indices = read(lab, &[&output.indices]);
+    let origins = read(lab, &[&output.origins]);
+    let stride = layout.face_bytes() as usize / 4;
+    let first_piece = 8 * layout.corners() as usize;
+    let mut total = 0;
+    let mut repaired = 0;
+    for (i, r) in reports.as_chunks::<RESULT>().0.iter().enumerate() {
+        assert_ne!(r[36], 1);
+        let count = &counts[2 * i..][..2];
+        if r[53] != 2 {
+            assert_eq!(count, [0, 0]);
+            continue;
+        }
+        assert_eq!(count, [r[56], r[55]]);
+        total += 1;
+        let base = i * cap as usize;
+        data.extend_from_slice(&positions[12 * base..][..4 * r[56] as usize]);
+        data.extend_from_slice(&indices[3 * base..][..3 * r[55] as usize]);
+        data.extend_from_slice(&origins[base..][..r[55] as usize]);
+        let slots = rows.len() / stride / jobs;
+        assert_eq!(r[20], 0x53454c31);
+        assert_eq!(r[21] as usize, i * slots);
+        assert_eq!(r[22] as usize, slots);
+        let n = (r[23] + r[24]) as usize;
+        assert!((1..=slots).contains(&n));
+        for f in i * slots..i * slots + n {
+            let row = &rows[stride * f..][..stride];
+            let v = row[stride - 4] as usize;
+            let p = row[stride - 3] as usize;
+            assert_eq!(row[stride - 2], 1);
+            // Three nonzero weights exclude corners and source edges.
+            if row[stride - 1] >> 6 == 1
+                && row[..8 * v]
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .any(|c| c[4..7].iter().all(|&x| f32::from_bits(x) != 0.))
+            {
+                repaired += 1;
+            }
+            data.extend_from_slice(&row[stride - 4..]);
+            data.extend_from_slice(&row[..8 * v]);
+            data.extend_from_slice(&row[first_piece..][..4 * p]);
+            data.extend_from_slice(&sides[f * layout.pieces() as usize..][..p]);
+        }
+    }
+    (data, total, repaired)
+}
+
+fn compare_selection_rows(tag: &str, variants: &[&[&str]]) {
+    use super::super::super::super::differences::{corpus_cases, for_batches};
+    if std::env::var_os("MOPMESH_CORPUS").is_none() {
+        return;
+    }
+    let cases = corpus_cases();
+    let lab = if variants.iter().any(|f| f.contains(&"subgroups")) {
+        subgroup_device()
+    } else {
+        device()
+    };
+    for layout in [SplitLayout::Compact, SplitLayout::Wide] {
+        let tracing = variants.iter().all(|f| f.contains(&"bench_ear_witness"));
+        let flags = if tracing {
+            [RETRY, &["bench_ear_witness"]].concat()
+        } else {
+            RETRY.to_vec()
+        };
+        let control = selected(&lab, layout, &flags);
+        let mut repairs = 0;
+        let tests = variants
+            .iter()
+            .map(|flags| selected(&lab, layout, &[RETRY, *flags].concat()))
+            .collect::<Vec<_>>();
+        let mut totals = [0usize; 4];
+        for_batches(&cases, |id, chunk, boxes, shapes, jobs| {
+            let mut src = prepare(&lab, &shapes, &jobs);
+            src.candidates = chunk.iter().map(|c| c.2).max().unwrap();
+            let cap = src.slots + 4096;
+            let a = Pair::new(&lab, &src, &jobs, layout);
+            let b = Pair::new(&lab, &src, &jobs, layout);
+            for op in OPS {
+                let (expected, count, fixed) =
+                    selection_record(&lab, &a, &control, layout, op, cap);
+                if !boxes {
+                    repairs += fixed;
+                }
+                let slot = 2 * usize::from(boxes);
+                totals[slot] += count;
+                totals[slot + 1] += jobs.len() - count;
+                for (j, test) in tests.iter().enumerate() {
+                    let (got, _, matched) = selection_record(&lab, &b, test, layout, op, cap);
+                    assert_eq!(fixed, matched);
+                    if expected != got {
+                        let word = expected.iter().zip(&got).position(|(a, b)| a != b);
+                        panic!("{tag} {layout:?} {id} {op:?} variant {j} word {word:?}");
+                    }
+                }
+            }
+        });
+        if tracing {
+            println!("SELECT_REPAIRS,{layout:?},{repairs}");
+            assert!(repairs > 0);
+        }
+        println!("SELECT_MATCH,{tag},{layout:?},{totals:?}");
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, delay interior ranks until repair or an original-order retry"]
+fn boundary_selection() {
+    for (tag, extra) in [
+        ("ALL", &[][..]),
+        ("EDGE", &["bench_edge_order"][..]),
+        ("ROUND", &["bench_edge_order", "bench_cache_rounding"][..]),
+        (
+            "MASK",
+            &[
+                "bench_edge_order",
+                "bench_cache_rounding",
+                "fine_cut_ranges",
+            ][..],
+        ),
+    ] {
+        let flags = [RETRY, &["subgroups"][..], extra].concat();
+        compare_selected(&format!("EARLY_SORT_{tag}"), &flags);
+    }
+}
+
+#[test]
+#[ignore = "strict Metal, same selected meshes, interpolation and partial-split refusals"]
+fn boundary_batches() {
+    compare_selection_rows(
+        "boundary",
+        &[
+            &["bench_edge_order", "bench_edge_audit"],
+            &["bench_edge_order"],
+            &[
+                "subgroups",
+                "bench_edge_order",
+                "bench_cache_rounding",
+                "fine_cut_ranges",
+                "bench_cache_audit",
+            ],
+            &[
+                "subgroups",
+                "bench_edge_order",
+                "bench_cache_rounding",
+                "fine_cut_ranges",
+            ],
+        ],
+    );
+}
+
+#[test]
+#[ignore = "strict Metal, require successful first repairs on rows with interior nodes"]
+fn boundary_repairs() {
+    compare_selection_rows("repairs", &[&["bench_ear_witness", "bench_edge_order"]]);
 }
