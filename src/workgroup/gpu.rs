@@ -616,7 +616,9 @@ impl Operation {
             Self::Prepared(prepared::Stage::PublishIndexed) => super::VertexReport::BYTES / 4,
             Self::Prepared(prepared::Stage::MeshChecks) => super::MeshCheckReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Weld) => super::WeldReport::BYTES / 4,
-            Self::Prepared(prepared::Stage::Extract) => super::FieldReport::BYTES / 4,
+            Self::Prepared(prepared::Stage::Extract | prepared::Stage::ExtractDevice) => {
+                super::FieldReport::BYTES / 4
+            }
             Self::Prepared(prepared::Stage::CheckField) => super::FieldReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Compose) => super::BlendReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Close) => super::ClosingReport::BYTES / 4,
@@ -658,6 +660,9 @@ impl Operation {
                 | prepared::Stage::Zip,
             ) => 48 + (4 * u64::from(lanes)).next_multiple_of(16),
             Self::Prepared(prepared::Stage::MeshChecks) => 80,
+            Self::Prepared(prepared::Stage::ExtractDevice) => {
+                48 + (4 * u64::from(lanes)).next_multiple_of(16)
+            }
             Self::Prepared(stage @ (prepared::Stage::One | prepared::Stage::OneSubgroups)) => {
                 // Routing, the cut bitmap and the compact neighbor index share one arena.
                 let subgroup = if matches!(stage, prepared::Stage::OneSubgroups) {
@@ -730,6 +735,7 @@ impl Operation {
                 | prepared::Stage::Index
                 | prepared::Stage::Weld
                 | prepared::Stage::Extract
+                | prepared::Stage::ExtractDevice
                 | prepared::Stage::Compose
                 | prepared::Stage::Close,
             ) => config.with_scratch_words(lanes),
@@ -1228,6 +1234,7 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Prepared(prepared::Stage::CheckField),
         Operation::Prepared(prepared::Stage::Weld),
         Operation::Prepared(prepared::Stage::Extract),
+        Operation::Prepared(prepared::Stage::ExtractDevice),
         Operation::Prepared(prepared::Stage::Certify),
         Operation::Prepared(prepared::Stage::PublishIndexed),
         Operation::Prepared(prepared::Stage::XorCaptures),

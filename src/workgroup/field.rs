@@ -19,6 +19,8 @@ pub struct SampleGrid {
 }
 impl SampleGrid {
     pub const MAX_SAMPLES: u32 = 262144;
+    /// Device-wide extraction accepts up to 256³ nodes, subject to binding limits.
+    pub const MAX_DEVICE_SAMPLES: u32 = 1 << 24;
 
     /// X varies fastest. Invalid dimensions receive a [FieldStatus::InvalidGrid]
     /// report. Zero is the default isovalue.
@@ -35,14 +37,25 @@ impl SampleGrid {
             padding: 1,
         }
     }
+    /// Up to 262,144 logical nodes. See [Self::device_samples] for larger grids.
     pub fn samples(self) -> Option<u32> {
+        self.device_samples().filter(|&n| n <= Self::MAX_SAMPLES)
+    }
+    /// Logical nodes for device-wide extraction, excluding stride gaps.
+    pub fn device_samples(self) -> Option<u32> {
         let [x, y, z] = self.size;
         let n = x.checked_mul(y)?.checked_mul(z)?;
-        (x >= 3 && y >= 3 && z >= 3 && n <= Self::MAX_SAMPLES).then_some(n)
+        (x >= 3 && y >= 3 && z >= 3 && n <= Self::MAX_DEVICE_SAMPLES).then_some(n)
     }
     /// Required input length including offset and any row or layer gaps.
+    /// Returns `None` above 262,144 nodes. See [Self::device_required_values].
     pub fn required_values(self) -> Option<u32> {
         self.samples()?;
+        self.device_required_values()
+    }
+    /// Required sample buffer length for device-wide extraction, including gaps.
+    pub fn device_required_values(self) -> Option<u32> {
+        self.device_samples()?;
         let [x, y, z] = self.size;
         if x > self.row || self.row.checked_mul(y)? > self.layer {
             return None;
@@ -200,7 +213,7 @@ impl FieldReport {
             _ => return None,
         };
         let first = (first != u32::MAX).then_some(first);
-        if samples > SampleGrid::MAX_SAMPLES
+        if samples > SampleGrid::MAX_DEVICE_SAMPLES
             || ties > samples
             || active_cells > samples
             || multiple > active_cells
@@ -280,4 +293,26 @@ fn dual_contouring_wire_format() {
     assert_eq!(read(3, 8).unwrap().method, Extractor::DualContouring);
     assert!(read(3, 7).is_none());
     assert!(read(4, 8).is_none());
+}
+
+#[test]
+fn device_grid_size_is_separate_from_the_workgroup_limit() {
+    let mut g = SampleGrid::dense([256; 3], [0.; 3], 1.);
+    assert_eq!(g.samples(), None);
+    assert_eq!(g.required_values(), None);
+    assert_eq!(g.device_samples(), Some(16_777_216));
+    g.row = 257;
+    g.layer = 65792;
+    g.offset = 2;
+    assert_eq!(g.device_required_values(), Some(16_842_753));
+    g.offset = u32::MAX;
+    assert_eq!(g.device_required_values(), None);
+    g.size[0] = 257;
+    assert_eq!(g.device_samples(), None);
+    let decode = |samples| {
+        let words = [12, 1, 2, 1, samples, 0, 0, 0, 0, 0, u32::MAX, 1, 5, 1, 0, 0];
+        FieldReport::from_bytes(words.map(u32::to_le_bytes).as_flattened())
+    };
+    assert_eq!(decode(16_777_216).unwrap().status, FieldStatus::Valid);
+    assert!(decode(16_777_217).is_none());
 }

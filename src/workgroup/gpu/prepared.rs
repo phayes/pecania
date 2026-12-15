@@ -62,6 +62,7 @@ pub(super) enum Stage {
     MeshChecks,
     Weld,
     Extract,
+    ExtractDevice,
     CheckField,
     Compose,
     Close,
@@ -332,6 +333,7 @@ impl Stage {
             Self::CheckField => "prepared_check_field",
             Self::Weld => "prepared_weld",
             Self::Extract => "prepared_extract",
+            Self::ExtractDevice => "prepared_extract_device",
             Self::Certify => "prepared_certify",
             Self::PublishIndexed => "prepared_publish_indexed",
             Self::XorCaptures => "prepared_xor_captures",
@@ -386,6 +388,7 @@ impl Stage {
             Self::MeshChecks => split_source!("mesh_checks"),
             Self::Certify => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_certify.wgsl")),
             Self::Weld => split_source!("weld"),
+            Self::ExtractDevice => split_source!("extract_device"),
             Self::Extract => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_extract.wgsl")),
             Self::CheckField => {
                 include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_check_field.wgsl"))
@@ -415,6 +418,7 @@ impl Stage {
             Self::Compose => 8,
             Self::CheckField => 6,
             Self::Weld | Self::Extract => 7,
+            Self::ExtractDevice => 8,
             Self::Certify => 6,
             Self::MeshChecks | Self::PublishIndexed => 7,
             Self::Match => 8,

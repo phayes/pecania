@@ -51,6 +51,7 @@ fn main() {
         "prepared_compose",
         "prepared_check_field",
         "prepared_extract",
+        "prepared_extract_device",
         "prepared_weld",
         "prepared_certify",
         "prepared_publish_indexed",

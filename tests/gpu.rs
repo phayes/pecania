@@ -643,3 +643,163 @@ fn weld_repeated_lattice_keys() {
     assert!(data[4..1031].iter().copied().eq((0..1027).map(|i| i % 300)));
     assert!(data[1031..1331].iter().copied().eq(0..300));
 }
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn device_extraction_crosses_tile_boundaries() {
+    use pecania::workgroup::{
+        Extractor, FieldJob, FieldReport, FieldStatus, SampleGrid, gpu::Runtime,
+    };
+    let (device, queue) = buffers::device().unwrap();
+    let runtime = Runtime::new(&device);
+    let upload = |samples: &[f32]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            usage: Usage::STORAGE,
+            contents: bytemuck::cast_slice(samples),
+        })
+    };
+    // Exactly one xy layer per tile. Poison stride gaps and split the
+    // eight incident cells across two workgroups.
+    let mut grid = SampleGrid::dense([32, 32, 5], [-16., -16., -2.], 1.);
+    grid.offset = 7;
+    grid.row = 35;
+    grid.layer = 1123;
+    grid.generation = 77;
+    let mut samples = vec![f32::NAN; grid.required_values().unwrap() as usize];
+    for z in 0..5 {
+        for y in 0..32 {
+            let start = 7 + 1123 * z + 35 * y;
+            samples[start..start + 32].fill(1.);
+        }
+    }
+    samples[7 + 1123 * 2 + 35 * 16 + 16] = -1.;
+    let values = upload(&samples);
+    for (method, nv, nf) in [
+        (Extractor::MarchingCubes, 6, 8),
+        (Extractor::SurfaceNets, 8, 12),
+        (Extractor::DualContouring, 8, 12),
+    ] {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let job = FieldJob::new(grid, method);
+        let small = runtime
+            .extract(&values, &[job], 12)
+            .unwrap()
+            .encode(&mut encoder);
+        let wide = runtime
+            .extract_device(&values, job, 12)
+            .unwrap()
+            .encode(&mut encoder);
+        let data = buffers::finish(
+            &device,
+            &queue,
+            encoder,
+            &[
+                small.reports(),
+                small.positions().values(),
+                small.triangles(),
+                wide.reports(),
+                wide.positions().values(),
+                wide.triangles(),
+            ],
+        )
+        .unwrap();
+        let (a, b) = data.split_at(16 + 48 + 36);
+        let r = FieldReport::from_bytes(bytemuck::cast_slice(&b[..16])).unwrap();
+        assert_eq!(r.status, FieldStatus::Valid, "{r:?}");
+        assert_eq!(
+            (
+                r.method,
+                r.generation,
+                r.samples,
+                r.active_cells,
+                r.components
+            ),
+            (method, 77, 5120, 8, 1)
+        );
+        assert_eq!((r.vertices, r.faces), (nv, nf));
+        assert_eq!(a[0], 12);
+        let points = 16 + 4 * nv as usize;
+        let triangles = 64 + 3 * nf as usize;
+        assert_eq!(a[16..points], b[16..points]);
+        assert_eq!(a[64..triangles], b[64..triangles]);
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn device_extraction_large_grid_and_refusals() {
+    use pecania::workgroup::{
+        Extractor, FieldJob, FieldReport, FieldStatus, SampleGrid, gpu::Runtime,
+    };
+    let (device, queue) = buffers::device().unwrap();
+    let runtime = Runtime::new(&device);
+    let grid = SampleGrid::dense([65; 3], [0.; 3], 1.);
+    let extract = |samples: &[f32], cap, method| {
+        let job = FieldJob::new(grid, method);
+        let values = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            usage: Usage::STORAGE,
+            contents: bytemuck::cast_slice(samples),
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let out = runtime
+            .extract_device(&values, job, cap)
+            .unwrap()
+            .encode(&mut encoder);
+        let data = buffers::finish(&device, &queue, encoder, &[out.reports()]).unwrap();
+        FieldReport::from_bytes(bytemuck::cast_slice(&data)).unwrap()
+    };
+    let run = |samples: &[f32], cap| extract(samples, cap, Extractor::SurfaceNets);
+    let mut values = vec![1f32; 274625];
+    values[4291] = -1.;
+    values[270333] = -1.;
+    for (method, nv, nf) in [
+        (Extractor::MarchingCubes, 12, 16),
+        (Extractor::SurfaceNets, 16, 24),
+        (Extractor::DualContouring, 16, 24),
+    ] {
+        let r = extract(&values, 24, method);
+        assert_eq!(r.status, FieldStatus::Valid, "{r:?}");
+        assert_eq!(
+            (r.samples, r.vertices, r.faces, r.components),
+            (274625, nv, nf, 2)
+        );
+    }
+    assert_eq!(run(&values, 23).required_capacity(), Some(24));
+    values[274624] = 0.;
+    let clipped = run(&values, 24);
+    assert_eq!(
+        (clipped.status, clipped.first, clipped.ties),
+        (FieldStatus::Clipped, Some(274624), 1)
+    );
+    values[1024] = f32::NAN;
+    let bad = run(&values, 24);
+    assert_eq!(
+        (bad.status, bad.first, bad.ties, bad.active_cells),
+        (FieldStatus::BadSample, Some(1024), 1, 0)
+    );
+    assert_eq!(run(&values[..274624], 24).status, FieldStatus::InvalidGrid);
+
+    values.fill(1.);
+    let empty = run(&values, 1);
+    assert_eq!(
+        (empty.status, empty.vertices, empty.faces, empty.components),
+        (FieldStatus::Valid, 0, 0, 0)
+    );
+    // Opposite negative corners of the cell at (1,1,1) produce two sheets.
+    values[4291] = -1.;
+    values[8582] = -1.;
+    values[270333] = 0.; // A remote tie must survive the contour refusal.
+    let split = run(&values, 1);
+    assert_eq!(
+        (
+            split.status,
+            split.first,
+            split.multiple,
+            split.active_cells
+        ),
+        (FieldStatus::Multiple, Some(4291), 1, 15)
+    );
+    assert_eq!((split.vertices, split.faces, split.ties), (0, 0, 1));
+}

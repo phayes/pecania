@@ -57,14 +57,18 @@ public fn location(g: Grid, p: vec3u) -> vec3f {
 }
 
 public fn valid_grid(g: Grid, available: u32) -> bool {
+    return valid_grid_up_to(g,available,262144u);
+}
+
+public fn valid_grid_up_to(g: Grid, available: u32, limit: u32) -> bool {
     if g.generation==0u || g.padding==0u || !supported(g.iso) ||
-        !supported(g.step) || g.step<(1.0/1073741824.0) || any(g.size>vec3u(262144u)) ||
+        !supported(g.step) || g.step<(1.0/1073741824.0) || any(g.size>vec3u(limit)) ||
         g.offset>=available || g.row<g.size.x || g.layer==0u ||
         any(g.size<vec3u(3u)) { return false; }
     for (var i=0u;i<3u;i++) {
         if g.padding>(g.size[i]-1u)/2u || !supported(g.origin[i]) { return false; }
     }
-    if g.size.y>262144u/g.size.x || g.size.z>262144u/(g.size.x*g.size.y) ||
+    if g.size.y>limit/g.size.x || g.size.z>limit/(g.size.x*g.size.y) ||
         g.size.y>g.layer/g.row { return false; }
     let n = available-g.offset;
     if g.size.z-1u>(n-1u)/g.layer { return false; }

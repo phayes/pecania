@@ -1,4 +1,4 @@
-// One group per grid. The first crossing along each positive grid
+// Shared cell routines and the single-workgroup extractor. A crossing along a positive grid
 // direction belongs to the node at its lower end. Compact by lane,
 // then emit after all the owners' offsets are visible.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
@@ -131,6 +131,75 @@ fn cubes(g: Grid,p: vec3u,c: Contours,values: Values,offsets: Offsets,
     }
 }
 
+// Assign compact tile-local offsets in logical sample order. Each lane
+// owns [begin,stop) and all lanes agree on the tile's exclusive end n.
+public fn measure(g:Grid,values:Values,offsets:Offsets,start:u32,
+        begin:u32,stop:u32,n:u32,prior:FieldReport,ctx:WorkgroupContext)->FieldReport {
+    var r=prior;
+    var nv=0u;
+    var nf=0u;
+    var active_cells=0u;
+    var sheets=0u;
+    var tunnels=0u;
+    var failure=EMPTY;
+    for (var i=begin;i<min(stop,n);i++) {
+        // Inactive rows have no owner. The device-wide passes can skip
+        // them even with dirty offsets from an earlier extraction.
+        (*offsets)[start+i]=vec2u(EMPTY);
+        let p=coordinates(g,i);
+        if any(p+vec3u(1u)>=g.size) { continue; }
+        let c=contours(cell(g,p,values),g.method);
+        if c.status!=0u { failure=min(failure,(i<<4u)|c.status); }
+        if c.edges==0u && c.status==0u { continue; }
+        active_cells++;
+        sheets+=u32(c.loops>1u);
+        tunnels+=u32(c.tunnel);
+        if c.status!=0u { continue; }
+        let owned=crossings(c);
+        (*offsets)[start+i]=vec2u(nv|(owned<<24u),nf);
+        if g.method==CUBES {
+            nv+=countOneBits(owned)+c.centers;
+            nf+=c.triangles;
+        } else {
+            nv++;
+            nf+=countOneBits(owned)*2u;
+        }
+    }
+    r.cells=reduce_sum_u32(active_cells,ctx);
+    r.sheets=reduce_sum_u32(sheets,ctx);
+    r.tunnels=reduce_sum_u32(tunnels,ctx);
+    let failed=reduce_min_u32(failure,ctx);
+    let vertices=inclusive_scan_sum_total(nv,ctx);
+    let faces=inclusive_scan_sum_total(nf,ctx);
+    let missing=scratch_max_missing(ctx);
+    if failed!=EMPTY {
+        r.status=failed&15u;
+        r.first=failed>>4u;
+    }
+    if missing!=0u { r.status=RESOURCE; r.first=EMPTY; }
+    if r.status==INDEXED {
+        r.faces=faces.total;
+        r.vertices=vertices.total;
+        let prefix=vec2u(vertices.through-nv,faces.through-nf);
+        for (var i=begin;i<min(stop,n);i++) {
+            if (*offsets)[start+i].y!=EMPTY { (*offsets)[start+i]+=prefix; }
+        }
+    }
+    return r;
+}
+
+// All owner offsets must be global within this grid and visible to the caller.
+public fn emit_cell(g:Grid,i:u32,values:Values,offsets:Offsets,points:Points,
+        indices:Indices,base:u32,start:u32) {
+    let p=coordinates(g,i);
+    if any(p+vec3u(1u)>=g.size) { return; }
+    let f=cell(g,p,values);
+    let c=contours(f,g.method);
+    if c.edges==0u { return; }
+    if g.method==CUBES { cubes(g,p,c,values,offsets,points,indices,base,start); }
+    else { nets(g,p,f,c,values,offsets,points,indices,base,start); }
+}
+
 // Inputs must remain immutable through the dispatch. Slots and capacity
 // are common strides in a batch. The builder takes local indices.
 public fn extract(m: u32,jobs: Grids,values: Values,offsets: Offsets,
@@ -183,66 +252,17 @@ public fn extract(m: u32,jobs: Grids,values: Values,offsets: Offsets,
     let chunk=(n+WORKGROUP_SIZE-1u)/WORKGROUP_SIZE;
     let begin=chunk*ctx.index;
     let stop=begin+chunk;
-    var nv=0u;
-    var nf=0u;
-    var active_cells=0u;
-    var sheets=0u;
-    var tunnels=0u;
-    failure=EMPTY;
-    for (var i=begin;i<min(stop,n);i++) {
-        let p=coordinates(g,i);
-        if any(p+vec3u(1u)>=g.size) { continue; }
-        let c=contours(cell(g,p,values),g.method);
-        if c.status!=0u { failure=min(failure,(i<<4u)|c.status); }
-        if c.edges==0u && c.status==0u { continue; }
-        active_cells++;
-        sheets+=u32(c.loops>1u);
-        tunnels+=u32(c.tunnel);
-        if c.status!=0u { continue; }
-        let owned=crossings(c);
-        (*offsets)[start+i]=vec2u(nv|(owned<<24u),nf);
-        if g.method==CUBES {
-            nv+=countOneBits(owned)+c.centers;
-            nf+=c.triangles;
-        } else {
-            nv++;
-            nf+=countOneBits(owned)*2u;
-        }
-    }
-    r.cells=reduce_sum_u32(active_cells,ctx);
-    r.sheets=reduce_sum_u32(sheets,ctx);
-    r.tunnels=reduce_sum_u32(tunnels,ctx);
-    let failed=reduce_min_u32(failure,ctx);
-    let vertices=inclusive_scan_sum_total(nv,ctx);
-    let faces=inclusive_scan_sum_total(nf,ctx);
-    let missing=scratch_max_missing(ctx);
-    if failed!=EMPTY {
-        r.status=failed&15u;
-        r.first=failed>>4u;
-    }
-    if missing!=0u { r.status=RESOURCE; r.first=EMPTY; }
+    r=measure(g,values,offsets,start,begin,stop,n,r,ctx);
     var count=vec2u();
     if r.status==INDEXED {
-        r.faces=faces.total;
-        r.vertices=vertices.total;
         if max(r.faces,r.vertices)>r.capacity { r.status=CAPACITY; }
         else { count=vec2u(r.vertices,r.faces); }
     }
     if ctx.index==0u && m<arrayLength(sizes) { (*sizes)[m]=count; }
     if r.status!=INDEXED { n=0u; }
-    let prefix=vec2u(vertices.through-nv,faces.through-nf);
-    for (var i=begin;i<min(stop,n);i++) {
-        (*offsets)[start+i]+=prefix;
-    }
     storageBarrier();
     for (var i=begin;i<min(stop,n);i++) {
-        let p=coordinates(g,i);
-        if any(p+vec3u(1u)>=g.size) { continue; }
-        let f=cell(g,p,values);
-        let c=contours(f,g.method);
-        if c.edges==0u { continue; }
-        if g.method==CUBES { cubes(g,p,c,values,offsets,points,indices,base,start); }
-        else { nets(g,p,f,c,values,offsets,points,indices,base,start); }
+        if (*offsets)[start+i].y!=EMPTY { emit_cell(g,i,values,offsets,points,indices,base,start); }
     }
     return r;
 }

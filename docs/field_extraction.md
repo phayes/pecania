@@ -12,8 +12,9 @@ Treat the f32 residual after isovalue subtraction as the input to
 trilinear interpolation. Accept zero and normal samples, isovalues
 and residuals of magnitude at most 2³⁰. Use spacing between 2⁻³⁰
 and 2³⁰ and coordinates in the geometry domain ±2³⁰. Refuse lost
-steps, invalid samples and unresolved signs. Limit each job to
-262,144 nodes and 65,536 output triangles.
+steps, invalid samples and unresolved signs. The one-workgroup path handles
+262,144 nodes. [Device-wide extraction](#device-wide-extraction) handles
+up to 16,777,216. Both paths support up to 65,536 output triangles.
 
 If `report.validation_budget_exhausted()` is true, the final solid check
 ran out of work. Retry the same grid with
@@ -235,3 +236,100 @@ fn crease() -> vec3f {
 For background, see Schaefer and Warren on the
 [mass point](https://people.engr.tamu.edu/schaefer/research/techreport02408.pdf)
 and Boris the Brave on [constrained QEFs and bias](https://www.boristhebrave.com/2018/04/15/dual-contouring-tutorial/).
+
+## Device-wide extraction
+
+Use `Runtime::extract_device` for one large grid. Use `Runtime::extract`
+for a batch of small grids, which can share a dispatch. Both return a
+`FieldPass` and use the same final solid checks. All three methods work
+with either path. The device-wide path distributes a single grid across
+many workgroups without reading intermediate counts back to the CPU.
+
+```rust
+use pecania::workgroup::{Extractor, FieldJob, SampleGrid};
+
+let grid = SampleGrid::dense([129; 3], [-1.0; 3], 1.0 / 64.0);
+let job = FieldJob::new(grid, Extractor::MarchingCubes);
+let pass = runtime.extract_device(&values, job, 32768)?;
+let mesh = pass.encode(&mut encoder);
+```
+
+`values` must be a storage buffer containing at least
+`grid.device_required_values()` f32 samples when that returns `Some`.
+For the dense example that is 2,146,689 samples. Submit and check the
+[report](../src/workgroup/field.rs) as above. A capacity of 32,768 is an
+allocation choice. Use `report.required_capacity()` on `Capacity` and
+retry if it fits. `extract_device_with_budget` takes the same additional
+validation arguments as `extract_with_budget`. Only consume `Valid`.
+
+| Limit | One workgroup per grid | Device-wide |
+| --- | ---: | ---: |
+| Logical nodes per grid | 262,144 | 16,777,216 |
+| Shared vertex and face capacity | 65,536 | 65,536 |
+| Offset storage per node | 8 bytes | 8 bytes |
+| Additional tile storage | none | 64 bytes per 1,024 nodes, rounded up |
+
+The larger node budget is useful for a small surface in a large volume.
+It does not enlarge the triangle builder or the validation budget.
+Each new pass, including a capacity retry, allocates fresh offsets.
+At 256³ nodes this binding alone needs 128 MiB. Device limits still
+apply. `device_samples()` checks dimensions and logical node count.
+`device_required_values()` also checks strides and address arithmetic.
+The original `samples()` and `required_values()` keep their smaller limit.
+
+### Record the kernel directly
+
+Link [`prepared_extract_device`](../shaders/kernels/prepared_extract_device.wesl)
+with a linear workgroup and one ordinary scratch word per lane. Keep
+bindings disjoint. Use the same samples, descriptors, buffer ranges and
+workgroup width throughout. Given N valid logical nodes, let T = ceil(N / 1024).
+Bind the following storage buffers in group zero.
+
+| Binding | Contents |
+| ---: | --- |
+| 0 | Read-only 80-byte record, `FieldJob::words(capacity, N)` followed by phase and three padding words |
+| 1 | Read-only f32 sample array including any gaps |
+| 2 | N vec2u node offsets |
+| 3 | Capacity vec4f positions |
+| 4 | Three u32 indices per face slot |
+| 5 | One vec2u for live vertex and face counts |
+| 6 | T temporary `FieldReport` rows |
+| 7 | One `FieldReport` for the whole grid |
+
+Record all six dispatches in this order, using a different immutable
+binding 0 per phase. Each dispatch is linear with y and z equal to one.
+The Rust [encoder](../src/workgroup/gpu/prepared/field.rs) supplies the
+descriptors, dispatch boundaries and scratch allocations.
+
+| Phase | Groups | Work |
+| ---: | ---: | --- |
+| 0 | T | Check every node and count exact ties |
+| 1 | 1 | Select the first invalid node across tiles |
+| 2 | T | Classify cells and assign tile-local vertex and face offsets |
+| 3 | 1 | Scan tile totals in parallel, check capacity and publish counts |
+| 4 | T | Add tile bases so neighbors can address owners across tiles |
+| 5 | T | Emit positions and triangle indices |
+
+Every cell belongs to the tile containing its lowest-addressed node.
+A tile may span rows and layers. The two scans allocate IDs in x-fastest
+order. Only the cube edge owner or dual cell owner writes a vertex.
+Empty tiles skip the final two loops. Within occupied tiles the offset
+table marks inactive cells so emission skips those samples as well.
+For related approaches see [VTK Flying Edges](https://github.com/Kitware/VTK/blob/master/Filters/Core/vtkFlyingEdges3D.cxx)
+and the [CUDA Marching Cubes sample](https://docs.nvidia.com/cuda/archive/10.0/cuda-samples/index.html).
+
+Separate dispatches make cross-tile offsets visible without spin waits.
+A sample refusal takes precedence over contour failures. Published mesh
+counts (binding 5) stay zero on refusal. A `Capacity` report still returns
+the required sizes. Consume the raw `Indexed` result only after phase 5,
+then build and certify as for the single-workgroup kernel.
+
+### Check a large sparse grid
+
+For a reproducible check of the upper limit, fill a dense 256³ grid with
++1 and set just three nodes to −1 at (1,1,1), (127,127,127) and
+(254,254,254). Use unit spacing, zero origin and level, dual contouring
+and capacity 36. Each isolated negative node touches eight active cells.
+Expect a `Valid` report with 16,777,216 samples, 24 vertices, 36 faces and
+three components. The [smaller regression cases](../tests/gpu.rs) also
+exercise all three methods, noncontiguous storage and capacity retries.
