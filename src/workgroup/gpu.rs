@@ -39,7 +39,7 @@ pub use prepared::{
     BooleanResult, BooleanSource, BooleanTriangulation, BooleanWorkspace, CheckedMesh,
     CleanupReport, FieldOutput, FieldPass, Imported, IndexedMesh, IndexedPreparation,
     Intersections, PreparedGeometry, PreparedPair, PreparedSolid, Refinement, SeamPair, SeamReport,
-    SeamStatus, SolidPreparation,
+    SeamStatus, SolidPreparation, WeldPass,
 };
 mod readback;
 mod relax;
@@ -615,6 +615,7 @@ impl Operation {
             Self::Prepared(prepared::Stage::Certify) => super::BooleanReport::BYTES / 4,
             Self::Prepared(prepared::Stage::PublishIndexed) => super::VertexReport::BYTES / 4,
             Self::Prepared(prepared::Stage::MeshChecks) => super::MeshCheckReport::BYTES / 4,
+            Self::Prepared(prepared::Stage::Weld) => super::WeldReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Extract) => super::FieldReport::BYTES / 4,
             Self::Prepared(prepared::Stage::CheckField) => super::FieldReport::BYTES / 4,
             Self::Prepared(prepared::Stage::Compose) => super::BlendReport::BYTES / 4,
@@ -680,6 +681,7 @@ impl Operation {
                 | prepared::Stage::Cleanup
                 | prepared::Stage::Repack
                 | prepared::Stage::Index
+                | prepared::Stage::Weld
                 | prepared::Stage::Extract
                 | prepared::Stage::Compose
                 | prepared::Stage::Close,
@@ -726,6 +728,7 @@ impl Operation {
                 | prepared::Stage::Cleanup
                 | prepared::Stage::Repack
                 | prepared::Stage::Index
+                | prepared::Stage::Weld
                 | prepared::Stage::Extract
                 | prepared::Stage::Compose
                 | prepared::Stage::Close,
@@ -1223,6 +1226,7 @@ fn workgroup_limits_match_specialized_linked_shaders() {
         Operation::Prepared(prepared::Stage::Close),
         Operation::Prepared(prepared::Stage::Compose),
         Operation::Prepared(prepared::Stage::CheckField),
+        Operation::Prepared(prepared::Stage::Weld),
         Operation::Prepared(prepared::Stage::Extract),
         Operation::Prepared(prepared::Stage::Certify),
         Operation::Prepared(prepared::Stage::PublishIndexed),

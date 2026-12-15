@@ -529,3 +529,117 @@ fn dual_contouring_certifies_a_fitted_box() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn weld_triangle_soup_in_source_order() {
+    use pecania::workgroup::{WeldBy, WeldReport, WeldStatus, gpu::Runtime};
+    let (device, queue) = buffers::device().unwrap();
+    let points: [[f32; 4]; 6] = [
+        [0., 0., 0., 3.],
+        [1., 0., 0., 1.],
+        [1., 1., 0., 1.],
+        [-0., 0., 0., 7.],
+        [1., 1., 0., 1.],
+        [0., 1., 0., 1.],
+    ];
+    let rows = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        usage: Usage::STORAGE,
+        contents: bytemuck::cast_slice(&points),
+    });
+    let runtime = Runtime::new(&device);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let pass = runtime.weld(&rows, 6, WeldBy::Position).unwrap();
+    pass.encode(&mut encoder);
+    let data = buffers::finish(
+        &device,
+        &queue,
+        encoder,
+        &[pass.reports(), pass.remap(), pass.source(), pass.unique()],
+    )
+    .unwrap();
+    let r = WeldReport::from_bytes(bytemuck::cast_slice(&data[..4])).unwrap();
+    assert_eq!((r.status, r.vertices, r.rows), (WeldStatus::Welded, 4, 6));
+    assert_eq!(&data[4..10], &[0, 1, 2, 0, 2, 3]);
+    assert_eq!(&data[10..14], &[0, 1, 2, 5]);
+    assert_eq!(&data[16..20], &[0, 0, 0, 3f32.to_bits()]);
+    assert_eq!(&data[28..32], &[0, 1f32.to_bits(), 0, 1f32.to_bits()]);
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn weld_compares_full_keys_and_refuses_probe_exhaustion() {
+    use pecania::workgroup::{WeldBy, WeldReport, WeldStatus, gpu::Runtime};
+    // Nibe combines x and y as pcg(x + pcg(y)). Cancel that sum to
+    // force one initial slot for 257 distinct records, even after resizing.
+    let keys = (0..257u32)
+        .map(|y| {
+            let s = y.wrapping_mul(747796405).wrapping_add(2891336453);
+            let v = ((s >> ((s >> 28) + 4)) ^ s).wrapping_mul(277803737);
+            [((v >> 22) ^ v).wrapping_neg(), y, 0, 0]
+        })
+        .collect::<Vec<_>>();
+    let (device, queue) = buffers::device().unwrap();
+    let rows = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        usage: Usage::STORAGE,
+        contents: bytemuck::cast_slice(&keys),
+    });
+    let runtime = Runtime::new(&device);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let small = runtime.weld(&rows, 64, WeldBy::Key).unwrap();
+    let large = runtime.weld(&rows, 257, WeldBy::Key).unwrap();
+    small.encode(&mut encoder);
+    large.encode(&mut encoder);
+    let data = buffers::finish(
+        &device,
+        &queue,
+        encoder,
+        &[small.reports(), large.reports(), small.remap()],
+    )
+    .unwrap();
+    let ok = WeldReport::from_bytes(bytemuck::cast_slice(&data[..4])).unwrap();
+    assert_eq!((ok.status, ok.vertices), (WeldStatus::Welded, 64));
+    let refused = WeldReport::from_bytes(bytemuck::cast_slice(&data[4..8])).unwrap();
+    assert_eq!(
+        (refused.status, refused.vertices),
+        (WeldStatus::ProbeLimit, 0)
+    );
+    assert!(refused.first_bad.is_some_and(|id| id < 257));
+    assert!(data[8..].iter().copied().eq(0..64));
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn weld_repeated_lattice_keys() {
+    use pecania::workgroup::{WeldBy, WeldReport, WeldStatus, gpu::Runtime};
+    let keys = (0..1027u32)
+        .map(|i| {
+            let k = i % 300;
+            [k % 10, k / 10 % 10, k / 100, 0]
+        })
+        .collect::<Vec<_>>();
+    let (device, queue) = buffers::device().unwrap();
+    let rows = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        usage: Usage::STORAGE,
+        contents: bytemuck::cast_slice(&keys),
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let pass = Runtime::new(&device)
+        .weld(&rows, 1027, WeldBy::Key)
+        .unwrap();
+    pass.encode(&mut encoder);
+    let data = buffers::finish(
+        &device,
+        &queue,
+        encoder,
+        &[pass.reports(), pass.remap(), pass.source()],
+    )
+    .unwrap();
+    let r = WeldReport::from_bytes(bytemuck::cast_slice(&data[..4])).unwrap();
+    assert_eq!((r.status, r.vertices), (WeldStatus::Welded, 300));
+    assert!(data[4..1031].iter().copied().eq((0..1027).map(|i| i % 300)));
+    assert!(data[1031..1331].iter().copied().eq(0..300));
+}

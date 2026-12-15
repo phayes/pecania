@@ -40,6 +40,7 @@ reports!(
     crate::workgroup::PreparedReport,
     crate::workgroup::ClosingReport,
     crate::workgroup::BlendReport,
+    crate::workgroup::WeldReport,
     crate::workgroup::FieldReport,
     crate::workgroup::BooleanReport,
     crate::workgroup::MeshCheckReport,

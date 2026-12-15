@@ -36,6 +36,7 @@ The shaders pass storage pointers to functions. Use the [pinned wgpu and Naga fo
 
 | Task | Starting points |
 | --- | --- |
+| Weld vertices | [Exact positions, seam tags and keys](docs/welding.md), [kernel](shaders/kernels/prepared_weld.wesl) |
 | Build and check topology | [Packed layout](shaders/workgroup/layout.wesl), [construction](shaders/workgroup/build.wesl), [validation](shaders/workgroup/validate.wesl), [two-mesh test](tests/niffer/flat_build.test.wesl) |
 | Walk incident elements | [Queries](shaders/workgroup/query.wesl), [boundaries](examples/shaders/workgroup_boundaries.wesl), [components](examples/shaders/workgroup_components.wesl) |
 | Change connectivity | [Flips](examples/shaders/workgroup.wesl), [split and retry](examples/shaders/split.wesl), [contraction](examples/shaders/contract.wesl), [legalization](examples/shaders/workgroup_legalize.wesl) |

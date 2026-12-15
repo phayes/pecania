@@ -7,10 +7,12 @@ pub use cleanup::{BooleanAttributes, BooleanCleanup, BooleanEdits, CleanupReport
 mod compose;
 pub use compose::{BlendPass, ClosedFields, ClosingPass, ComposedFields, SampledFields};
 mod field;
+mod weld;
 pub use boolean::{
     BooleanPass, BooleanSource, CheckedMesh, IndexedMesh, IndexedPreparation, SolidPreparation,
 };
 pub use field::{FieldOutput, FieldPass};
+pub use weld::WeldPass;
 mod solid;
 use super::{
     BatchLayout, DEFAULT_LANES, Defaults, GpuBatch, Input, Operation, Positions, ReferenceSurface,
@@ -58,6 +60,7 @@ pub(super) enum Stage {
     XorCaptures,
     XorChecks,
     MeshChecks,
+    Weld,
     Extract,
     CheckField,
     Compose,
@@ -327,6 +330,7 @@ impl Stage {
             Self::Close => "prepared_close",
             Self::Compose => "prepared_compose",
             Self::CheckField => "prepared_check_field",
+            Self::Weld => "prepared_weld",
             Self::Extract => "prepared_extract",
             Self::Certify => "prepared_certify",
             Self::PublishIndexed => "prepared_publish_indexed",
@@ -381,6 +385,7 @@ impl Stage {
             Self::XorChecks => split_source!("xor_checks"),
             Self::MeshChecks => split_source!("mesh_checks"),
             Self::Certify => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_certify.wgsl")),
+            Self::Weld => split_source!("weld"),
             Self::Extract => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_extract.wgsl")),
             Self::CheckField => {
                 include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_check_field.wgsl"))
@@ -409,7 +414,7 @@ impl Stage {
             Self::Close => 5,
             Self::Compose => 8,
             Self::CheckField => 6,
-            Self::Extract => 7,
+            Self::Weld | Self::Extract => 7,
             Self::Certify => 6,
             Self::MeshChecks | Self::PublishIndexed => 7,
             Self::Match => 8,
