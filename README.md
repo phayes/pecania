@@ -40,7 +40,7 @@ The shaders pass storage pointers to functions. Use the [pinned wgpu and Naga fo
 | Walk incident elements | [Queries](shaders/workgroup/query.wesl), [boundaries](examples/shaders/workgroup_boundaries.wesl), [components](examples/shaders/workgroup_components.wesl) |
 | Change connectivity | [Flips](examples/shaders/workgroup.wesl), [split and retry](examples/shaders/split.wesl), [contraction](examples/shaders/contract.wesl), [legalization](examples/shaders/workgroup_legalize.wesl) |
 | Process a surface | [Smoothing](examples/shaders/workgroup_smooth.wesl), [curvature](examples/shaders/workgroup_curvature.wesl), [simplification](examples/shaders/workgroup_simplification.wesl), [remeshing](examples/shaders/workgroup_remeshing.wesl) |
-| Query or combine solids | [Prepared geometry](examples/shaders/workgroup_prepared.wesl), [Booleans](docs/mesh_booleans.md), [fused dispatch](docs/boolean_dispatch.md), [fields](shaders/workgroup/field.wesl) |
+| Query or combine solids | [Prepared geometry](examples/shaders/workgroup_prepared.wesl), [Booleans](docs/mesh_booleans.md), [fused dispatch](docs/boolean_dispatch.md), [field extraction and dual contouring](docs/field_extraction.md) |
 
 During edits, one workgroup owns each mesh. Give it disjoint topology, claim, edit and attribute ranges. Keep local IDs separate from absolute attribute bases. Order dependent dispatches and compare revisions before reusing a derived result. See [calling conventions](docs/calling.md), [workgroup parallelism](docs/workgroup_parallelism.md) and [the roadmap](ROADMAP.md).
 

@@ -487,3 +487,45 @@ fn boolean_workspace_preserves_earlier_outputs_and_supports_staged_fallback() {
     assert_eq!(staged[0].status, Indexed);
     assert_eq!(staged[6].status, NoPair);
 }
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn dual_contouring_certifies_a_fitted_box() {
+    use pecania::workgroup::{
+        Extractor, FieldJob, FieldReport, FieldStatus, SampleGrid, gpu::Runtime,
+    };
+    let (device, queue) = buffers::device().unwrap();
+    let mut samples = [1.0f32; 27];
+    samples[13] = -1.;
+    let values = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        usage: Usage::STORAGE,
+        contents: bytemuck::cast_slice(&samples),
+    });
+    let job = FieldJob::new(
+        SampleGrid::dense([3; 3], [-2.; 3], 2.),
+        Extractor::DualContouring,
+    );
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let output = Runtime::new(&device)
+        .extract(&values, &[job], 12)
+        .unwrap()
+        .encode(&mut encoder);
+    let data = buffers::finish(
+        &device,
+        &queue,
+        encoder,
+        &[output.reports(), output.positions().values()],
+    )
+    .unwrap();
+    let r = FieldReport::from_bytes(bytemuck::cast_slice(&data[..16])).unwrap();
+    assert_eq!(r.method, Extractor::DualContouring);
+    assert_eq!(r.status, FieldStatus::Valid);
+    assert_eq!((r.vertices, r.faces, r.components), (8, 12, 1));
+    for (i, point) in data[16..48].as_chunks::<4>().0.iter().enumerate() {
+        for (axis, &bits) in point[..3].iter().enumerate() {
+            let sign = if i & (1 << axis) == 0 { -1. } else { 1. };
+            assert!((f32::from_bits(bits) - sign * 0.498146).abs() < 0.0002);
+        }
+    }
+}

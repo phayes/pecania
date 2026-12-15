@@ -162,3 +162,76 @@ the individual cell and face decisions directly.
    resource sentinel. The runtime allocates the required metadata.
 
 See the [WESL regression tests](../tests/niffer/flat_cells.test.wesl).
+
+## Dual contouring
+
+Choose `Extractor::DualContouring` when a crease or corner matters more
+than the smoothing you get from the Surface Nets centroid. Given a
+`Runtime`, a storage buffer of f32 samples and a command encoder, use
+
+```rust
+use pecania::workgroup::{Extractor, FieldJob, SampleGrid};
+
+let grid = SampleGrid::dense([33; 3], [-1.6; 3], 0.1);
+let job = FieldJob::new(grid, Extractor::DualContouring);
+let mesh = runtime.extract(&values, &[job], 16384)?.encode(&mut encoder);
+// Use the finish helper from examples/support/buffers.rs to submit and map.
+let words = support::finish(&device, &queue, encoder, &[mesh.reports()])?;
+let report = pecania::workgroup::FieldReport::from_bytes(bytemuck::cast_slice(&words[..16]))
+    .ok_or("invalid field report")?;
+if report.status == pecania::workgroup::FieldStatus::Valid {
+    let points = mesh.positions().values();
+    // Use the first report.vertices vec4f positions and report.faces index triples.
+}
+```
+
+See the [readback helper](../examples/support/buffers.rs) and
+[complete GPU test](../tests/gpu.rs).
+Downstream exhaustive Rust matches on `Extractor` now need a `DualContouring` arm.
+For WESL, pass `pecania::workgroup::contours::DUAL` (method 3) in `Grid`.
+The counts, offsets, quad diagonals and topology refusals are the same as
+Surface Nets. An ambiguous face or multiple loops need a richer topology.
+Try Marching Cubes on the same grid for these cases.
+
+At each crossing, evaluate the cell's trilinear gradient and normalize
+it to give a plane normal. Fit the vertex in unit-cell coordinates, then
+apply the grid transform once. For planes through points p with unit
+normals n and centroid c, the quadratic error function (QEF) is
+
+    mean(dot(n, x - p)²) + 0.01 * length(x - c)²
+
+The small second term keeps the solution near the crossings along
+underconstrained directions. On a flat patch it picks the centroid.
+It also rounds sharp features. In a direction with eigenvalue λ of the
+mean normal matrix, the unconstrained fit moves a fraction
+0.01/(λ + 0.01) toward the centroid. This is about 2.9% for three
+orthogonal planes and over half along the weak direction of two
+planes with normals 10° apart.
+If the stationary point leaves the inset box [1/1024, 1023/1024]³,
+minimize again on its faces and edges, including corners. The inset
+limits overshoot. It cannot guarantee a valid embedding or recover a
+feature that the samples missed. For a folded quad or `NotSolid`
+report, try Surface Nets or Marching Cubes and recheck the result.
+The trilinear gradient can vary across
+a voxel boundary even at a shared crossing.
+
+For analytic gradients, call the [standalone fitter](../shaders/workgroup/dual.wesl)
+inside your shader. Supply up to twelve unit-cell crossing positions
+per cell (one per edge) and corresponding finite normals in the field domain.
+Magnitudes need not match. The fitter skips zero and all-subnormal normals and returns
+the cell center when none contribute.
+
+```wesl
+import pecania::workgroup::dual::{Qef, add_plane, fit};
+
+fn crease() -> vec3f {
+    var q: Qef;
+    add_plane(&q, vec3f(0.2, 0.0, 0.4), vec3f(1, 0, 0));
+    add_plane(&q, vec3f(0.0, 0.6, 0.8), vec3f(0, 1, 0));
+    return fit(q);
+}
+```
+
+For background, see Schaefer and Warren on the
+[mass point](https://people.engr.tamu.edu/schaefer/research/techreport02408.pdf)
+and Boris the Brave on [constrained QEFs and bias](https://www.boristhebrave.com/2018/04/15/dual-contouring-tutorial/).

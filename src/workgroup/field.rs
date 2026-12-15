@@ -62,6 +62,10 @@ pub enum Extractor {
     /// Edge loops with a trilinear topology test. Refuse unproved interiors.
     #[default]
     MarchingCubes = 2,
+    /// Fit one vertex per active cell to the trilinear crossing planes.
+    /// The fit stays 1/1024 of a cell inside each boundary before rounding.
+    /// Uses the same topology and refusal rules as [Self::SurfaceNets].
+    DualContouring = 3,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -177,6 +181,7 @@ impl FieldReport {
         let method = match algorithm {
             1 => Extractor::SurfaceNets,
             2 => Extractor::MarchingCubes,
+            3 => Extractor::DualContouring,
             _ => return None,
         };
         let status = match code {
@@ -216,7 +221,7 @@ impl FieldReport {
                     || faces % 2 != 0
                     || (active_cells == 0) != (faces == 0)
                     || (faces != 0 && vertices < 4)
-                    || (method == Extractor::SurfaceNets
+                    || (method != Extractor::MarchingCubes
                         && (vertices != active_cells || multiple != 0))
                     || (components == 0) != (faces == 0)
                     || components > faces / 4))
@@ -242,4 +247,37 @@ impl FieldReport {
             ties,
         })
     }
+}
+
+#[test]
+fn dual_contouring_wire_format() {
+    let grid = SampleGrid::dense([3; 3], [0.; 3], 1.);
+    assert_eq!(
+        FieldJob::new(grid, Extractor::DualContouring).words(12, 27)[13],
+        3
+    );
+    let read = |method, cells| {
+        let words = [
+            12,
+            1,
+            method,
+            12,
+            27,
+            cells,
+            0,
+            0,
+            8,
+            12,
+            u32::MAX,
+            1,
+            1,
+            1,
+            1,
+            0,
+        ];
+        FieldReport::from_bytes(words.map(u32::to_le_bytes).as_flattened())
+    };
+    assert_eq!(read(3, 8).unwrap().method, Extractor::DualContouring);
+    assert!(read(3, 7).is_none());
+    assert!(read(4, 8).is_none());
 }

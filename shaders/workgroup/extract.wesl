@@ -5,7 +5,8 @@ import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_min_u32,reduce_sum_u32};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
-import super::contours::{Cell,Contours,contours,corner,low,NETS,CUBES};
+import super::contours::{Cell,Contours,contours,corner,low,NETS,CUBES,DUAL};
+import super::dual::dual_vertex;
 import super::field::{Grid,Grids,Values,FieldReport,valid_grid,check_node,coordinates,location,address,
     linear,cell,RESOURCE,INVALID_GRID,CAPACITY,INDEXED};
 
@@ -52,11 +53,16 @@ fn triangle(indices: Indices,index: u32,t: vec3u) {
     (*indices)[3u*index+2u]=t.z;
 }
 
-fn nets(g: Grid, p: vec3u, c: Contours, values: Values, offsets: Offsets,
+fn nets(g: Grid, p: vec3u, f: Cell, c: Contours, values: Values, offsets: Offsets,
         points: Points, indices: Indices, base: u32, start: u32) {
     let here = (*offsets)[start+linear(g,p)];
     let a = here.x&MASK;
-    (*points)[base+a] = vec4f(center(g,p,values,c.edges),1.0);
+    if g.method==DUAL {
+        let v=dual_vertex(f,c.edges);
+        (*points)[base+a]=vec4f(location(g,p)+g.step*v,1.0);
+    } else {
+        (*points)[base+a]=vec4f(center(g,p,values,c.edges),1.0);
+    }
     var face = base+here.y;
     for (var k=0u;k<3u;k++) {
         if (c.edges&(1u<<(4u*k)))==0u { continue; }
@@ -144,7 +150,7 @@ public fn extract(m: u32,jobs: Grids,values: Values,offsets: Offsets,
            m<arrayLength(offsets)/g.slots && m<arrayLength(points)/g.capacity &&
            m<arrayLength(indices)/(3u*g.capacity) {
             r.status=INVALID_GRID;
-            if (g.method==CUBES || g.method==NETS) && valid_grid(g,arrayLength(values)) {
+            if (g.method==CUBES || g.method==NETS || g.method==DUAL) && valid_grid(g,arrayLength(values)) {
                 r.samples=g.size.x*g.size.y*g.size.z;
                 r.status=RESOURCE;
                 if r.samples<=g.slots {
@@ -232,10 +238,11 @@ public fn extract(m: u32,jobs: Grids,values: Values,offsets: Offsets,
     for (var i=begin;i<min(stop,n);i++) {
         let p=coordinates(g,i);
         if any(p+vec3u(1u)>=g.size) { continue; }
-        let c=contours(cell(g,p,values),g.method);
+        let f=cell(g,p,values);
+        let c=contours(f,g.method);
         if c.edges==0u { continue; }
         if g.method==CUBES { cubes(g,p,c,values,offsets,points,indices,base,start); }
-        else { nets(g,p,c,values,offsets,points,indices,base,start); }
+        else { nets(g,p,f,c,values,offsets,points,indices,base,start); }
     }
     return r;
 }

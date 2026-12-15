@@ -5,6 +5,7 @@ import nibe_gpu::math::integer::wide::mul_wide_u32;
 
 public const NETS = 1u;
 public const CUBES = 2u;
+public const DUAL = 3u;
 public const UNCERTAIN = 4u;
 public const MULTIPLE = 5u;
 public const SINGULAR = 6u;
@@ -131,7 +132,7 @@ fn diagonal(f: Cell, inside: u32) -> u32 {
     return select(0u,1u,cmp>0i);
 }
 
-// Pass finite normal or zero residuals and the NETS or CUBES method.
+// Pass finite normal or zero residuals and the NETS, DUAL or CUBES method.
 public fn contours(f: Cell, method: u32) -> Contours {
     var c: Contours;
     var inside = 0u;
@@ -200,6 +201,6 @@ public fn contours(f: Cell, method: u32) -> Contours {
             c.triangles=6u;
         }
     }
-    if method==NETS && (c.loops!=1u || ambiguous) { c.status=MULTIPLE; }
+    if (method==NETS || method==DUAL) && (c.loops!=1u || ambiguous) { c.status=MULTIPLE; }
     return c;
 }
