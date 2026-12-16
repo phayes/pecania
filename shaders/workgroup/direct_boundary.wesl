@@ -217,8 +217,6 @@ public fn construct(index:u32,jobs:u32,r:RefinementReport,p:PairReport,
     let checked=check_fans(index,mesh,faces,origins,indices,scratch,counts,ctx);
     if ctx.index==0u && checked.status==INDEXED {
         (*counts)[index]=vec2u(nv,plan.total);
-        // Private instrumentation for the paired correctness tests.
-        (*faces)[r.base].reserved=0x424e4431u;
     }
     storageBarrier();
     return checked;

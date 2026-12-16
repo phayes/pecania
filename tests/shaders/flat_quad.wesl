@@ -42,7 +42,6 @@ fn quadrilaterals(@builtin(workgroup_id) id:vec3u) {
     }
     var pieces:Pieces;
     if !paths(&p,&graph,&grid,2u,select(1i,-1i,mirror),&pieces) || pieces.count!=5u {return;}
-    @if(bench_four_audit) if p.rank_mismatch {return;}
     var adjacent=0u;
     for(var i=0u;i<pieces.count;i++){
         let t=pieces.triangles[i].xyz;

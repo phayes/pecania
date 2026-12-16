@@ -1,19 +1,51 @@
 # Pecania roadmap
 
-Pecania is a WESL package. Keep the algorithms, mesh edits and their correctness tests in WESL. The optional Rust bindings own buffer setup, dispatch and report decoding. Start with the [calling conventions](docs/calling.md) and [host guide](docs/host.md).
-
 ## What to work on next
 
-1. **Measure Boolean recovery.** The [previous profile](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_boolean_corefinement.md) recorded 5.44 ms for one warm bunny minus teapot subtraction with attribute donors on an M1 Max. The target remains 3.5 ms. Separate direct success, early routing and late recovery, then compare mixed batches with four selections from one retained pair. Report GPU time, allocation, submission and readback separately.
-2. **Check fidelity before changing precision.** A successful Fast result can represent the wrong region. Compare region membership, projection quality, recapture and [requested checks](docs/mesh_validation.md). Preserve independent decisions in Verified. Keep the [strict math requirements](docs/numerical_contract.md) visible to callers.
-3. **Expand regression coverage where it matters.** Add small reproducible shader cases for seam matching, repeated cuts, large mixed batches and multi-patch rollback. The [retained fixtures](tests/fixtures/README.md) sample some of the former corpora. The full parameter sweeps, CPU differential harnesses and timing experiments are historical.
-4. **Test another backend.** Repeat the arithmetic and edit tests at every required lane count. Record the device, backend and compiler settings before claiming portability.
-5. **Revisit multiple writers only after profiling.** Keep one writer workgroup per mesh for now. Use the [pair](examples/shaders/patch_pair.wesl) and [junction](examples/shaders/patch_junction_edit.wesl) experiments to evaluate coordination costs if a single large mesh dominates a measured workload.
+1. **[Reduce the cost per Boolean in a batch](#optimize-boolean-batches).** Fit more independent jobs in a fixed memory budget and keep the GPU busy when some jobs need recovery.
+2. **Reduce single-operation latency.** Target 3.5 ms for one warm Fast subtraction of the prepared teapot from the bunny on the M1 Max, including fresh storage and attribute donors. Focus on [assembling and triangulating the selected rows](docs/boolean_performance.md#where-the-time-goes). Check the [experiment log](docs/failed_experiments.md) before repeating a trial.
+3. **Resolve near-surface errors.** Turn the [near-surface membership failures](docs/boolean_performance.md#correctness-and-limits) into minimal fixtures. Determine which errors come from rounding a stored boundary and which come from selecting the wrong region. Preserve independent checks in Verified and the caller's [motion budget](docs/mesh_booleans.md#choose-construction-work).
+4. **Add [shader regressions](tests/niffer).** Cover seam matching with protected attributes, successive cuts on the same mesh, mixed batches spanning submissions and rollback after a failed multi-patch edit. Check geometry and publication as well as status.
+5. **Test a second GPU backend.** Run the [shader and GPU suites](README.md#test-shaders), including the 1, 3, 64, 128 and 256 lane variants. Record the device, compiler settings and any differences in [arithmetic](docs/numerical_contract.md) or edit results.
 
-## Verification
+## Optimize Boolean batches
 
-- Put executable shader regressions in [tests/niffer](tests/niffer). Use [Niffer variants](niffer.toml) for consumer feature flags and subgroup specializations. Compilation of a consumer does not exercise its dispatch.
-- Keep Rust tests for package linking and reflection, checked allocation, binding and submission errors, render integration and mapped report bytes. The [GPU integration tests](tests/gpu.rs) exercise both direct Boolean construction and a reusable pair on small meshes.
-- Run [the verification suites](README.md#test-shaders) before changing public contracts. The WESL checkout resolves sibling projects and the Rust package resolves Cargo dependencies.
+Reduce wall time per **indexed result** across a stream of independent jobs.
+Use [one and two reusable workspaces](docs/boolean_performance.md#batch-throughput)
+as controls. Benchmark [multiple selections from one pair](docs/mesh_booleans.md#record-the-passes)
+separately because they reuse the same cuts.
 
-The [previous roadmap](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/ROADMAP.md), [design assessment](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/MOPMesh_Technical_Design.md) and [experimental reports](https://github.com/phayes/pecania/tree/530c591e800ca2d48ffa13793ec75b6e2917f971/docs) preserve the earlier decisions, measurements and retired implementations.
+- **Workspace memory.** Measure peak live bytes separately for scratch, retained donors and outputs. Try grouping jobs by capacity and reusing temporary ranges after their last consumer. Keep room for a complete retry without overwriting earlier results.
+- **Recovery scheduling.** Compare mixed dispatches with a separate queue for expensive retries. Include the cost of detecting failures, moving jobs and restoring output order. Compare with complete staged Fast when retries cluster together and when they are spread across the batch. The scheduler must work without knowing the recovery rate in advance.
+- **GPU utilization.** Vary jobs per submission and submissions in flight under the same memory cap. Overlap recording and report readback with execution. Measure gaps between GPU passes and the cost of filling and draining the queue.
+
+Test [batches of 8, 32, 128 and 512 requests](docs/boolean_batches.csv).
+Report median and p95 batch time, indexed results per second, peak bytes and
+refusals by reason. Accept a change that improves throughput at the same
+memory budget or lowers memory at the same throughput. Verify each slot
+against an isolated run. Check job order, stale inputs, geometry and donor
+data, including results held across workspace reuse.
+
+## Phase 4. Large render meshes and meshlets
+
+Turn indexed render meshes of up to a few million triangles into assets
+that Bevy's virtual geometry renderer can load. Follow the [builder stages](docs/roadmap_meshlets.md#following-bevys-builder)
+in WESL. Keep allocation, dispatch and file output in the Rust bindings.
+
+| Step | Work remaining | Acceptance check |
+|---|---|---|
+| 4.1 [Partition mesh graphs](docs/roadmap_graph_partitioning.md) | Connect spatial partitioning and capped refinement to mesh-specific weights and size limits. | Respect every cap at all lane counts and compare cut weight and fill with METIS. |
+| 4.2 [Process large meshes](docs/roadmap_large_meshes.md) | Weld across workgroups, build adjacency and graphs, then edit patches with locked borders. | Simplify and merge a million-triangle mesh without cracks. A later round can simplify former borders. |
+| 4.3 [Handle general triangle input](docs/roadmap_general_input.md) | Separate irregular geometry into oriented manifold pieces and retain source maps. | Pass the strict validator on pinches, irregular edges and duplicate, degenerate or misoriented faces. |
+| 4.4 [Carry corner attributes](docs/roadmap_attributes.md) | Keep positions, topological vertices and render vertices distinct through edits. | Round-trip each corner value bit for bit and keep both sides of a seam matched during collapse. |
+| 4.5 [Match the reference simplifier](docs/roadmap_simplifier.md) | Allow border and seam collapses, weight attributes and report absolute error. | Halve locked groups wherever meshoptimizer does, at a comparable reported error. |
+| 4.6 [Build and export meshlets](docs/roadmap_meshlets.md) | Assemble levels, bounds, errors and the tree. Choose an LZ4 encoder and write version 3 of the Bevy Meshlet Format. | Verify the hierarchy, then load and render the asset in Bevy. |
+
+Start with welding and graph construction in 4.2. Use those graphs to test
+the 4.1 driver, then use the driver to build patches. Steps 4.3 and 4.4
+supply the topology and attributes for 4.5. Use all five in 4.6.
+Follow the [source and porting guidance](prior_art/REFERENCES.md#large-render-meshes-and-meshlets)
+when adapting the reference algorithms.
+
+Keep one writer per patch. Revisit [edits across patches](docs/roadmap_large_meshes.md#patches)
+only if a measured workload justifies coordinating several writers.

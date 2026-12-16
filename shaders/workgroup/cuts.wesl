@@ -6,31 +6,27 @@ import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32};
 import super::layout::{INVALID,attribute_rows_fit};
 import super::prepared::{Prepared,FaceFeatures};
 import super::layout::packed_edge;
-@if((one_shot && !bench_recovery_control) || bench_route_edges)
+@if(one_shot)
 import super::direct_eligibility::{begin,finish};
-@if(bench_recovery_control && bench_route_edges && !bench_route_count)
-import super::direct_eligibility::segment;
-@if((one_shot && !bench_recovery_control) || bench_route_count)
+@if(one_shot)
 import super::direct_eligibility::count_segment;
-@if(bench_narrow_stats)
-import super::local_span::visit;
 import super::source::Surface;
-@if(one_shot || bench_cache_rounding)
+@if(one_shot)
 import super::rational::rounded_point;
-@if(bench_cache_projection)
-import super::projection::project_triangle;
 import super::intersection::{CutVertex,TriangleCut,triangle_cut,CUT_POINT,CUT_SEGMENT,CUT_AREA,CUT_UNRESOLVED};
 import super::pair::{PairReport,Reports,Candidates,pair_current,CANDIDATES,INTERSECTIONS,STALE,RANGE,RESOURCE};
-
-@if(bench_cache_rounding && (!fused_boolean || !path_split || bench_general_events))
-const_assert false;
-@if((bench_cache_projection || bench_cache_audit) && !bench_cache_rounding)
-const_assert false;
 
 @if(!fused_boolean)
 public alias Cuts = ptr<storage,array<TriangleCut>,read>;
 @if(fused_boolean)
 public alias Cuts = ptr<storage,array<TriangleCut>,read_write>;
+
+// The crossing vote is 2 at a departing first endpoint. Invalid
+// votes route to the full split, which ignores the conversion cache.
+@if(one_shot)
+public fn departing(vote:u32)->u32 {
+    return u32(vote!=2u);
+}
 
 // Two bits of kind and 30 bits of original mesh-local ID. A missing
 // side will identify a vertex off the intersection in corefinement.
@@ -82,7 +78,7 @@ public fn construct_candidates(index: u32, surfaces: Prepared, triangles: Surfac
     if r.status != CANDIDATES && (r.status < STALE || r.status > RESOURCE) {
         r.status = RESOURCE;
     }
-    @if((one_shot && !bench_recovery_control) || bench_route_edges)
+    @if(one_shot)
     if !begin(ctx) {
         if r.status == CANDIDATES { r.status = RESOURCE; }
         return r;
@@ -104,7 +100,6 @@ public fn construct_candidates(index: u32, surfaces: Prepared, triangles: Surfac
                     if ids.x >= a.faces || ids.y >= b.faces { fault = 1u; break; }
                     let u = (*triangles)[a.base+ids.x];
                     let v = (*triangles)[b.base+ids.y];
-                    @if(bench_narrow_stats) {visit(i/WORKGROUP_SIZE,0u);}
                     var c = triangle_cut(u,v,r.units);
                     for (var j = 0u; j < c.count; j++) {
                         let x = feature_id((*features)[a.base+ids.x],ids.x,c.vertices[j].on_a);
@@ -113,32 +108,20 @@ public fn construct_candidates(index: u32, surfaces: Prepared, triangles: Surfac
                         c.vertices[j].key = vec2u(x,y);
                     }
                     if fault != 0u { break; }
-                    // Private to this dispatch. Two unused vertex records
-                    // hold endpoint conversions. Slot 2 holds the directed
-                    // crossing vote. Neither result authorizes a repair
-                    // or bypasses exact incidence.
-                    @if(one_shot || bench_cache_rounding)
+                    // Convert each transverse crossing once. Slot 2 holds
+                    // the vote and slots 3 and 4 are scratch. Pairing fills
+                    // the incoming slot before any direct row can read it.
+                    // A complete split rounds its own exact constraints.
+                    @if(one_shot)
                     if c.kind==CUT_SEGMENT && c.count==2u {
-                        for(var j=0u;j<2u;j++) {
-                            let p=rounded_point(c.vertices[j].point,r.units);
-                            c.vertices[3u+j].point.xyz[0].words=vec4u(bitcast<vec3u>(p.xyz),u32(p.ok));
-                            @if(bench_cache_projection)
-                            if p.ok {
-                                let x=project_triangle(u,p.xyz);
-                                let y=project_triangle(v,p.xyz);
-                                c.vertices[3u+j].point.xyz[1].words=vec4u(bitcast<vec3u>(x.barycentric),x.status);
-                                c.vertices[3u+j].point.xyz[2].words=vec4u(bitcast<vec3u>(y.barycentric),y.status);
-                            }
-                        }
+                        let j=departing(c.vertices[2].on_a);
+                        let p=rounded_point(c.vertices[j].point,r.units);
+                        c.vertices[3u+j].point.xyz[0].words=vec4u(bitcast<vec3u>(p.xyz),u32(p.ok));
                     }
-                    @if((one_shot && !bench_recovery_control) || bench_route_count) if c.kind==CUT_SEGMENT {
+                    @if(one_shot) if c.kind==CUT_SEGMENT {
                         count_segment(ids,a.faces,a.faces+b.faces,
                             vec2u(c.vertices[0].on_a,c.vertices[0].on_b),
                             vec2u(c.vertices[1].on_a,c.vertices[1].on_b),c.vertices[2].on_a);
-                    }
-                    @if(bench_recovery_control && bench_route_edges && !bench_route_count) if c.kind==CUT_SEGMENT {
-                        segment(ids,c.vertices[0].on_a&c.vertices[1].on_a,
-                            c.vertices[0].on_b&c.vertices[1].on_b,c.vertices[2].on_a);
                     }
                     (*cuts)[r.base+i] = c;
                     if c.kind == CUT_UNRESOLVED { r.first_unresolved = i; break; }
@@ -149,7 +132,7 @@ public fn construct_candidates(index: u32, surfaces: Prepared, triangles: Surfac
             }
         }
     }
-    @if((one_shot && !bench_recovery_control) || bench_route_edges)
+    @if(one_shot)
     if !finish(ctx) { fault=1u; }
     let points = reduce_sum_u32(r.points,ctx);
     let segments = reduce_sum_u32(r.segments,ctx);

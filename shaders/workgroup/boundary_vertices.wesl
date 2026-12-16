@@ -17,7 +17,7 @@ import super::dyadic::grid_point;
 import nibe_gpu::spatial::bvh::{bvh_overlap,bvh_overlap_step,bvh_node_count};
 import nibe_gpu::geom::predicates::{orient2d_grid,orient3d_grid};
 import super::construction::{DIFFERENCE,INTERSECTION,REVERSE_DIFFERENCE};
-import super::cuts::Cuts;
+import super::cuts::{Cuts,departing};
 import super::intersection::CUT_SEGMENT;
 import super::corefine::RefinementReport;
 import super::stripe::stripe;
@@ -29,6 +29,10 @@ public alias Features=ptr<storage,array<FaceFeatures>,read>;
 
 // temp: 3N representative corners, N list heads, N cut rows, then one
 // dense candidate ID per segment for pairing and seam checks.
+// After that list, 3N parents fit even with a slot per candidate C.
+// Preflight requires 3N + 4C <= PIECES*N, and PIECES >= 43, so
+// 8N + C <= PIECES*N. The grid uses 9N coordinates, 3N pending
+// rays and 3N representatives before the mapping pass reclaims it.
 // labels: 3N original IDs, then four words per candidate. For a segment
 // the words are next A, next B, vertex 0 and vertex 1.
 public struct Table {
@@ -154,7 +158,7 @@ fn corner(face:SourceTriangle,j:u32)->vec3f {
 // two incident segment records therefore share a list on that operand.
 // The oriented intersection curve has one departing segment per key.
 fn outgoing(cuts:Cuts,at:u32)->u32 {
-    return u32((*cuts)[at].vertices[2].on_a!=2u);
+    return departing((*cuts)[at].vertices[2].on_a);
 }
 
 fn partner(t:Table,a:u32,r:PairReport,k:u32,ids:Candidates,cuts:Cuts,
@@ -174,6 +178,11 @@ fn partner(t:Table,a:u32,r:PairReport,k:u32,ids:Candidates,cuts:Cuts,
             // Both records occur together on this face. include_indexed
             // checks the exact rational equality when assembling the row.
             if match_id!=INVALID || other==k {return INVALID;}
+            // The same edge pierces the same face from the reverse
+            // direction. edge_crossing swaps the two integer products
+            // and preserves their sum and denominator. Only this lane
+            // writes the arriving slot. The departing slots are immutable.
+            (*cuts)[at].vertices[3u+e].point.xyz[0].words=(*cuts)[m].vertices[3u+h].point.xyz[0].words;
             match_id=(*labels)[t.event+4u*other+2u+h];
         }
         other=(*labels)[t.event+4u*other+side];
@@ -187,6 +196,34 @@ public fn failed(bad:bool,ctx:WorkgroupContext)->bool {
     return errors!=0u || missing!=0u;
 }
 
+// An untouched triangle lies on one side of the other solid. This is
+// only used after excluding point, area and unsupported segment events.
+// Link its corners to the least ID. A strict decrease prevents cycles,
+// and atomicMin makes the forest independent of insertion order.
+fn link_uncut(t:Table,a:u32,parents:u32,features:Features,temp:Scratch,lane:u32) {
+    for(var i=lane;i<t.count;i+=WORKGROUP_SIZE){
+        if atomicLoad(&(*temp)[t.head+i])!=INVALID {continue;}
+        let face=source(t,a,i);
+        let ids=(*features)[face].vertices+vec3u(select(0u,3u*a,i>=a));
+        let low=min(ids.x,min(ids.y,ids.z));
+        for(var j=0u;j<3u;j++){
+            atomicMin(&(*temp)[parents+ids[j]],low);
+        }
+    }
+}
+
+// Partial contraction suffices. If the walk is long, classify this
+// vertex independently. Only a self-parent can be read by other lanes.
+fn representative(temp:Scratch,parents:u32,i:u32)->u32 {
+    var v=i;
+    for(var step=0u;step<12u;step++){
+        let next=atomicLoad(&(*temp)[parents+v]);
+        if next==v {return v;}
+        v=next;
+    }
+    return i;
+}
+
 // Preflight has checked the allocation, epochs and operation. Return
 // INVALID on any conflict. No topology or output counts are published.
 public fn vertices(t:Table,r:RefinementReport,p:PairReport,surfaces:Prepared,
@@ -196,8 +233,10 @@ public fn vertices(t:Table,r:RefinementReport,p:PairReport,surfaces:Prepared,
     let lane=ctx.index;
     let a=r.faces_a;
     let orig=3u*t.count;
+    let parents=t.segments+p.count;
     for(var i=lane;i<4u*t.count;i+=WORKGROUP_SIZE){
         atomicStore(&(*temp)[t.first+i],INVALID);
+        if i<orig {atomicStore(&(*temp)[parents+i],i);}
     }
     storageBarrier();
     var bad=false;
@@ -246,6 +285,8 @@ public fn vertices(t:Table,r:RefinementReport,p:PairReport,surfaces:Prepared,
     }
     storageBarrier();
     if failed(bad,ctx) {return INVALID;}
+    link_uncut(t,a,parents,features,temp,lane);
+    storageBarrier();
     let left=(*surfaces)[r.job.a];
     let right=(*surfaces)[r.job.b];
     let box_a=bounds(left,nodes);
@@ -253,10 +294,14 @@ public fn vertices(t:Table,r:RefinementReport,p:PairReport,surfaces:Prepared,
     // Compact only vertices inside the opposite bounds. The otherwise
     // unused tail of the grid holds at most 3N query IDs.
     let pending=t.first+9u*t.count;
+    let roots=pending+orig;
     var rays=0u;
     for(var i=lane;i<orig;i+=WORKGROUP_SIZE){
-        let owner=atomicLoad(&(*temp)[t.first+i]);
+        let root=representative(temp,parents,i);
+        (*grid)[roots+i]=root;
         (*labels)[t.first+i]=INVALID;
+        if root!=i {continue;}
+        let owner=atomicLoad(&(*temp)[t.first+i]);
         if owner==INVALID {continue;}
         let f=owner/3u;
         var extent=box_a;
@@ -293,6 +338,15 @@ public fn vertices(t:Table,r:RefinementReport,p:PairReport,surfaces:Prepared,
         let side=probe(origin,v,extent,other,nodes,grid,t.first+select(0u,9u*a,f<a),&budget);
         if side!=INSIDE && side!=OUTSIDE {bad=true;continue;}
         (*labels)[t.first+i]=select(INVALID,owner,(side==INSIDE)==inside_wanted(op,f>=a));
+    }
+    storageBarrier();
+    // Copy only the selection decision. Each surviving input vertex
+    // keeps its own corner, position and place in the output ordering.
+    for(var i=lane;i<orig;i+=WORKGROUP_SIZE){
+        let root=(*grid)[roots+i];
+        if root!=i && (*labels)[t.first+root]!=INVALID {
+            (*labels)[t.first+i]=atomicLoad(&(*temp)[t.first+i]);
+        }
     }
     storageBarrier();
     let rows=stripe(lane,orig);

@@ -42,10 +42,8 @@ let options = wgpu::PipelineCompilationOptions {
 };
 ```
 
-Keep workgroup zero-fill enabled for Nibe collectives. The [legacy patch
-runtime](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/patch_runtime.md) retains its existing zero-fill exceptions.
-If you cache both modes, include the option in the pipeline key. The
-Pecania runtime always uses one mode.
+Keep workgroup zero-fill enabled for Nibe collectives. Include the
+arithmetic options in the pipeline key if different modes share a cache.
 
 The [fork](https://github.com/phayes/wgpu/commit/ba116ff27b49ae2f2a50069fc5096b26d9cca651)
 leaves unrelated pipelines at platform defaults. For Naga-generated
@@ -83,19 +81,18 @@ when uploading a vertex.
 [CGAL’s filtered kernel](https://doc.cgal.org/Manual/latest/doc_html/cgal_manual/Kernel_23_ref/Class_Filtered_kernel.html)
 illustrates the distinction between deciding a sign and constructing a
 point. A new operation that depends on an unresolved sign must reject the
-candidate or use an exact fallback. In particular, [mesh Booleans](prepared_geometry.md)
+candidate or use an exact fallback. In particular, [mesh Booleans](mesh_booleans.md)
 need robust intersection classifications and consistent shared cut points
 before emitting topology.
 
 ### Direct Boolean working precision
 
-The [Boolean precision policy](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_precision.md) permits automatic
-resolution of numerical ties and local seam repair at `f32` scale,
-including when the caller requests zero extra cleanup. A repair changes
-the geometry on which the next decision is made. Recheck affected
-incidence, orientation and bounds. Do not guess a predicate sign or
-relax an independent validation test. Exact cut queries retain their
-own arithmetic contracts. The 3.7 baseline predates automatic repair.
+[Exact cut decisions](cut_constructions.md) and stored `f32` coordinates
+have different precision. Rounding can change membership [near a
+boundary](boolean_performance.md#correctness-and-limits). Zero tolerance
+skips optional short-edge cleanup. [Seam matching](mesh_booleans.md#record-the-passes)
+has its own motion budget. Recheck incidence, orientation and bounds
+after moving points. Preserve the independent tests in Verified.
 
 Niffer sets `metal_strict_math = true` for both setup and test dispatches in
 this checkout. The [exact arithmetic](../tests/niffer/flat_exact.test.wesl),

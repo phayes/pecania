@@ -5,7 +5,6 @@ import nibe_gpu::math::integer::wide::{
     I64,I128,U64,U128,add_i128,add_u128,sub_i64,sub_u128,cmp_u128,cmp_i128,
     mul_wide_i32,mul_wide_i64,mul_wide_u32,mul_wide_u64,mul_wide_i128_i64,
     i64_from_i32,i128_from_i64,neg_i128,sign_i128,
-    I192,neg_i64,add_i192,sub_i128,
 };
 
 public struct RationalPoint {
@@ -131,7 +130,6 @@ fn normalize_words(a: vec4u, shift: u32) -> U128 {
 // has at most 95 significant bits and its leading bit is now at 125.
 // Thus this right shift discards only zeros. A candidate of at most
 // 2^24 times the step is below 2^127.
-@if(!bench_long_division)
 fn step_product(step: U128, q: u32) -> U128 {
     let a = mul_wide_u32(step.words.x,q).words;
     let b = mul_wide_u32(step.words.y,q).words;
@@ -140,21 +138,14 @@ fn step_product(step: U128, q: u32) -> U128 {
                     U128(vec4u(0u,a.y,b.y,c.y)));
 }
 
-@if(!bench_long_division)
-fn certified_significand(n: U128, d: U128, unit: u32) -> u32 {
+fn certified_significand(n: U128, d: U128) -> u32 {
     let step = U128((d.words >> vec4u(23u)) | (vec4u(d.words.yzw,0u) << vec4u(9u)));
     // The floating quotient only proposes an integer. Accuracy and
     // rounding mode can affect the work, never the returned bits.
     let estimate = round((f32(n.words.w)/f32(d.words.w))*8388608.0);
     var q = u32(clamp(estimate,8388608.0,16777216.0));
-    @if(bench_poor_estimate) { q = select(0x1000000u,0x800000u,q > 0xc00000u); }
-    // Test exact one- and two-step corrections and the boundary of
-    // long division in both directions, independently of device math.
-    @if(bench_round_corrections) {
-        let offset = i32(1u+unit%3u);
-        let forced = i32(divide_significand(n,d)) + select(-offset,offset,unit%6u >= 3u);
-        q = u32(clamp(forced,8388608i,16777216i));
-    }
+    // Correct at most two steps in either direction before falling
+    // back to integer long division.
     let trial = step_product(step,q);
     let below = cmp_u128(trial,n) <= 0i;
     var gap: U128;
@@ -208,8 +199,7 @@ fn round_bits(n: I128, d: I128, unit: u32) -> u32 {
         power--;
     }
     if power < -126i { return 0xffffffffu; }
-    var value = 0u;
-    @if(!bench_long_division) { value = certified_significand(rem,divisor,unit); }
+    var value = certified_significand(rem,divisor);
     if value == 0u { value = divide_significand(rem,divisor); }
     if value == 0x1000000u { value >>= 1u; power++; }
     if power > 127i { return 0xffffffffu; }
@@ -295,52 +285,6 @@ fn sum(a: I384, b: I384) -> I384 {
     let mid = add_u128(m,carry(cmp_u128(low,a.l) < 0i));
     let c = carry(cmp_u128(m,a.m) < 0i || cmp_u128(mid,m) < 0i);
     return I384(low,mid,add_u128(add_u128(a.h,b.h),c));
-}
-
-// Scale each homogeneous row into signed 61-bit magnitudes. Give
-// the denominator 30 extra bits of scale in every row. This common
-// column factor and all three row factors are strictly positive.
-// Discarded fractions cost less than one per component.
-struct ShortPoint {
-    x: I64,
-    y: I64,
-    d: I64,
-}
-
-fn short_coord(m: vec4u, shift: u32, negative: bool) -> I64 {
-    let q = I64(normalize_words(m,shift).words.zw);
-    if negative { return neg_i64(q); }
-    return q;
-}
-
-fn short_point(p: RationalPoint, i: u32, j: u32) -> ShortPoint {
-    let x = magnitude(p.xyz[i]).words;
-    let y = magnitude(p.xyz[j]).words;
-    let peak = max(top(x | y | vec4u(1u,0u,0u,0u)),30u+top(p.d.words));
-    if peak > 124u { return ShortPoint(); } // force uncertainty
-    let shift = 124u-peak;
-    return ShortPoint(short_coord(x,shift,sign_i128(p.xyz[i]) < 0i),
-                      short_coord(y,shift,sign_i128(p.xyz[j]) < 0i),
-                      I64(normalize_words(p.d.words,shift+30u).words.zw));
-}
-
-fn short_term(a: ShortPoint, b: ShortPoint, c: ShortPoint) -> I192 {
-    let det = sub_i128(mul_wide_i64(a.x,b.y),mul_wide_i64(a.y,b.x));
-    return mul_wide_i128_i64(det,c.d);
-}
-
-// A zero return is never a certificate. Six triple products fit
-// comfortably in i192, with total truncation error below 2^127.
-// An all-zero or all-one high 64-bit word always escalates.
-public fn short_turn(a: RationalPoint, b: RationalPoint, c: RationalPoint, axis: u32) -> i32 {
-    let i = (axis+1u)%3u;
-    let j = (axis+2u)%3u;
-    let p = short_point(a,i,j);
-    let q = short_point(b,i,j);
-    let r = short_point(c,i,j);
-    let h = add_i192(add_i192(short_term(p,q,r),short_term(q,r,p)),short_term(r,p,q)).high;
-    if all(h == vec2u()) || all(h == vec2u(0xffffffffu)) { return 0i; }
-    return select(1i,-1i,(h.y >> 31u) != 0u);
 }
 
 // Sign of the projected homogeneous determinant. Use the cyclic

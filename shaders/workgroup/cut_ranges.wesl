@@ -3,9 +3,8 @@ import workgroup::scratch::atomic_scratch as buckets;
 
 // Optional extra candidate masks in the unused upper bitmap words.
 // The first 512 words still name the same 32 coarse candidate blocks.
-// For <=4096 faces the exact active bitmap ends by word 640. Leave
-// the alternate face-band bitmap to its separate scheduling trial.
-@if(fine_cut_ranges && (!packed_split || bench_face_bands))
+// For <=4096 faces the exact active bitmap ends by word 640.
+@if(fine_cut_ranges && !packed_split)
 const_assert false;
 
 @if(!shared_boolean_scratch)

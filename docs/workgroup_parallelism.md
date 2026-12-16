@@ -71,11 +71,6 @@ so a retry can leave completed tiles alone.
 | 3D simplification | Score legal edge collapses using quadric error metrics | Select compatible edits within the remaining face budget and refresh affected costs |
 | Isotropic remeshing | Compare edge lengths with local targets and propose edits | Order split, collapse, flip, relaxation and projection phases so each sees the previous result |
 
-The same distinction helps evaluate later candidates. Subdivision needs
-adjacent triangles to agree on the ID of the new vertex on their shared
-edge. Independent ray queries against a fixed surface can distribute
-the rays across groups. Neither algorithm has a delivery date.
-
 ## Where parallelism runs out
 
 [Smoothing measurements](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/smoothing.md) separate two effects. A lane
@@ -83,6 +78,7 @@ walking a vertex with hundreds of neighbors can keep other lanes
 waiting. A single large mesh can dominate a batch even if every vertex
 has exactly six neighbors. Near convergence, only a handful of edges may still need edits.
 When one large mesh outlasts a batch, a single writer group can leave
-most of the GPU idle. [Checkpoint B](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/refactor_plan.md#checkpoint-b-choose-the-first-device-workload)
-measures these costs before we decide where multiple groups should edit
-the same surface.
+most of the GPU idle. For independent Booleans, compare [batch sizes
+and overlapping submissions](boolean_performance.md#batch-throughput).
+For a single large surface, the [patch plan](roadmap_large_meshes.md#patches)
+splits the work into independent meshes with locked borders.

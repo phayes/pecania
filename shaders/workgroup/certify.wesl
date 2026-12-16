@@ -48,10 +48,6 @@ fn check(m: u32, mesh: MeshWords, prior: Reports, builds: Builds, solids: Solids
 
 fn finish(m: u32, mesh: MeshWords, r: BooleanReport, output: Output) {
     var result = r;
-    // The historical bench_links experiment measures diagnostics only.
-    // Preserve the topology and solid diagnostics, then retire every slot.
-    @if(bench_links)
-    if result.status == VALID { result.status = INDEXED; }
     if result.status != VALID {
         result.epoch = 0u;
         let checked = mesh_desc_checked_rows(mesh,m);

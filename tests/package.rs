@@ -249,7 +249,7 @@ fn validate_with(wgsl: &str, capabilities: naga::valid::Capabilities) {
 
 #[test]
 fn row_masks_require_an_exclusive_bitmap() {
-    for (packed, bands) in [(true, false), (false, false), (true, true)] {
+    for packed in [true, false] {
         let mut resolver = wesl::resolver::StandardResolver::new(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/examples/shaders"
@@ -267,11 +267,10 @@ fn row_masks_require_an_exclusive_bitmap() {
             compiler.options.features.set(flag, true);
         }
         compiler.options.features.set("packed_split", packed);
-        compiler.options.features.set("bench_face_bands", bands);
         let result = compiler
             .with_resolver(resolver)
             .compile_module(&"package::workgroup_fused".parse().unwrap());
-        if packed && !bands {
+        if packed {
             validate_with(
                 &result.unwrap().to_string(),
                 naga::valid::Capabilities::empty(),

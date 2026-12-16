@@ -10,14 +10,6 @@ import super::seam::{Slot,LIMIT,PENDING};
 alias Work=ptr<storage,array<Slot>,read_write>;
 var<private> base:u32;
 var<private> spare:u32;
-@if(bench_strip_trace) var<private> observed:u32;
-
-// Untimed diagnostic. The mixed plan reserves this report word for
-// residual work, so only the separate local control may read it.
-public fn strip_passes()->u32 {
-    @if(bench_strip_trace) return observed;
-    @if(!bench_strip_trace) return 0u;
-}
 
 fn parent(w:Work,f:u32)->u32 {
     return atomicLoad(&(*w)[spare+f].head);
@@ -75,9 +67,7 @@ public fn elect(w:Work,pairs:Candidates,r:PairReport,start:u32,na:u32,n:u32,
         }
         let unsettled=reduce_max_u32(dirty,ctx);
         storageBarrier();
-        @if(bench_strip_trace) observed=step+1u;
         if unsettled==0u {break;}
-        @if(bench_strip_one) if step==0u {return LIMIT;}
         if step==15u {return LIMIT;}
     }
     for (var v=ctx.index;v<3u*na;v+=WORKGROUP_SIZE) {

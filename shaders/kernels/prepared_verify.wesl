@@ -4,13 +4,7 @@ import super::super::workgroup::prepared::PreparedDesc;
 import super::super::workgroup::corefine::RefinementReport;
 import super::super::workgroup::split_face::FaceSplit;
 import super::super::workgroup::fragment::Neighbors;
-import super::super::workgroup::verify_split::verify_scheduled;
-@if(bench_proof_probe)
-import super::super::workgroup::verify_split::skipped_contacts;
-
-// Independent controls for the exact schedule comparison.
-@id(1002) override STRIPED: bool = true;
-@id(1003) override EARLY_BOXES: bool = true;
+import super::super::workgroup::verify_split::verify;
 
 @group(0) @binding(0) var<storage,read> descs: array<PreparedDesc>;
 @group(0) @binding(1) var<storage,read> prior: array<RefinementReport>;
@@ -26,12 +20,8 @@ import super::super::workgroup::verify_split::skipped_contacts;
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn prepared_verify(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let m = group.x;
-    let r = verify_scheduled(m,&descs,&prior,&faces,&neighbors,STRIPED,EARLY_BOXES,ctx);
-    @if(bench_proof_probe)
-    { workgroupBarrier(); }
+    let r = verify(m,&descs,&prior,&faces,&neighbors,ctx);
     if ctx.index == 0u && m < arrayLength(&reports) {
         reports[m] = r;
-        @if(bench_proof_probe)
-        { reports[m].reserved = skipped_contacts(); }
     }
 }

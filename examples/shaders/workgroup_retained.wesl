@@ -62,28 +62,6 @@ fn again(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     if ctx.index == 0u { outputs[i] = result; }
 }
 
-@if(bench_retained_check)
-@group(0) @binding(23) var<storage,read_write> failures: array<atomic<u32>>;
-
-// Compare all corner donor words in a separate diagnostic dispatch.
-@if(bench_retained_check)
-@compute @workgroup_size(WORKGROUP_SIZE)
-fn donors(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
-    let i = group.x;
-    if i >= arrayLength(&outputs) || i >= arrayLength(&saved) || i >= arrayLength(&failures) { return; }
-    let r = outputs[i];
-    if r.status != INDEXED { return; }
-    for (var j = ctx.index; j < 3u*r.faces; j += WORKGROUP_SIZE) {
-        let origin = origins[i*r.capacity+j/3u];
-        let a = retained_corner(i,saved[i],&surfaces,&triangles,&features,&directory,origin,j%3u);
-        let b = corner(&faces,r.source_base,origin,j%3u);
-        if a.a != b.a || a.b != b.b || any(bitcast<vec3u>(a.position) != bitcast<vec3u>(b.position)) ||
-           any(bitcast<vec3u>(a.weights) != bitcast<vec3u>(b.weights)) {
-            atomicAdd(&failures[i],1u);
-        }
-    }
-}
-
 // The first operation may prepare, retain and consume a selection
 // within one caller dispatch. Classification scratch is dead after
 // prepare_pair and can be repurposed for both remaining calls.

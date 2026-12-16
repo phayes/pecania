@@ -42,6 +42,11 @@ path = "examples/generated.rs"
 required-features = ["workgroup-gpu"]
 
 [[example]]
+name = "boolean_performance"
+path = "examples/boolean_performance.rs"
+required-features = ["workgroup-gpu"]
+
+[[example]]
 name = "field_blend"
 path = "examples/field_blend.rs"
 required-features = ["workgroup-gpu"]

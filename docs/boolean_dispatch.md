@@ -9,13 +9,16 @@ inside the call. No host intervention or other workgroup is needed.
 The example reads the position at the first output index before
 returning, including when another lane wrote the vertex.
 
-For [one Fast result](#when-a-single-operation-is-known), pass the operation
-up front. For repeated operations, keep a prepared pair. The first call returns
-its classification even if the selected mesh needed a larger capacity.
-The example's `select_again` entry point uses the same pair later.
-From Rust, [`Intersections::encode_pair`](mesh_booleans.md#record-the-passes)
-records the staged passes and returns one `PreparedPair` for multiple
-`construct` calls.
+Choose a schedule based on what you can reuse.
+
+- For [one Fast result](#when-a-single-operation-is-known), pass the operation up front.
+- For independent jobs, [reuse temporary storage](mesh_booleans.md#reuse-temporary-storage) across batches.
+- For several operations on unchanged inputs, keep a prepared pair.
+  Its classification stays available if selection needs more capacity.
+  Use `select_again` in the example or record the staged passes with
+  [`Intersections::encode_pair`](mesh_booleans.md#record-the-passes) and
+  call `construct` on the returned `PreparedPair`.
+
 Keep the staged path for XOR, tolerance cleanup, early seam matching,
 adaptive retry and devices with fewer bindings.
 
@@ -25,12 +28,20 @@ Use [`Intersections::encode_one`](../src/workgroup/gpu/prepared/pair/one.rs)
 for a single indexed result. The operation is known **before** splitting.
 For ranked Fast with zero tolerance, the Rust runtime chooses the
 [one-shot kernel](../shaders/kernels/prepared_one.wesl) on capable devices.
-Each workgroup [classifies source vertices](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_boundary_selection.md),
+Each workgroup classifies source vertices,
 assembles retained loops and triangulates the selected surface. It
 can keep islands, cut holes and use spare rows for large faces. The
 final `BooleanReport` authorizes one indexed output. Donor rows supply
 attributes for only the referenced pieces. Use `boolean::corner` to
 follow sparse origins. Call `encode_geometry` for geometry alone.
+
+On the direct path, [uncut source triangles](../shaders/workgroup/boundary_vertices.wesl)
+can share a classification. Each of their vertices links to the smallest
+incident ID found on these triangles. Follow at most twelve links.
+Only a self-linked vertex supplies a decision to others. A longer walk
+uses an independent query. The decision determines whether to keep
+the vertex. Positions, IDs and donor corners stay distinct. No extra
+binding or workgroup storage is required.
 
 Point and area events, unsupported crossings, insufficient scratch,
 invalid turns, unmatched seams and bad vertex fans can trigger
@@ -72,8 +83,8 @@ When reusing the same bindings twice inside one dispatch, put a
 storage barrier between calls and follow the uniform call contract.
 On the M1 Max, Metal rejected a test with two inlined copies of the
 full one-shot function because it exceeded the shader stack limit.
-The [caller test](../examples/shaders/workgroup_fused.wesl) uses one
-call site in a uniform loop with a runtime bound. The linked workgroup
+Use one call site in a uniform loop with a runtime bound, as in the
+[earlier caller test](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/examples/shaders/workgroup_fused.wesl). The linked workgroup
 byte counts above do not include per-invocation stack space.
 
 In the Rust kernel binding 18 starts with `Selection` followed by
@@ -270,8 +281,10 @@ leaves an otherwise usable classification. An earlier failure
 requires a new preparation. Per-lane admission limits mean a job
 may require a wider group to complete.
 
-The [timings](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_performance.md) compare the same resident
-operands and all four outputs. The fused route is opt-in.
+The [performance measurements](boolean_performance.md) compare one
+selection, four outputs from one pair, recovery and mixed batches.
+See [retired experiments](failed_experiments.md) for the alternatives
+that were measured and removed.
 
 ## Retain only changed rows
 

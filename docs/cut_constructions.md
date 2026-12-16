@@ -138,9 +138,9 @@ strict majority or on an odd tie. This works from either side and
 does not depend on a floating division error bound. Apply the
 original carry, exponent and sign rules, including refusals.
 
-The [two-cut regression](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_mopmesh_sdf.md#36b-robust-intersection-predicates-and-constructions)
-requires an explicit precision failure when two different ordered
-points would both become (1.25, 0, 0). Use `compare_points` for exact
+Two different ordered points can both round to (1.25, 0, 0).
+The [conversion](../shaders/workgroup/rational.wesl) must report that
+loss of precision. Use `compare_points` for exact
 identity and order, then `ordered_output` to check a proposed pair.
 `ORDER_COLLISION` preserves the exact comparison but rejects the
 rounded pair. `ORDER_RANGE` rejects an unsupported conversion. Ignore the order

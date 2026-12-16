@@ -1,11 +1,9 @@
 # Certifying projected turns from rounding cells
 
-[Phase 3.8](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_boolean_corefinement.md) first measured this filter on
-the original triangulation. The split dominated the first complete
-profile. Keeping the same set of requested turns lets us compare every
-decision with the homogeneous determinant before trying a different
-triangulator. This changes neither the output resolution nor the motion
-allowed by the caller.
+Use the rounding cells of three projected points to certify a turn.
+When the cells leave the sign uncertain, evaluate the exact homogeneous
+determinant. The filter changes neither the output resolution nor the
+motion allowed by the caller.
 
 ## Domain
 
@@ -68,7 +66,8 @@ Emission still checks triangle count, winding and every rounded child.
 
 ## Before coarsening
 
-The `profile::fine` comparison keeps q from step 1. Its absolute
+The [overflow walk](../shaders/workgroup/boundary_overflow.wesl)
+uses `fine_turn` with q from step 1. Its absolute
 value is below 2²⁴, so each signed difference has magnitude below
 2²⁵. The exact two-product difference fits a signed 64-bit word
 because its magnitude is below 2⁵¹. B is at most 6 × (2²⁵ − 1) + 6,
@@ -82,60 +81,3 @@ Outside it the top bit gives the certified sign. Nibe's integer
 products and subtraction implement this comparison without hardware
 64-bit arithmetic. The same two-unit closed box padding remains
 valid on this finer grid. Its coordinates and padded extrema fit i32.
-
-The mixed version retains both arrays. It uses the 15-bit grid for
-visibility and the first orientation test, then the larger grid only
-for an undecided orientation. Its extra private array takes 256 bytes
-for a wide face and 192 for a compact face. In both versions uncertainty
-still ends in the original homogeneous predicate. Neither version
-introduces a floating arithmetic assumption or changes rounding.
-
-## Filter on the original homogeneous rows
-
-The optional `bench_short_turns` path uses the original signed
-numerators x and y and positive denominator d. It runs only after
-the 15-bit test is uncertain. No information is reconstructed from
-the floating-point result.
-
-For each row independently, let L be the largest set-bit index of
-|x|, |y| or d × 2³⁰. Compute the latter index by adding 30 to the
-index for d. If L exceeds 124, supply a zero row so the resulting
-determinant requests exact evaluation. Otherwise multiply all three
-entries by 2^(60 − L) and the denominator by an additional 2³⁰.
-Both the individual row scales and the common column scale are
-positive. The determinant sign is unchanged. To truncate the three
-magnitudes toward zero, shift bit L to bit 124 of an unsigned
-128-bit word and take the upper 64 bits. Restore the two numerator
-signs. The denominator always gets the extra shift of 30.
-
-Every component now has magnitude below M = 2⁶¹. Each 2×2 minor
-has magnitude below 2¹²³. The three products with the remaining
-denominator and their sum fit signed 192 bits since 6M³ < 2¹⁸⁶.
-Each of the nine errors has magnitude less than one, so the six
-triple products contribute a total error below
-6 × (3M² + 3M + 1) < 2¹²⁷. A high 64-bit word other than zero or
-all ones implies magnitude at least 2¹²⁸. Accept only those signs.
-All others, including collinear triples, go to the original 384-bit
-calculation. This also covers zero numerators and opposite signs.
-Neither reassociation nor floating-point rounding enters this test.
-
-## Packed cells and coarse rejection
-
-`profile::preview` tests a smaller storage format and a separate
-visibility filter. Neither changes the represented points, the
-caller tolerance or the predicates used to emit a rounded triangle.
-In the packed variant, compute extrema before narrowing. Recalculate
-the truncated point once the shifts are known. Both 15-bit cells then
-fit in one word, one coordinate in each half. Widen before subtracting.
-This takes 128 bytes for 32 previews in place of 256, excluding the
-x coordinates used for sorting.
-
-For the optional visibility filter, shift the nonnegative final cells
-right by four. All resulting integers and their differences are between
-−2047 and 2047. Thus both integer and binary16 subtraction are exact.
-Only a coarse gap of at least two cells can reject the edge. The
-smallest such gap in the original cells is 17, attained at the last
-index in one block and the first index two blocks later. This exceeds
-the two-cell uncertainty of the pair. Keep the original visibility
-tests otherwise. Test all 32,768 cell indices and compare every
-rejection with the full-width closed boxes on the corpus.

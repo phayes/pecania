@@ -2,16 +2,9 @@
 
 ## Prepare a solid and query it
 
-### Migration plan before the API change
-
-The current `prepare_solid` API combines capture and validation.
-[Phase 3.8](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_boolean_corefinement.md#explicit-geometry-validation)
-plans to separate these steps. Signed distance queries will still
-require a validated solid.
-
-### Current API
-
-Capture once. Record the validation checks on that same capture.
+Use [`prepare_geometry` and `validate_solid`](../src/workgroup/gpu/prepared/solid.rs)
+to request validation before signed queries. Capture once and record the
+checks on that same capture.
 Reusing the check without recapturing continues to inspect the old
 snapshot, even if the caller has since moved the source vertices.
 

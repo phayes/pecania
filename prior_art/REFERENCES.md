@@ -3,8 +3,9 @@
 ## Direct mesh Booleans
 
 Consult all four implementations before changing the Boolean pipeline.
-These checkouts are independent of the production crate. Only Manifold
-is approved for direct ports. Use the others for ideas and comparison.
+These checkouts are independent of the production crate. Of the four,
+only Manifold is approved for direct ports. Use the others for ideas and
+comparison.
 
 | Reference | Checkout | Study |
 |---|---|---|
@@ -14,6 +15,41 @@ is approved for direct ports. Use the others for ideas and comparison.
 | [BoolMesh 0.2.3](https://github.com/komietty/boolmesh/tree/951372ea556fd5418e7087dc6f728cb3f4bb4768) | `/opt/boolmesh` | [Single-precision Rust implementation and timings](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_boolmesh_study.md) |
 
 BoolMesh is MPL-2.0. The historical comparison used a separate executable.
+
+## Large render meshes and meshlets
+
+[Phase 4](../ROADMAP.md#phase-4-large-render-meshes-and-meshlets) reads the
+sources below. Each plan lists what it takes from them:
+[graph partitioning](../docs/roadmap_graph_partitioning.md#prior-art),
+[large meshes](../docs/roadmap_large_meshes.md#prior-art),
+[general input](../docs/roadmap_general_input.md#prior-art),
+[attributes](../docs/roadmap_attributes.md#prior-art),
+[the simplifier](../docs/roadmap_simplifier.md#prior-art) and
+[meshlets](../docs/roadmap_meshlets.md#prior-art).
+
+Bevy, meshoptimizer and Manifold are approved for direct ports. Bevy's
+builder hands meshlet building and simplification to meshoptimizer, so a
+stage-by-stage port follows both.
+
+Pecania is BSD-2-Clause today and is moving to MIT or Apache-2.0, the
+licences Bevy and Nibe use. Ported code keeps the notices its licence
+requires.
+
+| Reference | Revision read | Licence | Status |
+|---|---|---|---|
+| [Bevy](https://github.com/bevyengine/bevy/tree/5c485c424a0834de2a701c85af364ec72367bb22/crates/bevy_pbr/src/meshlet) | `5c485c4` in `/opt/bevy` | MIT or Apache-2.0 | Approved for direct ports |
+| [meshoptimizer](https://github.com/zeux/meshoptimizer/tree/67a14bf4845963b35b67f857234ab3baf62260d9) | `67a14bf`, version 1.3, no local checkout | [MIT](https://github.com/zeux/meshoptimizer/blob/67a14bf4845963b35b67f857234ab3baf62260d9/LICENSE.md) | Approved for direct ports |
+| [Manifold](https://github.com/elalish/manifold/tree/6141fa33dc0f8581ca07c8e30a85c2002b4d5f69) | `6141fa3` in `/opt/manifold` | Apache-2.0 | Approved for direct ports |
+| [Trueform](https://github.com/polydera/trueform/tree/9c39e59e9ded5a0c5941026930601a882f99aefe) | `9c39e59` in `/opt/trueform` | PolyForm Noncommercial 1.0.0, or a paid commercial agreement | Ideas only. Do not copy code. |
+| [BoolMesh](https://github.com/komietty/boolmesh/tree/951372ea556fd5418e7087dc6f728cb3f4bb4768) | `951372e` in `/opt/boolmesh` | MPL-2.0 | Ideas only |
+| [RXMesh](https://github.com/owensgroup/RXMesh/tree/3990228e91df0d5d2b5fcbf91827b3e92256f85d) | `3990228` in `prior_art/RXMesh` | BSD-2-Clause | Ideas only |
+| [nv_cluster_builder](https://github.com/nvpro-samples/nv_cluster_builder/tree/2c5634b1b51e1fb2e43cfc630c590d6807372ce0) and [nv_cluster_lod_builder](https://github.com/nvpro-samples/nv_cluster_lod_builder/tree/e27f05a8cb3d4537f0fd4dd40f6f28d0fcd8fb7b) | `2c5634b` and `e27f05a`, no local checkout | Apache-2.0, archived | Ideas only |
+| [Jet-Partitioner](https://github.com/sandialabs/Jet-Partitioner/tree/9ca1fd0cee1bbb50f59557a787131633e768c2fb) | `9ca1fd0`, no local checkout | BSD-3-Clause | Ideas only |
+| [Draco](https://github.com/google/draco/tree/d6c1acf366a9c8745e6f1e96d94c2ddcad279e21) | `d6c1acf`, no local checkout | Apache-2.0 | Ideas only |
+| [libigl](https://github.com/libigl/libigl/tree/fef4d6da6a192c91eed6b269c3e9c420c495907a) | `fef4d6d`, no local checkout | MPL-2.0 | Ideas only |
+
+The revisions without a local checkout are the upstream heads on
+15 December 2026. Papers and articles are linked from the plans.
 
 ## RXMesh
 

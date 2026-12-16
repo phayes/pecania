@@ -3,18 +3,8 @@
 // See docs/corefinement.md for the exact predicates and capacity.
 import super::rational::{RationalPoint,compare_points,projected_turn};
 import super::layout::INVALID;
-@if(bench_device_table)
-import super::graph_table::{table_read,table_write,clear_table};
 import super::triangle::triangle_frame;
 import super::turn_filter::certified_turn;
-@if(bench_fine_turns || bench_mixed_turns)
-import super::turn_filter::fine_turn;
-
-@if(bench_fine_turns && (bench_packed_preview || bench_half_visibility || bench_integer_visibility || bench_mixed_turns))
-const_assert false;
-
-@if((bench_table_striped || bench_table_borrow || bench_table_trace) && !bench_device_table)
-const_assert false;
 
 public const WIDE_VERTICES = 32u;
 public const WIDE_PIECES = 2u * WIDE_VERTICES - 5u;
@@ -37,20 +27,14 @@ public struct Patch {
     exact: array<RationalPoint,VERTICES>,
     masks: array<u32,VERTICES>,
     required: array<u32,VERTICES>,
-    @if(one_shot || bench_survivors) selected: array<u32,VERTICES>,
-    @if(one_shot || bench_survivors) complete: bool,
-    @if(one_shot) operation: u32,
-    @if(one_shot || bench_first_only) labels: u32,
-    @if(bench_ear_retry || ranked_ears) original_order: bool,
-    @if(bench_team_ears) team:bool,
-    @if(bench_four_audit || bench_edge_audit) rank_mismatch: bool,
-    @if(one_shot || bench_cache_rounding) endpoint: array<u32,VERTICES>,
+    @if(one_shot) selected: array<u32,VERTICES>,
+    @if(ranked_ears) original_order: bool,
+    @if(one_shot) endpoint: array<u32,VERTICES>,
 }
 
 fn equal_hit(a: RationalPoint, b: RationalPoint) -> bool {
     // Identical denominators need only equality of the three signed
     // numerators. Independently constructed hits can differ in scale.
-    @if(!bench_general_events)
     if all(a.d.words == b.d.words) {
         return all(a.xyz[0].words == b.xyz[0].words) &&
                all(a.xyz[1].words == b.xyz[1].words) &&
@@ -75,9 +59,6 @@ public struct CutIndex {
 
 public fn include_indexed(p: ptr<function,Patch>, key: vec2u, mask: u32, point: RationalPoint,
                            index: ptr<function,CutIndex>) -> u32 {
-    @if(bench_general_events || bench_linear_keys)
-    return include(p,key,mask,point,index,false);
-    @if(!bench_general_events && !bench_linear_keys)
     return include(p,key,mask,point,index,true);
 }
 
@@ -119,34 +100,24 @@ fn include(p: ptr<function,Patch>, key: vec2u, mask: u32, point: RationalPoint,
 // One bit per vertex. left[VERTICES*i+j] contains those strictly to the
 // left of i -> j. Adjacency and barrier masks are symmetric.
 public struct Graph {
-    // Placement trials never allocate a second, private table.
-    @if(!bench_device_table && (!bench_paths_only || !bench_trial_index))
     left: array<u32,VERTICES*VERTICES>,
     edges: array<u32,VERTICES>,
     barriers: array<u32,VERTICES>,
     order: array<u32,VERTICES>,
     rank: array<u32,VERTICES>,
-    @if(!bench_old_graph) before: array<u32,VERTICES>,
-    @if(bench_turn_audit) counts: vec2u,
-    @if(bench_split_cost || bench_ranked_cost) stop: u32,
-    @if(bench_index_audit || bench_force_index) repairs: u32,
+    before: array<u32,VERTICES>,
 }
 
 // Both the exact visibility table and the directed repair index
 // have one owner. Placement never changes the format of an entry.
-@if(!bench_paths_only || !bench_trial_index)
 public fn entry(g:ptr<function,Graph>,i:u32)->u32 {
-    @if(bench_device_table) return table_read(i);
-    @if(!bench_device_table) return (*g).left[i];
+    return (*g).left[i];
 }
 
-@if(!bench_paths_only || !bench_trial_index)
 public fn store_entry(g:ptr<function,Graph>,i:u32,v:u32) {
-    @if(bench_device_table) { table_write(i,v); }
-    @if(!bench_device_table) { (*g).left[i]=v; }
+    (*g).left[i]=v;
 }
 
-@if(!bench_paths_only || !bench_trial_index)
 fn add_left(g:ptr<function,Graph>,i:u32,bit:u32) {
     store_entry(g,i,entry(g,i)|bit);
 }
@@ -155,43 +126,19 @@ fn add_left(g:ptr<function,Graph>,i:u32,bit:u32) {
 // arbitrary rational constructions to arrange without a rounded preview.
 public struct TurnGrid {
     enabled: bool,
-    @if(!bench_packed_preview) xy: array<vec2i,VERTICES>,
-    @if(bench_packed_preview) packed_xy: array<u32,VERTICES>,
-    @if(bench_gap_audit || bench_gap_check) stats: vec3u,
-    @if(bench_path_counts) path_counts: vec3u,
-    @if(bench_mixed_turns) fine: array<vec2i,VERTICES>,
-    @if(bench_fine_audit) mismatch: bool,
+    xy: array<vec2i,VERTICES>,
     x: array<f32,VERTICES>,
 }
 
-// Each final preview cell is in [0,32767] by construction. Pre-shift
-// coordinates can be much larger and are never packed.
-@if(bench_packed_preview)
-public fn pack_preview(q: vec2i) -> u32 {
-    return u32(q.x) | (u32(q.y) << 16u);
-}
-
 public fn preview(g: ptr<function,TurnGrid>, i: u32) -> vec2i {
-    @if(!bench_packed_preview)
     return (*g).xy[i];
-    @if(bench_packed_preview) {
-        let w = (*g).packed_xy[i];
-        return vec2i(i32(w & 65535u),i32(w >> 16u));
-    }
 }
 
 public fn preview_turn(grid: ptr<function,TurnGrid>, i: u32,j: u32,k: u32) -> i32 {
     let a = preview(grid,i);
     let b = preview(grid,j);
     let c = preview(grid,k);
-    @if(bench_fine_turns) return fine_turn(a,b,c);
-    @if(!bench_fine_turns) {
-        let coarse = certified_turn(a,b,c);
-        @if(bench_mixed_turns) if coarse == 0i {
-            return fine_turn((*grid).fine[i],(*grid).fine[j],(*grid).fine[k]);
-        }
-        return coarse;
-    }
+    return certified_turn(a,b,c);
 }
 
 // Lexicographic 3D order is common to every overlapping face. It
@@ -226,10 +173,6 @@ fn rank_points(p: ptr<function,Patch>, g: ptr<function,Graph>,
             // Nearest rounding is monotone. Equal x previews still need
             // exact comparison, including the y and z tie breakers.
             if (*grid).enabled && (*grid).x[k] != (*grid).x[i] {
-                @if(bench_turn_audit) {
-                    let exact = compare_points((*p).exact[k],(*p).exact[i]);
-                    if exact != select(1i,-1i,(*grid).x[k] < (*grid).x[i]) { return false; }
-                }
                 if (*grid).x[k] < (*grid).x[i] { break; }
                 (*g).order[j] = k;
                 j--;
@@ -251,13 +194,10 @@ fn prepare(p: ptr<function,Patch>, g: ptr<function,Graph>, axis: u32,
            grid: ptr<function,TurnGrid>) -> bool {
     let n = (*p).n;
     if !order_points(p,g,grid) { return false; }
-    @if(bench_device_table) {clear_table();}
     var prefix = 0u;
     for (var i = 0u; i < n; i++) {
-        @if(!bench_old_graph) {
-            (*g).before[(*g).order[i]] = prefix;
-            prefix |= 1u << (*g).order[i];
-        }
+        (*g).before[(*g).order[i]] = prefix;
+        prefix |= 1u << (*g).order[i];
         for (var j = i+1u; j < n; j++) {
             for (var k = j+1u; k < n; k++) {
                 var s = 0i;
@@ -265,14 +205,6 @@ fn prepare(p: ptr<function,Patch>, g: ptr<function,Graph>, axis: u32,
                     ((*p).masks[i] | (*p).masks[j] | (*p).masks[k]) != 7u;
                 if (*grid).enabled && !boundary {
                     s = preview_turn(grid,i,j,k);
-                }
-                @if(bench_turn_audit || bench_fine_audit) {
-                    let exact = projected_turn((*p).exact[i],(*p).exact[j],(*p).exact[k],axis);
-                    if (boundary || s != 0i) && s != exact {
-                        @if(bench_fine_audit) { (*grid).mismatch = true; }
-                        return false;
-                    }
-                    @if(bench_turn_audit) { (*g).counts += vec2u(u32(boundary),u32(!boundary && s == 0i)); }
                 }
                 if !boundary && s == 0i {
                     s = projected_turn((*p).exact[i],(*p).exact[j],(*p).exact[k],axis);
@@ -300,13 +232,7 @@ fn connect(g: ptr<function,Graph>, i: u32, j: u32, barrier: bool) {
 
 fn between(g: ptr<function,Graph>, i: u32, j: u32) -> u32 {
     let off_line = entry(g,VERTICES*i+j) | entry(g,VERTICES*j+i);
-    @if(!bench_old_graph) let bits = (*g).before[i] ^ (*g).before[j];
-    @if(bench_old_graph) var bits = 0u;
-    @if(bench_old_graph) {
-        let low = min((*g).rank[i],(*g).rank[j]);
-        let high = max((*g).rank[i],(*g).rank[j]);
-        for (var k = low+1u; k < high; k++) { bits |= 1u << (*g).order[k]; }
-    }
+    let bits = (*g).before[i] ^ (*g).before[j];
     return bits & ~(off_line | (1u << i) | (1u << j));
 }
 
@@ -420,7 +346,6 @@ public fn arrange_grid(p: ptr<function,Patch>, axis: u32, g: ptr<function,Graph>
     let n = (*p).n;
     if n < 3u || n > VERTICES || axis > 2u { return 0u; }
     if !prepare(p,g,axis,grid) { return 0u; }
-    @if(bench_split_cost) if (*g).stop == 3u { return 0u; }
     var boundary = 0u;
     for (var i = 0u; i < n; i++) {
         boundary += u32((*p).masks[i] != 7u);
@@ -438,12 +363,11 @@ public fn arrange_grid(p: ptr<function,Patch>, axis: u32, g: ptr<function,Graph>
         }
     }
     // Complete the graph to a maximal noncrossing straight-line graph.
-    @if(bench_split_cost) if (*g).stop == 4u { return 0u; }
     var degree = 0u;
     for (var i = 0u; i < n; i++) { degree += countOneBits((*g).edges[i]); }
     let target_degree = 2u*(3u*n-3u-boundary);
     for (var u = 0u; u < n; u++) {
-        @if(!bench_old_graph) if degree == target_degree { break; }
+        if degree == target_degree { break; }
         let i = (*g).order[u];
         for (var v = u+1u; v < n; v++) {
             let j = (*g).order[v];

@@ -27,10 +27,6 @@ fn prepared_resolve(ctx:WorkgroupContext,@builtin(workgroup_id) group:vec3u) {
         r.pieces_a=s.live_a;
         r.pieces_b=s.live_b;
         // A verified partial weld includes additional residual pieces.
-        @if(bench_loops) if headers[m].areas==SEAM_TAG {
-            r.pieces_a=headers[m].points;
-            r.pieces_b=headers[m].segments;
-        }
         r.first=INVALID;
         r.second=INVALID;
         r.reason=0u;

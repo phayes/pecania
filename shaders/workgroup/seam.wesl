@@ -57,9 +57,6 @@ public const PROTECTED = 5u;
 public const TOPOLOGY = 6u;
 public const CONTACT = 7u;
 public const LIMIT = 8u;
-// Transient benchmark state only. Never mask exact fallback or return
-// this as a public report. seam_commit resolves it after verification.
-public const NEEDS_RESIDUAL = 9u;
 public const MAX_FAN = 48u;
 public const MAX_ROWS = 16384u;
 public const SEAM_TAG = 0x5345414du;

@@ -2,21 +2,14 @@
 import nibe_gpu::geom::predicates::orient2d_grid;
 // Wide Verified uses the six-point guard only for paired plane
 // signs. Every vertex or edge test checks its own four points.
-@if(!bench_narrow && !local_contact_signs)
+@if(!local_contact_signs)
 import nibe_gpu::geom::predicates::orient3d_grid;
-@if(bench_narrow || local_contact_signs)
+@if(local_contact_signs)
 import super::local_span::orient as orient3d_grid;
-@if(bench_narrow_pair || local_contact_signs)
+@if(local_contact_signs)
 import super::local_span::{fits,choose};
-@if(bench_segment_contacts)
-import nibe_gpu::geom::triangle::triangle_segment_crossing_grid;
 import super::dyadic::{grid_point, grid_units, span_fits};
 import super::source::{HIT, SourceTriangle};
-@if(bench_narrow_stats)
-import super::local_span::jump;
-
-@if((bench_narrow19 || bench_narrow_pair || bench_narrow_stats || bench_narrow_guard) && !bench_narrow)
-const_assert false;
 
 public const DISJOINT = 1u;
 public const ADJACENT = 2u;
@@ -75,9 +68,9 @@ public fn compatible(a: GridFace,b: GridFace) -> bool {
 fn sides(a: GridFace, b: GridFace, small:bool) -> vec3i {
     var result: vec3i;
     for (var i = 0u; i < 3u; i++) {
-        @if(bench_narrow_pair || local_contact_signs)
+        @if(local_contact_signs)
         {result[i]=choose(a.p[0],a.p[1],a.p[2],b.p[i],small);}
-        @if(!bench_narrow_pair && !local_contact_signs)
+        @if(!local_contact_signs)
         {result[i] = orient3d_grid(a.p[0],a.p[1],a.p[2],b.p[i]);}
     }
     return result;
@@ -90,7 +83,6 @@ fn separated(s: vec3i) -> bool {
 // Edges entering and leaving the other plane, including a section
 // consisting of a vertex or a complete edge. A change through zero can
 // give two choices for one end. Either describes the same endpoint.
-@if(!bench_segment_contacts)
 fn cuts_at(s: vec3i) -> vec2u {
     let t = s.yzx;
     let up = (s <= vec3i()) & (t >= vec3i()) & (t > s);
@@ -101,7 +93,6 @@ fn cuts_at(s: vec3i) -> vec2u {
 
 // A nondegenerate coplanar projection has a separating axis exactly
 // when one boundary line strictly excludes the other triangle.
-@if(!bench_segment_contacts)
 fn excludes(a: GridFace, b: GridFace, axis: u32) -> bool {
     let v = planar(b.p[0],axis);
     let w = planar(b.p[1],axis);
@@ -119,9 +110,7 @@ fn excludes(a: GridFace, b: GridFace, axis: u32) -> bool {
 // An additional point exists exactly when the two cones at o share a
 // ray. For rank three the signed minors span the one-dimensional null
 // space of [a-o, b-o, o-c, o-d]. Include zeros for boundary contacts.
-@if(!bench_segment_contacts)
 fn vertex_contact(o: vec3i, a: vec3i, b: vec3i, c: vec3i, d: vec3i) -> u32 {
-    @if(bench_narrow_stats) {jump(0u);}
     let sc = orient3d_grid(o,a,b,c);
     let sd = orient3d_grid(o,a,b,d);
     if sc*sd > 0i { return ADJACENT; }
@@ -153,10 +142,9 @@ fn vertex_contact(o: vec3i, a: vec3i, b: vec3i, c: vec3i, d: vec3i) -> u32 {
 // Compare the two oriented intervals along normal(A) x normal(B).
 // A's rising edge is its lower end, B's rising edge its upper end.
 // Reversing both gives the other inequality. See triangle_contact.md.
-@if(!bench_segment_contacts)
 fn interval_contact(a: GridFace, b: GridFace) -> u32 {
-    @if(bench_narrow_pair || local_contact_signs) let small=fits(min(lower(a),lower(b)),max(upper(a),upper(b)));
-    @if(!bench_narrow_pair && !local_contact_signs) let small=false;
+    @if(local_contact_signs) let small=fits(min(lower(a),lower(b)),max(upper(a),upper(b)));
+    @if(!local_contact_signs) let small=false;
     let sb = sides(a,b,small);
     if separated(sb) { return DISJOINT; }
     if all(sb == vec3i()) {
@@ -184,7 +172,7 @@ public fn triangle_contact(a: SourceTriangle, b: SourceTriangle, av: vec3u, bv: 
     let v = grid_face(b,units);
     if !compatible(u,v) { return UNRESOLVED; }
     var shared_count = 0u;
-    @if(!bench_segment_contacts) var apex_pair = vec2u();
+    var apex_pair = vec2u();
     var ai = 0u;
     var bi = 0u;
     if shared_ids {
@@ -198,7 +186,7 @@ public fn triangle_contact(a: SourceTriangle, b: SourceTriangle, av: vec3u, bv: 
             for (var j = 0u; j < 3u; j++) {
                 if av[i] == bv[j] {
                     if any(u.p[i] != v.p[j]) { return UNRESOLVED; }
-                    @if(!bench_segment_contacts) { apex_pair = vec2u(i,j); }
+                    { apex_pair = vec2u(i,j); }
                 }
             }
         }
@@ -209,7 +197,6 @@ public fn triangle_contact(a: SourceTriangle, b: SourceTriangle, av: vec3u, bv: 
         let q = u.p[(ai + 2u) % 3u];
         let r = u.p[ai];
         let s = v.p[bi];
-        @if(bench_narrow_stats) {jump(4u);}
         if orient3d_grid(p,q,r,s) != 0i { return ADJACENT; }
         let axis = face_axis(p,q,r);
         let x = planar(p,axis);
@@ -218,38 +205,11 @@ public fn triangle_contact(a: SourceTriangle, b: SourceTriangle, av: vec3u, bv: 
         let second = orient2d_grid(x,y,planar(s,axis));
         return select(ADJACENT,COPLANAR_CONTACT,first == second);
     }
-    @if(!bench_segment_contacts)
     if shared_count == 1u {
         let i = apex_pair.x;
         let j = apex_pair.y;
         return vertex_contact(u.p[i],u.p[(i+1u)%3u],u.p[(i+2u)%3u],
                               v.p[(j+1u)%3u],v.p[(j+2u)%3u]);
     }
-    @if(!bench_segment_contacts) return interval_contact(u,v);
-    @if(bench_segment_contacts) {
-        @if(bench_narrow_pair || local_contact_signs) let small=fits(min(lower(u),lower(v)),max(upper(u),upper(v)));
-        @if(!bench_narrow_pair && !local_contact_signs) let small=false;
-        let side = sides(u,v,small);
-        if separated(side) || separated(sides(v,u,small)) { return DISJOINT; }
-        let contact = select(CONTACT,COPLANAR_CONTACT,all(side == vec3i()));
-        // For one common vertex only an opposite edge can establish
-        // *additional* intersection. Check both directions for containment.
-        for (var k = 0u; k < 6u; k++) {
-            let i = k % 3u;
-            let j = (i+1u) % 3u;
-            var edge = u;
-            var face = v;
-            var ids = av;
-            var others = bv;
-            if k >= 3u { edge = v; face = u; ids = bv; others = av; }
-            if shared_count == 1u && (any(others == vec3u(ids[i])) || any(others == vec3u(ids[j]))) {
-                continue;
-            }
-            if triangle_segment_crossing_grid(face.p[0],face.p[1],face.p[2],
-                                              edge.p[i],edge.p[j]) >= 0i {
-                return contact;
-            }
-        }
-        return select(DISJOINT,ADJACENT,shared_count != 0u);
-    }
+    return interval_contact(u,v);
 }

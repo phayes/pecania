@@ -1,11 +1,7 @@
 import pecania::workgroup::source::source_triangle;
-@if(bench_narrow)
-import pecania::workgroup::local_span::{orient,local};
-@if(bench_narrow)
-import nibe_gpu::geom::predicates::orient3d_grid;
 import pecania::workgroup::orientation::crosses_probe;
 import pecania::workgroup::intersection::triangle_cut;
-import pecania::workgroup::rational::{RationalPoint,rounded_point,ordered_output,projected_turn,short_turn};
+import pecania::workgroup::rational::{RationalPoint,rounded_point,ordered_output,projected_turn};
 import pecania::workgroup::split_face::{FaceSplit,turn_grid};
 import pecania::workgroup::arrangement::{TurnGrid,VERTICES,preview_turn};
 
@@ -80,16 +76,6 @@ fn turn(@builtin(global_invocation_id) pos: vec3u) {
 }
 
 @compute @workgroup_size(64)
-fn filter_short(@builtin(global_invocation_id) pos: vec3u) {
-    let i = pos.x;
-    if i >= arrayLength(&triples) { return; }
-    let t = triples[i];
-    for (var k = 0u; k < 3u; k++) {
-        turns[i][k] = short_turn(t.p[0],t.p[1],t.p[2],k);
-    }
-}
-
-@compute @workgroup_size(64)
 fn filter_turn(@builtin(global_invocation_id) pos: vec3u) {
     let i = pos.x;
     if i >= arrayLength(&triples) { return; }
@@ -124,22 +110,4 @@ fn probe(@builtin(global_invocation_id) pos: vec3u) {
     let a = source_triangle(job.a[0].xyz,job.a[1].xyz,job.a[2].xyz);
     let b = source_triangle(job.b[0].xyz,job.b[1].xyz,job.b[2].xyz);
     crossings[i] = crosses_probe(a,b,job.units.x);
-}
-
-@if(bench_narrow)
-@group(0) @binding(8) var<storage,read> tetra: array<array<vec4i,4>>;
-@if(bench_narrow)
-@group(0) @binding(9) var<storage,read_write> signs: array<vec4i>;
-
-@if(bench_narrow)
-@compute @workgroup_size(64)
-fn span_sign(@builtin(global_invocation_id) pos:vec3u){
-    let i=pos.x;
-    if i>=arrayLength(&tetra){return;}
-    let t=tetra[i];
-    let a=t[0].xyz;
-    let b=t[1].xyz;
-    let c=t[2].xyz;
-    let d=t[3].xyz;
-    signs[i]=vec4i(orient(a,b,c,d),orient3d_grid(a,b,c,d),i32(local(a,b,c,d)),1i);
 }

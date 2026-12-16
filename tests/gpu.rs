@@ -366,7 +366,7 @@ fn growth_checks_aliases_then_moves_two_meshes_and_their_attributes() {
 fn boolean_workspace_preserves_earlier_outputs_and_supports_staged_fallback() {
     use BooleanStatus::{Capacity, Indexed, NoPair};
     use pecania::workgroup::{
-        BooleanOp, BooleanStatus, PairJob,
+        BooleanOp, BooleanOrigin, BooleanStatus, PairJob,
         gpu::{BooleanOptions, Preparation},
     };
     let (d, q) = buffers::device_with_limits(wgpu::Limits {
@@ -486,6 +486,77 @@ fn boolean_workspace_preserves_earlier_outputs_and_supports_staged_fallback() {
     assert_eq!(small[0].status, Capacity);
     assert_eq!(staged[0].status, Indexed);
     assert_eq!(staged[6].status, NoPair);
+
+    // Read the first output after both scratch reuse and a failed
+    // construction. A matching report alone would miss overwritten donors.
+    let words = buffers::finish(
+        &d,
+        &q,
+        d.create_command_encoder(&Default::default()),
+        &[
+            direct.positions(),
+            direct.triangles(),
+            direct.origins(),
+            direct.faces(),
+        ],
+    )
+    .unwrap();
+    let layout = direct.layout();
+    let stride = layout.face_bytes() as usize / 4;
+    let (xyz, words) = words.split_at(7 * 96 * 12);
+    let (triangles, words) = words.split_at(7 * 96 * 3);
+    let (origins, donors) = words.split_at(7 * 96);
+    // Signed volumes of [0,2]^3 less the analytic overlap of each box.
+    let expected = [
+        8. - 1.5 * 1.75,
+        4.,
+        8. - 1.5 * 1.75 / 65536.,
+        8. - 0.75_f64.powi(3),
+        8.,
+        8. - 0.25 * 0.375 * 0.25,
+    ];
+    for (slot, volume) in expected.into_iter().enumerate() {
+        let report = &actual[slot];
+        let rows = &donors[slot * 24 * stride..][..24 * stride];
+        let mut six_volume = 0.;
+        for i in 0..report.faces as usize {
+            let face = slot * 96 + i;
+            let origin = BooleanOrigin(origins[face]);
+            let source = origin.source_face() as usize;
+            assert!(source < 24);
+            let operand = if source < 12 { 0 } else { slot + 1 };
+            let parent = &faces[3 * (source % 12)..][..3];
+            let corners = origin.corners(layout, rows).unwrap();
+            let [a, b, c] = std::array::from_fn(|j| {
+                let id = triangles[face * 3 + j] as usize;
+                assert!(id < report.vertices as usize);
+                let k = (slot * 96 * 3 + id) * 4;
+                let corner = corners[j];
+                assert_eq!(xyz[k..k + 3], corner.position.map(f32::to_bits));
+                assert!((corner.weights.iter().sum::<f32>() - 1.).abs() < 2e-6);
+                for axis in 0..3 {
+                    let rebuilt = parent
+                        .iter()
+                        .zip(corner.weights)
+                        .map(|(&index, w)| points[operand][index as usize][axis] * w)
+                        .sum::<f32>();
+                    assert!(
+                        (rebuilt - corner.position[axis]).abs() < 2e-6,
+                        "slot {slot}, face {i}, corner {j}, axis {axis}"
+                    );
+                }
+                corner.position.map(f64::from)
+            });
+            six_volume += a[0] * (b[1] * c[2] - b[2] * c[1])
+                + a[1] * (b[2] * c[0] - b[0] * c[2])
+                + a[2] * (b[0] * c[1] - b[1] * c[0]);
+        }
+        assert!(
+            (six_volume / 6. - volume).abs() < 2e-6,
+            "slot {slot}, got {}",
+            six_volume / 6.
+        );
+    }
 }
 
 #[test]

@@ -80,8 +80,8 @@ transfer projects onto the validated input triangle or its known
 edge. Request `Checks::QUALITY` before projecting onto any Fast result.
 Recovery can still compute weights and both methods reserve the full
 retry storage.
-See [direct boundary construction](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_boundary_selection.md)
-for the algorithm, caller-owned shaders, limitations and timings.
+See [the dispatch guide](boolean_dispatch.md#when-a-single-operation-is-known)
+for the algorithm, device limits and recovery rules.
 
 ## Reuse temporary storage
 
@@ -103,6 +103,13 @@ each result's donor rows available for later attribute transfer. Submit
 in order on the same queue. To change jobs between calls in one command
 buffer, encode a buffer copy between them. For multiple selections on
 unchanged inputs, `encode_pair` reuses the actual subdivision.
+
+For independent jobs, pass the job count to `intersections` and check
+each output slot separately. To overlap submissions, alternate two
+workspaces with separate job and readback buffers. Submit the next batch
+before waiting for the previous reports. Keep each buffer available
+until the queue has finished using it. Compare [throughput and live
+storage](boolean_performance.md#batch-throughput) for your batch size.
 
 ## Record the passes
 
@@ -209,11 +216,7 @@ general graph. All paths keep the same cut constraints, rounding,
 verification policy and workspace size. See the
 [matched measurements](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_performance.md#try-quality-ranked-ears-on-a-complete-pair).
 
-To request the original order, including when comparing results with a
-previous build, set the new field explicitly. Struct literals listing
-every `BooleanOptions` field need this addition or `..Default::default()`.
-`BooleanPolicy` also has the new field. Update exhaustive patterns for
-either type to include `triangulation` or `..`.
+To request lexicographic diagonals, set `triangulation` explicitly.
 
 ```rust
 use pecania::workgroup::gpu::{BooleanOptions, BooleanTriangulation};
@@ -250,12 +253,9 @@ skips this optional pass. The supported positive range is 2⁻³⁰ through 2³�
 Use `construct_with_attributes` to protect materials, normals and UVs.
 The distance limits local edits and gives no global region error bound.
 
-**Zero means no extra cleanup.** The [3.8 precision policy](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_precision.md)
-allows automatic repair at `f32` resolution, including resolution of
-near-coincident surfaces and collapse of tiny seam features. Avoid
-relying on bitwise preservation or the survival of sub-resolution gaps.
-The current 3.7 implementation can still refuse cases that will be
-eligible for this repair.
+At zero tolerance, [rounding the boundary](boolean_performance.md#correctness-and-limits)
+can still change membership near a face. Check the intended region
+independently when a narrow gap matters.
 
 The lower-level `cuts.corefine(source_capacity)` checks the altitude of
 every triangle on both sides of the split. A skinny child that would
@@ -274,9 +274,8 @@ Use `SplitLayout::Wide` if you can afford [32-corner rows](https://github.com/ph
 Both choices keep the same intersections, greedy repair, rounding,
 stored orientation checks, geometric contacts, neighbor links and
 classifier. They use fixed rows and a scan, even on a runtime configured
-for adaptive BVH traversal. In 3.7 this split has no automatic retry
-or point motion. See the [3.8 precision decision](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_precision.md)
-for planned changes. A verified split using this path may contain pieces
+for adaptive BVH traversal. This split makes no automatic retry or
+point motion. A verified split using this path may contain pieces
 without a usable projection frame. Use the original face and weights
 for attribute transfer. A selected sliver may still lead to
 `Resource` with solid code 4 when capture fails.
@@ -527,11 +526,8 @@ The earlier [refinement limits](corefinement.md#refusals-and-limits)
 usually dominate. Check [strict Metal math](numerical_contract.md)
 when compiling custom consumers.
 
-The tests integrate signed tetrahedral volume and check winding at
-every cell center in the arrangement of the input box planes. They
-exercise all five operations on the same 17 pairs, including explicit
-refusal of edge-only and point-only unions. A subdivided block cut
-through with a square tool gives one closed surface of genus one.
-The test checks original triangle order and coordinates, material IDs,
-per-corner UVs, a short first attempt, retry, an invalid operand, stale
-captures and rollback of both XOR slots.
+The [workspace regression](../tests/gpu.rs) checks that a stale job
+leaves neighbouring results usable. It checks signed volumes and
+reconstructs corner positions from the source triangles and donor
+weights. See [correctness and limits](boolean_performance.md#correctness-and-limits)
+for results across a wider set of meshes.

@@ -16,7 +16,7 @@ import super::super::workgroup::source::{SourceTriangle,source_triangle};
 import super::super::workgroup::dyadic::{grid_units,grid_point,span_fits};
 import super::super::workgroup::contact::{triangle_contact,ADJACENT,DISJOINT,grid_face,face_units,lower,upper};
 import super::super::workgroup::seam::{Slot,SeamReport,MAX_FAN,
-    PENDING,MATCHED,TOPOLOGY,CONTACT,LIMIT,NEEDS_RESIDUAL};
+    PENDING,MATCHED,TOPOLOGY,CONTACT,LIMIT};
 import super::super::workgroup::split_face::{FaceSplit,Corner,SPLIT_OK};
 import super::super::workgroup::fragment::{Neighbors,piece_id};
 
@@ -31,7 +31,7 @@ import super::super::workgroup::fragment::{Neighbors,piece_id};
 var<private> base:u32;
 var<private> na:u32;
 var<private> rows:u32;
-@if(!bench_single) var<private> emitted_end:u32;
+var<private> emitted_end:u32;
 fn head(v:u32)->u32 {return atomicLoad(&work[base+v].start);}
 fn next(c:u32)->u32 {return work[base+c].successor;}
 fn id(c:u32)->u32 {return work[base+c].mapped;}
@@ -98,8 +98,7 @@ fn corner(v:u32,w:vec3f)->Corner {
     return Corner(point(v),pair.x,w,pair.y);
 }
 fn identifier(i:u32)->u32 {
-    @if(!bench_single) return select(piece_id(i,0u),work[base+i].live-1u,i>=rows);
-    @if(bench_single) return piece_id(i%rows,i/rows);
+    return select(piece_id(i,0u),work[base+i].live-1u,i>=rows);
 }
 fn emit(i:u32,m:u32)->bool {
     if i>=rows && work[base+i].live==0u {return true;}
@@ -136,7 +135,7 @@ fn emit(i:u32,m:u32)->bool {
     }
     var edge=atomicLoad(&work[base+3u*rows+f].touched);
     var splits=u32(edge!=INVALID);
-    @if(!bench_single) if edge!=INVALID {
+    if edge!=INVALID {
         splits=edge>>2u;
         edge=edge&3u;
     }
@@ -166,7 +165,7 @@ fn emit(i:u32,m:u32)->bool {
                 w[edge]=weights.x;
                 w[(edge+1u)%3u]=weights.y;
                 faces[row].corners[3u+j]=corner(mid,w);
-                @if(!bench_single) mid=select(work[base+mid].keep,work[base+mid].kind,
+                mid=select(work[base+mid].keep,work[base+mid].kind,
                                             work[base+mid].next==id(3u*i));
             }
         }
@@ -174,9 +173,6 @@ fn emit(i:u32,m:u32)->bool {
         faces[row].count=1u+splits;
         faces[row].status=SPLIT_OK;
         faces[row].reserved=0u;
-        @if(bench_loops) if prior[m].reserved!=0u {
-            faces[row].reserved=work[base+i].changed;
-        }
     }
     faces[row].pieces[part]=vec4u(pieces,flags);
     links[row].links[part]=adj;
@@ -198,8 +194,6 @@ fn clean(a:SourceTriangle,av:vec3u,j:u32)->bool {
 
 fn check(m:u32,ctx:WorkgroupContext)->SeamReport {
     var r=prior[m];
-    @if(bench_ring_probe) {r.checks=0u;}
-    @if(bench_reach) {r.max_move=0.;}
     if r.status!=PENDING {return r;}
     let original=candidates[m];
     let cap=arrayLength(&faces)/arrayLength(&reports);
@@ -208,10 +202,9 @@ fn check(m:u32,ctx:WorkgroupContext)->SeamReport {
     let count=r.faces_a+r.faces_b;
     rows=count;
     let slots=select(count,2u*count,r.inserted!=0u);
-    // Child faces are packed in the chain experiment. Vertex IDs still
+    // Chain insertions pack the child faces. Vertex IDs still
     // span the original sparse range, including synthetic counterparts.
-    @if(!bench_single) let n=count+2u*r.inserted;
-    @if(bench_single) let n=slots;
+    let n=count+2u*r.inserted;
     // candidates is read-write. Make the early return before the
     // first barrier explicitly uniform for all lanes of this pair.
     let invalid=original.status!=CANDIDATES || !pair_current(original.job,&descs) ||
@@ -249,7 +242,7 @@ fn check(m:u32,ctx:WorkgroupContext)->SeamReport {
         r.status=LIMIT;
         return r;
     }
-    @if(!bench_single) emitted_end=n;
+    emitted_end=n;
     var dst=queue.through-moved;
     for (var i=ctx.index;i<n;i+=WORKGROUP_SIZE) {
         if work[base+i].live!=0u && work[base+i].changed!=0u {
@@ -275,10 +268,6 @@ fn check(m:u32,ctx:WorkgroupContext)->SeamReport {
     let bad=reduce_max_u32(fault,ctx);
     storageBarrier();
     if bad!=0u {r.status=bad;return r;}
-
-    // Mixed plans go through the full verifier after residual cutting.
-    // They may not mask fallback at this stage.
-    @if(bench_loops) if r.reserved!=0u {r.status=NEEDS_RESIDUAL;return r;}
 
     // The old BVHs bound only the old triangles. Check the edited set
     // against actual new boxes on BOTH operands, including edited pairs.
@@ -312,7 +301,7 @@ fn prepared_zip(ctx:WorkgroupContext,@builtin(workgroup_id) group:vec3u) {
     let m=group.x;
     let r=check(m,ctx);
     storageBarrier();
-    @if(!bench_single) if r.status!=MATCHED {
+    if r.status!=MATCHED {
         // Retry replaces all face rows, but writes only the links for
         // live exact pieces. Erase the extra links a failed chain may
         // have published beyond that range. Each packed child owns one.
@@ -327,7 +316,5 @@ fn prepared_zip(ctx:WorkgroupContext,@builtin(workgroup_id) group:vec3u) {
         // header. They do no cuts, subdivision or verification on a match.
         if r.status==MATCHED {candidates[m].status=RESOURCE;}
         reports[m]=r;
-        @if(bench_loops) reports[m].reserved=0u;
-        @if(bench_boundary || bench_strip_trace || bench_ring_probe) reports[m].reserved=0u;
     }
 }

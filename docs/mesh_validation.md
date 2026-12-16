@@ -41,7 +41,7 @@ Re-import changed buffers. The tag can wrap and grants no authority.
 
 ## Reading a report
 
-[Request flags](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/roadmap_boolean_effort.md#37g-mesh-validation) independently.
+Request [check flags](../src/workgroup/checks.rs) independently.
 `MANIFOLD` checks all vertex fans, including unused vertices.
 `CLOSED` counts faces per edge. `WINDING` checks local direction and
 allows boundaries. An open disk can pass both manifold and winding checks.
