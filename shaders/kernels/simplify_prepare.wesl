@@ -4,7 +4,7 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import super::super::workgroup::layout::{mesh_desc_checked_rows, INVALID, face_rows_fit};
-import super::super::workgroup::smooth::{positions_ready, VertexReport};
+import super::super::workgroup::positions::{positions_ready, VertexReport};
 import super::super::workgroup::simplify::{Face, Job, STALE, simplification, concurrent};
 
 struct Request {

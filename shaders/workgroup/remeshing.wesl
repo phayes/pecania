@@ -11,12 +11,12 @@ import super::layout::{
 import super::layout::{set_mesh_growth, set_mesh_shrink};
 import super::query::face_corners;
 import super::triangle::triangle_frame;
-import super::smooth::{
+import super::positions::{
     Positions, ValuesOut, Locks, VertexReport, positions_ready, position_result, POSITIONS_READY, VERTEX_STALE,
     VERTEX_REFUSED, VERTEX_EXHAUSTED,
 };
 import super::surface::{SurfaceReport, surface_status};
-import super::projection::HIT;
+import super::source::HIT;
 import super::validate::{ValidationReport, VALIDATION_OK, VALIDATION_SCRATCH, FAULT_KINDS};
 import super::remesh::{split_long, quality, valid_geometry};
 import super::remesh_trial::{

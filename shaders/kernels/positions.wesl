@@ -1,7 +1,7 @@
 // Link with mesh_read_only. Dispatch one linear workgroup per mesh.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import super::super::workgroup::smooth::{VertexReport, mark_written};
+import super::super::workgroup::positions::{VertexReport, mark_written};
 
 @group(0) @binding(0) var<storage, read> mesh: array<u32>;
 @group(0) @binding(1) var<storage, read> positions: array<vec4f>;

@@ -4,7 +4,7 @@ import workgroup::context::WorkgroupContext;
 import super::super::workgroup::prepared::PreparedDesc;
 import super::super::workgroup::prepare::{Reservation, gather_surface};
 import super::super::workgroup::prepared::FaceFeatures;
-import super::super::workgroup::projection::SourceTriangle;
+import super::super::workgroup::source::SourceTriangle;
 import super::super::workgroup::surface::SurfaceReport;
 import nibe_gpu::spatial::bvh_build::BvhItem;
 

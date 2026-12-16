@@ -1,4 +1,4 @@
-import pecania::workgroup::projection::{SourceTriangle, source_triangle};
+import pecania::workgroup::source::{SourceTriangle, source_triangle};
 import pecania::workgroup::contact::triangle_contact;
 import pecania::workgroup::intersection::triangle_cut;
 import pecania::workgroup::rational::{grid_corner, compare_points, rounded_point};

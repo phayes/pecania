@@ -3,7 +3,7 @@
 // completed graph still goes through emit, materialization checks and
 // the normal verifier. No partial result escapes the search.
 import super::arrangement::{Graph,Patch,VERTICES,PIECES,between,crosses,connect};
-import super::projection::{source_triangle,HIT};
+import super::source::{source_triangle,HIT};
 import super::contact::{grid_face,face_units,planar};
 import nibe_gpu::geom::predicates::orient2d_grid;
 

@@ -10,10 +10,10 @@ import super::fan::face_slot;
 import super::query::{
     face_corners, vertex_fan_begin, vertex_fan_next, VERTEX_FAN_DONE, VERTEX_FAN_WALKING,
 };
-import super::smooth::{
-    Positions, Reports, VertexReport, positions_ready, begin_vertices, vertex_result,
-    POSITIONS_READY, VERTEX_REFUSED,
+import super::positions::{
+    Positions, Reports, VertexReport, positions_ready, POSITIONS_READY, VERTEX_REFUSED,
 };
+import super::positions::{begin_vertices, vertex_result};
 
 public const WEIGHT_BOUNDARY = 1u;
 public const WEIGHT_INTERIOR = 2u;

@@ -1,7 +1,7 @@
 // Link with mesh_read_only. Dispatch one linear workgroup per mesh.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import super::super::workgroup::smooth::VertexReport;
+import super::super::workgroup::positions::VertexReport;
 import super::super::workgroup::analysis::{AnalysisReport, analyze_mesh};
 
 struct Params {

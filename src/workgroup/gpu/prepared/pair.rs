@@ -224,12 +224,7 @@ impl PackedSolids {
         }
         for stage in [Stage::Candidates, Stage::Cuts] {
             let width = stage.lanes(&limits);
-            super::ReportKernel::check_limits(
-                &limits,
-                width,
-                stage.slots(),
-                super::Operation::Prepared(stage).workgroup_bytes(width),
-            )?;
+            super::Pipeline::check_limits(stage, &limits, width)?;
         }
         let pairs = storage(device, "face pairs", slots.max(1) * 8);
         let cuts = storage(
@@ -582,7 +577,6 @@ impl Intersections {
             input("triangle cuts", self.cuts()),
             input("split faces", &faces),
         ];
-        let cache = &defaults.split_variants;
         let first = if deferred {
             Stage::Corefine.split_for_jobs(
                 defaults,
@@ -592,17 +586,13 @@ impl Intersections {
                 effective.triangulation,
             )?
         } else if policy == SplitPolicy::Adaptive {
-            Stage::Corefine.specialize(defaults, &cache.first, split_source!("corefine_first"))?
+            Stage::CorefineFirst.kernel(defaults)?
         } else {
             Stage::Corefine.split_kernel(defaults, layout)?
         };
         let split = first.bind_rows(count, count.into(), bindings, None, None)?;
         let retry = if policy == SplitPolicy::Adaptive {
-            let kernel = Stage::Corefine.specialize(
-                defaults,
-                &cache.retry,
-                split_source!("corefine_retry"),
-            )?;
+            let kernel = Stage::CorefineRetry.kernel(defaults)?;
             Some(kernel.bind_rows(count, count.into(), bindings, Some(split.reports()), None)?)
         } else {
             None
@@ -623,31 +613,14 @@ impl Intersections {
                 None,
                 None,
             )?
-        } else if let Some(cache) = &defaults.reuse_verifier {
+        } else if defaults.reuse_verifier {
             effective.reuse_contacts = true;
-            let op = super::Operation::Prepared(Stage::Verify);
-            const MASK_BYTES: u64 = 512;
-            let lanes = Stage::Verify.lanes_reserving(&device.limits(), MASK_BYTES);
-            let kernel = cache[layout as usize][usize::from(deferred)]
-                .get_or_init(|| {
-                    let source = match (layout, deferred) {
-                        (SplitLayout::Compact, false) => split_source!("verify_reuse"),
-                        (SplitLayout::Wide, false) => split_source!("verify_reuse_wide"),
-                        (SplitLayout::Compact, true) => split_source!("verify_reuse_deferred"),
-                        (SplitLayout::Wide, true) => split_source!("verify_reuse_deferred_wide"),
-                    };
-                    super::ReportKernel::with_layout(
-                        device,
-                        op,
-                        lanes,
-                        source,
-                        &[],
-                        8,
-                        op.workgroup_bytes(lanes) + MASK_BYTES,
-                    )
-                })
-                .as_ref()
-                .map_err(Clone::clone)?;
+            let stage = if deferred {
+                Stage::VerifyReuseDeferred
+            } else {
+                Stage::VerifyReuse
+            };
+            let kernel = stage.split_kernel(defaults, layout)?;
             let [a, b, c, d] = inputs;
             kernel.bind_rows(
                 count,
@@ -705,41 +678,22 @@ impl Intersections {
             links,
         })
     }
-    fn indexed_verifier<'a>(
+    fn indexed_verifier(
         &self,
-        defaults: &'a super::Defaults,
+        defaults: &super::Defaults,
         face_capacity: u32,
         layout: SplitLayout,
-    ) -> Result<Option<&'a super::ReportKernel>, SetupError> {
+    ) -> Result<Option<super::Pipeline>, SetupError> {
         let fits = |threshold: u32| {
             face_capacity >= threshold && self.triangles.size() / 64 >= u64::from(threshold)
         };
-        let Some(cache) = &defaults.adaptive_verifier else {
-            return Ok(None);
-        };
-        if !fits(1024) {
+        if !defaults.adaptive_verifier || !fits(1024) {
             return Ok(None);
         }
-        let op = super::Operation::Prepared(Stage::Verify);
         let lanes = Stage::Verify.lanes(&defaults.device.limits());
-        cache[layout as usize]
-            .get_or_init(|| {
-                super::ReportKernel::with_layout(
-                    &defaults.device,
-                    op,
-                    lanes,
-                    match layout {
-                        SplitLayout::Compact => split_source!("verify_indexed"),
-                        SplitLayout::Wide => split_source!("verify_indexed_wide"),
-                    },
-                    &[],
-                    7,
-                    op.workgroup_bytes(lanes),
-                )
-            })
-            .as_ref()
+        defaults
+            .pipeline(Stage::VerifyIndexed.for_layout(layout), lanes)
             .map(Some)
-            .map_err(Clone::clone)
     }
 }
 impl Refinement {

@@ -70,7 +70,7 @@ dummy row and count zero.
 
 Import [`weld_vertices`](../shaders/workgroup/weld.wesl) and call it
 uniformly with one linear workgroup per stream. The
-[ready-to-link kernel](../shaders/kernels/prepared_weld.wesl) uses one
+[ready-to-link kernel](../shaders/kernels/weld.wesl) uses one
 stream starting at zero and a vec2u of count and mode. To batch, assign
 each workgroup a disjoint range `[first, first + count)` in each array.
 

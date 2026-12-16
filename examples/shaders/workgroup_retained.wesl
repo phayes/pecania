@@ -4,18 +4,19 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import pecania::workgroup::prepared::{PreparedDesc,FaceFeatures};
-import pecania::workgroup::projection::SourceTriangle;
+import pecania::workgroup::source::SourceTriangle;
 import pecania::workgroup::split_face::FaceSplit;
 import pecania::workgroup::arrangement::PIECES;
-import pecania::workgroup::boolean::{BooleanReport,INDEXED,RESOURCE,corner};
+import pecania::workgroup::construction::{BooleanReport, INDEXED, RESOURCE};
+import pecania::workgroup::boolean::corner;
 import pecania::workgroup::selection::Selection;
 import pecania::workgroup::fusion::{Result,prepare_pair};
 import nibe_gpu::spatial::bvh::BvhNode;
 import pecania::workgroup::solid::SolidReport;
-import pecania::workgroup::pair::PairJob;
+import pecania::workgroup::pair_job::PairJob;
 import pecania::workgroup::candidates::PairLimits;
 import pecania::workgroup::intersection::TriangleCut;
-import pecania::workgroup::verify_split::Neighbors;
+import pecania::workgroup::fragment::Neighbors;
 import pecania::workgroup::sparse_pair::{RetainedPair,retain_pair,select_retained,retained_corner};
 
 struct Previous {

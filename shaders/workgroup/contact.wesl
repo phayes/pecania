@@ -11,7 +11,7 @@ import super::local_span::{fits,choose};
 @if(bench_segment_contacts)
 import nibe_gpu::geom::triangle::triangle_segment_crossing_grid;
 import super::dyadic::{grid_point, grid_units, span_fits};
-import super::projection::{HIT, SourceTriangle};
+import super::source::{HIT, SourceTriangle};
 @if(bench_narrow_stats)
 import super::local_span::jump;
 

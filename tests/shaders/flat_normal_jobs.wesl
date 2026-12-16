@@ -4,10 +4,9 @@
 // Only the second dispatch can publish a normal report.
 import workgroup::context::{WorkgroupContext, WORKGROUP_SIZE};
 import nibe_gpu::collectives::reduce::reduce_max_u32;
-import pecania::workgroup::smooth::{
-    VertexReport, POSITIONS_READY, VERTEX_NO_SCRATCH, begin_normals,
-    normal_vertex, vertex_result, finish_normals,
-};
+import pecania::workgroup::positions::{VertexReport, POSITIONS_READY, VERTEX_NO_SCRATCH};
+import pecania::workgroup::positions::{begin_field, vertex_result};
+import pecania::workgroup::smooth::{normal_vertex, finish_normals};
 
 struct Job {
     mesh_id: u32,
@@ -30,7 +29,7 @@ const NO_SCRATCH = 0xffffffffu;
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn measure(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let j = jobs[group.x];
-    let step = begin_normals(&mesh, j.mesh_id, &positions, &source, &normals, &reports);
+    let step = begin_field(&mesh, j.mesh_id, &positions, &source, &normals, &reports);
     let d = step.desc;
     var failed = 0u;
     if step.status == POSITIONS_READY {
@@ -55,7 +54,7 @@ fn measure(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn publish(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let m = group.x;
-    var step = begin_normals(&mesh, m, &positions, &source, &normals, &reports);
+    var step = begin_field(&mesh, m, &positions, &source, &normals, &reports);
     let span = spans[m];
     var failed = 0u;
     var missing = 0u;

@@ -13,9 +13,9 @@ import nibe_gpu::spatial::bvh::{BvhNode, bvh_view, bvh_node_count};
 import nibe_gpu::spatial::bvh_build::{BvhItem, BvhBranch, bvh_build_plan, bvh_refit};
 import super::layout::{INVALID, MeshWords, mesh_desc_checked_rows, attribute_rows_fit, face_edges};
 import super::query::face_corners;
-import super::projection::{Surface, SourceTriangle, HIT, EMPTY, RESOURCE};
+import super::source::{Surface, SourceTriangle, HIT, EMPTY, RESOURCE};
 import super::surface::{SurfaceReport, SurfaceReports, surface_status};
-import super::smooth::positions_ready;
+import super::positions::positions_ready;
 import super::prepared::{
     PreparedDesc, FaceFeatures, SNAPSHOT, FEATURES, INDEX, REFIT, EXHAUSTED, projection_bounds,
 };

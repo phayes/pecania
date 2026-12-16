@@ -2,7 +2,7 @@
 // after the last refit, including on recapture. One invocation per pair.
 public import workgroup::context::WORKGROUP_SIZE;
 import super::super::workgroup::prepared::{PreparedDesc,SNAPSHOT,INDEX,FEATURES};
-import super::super::workgroup::projection::{HIT,EMPTY,RESOURCE};
+import super::super::workgroup::source::{HIT,EMPTY,RESOURCE};
 @group(0) @binding(0) var<storage,read_write> rows: array<PreparedDesc>;
 
 fn ready(d:PreparedDesc)->bool {

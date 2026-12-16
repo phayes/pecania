@@ -1,52 +1,54 @@
 //! Device-scoped pipelines. Bindings belong to each pass. Position reports follow their field.
 use super::{
-    BatchLayout, BatchScratch, Counts, GpuBatch, GridAttributes, GridConfig, GridLegalizer,
-    LegalizationPass, SetupError, Summarizer, SummaryPass, ValidationPass, Validator,
+    BatchLayout, BatchScratch, Counts, GpuBatch, GridAttributes, GridConfig, GridLegalizer, Kernel,
+    LegalizationPass, Pipeline, SetupError, Summarizer, SummaryPass, ValidationPass, Validator,
 };
-use std::sync::{Arc, OnceLock};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, OnceLock},
+};
 
 /// Default linear workgroup size for mesh operations. Publication uses one
 /// lane. Self-contact, solid orientation and Boolean split verification
 /// can specialize to 128 or 256 lanes.
 pub const DEFAULT_LANES: u32 = 64;
 
-// Only immutable device-limit checks can fail here. Attribute and output
-// binding errors belong to the individual pass and must never be cached.
-pub(super) type Pipeline<T> = OnceLock<Result<T, SetupError>>;
+type PipelineCell = Arc<OnceLock<Result<Pipeline, SetupError>>>;
 
 #[derive(Debug)]
 pub(super) struct Defaults {
     pub(super) device: wgpu::Device,
-    validation: Pipeline<Validator>,
-    pub(super) simplicial: Pipeline<Validator>,
-    pub(super) remesh: [Pipeline<super::ReportKernel>; super::remesh::STAGE_COUNT],
-    pub(super) simplify: [Pipeline<super::ReportKernel>; 5],
-    summary: Pipeline<Summarizer>,
-    legalization: Pipeline<GridLegalizer>,
-    pub(super) fields: std::sync::Mutex<Vec<std::sync::Weak<wgpu::Buffer>>>,
-    pub(super) publish: Pipeline<super::ReportKernel>,
-    pub(super) boundaries: Pipeline<super::ReportKernel>,
-    pub(super) components: Pipeline<super::ReportKernel>,
-    pub(super) regions: Pipeline<super::ReportKernel>,
-    pub(super) triangles: Pipeline<super::TriangleBuilder>,
-    pub(super) curvature: Pipeline<super::ReportKernel>,
-    inspection: [Pipeline<super::ReportKernel>; 2],
-    pub(super) analyze: Pipeline<super::ReportKernel>,
-    pub(super) frozen: Pipeline<super::ReportKernel>,
-    pub(super) smooth: Pipeline<super::ReportKernel>,
-    pub(super) normals: Pipeline<super::ReportKernel>,
-    pub(super) capture_surface: Pipeline<super::ReportKernel>,
-    pub(super) reuse_verifier: Option<[[Pipeline<super::ReportKernel>; 2]; 2]>,
-    // Additional lazy 64/128 specializations of Contacts and Solid.
-    pub(super) narrow_validation: [[Pipeline<super::ReportKernel>; 2]; 2],
-    pub(super) adaptive_verifier: Option<[Pipeline<super::ReportKernel>; 2]>,
-    pub(super) split_variants: super::prepared::SplitKernels,
-    pub(super) prepared: [Pipeline<super::ReportKernel>; super::prepared::STAGE_COUNT],
-    pub(super) project_vertices: Pipeline<super::ReportKernel>,
-    pub(super) publish_projection: Pipeline<super::ReportKernel>,
-    pub(super) relax_start: Pipeline<super::ReportKernel>,
-    pub(super) relax_step: Pipeline<super::ReportKernel>,
-    pub(super) relax_finish: Pipeline<super::ReportKernel>,
+    pub(super) fields: Mutex<Vec<std::sync::Weak<wgpu::Buffer>>>,
+    pub(super) reuse_verifier: bool,
+    pub(super) adaptive_verifier: bool,
+    pipelines: Mutex<HashMap<(Kernel, u32), PipelineCell>>,
+}
+
+impl Defaults {
+    // Release the map lock before compiling. Only immutable pipeline setup
+    // belongs in this cache. Bindings are validated on every pass.
+    pub(super) fn pipeline(&self, op: Kernel, lanes: u32) -> Result<Pipeline, SetupError> {
+        let cell = self
+            .pipelines
+            .lock()
+            .unwrap()
+            .entry((op, lanes))
+            .or_default()
+            .clone();
+        cell.get_or_init(|| Pipeline::new(&self.device, op, lanes))
+            .clone()
+    }
+    pub(super) fn builder(&self) -> Result<super::TriangleBuilder, SetupError> {
+        self.pipeline(Kernel::Build, DEFAULT_LANES)
+            .map(super::TriangleBuilder)
+    }
+    pub(super) fn validator(
+        &self,
+        rules: crate::workgroup::ValidationRules,
+    ) -> Result<Validator, SetupError> {
+        self.pipeline(Kernel::Validate(rules.pillow_allowed), DEFAULT_LANES)
+            .map(Validator)
+    }
 }
 
 /// Shared default pipelines for batches on one device.
@@ -83,42 +85,17 @@ impl Runtime {
     /// It can cost more on small or extensively changed meshes.
     pub fn with_contact_reuse(device: &wgpu::Device) -> Self {
         let mut rt = Self::new(device);
-        Arc::get_mut(&mut rt.0).expect("new runtime").reuse_verifier = Some(Default::default());
+        Arc::get_mut(&mut rt.0).expect("new runtime").reuse_verifier = true;
         rt
     }
 
     fn configured(device: &wgpu::Device, adaptive: bool) -> Self {
         Self(Arc::new(Defaults {
-            adaptive_verifier: adaptive.then(Default::default),
-            split_variants: Default::default(),
+            adaptive_verifier: adaptive,
+            reuse_verifier: false,
             device: device.clone(),
-            validation: OnceLock::new(),
-            simplicial: OnceLock::new(),
-            remesh: Default::default(),
-            simplify: Default::default(),
-            summary: OnceLock::new(),
-            legalization: OnceLock::new(),
+            pipelines: Default::default(),
             fields: Default::default(),
-            publish: OnceLock::new(),
-            boundaries: OnceLock::new(),
-            components: OnceLock::new(),
-            regions: OnceLock::new(),
-            triangles: OnceLock::new(),
-            curvature: OnceLock::new(),
-            inspection: Default::default(),
-            analyze: OnceLock::new(),
-            frozen: OnceLock::new(),
-            smooth: OnceLock::new(),
-            normals: OnceLock::new(),
-            capture_surface: OnceLock::new(),
-            reuse_verifier: None,
-            narrow_validation: Default::default(),
-            prepared: std::array::from_fn(|_| Default::default()),
-            project_vertices: OnceLock::new(),
-            publish_projection: OnceLock::new(),
-            relax_start: OnceLock::new(),
-            relax_step: OnceLock::new(),
-            relax_finish: OnceLock::new(),
         }))
     }
 
@@ -145,12 +122,7 @@ impl GpuBatch {
     /// Order uses of shared [BatchScratch] on a single queue.
     pub fn validate(&self) -> Result<ValidationPass, SetupError> {
         let defaults = &self.scratch.defaults;
-        defaults
-            .validation
-            .get_or_init(|| Validator::new(&defaults.device, DEFAULT_LANES))
-            .as_ref()
-            .map_err(Clone::clone)?
-            .for_batch(self)
+        defaults.validator(Default::default())?.for_batch(self)
     }
 
     /// Validate each mesh and count surface components, boundary loops
@@ -172,16 +144,9 @@ impl GpuBatch {
         &self,
         rules: crate::workgroup::ValidationRules,
     ) -> Result<super::InspectionPass, SetupError> {
-        use super::{Input, Operation, ReportKernel, bytes};
+        use super::{Input, bytes};
         let defaults = &self.scratch.defaults;
-        // Keep the cache key exhaustive when more validation rules arrive.
-        let crate::workgroup::ValidationRules { pillow_allowed } = rules;
-        let kernel = defaults.inspection[usize::from(pillow_allowed)]
-            .get_or_init(|| {
-                ReportKernel::new(&defaults.device, Operation::Inspect(rules), DEFAULT_LANES)
-            })
-            .as_ref()
-            .map_err(Clone::clone)?;
+        let kernel = defaults.pipeline(Kernel::Inspect(rules.pillow_allowed), DEFAULT_LANES)?;
         let size = bytes(self.layout.sizes().rows.vertices);
         let scratch = |name, bytes| Input {
             name,
@@ -210,12 +175,7 @@ impl GpuBatch {
     /// Each call allocates fresh reports. Encode the pass to run it.
     pub fn summarize(&self) -> Result<SummaryPass, SetupError> {
         let defaults = &self.scratch.defaults;
-        defaults
-            .summary
-            .get_or_init(|| Summarizer::new(&defaults.device, DEFAULT_LANES))
-            .as_ref()
-            .map_err(Clone::clone)?
-            .for_batch(self)
+        Summarizer(defaults.pipeline(Kernel::Summarize, DEFAULT_LANES)?).for_batch(self)
     }
 
     /// Prepare [GridLegalizer] with [GridConfig::default]. Pass a buffer
@@ -232,11 +192,8 @@ impl GpuBatch {
         attributes: impl Into<GridAttributes<'a>>,
     ) -> Result<LegalizationPass, SetupError> {
         let defaults = &self.scratch.defaults;
-        defaults
-            .legalization
-            .get_or_init(|| GridLegalizer::new(&defaults.device, GridConfig::default()))
-            .as_ref()
-            .map_err(Clone::clone)?
+        let config = GridConfig::default();
+        GridLegalizer(defaults.pipeline(Kernel::Legalize(config.pass_limit), config.lanes)?)
             .for_batch(self, attributes)
     }
 }

@@ -4,7 +4,7 @@
 import workgroup::context::WORKGROUP_SIZE;
 import super::arrangement::{VERTICES,PIECES};
 @if(bench_table_borrow)
-import super::verify_split::Neighbors;
+import super::fragment::Neighbors;
 
 @if(!fused_boolean || !boundary_order || bench_split_cost || bench_trial_index || bench_retile || (bench_table_borrow && bench_first_only))
 const_assert false;

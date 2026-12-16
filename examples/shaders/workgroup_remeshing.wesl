@@ -1,7 +1,7 @@
 // Which length violations are outside the protected network?
 // Read after remeshing. Link with mesh_read_only. One invocation per mesh.
 import pecania::workgroup::layout::{INVALID, mesh_desc_checked_rows};
-import pecania::workgroup::smooth::VertexReport;
+import pecania::workgroup::positions::VertexReport;
 import pecania::workgroup::remeshing::{RemeshingReport, remeshing_matches};
 
 @group(0) @binding(0) var<storage,read> mesh: array<u32>;

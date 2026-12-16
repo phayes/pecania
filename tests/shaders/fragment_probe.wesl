@@ -4,7 +4,8 @@ import workgroup::context::WorkgroupContext;
 import pecania::workgroup::prepared::PreparedDesc;
 import pecania::workgroup::corefine::RefinementReport;
 import pecania::workgroup::split_face::FaceSplit;
-import pecania::workgroup::verify_split::{verify,Neighbors,probe_begin,probe_read};
+import pecania::workgroup::fragment::Neighbors;
+import pecania::workgroup::verify_split::{verify, probe_begin, probe_read};
 
 @group(0) @binding(0) var<storage,read> descs: array<PreparedDesc>;
 @group(0) @binding(1) var<storage,read> prior: array<RefinementReport>;

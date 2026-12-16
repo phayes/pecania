@@ -10,15 +10,15 @@ import workgroup::scratch::{scratch as ordinary,atomic_scratch,ATOMIC_SCRATCH_SI
 import workgroup::arena::allocation_ok;
 import nibe_gpu::spatial::bvh::BvhNode;
 import pecania::workgroup::prepared::{PreparedDesc,FaceFeatures};
-import pecania::workgroup::projection::SourceTriangle;
+import pecania::workgroup::source::SourceTriangle;
 import pecania::workgroup::solid::SolidReport;
-import pecania::workgroup::pair::PairJob;
+import pecania::workgroup::pair_job::PairJob;
 import pecania::workgroup::candidates::PairLimits;
 import pecania::workgroup::intersection::TriangleCut;
 import pecania::workgroup::split_face::FaceSplit;
-import pecania::workgroup::verify_split::Neighbors;
+import pecania::workgroup::fragment::Neighbors;
 import pecania::workgroup::selection::Selection;
-import pecania::workgroup::boolean::INDEXED;
+import pecania::workgroup::construction::INDEXED;
 import pecania::workgroup::fusion::{Result,mesh_boolean,select_pair};
 @if(bench_arena_one)
 import pecania::workgroup::fusion::mesh_boolean_one;

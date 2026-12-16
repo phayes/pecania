@@ -198,7 +198,7 @@ declares bindings. No change to the packed `MeshWords` topology is needed.
 
 ```wesl
 import pecania::workgroup::surface::SurfaceReport;
-import pecania::workgroup::projection::SourceTriangle;
+import pecania::workgroup::source::SourceTriangle;
 import nibe_gpu::spatial::bvh::{Bvh, BvhNode};
 
 struct PreparedDesc {
@@ -385,7 +385,7 @@ the same inputs. The original snapshots and exact pair must remain usable.
 The [Nibe BVH guide](https://github.com/phayes/nibe/blob/97f8c66/docs/tutorial/bvh.md)
 describes the builder and stackless queries in the checkout reviewed
 at `97f8c66`. [Cargo.toml](../Cargo.toml) pins both build and runtime
-dependencies to this Git revision. The registry package with the same
+dependencies to `db9e421b`. The registry package reviewed at the same
 version lacks the BVH modules.
 
 ### Build and reuse

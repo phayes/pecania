@@ -9,7 +9,7 @@ import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_max_f32,reduce_max_u32};
 import super::super::workgroup::layout::INVALID;
 import super::super::workgroup::prepared::{PreparedDesc,FaceFeatures};
-import super::super::workgroup::projection::{SourceTriangle,HIT,source_triangle};
+import super::super::workgroup::source::{SourceTriangle,HIT,source_triangle};
 import super::super::workgroup::triangle::point_supported;
 import super::super::workgroup::cuts::feature_id;
 import super::super::workgroup::seam_boundary::{begin_boundary,observe,select_rings,propose,bracket};

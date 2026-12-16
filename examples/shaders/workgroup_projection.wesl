@@ -3,8 +3,9 @@
 // Supply one ordinary scratch word per lane and one group per mesh.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import pecania::workgroup::layout::mesh_desc_checked_rows;
-import pecania::workgroup::smooth::VertexReport;
-import pecania::workgroup::projection::{SourceTriangle, Projection};
+import pecania::workgroup::positions::VertexReport;
+import pecania::workgroup::source::SourceTriangle;
+import pecania::workgroup::projection::Projection;
 import pecania::workgroup::surface::{
     SurfaceReport, ProjectionReport, capture_surface, project_vertices, publish_projection,
     projection_matches,

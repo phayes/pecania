@@ -8,11 +8,11 @@ import super::contact::{GridFace,grid_face};
 import super::cuts::Cuts;
 import super::layout::INVALID;
 import super::pair::PairReport;
-import super::projection::{Surface,SourceTriangle,source_triangle,HIT};
+import super::source::{Surface,SourceTriangle,source_triangle,HIT};
 import super::rational::{RationalPoint,compare_points,projected_turn,grid_corner};
 import super::split_face::{Corner,Splits,SPLIT_OK,orientation,predicate_triangle,child_turn,donor};
 import super::turn_filter::{exponent,truncate_point,fine_turn};
-import super::verify_split::Links;
+import super::fragment::Links;
 import super::boundary_pages::{LIMIT,PER_PAGE,SPILLED};
 
 // Count distinct keys without a set. An interior point appears twice on

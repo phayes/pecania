@@ -1,6 +1,6 @@
 use super::{
-    BatchLayout, BuildReport, GpuBatch, Input, Operation, ReportKernel, ReportPass, SetupError,
-    bytes, require,
+    BatchLayout, BuildReport, GpuBatch, Input, Kernel, Pipeline, ReportPass, SetupError, bytes,
+    require,
 };
 
 /// Inputs and destination for triangle construction. Bind distinct whole
@@ -25,7 +25,7 @@ pub struct TriangleBuffers<'a> {
 /// corners, so very high valence can be expensive. The pass does no
 /// readback. Consume [BuildReport] before relying on a successful build.
 #[derive(Debug)]
-pub struct TriangleBuilder(ReportKernel);
+pub struct TriangleBuilder(pub(super) Pipeline);
 
 /// Reusable bindings for GPU construction. Successful nonempty meshes
 /// will report [crate::workgroup::BuildFailure::Occupied] on the next execution.
@@ -34,11 +34,11 @@ pub type BuildPass = ReportPass<BuildReport>;
 impl TriangleBuilder {
     /// Linked `pecania::kernels::build` shader with entry point `build`.
     /// Requires at least one ordinary scratch word per lane.
-    pub const WGSL: &'static str = include_str!(concat!(env!("OUT_DIR"), "/flat_build.wgsl"));
+    pub const WGSL: &'static str = Kernel::Build.source();
 
     /// Prepare a pipeline for this device and workgroup size.
     pub fn new(device: &wgpu::Device, lanes: u32) -> Result<Self, SetupError> {
-        ReportKernel::new(device, Operation::Build, lanes).map(Self)
+        Pipeline::new(device, Kernel::Build, lanes).map(Self)
     }
 
     /// Bind an empty [GpuBatch] and application count and index buffers.

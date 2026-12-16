@@ -7,7 +7,8 @@ import super::team_slots::{reserve,PENDING};
 import super::arrangement::order_points;
 @if(fine_cut_ranges)
 import super::cut_ranges::{detail,offsets};
-import super::projection::{SourceTriangle,project_triangle,source_triangle,HIT};
+import super::source::{SourceTriangle, source_triangle, HIT};
+import super::projection::project_triangle;
 @if(deferred_quality)
 import super::triangle::point_supported;
 import super::prepared::FaceFeatures;

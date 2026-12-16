@@ -1,6 +1,6 @@
 // One workgroup per output slot, including both halves of XOR.
 // Keep an empty result distinct from a refused operation.
-import pecania::workgroup::boolean::{BooleanReport,mesh_ready};
+import pecania::workgroup::construction::{BooleanReport,mesh_ready};
 
 @group(0) @binding(0) var<storage,read> reports: array<BooleanReport>;
 @group(0) @binding(1) var<storage,read_write> display: array<vec2u>;

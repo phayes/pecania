@@ -10,7 +10,7 @@ import super::local_span::orient as orient3d_grid;
 import nibe_gpu::spatial::bvh::{bvh_node_count,bvh_overlap,bvh_overlap_step};
 import super::contact::{GridFace,compatible,face_axis,face_units,grid_face,planar};
 import super::prepared::{PreparedDesc,Nodes};
-import super::projection::{Surface,SourceTriangle,HIT};
+import super::source::{Surface,SourceTriangle,HIT};
 import super::self_contact::ContactBudget;
 
 public const OUTWARD = 1u;

@@ -82,7 +82,7 @@ empty slots when requiring quality or orientation.
 
 ## Cost and limits
 
-The [kernel](../shaders/kernels/prepared_mesh_checks.wesl) runs one
+The [kernel](../shaders/kernels/mesh_checks.wesl) runs one
 workgroup per slot. A call records one dispatch, including the empty
 mask. Omit the call for zero work. It emits a 104-byte report per slot
 and uses 80 bytes of workgroup state. Topology and orientation allocate
@@ -144,7 +144,7 @@ For repeated solid queries, the explicit validation above checks
 the captured triangles using their existing spatial index. Keep
 the checked handle and its reports. A diagnostic `SOLID` mask alone
 cannot authorize signed queries or contact reuse. The
-[publication kernel](../shaders/kernels/prepared_publish_indexed.wesl)
+[publication kernel](../shaders/kernels/publish_indexed.wesl)
 also checks the original producer for either half of an XOR. A failed
 build or refused result cannot masquerade as a valid empty input.
 

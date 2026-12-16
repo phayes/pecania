@@ -1,6 +1,7 @@
 //! Plan one indexed operation before allocating a reusable subdivision.
 use super::super::{
-    IndexedMesh, Input, ReportPass, SetupError, Stage, boolean::Output, input, params,
+    BooleanSource, IndexedMesh, Input, ReportPass, SetupError, Stage, boolean::Output, input,
+    params,
 };
 use super::{BooleanOptions, BooleanPolicy, BooleanTriangulation, Intersections, PairJob, storage};
 use crate::workgroup::{BooleanOp, BooleanReport};
@@ -11,13 +12,13 @@ use crate::workgroup::{BooleanOp, BooleanReport};
 #[derive(Debug)]
 #[must_use = "inspect the Boolean reports before consuming any output"]
 pub struct BooleanResult {
-    mesh: IndexedMesh,
+    mesh: IndexedMesh<BooleanSource>,
     faces: wgpu::Buffer,
     single_dispatch: bool,
 }
 
 impl std::ops::Deref for BooleanResult {
-    type Target = IndexedMesh;
+    type Target = IndexedMesh<BooleanSource>;
     fn deref(&self) -> &Self::Target {
         &self.mesh
     }
@@ -40,7 +41,7 @@ impl BooleanResult {
 
     /// Release donor rows after attribute transfer. The mesh keeps its
     /// geometry, origins, reports and any cleanup records.
-    pub fn into_mesh(self) -> IndexedMesh {
+    pub fn into_mesh(self) -> IndexedMesh<BooleanSource> {
         self.mesh
     }
 }
@@ -104,7 +105,7 @@ impl Intersections {
         options: BooleanOptions,
         operation: BooleanOp,
         output_capacity: u32,
-    ) -> Result<IndexedMesh, SetupError> {
+    ) -> Result<IndexedMesh<BooleanSource>, SetupError> {
         self.into_workspace().encode_geometry(
             encoder,
             face_capacity,
@@ -149,7 +150,7 @@ impl Intersections {
         (bindings <= u64::from(limits.max_storage_buffers_per_shader_stage)
             && bindings <= u64::from(limits.max_bindings_per_bind_group)
             && bindings <= u64::from(limits.max_non_sampler_bindings)
-            && stage.fits(&limits, super::super::DEFAULT_LANES, 0))
+            && stage.fits(&limits, super::super::DEFAULT_LANES))
         .then_some(stage)
     }
 }
@@ -224,7 +225,7 @@ impl BooleanWorkspace {
         options: BooleanOptions,
         operation: BooleanOp,
         output_capacity: u32,
-    ) -> Result<IndexedMesh, SetupError> {
+    ) -> Result<IndexedMesh<BooleanSource>, SetupError> {
         self.construct_one(
             encoder,
             face_capacity,

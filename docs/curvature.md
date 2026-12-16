@@ -56,7 +56,7 @@ though the smooth unit sphere has Gaussian curvature 1.
    vertices. A fan crosses each incident triangle once. The last
    boundary edge contributes a weight and has no further face.
 4. Nibe reductions count undefined edges and vertices, and the same
-   [publication check](../shaders/workgroup/smooth.wesl) used by
+   [publication check](../shaders/workgroup/positions.wesl) used by
    normals records the exact source version or a failure.
 
 One group owns the mesh for all phases. A later group must wait for an

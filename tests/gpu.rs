@@ -803,3 +803,68 @@ fn device_extraction_large_grid_and_refusals() {
     );
     assert_eq!((split.vertices, split.faces, split.ties), (0, 0, 1));
 }
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn device_sort_is_stable_across_blocks_and_reusable() {
+    use pecania::workgroup::gpu::Runtime;
+    // Force multiple grid dimensions, with a partial final block and equal
+    // keys spanning blocks. Restrict only the planner's dispatch limit.
+    let (device, queue) = buffers::device_with_limits(wgpu::Limits {
+        max_compute_workgroups_per_dimension: 4,
+        ..Default::default()
+    })
+    .unwrap();
+    let runtime = Runtime::new(&device);
+    let count = 64 * 23 + 11;
+    let buffer = |n: u32| {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 4 * u64::from(n),
+            usage: Usage::STORAGE | Usage::COPY_SRC | Usage::COPY_DST,
+            mapped_at_creation: false,
+        })
+    };
+    let keys = buffer(count);
+    let ids = buffer(count);
+    assert!(matches!(
+        runtime.sort_indices(&keys, &keys, count),
+        Err(SetupError::AliasedBuffers)
+    ));
+    assert!(matches!(
+        runtime.sort_indices(&keys, &buffer(count - 1), count),
+        Err(SetupError::TooShort { .. })
+    ));
+    let plan = runtime.plan_sort_indices(count).unwrap();
+    let words = u32::try_from(plan.workspace_bytes() / 4).unwrap();
+    assert!(matches!(
+        plan.bind(&keys, &ids, Some(&buffer(words - 1))),
+        Err(SetupError::TooShort {
+            resource: "sort workspace",
+            ..
+        })
+    ));
+    let scratch = buffer(words);
+    let sort = plan.bind(&keys, &ids, Some(&scratch)).unwrap();
+    let other_ids = buffer(count);
+    let other_sort = plan.bind(&keys, &other_ids, Some(&scratch)).unwrap();
+    assert!(sort.dispatch_count() > 1);
+    let empty = runtime.sort_indices(&keys, &ids, 0).unwrap();
+    assert_eq!(empty.dispatch_count(), 0);
+    for seed in [1u32, 17] {
+        let input: Vec<_> = (0..count)
+            .map(|i| ((i * seed) % 37).wrapping_mul(0x9e3779b9))
+            .collect();
+        let mut expected: Vec<_> = (0..count).collect();
+        expected.sort_by_key(|&id| input[id as usize]);
+        queue.write_buffer(&keys, 0, bytemuck::cast_slice(&input));
+        let mut encoder = device.create_command_encoder(&Default::default());
+        sort.encode(&mut encoder);
+        other_sort.encode(&mut encoder);
+        empty.encode(&mut encoder);
+        let output = buffers::finish(&device, &queue, encoder, &[&ids, &other_ids, &keys]).unwrap();
+        assert_eq!(&output[..count as usize], expected);
+        assert_eq!(&output[count as usize..2 * count as usize], expected);
+        assert_eq!(&output[2 * count as usize..], input);
+    }
+}

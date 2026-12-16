@@ -51,7 +51,7 @@ use 1,984 bytes per face and 944 bytes per neighbor row.
 - Each piece stores three local corner indices and a mask in a `vec4u`.
   Bit i marks the cut from corner i to (i + 1) modulo three. Interior
   diagonals added to complete the triangulation are unmarked.
-- `split.links()` contains one 688-byte [Neighbors](../shaders/workgroup/verify_split.wesl)
+- `split.links()` contains one 688-byte [Neighbors](../shaders/workgroup/fragment.wesl)
   per slot. Read `links[k].xyz` for the same operand's neighbor across
   each directed edge of piece k. Read `w` for the coincident triangle
   on the other operand. Test for `INVALID` first. Bit 31 on a valid twin

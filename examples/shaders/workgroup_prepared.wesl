@@ -5,8 +5,8 @@ import pecania::workgroup::prepared::{
     nearest, feature_mask, normal_area, prepared_status, snapshot_matches,
 };
 import pecania::workgroup::layout::mesh_desc;
-import pecania::workgroup::smooth::VertexReport;
-import pecania::workgroup::projection::{HIT, EMPTY, SourceTriangle, RESOURCE};
+import pecania::workgroup::positions::VertexReport;
+import pecania::workgroup::source::{HIT, EMPTY, SourceTriangle, RESOURCE};
 import pecania::workgroup::spatial::surface_bounds;
 import nibe_gpu::spatial::bvh::BvhNode;
 

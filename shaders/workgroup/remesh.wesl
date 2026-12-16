@@ -8,7 +8,7 @@ import super::layout::{
     MeshWords, MeshDesc, INVALID, mesh_desc_checked_rows, edge_vertices,
     vertex_rows_fit, edge_rows_fit,
 };
-import super::smooth::{Positions, Locks};
+import super::positions::{Positions, Locks};
 import super::triangle::{TriangleFrame, triangle_frame, point_supported, orientation_agrees};
 import super::query::{
     face_corners, vertex_is_boundary, vertex_fan_begin, vertex_fan_next,

@@ -3,7 +3,7 @@
 import nibe_gpu::geom::predicates::{orient2d_grid,orient3d_grid};
 import nibe_gpu::spatial::bvh::{bvh_node_count,bvh_overlap,bvh_overlap_step};
 import super::layout::INVALID;
-import super::projection::{Surface,SourceTriangle,HIT};
+import super::source::{Surface,SourceTriangle,HIT};
 import super::prepared::{Prepared,PreparedDesc,Nodes,INDEX,FEATURES,prepared_status,PointJob,nearest};
 import super::solid::{Solids,solid_matches};
 import super::triangle::point_supported;

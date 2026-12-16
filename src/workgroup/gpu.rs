@@ -22,13 +22,19 @@ pub use components::{ComponentPass, RegionPass};
 pub use curvature::CurvaturePass;
 mod build;
 mod defaults;
+mod device;
 pub use build::{BuildPass, TriangleBuffers, TriangleBuilder};
 use defaults::Defaults;
 pub use defaults::{DEFAULT_LANES, Runtime};
+pub use device::{DevicePass, IndexSortPlan};
 mod faces;
 pub use faces::{FacePass, FaceQuery};
 mod growth;
+mod indexed;
 mod legalize;
+pub use indexed::{Imported, IndexedMesh};
+mod weld;
+pub use weld::WeldPass;
 mod prepared;
 pub use prepared::{
     BlendPass, ClosedFields, ClosingPass, ComposedFields, OverlapPass, PackedSolids, Preparation,
@@ -37,16 +43,16 @@ pub use prepared::{
 pub use prepared::{
     BooleanAttributes, BooleanCleanup, BooleanEdits, BooleanOptions, BooleanPass, BooleanPolicy,
     BooleanResult, BooleanSource, BooleanTriangulation, BooleanWorkspace, CheckedMesh,
-    CleanupReport, FieldOutput, FieldPass, Imported, IndexedMesh, IndexedPreparation,
-    Intersections, PreparedGeometry, PreparedPair, PreparedSolid, Refinement, SeamPair, SeamReport,
-    SeamStatus, SolidPreparation, WeldPass,
+    CleanupReport, FieldOutput, FieldPass, IndexedPreparation, Intersections, PreparedGeometry,
+    PreparedPair, PreparedSolid, Refinement, SeamPair, SeamReport, SeamStatus, SolidPreparation,
 };
 mod readback;
 mod relax;
 mod remesh;
 mod simplify;
 pub use remesh::{Remeshing, RemeshingPass};
-use simplify::Stage;
+mod kernel;
+use kernel::{Kernel, Pipeline};
 pub use simplify::{Simplification, SimplificationPass};
 mod smooth;
 mod surface;
@@ -54,7 +60,9 @@ pub use growth::{AttributeCopy, Growth, GrowthError};
 pub use legalize::{GridAttributes, GridBuffers, GridConfig, GridLegalizer, LegalizationPass};
 pub use readback::{GpuReport, ReadbackError, ReportReadback};
 pub use relax::{Relaxation, RelaxationPass};
-pub use smooth::{NormalsPass, PositionPass, Positions, Smoothing};
+mod positions;
+pub use positions::{PositionPass, Positions};
+pub use smooth::{NormalsPass, Smoothing};
 pub use surface::{Projection, ProjectionPass, ReferenceSurface};
 
 use super::{
@@ -66,7 +74,6 @@ use super::{
 use std::fmt;
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
-use workgroup::config::WorkgroupConfig;
 
 /// A resource or launch configuration the device cannot use.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +81,10 @@ use workgroup::config::WorkgroupConfig;
 pub enum SetupError {
     /// Requested mesh capacities do not fit the packed layout.
     Layout(LayoutError),
+    /// Device-wide plan exceeds the configured limits.
+    Plan(nibe_gpu::plan::PlanError),
+    /// Dynamic uniform offsets do not meet the device alignment.
+    ParameterAlignment,
     /// A byte length, workgroup dimension or dispatch count exceeds a device limit.
     Limit {
         resource: &'static str,
@@ -140,6 +151,8 @@ impl fmt::Display for SetupError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Layout(error) => error.fmt(f),
+            Self::Plan(error) => error.fmt(f),
+            Self::ParameterAlignment => f.write_str("misaligned device plan parameters"),
             Self::Limit {
                 resource,
                 needed,
@@ -382,6 +395,14 @@ pub struct GpuBatch {
 }
 
 impl GpuBatch {
+    fn vertex_bytes(&self) -> u64 {
+        bytes(self.layout.sizes().rows.vertices) * 4
+    }
+
+    fn topology(&self) -> Input<'_> {
+        Input::bound("mesh", self.mesh(), bytes(self.layout.sizes().mesh_words))
+    }
+
     /// Allocate storage for GPU construction. Record only the header and
     /// descriptors in this encoder. Every mesh starts empty at revision
     /// zero. Run [TriangleBuilder] after this command. No submission or
@@ -426,14 +447,12 @@ impl GpuBatch {
     }
     // Topology queries with one output and one equal-sized temporary
     // per vertex. Neither buffer aliases the shared edit scratch.
-    fn vertex_query<R: GpuReport>(
+    fn vertex_query<R: GpuReport + 'static>(
         &self,
-        op: Operation,
-        cache: &defaults::Pipeline<ReportKernel>,
+        op: Kernel,
         name: &'static str,
         stride: usize,
     ) -> Result<(ReportPass<R>, wgpu::Buffer), SetupError> {
-        debug_assert_eq!(op.report_words() * 4, R::BYTES);
         let device = &self.scratch.defaults.device;
         let limit = storage_limit(&device.limits());
         let size = u64::from(self.layout.sizes().rows.vertices.max(1)) * stride as u64;
@@ -443,10 +462,7 @@ impl GpuBatch {
             self.layout.meshes().len().max(1) as u64 * R::BYTES as u64,
             limit,
         )?;
-        let kernel = cache
-            .get_or_init(|| ReportKernel::new(device, op, DEFAULT_LANES))
-            .as_ref()
-            .map_err(Clone::clone)?;
+        let kernel = self.scratch.defaults.pipeline(op, DEFAULT_LANES)?;
         let output = storage(device, name, size);
         let pass = kernel.bind_reports(
             self.layout(),
@@ -474,307 +490,6 @@ impl GpuBatch {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Operation {
-    Faces,
-    FaceJobs,
-    Boundaries,
-    Components,
-    Regions,
-    Curvature,
-    Publish,
-    Analyze,
-    Frozen,
-    Smooth,
-    CaptureSurface,
-    ProjectVertices,
-    PublishProjection,
-    RelaxStart,
-    RelaxStep,
-    RelaxFinish,
-    Normals,
-    Build,
-    Validate(super::ValidationRules),
-    Inspect(super::ValidationRules),
-    Summarize,
-    Legalize(u32),
-    Simplify(Stage),
-    Remesh(remesh::Stage),
-    Prepared(prepared::Stage),
-}
-
-impl Operation {
-    fn entry(self) -> &'static str {
-        match self {
-            Self::Prepared(stage) => stage.entry(),
-            Self::Remesh(stage) => stage.entry(),
-            Self::Simplify(stage) => stage.entry(),
-            Self::Publish => "publish",
-            Self::Boundaries => "boundaries",
-            Self::Components => "components",
-            Self::Regions => "regions",
-            Self::Curvature => "curvature",
-            Self::Analyze => "analyze",
-            Self::Frozen => "relax_frozen",
-            Self::Smooth => "relax",
-            Self::CaptureSurface => "capture",
-            Self::ProjectVertices => "project",
-            Self::PublishProjection => "publish",
-            Self::RelaxStart => "start",
-            Self::RelaxStep => "advance",
-            Self::RelaxFinish => "finish",
-            Self::Normals => "normals",
-            Self::Faces => "by_mesh",
-            Self::FaceJobs => "by_job",
-            Self::Validate(_) => "validate",
-            Self::Inspect(_) => "inspect",
-            Self::Build => "build",
-            Self::Summarize => "summarize",
-            Self::Legalize(_) => "legalize",
-        }
-    }
-    fn source(self) -> &'static str {
-        match self {
-            Self::Prepared(stage) => stage.source(),
-            Self::Remesh(stage) => stage.source(),
-            Self::Simplify(stage) => stage.source(),
-            Self::Curvature => include_str!(concat!(env!("OUT_DIR"), "/flat_curvature.wgsl")),
-            Self::Regions => include_str!(concat!(env!("OUT_DIR"), "/flat_regions.wgsl")),
-            Self::Components => include_str!(concat!(env!("OUT_DIR"), "/flat_components.wgsl")),
-            Self::Boundaries => include_str!(concat!(env!("OUT_DIR"), "/flat_boundaries.wgsl")),
-            Self::Publish => include_str!(concat!(env!("OUT_DIR"), "/flat_positions.wgsl")),
-            Self::Analyze => include_str!(concat!(env!("OUT_DIR"), "/flat_analysis.wgsl")),
-            Self::Frozen => include_str!(concat!(env!("OUT_DIR"), "/flat_frozen.wgsl")),
-            Self::CaptureSurface => {
-                include_str!(concat!(env!("OUT_DIR"), "/flat_surface_capture.wgsl"))
-            }
-            Self::ProjectVertices => {
-                include_str!(concat!(env!("OUT_DIR"), "/flat_surface_project.wgsl"))
-            }
-            Self::PublishProjection => {
-                include_str!(concat!(env!("OUT_DIR"), "/flat_surface_publish.wgsl"))
-            }
-            Self::RelaxStart => include_str!(concat!(env!("OUT_DIR"), "/flat_relax_start.wgsl")),
-            Self::RelaxStep => include_str!(concat!(env!("OUT_DIR"), "/flat_relax_step.wgsl")),
-            Self::RelaxFinish => include_str!(concat!(env!("OUT_DIR"), "/flat_relax_finish.wgsl")),
-            Self::Smooth => include_str!(concat!(env!("OUT_DIR"), "/flat_smooth.wgsl")),
-            Self::Normals => include_str!(concat!(env!("OUT_DIR"), "/flat_normals.wgsl")),
-            Self::Faces | Self::FaceJobs => FaceQuery::WGSL,
-            Self::Validate(_) => Validator::WGSL,
-            Self::Inspect(_) => include_str!(concat!(env!("OUT_DIR"), "/flat_inspection.wgsl")),
-            Self::Build => TriangleBuilder::WGSL,
-            Self::Summarize => Summarizer::WGSL,
-            Self::Legalize(_) => GridLegalizer::WGSL,
-        }
-    }
-    fn slots(self) -> u64 {
-        match self {
-            Self::Prepared(stage) => stage.slots(),
-            Self::Faces | Self::Publish | Self::Boundaries | Self::Components => 4,
-            Self::FaceJobs | Self::RelaxFinish | Self::Regions => 5,
-            Self::Simplify(Stage::One) | Self::CaptureSurface => 6,
-            Self::Simplify(Stage::Prepare | Stage::Batch | Stage::Finish) => 7,
-            Self::Simplify(Stage::Start) => 8,
-            Self::Remesh(stage) => stage.slots(),
-            Self::Validate(_) => 3,
-            Self::Smooth | Self::Inspect(_) | Self::PublishProjection => 7,
-            Self::Analyze
-            | Self::Frozen
-            | Self::RelaxStart
-            | Self::Curvature
-            | Self::ProjectVertices => 8,
-            Self::Summarize => 2,
-            Self::Build | Self::Legalize(_) | Self::Normals | Self::RelaxStep => 6,
-        }
-    }
-    fn report_words(self) -> usize {
-        match self {
-            Self::Prepared(prepared::Stage::Nearest) => super::QueryHit::BYTES / 4,
-            Self::Prepared(prepared::Stage::Raycast) => super::RayHit::BYTES / 4,
-            Self::Prepared(prepared::Stage::Overlaps) => super::BoxReport::BYTES / 4,
-            Self::Prepared(prepared::Stage::Contacts) => super::ContactReport::BYTES / 4,
-            Self::Prepared(prepared::Stage::Solid | prepared::Stage::XorChecks) => {
-                super::SolidReport::BYTES / 4
-            }
-            Self::Prepared(prepared::Stage::Distance) => super::DistanceHit::BYTES / 4,
-            Self::Prepared(prepared::Stage::Candidates) => super::PairReport::BYTES / 4,
-            Self::Prepared(prepared::Stage::Cuts) => super::PairReport::BYTES / 4,
-            Self::Prepared(prepared::Stage::Corefine) => super::RefinementReport::BYTES / 4,
-            Self::Prepared(prepared::Stage::Match | prepared::Stage::Zip) => 16,
-            Self::Prepared(prepared::Stage::Verify | prepared::Stage::Resolve) => {
-                super::RefinementReport::BYTES / 4
-            }
-            Self::Prepared(prepared::Stage::Classify) => super::ClassificationReport::BYTES / 4,
-            Self::Prepared(
-                prepared::Stage::Select | prepared::Stage::One | prepared::Stage::OneSubgroups,
-            ) => super::BooleanReport::BYTES / 4,
-            Self::Prepared(prepared::Stage::Cleanup) => CleanupReport::BYTES / 4,
-            Self::Prepared(prepared::Stage::Index | prepared::Stage::Repack) => {
-                super::BooleanReport::BYTES / 4
-            }
-            Self::Prepared(prepared::Stage::Certify) => super::BooleanReport::BYTES / 4,
-            Self::Prepared(prepared::Stage::PublishIndexed) => super::VertexReport::BYTES / 4,
-            Self::Prepared(prepared::Stage::MeshChecks) => super::MeshCheckReport::BYTES / 4,
-            Self::Prepared(prepared::Stage::Weld) => super::WeldReport::BYTES / 4,
-            Self::Prepared(prepared::Stage::Extract | prepared::Stage::ExtractDevice) => {
-                super::FieldReport::BYTES / 4
-            }
-            Self::Prepared(prepared::Stage::CheckField) => super::FieldReport::BYTES / 4,
-            Self::Prepared(prepared::Stage::Compose) => super::BlendReport::BYTES / 4,
-            Self::Prepared(prepared::Stage::Close) => super::ClosingReport::BYTES / 4,
-            Self::Prepared(_) => super::PreparedReport::BYTES / 4,
-            Self::CaptureSurface => SurfaceReport::WORDS,
-            Self::ProjectVertices => ProjectionReport::WORDS,
-            Self::PublishProjection => VertexReport::WORDS,
-            Self::Simplify(Stage::Finish) => SimplificationReport::WORDS,
-            Self::Simplify(_) => simplify::JOB_WORDS,
-            Self::Remesh(stage) => stage.words(),
-            Self::Analyze => AnalysisReport::WORDS,
-            Self::Boundaries => BoundaryReport::WORDS,
-            Self::Components => ComponentReport::WORDS,
-            Self::Regions => super::RegionReport::BYTES / 4,
-            Self::Curvature => CurvatureReport::WORDS,
-            Self::RelaxStart | Self::RelaxStep => RelaxationReport::WORDS,
-            Self::Publish | Self::Smooth | Self::Normals | Self::Frozen | Self::RelaxFinish => {
-                VertexReport::WORDS
-            }
-            Self::Faces | Self::FaceJobs => FaceReport::WORDS,
-            Self::Validate(_) => ValidationReport::WORDS,
-            Self::Inspect(_) => InspectionReport::WORDS,
-            Self::Build => BuildReport::WORDS,
-            Self::Summarize => SummaryReport::WORDS,
-            Self::Legalize(_) => LegalizationReport::WORDS,
-        }
-    }
-    fn workgroup_bytes(self, lanes: u32) -> u64 {
-        // Round every variable to 16 bytes, including any broadcast slot.
-        match self {
-            Self::Faces | Self::FaceJobs | Self::Publish | Self::RelaxStart | Self::RelaxFinish => {
-                0
-            }
-            Self::Remesh(stage) => stage.workgroup_bytes(lanes),
-            Self::Prepared(
-                prepared::Stage::Gather
-                | prepared::Stage::Classify
-                | prepared::Stage::Match
-                | prepared::Stage::Zip,
-            ) => 48 + (4 * u64::from(lanes)).next_multiple_of(16),
-            Self::Prepared(prepared::Stage::MeshChecks) => 80,
-            Self::Prepared(prepared::Stage::ExtractDevice) => {
-                48 + (4 * u64::from(lanes)).next_multiple_of(16)
-            }
-            Self::Prepared(stage @ (prepared::Stage::One | prepared::Stage::OneSubgroups)) => {
-                // Routing, the cut bitmap and the compact neighbor index share one arena.
-                let subgroup = if matches!(stage, prepared::Stage::OneSubgroups) {
-                    48
-                } else {
-                    0
-                };
-                4096 + 32 + 256 + 32 + 48 + subgroup + (4 * u64::from(lanes)).next_multiple_of(16)
-            }
-            Self::Prepared(prepared::Stage::Corefine) => {
-                // 1024 candidate block masks in addition to the reductions.
-                4096 + 32 + (4 * u64::from(lanes)).next_multiple_of(16)
-            }
-            Self::Prepared(
-                prepared::Stage::Contacts
-                | prepared::Stage::Solid
-                | prepared::Stage::Candidates
-                | prepared::Stage::Cuts
-                | prepared::Stage::Verify
-                | prepared::Stage::Select
-                | prepared::Stage::Cleanup
-                | prepared::Stage::Repack
-                | prepared::Stage::Index
-                | prepared::Stage::Weld
-                | prepared::Stage::Extract
-                | prepared::Stage::Compose
-                | prepared::Stage::Close,
-            ) => 32 + (4 * u64::from(lanes)).next_multiple_of(16),
-            Self::Prepared(_) => 0,
-            Self::Simplify(Stage::Prepare | Stage::Finish) | Self::PublishProjection => 0,
-            Self::Simplify(_)
-            | Self::Boundaries
-            | Self::Components
-            | Self::Regions
-            | Self::RelaxStep => 16 + 32 + (4 * u64::from(lanes)).next_multiple_of(16),
-            Self::Smooth
-            | Self::Normals
-            | Self::Analyze
-            | Self::Frozen
-            | Self::CaptureSurface
-            | Self::ProjectVertices => 32 + (4 * u64::from(lanes)).next_multiple_of(16),
-            Self::Build => 16 + 32 + 16 + (4 * u64::from(lanes)).next_multiple_of(16),
-            Self::Curvature => 32 + (8 * u64::from(lanes)).next_multiple_of(16),
-            Self::Inspect(_) => Self::Summarize.workgroup_bytes(lanes) + 96,
-            Self::Validate(_) => 16 + 96,  // 21 atomic words
-            Self::Legalize(_) => 16 + 176, // broadcast + one GridState (21 + 15 + 6 atomic words)
-            Self::Summarize => 16 + 32 + (8 * u64::from(lanes)).next_multiple_of(16), // arena + two scratch words/lane
-        }
-    }
-    fn config(self, lanes: u32) -> WorkgroupConfig {
-        let config = WorkgroupConfig::linear(lanes);
-        match self {
-            Self::Prepared(prepared::Stage::One | prepared::Stage::OneSubgroups) => config
-                .with_scratch_words(lanes)
-                .with_atomic_scratch_words(1024),
-            Self::Prepared(
-                prepared::Stage::Gather
-                | prepared::Stage::Classify
-                | prepared::Stage::Contacts
-                | prepared::Stage::Solid
-                | prepared::Stage::Candidates
-                | prepared::Stage::Cuts
-                | prepared::Stage::Corefine
-                | prepared::Stage::Verify
-                | prepared::Stage::Select
-                | prepared::Stage::Match
-                | prepared::Stage::Zip
-                | prepared::Stage::Cleanup
-                | prepared::Stage::Repack
-                | prepared::Stage::Index
-                | prepared::Stage::Weld
-                | prepared::Stage::Extract
-                | prepared::Stage::ExtractDevice
-                | prepared::Stage::Compose
-                | prepared::Stage::Close,
-            ) => config.with_scratch_words(lanes),
-            Self::Prepared(_) => config,
-            Self::Remesh(stage) => {
-                if stage.scratch() {
-                    config.with_scratch_words(lanes)
-                } else {
-                    config
-                }
-            }
-            Self::Simplify(Stage::Prepare | Stage::Finish)
-            | Self::Faces
-            | Self::FaceJobs
-            | Self::Publish
-            | Self::RelaxStart
-            | Self::RelaxFinish
-            | Self::PublishProjection
-            | Self::Validate(_)
-            | Self::Legalize(_) => config,
-            Self::Simplify(_)
-            | Self::Build
-            | Self::Boundaries
-            | Self::Components
-            | Self::Regions
-            | Self::RelaxStep
-            | Self::CaptureSurface
-            | Self::ProjectVertices
-            | Self::Smooth
-            | Self::Normals
-            | Self::Analyze
-            | Self::Frozen => config.with_scratch_words(lanes),
-            Self::Summarize | Self::Inspect(_) | Self::Curvature => {
-                config.with_scratch_words(2 * lanes)
-            }
-        }
-    }
-}
-
 // None reserves an implicit zero buffer. Validate all supplied buffers,
 // including caller-owned reports, before allocating any missing inputs.
 #[derive(Clone, Copy)]
@@ -793,6 +508,24 @@ impl<'a> Input<'a> {
         }
     }
 
+    fn check(
+        inputs: &[Self],
+        output: Option<&wgpu::Buffer>,
+        limits: &wgpu::Limits,
+    ) -> Result<(), SetupError> {
+        for (i, input) in inputs.iter().enumerate() {
+            if let Some(buffer) = input.buffer {
+                if output == Some(buffer) || inputs[..i].iter().any(|b| b.buffer == Some(buffer)) {
+                    return Err(SetupError::AliasedBuffers);
+                }
+                binding(input.name, buffer, input.bytes, limits)?;
+            } else {
+                require(input.name, input.bytes, storage_limit(limits))?;
+            }
+        }
+        Ok(())
+    }
+
     fn materialize(self, device: &wgpu::Device) -> std::borrow::Cow<'a, wgpu::Buffer> {
         use std::borrow::Cow;
         match self.buffer {
@@ -802,120 +535,20 @@ impl<'a> Input<'a> {
     }
 }
 
-#[derive(Debug)]
-struct ReportKernel {
-    op: Operation,
-    device: wgpu::Device,
-    pipeline: wgpu::ComputePipeline,
+fn input<'a>(name: &'static str, buffer: &'a wgpu::Buffer) -> Input<'a> {
+    Input::bound(name, buffer, buffer.size())
 }
 
-impl ReportKernel {
-    fn new(device: &wgpu::Device, op: Operation, lanes: u32) -> Result<Self, SetupError> {
-        Self::specialized(device, op, lanes, op.source(), &[])
-    }
-    fn specialized(
-        device: &wgpu::Device,
-        op: Operation,
-        lanes: u32,
-        source: &str,
-        overrides: &[(&str, f64)],
-    ) -> Result<Self, SetupError> {
-        Self::with_layout(
-            device,
-            op,
-            lanes,
-            source,
-            overrides,
-            op.slots(),
-            op.workgroup_bytes(lanes),
-        )
-    }
+fn params(device: &wgpu::Device, words: &[u32]) -> wgpu::Buffer {
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("parameters"),
+        contents: bytemuck::cast_slice(words),
+        usage: wgpu::BufferUsages::STORAGE,
+    })
+}
 
-    fn check_limits(
-        limits: &wgpu::Limits,
-        lanes: u32,
-        bindings: u64,
-        shared_bytes: u64,
-    ) -> Result<(), SetupError> {
-        if lanes == 0 {
-            return Err(SetupError::ZeroLanes);
-        }
-        require(
-            "workgroup lanes",
-            u64::from(lanes),
-            u64::from(
-                limits
-                    .max_compute_invocations_per_workgroup
-                    .min(limits.max_compute_workgroup_size_x),
-            ),
-        )?;
-        require(
-            "workgroup bytes",
-            shared_bytes,
-            u64::from(limits.max_compute_workgroup_storage_size),
-        )?;
-        require(
-            "storage bindings",
-            bindings,
-            u64::from(limits.max_storage_buffers_per_shader_stage),
-        )?;
-        require("bind groups", 1, u64::from(limits.max_bind_groups))?;
-        require(
-            "bindings per group",
-            bindings,
-            u64::from(limits.max_bindings_per_bind_group),
-        )?;
-        require(
-            "non-sampler bindings",
-            bindings,
-            u64::from(limits.max_non_sampler_bindings),
-        )
-    }
-
-    // The opt-in experiments can have extra storage bindings or a
-    // shared prefix table even though their report layout is unchanged.
-    fn with_layout(
-        device: &wgpu::Device,
-        op: Operation,
-        lanes: u32,
-        source: &str,
-        overrides: &[(&str, f64)],
-        bindings: u64,
-        shared_bytes: u64,
-    ) -> Result<Self, SetupError> {
-        Self::check_limits(&device.limits(), lanes, bindings, shared_bytes)?;
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(op.entry()),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
-        });
-        let names = op
-            .config(lanes)
-            .pipeline_constants(&wesl::mangler::EscapeMangler)
-            .expect("nonzero linear workgroup size already checked");
-        let mut constants: Vec<_> = names.iter().map(|(n, v)| (n.as_str(), *v)).collect();
-        constants.extend_from_slice(overrides);
-        if let Operation::Legalize(limit) = op {
-            constants.push(("1000", f64::from(limit)));
-        }
-        if let Operation::Validate(rules) | Operation::Inspect(rules) = op {
-            constants.push(("1001", f64::from(u32::from(rules.pillow_allowed))));
-        }
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some(op.entry()),
-            layout: None,
-            module: &module,
-            entry_point: Some(op.entry()),
-            compilation_options: crate::geometry_pipeline_options(&constants),
-            cache: None,
-        });
-        Ok(Self {
-            op,
-            device: device.clone(),
-            pipeline,
-        })
-    }
-
-    fn bind<R>(
+impl Pipeline {
+    fn bind<R: 'static>(
         &self,
         layout: &BatchLayout,
         mesh: &wgpu::Buffer,
@@ -935,7 +568,7 @@ impl ReportKernel {
         }
     }
 
-    fn bind_reports<R, const N: usize>(
+    fn bind_reports<R: 'static, const N: usize>(
         &self,
         layout: &BatchLayout,
         inputs: [Input<'_>; N],
@@ -944,7 +577,7 @@ impl ReportKernel {
         self.bind_scheduled(layout, inputs, output, None)
     }
 
-    fn bind_scheduled<R, const N: usize>(
+    fn bind_scheduled<R: 'static, const N: usize>(
         &self,
         layout: &BatchLayout,
         inputs: [Input<'_>; N],
@@ -961,7 +594,7 @@ impl ReportKernel {
         )
     }
 
-    fn bind_rows<R, const N: usize>(
+    fn bind_rows<R: 'static, const N: usize>(
         &self,
         count: u32,
         workgroups: u64,
@@ -969,18 +602,14 @@ impl ReportKernel {
         output: Option<&wgpu::Buffer>,
         jobs: Option<&[[u32; 3]]>,
     ) -> Result<ReportPass<R>, SetupError> {
+        assert_eq!(
+            N + 1 + usize::from(jobs.is_some()),
+            self.op.slots() as usize
+        );
         let limits = self.device.limits();
-        for (i, input) in inputs.iter().enumerate() {
-            if let Some(buffer) = input.buffer {
-                if output == Some(buffer) || inputs[..i].iter().any(|b| b.buffer == Some(buffer)) {
-                    return Err(SetupError::AliasedBuffers);
-                }
-                binding(input.name, buffer, input.bytes, &limits)?;
-            } else {
-                require(input.name, input.bytes, storage_limit(&limits))?;
-            }
-        }
-        let size = u64::from(count.max(1)) * self.op.report_words() as u64 * 4;
+        Input::check(&inputs, output, &limits)?;
+        let stride = self.op.row_bytes::<R>(N) as u64;
+        let size = u64::from(count.max(1)) * stride;
         require("report bytes", size, storage_limit(&limits))?;
         if let Some(buffer) = output {
             binding("reports", buffer, size, &limits)?;
@@ -1033,7 +662,7 @@ impl ReportKernel {
             count,
             workgroups: workgroups as u32,
             label: self.op.entry(),
-            output_bytes: u64::from(count) * self.op.report_words() as u64 * 4,
+            output_bytes: u64::from(count) * stride,
             marker: std::marker::PhantomData,
         })
     }
@@ -1041,12 +670,12 @@ impl ReportKernel {
 
 /// A validation pipeline, reusable across batches on one device.
 #[derive(Debug)]
-pub struct Validator(ReportKernel);
+pub struct Validator(Pipeline);
 
 impl Validator {
     /// Ready-linked, read-only `pecania::kernels::validate` with entry point `validate`.
     /// Supply workgroup pipeline constants if creating the pipeline yourself.
-    pub const WGSL: &'static str = include_str!(concat!(env!("OUT_DIR"), "/flat_validate.wgsl"));
+    pub const WGSL: &'static str = Kernel::Validate(false).source();
 
     /// Create a linear pipeline with one workgroup per mesh.
     pub fn new(device: &wgpu::Device, lanes: u32) -> Result<Self, SetupError> {
@@ -1060,7 +689,7 @@ impl Validator {
         lanes: u32,
         rules: super::ValidationRules,
     ) -> Result<Self, SetupError> {
-        ReportKernel::new(device, Operation::Validate(rules), lanes).map(Self)
+        Pipeline::new(device, Kernel::Validate(rules.pillow_allowed), lanes).map(Self)
     }
 
     /// Validate the current topology in a GPU batch, reusing its claims.
@@ -1101,16 +730,16 @@ impl Validator {
 /// Assumes validated topology. An accepted descriptor alone cannot
 /// establish connectivity. Use [Validator] for unverified inputs.
 #[derive(Debug)]
-pub struct Summarizer(ReportKernel);
+pub struct Summarizer(Pipeline);
 
 impl Summarizer {
     /// Ready-linked `pecania::kernels::summary` with entry point `summarize`.
     /// Supply workgroup pipeline constants if creating the pipeline yourself.
-    pub const WGSL: &'static str = include_str!(concat!(env!("OUT_DIR"), "/flat_summary.wgsl"));
+    pub const WGSL: &'static str = Kernel::Summarize.source();
 
     /// Create a read-only pipeline. Reserves two Nibe scratch words per lane.
     pub fn new(device: &wgpu::Device, lanes: u32) -> Result<Self, SetupError> {
-        ReportKernel::new(device, Operation::Summarize, lanes).map(Self)
+        Pipeline::new(device, Kernel::Summarize, lanes).map(Self)
     }
 
     /// Allocate one summary slot per mesh and bind the GPU batch.
@@ -1195,182 +824,6 @@ impl<R> ReportPass<R> {
     /// Whether this pass records no commands.
     pub fn is_empty(&self) -> bool {
         self.count == 0
-    }
-}
-
-#[test]
-fn workgroup_limits_match_specialized_linked_shaders() {
-    let wide = [prepared::Stage::One, prepared::Stage::OneSubgroups]
-        .map(|stage| (Operation::Prepared(stage), stage.wide_one_source()));
-    let operations = [
-        Operation::Validate(Default::default()),
-        Operation::Inspect(Default::default()),
-        Operation::Summarize,
-        Operation::Legalize(16),
-        Operation::Build,
-        Operation::Faces,
-        Operation::FaceJobs,
-        Operation::Publish,
-        Operation::Boundaries,
-        Operation::Components,
-        Operation::Regions,
-        Operation::Curvature,
-        Operation::Smooth,
-        Operation::Normals,
-        Operation::Analyze,
-        Operation::Frozen,
-        Operation::CaptureSurface,
-        Operation::Prepared(prepared::Stage::Begin),
-        Operation::Prepared(prepared::Stage::Gather),
-        Operation::Prepared(prepared::Stage::Plan),
-        Operation::Prepared(prepared::Stage::Fit),
-        Operation::Prepared(prepared::Stage::Nearest),
-        Operation::Prepared(prepared::Stage::Raycast),
-        Operation::Prepared(prepared::Stage::Overlaps),
-        Operation::Prepared(prepared::Stage::Contacts),
-        Operation::Prepared(prepared::Stage::Rebase),
-        Operation::Prepared(prepared::Stage::Close),
-        Operation::Prepared(prepared::Stage::Compose),
-        Operation::Prepared(prepared::Stage::CheckField),
-        Operation::Prepared(prepared::Stage::Weld),
-        Operation::Prepared(prepared::Stage::Extract),
-        Operation::Prepared(prepared::Stage::ExtractDevice),
-        Operation::Prepared(prepared::Stage::Certify),
-        Operation::Prepared(prepared::Stage::PublishIndexed),
-        Operation::Prepared(prepared::Stage::XorCaptures),
-        Operation::Prepared(prepared::Stage::XorChecks),
-        Operation::Prepared(prepared::Stage::MeshChecks),
-        Operation::Prepared(prepared::Stage::One),
-        Operation::Prepared(prepared::Stage::OneSubgroups),
-        Operation::Prepared(prepared::Stage::Index),
-        Operation::Prepared(prepared::Stage::Select),
-        Operation::Prepared(prepared::Stage::Classify),
-        Operation::Prepared(prepared::Stage::Verify),
-        Operation::Prepared(prepared::Stage::Corefine),
-        Operation::Prepared(prepared::Stage::Cuts),
-        Operation::Prepared(prepared::Stage::Candidates),
-        Operation::Prepared(prepared::Stage::Distance),
-        Operation::Prepared(prepared::Stage::Solid),
-        Operation::ProjectVertices,
-        Operation::PublishProjection,
-        Operation::RelaxStart,
-        Operation::RelaxStep,
-        Operation::RelaxFinish,
-        Operation::Simplify(Stage::Prepare),
-        Operation::Simplify(Stage::Start),
-        Operation::Simplify(Stage::One),
-        Operation::Simplify(Stage::Batch),
-        Operation::Simplify(Stage::Finish),
-        Operation::Remesh(remesh::Stage::Start),
-        Operation::Remesh(remesh::Stage::Seed),
-        Operation::Remesh(remesh::Stage::Tags),
-        Operation::Remesh(remesh::Stage::Prepare),
-        Operation::Remesh(remesh::Stage::Choose),
-        Operation::Remesh(remesh::Stage::Edit),
-        Operation::Remesh(remesh::Stage::Begin),
-        Operation::Remesh(remesh::Stage::Relax),
-        Operation::Remesh(remesh::Stage::Assess),
-        Operation::Remesh(remesh::Stage::Decide),
-        Operation::Remesh(remesh::Stage::Save),
-        Operation::Remesh(remesh::Stage::Finish),
-    ];
-    for (op, source) in operations
-        .into_iter()
-        .map(|op| (op, op.source()))
-        .chain(wide)
-    {
-        let module = naga::front::wgsl::parse_str(source).unwrap();
-        let info = naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            match op {
-                Operation::Prepared(prepared::Stage::OneSubgroups) => {
-                    naga::valid::Capabilities::SUBGROUP
-                }
-                _ => naga::valid::Capabilities::empty(),
-            },
-        )
-        .validate(&module)
-        .unwrap();
-        for lanes in [1, 3, 64, 128, 256] {
-            let constants = op
-                .config(lanes)
-                .pipeline_constants(&wesl::mangler::EscapeMangler)
-                .unwrap()
-                .into_iter()
-                .collect();
-            let (specialized, _) = naga::back::pipeline_constants::process_overrides(
-                &module,
-                &info,
-                Some((naga::ShaderStage::Compute, op.entry())),
-                &constants,
-            )
-            .unwrap();
-            let report_slot = match op {
-                Operation::FaceJobs => {
-                    // Three scalar words. A vec3u would silently change
-                    // the array stride to 16 bytes.
-                    let job = specialized
-                        .global_variables
-                        .iter()
-                        .find(|(_, v)| v.binding.as_ref().is_some_and(|b| b.binding == 4))
-                        .unwrap()
-                        .1;
-                    let naga::TypeInner::Array { stride, .. } = specialized.types[job.ty].inner
-                    else {
-                        panic!("expected job array")
-                    };
-                    assert_eq!(stride as usize, size_of::<[u32; 3]>());
-                    3
-                }
-                _ => op.slots() - 1,
-            };
-            let output = specialized
-                .global_variables
-                .iter()
-                .find(|(_, v)| {
-                    v.binding
-                        .as_ref()
-                        .is_some_and(|b| u64::from(b.binding) == report_slot)
-                })
-                .unwrap()
-                .1;
-            let naga::TypeInner::Array { stride, .. } = specialized.types[output.ty].inner else {
-                panic!("expected report array")
-            };
-            assert_eq!(stride as usize, op.report_words() * 4);
-            if let Operation::Simplify(stage) = op {
-                let expected: &[(u32, u64)] = match stage {
-                    Stage::Prepare => &[(5, 24)],
-                    Stage::Start => &[
-                        (3, crate::workgroup::SimplificationFace::BYTES as u64),
-                        (4, simplify::VERTEX_BYTES),
-                        (6, 16),
-                    ],
-                    _ => &[],
-                };
-                for &(binding, bytes) in expected {
-                    let (_, v) = specialized
-                        .global_variables
-                        .iter()
-                        .find(|(_, v)| v.binding.as_ref().is_some_and(|b| b.binding == binding))
-                        .unwrap();
-                    let naga::TypeInner::Array { stride, .. } = specialized.types[v.ty].inner
-                    else {
-                        panic!("expected storage array")
-                    };
-                    assert_eq!(u64::from(stride), bytes, "{stage:?} binding {binding}");
-                }
-            }
-            let mut layouts = naga::proc::Layouter::default();
-            layouts.update(specialized.to_ctx()).unwrap();
-            let bytes: u64 = specialized
-                .global_variables
-                .iter()
-                .filter(|(_, v)| v.space == naga::AddressSpace::WorkGroup)
-                .map(|(_, v)| u64::from(layouts[v.ty].size.next_multiple_of(16)))
-                .sum();
-            assert_eq!(bytes, op.workgroup_bytes(lanes), "{op:?} at {lanes} lanes");
-        }
     }
 }
 

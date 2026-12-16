@@ -7,17 +7,20 @@ import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import nibe_gpu::hash::integer::hash_combine;
 import super::layout::{INVALID,attribute_rows_fit};
-import super::projection::{SourceTriangle,Surface};
+import super::source::{SourceTriangle,Surface};
 import super::prepared::{FaceFeatures,Prepared,FEATURES};
 import super::pair::pair_current;
 import super::stripe::stripe;
 import super::classification::{ClassificationReport,CLASSIFIED,Sides,INSIDE,OPPOSED};
 import super::arrangement::{VERTICES,PIECES};
 import super::split_face::{Corner,Splits,SPLIT_OK,corner_key};
-import super::verify_split::{piece_id,piece_face,piece_local,REVERSED};
+import super::fragment::{piece_id,piece_face,piece_local,REVERSED};
 import super::selection::{Selection,JOINED};
-import super::boolean::{BooleanReport,orientation,UNION,XOR,
-    INDEXED,NO_PAIR,STALE,RESOURCE,CAPACITY,WORK_LIMIT,STITCH_MISMATCH};
+import super::construction::{
+    BooleanReport, UNION, XOR, INDEXED, NO_PAIR, STALE, RESOURCE, CAPACITY, WORK_LIMIT,
+    STITCH_MISMATCH,
+};
+import super::boolean::orientation;
 
 alias Words = ptr<storage,array<u32>,read_write>;
 alias Features = ptr<storage,array<FaceFeatures>,read>;

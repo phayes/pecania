@@ -6,11 +6,14 @@ import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import nibe_gpu::collectives::reduce::reduce_max_f32;
 import super::layout::{MeshWords, MeshDesc, mesh_desc_checked_rows, attribute_rows_fit};
+import super::positions::{
+    Positions, ValuesOut, ReportsOut, Locks, VertexReport, POSITIONS_READY, VERTEX_REFUSED,
+    VERTEX_STALE, VERTEX_INCOMPLETE, VERTEX_NO_SCRATCH, VERTEX_STALE_FEATURES, position_result,
+    positions_ready,
+};
+import super::positions::{VertexStep, vertex_result};
 import super::smooth::{
-    Positions, ValuesOut, ReportsOut, Locks, VertexStep, VertexReport,
-    POSITIONS_READY, VERTEX_REFUSED, VERTEX_STALE, VERTEX_INCOMPLETE,
-    VERTEX_NO_SCRATCH, VERTEX_STALE_FEATURES, position_result, positions_ready,
-    Rule, LAPLACIAN, valid_rule, laplacian, smoothing_displacement, displaced_position, vertex_result,
+    Rule, LAPLACIAN, valid_rule, laplacian, smoothing_displacement, displaced_position,
 };
 
 const COUNT = 0u;
@@ -74,7 +77,7 @@ public fn relaxation_matches(d: MeshDesc, p: VertexReport, r: RelaxationReport) 
         && r.positions.generation == p.generation;
 }
 
-// Pass the result of begin_normals with the same source, destination
+// Pass the result of begin_field with the same source, destination
 // and destination reports. A caller can additionally refuse the step,
 // e.g. for stale frozen locks. Copy the initial snapshot to the even
 // buffer and invalidate the destination until the final dispatch.
@@ -148,7 +151,7 @@ public fn advance_relaxation(mesh: MeshWords, m: u32, current: Positions, trial:
     if broadcast_u32(r.reason, 0u, ctx) != PENDING { return; }
     let checked = mesh_desc_checked_rows(mesh, m);
     let d = checked.desc;
-    var step = VertexStep(m, d, r.positions, POSITIONS_READY, goal.rule);
+    var step = VertexStep(m, d, r.positions, POSITIONS_READY);
     if !checked.ok || !positions_ready(d, r.positions)
         || (r.steps & 1u) != parity || !valid_goal(goal)
         || (goal.mode != RESIDUAL && r.steps >= goal.max_steps)

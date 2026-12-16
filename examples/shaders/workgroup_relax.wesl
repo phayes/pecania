@@ -2,7 +2,9 @@
 // ordinary scratch word per lane. Dispatch one group per mesh. Keep
 // all bindings stable except the alternating rows and their parity.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import pecania::workgroup::smooth::{VertexReport, begin_normals, laplacian};
+import pecania::workgroup::positions::VertexReport;
+import pecania::workgroup::positions::begin_field;
+import pecania::workgroup::smooth::laplacian;
 import pecania::workgroup::layout::mesh_desc_checked_rows;
 import pecania::workgroup::relax::{
     Goal, RelaxationReport, until, taubin, start_relaxation, advance_relaxation,
@@ -28,7 +30,7 @@ const STEPS = 3u;
 // Bind the original positions and reports, with the even buffer as output.
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn start(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
-    let step = begin_normals(&mesh, group.x, &source, &reports, &output, &destination);
+    let step = begin_field(&mesh, group.x, &source, &reports, &output, &destination);
     start_relaxation(step, &source, &output, &destination, until(laplacian(0.5), TOLERANCE, STEPS), &progress, ctx);
 }
 
@@ -48,7 +50,7 @@ fn damped(m: u32) -> Goal {
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn start_per_mesh(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
-    let step = begin_normals(&mesh, group.x, &source, &reports, &output, &destination);
+    let step = begin_field(&mesh, group.x, &source, &reports, &output, &destination);
     start_relaxation(step, &source, &output, &destination, damped(group.x), &progress, ctx);
 }
 
@@ -67,7 +69,7 @@ fn paired(m: u32) -> Goal {
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn start_pairs(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
-    let step = begin_normals(&mesh, group.x, &source, &reports, &output, &destination);
+    let step = begin_field(&mesh, group.x, &source, &reports, &output, &destination);
     start_relaxation(step, &source, &output, &destination, paired(group.x), &progress, ctx);
 }
 

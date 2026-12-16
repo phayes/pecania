@@ -1,6 +1,6 @@
 use super::{
-    BatchLayout, DEFAULT_LANES, GpuBatch, Input, LegalizationReport, Operation, ReportKernel,
-    ReportPass, SetupError, bytes,
+    BatchLayout, DEFAULT_LANES, GpuBatch, Input, Kernel, LegalizationReport, Pipeline, ReportPass,
+    SetupError, bytes,
 };
 
 /// Pipeline settings for [GridLegalizer]. Defaults to [DEFAULT_LANES]
@@ -105,7 +105,7 @@ pub struct GridBuffers<'a> {
 /// transfer attributes on changed edges, faces or corners. Use the WESL
 /// batch functions for application-defined policies and attribute transfer.
 #[derive(Debug)]
-pub struct GridLegalizer(ReportKernel);
+pub struct GridLegalizer(pub(super) Pipeline);
 
 /// A reusable edit dispatch with one [LegalizationReport] per mesh.
 pub type LegalizationPass = ReportPass<LegalizationReport>;
@@ -113,11 +113,11 @@ pub type LegalizationPass = ReportPass<LegalizationReport>;
 impl GridLegalizer {
     /// Linked `pecania::kernels::legalize` shader. Entry `legalize`.
     /// Override 1000 sets the pass limit and defaults to 16.
-    pub const WGSL: &'static str = include_str!(concat!(env!("OUT_DIR"), "/flat_legalize.wgsl"));
+    pub const WGSL: &'static str = Kernel::Legalize(0).source();
 
     /// Prepare one reusable pipeline for the given workgroup size and budget.
     pub fn new(device: &wgpu::Device, config: GridConfig) -> Result<Self, SetupError> {
-        ReportKernel::new(device, Operation::Legalize(config.pass_limit), config.lanes).map(Self)
+        Pipeline::new(device, Kernel::Legalize(config.pass_limit), config.lanes).map(Self)
     }
 
     /// Use the batch topology and caller-owned grid coordinates and flags.

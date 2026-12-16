@@ -1,5 +1,5 @@
 import nibe_gpu::geom::predicates::{orient3d_grid,orient2d_grid};
-import super::projection::{SourceTriangle,HIT};
+import super::source::{SourceTriangle,HIT};
 import super::contact::{grid_face,face_units,planar};
 import super::dyadic::span_fits;
 

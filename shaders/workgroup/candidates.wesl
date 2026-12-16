@@ -9,10 +9,13 @@ import nibe_gpu::spatial::bvh::{bvh_node_count,bvh_overlap,bvh_overlap_step};
 import nibe_gpu::geom::box::{box_overlaps_3d_f32,Box_3d_f32};
 import super::layout::{INVALID,attribute_rows_fit};
 import super::prepared::{PreparedDesc,Prepared,Nodes,FEATURES,INDEX,triangle_bounds,prepared_status};
-import super::projection::{Surface,HIT,EMPTY};
+import super::source::{Surface,HIT,EMPTY};
 import super::solid::Solids;
 import super::contact::{face_units,grid_face};
-import super::pair::{PairJob,PairReport,admissible,CANDIDATES,STALE,NOT_SOLID,LIMIT,CAPACITY,RANGE,RESOURCE};
+import super::pair_job::PairJob;
+import super::pair::{
+    PairReport, admissible, CANDIDATES, STALE, NOT_SOLID, LIMIT, CAPACITY, RANGE, RESOURCE,
+};
 
 public struct PairLimits {
     capacity: u32,

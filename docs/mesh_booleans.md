@@ -322,7 +322,7 @@ Skip the diagnostic pass if only a solid is needed.
 
 Use `mesh.prepare_readback()` and pass the rows for one job to
 `BooleanReport::mesh_ready`. On the GPU bind the original reports
-array and use `pecania::workgroup::boolean::mesh_ready(&reports, slot)`
+array and use `pecania::workgroup::construction::mesh_ready(&reports, slot)`
 as in [the WESL example](../examples/shaders/workgroup_indexed.wesl).
 Read an `IndexedMesh` slot only if its own report says `Indexed`.
 For XOR require both reports to say `Indexed`, including an empty second

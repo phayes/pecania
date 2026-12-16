@@ -9,9 +9,11 @@ import super::layout::{
     INVALID, MeshWords, MeshDesc, mesh_desc_checked_rows, attribute_rows_fit, vertex_rows_fit,
 };
 import super::query::face_corners;
-import super::smooth::{Positions, ValuesOut, Locks, stable_tangent, displaced_position};
+import super::positions::{Positions, ValuesOut, Locks};
+import super::smooth::{stable_tangent, displaced_position};
 import super::surface::{SurfaceReports, SurfaceReport, SurfaceOut, surface_status};
-import super::projection::{Surface, SourceTriangle, source_triangle, project_point, project_relative, HIT};
+import super::source::{Surface, SourceTriangle, source_triangle, HIT};
+import super::projection::{project_point, project_relative};
 import super::triangle::{point_supported, triangle_frame, orientation_agrees};
 import super::remesh_trial::{Trial, COMPLETE};
 

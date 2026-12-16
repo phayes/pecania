@@ -6,7 +6,8 @@ import pecania::workgroup::pair::{PairReport,CANDIDATES,RESOURCE};
 import pecania::workgroup::seam::{SeamReport,NEEDS_RESIDUAL,MATCHED,INCOMPLETE,SEAM_TAG};
 import pecania::workgroup::corefine::RefinementReport;
 import pecania::workgroup::split_face::FaceSplit;
-import pecania::workgroup::verify_split::{VERIFIED,Neighbors};
+import pecania::workgroup::fragment::Neighbors;
+import pecania::workgroup::verify_split::VERIFIED;
 
 @group(0) @binding(0) var<storage,read_write> source: array<PairReport>;
 @group(0) @binding(1) var<storage,read_write> plans: array<SeamReport>;

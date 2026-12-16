@@ -1,104 +1,11 @@
 //! One group per mesh, ordered trials and separate accepted storage.
 use super::{
-    DEFAULT_LANES, GpuBatch, Input, Operation, Positions, ReferenceSurface, ReportKernel,
-    ReportPass, ReportReadback, SetupError, ValidationPass, Validator, binding, bytes, groups,
-    require, smooth::params, storage, storage_limit,
+    DEFAULT_LANES, GpuBatch, Input, Kernel, Positions, ReferenceSurface, ReportPass,
+    ReportReadback, SetupError, ValidationPass, binding, bytes, groups, params, require, storage,
+    storage_limit,
 };
 use crate::workgroup::{RemeshingReport, ValidationRules};
 use std::sync::Arc;
-
-#[derive(Clone, Copy, Debug)]
-pub(super) enum Stage {
-    Start,
-    Seed,
-    Tags,
-    Prepare,
-    Choose,
-    Edit,
-    Begin,
-    Relax,
-    Assess,
-    Decide,
-    Save,
-    Finish,
-}
-
-pub(super) const STAGE_COUNT: usize = Stage::Finish as usize + 1;
-
-impl Stage {
-    pub(super) fn entry(self) -> &'static str {
-        match self {
-            Self::Start => "remesh_start",
-            Self::Seed => "remesh_seed",
-            Self::Tags => "remesh_tags",
-            Self::Prepare => "remesh_prepare",
-            Self::Choose => "remesh_choose",
-            Self::Edit => "remesh_edit",
-            Self::Begin => "remesh_begin",
-            Self::Relax => "remesh_relax",
-            Self::Assess => "remesh_assess",
-            Self::Decide => "remesh_decide",
-            Self::Save => "remesh_save",
-            Self::Finish => "remesh_finish",
-        }
-    }
-
-    pub(super) fn source(self) -> &'static str {
-        match self {
-            Self::Start => include_str!(concat!(env!("OUT_DIR"), "/flat_remesh_start.wgsl")),
-            Self::Seed => include_str!(concat!(env!("OUT_DIR"), "/flat_remesh_seed.wgsl")),
-            Self::Tags => include_str!(concat!(env!("OUT_DIR"), "/flat_remesh_tags.wgsl")),
-            Self::Prepare => include_str!(concat!(env!("OUT_DIR"), "/flat_remesh_prepare.wgsl")),
-            Self::Choose => include_str!(concat!(env!("OUT_DIR"), "/flat_remesh_choose.wgsl")),
-            Self::Edit => include_str!(concat!(env!("OUT_DIR"), "/flat_remesh_edit.wgsl")),
-            Self::Begin => include_str!(concat!(env!("OUT_DIR"), "/flat_remesh_begin.wgsl")),
-            Self::Relax => include_str!(concat!(env!("OUT_DIR"), "/flat_remesh_relax.wgsl")),
-            Self::Assess => include_str!(concat!(env!("OUT_DIR"), "/flat_remesh_assess.wgsl")),
-            Self::Decide => include_str!(concat!(env!("OUT_DIR"), "/flat_remesh_decide.wgsl")),
-            Self::Save => include_str!(concat!(env!("OUT_DIR"), "/flat_remesh_save.wgsl")),
-            Self::Finish => include_str!(concat!(env!("OUT_DIR"), "/flat_remesh_finish.wgsl")),
-        }
-    }
-
-    pub(super) fn slots(self) -> u64 {
-        match self {
-            Self::Decide => 3,
-            Self::Begin | Self::Assess => 4,
-            Self::Seed => 5,
-            Self::Choose | Self::Finish => 6,
-            Self::Start => 7,
-            Self::Tags | Self::Prepare | Self::Edit | Self::Relax | Self::Save => 8,
-        }
-    }
-
-    pub(super) fn words(self) -> usize {
-        match self {
-            Self::Start | Self::Seed | Self::Tags | Self::Decide | Self::Save => 15, // Job
-            Self::Prepare | Self::Choose | Self::Edit => 14,                         // Trial
-            Self::Begin | Self::Relax | Self::Assess => 16,                          // Evaluation
-            Self::Finish => RemeshingReport::WORDS,
-        }
-    }
-
-    pub(super) fn scratch(self) -> bool {
-        matches!(
-            self,
-            Self::Prepare | Self::Choose | Self::Relax | Self::Assess | Self::Finish
-        )
-    }
-
-    pub(super) fn workgroup_bytes(self, lanes: u32) -> u64 {
-        if matches!(self, Self::Finish) {
-            32 + (4 * u64::from(lanes)).next_multiple_of(16)
-        } else if self.scratch() {
-            16 + 32 + (4 * u64::from(lanes)).next_multiple_of(16)
-        } else if matches!(self, Self::Edit) {
-            16 // broadcast
-        } else {
-            0
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug)]
 enum Lengths<'a> {
@@ -237,18 +144,18 @@ pub struct RemeshingPass {
     _source_values: Arc<wgpu::Buffer>,
     working: wgpu::Buffer,
     validate: ValidationPass,
-    start: ReportPass<()>,
-    seed: ReportPass<()>,
-    seed_tags: ReportPass<()>,
-    prepare: ReportPass<()>,
-    choose: ReportPass<()>,
-    edit: ReportPass<()>,
-    begin: ReportPass<()>,
-    relax: ReportPass<()>,
-    assess: Option<ReportPass<()>>,
-    decide: ReportPass<()>,
-    save_tags: ReportPass<()>,
-    save: ReportPass<()>,
+    start: ReportPass<[u32; 15]>,
+    seed: ReportPass<[u32; 15]>,
+    seed_tags: ReportPass<[u32; 15]>,
+    prepare: ReportPass<[u32; 14]>,
+    choose: ReportPass<[u32; 14]>,
+    edit: ReportPass<[u32; 14]>,
+    begin: ReportPass<[u32; 16]>,
+    relax: ReportPass<[u32; 16]>,
+    assess: Option<ReportPass<[u32; 16]>>,
+    decide: ReportPass<[u32; 15]>,
+    save_tags: ReportPass<[u32; 15]>,
+    save: ReportPass<[u32; 15]>,
     finish: ReportPass<RemeshingReport>,
     rounds: u16,
     output: GpuBatch,
@@ -414,19 +321,8 @@ impl GpuBatch {
                 binding(input.name, buf, input.bytes, &limits)?;
             }
         }
-        let kernel = |stage: Stage| {
-            defaults.remesh[stage as usize]
-                .get_or_init(|| ReportKernel::new(device, Operation::Remesh(stage), DEFAULT_LANES))
-                .as_ref()
-                .map_err(Clone::clone)
-        };
-        let strict = defaults
-            .simplicial
-            .get_or_init(|| {
-                Validator::with_rules(device, DEFAULT_LANES, ValidationRules::simplicial())
-            })
-            .as_ref()
-            .map_err(Clone::clone)?;
+        let kernel = |stage| defaults.pipeline(stage, DEFAULT_LANES);
+        let strict = defaults.validator(ValidationRules::simplicial())?;
         let topology = |label| {
             self.scratch
                 .attach(layout.clone(), storage(device, label, self.mesh().size()))
@@ -452,7 +348,7 @@ impl GpuBatch {
         let mesh = working.topology();
         let surfaces = whole("captures", original.reports());
         let triangles = whole("original", original.triangles());
-        let start = kernel(Stage::Start)?.bind_reports(
+        let start = kernel(Kernel::RemeshStart)?.bind_reports(
             layout,
             [
                 mesh,
@@ -468,7 +364,7 @@ impl GpuBatch {
         let jobs = whole("jobs", start.reports());
         let current = whole("trial positions", &points);
         let labels = whole("trial IDs", &work_ids);
-        let seed = kernel(Stage::Seed)?.bind_reports(
+        let seed = kernel(Kernel::RemeshSeed)?.bind_reports(
             layout,
             [
                 mesh,
@@ -480,18 +376,18 @@ impl GpuBatch {
         )?;
         let [p, s, c] = tags;
         let [pins, segments, charts] = work_tags.inputs();
-        let seed_tags = kernel(Stage::Tags)?.bind_reports(
+        let seed_tags = kernel(Kernel::RemeshTags)?.bind_reports(
             layout,
             [mesh, p, s, c, pins, segments, charts],
             job_buffer,
         )?;
-        let prepare = kernel(Stage::Prepare)?.bind_reports(
+        let prepare = kernel(Kernel::RemeshPrepare)?.bind_reports(
             layout,
             [mesh, current, labels, pins, segments, charts, jobs],
             None,
         )?;
         let trials = whole("trials", prepare.reports());
-        let choose = kernel(Stage::Choose)?.bind_reports(
+        let choose = kernel(Kernel::RemeshChoose)?.bind_reports(
             layout,
             [mesh, current, labels, pins, segments],
             Some(prepare.reports()),
@@ -501,15 +397,16 @@ impl GpuBatch {
             self.claims(),
             bytes(layout.validation_claim_words()),
         );
-        let edit = kernel(Stage::Edit)?.bind_reports(
+        let edit = kernel(Kernel::RemeshEdit)?.bind_reports(
             layout,
             [mesh, claims, current, labels, pins, segments, charts],
             Some(prepare.reports()),
         )?;
-        let begin = kernel(Stage::Begin)?.bind_reports(layout, [trials, surfaces, jobs], None)?;
+        let begin =
+            kernel(Kernel::RemeshBegin)?.bind_reports(layout, [trials, surfaces, jobs], None)?;
         let candidates = whole("trial triangles", &prepared);
         let projected = whole("projected positions", &moved);
-        let relax = kernel(Stage::Relax)?.bind_reports(
+        let relax = kernel(Kernel::RemeshRelax)?.bind_reports(
             layout,
             [
                 mesh, current, pins, triangles, surfaces, projected, candidates,
@@ -517,7 +414,7 @@ impl GpuBatch {
             Some(begin.reports()),
         )?;
         let assess = if rule.distance.is_some() {
-            Some(kernel(Stage::Assess)?.bind_reports(
+            Some(kernel(Kernel::RemeshAssess)?.bind_reports(
                 layout,
                 [triangles, surfaces, candidates],
                 Some(begin.reports()),
@@ -525,18 +422,18 @@ impl GpuBatch {
         } else {
             None
         };
-        let decide = kernel(Stage::Decide)?.bind_reports(
+        let decide = kernel(Kernel::RemeshDecide)?.bind_reports(
             layout,
             [trials, whole("evaluation", begin.reports())],
             job_buffer,
         )?;
         let [p, s, c] = output_tags.inputs();
-        let save_tags = kernel(Stage::Tags)?.bind_reports(
+        let save_tags = kernel(Kernel::RemeshTags)?.bind_reports(
             layout,
             [mesh, pins, segments, charts, p, s, c],
             job_buffer,
         )?;
-        let save = kernel(Stage::Save)?.bind_reports(
+        let save = kernel(Kernel::RemeshSave)?.bind_reports(
             layout,
             [
                 mesh,
@@ -549,7 +446,7 @@ impl GpuBatch {
             ],
             job_buffer,
         )?;
-        let finish = kernel(Stage::Finish)?.bind_reports(
+        let finish = kernel(Kernel::RemeshFinish)?.bind_reports(
             layout,
             [
                 output.topology(),

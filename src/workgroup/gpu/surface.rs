@@ -1,8 +1,8 @@
 //! Keep a fixed projection target across changes to the working topology.
 use super::{
-    DEFAULT_LANES, GpuBatch, Input, Operation, Positions, ProjectionReport, ReportKernel,
-    ReportPass, ReportReadback, SetupError, SurfaceReport, VertexReport, binding, bytes, require,
-    smooth::params, storage, storage_limit,
+    DEFAULT_LANES, GpuBatch, Input, Kernel, Positions, ProjectionReport, ReportPass,
+    ReportReadback, SetupError, SurfaceReport, VertexReport, binding, bytes, params, require,
+    storage, storage_limit,
 };
 use crate::workgroup::ProjectedVertex;
 use std::sync::Arc;
@@ -145,11 +145,7 @@ impl GpuBatch {
             self.layout.meshes().len().max(1) as u64 * SurfaceReport::BYTES as u64,
             max,
         )?;
-        let kernel = defaults
-            .capture_surface
-            .get_or_init(|| ReportKernel::new(device, Operation::CaptureSurface, DEFAULT_LANES))
-            .as_ref()
-            .map_err(Clone::clone)?;
+        let kernel = defaults.pipeline(Kernel::CaptureSurface, DEFAULT_LANES)?;
         let limit = params(device, &[face_limit]);
         let triangles = storage(device, "reference triangles", size);
         let capture = kernel.bind_reports(
@@ -235,16 +231,8 @@ impl GpuBatch {
             expected.max(1) as u64 * ProjectionReport::BYTES as u64,
             max,
         )?;
-        let stage = defaults
-            .project_vertices
-            .get_or_init(|| ReportKernel::new(device, Operation::ProjectVertices, DEFAULT_LANES))
-            .as_ref()
-            .map_err(Clone::clone)?;
-        let publish = defaults
-            .publish_projection
-            .get_or_init(|| ReportKernel::new(device, Operation::PublishProjection, DEFAULT_LANES))
-            .as_ref()
-            .map_err(Clone::clone)?;
+        let stage = defaults.pipeline(Kernel::ProjectVertices, DEFAULT_LANES)?;
+        let publish = defaults.pipeline(Kernel::PublishProjection, DEFAULT_LANES)?;
         let hits = storage(device, "projection hits", size);
         let values = Input::bound("input positions", source.values(), self.vertex_bytes());
         let versions = Input::bound(

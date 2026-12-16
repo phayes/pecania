@@ -1,12 +1,13 @@
 //! Construct indexed triangles. Only an explicit request prepares solid geometry.
 use super::cleanup::{BooleanAttributes, BooleanCleanup, BooleanEdits, CleanupPass};
 use super::{
-    BatchLayout, DEFAULT_LANES, Input, Preparation, PreparedGeometry, PreparedPair, PreparedSolid,
-    ReportPass, ReportReadback, SetupError, Stage, input, params, require, storage, storage_limit,
+    DEFAULT_LANES, IndexedMesh, IndexedPreparation, Input, PreparedPair, PreparedSolid, ReportPass,
+    ReportReadback, SetupError, Stage, indexed::IndexedStart, input, params, require, storage,
+    storage_limit,
 };
 use crate::workgroup::{
-    BooleanOp, BooleanReport, Checks, Counts, MeshCheckReport, SplitLayout, VertexReport,
-    gpu::{BatchScratch, BuildPass, GpuBatch, Positions, TriangleBuilder},
+    BooleanOp, BooleanReport, Checks, MeshCheckReport, SplitLayout,
+    gpu::{GpuBatch, Positions},
 };
 
 /// Record selection, indexing, and any requested seam edits.
@@ -16,22 +17,7 @@ pub struct BooleanPass {
     select: ReportPass<BooleanReport>,
     index: ReportPass<BooleanReport>,
     cleanup: Option<CleanupPass>,
-    mesh: IndexedMesh,
-}
-
-/// An immutable batch of indexed triangles. Counts and indices are local
-/// to each slot. Unchecked geometry can have defects. Inspect the producer
-/// reports before consuming any slot, including both slots of an XOR.
-#[derive(Debug)]
-pub struct IndexedMesh<S = BooleanSource> {
-    pub(super) defaults: std::sync::Arc<super::Defaults>,
-    pub(super) count: u32,
-    pub(super) cap: u32,
-    pub(super) points: wgpu::Buffer,
-    pub(super) triangles: wgpu::Buffer,
-    pub(super) sizes: wgpu::Buffer,
-    pub(super) generation: u32,
-    pub(super) source: S,
+    mesh: IndexedMesh<BooleanSource>,
 }
 
 /// Per-operation metadata, kept separate from mesh validity.
@@ -41,41 +27,9 @@ pub struct BooleanSource {
     jobs: u32,
     options: wgpu::Buffer,
     origins: wgpu::Buffer,
-    pub(super) indexed: wgpu::Buffer,
+    indexed: wgpu::Buffer,
     edits: Option<BooleanEdits>,
     policy: super::BooleanPolicy,
-}
-
-/// Build adjacency, capture the indexed mesh and prepare its spatial
-/// index. Keep all source buffers immutable until execution completes.
-#[derive(Debug)]
-#[must_use = "record after the last writer of the indexed buffers"]
-pub struct IndexedPreparation<'a, S> {
-    source: &'a IndexedMesh<S>,
-    start: IndexedStart,
-    batch: GpuBatch,
-    positions: Positions,
-    geometry: PreparedGeometry,
-}
-
-#[derive(Debug)]
-struct IndexedStart {
-    prefix: wgpu::Buffer,
-    build: BuildPass,
-    checks: Option<ReportPass<MeshCheckReport>>,
-    publish: ReportPass<VertexReport>,
-    peers: Option<ReportPass<crate::workgroup::PreparedReport>>,
-}
-
-impl IndexedStart {
-    fn encode(&self, e: &mut wgpu::CommandEncoder, batch: &GpuBatch) {
-        e.copy_buffer_to_buffer(&self.prefix, 0, batch.mesh(), 0, self.prefix.size());
-        self.build.encode(e);
-        if let Some(pass) = &self.checks {
-            pass.encode(e);
-        }
-        self.publish.encode(e);
-    }
 }
 
 /// Explicitly check a Boolean result for publication as editable topology.
@@ -157,7 +111,7 @@ impl Output {
         options: wgpu::Buffer,
         indexed: wgpu::Buffer,
         edits: Option<BooleanEdits>,
-    ) -> IndexedMesh {
+    ) -> IndexedMesh<BooleanSource> {
         IndexedMesh {
             defaults: defaults.clone(),
             count: self.count,
@@ -165,7 +119,7 @@ impl Output {
             points: self.points,
             triangles: self.triangles,
             sizes: self.sizes,
-            generation: super::checks::generation(),
+            generation: super::super::indexed::generation(),
             source: BooleanSource {
                 layout: policy.layout,
                 jobs: self.jobs,
@@ -305,28 +259,18 @@ impl PreparedPair {
     }
 }
 
-impl<S> IndexedMesh<S> {
-    /// Number of output slots. Inspect the producer reports for live counts.
-    pub fn len(&self) -> u32 {
-        self.count
+impl IndexedMesh<BooleanSource> {
+    /// Scratch bytes for corner lists across all slots, excluding reports.
+    pub fn validation_scratch_bytes(&self, checks: Checks) -> u64 {
+        self.list_bytes(checks, 3 * self.cap)
     }
-    pub fn is_empty(&self) -> bool {
-        self.count == 0
+    /// Inspect this result without changing it or granting a certificate.
+    /// Refused Boolean jobs (including either half of an incomplete XOR)
+    /// report Unresolved for every requested check.
+    pub fn validate(&self, checks: Checks) -> Result<ReportPass<MeshCheckReport>, SetupError> {
+        self.diagnose(checks, 3 * self.cap, Some(&self.source.indexed))
     }
-    pub fn capacity(&self) -> u32 {
-        self.cap
-    }
-    /// Four f32s per vertex. The vertex stride for Boolean results is
-    /// three times the face capacity. Raw imports use the supplied stride.
-    pub fn positions(&self) -> &wgpu::Buffer {
-        &self.points
-    }
-    /// Three local u32 indices per face. Slot i starts at capacity * i faces.
-    pub fn triangles(&self) -> &wgpu::Buffer {
-        &self.triangles
-    }
-}
-impl IndexedMesh {
+
     /// Settings that produced this mesh. Independent of any output checks.
     pub fn policy(&self) -> super::BooleanPolicy {
         self.source.policy
@@ -386,125 +330,9 @@ impl IndexedMesh {
     }
 }
 
-impl IndexedMesh<super::Imported> {
-    /// Build adjacency and a spatial index over resident indexed arrays.
-    /// See [PreparedGeometry] for the unchecked Boolean preconditions.
-    pub fn prepare_geometry(&self) -> Result<IndexedPreparation<'_, super::Imported>, SetupError> {
-        self.prepare_geometry_with_checks(Checks::empty())
-    }
-
-    /// Require individual diagnostic checks as a condition of capture.
-    pub fn prepare_geometry_with_checks(
-        &self,
-        checks: Checks,
-    ) -> Result<IndexedPreparation<'_, super::Imported>, SetupError> {
-        self.capture_indexed(self.source.vertices, None, checks)
-    }
-}
-
-impl<S> IndexedMesh<S> {
-    fn capture_indexed(
-        &self,
-        vertices: u32,
-        prior: Option<&wgpu::Buffer>,
-        required: Checks,
-    ) -> Result<IndexedPreparation<'_, S>, SetupError> {
-        let defaults = &self.defaults;
-        let device = &defaults.device;
-        let cap = self.cap;
-        let count = self.count;
-        let limits = device.limits();
-        let sizes = Counts {
-            faces: cap,
-            vertices,
-            edges: 3 * cap,
-        };
-        let layout =
-            BatchLayout::empty(&vec![sizes; count as usize]).map_err(SetupError::Layout)?;
-        let (claims, edits) = BatchScratch::requirements(&[&layout], &limits)?;
-        let (batch, prefix) =
-            BatchScratch::allocate(defaults.clone(), claims, edits).with_prefix(layout);
-        let build = defaults
-            .triangles
-            .get_or_init(|| TriangleBuilder::new(device, DEFAULT_LANES))
-            .as_ref()
-            .map_err(Clone::clone)?
-            .for_batch(&batch, &self.sizes, &self.triangles)?;
-        let positions = batch.positions(&self.points)?;
-        let checks = (required != Checks::empty())
-            .then(|| self.diagnose(required, vertices, prior))
-            .transpose()?;
-        let settings = params(
-            device,
-            &[
-                u32::from(prior.is_some()),
-                cap,
-                required.bits(),
-                self.generation,
-            ],
-        );
-        let n = u64::from(count.max(1));
-        let publish = Stage::PublishIndexed.kernel(defaults)?.bind_reports(
-            batch.layout(),
-            [
-                input("indexed mesh", batch.mesh()),
-                input("build", build.reports()),
-                input("points", &self.points),
-                Input {
-                    name: "construction",
-                    buffer: prior,
-                    bytes: if prior.is_some() { n * 64 } else { 64 },
-                },
-                Input {
-                    name: "required checks",
-                    buffer: checks.as_ref().map(ReportPass::reports),
-                    bytes: if checks.is_some() { n * 104 } else { 104 },
-                },
-                input("source options", &settings),
-            ],
-            Some(positions.reports()),
-        )?;
-        let geometry = batch.prepare_geometry(&positions, Preparation::new(cap))?;
-        Ok(IndexedPreparation {
-            source: self,
-            start: IndexedStart {
-                prefix,
-                build,
-                checks,
-                publish,
-                peers: None,
-            },
-            batch,
-            positions,
-            geometry,
-        })
-    }
-}
-
-impl<S> IndexedPreparation<'_, S> {
-    /// Builder diagnostics. Clone the buffer handle before consuming the plan.
-    pub fn build_reports(&self) -> &wgpu::Buffer {
-        self.start.build.reports()
-    }
-    /// Optional reports of the individual checks requested on indexed data.
-    pub fn checks(&self) -> Option<&ReportPass<MeshCheckReport>> {
-        self.start.checks.as_ref()
-    }
-    /// Build once. To require a certificate, call [PreparedGeometry::validate_solid]
-    /// on the returned snapshot and record that separate validation pass.
-    pub fn encode(mut self, e: &mut wgpu::CommandEncoder) -> PreparedGeometry {
-        self.start.encode(e, &self.batch);
-        if let Some(guard) = self.start.peers.take() {
-            self.geometry.pair_slots(guard);
-        }
-        self.geometry.encode_capture(e);
-        self.geometry
-    }
-}
-
 impl IndexedPreparation<'_, BooleanSource> {
     /// Check the result and publish editable topology with provenance.
-    /// Use [Self::encode] and [PreparedGeometry::validate_solid] instead
+    /// Use [Self::encode] and [super::PreparedGeometry::validate_solid] instead
     /// when retaining a certified snapshot for subsequent selections.
     pub fn validate_solid(self) -> Result<SolidPreparation, SetupError> {
         self.validate_solid_with_budget(8192, 262144)
@@ -555,7 +383,7 @@ impl IndexedPreparation<'_, BooleanSource> {
 }
 
 impl BooleanPass {
-    pub fn encode(self, e: &mut wgpu::CommandEncoder) -> IndexedMesh {
+    pub fn encode(self, e: &mut wgpu::CommandEncoder) -> IndexedMesh<BooleanSource> {
         self.select.encode(e);
         self.index.encode(e);
         if let Some(cleanup) = self.cleanup {

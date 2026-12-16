@@ -1,11 +1,11 @@
 //! Extract immutable samples into fresh GPU topology. See docs/field_extraction.md.
 use super::{
-    BatchLayout, DEFAULT_LANES, Input, Preparation, PreparedSolid, ReportPass, ReportReadback,
-    SetupError, Stage, input, params, require, storage, storage_limit,
+    BatchLayout, Input, Preparation, PreparedSolid, ReportPass, ReportReadback, SetupError, Stage,
+    input, params, require, storage, storage_limit,
 };
 use crate::workgroup::{
     Counts, FieldJob, FieldReport,
-    gpu::{BatchScratch, BuildPass, GpuBatch, Positions, Runtime, TriangleBuilder, binding},
+    gpu::{BatchScratch, BuildPass, GpuBatch, Positions, Runtime, binding},
 };
 
 /// A one-shot extraction and solid check.
@@ -195,12 +195,7 @@ impl Runtime {
                 None,
             )?]
         };
-        let build = defaults
-            .triangles
-            .get_or_init(|| TriangleBuilder::new(device, DEFAULT_LANES))
-            .as_ref()
-            .map_err(Clone::clone)?
-            .for_batch(&batch, &counts, &triangles)?;
+        let build = defaults.builder()?.for_batch(&batch, &counts, &triangles)?;
         let positions = batch.positions(&points)?;
         let check = batch
             .prepare_geometry(&positions, Preparation::new(cap))?

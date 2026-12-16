@@ -3,7 +3,7 @@
 // stored coordinates untouched. No new vertex or shared scratch.
 import super::arrangement::{Patch,TurnGrid,Pieces,VERTICES};
 import super::cut_paths::{Cell,turn,append,next_ring,write_pieces};
-import super::projection::{source_triangle,HIT};
+import super::source::{source_triangle,HIT};
 import super::split_face::{FaceSplit,child_turn,predicate_triangle};
 
 // Test triangles in the cyclic order write_pieces will actually store.

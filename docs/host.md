@@ -42,3 +42,52 @@ For external topology, `BatchLayout::from_words` checks only the packed layout a
 ## Migration
 
 The CPU mesh builder, topology walks, CPU validation, batch uploads, legacy patch runtime and benchmark feature have been removed. Replace `Batch::build` and `upload` with the construction sequence above. Move queries and constraint marking to WESL. The only optional Cargo feature is `workgroup-gpu`. Host report decoding, buffer size calculations and attribute addressing still work without a CPU mesh representation.
+
+## Order rows across workgroups
+
+With `workgroup-gpu`, use a `Runtime` and two distinct STORAGE buffers.
+The sort writes the original row IDs in stable ascending order of the
+first `count` unsigned 32-bit keys. Both buffers must hold at least
+`max(1, count)` words. A zero count leaves the destination untouched.
+
+```rust,ignore
+let sort = runtime.sort_indices(&keys, &indices, count)?;
+sort.encode(&mut encoder);
+```
+
+The pass owns scratch and can be recorded repeatedly. To share scratch,
+call `runtime.plan_sort_indices(count)?`, allocate at least
+`plan.workspace_bytes()` bytes of STORAGE, and call
+`plan.bind(&keys, &indices, Some(&scratch))?`. Keep all uses of the same
+scratch in queue order. No upload of initial indices, CPU readback or
+per-mesh report is required. See the [GPU test](../tests/gpu.rs) for
+a three-dimensional dispatch and two sorts sharing scratch.
+
+## Kernel contracts
+
+Add each linked variant and entry point to the [catalog](../src/kernels.rs).
+The build script links the specified feature set. The device cache keys
+pipelines by variant, override values and lane count. Reflection checks
+the specialized bindings, strides and workgroup memory against the catalog.
+Algorithms choose their own scheduling and retry policies.
+
+A report kernel binds its output at the declared storage slot. A device
+kernel takes a dynamic uniform at binding zero followed by storage.
+[DevicePass](../src/workgroup/gpu/device.rs) uploads the plan parameters
+once and records the ordered grids using the plan's offsets.
+
+## Shared records
+
+Import position fields, stamps and publication from `workgroup::positions`,
+including the shared preflight and publication helpers `begin_field`,
+`begin_vertices`, `vertex_result`, and `finish_positions`. A smoothing
+step keeps those preflight results in `step.vertices`. Import
+immutable source triangles from `workgroup::source`, and split piece
+addresses, neighbors and fragments from `workgroup::fragment`.
+Use `workgroup::pair_job` for operand IDs and `workgroup::construction`
+for Boolean reports and their publication checks. Prefix these paths
+with `pecania::` in consumer shaders. The standalone kernel names are
+`weld`, `mesh_checks` and `publish_indexed`.
+
+In Rust, `IndexedMesh` defaults to the imported source. Use
+`IndexedMesh<BooleanSource>` when naming a constructed result explicitly.

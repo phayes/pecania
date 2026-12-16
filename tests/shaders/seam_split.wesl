@@ -7,8 +7,9 @@ import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import pecania::workgroup::layout::{INVALID,attribute_rows_fit};
 import pecania::workgroup::prepared::{PreparedDesc,FaceFeatures};
 import pecania::workgroup::solid::{SolidReport,solid_matches};
-import pecania::workgroup::projection::SourceTriangle;
-import pecania::workgroup::pair::{PairJob,pair_current};
+import pecania::workgroup::source::SourceTriangle;
+import pecania::workgroup::pair_job::PairJob;
+import pecania::workgroup::pair::pair_current;
 import pecania::workgroup::corefine::{RefinementReport,SPLIT,RESOURCE,STALE};
 import pecania::workgroup::split_face::{FaceSplit,Corner,SPLIT_OK};
 

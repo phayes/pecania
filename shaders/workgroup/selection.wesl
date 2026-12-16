@@ -12,9 +12,12 @@ import super::pair::pair_current;
 import super::classification::{ClassificationReport,Classifications,Sides,CLASSIFIED};
 import super::arrangement::PIECES;
 import super::split_face::{Splits,corner_key};
-import super::verify_split::{Links,piece_face,piece_local,piece_id};
-import super::boolean::{BooleanReport,orientation,UNION,DIFFERENCE,REVERSE_DIFFERENCE,XOR,
-    SELECTED,NO_PAIR,STALE,CAPACITY,RESOURCE,WORK_LIMIT};
+import super::fragment::{Links,piece_face,piece_local,piece_id};
+import super::construction::{
+    BooleanReport, UNION, DIFFERENCE, REVERSE_DIFFERENCE, XOR, SELECTED, NO_PAIR, STALE,
+    CAPACITY, RESOURCE, WORK_LIMIT,
+};
+import super::boolean::orientation;
 
 public const JOINED = 1u;
 public const SPLIT = 2u;

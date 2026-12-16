@@ -1,9 +1,46 @@
 //! Independent checks over the indexed buffers, before connectivity exists.
-use super::{IndexedMesh, Input, ReportPass, SetupError, Stage, input, params, require};
+use super::{DEFAULT_LANES, Input, Kernel, ReportPass, SetupError, input, params, require};
 use crate::workgroup::{
-    Checks, MeshCheckReport,
+    BooleanReport, Checks, MeshCheckReport,
     gpu::{Runtime, binding},
 };
+
+/// An immutable batch of indexed triangles. Counts and indices are local
+/// to each slot. Unchecked geometry can have defects. Inspect the producer
+/// reports before consuming any slot.
+#[derive(Debug)]
+pub struct IndexedMesh<S = Imported> {
+    pub(super) defaults: std::sync::Arc<super::Defaults>,
+    pub(super) count: u32,
+    pub(super) cap: u32,
+    pub(super) points: wgpu::Buffer,
+    pub(super) triangles: wgpu::Buffer,
+    pub(super) sizes: wgpu::Buffer,
+    pub(super) generation: u32,
+    pub(super) source: S,
+}
+
+impl<S> IndexedMesh<S> {
+    /// Number of output slots. Inspect the producer reports for live counts.
+    pub fn len(&self) -> u32 {
+        self.count
+    }
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+    pub fn capacity(&self) -> u32 {
+        self.cap
+    }
+    /// Four f32s per vertex. The vertex stride for Boolean results is
+    /// three times the face capacity. Raw imports use the supplied stride.
+    pub fn positions(&self) -> &wgpu::Buffer {
+        &self.points
+    }
+    /// Three local u32 indices per face. Slot i starts at capacity * i faces.
+    pub fn triangles(&self) -> &wgpu::Buffer {
+        &self.triangles
+    }
+}
 
 /// Indexed buffers supplied directly by the caller. Each slot has fixed
 /// capacities. A vec2u per slot holds the current vertex and face counts.
@@ -77,25 +114,12 @@ impl IndexedMesh<Imported> {
     }
 }
 
-impl IndexedMesh {
-    /// Scratch bytes for corner lists across all slots, excluding reports.
-    pub fn validation_scratch_bytes(&self, checks: Checks) -> u64 {
-        self.list_bytes(checks, 3 * self.cap)
-    }
-    /// Inspect this result without changing it or granting a certificate.
-    /// Refused Boolean jobs (including either half of an incomplete XOR)
-    /// report Unresolved for every requested check.
-    pub fn validate(&self, checks: Checks) -> Result<ReportPass<MeshCheckReport>, SetupError> {
-        self.diagnose(checks, 3 * self.cap, Some(&self.source.indexed))
-    }
-}
-
 impl<S> IndexedMesh<S> {
     /// Diagnostic correlation tag. Reports are tied to the original allocation.
     pub fn generation(&self) -> u32 {
         self.generation
     }
-    fn list_bytes(&self, checks: Checks, vertices: u32) -> u64 {
+    pub(super) fn list_bytes(&self, checks: Checks, vertices: u32) -> u64 {
         let topology = checks
             .intersects(Checks::MANIFOLD | Checks::CLOSED | Checks::WINDING | Checks::ORIENTATION);
         if topology {
@@ -121,32 +145,34 @@ impl<S> IndexedMesh<S> {
             ],
         );
         let bytes = self.list_bytes(checks, vertices);
-        Stage::MeshChecks.kernel(&self.defaults)?.bind_rows(
-            self.count,
-            self.count.into(),
-            [
-                input("mesh sizes", &self.sizes),
-                input("positions", &self.points),
-                input("indices", &self.triangles),
-                Input {
-                    name: "construction reports",
-                    buffer: reports,
-                    bytes: 64
-                        * u64::from(if reports.is_some() {
-                            self.count.max(1)
-                        } else {
-                            1
-                        }),
-                },
-                input("requested checks", &options),
-                Input {
-                    name: "corner lists",
-                    buffer: None,
-                    bytes,
-                },
-            ],
-            None,
-            None,
-        )
+        self.defaults
+            .pipeline(Kernel::MeshChecks, DEFAULT_LANES)?
+            .bind_rows(
+                self.count,
+                self.count.into(),
+                [
+                    input("mesh sizes", &self.sizes),
+                    input("positions", &self.points),
+                    input("indices", &self.triangles),
+                    Input {
+                        name: "construction reports",
+                        buffer: reports,
+                        bytes: BooleanReport::BYTES as u64
+                            * u64::from(if reports.is_some() {
+                                self.count.max(1)
+                            } else {
+                                1
+                            }),
+                    },
+                    input("requested checks", &options),
+                    Input {
+                        name: "corner lists",
+                        buffer: None,
+                        bytes,
+                    },
+                ],
+                None,
+                None,
+            )
     }
 }

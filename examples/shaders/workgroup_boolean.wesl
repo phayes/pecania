@@ -3,8 +3,9 @@
 // the matching source attributes, and a freshly validated Boolean.
 import pecania::workgroup::prepared::PreparedDesc;
 import pecania::workgroup::pair::pair_current;
-import pecania::workgroup::boolean::{BooleanReport,VALID,corner};
-import pecania::workgroup::verify_split::piece_face;
+import pecania::workgroup::construction::{BooleanReport, VALID};
+import pecania::workgroup::boolean::corner;
+import pecania::workgroup::fragment::piece_face;
 import pecania::workgroup::split_face::FaceSplit;
 import pecania::workgroup::layout::attribute_rows_fit;
 

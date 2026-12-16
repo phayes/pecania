@@ -7,7 +7,7 @@ import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_max_u32,reduce_max_
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import nibe_gpu::geom::box::box_overlaps_3d_f32;
 import super::layout::INVALID;
-import super::projection::Surface;
+import super::source::Surface;
 import super::contact::{grid_face,face_axis,face_units};
 import super::prepared::triangle_bounds;
 import super::orientation::{crosses_probe,axis_box};

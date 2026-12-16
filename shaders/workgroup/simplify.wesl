@@ -30,7 +30,7 @@ import super::contract::{
     finish_collapses, apply_collapses, publish_collapses,
 };
 import super::retire::source_row;
-import super::smooth::{VertexReport, positions_ready};
+import super::positions::{VertexReport, positions_ready};
 import super::endpoint::{
     Cluster, endpoint, add_incident_face, valid_cluster, preserves_orientation,
     merge_endpoints, endpoint_cost, MAX_SAMPLES, MAX_WEIGHT,

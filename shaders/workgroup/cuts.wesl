@@ -14,7 +14,7 @@ import super::direct_eligibility::segment;
 import super::direct_eligibility::count_segment;
 @if(bench_narrow_stats)
 import super::local_span::visit;
-import super::projection::Surface;
+import super::source::Surface;
 @if(one_shot || bench_cache_rounding)
 import super::rational::rounded_point;
 @if(bench_cache_projection)

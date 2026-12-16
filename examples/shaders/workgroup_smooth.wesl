@@ -3,9 +3,12 @@
 // source, destination and both report arrays between steps.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import pecania::workgroup::layout::mesh_desc_checked_rows;
+import pecania::workgroup::positions::{
+    VertexReport, POSITIONS_READY, normals_match, position_slot, mark_written,
+};
+import pecania::workgroup::positions::finish_positions;
 import pecania::workgroup::smooth::{
-    VertexReport, POSITIONS_READY, smooth_mesh, vertex_normals, normals_match,
-    laplacian, tangential, begin_step, smooth_vertex, finish_step, position_slot, mark_written,
+    smooth_mesh, vertex_normals, laplacian, tangential, begin_step, smooth_vertex,
 };
 
 @group(0) @binding(0) var<storage, read> mesh: array<u32>;
@@ -60,9 +63,9 @@ fn capped(p: vec4f, next: vec4f) -> vec4f {
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn capped_step(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let step = begin_step(&mesh, group.x, &source, &positions, &destination, &reports, &locked, laplacian(0.5));
-    let d = step.desc;
+    let d = step.vertices.desc;
     var failed = 0u;
-    if step.status == POSITIONS_READY {
+    if step.vertices.status == POSITIONS_READY {
         for (var v = ctx.index; v < d.vertex_count; v += WORKGROUP_SIZE) {
             let row = smooth_vertex(&mesh, step, &source, &locked, v, limit);
             if !row.ok {
@@ -73,7 +76,7 @@ fn capped_step(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
             destination[i] = capped(source[i], row.value);
         }
     }
-    finish_step(step, failed, &reports, ctx);
+    finish_positions(step.vertices, failed, &reports, ctx);
 }
 
 @compute @workgroup_size(WORKGROUP_SIZE)

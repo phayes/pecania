@@ -7,11 +7,12 @@ import super::layout::{MeshWords, MeshDesc, INVALID, edge_faces, attribute_rows_
 import super::query::{
     face_corners, vertex_fan_begin, vertex_fan_next, VERTEX_FAN_DONE, VERTEX_FAN_WALKING,
 };
-import super::smooth::{
-    Positions, Reports, ReportsOut, Locks, ValuesOut, VertexReport, VertexStep, Rule,
-    POSITIONS_READY, VERTEX_REFUSED, VERTEX_STALE_FEATURES, positions_ready,
-    begin_vertices, vertex_result, begin_step, apply_step,
+import super::positions::{
+    Positions, Reports, ReportsOut, Locks, ValuesOut, VertexReport, POSITIONS_READY,
+    VERTEX_REFUSED, VERTEX_STALE_FEATURES, positions_ready,
 };
+import super::positions::{VertexStep, begin_vertices, vertex_result};
+import super::smooth::{Rule, begin_step, apply_step};
 
 public const BOUNDARY = 1u;
 public const CREASE = 2u;
@@ -192,9 +193,9 @@ public fn smooth_frozen(mesh: MeshWords, m: u32, source: Positions, reports: Rep
                         output: ValuesOut, marks: Locks, analysis: Analyses,
                         rule: Rule, limit: u32, out: ReportsOut, ctx: WorkgroupContext) {
     var step = begin_step(mesh, m, source, reports, output, out, marks, rule);
-    if step.status == POSITIONS_READY {
-        if m >= arrayLength(analysis) || !frozen_locks_ready(step.desc, (*analysis)[m]) {
-            step.status = VERTEX_STALE_FEATURES;
+    if step.vertices.status == POSITIONS_READY {
+        if m >= arrayLength(analysis) || !frozen_locks_ready(step.vertices.desc, (*analysis)[m]) {
+            step.vertices.status = VERTEX_STALE_FEATURES;
         }
     }
     apply_step(mesh, step, source, output, marks, limit, out, ctx);

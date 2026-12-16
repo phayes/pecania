@@ -3,13 +3,11 @@
 import nibe_gpu::spatial::bvh::{Bvh, BvhNode, bvh_node_count, bvh_nearest, bvh_nearest_step, bvh_nearest_accept};
 import nibe_gpu::geom::box::Box_3d_f32;
 import super::layout::{INVALID, MeshDesc, attribute_rows_fit};
-import super::smooth::{VertexReport, positions_ready};
+import super::positions::{VertexReport, positions_ready};
 import super::triangle::point_supported;
 import super::surface::{SurfaceReport, surface_status};
-import super::projection::{
-    Surface, SourceTriangle, project_point, project_triangle,
-    HIT, EMPTY, BAD_INPUT, RESOURCE,
-};
+import super::source::{Surface, SourceTriangle, HIT, EMPTY, BAD_INPUT, RESOURCE};
+import super::projection::{project_point, project_triangle};
 
 public const SNAPSHOT = 1u;
 public const FEATURES = 2u;

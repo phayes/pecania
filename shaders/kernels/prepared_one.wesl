@@ -2,15 +2,15 @@ public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::spatial::bvh::BvhNode;
 import super::super::workgroup::prepared::{PreparedDesc,FaceFeatures};
-import super::super::workgroup::projection::SourceTriangle;
+import super::super::workgroup::source::SourceTriangle;
 import super::super::workgroup::solid::SolidReport;
-import super::super::workgroup::pair::PairJob;
+import super::super::workgroup::pair_job::PairJob;
 import super::super::workgroup::candidates::PairLimits;
 import super::super::workgroup::intersection::TriangleCut;
 import super::super::workgroup::split_face::FaceSplit;
-import super::super::workgroup::verify_split::Neighbors;
+import super::super::workgroup::fragment::Neighbors;
 import super::super::workgroup::selection::Selection;
-import super::super::workgroup::boolean::BooleanReport;
+import super::super::workgroup::construction::BooleanReport;
 @if(!optional_weights)
 import super::super::workgroup::fusion::mesh_boolean_one;
 @if(optional_weights)

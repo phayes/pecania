@@ -3,11 +3,11 @@
 // a successful empty result, even if the producer also wrote zero counts.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import super::super::workgroup::boolean::{BooleanReport,mesh_ready};
+import super::super::workgroup::construction::{BooleanReport,mesh_ready};
 import super::super::workgroup::layout::{mesh_desc_checked_rows,attribute_rows_fit};
 import super::super::workgroup::build::{BuildReport,BUILD_OK};
 import super::super::workgroup::checks::{MeshCheckReport,passed};
-import super::super::workgroup::smooth::{VertexReport,position_result,POSITIONS_READY,VERTEX_REFUSED};
+import super::super::workgroup::positions::{VertexReport,position_result,POSITIONS_READY,VERTEX_REFUSED};
 
 struct Source {
     constructed: u32,
@@ -44,7 +44,7 @@ fn accepted(i:u32, vertices:u32, faces:u32, revision:u32) -> bool {
 }
 
 @compute @workgroup_size(WORKGROUP_SIZE)
-fn prepared_publish_indexed(ctx:WorkgroupContext, @builtin(workgroup_id) group:vec3u) {
+fn publish_indexed(ctx:WorkgroupContext, @builtin(workgroup_id) group:vec3u) {
     let i=group.x;
     if ctx.index!=0u || i>=arrayLength(&reports) { return; }
     let checked=mesh_desc_checked_rows(&mesh,i);

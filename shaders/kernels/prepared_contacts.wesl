@@ -1,7 +1,7 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import super::super::workgroup::prepared::{PreparedDesc,FaceFeatures};
-import super::super::workgroup::projection::SourceTriangle;
+import super::super::workgroup::source::SourceTriangle;
 import super::super::workgroup::self_contact::{ContactReport,ContactBudget,self_contacts};
 import nibe_gpu::spatial::bvh::BvhNode;
 

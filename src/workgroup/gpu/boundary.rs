@@ -1,5 +1,5 @@
 //! Oriented links on every boundary of each mesh.
-use super::{BoundaryReport, GpuBatch, Operation, ReportPass, ReportReadback, SetupError};
+use super::{BoundaryReport, GpuBatch, Kernel, ReportPass, ReportReadback, SetupError};
 use crate::workgroup::BoundaryLink;
 
 /// Prepared query over validated topology. No geometry is required.
@@ -41,12 +41,8 @@ impl GpuBatch {
     /// per vertex of capacity, one for output and one for temporary storage.
     /// Reuse after edits to the same allocation. Discard after relocation.
     pub fn boundary_loops(&self) -> Result<BoundaryPass, SetupError> {
-        let (pass, links) = self.vertex_query(
-            Operation::Boundaries,
-            &self.scratch.defaults.boundaries,
-            "boundary links",
-            BoundaryLink::BYTES,
-        )?;
+        let (pass, links) =
+            self.vertex_query(Kernel::Boundaries, "boundary links", BoundaryLink::BYTES)?;
         Ok(BoundaryPass { pass, links })
     }
 }

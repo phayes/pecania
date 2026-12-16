@@ -3,7 +3,7 @@ public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import super::super::workgroup::remeshing::{Request, Job, start_remeshing, BAD_INPUT, RESOURCE};
 import super::super::workgroup::layout::{mesh_desc_checked_rows, set_mesh_revision};
-import super::super::workgroup::smooth::VertexReport;
+import super::super::workgroup::positions::VertexReport;
 import super::super::workgroup::surface::SurfaceReport;
 import super::super::workgroup::validate::ValidationReport;
 

@@ -2,7 +2,7 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import super::super::workgroup::remeshing::{Job, RemeshingReport, finish_remeshing, RESOURCE};
-import super::super::workgroup::smooth::VertexReport;
+import super::super::workgroup::positions::VertexReport;
 
 @group(0) @binding(0) var<storage,read> mesh: array<u32>;
 @group(0) @binding(1) var<storage,read> jobs: array<Job>;

@@ -4,7 +4,7 @@
 import pecania::workgroup::prepared::{
     PreparedDesc, FaceFeatures, PointJob, nearest, normal_area, feature_mask,
 };
-import pecania::workgroup::projection::{SourceTriangle,HIT};
+import pecania::workgroup::source::{SourceTriangle,HIT};
 import pecania::workgroup::solid::SolidReport;
 import pecania::workgroup::signed_distance::{
     DistanceJob, DistanceHit, signed_distance, INSIDE, OUTSIDE, UNRESOLVED,

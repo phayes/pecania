@@ -1,7 +1,8 @@
 // One ordered pair of prepared operands in a common frame.
 // The owning allocation must be the same across all passes.
+import super::pair_job::PairJob;
 import super::prepared::{PreparedDesc,Prepared};
-import super::projection::{HIT,EMPTY};
+import super::source::{HIT,EMPTY};
 import super::solid::{SolidReport,solid_matches,NO_FACES};
 
 public const CANDIDATES = 1u;
@@ -12,11 +13,6 @@ public const LIMIT = 5u;
 public const CAPACITY = 6u;
 public const RANGE = 7u;
 public const RESOURCE = 8u;
-
-public struct PairJob {
-    a: u32, b: u32,
-    epoch_a: u32, epoch_b: u32,
-}
 
 public struct PairReport {
     job: PairJob,

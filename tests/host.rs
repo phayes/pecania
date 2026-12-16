@@ -223,3 +223,68 @@ fn preflight_checks_the_actual_binding_and_dispatch_limits() {
         })
     ));
 }
+
+#[test]
+fn seam_and_cleanup_wire_records_keep_their_field_order() {
+    use pecania::workgroup::gpu::{CleanupReport, SeamReport, SeamStatus};
+    let wire = |words: [u32; 16]| words.map(u32::to_le_bytes).as_flattened().to_vec();
+    let seam = wire([
+        7, 31, 12, 15, 10, 13, 19, 9, 2, 1, 6, 23, 0x3f000000, 3, 4, 0,
+    ]);
+    assert_eq!(
+        SeamReport::from_bytes(&seam),
+        Some(SeamReport {
+            status: SeamStatus::Contact,
+            candidates: 31,
+            faces: [12, 15],
+            retained: [10, 13],
+            contacts: 19,
+            paired: 9,
+            short_collapses: 2,
+            simplifications: 1,
+            changed_faces: 6,
+            contact_checks: 23,
+            max_move: 0.5,
+            inserted: 3,
+            attribute_vetoes: 4,
+        })
+    );
+    let cleanup = wire([
+        44,
+        30,
+        17,
+        13,
+        0,
+        u32::MAX,
+        6,
+        15,
+        7,
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        0x3e800000,
+    ]);
+    assert_eq!(
+        CleanupReport::from_bytes(&cleanup),
+        Some(CleanupReport {
+            input_faces: 44,
+            input_vertices: 30,
+            cut_edges: 17,
+            new_edges: 13,
+            unmatched: 0,
+            first_unmatched: u32::MAX,
+            locked: 6,
+            attempted: 15,
+            below_spacing: 7,
+            short_collapses: 1,
+            simplifications: 2,
+            geometry_rejections: 3,
+            attribute_rejections: 4,
+            conflicts: 5,
+            max_move: 0.25,
+        })
+    );
+}

@@ -7,7 +7,7 @@ import super::team_slots::{lookup,PENDING,SLOTS,next_task};
 import super::split_face::{FaceSplit,SPLIT_OK};
 import super::arrangement::PIECES;
 import super::turn_filter::certified_turn;
-import super::projection::{source_triangle,HIT};
+import super::source::{source_triangle,HIT};
 import super::contact::{face_units,grid_coordinates,planar};
 import nibe_gpu::geom::predicates::orient2d_grid;
 

@@ -1,7 +1,7 @@
 // An application consuming the Rust pass and its refreshed normals.
 // Link with mesh_read_only. Dispatch one invocation per mesh.
 import pecania::workgroup::layout::mesh_desc_checked_rows;
-import pecania::workgroup::smooth::{VertexReport, normals_match};
+import pecania::workgroup::positions::{VertexReport, normals_match};
 import pecania::workgroup::simplify::{SimplificationReport, simplification_matches};
 
 @group(0) @binding(0) var<storage,read> mesh: array<u32>;

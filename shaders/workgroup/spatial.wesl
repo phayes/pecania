@@ -9,7 +9,7 @@ import nibe_gpu::spatial::bvh::{
 };
 import super::layout::{INVALID};
 import super::prepared::{Prepared, PreparedDesc, Nodes, INDEX, prepared_status, triangle_bounds, projection_bounds};
-import super::projection::{Surface, HIT, EMPTY, RESOURCE, BAD_INPUT};
+import super::source::{Surface, HIT, EMPTY, RESOURCE, BAD_INPUT};
 import super::triangle::point_supported;
 
 // Call after prepared_status(..., INDEX, ...) reports HIT or EMPTY.

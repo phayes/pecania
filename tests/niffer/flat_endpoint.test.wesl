@@ -1,5 +1,5 @@
 import pecania::workgroup::layout::{MeshDesc, INVALID};
-import pecania::workgroup::smooth::{VertexReport, POSITIONS_READY};
+import pecania::workgroup::positions::{VertexReport, POSITIONS_READY};
 import pecania::workgroup::simplify::{
     SimplificationReport, simplification_matches,
     simplification, concurrent, simplified, simplification_words,

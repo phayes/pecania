@@ -7,10 +7,11 @@ import super::super::workgroup::edit_guards::{Options,within_travel,aligned,sign
 import super::super::workgroup::cleanup::{Row,CleanupReport,following,previous,CUT,NEW,OPEN,SHORT,SIMPLIFY};
 import super::super::workgroup::layout::INVALID;
 import super::super::workgroup::split_face::{FaceSplit,Corner,corner_key};
-import super::super::workgroup::verify_split::{piece_face,piece_local,REVERSED};
+import super::super::workgroup::fragment::{piece_face,piece_local,REVERSED};
 import super::super::workgroup::cuts::EDGE_ID;
-import super::super::workgroup::projection::{source_triangle,SourceTriangle};
-import super::super::workgroup::boolean::{BooleanReport,corner,INDEXED};
+import super::super::workgroup::source::{source_triangle,SourceTriangle};
+import super::super::workgroup::construction::{BooleanReport, INDEXED};
+import super::super::workgroup::boolean::corner;
 import super::super::workgroup::selection::SPLIT;
 
 @group(0) @binding(0) var<storage,read> prior: array<BooleanReport>;

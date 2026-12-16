@@ -3,7 +3,7 @@
 import pecania::workgroup::chord_probe::{capture_slot,captures};
 @if(bench_repair_capture)
 import pecania::workgroup::repair_probe::{capture_slot,captures};
-import pecania::workgroup::projection::SourceTriangle;
+import pecania::workgroup::source::SourceTriangle;
 import pecania::workgroup::prepared::FaceFeatures;
 import pecania::workgroup::intersection::TriangleCut;
 import pecania::workgroup::pair::PairReport;

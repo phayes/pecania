@@ -4,7 +4,7 @@
 // cleanup. Any ambiguity or budget failure invalidates this selection.
 import nibe_gpu::spatial::bvh::{bvh_overlap,bvh_overlap_step,bvh_node_count};
 import super::prepared::{PreparedDesc,Nodes};
-import super::projection::{SourceTriangle,HIT,Surface};
+import super::source::{SourceTriangle,HIT,Surface};
 import super::contact::{grid_face,face_units,face_axis};
 import super::orientation::{crosses_probe,axis_box};
 import super::classification::{INSIDE,OUTSIDE};

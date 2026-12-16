@@ -1,4 +1,4 @@
-import pecania::workgroup::projection::source_triangle;
+import pecania::workgroup::source::source_triangle;
 @if(bench_narrow)
 import pecania::workgroup::local_span::{orient,local};
 @if(bench_narrow)

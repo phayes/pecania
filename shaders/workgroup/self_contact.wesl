@@ -7,7 +7,7 @@ import nibe_gpu::spatial::bvh::{bvh_node_count,bvh_overlap,bvh_overlap_step};
 import nibe_gpu::geom::box::box_overlaps_3d_f32;
 import super::layout::{INVALID,attribute_rows_fit};
 import super::prepared::{FaceFeatures,Prepared,PreparedDesc,Nodes,SNAPSHOT,FEATURES,INDEX,prepared_status,triangle_bounds};
-import super::projection::{HIT,EMPTY,Surface};
+import super::source::{HIT,EMPTY,Surface};
 import super::contact::{triangle_contact,CONTACT,COPLANAR_CONTACT,UNRESOLVED};
 
 public const CHECKED = 1u;

@@ -14,8 +14,9 @@ import workgroup::arena::allocation_ok;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32};
 import super::layout::{INVALID,attribute_rows_fit};
 import super::prepared::{Prepared,FaceFeatures};
-import super::projection::Surface;
-import super::pair::{PairJob,PairReport,Reports,Candidates,pair_current,INTERSECTIONS};
+import super::source::Surface;
+import super::pair_job::PairJob;
+import super::pair::{PairReport, Reports, Candidates, pair_current, INTERSECTIONS};
 import super::cuts::Cuts;
 @if(bench_team_ears)
 import super::team_slots::{begin,identify,submitted,lookup,PENDING};

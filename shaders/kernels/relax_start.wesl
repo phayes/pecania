@@ -1,9 +1,8 @@
 // Link with mesh_read_only. Dispatch one linear workgroup per mesh.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import super::super::workgroup::smooth::{
-    VertexReport, begin_normals, POSITIONS_READY, VERTEX_STALE_FEATURES,
-};
+import super::super::workgroup::positions::{VertexReport, POSITIONS_READY, VERTEX_STALE_FEATURES};
+import super::super::workgroup::positions::begin_field;
 import super::super::workgroup::analysis::{AnalysisReport, frozen_locks_ready};
 import super::super::workgroup::relax::{Goal, RelaxationReport, start_relaxation};
 
@@ -23,7 +22,7 @@ struct Params {
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn start(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let m = group.x;
-    var step = begin_normals(&mesh, m, &source, &reports, &even, &out);
+    var step = begin_field(&mesh, m, &source, &reports, &even, &out);
     if params.frozen != 0u && step.status == POSITIONS_READY {
         if m >= arrayLength(&analysis) || !frozen_locks_ready(step.desc, analysis[m]) {
             step.status = VERTEX_STALE_FEATURES;

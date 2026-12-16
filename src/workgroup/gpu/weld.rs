@@ -1,4 +1,6 @@
-use super::{Input, ReportPass, ReportReadback, SetupError, Stage, input, params, storage};
+use super::{
+    DEFAULT_LANES, Input, Kernel, ReportPass, ReportReadback, SetupError, input, params, storage,
+};
 use crate::workgroup::{
     WeldBy, WeldReport,
     gpu::{Runtime, binding},
@@ -34,7 +36,7 @@ impl Runtime {
         let unique = storage(device, "unique vertices", 16 * n);
         let remap = storage(device, "old to new", 4 * n);
         let source = storage(device, "new to old", 4 * n);
-        let pass = Stage::Weld.kernel(&self.0)?.bind_rows(
+        let pass = self.0.pipeline(Kernel::Weld, DEFAULT_LANES)?.bind_rows(
             1,
             1,
             [

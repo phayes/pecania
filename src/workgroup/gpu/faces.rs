@@ -1,6 +1,6 @@
 use super::{
-    BatchLayout, FaceReport, GpuBatch, Input, Operation, ReportKernel, ReportPass, SetupError,
-    bytes, groups, storage_limit,
+    BatchLayout, FaceReport, GpuBatch, Input, Kernel, Pipeline, ReportPass, SetupError, bytes,
+    groups, storage_limit,
 };
 use crate::workgroup::FaceGeometry;
 
@@ -16,8 +16,8 @@ use crate::workgroup::FaceGeometry;
 /// reads topology without changing it. Use the output in later passes.
 #[derive(Debug)]
 pub struct FaceQuery {
-    direct: ReportKernel,
-    striped: Option<ReportKernel>,
+    direct: Pipeline,
+    striped: Option<Pipeline>,
     lanes: u32,
     extra: u32,
 }
@@ -28,18 +28,18 @@ pub type FacePass = ReportPass<FaceReport>;
 
 impl FaceQuery {
     /// Linked `pecania::kernels::faces` shader. Entries `by_mesh` and `by_job`.
-    pub const WGSL: &'static str = include_str!(concat!(env!("OUT_DIR"), "/flat_faces.wgsl"));
+    pub const WGSL: &'static str = Kernel::Faces.source();
 
     /// Build pipelines for this device and linear workgroup size.
     /// One group per mesh suffices on devices with four storage bindings.
     pub fn new(device: &wgpu::Device, lanes: u32) -> Result<Self, SetupError> {
-        let direct = ReportKernel::new(device, Operation::Faces, lanes)?;
+        let direct = Pipeline::new(device, Kernel::Faces, lanes)?;
         let limits = device.limits();
         let striped = if limits.max_storage_buffers_per_shader_stage >= 5
             && limits.max_bindings_per_bind_group >= 5
             && limits.max_non_sampler_bindings >= 5
         {
-            Some(ReportKernel::new(device, Operation::FaceJobs, lanes)?)
+            Some(Pipeline::new(device, Kernel::FaceJobs, lanes)?)
         } else {
             None
         };

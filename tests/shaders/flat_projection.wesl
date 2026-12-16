@@ -1,8 +1,7 @@
 // One independent lane per source triangle or sample. Bind the prepared
 // buffer for reading in a later dispatch only.
-import pecania::workgroup::projection::{
-    SourceTriangle, Projection, source_triangle, project_point,
-};
+import pecania::workgroup::source::{SourceTriangle, source_triangle};
+import pecania::workgroup::projection::{Projection, project_point};
 
 @group(0) @binding(0) var<storage, read> corners: array<vec4f>;
 @group(0) @binding(1) var<storage, read_write> prepared: array<SourceTriangle>;

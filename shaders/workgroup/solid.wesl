@@ -7,7 +7,7 @@ import nibe_gpu::collectives::reduce::{reduce_sum_u32, reduce_min_u32};
 import super::layout::INVALID;
 import super::inspection::{InspectionReport, INSPECTION_READY};
 import super::self_contact::{ContactReport,ContactBudget,contact_free,CHECKED,BUDGET,TOO_MANY};
-import super::projection::{Surface,HIT,EMPTY};
+import super::source::{Surface,HIT,EMPTY};
 import super::prepared::{Prepared,PreparedDesc,Nodes,prepared_status,FEATURES,INDEX,SNAPSHOT};
 import super::orientation::{check_normal,REVERSED,AMBIGUOUS,LIMIT,FAULT};
 

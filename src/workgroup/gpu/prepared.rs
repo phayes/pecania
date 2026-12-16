@@ -1,22 +1,19 @@
 //! Immutable snapshot, optional source identities and a Nibe index.
 mod boolean;
-mod checks;
-pub use checks::Imported;
+mod indexed;
+use super::{Imported, IndexedMesh, input};
+pub use indexed::IndexedPreparation;
 mod cleanup;
 pub use cleanup::{BooleanAttributes, BooleanCleanup, BooleanEdits, CleanupReport};
 mod compose;
 pub use compose::{BlendPass, ClosedFields, ClosingPass, ComposedFields, SampledFields};
 mod field;
-mod weld;
-pub use boolean::{
-    BooleanPass, BooleanSource, CheckedMesh, IndexedMesh, IndexedPreparation, SolidPreparation,
-};
+pub use boolean::{BooleanPass, BooleanSource, CheckedMesh, SolidPreparation};
 pub use field::{FieldOutput, FieldPass};
-pub use weld::WeldPass;
 mod solid;
 use super::{
-    BatchLayout, DEFAULT_LANES, Defaults, GpuBatch, Input, Operation, Positions, ReferenceSurface,
-    ReportKernel, ReportPass, ReportReadback, SetupError, require, smooth::params, storage,
+    BatchLayout, DEFAULT_LANES, Defaults, GpuBatch, Input, Kernel as Stage, Pipeline, Positions,
+    ReferenceSurface, ReportPass, ReportReadback, SetupError, params, require, storage,
     storage_limit,
 };
 use crate::workgroup::{
@@ -29,133 +26,24 @@ pub use pair::{
 pub use solid::{PreparedGeometry, PreparedSolid};
 use std::sync::Arc;
 
-#[derive(Clone, Copy, Debug)]
-pub(super) enum Stage {
-    Begin,
-    Gather,
-    Plan,
-    Fit,
-    Nearest,
-    Raycast,
-    Overlaps,
-    Contacts,
-    Solid,
-    Distance,
-    Candidates,
-    One,
-    OneSubgroups,
-    Cuts,
-    Corefine,
-    Verify,
-    Classify,
-    Select,
-    Index,
-    Match,
-    Zip,
-    Resolve,
-    Cleanup,
-    Repack,
-    Certify,
-    PublishIndexed,
-    XorCaptures,
-    XorChecks,
-    MeshChecks,
-    Weld,
-    Extract,
-    ExtractDevice,
-    CheckField,
-    Compose,
-    Close,
-    Rebase,
-}
-pub(super) const STAGE_COUNT: usize = Stage::Rebase as usize + 1;
-
-use super::defaults::Pipeline;
 use crate::workgroup::SplitLayout;
-
-#[derive(Debug, Default)]
-pub(super) struct SplitKernels {
-    linked: [[Pipeline<ReportKernel>; 2]; 2],
-    deferred: [[Pipeline<ReportKernel>; 3]; 2],
-    single: [Pipeline<ReportKernel>; 2],
-    // [layout][ordinary or single-job width]. Pipelines are lazy.
-    ranked: [[Pipeline<ReportKernel>; 2]; 2],
-    first: Pipeline<ReportKernel>,
-    retry: Pipeline<ReportKernel>,
-    one_wide: Pipeline<ReportKernel>,
-    corefine: Pipeline<ReportKernel>,
-    verify: Pipeline<ReportKernel>,
-    classify: Pipeline<ReportKernel>,
-    select: Pipeline<ReportKernel>,
-    index: Pipeline<ReportKernel>,
-    cleanup: Pipeline<ReportKernel>,
-}
-
-macro_rules! split_source {
-    ($name:literal) => {
-        include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_", $name, ".wgsl"))
-    };
-}
-
 mod pair;
 
-// One atomic head per bucket in verify_split.wesl.
-const LINK_INDEX_BYTES: u64 = 2048 * 4;
-
 impl Stage {
-    // Retain the same width and admission budgets on low-memory devices.
+    // Keep the ordinary width when the optional link index would not fit.
     fn has_link_index(self, limits: &wgpu::Limits) -> bool {
-        matches!(self, Self::Verify)
-            && Operation::Prepared(self).workgroup_bytes(self.lanes(limits)) + LINK_INDEX_BYTES
-                <= u64::from(limits.max_compute_workgroup_storage_size)
+        self == Self::Verify && Self::VerifyIncident.fits(limits, self.lanes(limits))
     }
 
-    fn link_kernel(
-        self,
-        defaults: &Defaults,
-        layout: SplitLayout,
-    ) -> Result<&ReportKernel, SetupError> {
-        let wide = layout == SplitLayout::Wide;
-        let local = self.has_link_index(&defaults.device.limits());
-        let src = match (self, wide) {
-            (Self::Verify, false) if local => split_source!("verify_incident"),
-            (Self::Verify, true) if local => split_source!("verify_incident_wide"),
-            (Self::Verify, false) => split_source!("verify_linked"),
-            (Self::Verify, true) => split_source!("verify_linked_wide"),
-            (Self::Classify, false) => split_source!("classify_linked"),
-            (Self::Classify, true) => split_source!("classify_linked_wide"),
+    fn link_kernel(self, defaults: &Defaults, layout: SplitLayout) -> Result<Pipeline, SetupError> {
+        let limits = defaults.device.limits();
+        let stage = match self {
+            Self::Verify if self.has_link_index(&limits) => Self::VerifyIncident,
+            Self::Verify => Self::VerifyLinked,
+            Self::Classify => Self::ClassifyLinked,
             _ => unreachable!(),
         };
-        let cell = &defaults.split_variants.linked[usize::from(wide)]
-            [usize::from(matches!(self, Self::Classify))];
-        if local {
-            return self.indexed_links(defaults, cell, src);
-        }
-        self.specialize(defaults, cell, src)
-    }
-
-    fn indexed_links<'a>(
-        self,
-        defaults: &Defaults,
-        cell: &'a Pipeline<ReportKernel>,
-        source: &str,
-    ) -> Result<&'a ReportKernel, SetupError> {
-        let device = &defaults.device;
-        let lanes = self.lanes(&device.limits());
-        let op = Operation::Prepared(self);
-        cell.get_or_init(|| {
-            ReportKernel::with_layout(
-                device,
-                op,
-                lanes,
-                source,
-                &[],
-                op.slots(),
-                op.workgroup_bytes(lanes) + LINK_INDEX_BYTES,
-            )
-        })
-        .as_ref()
-        .map_err(Clone::clone)
+        defaults.pipeline(stage.for_layout(layout), self.lanes(&limits))
     }
 
     fn split_for_jobs(
@@ -165,99 +53,65 @@ impl Stage {
         jobs: u32,
         capacity: u32,
         triangulation: BooleanTriangulation,
-    ) -> Result<&ReportKernel, SetupError> {
-        let cache = &defaults.split_variants;
+    ) -> Result<Pipeline, SetupError> {
         let limits = defaults.device.limits();
-        let single = self.single_width(&limits, jobs, capacity);
-        if triangulation == BooleanTriangulation::Ranked {
-            let wide = layout == SplitLayout::Wide;
-            let source = if wide {
-                split_source!("corefine_ranked_wide")
-            } else {
-                split_source!("corefine_ranked")
-            };
-            let cell = &cache.ranked[usize::from(wide)][usize::from(single)];
-            let lanes = if single {
-                256
-            } else {
-                self.deferred_lanes(&limits)
-            };
-            return self.specialize_at(defaults, cell, source, lanes);
-        }
-        if single {
-            let wide = layout == SplitLayout::Wide;
-            let source = if wide {
-                split_source!("corefine_deferred_wide")
-            } else {
-                split_source!("corefine_deferred")
-            };
-            return self.specialize_at(defaults, &cache.single[usize::from(wide)], source, 256);
-        }
-        self.deferred_kernel(defaults, layout)
+        let stage = if triangulation == BooleanTriangulation::Ranked {
+            Self::CorefineRanked
+        } else {
+            Self::CorefineDeferred
+        };
+        let width = if self.single_width(&limits, jobs, capacity) {
+            256
+        } else {
+            self.deferred_lanes(&limits)
+        };
+        defaults.pipeline(stage.for_layout(layout), width)
     }
 
-    // Extra lanes cut the second round on large single jobs. Batches
-    // keep 128 to allow more pairs to run concurrently. Face capacity
-    // is a host-side upper bound, so no device counts are read back.
     fn single_width(self, limits: &wgpu::Limits, jobs: u32, capacity: u32) -> bool {
-        jobs == 1 && capacity > 128 && self.fits(limits, 256, 0)
+        jobs == 1 && capacity > 128 && self.fits(limits, 256)
     }
 
     fn deferred_kernel(
         self,
         defaults: &Defaults,
         layout: SplitLayout,
-    ) -> Result<&ReportKernel, SetupError> {
-        let wide = layout == SplitLayout::Wide;
-        let cells = &defaults.split_variants.deferred[usize::from(wide)];
-        if self.has_link_index(&defaults.device.limits()) {
-            let src = if wide {
-                split_source!("verify_sweep_wide")
-            } else {
-                split_source!("verify_sweep")
-            };
-            return self.indexed_links(defaults, &cells[1], src);
-        }
-        let (id, source) = match self {
-            Self::Corefine => (
-                0,
-                if wide {
-                    split_source!("corefine_deferred_wide")
-                } else {
-                    split_source!("corefine_deferred")
-                },
-            ),
-            Self::Verify => (
-                1,
-                if wide {
-                    split_source!("verify_deferred_wide")
-                } else {
-                    split_source!("verify_deferred")
-                },
-            ),
-            Self::Classify => (
-                2,
-                if wide {
-                    split_source!("classify_deferred_wide")
-                } else {
-                    split_source!("classify_deferred")
-                },
-            ),
-            _ => unreachable!("only stages consuming intermediate geometry"),
+    ) -> Result<Pipeline, SetupError> {
+        let limits = defaults.device.limits();
+        let stage = match self {
+            Self::Verify if self.has_link_index(&limits) => Self::VerifySweep,
+            Self::Verify => Self::VerifyDeferred,
+            Self::Classify => Self::ClassifyDeferred,
+            _ => unreachable!(),
         };
-        self.specialize_at(
-            defaults,
-            &cells[id],
-            source,
-            self.deferred_lanes(&defaults.device.limits()),
-        )
+        defaults.pipeline(stage.for_layout(layout), self.deferred_lanes(&limits))
     }
 
-    pub(super) fn wide_one_source(self) -> &'static str {
+    fn for_layout(self, layout: SplitLayout) -> Self {
+        if layout == SplitLayout::Compact {
+            return self;
+        }
         match self {
-            Self::One => split_source!("one_wide"),
-            Self::OneSubgroups => split_source!("one_wide_subgroups"),
-            _ => unreachable!("only one-shot stages use wide one-shot shaders"),
+            Self::One => Self::OneWide,
+            Self::OneSubgroups => Self::OneWideSubgroups,
+            Self::Corefine => Self::CorefineWide,
+            Self::CorefineRanked => Self::CorefineRankedWide,
+            Self::CorefineDeferred => Self::CorefineDeferredWide,
+            Self::Verify => Self::VerifyWide,
+            Self::VerifyIndexed => Self::VerifyIndexedWide,
+            Self::VerifyReuse => Self::VerifyReuseWide,
+            Self::VerifyReuseDeferred => Self::VerifyReuseDeferredWide,
+            Self::VerifyLinked => Self::VerifyLinkedWide,
+            Self::VerifyIncident => Self::VerifyIncidentWide,
+            Self::VerifySweep => Self::VerifySweepWide,
+            Self::VerifyDeferred => Self::VerifyDeferredWide,
+            Self::Classify => Self::ClassifyWide,
+            Self::ClassifyLinked => Self::ClassifyLinkedWide,
+            Self::ClassifyDeferred => Self::ClassifyDeferredWide,
+            Self::Select => Self::SelectWide,
+            Self::Index => Self::IndexWide,
+            Self::Cleanup => Self::CleanupWide,
+            _ => unreachable!("only split consumers vary with layout"),
         }
     }
 
@@ -265,209 +119,37 @@ impl Stage {
         self,
         defaults: &Defaults,
         layout: SplitLayout,
-    ) -> Result<&ReportKernel, SetupError> {
-        if layout == SplitLayout::Compact {
-            return self.kernel(defaults);
-        }
-        let cache = &defaults.split_variants;
-        let (cell, source) = match self {
-            Self::One | Self::OneSubgroups => (&cache.one_wide, self.wide_one_source()),
-            Self::Corefine => (&cache.corefine, split_source!("corefine_wide")),
-            Self::Verify => (&cache.verify, split_source!("verify_wide")),
-            Self::Classify => (&cache.classify, split_source!("classify_wide")),
-            Self::Select => (&cache.select, split_source!("select_wide")),
-            Self::Index => (&cache.index, split_source!("index_wide")),
-            Self::Cleanup => (&cache.cleanup, split_source!("cleanup_wide")),
-            _ => unreachable!("only split consumers vary with layout"),
-        };
-        self.specialize(defaults, cell, source)
-    }
-
-    fn specialize<'a>(
-        self,
-        defaults: &Defaults,
-        cell: &'a Pipeline<ReportKernel>,
-        source: &str,
-    ) -> Result<&'a ReportKernel, SetupError> {
-        self.specialize_at(
-            defaults,
-            cell,
-            source,
+    ) -> Result<Pipeline, SetupError> {
+        defaults.pipeline(
+            self.for_layout(layout),
             self.lanes(&defaults.device.limits()),
         )
     }
 
-    fn specialize_at<'a>(
-        self,
-        defaults: &Defaults,
-        cell: &'a Pipeline<ReportKernel>,
-        source: &str,
-        lanes: u32,
-    ) -> Result<&'a ReportKernel, SetupError> {
-        cell.get_or_init(|| {
-            ReportKernel::specialized(
-                &defaults.device,
-                Operation::Prepared(self),
-                lanes,
-                source,
-                &[],
-            )
-        })
-        .as_ref()
-        .map_err(Clone::clone)
-    }
-
-    pub(super) fn entry(self) -> &'static str {
-        match self {
-            Self::Begin => "prepared_begin",
-            Self::Gather => "prepared_gather",
-            Self::Plan => "prepared_plan",
-            Self::Fit => "prepared_fit",
-            Self::Nearest => "prepared_nearest",
-            Self::Raycast => "prepared_raycast",
-            Self::Overlaps => "prepared_overlaps",
-            Self::Contacts => "prepared_contacts",
-            Self::Rebase => "prepared_rebase",
-            Self::Close => "prepared_close",
-            Self::Compose => "prepared_compose",
-            Self::CheckField => "prepared_check_field",
-            Self::Weld => "prepared_weld",
-            Self::Extract => "prepared_extract",
-            Self::ExtractDevice => "prepared_extract_device",
-            Self::Certify => "prepared_certify",
-            Self::PublishIndexed => "prepared_publish_indexed",
-            Self::XorCaptures => "prepared_xor_captures",
-            Self::XorChecks => "prepared_xor_checks",
-            Self::MeshChecks => "prepared_mesh_checks",
-            Self::Index => "prepared_index",
-            Self::Match => "prepared_match",
-            Self::Zip => "prepared_zip",
-            Self::Resolve => "prepared_resolve",
-            Self::Cleanup => "prepared_cleanup",
-            Self::Repack => "prepared_repack",
-            Self::Select => "prepared_select",
-            Self::Classify => "prepared_classify",
-            Self::Verify => "prepared_verify",
-            Self::Corefine => "prepared_corefine",
-            Self::Cuts => "prepared_cuts",
-            Self::One | Self::OneSubgroups => "prepared_one",
-            Self::Candidates => "prepared_candidates",
-            Self::Distance => "prepared_distance",
-            Self::Solid => "prepared_solid",
-        }
-    }
-    pub(super) fn source(self) -> &'static str {
-        match self {
-            Self::Solid => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_solid.wgsl")),
-            Self::Distance => {
-                include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_distance.wgsl"))
-            }
-            Self::One => split_source!("one"),
-            Self::OneSubgroups => split_source!("one_subgroups"),
-            Self::Candidates => {
-                include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_candidates.wgsl"))
-            }
-            Self::Cuts => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_cuts.wgsl")),
-            Self::Corefine => {
-                include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_corefine.wgsl"))
-            }
-            Self::Verify => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_verify.wgsl")),
-            Self::Classify => {
-                include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_classify.wgsl"))
-            }
-            Self::Select => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_select.wgsl")),
-            Self::Match => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_match.wgsl")),
-            Self::Zip => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_zip.wgsl")),
-            Self::Resolve => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_resolve.wgsl")),
-            Self::Cleanup => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_cleanup.wgsl")),
-            Self::Repack => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_repack.wgsl")),
-            Self::Index => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_index.wgsl")),
-            Self::PublishIndexed => split_source!("publish_indexed"),
-            Self::XorCaptures => split_source!("xor_captures"),
-            Self::XorChecks => split_source!("xor_checks"),
-            Self::MeshChecks => split_source!("mesh_checks"),
-            Self::Certify => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_certify.wgsl")),
-            Self::Weld => split_source!("weld"),
-            Self::ExtractDevice => split_source!("extract_device"),
-            Self::Extract => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_extract.wgsl")),
-            Self::CheckField => {
-                include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_check_field.wgsl"))
-            }
-            Self::Compose => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_compose.wgsl")),
-            Self::Close => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_close.wgsl")),
-            Self::Rebase => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_rebase.wgsl")),
-            Self::Begin => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_begin.wgsl")),
-            Self::Gather => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_gather.wgsl")),
-            Self::Plan => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_plan.wgsl")),
-            Self::Fit => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_fit.wgsl")),
-            Self::Nearest => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_nearest.wgsl")),
-            Self::Raycast => include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_raycast.wgsl")),
-            Self::Contacts => {
-                include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_contacts.wgsl"))
-            }
-            Self::Overlaps => {
-                include_str!(concat!(env!("OUT_DIR"), "/flat_prepared_overlaps.wgsl"))
-            }
-        }
-    }
-    pub(super) fn slots(self) -> u64 {
-        match self {
-            Self::Begin | Self::XorCaptures | Self::XorChecks => 1,
-            Self::Rebase => 2,
-            Self::Close => 5,
-            Self::Compose => 8,
-            Self::CheckField => 6,
-            Self::Weld | Self::Extract => 7,
-            Self::ExtractDevice => 8,
-            Self::Certify => 6,
-            Self::MeshChecks | Self::PublishIndexed => 7,
-            Self::Match => 8,
-            Self::Zip => 7,
-            Self::Resolve => 4,
-            Self::Index | Self::Cleanup | Self::Repack => 8,
-            Self::Select => 8,
-            Self::Classify => 8,
-            Self::Verify => 5,
-            Self::Corefine => 8,
-            Self::Cuts => 8,
-            Self::One | Self::OneSubgroups => 20,
-            Self::Candidates => 8,
-            Self::Distance => 7,
-            Self::Solid => 7,
-            Self::Gather => 7,
-            Self::Plan => 3,
-            Self::Fit => 5,
-            Self::Nearest | Self::Raycast | Self::Contacts => 6,
-            Self::Overlaps => 7,
-        }
-    }
     // Only the deferred splitter uses an active-face bitmap. A second
     // wave at 128 lanes improves large batches without the small-mesh
     // cost of 256 lanes. Keep the retry pair on its original schedule.
     fn deferred_lanes(self, limits: &wgpu::Limits) -> u32 {
-        if matches!(self, Self::Corefine) && self.fits(limits, 128, 0) {
+        if matches!(self, Self::Corefine) && self.fits(limits, 128) {
             return 128;
         }
         self.lanes(limits)
     }
 
-    fn fits(self, limits: &wgpu::Limits, width: u32, extra_bytes: u64) -> bool {
+    fn fits(self, limits: &wgpu::Limits, width: u32) -> bool {
         width <= limits.max_compute_workgroup_size_x
             && width <= limits.max_compute_invocations_per_workgroup
-            && Operation::Prepared(self).workgroup_bytes(width) + extra_bytes
-                <= u64::from(limits.max_compute_workgroup_storage_size)
+            && self.workgroup_bytes(width) <= u64::from(limits.max_compute_workgroup_storage_size)
     }
 
     fn lanes(self, limits: &wgpu::Limits) -> u32 {
-        self.lanes_reserving(limits, 0)
-    }
-
-    fn lanes_reserving(self, limits: &wgpu::Limits, extra_bytes: u64) -> u32 {
         if matches!(
             self,
             Self::Contacts
                 | Self::Solid
                 | Self::Verify
+                | Self::VerifyReuse
+                | Self::VerifyReuseDeferred
                 | Self::MeshChecks
                 | Self::Candidates
                 | Self::One
@@ -477,12 +159,12 @@ impl Stage {
                 | Self::Index
         ) {
             for width in [256, 128] {
-                if self.fits(limits, width, extra_bytes) {
+                if self.fits(limits, width) {
                     return width;
                 }
             }
         }
-        // ReportKernel validates the minimum width and scratch as well.
+        // Pipeline validates the minimum width and scratch as well.
         DEFAULT_LANES
     }
 
@@ -490,30 +172,12 @@ impl Stage {
         self,
         defaults: &Defaults,
         preferred: u32,
-    ) -> Result<&ReportKernel, SetupError> {
-        let stage = match self {
-            Self::Contacts => 0,
-            Self::Solid => 1,
-            _ => unreachable!(),
-        };
-        let width = preferred.min(self.lanes(&defaults.device.limits()));
-        if width == 256 {
-            return self.kernel(defaults);
-        }
-        defaults.narrow_validation[stage][usize::from(width == 128)]
-            .get_or_init(|| ReportKernel::new(&defaults.device, Operation::Prepared(self), width))
-            .as_ref()
-            .map_err(Clone::clone)
+    ) -> Result<Pipeline, SetupError> {
+        defaults.pipeline(self, preferred.min(self.lanes(&defaults.device.limits())))
     }
 
-    fn kernel(self, defaults: &Defaults) -> Result<&ReportKernel, SetupError> {
-        defaults.prepared[self as usize]
-            .get_or_init(|| {
-                let lanes = self.lanes(&defaults.device.limits());
-                ReportKernel::new(&defaults.device, Operation::Prepared(self), lanes)
-            })
-            .as_ref()
-            .map_err(Clone::clone)
+    fn kernel(self, defaults: &Defaults) -> Result<Pipeline, SetupError> {
+        defaults.pipeline(self, self.lanes(&defaults.device.limits()))
     }
 }
 
@@ -537,11 +201,9 @@ fn only_deferred_split_uses_wider_queue() {
     limits.max_compute_invocations_per_workgroup = 128;
     assert!(!stage.single_width(&limits, 1, 2150));
     limits.max_compute_invocations_per_workgroup = 256;
-    limits.max_compute_workgroup_storage_size =
-        Operation::Prepared(stage).workgroup_bytes(256) as u32 - 1;
+    limits.max_compute_workgroup_storage_size = stage.workgroup_bytes(256) as u32 - 1;
     assert!(!stage.single_width(&limits, 1, 2150));
-    limits.max_compute_workgroup_storage_size =
-        Operation::Prepared(stage).workgroup_bytes(128) as u32 - 1;
+    limits.max_compute_workgroup_storage_size = stage.workgroup_bytes(128) as u32 - 1;
     assert_eq!(stage.deferred_lanes(&limits), DEFAULT_LANES);
 }
 
@@ -549,11 +211,10 @@ fn only_deferred_split_uses_wider_queue() {
 fn link_index_fits_without_narrowing_the_group() {
     let mut limits = wgpu::Limits::default();
     let stage = Stage::Verify;
-    let op = Operation::Prepared(stage);
+    let op = stage;
     for width in [256, 128, 64] {
         limits.max_compute_workgroup_size_x = width;
-        limits.max_compute_workgroup_storage_size =
-            (op.workgroup_bytes(width) + LINK_INDEX_BYTES) as u32;
+        limits.max_compute_workgroup_storage_size = (op.workgroup_bytes(width) + 8192) as u32;
         assert!(stage.has_link_index(&limits));
         assert!(!Stage::Classify.has_link_index(&limits));
         limits.max_compute_workgroup_storage_size -= 1;
@@ -581,8 +242,7 @@ fn validation_width_respects_device_limits() {
         assert_eq!(stage.lanes(&limits), 64);
         let mut limits = wgpu::Limits::default();
         for width in [256, 128] {
-            limits.max_compute_workgroup_storage_size =
-                Operation::Prepared(stage).workgroup_bytes(width) as u32;
+            limits.max_compute_workgroup_storage_size = stage.workgroup_bytes(width) as u32;
             assert_eq!(stage.lanes(&limits), width);
             limits.max_compute_workgroup_storage_size -= 1;
             assert_eq!(stage.lanes(&limits), width / 2);
@@ -590,14 +250,12 @@ fn validation_width_respects_device_limits() {
     }
     assert_eq!(Stage::Select.lanes(&wgpu::Limits::default()), 64);
     let mut limits = wgpu::Limits {
-        max_compute_workgroup_storage_size: Operation::Prepared(Stage::Verify).workgroup_bytes(256)
-            as u32
-            + 511,
+        max_compute_workgroup_storage_size: Stage::Verify.workgroup_bytes(256) as u32 + 511,
         ..Default::default()
     };
-    assert_eq!(Stage::Verify.lanes_reserving(&limits, 512), 128);
+    assert_eq!(Stage::VerifyReuse.lanes(&limits), 128);
     limits.max_compute_workgroup_storage_size += 1;
-    assert_eq!(Stage::Verify.lanes_reserving(&limits, 512), 256);
+    assert_eq!(Stage::VerifyReuse.lanes(&limits), 256);
 }
 
 #[test]
@@ -714,10 +372,6 @@ impl Preparation {
             levels,
         }
     }
-}
-
-fn input<'a>(name: &'static str, buffer: &'a wgpu::Buffer) -> Input<'a> {
-    Input::bound(name, buffer, buffer.size())
 }
 
 /// A batch of captures owned by this handle. Keep descriptor, feature,
@@ -948,7 +602,7 @@ impl PreparedSurface {
         self.query(Stage::Raycast, jobs, count, false)
     }
 
-    fn query<R>(
+    fn query<R: 'static>(
         &self,
         stage: Stage,
         jobs: &wgpu::Buffer,

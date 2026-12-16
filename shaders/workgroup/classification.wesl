@@ -11,17 +11,21 @@ import super::groups::{Labels,Temporary,offer,join_row};
 @if(bench_full_ray)
 import super::groups::{clear_choices,join,compress};
 import super::prepared::{Prepared,triangle_bounds};
-import super::pair::{PairJob,pair_current};
+import super::pair_job::PairJob;
+import super::pair::pair_current;
 import super::contact::{grid_face,face_axis,face_units};
 import super::orientation::{axis_box,crosses_probe};
 import super::arrangement::PIECES;
 import super::seam::SEAM_TAG;
 import super::corefine::{RefinementReport,Refinements};
 import super::split_face::Splits;
-import super::verify_split::{Links,READY,REVERSED,fragment,piece_face,piece_local,bounds};
+import super::fragment::{Links, REVERSED, fragment, piece_face, piece_local, bounds};
+import super::verify_split::READY;
 
 @if(bench_seeds)
-import super::verify_split::{piece_id,seed_task,seed_count};
+import super::fragment::piece_id;
+@if(bench_seeds)
+import super::verify_split::{seed_task, seed_count};
 
 @if((bench_seed_counts || bench_seed_audit || bench_seed_conflict || bench_seed_touch) && !bench_seeds)
 const_assert false;

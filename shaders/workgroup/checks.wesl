@@ -1,11 +1,11 @@
 // Read-only diagnostic checks on arbitrary indexed triangles. One group per
 // slot. Incidence is by vertex ID. A descriptor never authorizes solid use.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::boolean::{Reports,mesh_ready};
+import super::construction::{Reports,mesh_ready};
 import super::layout::INVALID;
 import super::triangle::{point_supported,triangle_frame};
 import super::contact::{face_axis,grid_coordinates,face_units,triangle_contact,ADJACENT,DISJOINT,UNRESOLVED};
-import super::projection::{SourceTriangle,HIT};
+import super::source::{SourceTriangle,HIT};
 import super::orientation::{turn,crosses_probe};
 
 public const MANIFOLD = 1u;

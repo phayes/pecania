@@ -12,13 +12,13 @@ import super::super::workgroup::layout::INVALID;
 import super::super::workgroup::cleanup::{following,previous};
 import super::super::workgroup::prepared::PreparedDesc;
 import super::super::workgroup::pair::{PairReport,CANDIDATES,RESOURCE,pair_current};
-import super::super::workgroup::projection::{SourceTriangle,source_triangle};
+import super::super::workgroup::source::{SourceTriangle,source_triangle};
 import super::super::workgroup::dyadic::{grid_units,grid_point,span_fits};
 import super::super::workgroup::contact::{triangle_contact,ADJACENT,DISJOINT,grid_face,face_units,lower,upper};
 import super::super::workgroup::seam::{Slot,SeamReport,MAX_FAN,
     PENDING,MATCHED,TOPOLOGY,CONTACT,LIMIT,NEEDS_RESIDUAL};
 import super::super::workgroup::split_face::{FaceSplit,Corner,SPLIT_OK};
-import super::super::workgroup::verify_split::{Neighbors,piece_id};
+import super::super::workgroup::fragment::{Neighbors,piece_id};
 
 @group(0) @binding(0) var<storage,read> descs: array<PreparedDesc>;
 @group(0) @binding(1) var<storage,read_write> candidates: array<PairReport>;

@@ -3,7 +3,7 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
-import super::super::workgroup::boolean::{BooleanReport,INDEXED};
+import super::super::workgroup::construction::{BooleanReport,INDEXED};
 import super::super::workgroup::cleanup::{Row,Donor,CHANGED,NEW};
 
 @group(0) @binding(0) var<storage,read> prior: array<BooleanReport>;

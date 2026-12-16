@@ -1,9 +1,9 @@
 //! Reusable bounded relaxation. The host records a fixed number of
 //! dispatches. Each mesh independently decides when to stop doing work.
 use super::{
-    AnalysisPass, AnalysisReport, DEFAULT_LANES, GpuBatch, Input, Operation, Positions,
-    RelaxationReport, ReportKernel, ReportPass, ReportReadback, SetupError, Smoothing,
-    VertexReport, bytes, smooth::params, storage,
+    AnalysisPass, AnalysisReport, DEFAULT_LANES, GpuBatch, Input, Kernel, Positions,
+    RelaxationReport, ReportPass, ReportReadback, SetupError, Smoothing, VertexReport, bytes,
+    params, storage,
 };
 use std::sync::Arc;
 
@@ -165,21 +165,9 @@ impl GpuBatch {
         let [kind, factor, mode, max, tol] = plan.goal()?;
         let defaults = &self.scratch.defaults;
         let device = &defaults.device;
-        let start = defaults
-            .relax_start
-            .get_or_init(|| ReportKernel::new(device, Operation::RelaxStart, DEFAULT_LANES))
-            .as_ref()
-            .map_err(Clone::clone)?;
-        let advance = defaults
-            .relax_step
-            .get_or_init(|| ReportKernel::new(device, Operation::RelaxStep, DEFAULT_LANES))
-            .as_ref()
-            .map_err(Clone::clone)?;
-        let finish = defaults
-            .relax_finish
-            .get_or_init(|| ReportKernel::new(device, Operation::RelaxFinish, DEFAULT_LANES))
-            .as_ref()
-            .map_err(Clone::clone)?;
+        let start = defaults.pipeline(Kernel::RelaxStart, DEFAULT_LANES)?;
+        let advance = defaults.pipeline(Kernel::RelaxStep, DEFAULT_LANES)?;
+        let finish = defaults.pipeline(Kernel::RelaxFinish, DEFAULT_LANES)?;
 
         let init = params(
             device,

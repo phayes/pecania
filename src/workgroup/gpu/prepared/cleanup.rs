@@ -2,6 +2,7 @@
 use super::{
     PreparedPair, ReportPass, SetupError, Stage, input, params, require, storage, storage_limit,
 };
+use crate::workgroup::gpu::kernel::{CLEANUP_ROW_BYTES, DONOR_BYTES};
 use crate::workgroup::{BooleanReport, report::decode_words};
 
 /// Independent lengths in input units. Zero disables that operation.
@@ -264,7 +265,7 @@ impl CleanupPass {
         let d = &defaults.device;
         let limit = storage_limit(&d.limits());
         let n = b.triangles.size() / 4;
-        require("Boolean edit workspace", 80 * n, limit)?;
+        require("Boolean edit workspace", CLEANUP_ROW_BYTES * n, limit)?;
         let settings = params(
             d,
             &options.words(
@@ -274,8 +275,8 @@ impl CleanupPass {
                 limit,
             )?,
         );
-        let work = storage(d, "Boolean edit workspace", 80 * n);
-        let corners = storage(d, "Boolean corner donors", 32 * n);
+        let work = storage(d, "Boolean edit workspace", CLEANUP_ROW_BYTES * n);
+        let corners = storage(d, "Boolean corner donors", DONOR_BYTES * n);
         let groups = u64::from(pair.pass.len());
         let plan = Stage::Cleanup
             .split_kernel(defaults, pair.layout())?

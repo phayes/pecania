@@ -1,8 +1,9 @@
 // Link with mesh_read_only. Dispatch one linear workgroup per mesh.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import super::super::workgroup::smooth::VertexReport;
-import super::super::workgroup::projection::{SourceTriangle, Projection};
+import super::super::workgroup::positions::VertexReport;
+import super::super::workgroup::source::SourceTriangle;
+import super::super::workgroup::projection::Projection;
 import super::super::workgroup::surface::{SurfaceReport, ProjectionReport, project_vertices};
 
 @group(0) @binding(0) var<storage, read> mesh: array<u32>;

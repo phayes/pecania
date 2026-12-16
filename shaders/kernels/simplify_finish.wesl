@@ -3,7 +3,7 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import super::super::workgroup::layout::{mesh_desc_checked_rows, INVALID, vertex_rows_fit};
-import super::super::workgroup::smooth::{
+import super::super::workgroup::positions::{
     VertexReport, position_result, POSITIONS_READY, VERTEX_STALE, VERTEX_REFUSED, VERTEX_EXHAUSTED,
 };
 import super::super::workgroup::simplify::{

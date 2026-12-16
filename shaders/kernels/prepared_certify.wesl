@@ -1,6 +1,6 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import super::super::workgroup::boolean::BooleanReport;
+import super::super::workgroup::construction::BooleanReport;
 import super::super::workgroup::build::BuildReport;
 import super::super::workgroup::solid::SolidReport;
 import super::super::workgroup::selection::Selection;

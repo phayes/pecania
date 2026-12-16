@@ -13,7 +13,7 @@ import super::layout::{
 @if(!mesh_read_only)
 import super::layout::{set_mesh_growth, set_mesh_revision};
 import super::query::{vertex_fan_begin, vertex_fan_next, VERTEX_FAN_WALKING, VERTEX_FAN_DONE};
-import super::smooth::{Positions, ValuesOut, Locks};
+import super::positions::{Positions, ValuesOut, Locks};
 import super::remesh::{
     Choice, SELECTED, NO_EDIT, RESOURCE,
     choose_edit, split_long, collapse_short, improve_shape, split_midpoint,

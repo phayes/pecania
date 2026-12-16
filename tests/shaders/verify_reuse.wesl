@@ -8,7 +8,8 @@ import pecania::workgroup::solid::SolidReport;
 import pecania::workgroup::pair::{certified,pair_current};
 import pecania::workgroup::corefine::{RefinementReport,SPLIT};
 import pecania::workgroup::split_face::FaceSplit;
-import pecania::workgroup::verify_split::{verify,Neighbors,enable_reuse,eligible_contacts};
+import pecania::workgroup::fragment::Neighbors;
+import pecania::workgroup::verify_split::{verify, enable_reuse, eligible_contacts};
 
 @group(0) @binding(0) var<storage,read> descs: array<PreparedDesc>;
 @group(0) @binding(1) var<storage,read> prior: array<RefinementReport>;

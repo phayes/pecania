@@ -154,7 +154,7 @@ impl Intersections {
         let d = &self.defaults.device;
         let slots = fallback.faces().size() / Refinement::FACE_BYTES;
         let limit = storage_limit(&d.limits());
-        let bytes = 6 * slots * 112;
+        let bytes = 6 * slots * crate::workgroup::gpu::kernel::SEAM_SLOT_BYTES;
         require("early seam workspace", bytes, limit)?;
         let work = storage(d, "early seam workspace", bytes);
         let settings = params(d, &options.words(snap_distance, slots, attributes, limit)?);

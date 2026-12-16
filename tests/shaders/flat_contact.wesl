@@ -1,4 +1,4 @@
-import pecania::workgroup::projection::source_triangle;
+import pecania::workgroup::source::source_triangle;
 import pecania::workgroup::contact::triangle_contact;
 
 struct Face {

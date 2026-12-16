@@ -3,14 +3,16 @@
 // All lanes call each function together on identical arguments.
 import workgroup::context::WorkgroupContext;
 import super::prepared::{Prepared,Nodes,FaceFeatures};
-import super::projection::Surface;
+import super::source::Surface;
 import super::solid::Solids;
-import super::pair::{PairJob,PairReport,Candidates};
+import super::pair_job::PairJob;
+import super::pair::{PairReport, Candidates};
 import super::candidates::{PairLimits,pair_candidates};
 import super::cuts::{Cuts,construct_candidates};
 import super::split_face::Splits;
 import super::corefine::{RefinementReport,split_intersections};
-import super::verify_split::{Links,verify_faces};
+import super::fragment::Links;
+import super::verify_split::verify_faces;
 @if(bench_table_borrow)
 import super::graph_table::borrowed;
 @if(bench_table_trace)
@@ -23,9 +25,9 @@ import super::early::mark_originals;
 import super::early::check_seams;
 @if(one_shot || bench_one_fans)
 import super::one_shot_topology::check_fans;
-import super::boolean::{Origins,BooleanReport};
+import super::construction::{Origins,BooleanReport};
 @if(one_shot)
-import super::boolean::{INDEXED,REVERSE_DIFFERENCE,UNION};
+import super::construction::{INDEXED,REVERSE_DIFFERENCE,UNION};
 @if(one_shot)
 import super::corefine::{SELECTED_CELLS,split_for_operation};
 @if((one_shot && !bench_recovery_control) || bench_route_edges)

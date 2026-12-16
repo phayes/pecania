@@ -8,7 +8,10 @@ import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import nibe_gpu::hash::integer::hash_combine;
 import super::layout::{attribute_rows_fit,INVALID};
 import super::split_face::{Splits,Corner,corner_key};
-import super::boolean::{BooleanReport,Reports,Origins,corner,SELECTED,INDEXED,RESOURCE,WORK_LIMIT,STITCH_MISMATCH};
+import super::construction::{
+    BooleanReport, Reports, Origins, SELECTED, INDEXED, RESOURCE, WORK_LIMIT, STITCH_MISMATCH,
+};
+import super::boolean::corner;
 
 alias Scratch = ptr<storage,array<atomic<u32>>,read_write>;
 

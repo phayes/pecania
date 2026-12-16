@@ -12,7 +12,7 @@ import super::super::workgroup::weld::{weld_vertices,WeldReport};
 
 // Dispatch exactly one workgroup.
 @compute @workgroup_size(WORKGROUP_SIZE)
-fn prepared_weld(ctx:WorkgroupContext) {
+fn weld(ctx:WorkgroupContext) {
     let r=weld_vertices(&rows,0u,job.x,job.y,&table,&remap,&source,&unique,ctx);
     if ctx.index==0u { reports[0]=r; }
 }

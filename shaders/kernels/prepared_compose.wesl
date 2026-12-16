@@ -1,7 +1,7 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::spatial::bvh::BvhNode;
-import super::super::workgroup::projection::SourceTriangle;
+import super::super::workgroup::source::SourceTriangle;
 import super::super::workgroup::prepared::PreparedDesc;
 import super::super::workgroup::solid::SolidReport;
 import super::super::workgroup::compose::{BlendJob,BlendReport,compose,invalidate};

@@ -11,9 +11,9 @@ import super::boundary_pages::{SPILLED,PER_PAGE,PAGE_SHIFT,page_row};
 import super::arrangement::PIECES;
 import super::corefine::{RefinementReport,SELECTED_CELLS};
 import super::layout::{INVALID,attribute_rows_fit};
-import super::boolean::{INTERSECTION,DIFFERENCE,REVERSE_DIFFERENCE};
+import super::construction::{INTERSECTION,DIFFERENCE,REVERSE_DIFFERENCE};
 import super::prepared::{Prepared,Nodes};
-import super::projection::Surface;
+import super::source::Surface;
 import super::pair::PairReport;
 @if(one_shot || bench_unseeded)
 import super::component_probe::{Budget,probe,separated,clearance};
@@ -24,7 +24,9 @@ import super::cuts::Cuts;
 @if(one_shot || bench_one_seams)
 import super::intersection::CUT_SEGMENT;
 @if(one_shot || bench_one_seams)
-import super::verify_split::{piece_id,selected_crossing};
+import super::fragment::piece_id;
+@if(one_shot || bench_one_seams)
+import super::verify_split::selected_crossing;
 alias Scratch = ptr<storage,array<atomic<u32>>,read_write>;
 
 @if((bench_gap_labels || bench_no_queries || bench_no_tests || bench_short_clearance) && !bench_unseeded)

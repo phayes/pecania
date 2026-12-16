@@ -3,7 +3,8 @@ import workgroup::context::WorkgroupContext;
 import super::super::workgroup::prepared::PreparedDesc;
 import super::super::workgroup::corefine::RefinementReport;
 import super::super::workgroup::split_face::FaceSplit;
-import super::super::workgroup::verify_split::{verify_scheduled,Neighbors};
+import super::super::workgroup::fragment::Neighbors;
+import super::super::workgroup::verify_split::verify_scheduled;
 @if(bench_proof_probe)
 import super::super::workgroup::verify_split::skipped_contacts;
 

@@ -11,7 +11,7 @@ import super::layout::INVALID;
 @if(bench_band)
 import super::seam_band::selected_band;
 import super::prepared::FaceFeatures;
-import super::projection::SourceTriangle;
+import super::source::SourceTriangle;
 import super::contact::{triangle_contact,DISJOINT,CONTACT};
 import super::cuts::feature_id;
 import super::intersection::{triangle_cut,CUT_SEGMENT,CUT_POINT,NO_CUT};

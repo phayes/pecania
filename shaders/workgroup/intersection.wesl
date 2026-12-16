@@ -8,7 +8,7 @@ import super::local_span::orient as orient3d_grid;
 import super::local_span::{fits,choose};
 import nibe_gpu::math::integer::wide::{sign_i128,I128};
 import super::contact::{GridFace,compatible,face_axis,grid_face,planar};
-import super::projection::SourceTriangle;
+import super::source::SourceTriangle;
 @if(bench_narrow_pair)
 import super::contact::{lower,upper};
 import super::rational::{

@@ -1,5 +1,5 @@
 //! GPU labeling of connected vertices and barrier-delimited face regions.
-use super::{ComponentReport, GpuBatch, Operation, ReportPass, ReportReadback, SetupError};
+use super::{ComponentReport, GpuBatch, Kernel, ReportPass, ReportReadback, SetupError};
 
 /// Prepared component query on validated topology.
 #[derive(Debug)]
@@ -40,17 +40,13 @@ impl GpuBatch {
     /// one for output and one for temporary storage. Rerun after edits
     /// within the same allocation. Prepare a new pass after relocation.
     pub fn connected_components(&self) -> Result<ComponentPass, SetupError> {
-        let (pass, labels) = self.vertex_query(
-            Operation::Components,
-            &self.scratch.defaults.components,
-            "component labels",
-            size_of::<u32>(),
-        )?;
+        let (pass, labels) =
+            self.vertex_query(Kernel::Components, "component labels", size_of::<u32>())?;
         Ok(ComponentPass { pass, labels })
     }
 }
 
-use super::{DEFAULT_LANES, Input, ReportKernel, require, storage, storage_limit};
+use super::{DEFAULT_LANES, Input, require, storage, storage_limit};
 use crate::workgroup::RegionReport;
 
 /// Face labels across unmarked interior edges.
@@ -95,11 +91,7 @@ impl GpuBatch {
             self.layout.meshes().len().max(1) as u64 * RegionReport::BYTES as u64,
             limit,
         )?;
-        let kernel = defaults
-            .regions
-            .get_or_init(|| ReportKernel::new(device, Operation::Regions, DEFAULT_LANES))
-            .as_ref()
-            .map_err(Clone::clone)?;
+        let kernel = defaults.pipeline(Kernel::Regions, DEFAULT_LANES)?;
         let labels = storage(device, "face labels", bytes);
         let pass = kernel.bind_reports(
             self.layout(),

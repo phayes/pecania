@@ -9,7 +9,7 @@ import super::boundary_holes::with_holes;
 import super::pair::PairReport;
 import super::contact::grid_face;
 import super::cuts::Cuts;
-import super::projection::Surface;
+import super::source::Surface;
 import super::rational::grid_corner;
 import super::split_face::{FaceSplit,Splits,store_original,materialize,turn_grid,orientation,checked_cells,SPLIT_OK};
 

@@ -1,6 +1,6 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import super::super::workgroup::boolean::BooleanReport;
+import super::super::workgroup::construction::BooleanReport;
 import super::super::workgroup::split_face::FaceSplit;
 import super::super::workgroup::index_faces::index_faces;
 

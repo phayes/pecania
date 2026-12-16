@@ -1,44 +1,14 @@
 //! Bounded, restartable simplification from a published position field.
 use super::{
-    DEFAULT_LANES, GpuBatch, Input, Operation, Positions, ReportKernel, ReportPass, ReportReadback,
-    SetupError, SimplificationReport, ValidationPass, Validator, binding, bytes, groups, require,
-    smooth::params, storage, storage_limit,
+    DEFAULT_LANES, GpuBatch, Input, Kernel, Positions, ReportPass, ReportReadback, SetupError,
+    SimplificationReport, ValidationPass, binding, bytes, groups, params, require, storage,
+    storage_limit,
 };
 use crate::workgroup::{SimplificationFace, ValidationRules, simplify::MAX_SAMPLES};
 use std::sync::Arc;
 
 pub(super) const JOB_WORDS: usize = 12;
 pub(super) const VERTEX_BYTES: u64 = 96;
-
-#[derive(Debug, Clone, Copy)]
-pub(super) enum Stage {
-    Prepare,
-    Start,
-    One,
-    Batch,
-    Finish,
-}
-
-impl Stage {
-    pub(super) fn entry(self) -> &'static str {
-        match self {
-            Self::Prepare => "prepare",
-            Self::Start => "initialize",
-            Self::One | Self::Batch => "advance",
-            Self::Finish => "finish",
-        }
-    }
-
-    pub(super) fn source(self) -> &'static str {
-        match self {
-            Self::Prepare => include_str!(concat!(env!("OUT_DIR"), "/flat_simplify_prepare.wgsl")),
-            Self::Start => include_str!(concat!(env!("OUT_DIR"), "/flat_simplify_start.wgsl")),
-            Self::One => include_str!(concat!(env!("OUT_DIR"), "/flat_simplify_one.wgsl")),
-            Self::Batch => include_str!(concat!(env!("OUT_DIR"), "/flat_simplify_batch.wgsl")),
-            Self::Finish => include_str!(concat!(env!("OUT_DIR"), "/flat_simplify_finish.wgsl")),
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy)]
 enum Targets<'a> {
@@ -138,7 +108,10 @@ pub struct SimplificationPass {
 
 // Only the final report can be decoded by an application.
 #[derive(Debug)]
-struct Job;
+pub(super) struct Job;
+impl Job {
+    pub(super) const BYTES: usize = JOB_WORDS * 4;
+}
 
 impl SimplificationPass {
     /// Restart from current source data. No allocation of GPU buffers,
@@ -318,29 +291,16 @@ impl GpuBatch {
             }
         }
         let plan = rule.plan(layout, max)?;
-        let kernel = |stage: Stage| {
-            defaults.simplify[stage as usize]
-                .get_or_init(|| {
-                    ReportKernel::new(device, Operation::Simplify(stage), DEFAULT_LANES)
-                })
-                .as_ref()
-                .map_err(Clone::clone)
-        };
-        let prepare = kernel(Stage::Prepare)?;
-        let start = kernel(Stage::Start)?;
+        let kernel = |stage| defaults.pipeline(stage, DEFAULT_LANES);
+        let prepare = kernel(Kernel::SimplifyPrepare)?;
+        let start = kernel(Kernel::SimplifyStart)?;
         let advance = kernel(if rule.concurrent {
-            Stage::Batch
+            Kernel::SimplifyBatch
         } else {
-            Stage::One
+            Kernel::SimplifyOne
         })?;
-        let finish = kernel(Stage::Finish)?;
-        let strict = defaults
-            .simplicial
-            .get_or_init(|| {
-                Validator::with_rules(device, DEFAULT_LANES, ValidationRules::simplicial())
-            })
-            .as_ref()
-            .map_err(Clone::clone)?;
+        let finish = kernel(Kernel::SimplifyFinish)?;
+        let strict = defaults.validator(ValidationRules::simplicial())?;
 
         let output = self.scratch.attach(
             layout.clone(),

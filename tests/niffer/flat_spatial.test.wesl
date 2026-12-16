@@ -4,8 +4,8 @@ import package::flat_support::build_mesh;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::spatial::bvh::BvhNode;
 import nibe_gpu::spatial::bvh_build::{BvhItem, BvhBranch};
-import pecania::workgroup::smooth::{VertexReport, position_slot, mark_written};
-import pecania::workgroup::projection::{SourceTriangle, HIT, EMPTY, BAD_INPUT, RESOURCE};
+import pecania::workgroup::positions::{VertexReport, position_slot, mark_written};
+import pecania::workgroup::source::{SourceTriangle, HIT, EMPTY, BAD_INPUT, RESOURCE};
 import pecania::workgroup::surface::{SurfaceReport, capture_surface};
 import pecania::workgroup::prepare::{Reservation, begin_snapshot, gather_surface, plan_surface, fit_surface};
 import pecania::workgroup::prepared::{

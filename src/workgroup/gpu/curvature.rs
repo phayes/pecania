@@ -1,7 +1,7 @@
 //! Prepared cotangent and vertex curvature measurements.
 use super::{
-    CurvatureReport, DEFAULT_LANES, GpuBatch, Input, Operation, Positions, ReportKernel,
-    ReportPass, ReportReadback, SetupError, bytes, require, smooth::params, storage, storage_limit,
+    CurvatureReport, DEFAULT_LANES, GpuBatch, Input, Kernel, Positions, ReportPass, ReportReadback,
+    SetupError, bytes, params, require, storage, storage_limit,
 };
 use crate::workgroup::{CotangentWeight, VertexCurvature};
 use std::sync::Arc;
@@ -81,11 +81,7 @@ impl GpuBatch {
             self.layout.meshes().len().max(1) as u64 * CurvatureReport::BYTES as u64,
             max,
         )?;
-        let kernel = defaults
-            .curvature
-            .get_or_init(|| ReportKernel::new(device, Operation::Curvature, DEFAULT_LANES))
-            .as_ref()
-            .map_err(Clone::clone)?;
+        let kernel = defaults.pipeline(Kernel::Curvature, DEFAULT_LANES)?;
         let params = params(device, &[limit]);
         let weights = storage(device, "cotangent weights", edge_bytes);
         let vertices = storage(device, "vertex curvature", vertex_bytes);

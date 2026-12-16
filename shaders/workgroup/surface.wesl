@@ -8,15 +8,16 @@ import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::reduce::{reduce_sum_u32, reduce_max_f32};
 import super::layout::{INVALID, MeshDesc, MeshWords, attribute_rows_fit};
 import super::query::face_corners;
-import super::smooth::{
-    Positions, ValuesOut, Reports, ReportsOut, Locks, VertexReport,
-    POSITIONS_READY, VERTEX_STALE, VERTEX_REFUSED, VERTEX_INCOMPLETE, VERTEX_NO_SCRATCH,
-    begin_vertices, vertex_result, positions_ready, position_result,
+import super::positions::{
+    Positions, ValuesOut, Reports, ReportsOut, Locks, VertexReport, POSITIONS_READY,
+    VERTEX_STALE, VERTEX_REFUSED, VERTEX_INCOMPLETE, VERTEX_NO_SCRATCH, positions_ready,
+    position_result,
 };
-import super::projection::{
-    SourceTriangle, Surface, Projection, source_triangle, project_point,
-    HIT, EMPTY, LIMIT, RESOURCE, BAD_INPUT,
+import super::positions::{begin_vertices, vertex_result};
+import super::source::{
+    SourceTriangle, Surface, source_triangle, HIT, EMPTY, LIMIT, RESOURCE, BAD_INPUT,
 };
+import super::projection::{Projection, project_point};
 
 public alias SurfaceOut = ptr<storage, array<SourceTriangle>, read_write>;
 

@@ -3,7 +3,7 @@ import workgroup::context::WorkgroupContext;
 import super::super::workgroup::prepared::PreparedDesc;
 import super::super::workgroup::corefine::RefinementReport;
 import super::super::workgroup::split_face::FaceSplit;
-import super::super::workgroup::verify_split::Neighbors;
+import super::super::workgroup::fragment::Neighbors;
 import super::super::workgroup::classification::{classify,ClassificationReport};
 
 @group(0) @binding(0) var<storage,read> descs: array<PreparedDesc>;

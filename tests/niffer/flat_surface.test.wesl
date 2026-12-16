@@ -1,10 +1,10 @@
 import workgroup::context::WorkgroupContext;
 import package::flat_support::build_mesh;
 import pecania::workgroup::layout::{mesh_desc, set_mesh_revision};
-import pecania::workgroup::smooth::{
-    VertexReport, position_slot, mark_written, positions_ready, normal_vertex,
-    smooth_mesh, laplacian, tangential, VERTEX_INCOMPLETE, VERTEX_STALE,
+import pecania::workgroup::positions::{
+    VertexReport, position_slot, mark_written, positions_ready, VERTEX_INCOMPLETE, VERTEX_STALE,
 };
+import pecania::workgroup::smooth::{normal_vertex, smooth_mesh, laplacian, tangential};
 import pecania::workgroup::analysis::{
     AnalysisReport, analyze_mesh, analysis_matches, frozen_locks_ready, BOUNDARY, CALLER_LOCK,
 };

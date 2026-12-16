@@ -1,7 +1,7 @@
 //! Surface analysis and topology-bound motion constraints.
 use super::{
-    AnalysisReport, DEFAULT_LANES, GpuBatch, Input, Operation, Positions, ReportKernel, ReportPass,
-    ReportReadback, SetupError, bytes, require, smooth::params, storage, storage_limit,
+    AnalysisReport, DEFAULT_LANES, GpuBatch, Input, Kernel, Positions, ReportPass, ReportReadback,
+    SetupError, bytes, params, require, storage, storage_limit,
 };
 use crate::workgroup::FaceQuality;
 use std::sync::Arc;
@@ -125,11 +125,7 @@ impl GpuBatch {
             }
             super::binding("motion locks", locks, mark_bytes, &limits)?;
         }
-        let kernel = defaults
-            .analyze
-            .get_or_init(|| ReportKernel::new(device, Operation::Analyze, DEFAULT_LANES))
-            .as_ref()
-            .map_err(Clone::clone)?;
+        let kernel = defaults.pipeline(Kernel::Analyze, DEFAULT_LANES)?;
         let params = params(device, &[cosine.to_bits(), options.limit]);
         let faces = storage(device, "face measurements", face_bytes);
         let marks = storage(device, "feature marks", mark_bytes);
