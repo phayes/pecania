@@ -1,10 +1,10 @@
 //! Cast rays against a prepared surface, one lane per ray.
 
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::prepared::PreparedDesc;
-import super::super::workgroup::source::SourceTriangle;
+import package::spatial::prepared::PreparedDesc;
+import package::geom::source::SourceTriangle;
 import nibe_gpu::spatial::bvh::BvhNode;
-import super::super::workgroup::spatial::{RayJob, RayHit, raycast};
+import package::spatial::query::{RayJob, RayHit, raycast};
 
 @group(0) @binding(0) var<storage,read> descs: array<PreparedDesc>;
 @group(0) @binding(1) var<storage,read> triangles: array<SourceTriangle>;

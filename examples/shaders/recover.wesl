@@ -2,9 +2,9 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import pecania::workgroup::layout::{INVALID, mesh_desc_checked_rows, set_mesh_revision};
-import pecania::workgroup::validate::{ValidationReport, VALIDATION_OK};
-import pecania::workgroup::segment::{SegmentResult, SegmentState, SEGMENT_INVALID, recover_segment_grid};
+import pecania::mesh::layout::{INVALID, mesh_desc_checked_rows, set_mesh_revision};
+import pecania::topology::validate::{ValidationReport, VALIDATION_OK};
+import pecania::edit::segment::{SegmentResult, SegmentState, SEGMENT_INVALID, recover_segment_grid};
 
 struct Request {
     ends: vec2u,

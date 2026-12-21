@@ -2,17 +2,17 @@
 //! boundary before the first topology build. One group owns both sides.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32,reduce_max_f32};
-import super::super::workgroup::edit_guards::{Options,within_travel,aligned,sign_on,Sample,sample_at,agrees};
-import super::super::workgroup::cleanup::{Row,CleanupReport,CUT,NEW,OPEN,SHORT,SIMPLIFY};
-import super::super::workgroup::internal::seam::{following,previous};
-import super::super::workgroup::layout::INVALID;
-import super::super::workgroup::split_face::{FaceSplit,Corner,corner_key};
-import super::super::workgroup::fragment::{piece_face,piece_local,REVERSED};
-import super::super::workgroup::cuts::EDGE_ID;
-import super::super::workgroup::source::{source_triangle,SourceTriangle};
-import super::super::workgroup::construction::{BooleanReport, INDEXED};
-import super::super::workgroup::boolean::corner;
-import super::super::workgroup::selection::SPLIT;
+import package::boolean::edit_guards::{Options,within_travel,aligned,sign_on,Sample,sample_at,agrees};
+import package::boolean::cleanup::{Row,CleanupReport,CUT,NEW,OPEN,SHORT,SIMPLIFY};
+import package::boolean::internal::seam::{following,previous};
+import package::mesh::layout::INVALID;
+import package::boolean::split_face::{FaceSplit,Corner,corner_key};
+import package::boolean::fragment::{piece_face,piece_local,REVERSED};
+import package::boolean::cuts::EDGE_ID;
+import package::geom::source::{source_triangle,SourceTriangle};
+import package::boolean::construction::{BooleanReport, INDEXED};
+import package::boolean::boundary::corner;
+import package::boolean::selection::SPLIT;
 
 @group(0) @binding(0) var<storage,read> prior: array<BooleanReport>;
 @group(0) @binding(1) var<storage,read> faces: array<FaceSplit>;

@@ -30,7 +30,7 @@
 //!      (CAVITY_ACTING_WORD, CAVITY_RING_WORD).
 //!
 //! To carry out the selected edits, run the stages of
-//! `topology::cavity_migrate` next; `cavity_conclude` runs among them and
+//! `patches::cavity_migrate` next; `cavity_conclude` runs among them and
 //! turns the requests of acting patches without room into CAVITY_FAILED.
 //!
 //! Selected requests of different acting patches have disjoint footprints,
@@ -42,15 +42,15 @@
 //! zero.
 //!
 //! Importing this module binds the mesh read-only through
-//! `topology::patch_arena` at group 1, and this module's state at group 2.
+//! `patches::arena` at group 1, and this module's state at group 2.
 
-import super::patch::{PatchRecord, VERTEX, EDGE, FACE, PATCH_LANES};
-import super::patch_arena::{
+import package::patches::layout::{PatchRecord, VERTEX, EDGE, FACE, PATCH_LANES};
+import package::patches::arena::{
     slot_end, slot_active, slot_owned, face_edge, edge_vertices, global_vertex, global_edge,
     global_face, owner, next_unused_id,
 };
-import super::directed_edge::directed_start;
-import super::flip::flip_priority;
+import package::topology::directed_edge::directed_start;
+import package::patches::flip::flip_priority;
 
 /// Words per request: stage, acting patch, then four corner vertex IDs.
 public const CAVITY_REQUEST_WORDS: u32 = 6u;
@@ -65,7 +65,7 @@ public const CAVITY_SELECTED: u32 = 3u;
 /// Shares a corner with a request selected in an earlier round.
 public const CAVITY_LOST: u32 = 4u;
 /// Was selected, but its acting patch had no room for the copies it needed
-/// (`topology::cavity_migrate`). Its corners are free again.
+/// (`patches::cavity_migrate`). Its corners are free again.
 public const CAVITY_FAILED: u32 = 5u;
 /// Was selected in an earlier round and carried out. Set it yourself after
 /// carrying out a selected request, so that CAVITY_SELECTED only marks this
@@ -75,7 +75,7 @@ public const CAVITY_DONE: u32 = 6u;
 /// Words per mesh vertex in the round's vertex records.
 public const CAVITY_VERTEX_WORDS: u32 = 14u;
 /// Offsets within a vertex record, written by `cavity_resolve` and
-/// `topology::cavity_migrate`: one more than the acting patch of the
+/// `patches::cavity_migrate`: one more than the acting patch of the
 /// selected request using the vertex as a corner, and one more than the
 /// acting patch whose cavity faces have the vertex as a corner. 0 when unset.
 public const CAVITY_CORNER: u32 = 12u;
@@ -96,7 +96,7 @@ public const CAVITY_RING_WORD: u32 = 5u;
 public const CAVITY_ACTING_WORD: u32 = 6u;
 /// Nonzero if the patch is an acting patch, or owns a face, edge or vertex
 /// of a selected request's cavity faces: the only patches that
-/// `topology::cavity_migrate` changes this round. Set by `cavity_resolve`
+/// `patches::cavity_migrate` changes this round. Set by `cavity_resolve`
 /// and `cavity_ring`.
 public const CAVITY_INVOLVED_WORD: u32 = 7u;
 // Owners counted around one vertex; a vertex with more is left out of
@@ -409,7 +409,7 @@ public fn cavity_resolve(request: u32) {
     atomicStore(&patch_words[CAVITY_PATCH_WORDS * actor + CAVITY_INVOLVED_WORD], 1u);
 }
 
-/// After `cavity_preflight` from `topology::cavity_migrate`, for request
+/// After `cavity_preflight` from `patches::cavity_migrate`, for request
 /// `request`: a selected request whose acting patch failed becomes
 /// CAVITY_FAILED and frees its corners.
 public fn cavity_conclude(request: u32) {

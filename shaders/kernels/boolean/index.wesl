@@ -1,9 +1,9 @@
 //! Build vertex and index arrays for the selected faces.
 
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::construction::BooleanReport;
-import super::super::workgroup::split_face::FaceSplit;
-import super::super::workgroup::index_faces::index_faces;
+import package::boolean::construction::BooleanReport;
+import package::boolean::split_face::FaceSplit;
+import package::boolean::index_faces::index_faces;
 
 @group(0) @binding(0) var<storage,read> prior: array<BooleanReport>;
 @group(0) @binding(1) var<storage,read> faces: array<FaceSplit>;

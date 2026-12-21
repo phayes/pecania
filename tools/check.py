@@ -38,10 +38,13 @@ def rust():
 
 def expected_exports():
     config = tomllib.loads((ROOT / "niffer.toml").read_text())
-    tests = {p.name.removesuffix(".test.wesl") for directory in config["tests"]["dirs"]
-             for p in (ROOT / directory).glob("*.test.wesl")}
-    modules = {p.stem for directory in config["compile"]["dirs"]
-               for p in (ROOT / directory).glob("*.wesl")}
+
+    def modules_in(directories, suffix):
+        return {p.relative_to(ROOT / directory).as_posix().removesuffix(suffix)
+                for directory in directories for p in (ROOT / directory).rglob("*" + suffix)}
+
+    tests = modules_in(config["tests"]["dirs"], ".test.wesl")
+    modules = modules_in(config["compile"]["dirs"], ".wesl")
     variants = {(v["name"], name.removeprefix("package::"))
                 for v in config["compile"]["variants"] for name in v["modules"]}
     unspecified = modules - {name for _, name in variants}
@@ -60,8 +63,11 @@ def kernels():
     out, = (Path(m["out_dir"]) for m in map(json.loads, messages.splitlines())
             if m["reason"] == "build-script-executed" and m["package_id"] == package)
     files = (out / "kernels.txt").read_text().splitlines()
-    missing = {f"flat_{p.stem}.wgsl" for p in (ROOT / "shaders/kernels").glob("*.wesl")} - set(files)
-    if missing or len(files) != len(set(files)):
+    folder = ROOT / "shaders/kernels"
+    sources = {"_".join(p.relative_to(folder).with_suffix(".wgsl").parts)
+               for p in folder.rglob("*.wesl")}
+    missing = sources - set(files)
+    if missing or not sources or len(files) != len(set(files)):
         raise RuntimeError(f"Missing or duplicate kernel exports, missing {sorted(missing)}")
     return [out / name for name in files]
 

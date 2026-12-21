@@ -1,7 +1,7 @@
-import pecania::workgroup::layout::{
+import pecania::mesh::layout::{
     INVALID, mesh_desc, mesh_desc_checked_rows, set_mesh_growth, set_edge_face, set_edge_vertices,
 };
-import pecania::workgroup::insert::{
+import pecania::edit::insert::{
     insert_offer, insert_initialize, insert_commit, strictly_inside_grid, insert_allowed,
 };
 

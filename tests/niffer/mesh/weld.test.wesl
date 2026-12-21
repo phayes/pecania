@@ -1,5 +1,5 @@
 import workgroup::context::{WorkgroupContext,WORKGROUP_SIZE};
-import pecania::workgroup::weld::{weld_vertices,WELDED,WELD_INPUT,WELD_NONFINITE,POSITION,POSITION_TAG,KEY};
+import pecania::mesh::weld::{weld_vertices,WELDED,WELD_INPUT,WELD_NONFINITE,POSITION,POSITION_TAG,KEY};
 
 @group(1) @binding(0) var<storage,read> rows:array<vec4u>;
 @group(1) @binding(1) var<storage,read_write> table:array<atomic<u32>>;

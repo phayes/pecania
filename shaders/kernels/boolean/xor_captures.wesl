@@ -1,8 +1,8 @@
 //! A reusable XOR snapshot always represents both output slots. Run
 //! after the last refit, including on recapture. One invocation per pair.
 import workgroup::context::WORKGROUP_SIZE;
-import super::super::workgroup::prepared::{PreparedDesc,SNAPSHOT,INDEX,FEATURES};
-import super::super::workgroup::source::{HIT,EMPTY,RESOURCE};
+import package::spatial::prepared::{PreparedDesc,SNAPSHOT,INDEX,FEATURES};
+import package::geom::source::{HIT,EMPTY,RESOURCE};
 @group(0) @binding(0) var<storage,read_write> rows: array<PreparedDesc>;
 
 fn ready(d:PreparedDesc)->bool {

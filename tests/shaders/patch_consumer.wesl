@@ -1,7 +1,7 @@
-import pecania::topology::patch::{
+import pecania::patches::layout::{
     FACE, RECORDS_WORD, PATCH_LANES, record_offset, decode_record, used_offset, face_edge_offset,
 };
-import pecania::topology::patch_staging::{
+import pecania::patches::staging::{
     clear_staged_edges, stage_face_edge, staged_edge_faces,
 };
 

@@ -2,14 +2,14 @@
 
 ## Scoring endpoints in WESL
 
-The [endpoint module](../shaders/workgroup/endpoint.wesl) has no bindings
+The [endpoint module](../shaders/simplification/endpoint.wesl) has no bindings
 or barriers. Its functions operate on values in one lane. Build one
 80-byte `Cluster` per original vertex. Store these alongside the topology
 and move them with the [dense vertex rows](collapse.md#dense-rows-and-long-lived-identity).
 Use only clusters returned by the module.
 
 ```wesl
-import pecania::workgroup::endpoint::{
+import pecania::simplification::endpoint::{
     endpoint, add_incident_face, valid_cluster, endpoint_cost, merge_endpoints,
     preserves_orientation,
 };
@@ -67,7 +67,7 @@ at query time. Rejected bids need only two evaluations.
 
 ## Use the WESL simplifier
 
-Import [`pecania::workgroup::simplify`](../shaders/workgroup/simplify.wesl).
+Import [`pecania::simplification::simplify`](../shaders/simplification/simplify.wesl).
 The library declares no bindings. The [application shader](../tests/shaders/flat_greedy.wesl)
 shows entry points for initialization, diagnostics and edits.
 Its optional `mark_contour` pass sets pins directly from the terrain's
@@ -92,7 +92,7 @@ jobs[m] = request; // for simplify_one
    order, a material and an application tag. Use zero for unused
    attributes. Initialize tags to mesh-local face IDs to track survivors.
    Reserve a `Vertex` and a `vec4u` history entry per vertex slot.
-3. Dispatch `simplify_one` or `simplify_batch` once per round on the
+3. Dispatch `kernels::simplification::one` or `batch` once per round on the
    same mesh, faces, vertices and jobs. Use the same claims and history
    across rounds. Pass the bound history length in rows to initialization.
    Keep all bindings disjoint across meshes. Do not edit the inputs during
@@ -137,12 +137,12 @@ host encodes enough dispatches for the longest job. Completed meshes
 skip later rounds. There is no readback between edits.
 
 1. Initialize a cluster, original ID, pin and seam flags and a UV pair
-   per live vertex. Use [split offers](../shaders/workgroup/split.wesl)
+   per live vertex. Use [split offers](../shaders/edit/split.wesl)
    for the two sides of a seam. Each face carries its material, original
    ID and three UVs. Only vertices away from seams supply replacement UVs.
 2. Each lane considers both directions of a share of the edges. Reuse
    the [link check](collapse.md#eligibility) and
-   [collapse wedges](../shaders/workgroup/policy.wesl) to inspect surviving
+   [collapse wedges](../shaders/edit/policy.wesl) to inspect surviving
    triangles. For each allowed direction, compute the cost without
    changing either cluster.
 3. Use Nibe minima to select the smallest nonnegative f32 cost by its
@@ -170,9 +170,9 @@ remain committed.
 The same [test shader](../tests/shaders/flat_greedy.wesl) has a
 `step_batch` entry point. Give each mesh a disjoint temporary segment
 of 3V + 8E + 2F words using the initial counts of vertices, edges and
-faces. It contains the [sort](../shaders/workgroup/order.wesl), one
+faces. It contains the [sort](../shaders/edit/order.wesl), one
 word per edge for directions and ranks, and the existing
-[compaction maps](../shaders/workgroup/contract.wesl).
+[compaction maps](../shaders/edit/contract.wesl).
 
 - Each edge offers its cheaper admissible direction. Sort by the same
   pair of keys as the control. A vertex grants its claim to the earliest
@@ -268,4 +268,4 @@ distinguishes the local edit cost from accumulated surface error. The
 Rust report gives the achieved count. A future distance tolerance would
 need independent checks on the changed geometry.
 
-See the [WESL regression tests](../tests/niffer/flat_adapt.test.wesl).
+See the [WESL regression tests](../tests/niffer/remeshing/adapt.test.wesl).

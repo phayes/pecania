@@ -2,29 +2,29 @@
 //! bind intermediate arrays read-write throughout the caller's shader.
 //! All lanes call each function together on identical arguments.
 import workgroup::context::WorkgroupContext;
-import super::prepared::{Prepared,Nodes,FaceFeatures};
-import super::source::Surface;
-import super::solid::Solids;
-import super::pair_job::PairJob;
-import super::pair::{PairReport, Candidates};
-import super::candidates::{PairLimits,pair_candidates};
-import super::cuts::{Cuts,construct_candidates};
-import super::split_face::Splits;
-import super::corefine::{RefinementReport,split_intersections};
-import super::fragment::Links;
-import super::verify_split::verify_faces;
-import super::classification::{ClassificationReport,classify_faces,Sides,CLASSIFIED};
-import super::selection::{Selection,select_classified};
-import super::construction::{Origins,BooleanReport};
+import package::spatial::prepared::{Prepared,Nodes,FaceFeatures};
+import package::geom::source::Surface;
+import package::spatial::solid::Solids;
+import package::boolean::pair_job::PairJob;
+import package::boolean::pair::{PairReport, Candidates};
+import package::boolean::candidates::{PairLimits,pair_candidates};
+import package::boolean::cuts::{Cuts,construct_candidates};
+import package::boolean::split_face::Splits;
+import package::boolean::corefine::{RefinementReport,split_intersections};
+import package::boolean::fragment::Links;
+import package::boolean::verify::verify_faces;
+import package::boolean::classification::{ClassificationReport,classify_faces,Sides,CLASSIFIED};
+import package::boolean::selection::{Selection,select_classified};
+import package::boolean::construction::{Origins,BooleanReport};
 @if(one_shot)
-import super::construction::{INDEXED,REVERSE_DIFFERENCE,UNION};
+import package::boolean::construction::{INDEXED,REVERSE_DIFFERENCE,UNION};
 @if(one_shot)
-import super::internal::direct_eligibility::route;
-import super::index_faces::index_selection;
+import package::boolean::internal::direct_eligibility::route;
+import package::boolean::index_faces::index_selection;
 @if(one_shot)
-import super::corefine::{start as preflight,SPLIT};
+import package::boolean::corefine::{start as preflight,SPLIT};
 @if(one_shot)
-import super::internal::direct_boundary::construct as construct_boundary;
+import package::boolean::internal::direct_boundary::construct as construct_boundary;
 
 public struct Pair {
     cuts: PairReport,

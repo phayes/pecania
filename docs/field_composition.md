@@ -59,7 +59,7 @@ let meshes = fields.extract(Extractor::default(), 8192)?
     .encode(&mut encoder);
 ```
 
-Pass `None` for unused bindings. The [WESL implementation](../shaders/workgroup/compose.wesl)
+Pass `None` for unused bindings. The [WESL implementation](../shaders/field/compose.wesl)
 evaluates both inputs at the same point and writes the combined
 residual once to a dense grid. Matching sign and magnitude are required
 from the same snapshot. Use one linear workgroup and one scratch word

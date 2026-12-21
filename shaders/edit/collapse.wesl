@@ -2,11 +2,11 @@
 //! simplicial triangle surface. Per lane, no topology writes, no barriers.
 //! The application must separately check geometry, constraints and
 //! attribute transfer. Recompute after any change to either endpoint star.
-import super::layout::{
+import package::mesh::layout::{
     INVALID, MeshWords, MeshDesc, ClaimWords, packed_edge, edge_faces,
 };
-import super::split::{split_offer, SplitOffer};
-import super::query::{
+import package::edit::split::{split_offer, SplitOffer};
+import package::mesh::query::{
     vertex_is_boundary, edge_is_boundary, vertex_fan_begin, vertex_fan_next,
     VERTEX_FAN_WALKING, VERTEX_FAN_DONE, face_corners,
 };

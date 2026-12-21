@@ -22,7 +22,7 @@ pub enum BuildFailure {
     Scratch { missing_words: u32 },
 }
 
-/// One result of `pecania::kernels::build`. Only [Self::Built] means that
+/// One result of `pecania::kernels::mesh::build`. Only [Self::Built] means that
 /// this attempt published a mesh. Other outcomes leave topology unchanged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

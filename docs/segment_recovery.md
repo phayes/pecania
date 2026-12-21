@@ -1,6 +1,6 @@
 # Recovering a projected breakline
 
-[Library](../shaders/workgroup/segment.wesl) · [Consumer](../examples/shaders/recover.wesl)
+[Library](../shaders/edit/segment.wesl) · [Consumer](../examples/shaders/recover.wesl)
 
 ## Contract
 
@@ -104,4 +104,4 @@ A fixed numbering gives repeatable choices. Renumbering may change the
 surrounding triangulation. Run projected Delaunay legalization on free
 edges separately. The procedure does not split intersecting constraints.
 
-See the [retry and protected crossing test](../tests/niffer/flat_recover.test.wesl).
+See the [retry and protected crossing test](../tests/niffer/edit/segment.test.wesl).

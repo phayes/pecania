@@ -2,11 +2,11 @@
 // then project and publish for every new set of candidate positions.
 // Supply one ordinary scratch word per lane and one group per mesh.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import pecania::workgroup::layout::mesh_desc_checked_rows;
-import pecania::workgroup::positions::VertexReport;
-import pecania::workgroup::source::SourceTriangle;
-import pecania::workgroup::projection::Projection;
-import pecania::workgroup::surface::{
+import pecania::mesh::layout::mesh_desc_checked_rows;
+import pecania::mesh::positions::VertexReport;
+import pecania::geom::source::SourceTriangle;
+import pecania::geom::projection::Projection;
+import pecania::surface::capture::{
     SurfaceReport, ProjectionReport, capture_surface, project_vertices, publish_projection,
     projection_matches,
 };

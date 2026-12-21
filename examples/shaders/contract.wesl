@@ -4,12 +4,12 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import pecania::workgroup::layout::{INVALID, mesh_desc_checked_rows, set_mesh_growth};
-import pecania::workgroup::split::{split_offer, split_cost, split_delta, split_initialize, split_commit};
-import pecania::workgroup::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
-import pecania::workgroup::collapse::{collapse_offer, COLLAPSE_ALLOWED, COLLAPSE_INVALID};
-import pecania::workgroup::contract::{plan_collapse, apply_collapse, publish_collapse};
-import pecania::workgroup::retire::{
+import pecania::mesh::layout::{INVALID, mesh_desc_checked_rows, set_mesh_growth};
+import pecania::edit::split::{split_offer, split_cost, split_delta, split_initialize, split_commit};
+import pecania::topology::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
+import pecania::edit::collapse::{collapse_offer, COLLAPSE_ALLOWED, COLLAPSE_INVALID};
+import pecania::edit::contract::{plan_collapse, apply_collapse, publish_collapse};
+import pecania::edit::retire::{
     RowRetirement, HandleTable, handle_table, row_handle, handle_row, ElementHandle,
     can_retire_handles, can_append_handles, retire_handles, remaining_row,
 };

@@ -5,17 +5,17 @@ import workgroup::context::{WorkgroupContext, WORKGROUP_SIZE};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_max_f32, reduce_max_u32, reduce_sum_u32};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import super::layout::{
+import package::mesh::layout::{
     INVALID, MeshWords, MeshDesc, mesh_desc_checked_rows, attribute_rows_fit, vertex_rows_fit,
 };
-import super::query::face_corners;
-import super::positions::{Positions, ValuesOut, Locks};
-import super::smooth::{stable_tangent, displaced_position};
-import super::surface::{SurfaceReports, SurfaceReport, SurfaceOut, surface_status};
-import super::source::{Surface, SourceTriangle, source_triangle, HIT};
-import super::projection::{project_point, project_relative};
-import super::triangle::{point_supported, triangle_frame, orientation_agrees};
-import super::remesh_trial::{Trial, COMPLETE};
+import package::mesh::query::face_corners;
+import package::mesh::positions::{Positions, ValuesOut, Locks};
+import package::surface::smooth::{stable_tangent, displaced_position};
+import package::surface::capture::{SurfaceReports, SurfaceReport, SurfaceOut, surface_status};
+import package::geom::source::{Surface, SourceTriangle, source_triangle, HIT};
+import package::geom::projection::{project_point, project_relative};
+import package::geom::triangle_frame::{point_supported, triangle_frame, orientation_agrees};
+import package::remeshing::trial::{Trial, COMPLETE};
 
 public const READY = 1u;
 public const CHECK_DISTANCE = 2u;

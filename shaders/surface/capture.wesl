@@ -6,18 +6,18 @@
 //! live prefixes. An invalid face below face_count is an error.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::reduce::{reduce_sum_u32, reduce_max_f32};
-import super::layout::{INVALID, MeshDesc, MeshWords, attribute_rows_fit};
-import super::query::face_corners;
-import super::positions::{
+import package::mesh::layout::{INVALID, MeshDesc, MeshWords, attribute_rows_fit};
+import package::mesh::query::face_corners;
+import package::mesh::positions::{
     Positions, ValuesOut, Reports, ReportsOut, Locks, VertexReport, POSITIONS_READY,
     VERTEX_STALE, VERTEX_REFUSED, VERTEX_INCOMPLETE, VERTEX_NO_SCRATCH, positions_ready,
     position_result,
 };
-import super::positions::{begin_vertices, vertex_result};
-import super::source::{
+import package::mesh::positions::{begin_vertices, vertex_result};
+import package::geom::source::{
     SourceTriangle, Surface, source_triangle, HIT, EMPTY, LIMIT, RESOURCE, BAD_INPUT,
 };
-import super::projection::{Projection, project_point};
+import package::geom::projection::{Projection, project_point};
 
 public alias SurfaceOut = ptr<storage, array<SourceTriangle>, read_write>;
 

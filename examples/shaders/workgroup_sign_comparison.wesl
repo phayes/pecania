@@ -1,12 +1,12 @@
 // Application-side diagnostic. Compare the angular sign heuristic
 // with checked crossings. For small fixtures only: find the incident
 // fan by a full scan of captured identities, with no derived buffers.
-import pecania::workgroup::prepared::{
+import pecania::spatial::prepared::{
     PreparedDesc, FaceFeatures, PointJob, nearest, normal_area, feature_mask,
 };
-import pecania::workgroup::source::{SourceTriangle,HIT};
-import pecania::workgroup::solid::SolidReport;
-import pecania::workgroup::signed_distance::{
+import pecania::geom::source::{SourceTriangle,HIT};
+import pecania::spatial::solid::SolidReport;
+import pecania::spatial::signed_distance::{
     DistanceJob, DistanceHit, signed_distance, INSIDE, OUTSIDE, UNRESOLVED,
 };
 import nibe_gpu::spatial::bvh::BvhNode;

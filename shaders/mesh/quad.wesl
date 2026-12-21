@@ -13,15 +13,15 @@
 //! the faults these functions happen to meet around one edge. They are a
 //! diagnostic, not a validity check: an invalid mesh can pass them, and a
 //! flip on it can report `FLIP_FLIPPED`.
-import super::layout::{
+import package::mesh::layout::{
     INVALID, MeshWords, MeshDesc, face_edges, edge_vertices, edge_faces, packed_edge,
     packed_start, pack_face_edge, vertex_edge,
 };
 @if(!mesh_read_only)
-import super::layout::{
+import package::mesh::layout::{
     set_edge_vertices, set_edge_faces, set_edge_face, set_face_edges, set_vertex_edge,
 };
-import super::fan::{FAN_EDGE_BAD_EDGE, FAN_EDGE_BOUNDARY, FAN_EDGE_BAD_FACE, fan_edge, face_slot};
+import package::mesh::fan::{FAN_EDGE_BAD_EDGE, FAN_EDGE_BOUNDARY, FAN_EDGE_BAD_FACE, fan_edge, face_slot};
 
 /// Statuses of an edge in a flip batch. The quad and existing-edge checks
 /// report the ones that apply to them.

@@ -1,10 +1,10 @@
 //! Ready-made loops for local mesh relations inside one patch: each edge's
 //! diamond, and each vertex's neighbors. They read the patch as it is now,
 //! so results stay correct after edits. Importing this module imports
-//! `patch_arena`, which binds the arena and masks at group 1 (read-only).
+//! `patches::arena`, which binds the arena and masks at group 1 (read-only).
 //!
 //! Call these functions from a workgroup of PATCH_LANES invocations (from
-//! `topology::patch`) that all work on the same patch, in uniform control
+//! `patches::layout`) that all work on the same patch, in uniform control
 //! flow. Example over vertex neighbors:
 //!
 //! ```wesl
@@ -26,11 +26,11 @@
 //! holds every face around it. Rows of vertices the patch doesn't own may
 //! miss neighbors held only by other patches.
 
-import super::patch::{PatchRecord, VERTEX, EDGE, PATCH_LANES};
-import super::patch_arena::{slot_end, slot_active, face_edge, edge_vertices};
-import super::patch_staging::staged_edge_faces;
-import super::edge::{INVALID_FACE, INVALID_VERTEX};
-import super::local_query::{
+import package::patches::layout::{PatchRecord, VERTEX, EDGE, PATCH_LANES};
+import package::patches::arena::{slot_end, slot_active, face_edge, edge_vertices};
+import package::patches::staging::staged_edge_faces;
+import package::topology::edge::{INVALID_FACE, INVALID_VERTEX};
+import package::patches::local_query::{
     face_edge_index, opposite_edge, opposite_vertex, vv_clear, vv_count_edge, vv_plan, vv_scatter_edge,
     vv_oversized, vv_row, vv_entry,
 };
@@ -49,7 +49,7 @@ public fn patch_slot_end(lane: u32, r: PatchRecord, kind: u32) -> u32 {
 /// order, then the vertex opposite the edge in each adjoining face, all as
 /// local vertex slots. The opposite vertices follow the face order of
 /// staged_edge_faces, and a missing boundary face gives INVALID_VERTEX.
-/// Stage the chunk containing `e` with `patch_edge_staging` first; `first`
+/// Stage the chunk containing `e` with `patches::edge_staging` first; `first`
 /// is that chunk's first edge slot.
 public fn edge_diamond(r: PatchRecord, first: u32, e: u32) -> vec4<u32> {
     let faces = staged_edge_faces(first, e);

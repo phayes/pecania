@@ -3,7 +3,7 @@
 //! The caller copied the two full descriptor arrays and their associated
 //! storage into fresh buffers in the same order.
 import workgroup::context::WORKGROUP_SIZE;
-import super::super::workgroup::prepared::PreparedDesc;
+import package::spatial::prepared::PreparedDesc;
 struct Offsets { first: u32, faces: u32, nodes: u32 }
 @group(0) @binding(0) var<storage,read> offsets: Offsets;
 @group(0) @binding(1) var<storage,read_write> descs: array<PreparedDesc>;

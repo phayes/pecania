@@ -1,5 +1,5 @@
 //! Shared checks before admitting an insertion or an edge split.
-import super::layout::{MeshWords, MeshDesc, face_edges, packed_edge, packed_start, packed_end};
+import package::mesh::layout::{MeshWords, MeshDesc, face_edges, packed_edge, packed_start, packed_end};
 
 /// Face-local snapshot. outer holds the original three oriented FE words.
 /// Read the other fields only when ok is true.

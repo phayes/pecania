@@ -6,14 +6,14 @@ public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32, reduce_or_u32};
 import workgroup::scratch::scratch_max_missing;
-import pecania::workgroup::layout::{
+import pecania::mesh::layout::{
     INVALID, MeshDesc, mesh_desc_checked_rows, edge_vertices, face_edges,
     MeshWords, set_mesh_growth, set_edge_vertices, set_edge_faces, set_face_edges,
     set_vertex_edge, vertex_edge, edge_faces,
 };
-import pecania::workgroup::split::{SplitOffer, split_offer, split_delta, split_initialize, split_commit};
-import pecania::workgroup::query::{face_corners, edge_is_boundary};
-import pecania::workgroup::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
+import pecania::edit::split::{SplitOffer, split_offer, split_delta, split_initialize, split_commit};
+import pecania::mesh::query::{face_corners, edge_is_boundary};
+import pecania::topology::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
 
 @group(0) @binding(0) var<storage, read_write> patches: array<u32>;
 // Global ID, owner (0 or 1), snapshot revision, payload. Edge tag bit

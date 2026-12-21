@@ -2,12 +2,12 @@
 //! with its triangle, feature and node buffers. See [prepared geometry](../../docs/prepared_geometry.md).
 import nibe_gpu::spatial::bvh::{Bvh, BvhNode, bvh_node_count, bvh_nearest, bvh_nearest_step, bvh_nearest_accept};
 import nibe_gpu::geom::box::Box_3d_f32;
-import super::layout::{INVALID, MeshDesc, attribute_rows_fit};
-import super::positions::{VertexReport, positions_ready};
-import super::triangle::point_supported;
-import super::surface::{SurfaceReport, surface_status};
-import super::source::{Surface, SourceTriangle, HIT, EMPTY, BAD_INPUT, RESOURCE};
-import super::projection::{project_point, project_triangle};
+import package::mesh::layout::{INVALID, MeshDesc, attribute_rows_fit};
+import package::mesh::positions::{VertexReport, positions_ready};
+import package::geom::triangle_frame::point_supported;
+import package::surface::capture::{SurfaceReport, surface_status};
+import package::geom::source::{Surface, SourceTriangle, HIT, EMPTY, BAD_INPUT, RESOURCE};
+import package::geom::projection::{project_point, project_triangle};
 
 public const SNAPSHOT = 1u;
 public const FEATURES = 2u;

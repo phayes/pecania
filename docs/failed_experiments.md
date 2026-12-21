@@ -167,9 +167,9 @@ the seven output checks and had signed volume 11.537109375.
 
 The Rust Boolean options and report layouts are unchanged. For custom
 WESL callers, remove the retired feature names above. Use
-`verify_split::verify` in place of `verify_scheduled`. Calls to
+`boolean::verify::verify` in place of `verify_scheduled`. Calls to
 `verify_faces` no longer take the two scheduling booleans. Omit pipeline
 overrides 1002 (`STRIPED`) and 1003 (`EARLY_BOXES`) for
-`prepared_verify`. Both former defaults are always enabled. Use the
+`kernels::boolean::verify`. Both former defaults are always enabled. Use the
 mesh status and live counts to inspect results. The reserved word on a
 split face is private and no longer marks the selected construction path.

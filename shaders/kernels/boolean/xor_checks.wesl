@@ -1,8 +1,8 @@
 //! Keep the actual failure witness, but retire a passing peer too.
 //! The preceding capture gate already checked both inputs together.
 import workgroup::context::WORKGROUP_SIZE;
-import super::super::workgroup::solid::{SolidReport,SOLID,NO_FACES,UNAVAILABLE};
-import super::super::workgroup::layout::INVALID;
+import package::spatial::solid::{SolidReport,SOLID,NO_FACES,UNAVAILABLE};
+import package::mesh::layout::INVALID;
 @group(0) @binding(0) var<storage,read_write> rows: array<SolidReport>;
 
 fn good(r:SolidReport)->bool {

@@ -428,7 +428,7 @@ impl CheckedMesh {
     }
     /// One job-relative piece ID per face. Decode with
     /// [crate::workgroup::BooleanOrigin] or the WESL `piece_face`
-    /// and `boolean::corner` helpers. Bit 31 reverses winding.
+    /// and `boolean::boundary::corner` helpers. Bit 31 reverses winding.
     /// Identifies the surviving face. After cleanup use edits().corners
     /// for per-corner attribute transfer instead of the original triple.
     pub fn origins(&self) -> &wgpu::Buffer {

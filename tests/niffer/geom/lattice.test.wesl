@@ -1,4 +1,4 @@
-import pecania::geometry::lattice::{
+import pecania::geom::lattice::{
     LATTICE_INVALID, LATTICE_DEGENERATE, LATTICE_READY,
     LatticeTriangle, lattice_triangle, lattice_sample, lattice_interpolate,
     lattice_weights, lattice_gradient,

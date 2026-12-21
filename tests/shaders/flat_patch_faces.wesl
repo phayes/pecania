@@ -1,7 +1,7 @@
 // Test-only control. Fuse the three face queries over the static patch
 // layout, using the same Nibe functions and output format as FaceQuery.
-import pecania::topology::patch::FACE;
-import pecania::topology::patch_arena::{
+import pecania::patches::layout::FACE;
+import pecania::patches::arena::{
     patch_count, patch_record, slot_end, slot_active, slot_owned,
     face_edge, edge_vertices, global_vertex, global_face,
 };

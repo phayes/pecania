@@ -6,21 +6,21 @@ import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import nibe_gpu::hash::integer::hash_combine;
-import super::layout::{INVALID,attribute_rows_fit};
-import super::source::{SourceTriangle,Surface};
-import super::prepared::{FaceFeatures,Prepared,FEATURES};
-import super::pair::pair_current;
-import super::internal::stripe::stripe;
-import super::classification::{ClassificationReport,CLASSIFIED,Sides,INSIDE,OPPOSED};
-import super::arrangement::{VERTICES,PIECES};
-import super::split_face::{Corner,Splits,SPLIT_OK,corner_key};
-import super::fragment::{piece_id,piece_face,piece_local,REVERSED};
-import super::selection::{Selection,JOINED};
-import super::construction::{
+import package::mesh::layout::{INVALID,attribute_rows_fit};
+import package::geom::source::{SourceTriangle,Surface};
+import package::spatial::prepared::{FaceFeatures,Prepared,FEATURES};
+import package::boolean::pair::pair_current;
+import package::boolean::internal::stripe::stripe;
+import package::boolean::classification::{ClassificationReport,CLASSIFIED,Sides,INSIDE,OPPOSED};
+import package::boolean::arrangement::{VERTICES,PIECES};
+import package::boolean::split_face::{Corner,Splits,SPLIT_OK,corner_key};
+import package::boolean::fragment::{piece_id,piece_face,piece_local,REVERSED};
+import package::boolean::selection::{Selection,JOINED};
+import package::boolean::construction::{
     BooleanReport, UNION, XOR, INDEXED, NO_PAIR, STALE, RESOURCE, CAPACITY, WORK_LIMIT,
     STITCH_MISMATCH,
 };
-import super::boolean::orientation;
+import package::boolean::boundary::orientation;
 
 alias Words = ptr<storage,array<u32>,read_write>;
 alias Features = ptr<storage,array<FaceFeatures>,read>;
@@ -267,7 +267,7 @@ fn vertex_key(data: Words, base: u32, c: ClassificationReport, surfaces: Prepare
     return (*features)[row].vertices[at & 3u]+select(0u,3u*c.faces_a,i >= c.faces_a);
 }
 
-/// Like boolean::corner, only valid on an emitted origin from this
+/// Like boundary::corner, only valid on an emitted origin from this
 /// successful, unchanged pair. Use this for exact attribute provenance.
 public fn retained_corner(index: u32, pair: RetainedPair, surfaces: Prepared, triangles: Surface,
                           features: Features, data: Words, origin: u32, k: u32) -> Corner {

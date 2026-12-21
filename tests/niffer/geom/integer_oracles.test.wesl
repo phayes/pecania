@@ -1,9 +1,9 @@
 // Independent i128 answers from tests/flat_{grid,height,qem}.rs at 530c591.
 // "special" holds the explicit boundary cases. Reproduce the random corpus
 // from its original seeds. Each test returns the first failing row plus one.
-import pecania::workgroup::grid::delaunay_grid;
-import pecania::workgroup::height::{height_error_grid, height_located, height_error_cmp, height_error_over};
-import pecania::workgroup::qem::{
+import pecania::geom::grid::delaunay_grid;
+import pecania::geom::height::{height_error_grid, height_located, height_error_cmp, height_error_over};
+import pecania::simplification::qem::{
     GridQuadric, vertex_quadric, plane_quadric, add_quadrics, quadric_cost, quadric_fits,
 };
 import workgroup::context::WORKGROUP_SIZE;

@@ -2,20 +2,20 @@
 
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::spatial::bvh::BvhNode;
-import super::super::workgroup::prepared::{PreparedDesc,FaceFeatures};
-import super::super::workgroup::source::SourceTriangle;
-import super::super::workgroup::solid::SolidReport;
-import super::super::workgroup::pair_job::PairJob;
-import super::super::workgroup::candidates::PairLimits;
-import super::super::workgroup::intersection::TriangleCut;
-import super::super::workgroup::split_face::FaceSplit;
-import super::super::workgroup::fragment::Neighbors;
-import super::super::workgroup::selection::Selection;
-import super::super::workgroup::construction::BooleanReport;
+import package::spatial::prepared::{PreparedDesc,FaceFeatures};
+import package::geom::source::SourceTriangle;
+import package::spatial::solid::SolidReport;
+import package::boolean::pair_job::PairJob;
+import package::boolean::candidates::PairLimits;
+import package::geom::intersection::TriangleCut;
+import package::boolean::split_face::FaceSplit;
+import package::boolean::fragment::Neighbors;
+import package::boolean::selection::Selection;
+import package::boolean::construction::BooleanReport;
 @if(!optional_weights)
-import super::super::workgroup::fusion::mesh_boolean_one;
+import package::boolean::fusion::mesh_boolean_one;
 @if(optional_weights)
-import super::super::workgroup::fusion::mesh_boolean_boundary;
+import package::boolean::fusion::mesh_boolean_boundary;
 
 // The first two words are also the Selection consumed by certify.
 struct Options {

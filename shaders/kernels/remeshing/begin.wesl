@@ -1,9 +1,9 @@
-//! One workgroup per mesh. See [uniform remeshing](../../docs/uniform_remeshing.md) for dispatch order.
+//! One workgroup per mesh. See [uniform remeshing](../../../docs/uniform_remeshing.md) for dispatch order.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::remeshing::{Job, begin_motion};
-import super::super::workgroup::remesh_trial::Trial;
-import super::super::workgroup::surface::SurfaceReport;
-import super::super::workgroup::remesh_motion::{Evaluation, SHORTAGE};
+import package::remeshing::run::{Job, begin_motion};
+import package::remeshing::trial::Trial;
+import package::surface::capture::SurfaceReport;
+import package::remeshing::motion::{Evaluation, SHORTAGE};
 
 @group(0) @binding(0) var<storage,read> trials: array<Trial>;
 @group(0) @binding(1) var<storage,read> surfaces: array<SurfaceReport>;

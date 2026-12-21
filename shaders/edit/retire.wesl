@@ -2,8 +2,8 @@
 //! holes with surviving tail rows. Applications retaining identities
 //! across edits can bind a separate handle table for each element kind.
 //! All indices are local to one mesh and one kind.
-import super::layout::{EditWords, INVALID};
-import super::compact::{RowMoves, move_source, move_destination};
+import package::mesh::layout::{EditWords, INVALID};
+import package::edit::compact::{RowMoves, move_source, move_destination};
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import workgroup::scratch::scratch_max_missing;
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};

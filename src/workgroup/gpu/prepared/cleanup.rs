@@ -233,7 +233,7 @@ impl BooleanEdits {
     pub fn reports(&self) -> &wgpu::Buffer {
         &self.reports
     }
-    /// Three 32-byte rows per result triangle. See workgroup::cleanup::Donor
+    /// Three 32-byte rows per result triangle. See boolean::cleanup::Donor
     /// for the actual interpolation weights, source, flags and original IDs.
     pub fn corners(&self) -> &wgpu::Buffer {
         &self.corners

@@ -1,17 +1,17 @@
 // A downstream shader that works out edge diamonds and vertex neighbors
-// inside its own kernels with `topology::patch_queries`, one workgroup per
+// inside its own kernels with `patches::queries`, one workgroup per
 // patch, and writes them in the layout of the library's global queries so a
 // test can compare the two.
-import pecania::topology::patch::{PatchRecord, VERTEX, EDGE, PATCH_LANES};
-import pecania::topology::patch_arena::{
+import pecania::patches::layout::{PatchRecord, VERTEX, EDGE, PATCH_LANES};
+import pecania::patches::arena::{
     patch_count, patch_record, slot_active, slot_owned, global_vertex, global_edge,
 };
-import pecania::topology::patch_staging::STAGED_EDGES;
-import pecania::topology::patch_edge_staging::{patch_edge_end, stage_patch_edges};
-import pecania::topology::patch_queries::{
+import pecania::patches::staging::STAGED_EDGES;
+import pecania::patches::edge_staging::{patch_edge_end, stage_patch_edges};
+import pecania::patches::queries::{
     patch_slot_end, edge_diamond, stage_vertex_neighbors, vv_begin, vv_valid, vv_vertex, vv_next,
 };
-import pecania::topology::local_query::{vv_size, vv_oversized};
+import pecania::patches::local_query::{vv_size, vv_oversized};
 import pecania::topology::edge::INVALID_VERTEX;
 import pecania::parallel::grid::flat_group;
 

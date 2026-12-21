@@ -1,7 +1,7 @@
 //! Find edges, slots and opposite vertices in triangle faces.
 
-import super::directed_edge::directed_start;
-import super::edge::INVALID_VERTEX;
+import package::topology::directed_edge::directed_start;
+import package::topology::edge::INVALID_VERTEX;
 
 /// Marks an edge slot that was not found. Its value, 0xffffffff, is not a valid slot index.
 public const INVALID_SLOT: u32 = 0xffffffffu;

@@ -2,7 +2,7 @@
 //! storage of two words per original live row. A single workgroup operates
 //! on each range, with at least WORKGROUP_SIZE free ordinary scratch words.
 //! No persistent data changes until the caller starts gathering rows.
-import super::layout::{EditWords, INVALID};
+import package::mesh::layout::{EditWords, INVALID};
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::allocate::allocate_ranges_ordered;

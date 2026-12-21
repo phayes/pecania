@@ -321,7 +321,7 @@ Skip the diagnostic pass if only a solid is needed.
 
 Use `mesh.prepare_readback()` and pass the rows for one job to
 `BooleanReport::mesh_ready`. On the GPU bind the original reports
-array and use `pecania::workgroup::construction::mesh_ready(&reports, slot)`
+array and use `pecania::boolean::construction::mesh_ready(&reports, slot)`
 as in [the WESL example](../examples/shaders/workgroup_indexed.wesl).
 Read an `IndexedMesh` slot only if its own report says `Indexed`.
 For XOR require both reports to say `Indexed`, including an empty second
@@ -423,15 +423,15 @@ refinement report separately for the construction work performed.
 | `PeerFailed` | Inspect the other half of the XOR |
 
 `Selected` and `Indexed` are intermediate states on the checked path. `build` and `solid`
-hold WESL status codes from [construction](../shaders/workgroup/build.wesl)
-and [solid validation](../shaders/workgroup/solid.wesl) where available.
+hold WESL status codes from [construction](../shaders/mesh/build.wesl)
+and [solid validation](../shaders/spatial/solid.wesl) where available.
 For XOR retry with the maximum face count over **both** slots.
 Refused slots have zero live counts, even if the report records a
 nonzero number of selected triangles. Never infer success from a count.
 
 ## Which triangles survive
 
-[Evaluate](../shaders/workgroup/boolean.wesl) the operation on the two
+[Evaluate](../shaders/boolean/boundary.wesl) the operation on the two
 sides of each fragment using its [membership label](classification.md).
 Skip the triangle when membership stays the same. Keep it facing away
 from the result's interior otherwise. A coincident pair gets one donor,
@@ -440,7 +440,7 @@ normals, union drops the internal wall. On a through-hole the cutter's
 inside pieces reverse so that their outward direction faces into the bore.
 
 A transverse XOR would keep all four incident triangles at a crossing.
-[Walk the shared edges and vertex fans](../shaders/workgroup/selection.wesl)
+[Walk the shared edges and vertex fans](../shaders/boolean/selection.wesl)
 before selecting an output form. Choose `Split` if all four triangles
 would survive on a cut edge or the surviving faces on A fail to form
 one arc at a shared vertex. Pure edge and point contacts also split.
@@ -453,7 +453,7 @@ inputs. The form decision applies to the whole job. Explicit solid preparation c
 ## Stitching and attributes
 
 The selection pass counts and replays with a workgroup prefix sum.
-The [index pass](../shaders/workgroup/index_faces.wesl) uses Nibe's
+The [index pass](../shaders/boolean/index_faces.wesl) uses Nibe's
 integer hash and linear probing. Each emitted corner claims an empty
 slot or finds a match on **both** feature IDs. A claim fixes the key
 until the end of this pass. Matches must agree on position and can
@@ -498,7 +498,7 @@ Apply the same publication gate to both streams.
 
 Build each result with `TriangleBuilder`. Check simplicial topology,
 closure, vertex fans, triangle usability, self-contact and shell
-orientation on the actual stored positions. [Publish](../shaders/workgroup/certify.wesl)
+orientation on the actual stored positions. [Publish](../shaders/boolean/certify.wesl)
 only after these checks. Failed trials retire their transient rows.
 Only one lane of one group per job commits both XOR reports.
 Republish position reports after certification to reflect retired
@@ -506,10 +506,10 @@ rows, as the Rust pass does. Queue consumers after publication. Always
 gate a dependent operation on the Boolean report. A failed slot can
 have an up-to-date position field for an empty mesh.
 
-The WESL entry points are [prepared_select](../shaders/kernels/prepared_select.wesl),
-[prepared_index](../shaders/kernels/prepared_index.wesl), the existing
+The WESL entry points are [prepared_select](../shaders/kernels/boolean/select.wesl),
+[prepared_index](../shaders/kernels/boolean/index.wesl), the existing
 build and [solid checks](solid_queries.md), then
-[prepared_certify](../shaders/kernels/prepared_certify.wesl). Use one
+[prepared_certify](../shaders/kernels/boolean/certify.wesl). Use one
 group per output slot through validation. Selection and indexing need
 one free scratch word per lane. Allocate a fresh empty destination with
 three vertex and three edge slots per face, up to 65,536 faces per

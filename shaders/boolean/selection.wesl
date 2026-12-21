@@ -2,22 +2,22 @@
 //! Both workgroups make the same whole-job decision about joining.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 @if(fused_boolean)
-import super::internal::stripe::stripe;
+import package::boolean::internal::stripe::stripe;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
-import super::layout::{INVALID,attribute_rows_fit};
-import super::prepared::Prepared;
-import super::pair::pair_current;
-import super::classification::{ClassificationReport,Classifications,Sides,CLASSIFIED};
-import super::arrangement::PIECES;
-import super::split_face::{Splits,corner_key};
-import super::fragment::{Links,piece_face,piece_local,piece_id};
-import super::construction::{
+import package::mesh::layout::{INVALID,attribute_rows_fit};
+import package::spatial::prepared::Prepared;
+import package::boolean::pair::pair_current;
+import package::boolean::classification::{ClassificationReport,Classifications,Sides,CLASSIFIED};
+import package::boolean::arrangement::PIECES;
+import package::boolean::split_face::{Splits,corner_key};
+import package::boolean::fragment::{Links,piece_face,piece_local,piece_id};
+import package::boolean::construction::{
     BooleanReport, UNION, DIFFERENCE, REVERSE_DIFFERENCE, XOR, SELECTED, NO_PAIR, STALE,
     CAPACITY, RESOURCE, WORK_LIMIT,
 };
-import super::boolean::orientation;
+import package::boolean::boundary::orientation;
 
 public const JOINED = 1u;
 public const SPLIT = 2u;

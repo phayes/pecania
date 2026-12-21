@@ -32,7 +32,7 @@ pub struct TriangleBuilder(pub(super) Pipeline);
 pub type BuildPass = ReportPass<BuildReport>;
 
 impl TriangleBuilder {
-    /// Linked `pecania::kernels::build` shader with entry point `build`.
+    /// Linked `pecania::kernels::mesh::build` shader with entry point `build`.
     /// Requires at least one ordinary scratch word per lane.
     pub const WGSL: &'static str = Kernel::Build.source();
 

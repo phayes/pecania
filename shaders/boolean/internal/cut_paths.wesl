@@ -3,11 +3,11 @@
 // Recover the original lexicographic diagonals without a table of
 // all triples. Any unsupported cell falls back to the full arrangement.
 
-import super::super::arrangement::{Patch,Graph,Pieces,TurnGrid,VERTICES,PIECES};
-import super::graph::{entry,store_entry,order_points,quality,preview,preview_turn};
-import super::super::rational::projected_turn;
+import package::boolean::arrangement::{Patch,Graph,Pieces,TurnGrid,VERTICES,PIECES};
+import package::boolean::internal::graph::{entry,store_entry,order_points,quality,preview,preview_turn};
+import package::geom::rational::projected_turn;
 @if(boundary_order)
-import super::graph::order_subset;
+import package::boolean::internal::graph::order_subset;
 
 @if(boundary_order && !ranked_ears)
 const_assert false;

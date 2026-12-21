@@ -2,8 +2,8 @@
 //! capture the original inputs, so direct output writes cannot race.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
-import super::super::workgroup::construction::{BooleanReport,INDEXED};
-import super::super::workgroup::cleanup::{Row,Donor,CHANGED,NEW};
+import package::boolean::construction::{BooleanReport,INDEXED};
+import package::boolean::cleanup::{Row,Donor,CHANGED,NEW};
 
 @group(0) @binding(0) var<storage,read> prior: array<BooleanReport>;
 @group(0) @binding(1) var<storage,read_write> work: array<Row>;

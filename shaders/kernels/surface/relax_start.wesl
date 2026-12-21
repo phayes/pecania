@@ -1,9 +1,9 @@
 //! Link with `mesh_read_only`. Dispatch one linear workgroup per mesh.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::positions::{VertexReport, POSITIONS_READY, VERTEX_STALE_FEATURES};
-import super::super::workgroup::positions::begin_field;
-import super::super::workgroup::analysis::{AnalysisReport, frozen_locks_ready};
-import super::super::workgroup::relax::{Goal, RelaxationReport, start_relaxation};
+import package::mesh::positions::{VertexReport, POSITIONS_READY, VERTEX_STALE_FEATURES};
+import package::mesh::positions::begin_field;
+import package::surface::analysis::{AnalysisReport, frozen_locks_ready};
+import package::surface::relax::{Goal, RelaxationReport, start_relaxation};
 
 @group(0) @binding(0) var<storage, read> mesh: array<u32>;
 @group(0) @binding(1) var<storage, read> source: array<vec4f>;

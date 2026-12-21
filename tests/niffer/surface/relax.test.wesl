@@ -1,6 +1,6 @@
 // Goals can come from raw application storage as well as constructors.
-import pecania::workgroup::smooth::{Rule, laplacian, tangential};
-import pecania::workgroup::relax::{valid_goal, taubin, fixed_steps, until};
+import pecania::surface::smooth::{Rule, laplacian, tangential};
+import pecania::surface::relax::{valid_goal, taubin, fixed_steps, until};
 
 @expects(1u)
 fn test_taubin_requires_complete_representable_pairs() -> u32 {

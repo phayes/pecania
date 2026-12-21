@@ -1,10 +1,10 @@
 //! Split piece addresses, connectivity and geometry shared by Boolean stages.
 import nibe_gpu::geom::box::Box_3d_f32;
-import super::arrangement::PIECES;
-import super::source::{SourceTriangle, source_triangle, HIT};
-import super::split_face::{Splits, corner_key};
+import package::boolean::arrangement::PIECES;
+import package::geom::source::{SourceTriangle, source_triangle, HIT};
+import package::boolean::split_face::{Splits, corner_key};
 @if(deferred_quality)
-import super::internal::splitter::predicate_triangle;
+import package::boolean::internal::splitter::predicate_triangle;
 
 /// xyz identify the unique neighbor across each directed edge on
 /// this operand. w names the coincident piece on the other operand

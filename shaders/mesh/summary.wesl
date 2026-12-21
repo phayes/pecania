@@ -3,8 +3,8 @@
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import super::layout::{MeshWords, mesh_desc_checked_rows};
-import super::reduce::{TopologyCounts, mesh_topology_counts};
+import package::mesh::layout::{MeshWords, mesh_desc_checked_rows};
+import package::mesh::reduce::{TopologyCounts, mesh_topology_counts};
 
 /// Zero means no measurement (unwritten or skipped by the caller).
 /// Only `SUMMARY_READY` carries a revision and counts.

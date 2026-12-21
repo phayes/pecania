@@ -1,19 +1,19 @@
 //! Bounded, topology-only legalization of an integer projection.
-//! This module has no bindings or entry points. See grid for the local
+//! This module has no bindings or entry points. See geom::grid for the local
 //! predicates and batch for edits with application-defined transfers.
 import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import nibe_gpu::geom::predicates::orient2d_grid;
-import super::layout::{
+import package::mesh::layout::{
     MeshWords, ClaimWords, EditWords, MeshDesc, attribute_rows_fit, mesh_desc_checked, set_mesh_revision,
 };
-import super::validate::{ValidationState, VALIDATION_OK, validate_mesh};
-import super::face::checked_face;
-import super::grid::delaunay_grid;
-import super::quad::Quad;
-import super::select::{FlipState, flip_scratch, flip_select};
-import super::batch::{
+import package::topology::validate::{ValidationState, VALIDATION_OK, validate_mesh};
+import package::edit::face::checked_face;
+import package::geom::grid::delaunay_grid;
+import package::mesh::quad::Quad;
+import package::edit::select::{FlipState, flip_scratch, flip_select};
+import package::edit::batch::{
     flip_begin, flip_offer, flip_request, flip_candidate_count, flip_apply, flip_end,
 };
 

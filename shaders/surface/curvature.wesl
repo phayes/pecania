@@ -2,18 +2,18 @@
 //! topology. One group per mesh. Supply finite positions with finite
 //! edge differences and use only rows covered by a matching report.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::triangle::triangle_frame;
+import package::geom::triangle_frame::triangle_frame;
 import nibe_gpu::collectives::reduce::reduce_sum_count_u32;
 import nibe_gpu::math::integer::wide::{U64, add_u64, u64_from_u32, sub_u64};
-import super::layout::{MeshWords, MeshDesc, INVALID, attribute_rows_fit, edge_faces, face_edges};
-import super::fan::face_slot;
-import super::query::{
+import package::mesh::layout::{MeshWords, MeshDesc, INVALID, attribute_rows_fit, edge_faces, face_edges};
+import package::mesh::fan::face_slot;
+import package::mesh::query::{
     face_corners, vertex_fan_begin, vertex_fan_next, VERTEX_FAN_DONE, VERTEX_FAN_WALKING,
 };
-import super::positions::{
+import package::mesh::positions::{
     Positions, Reports, VertexReport, positions_ready, POSITIONS_READY, VERTEX_REFUSED,
 };
-import super::positions::{begin_vertices, vertex_result};
+import package::mesh::positions::{begin_vertices, vertex_result};
 
 public const WEIGHT_BOUNDARY = 1u;
 public const WEIGHT_INTERIOR = 2u;

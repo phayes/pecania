@@ -2,19 +2,19 @@
 // inside this job's unused face capacity and use the matching neighbor
 // words for the temporary directed graph. No added binding or private
 // per-lane array proportional to the overflow limit.
-import super::super::arrangement::{VERTICES,PIECES};
-import super::boundary_vertices::{Words,Scratch,Table,Features,source,inside_wanted};
-import super::super::contact::{GridFace,grid_face};
-import super::super::cuts::Cuts;
-import super::super::layout::INVALID;
-import super::super::pair::PairReport;
-import super::super::source::{Surface,SourceTriangle,source_triangle,HIT};
-import super::super::rational::{RationalPoint,compare_points,projected_turn,grid_corner};
-import super::super::split_face::{Corner,Splits,SPLIT_OK};
-import super::splitter::{orientation,predicate_triangle,child_turn,donor};
-import super::turn_filter::{exponent,truncate_point,fine_turn};
-import super::super::fragment::Links;
-import super::boundary_pages::{LIMIT,PER_PAGE,SPILLED};
+import package::boolean::arrangement::{VERTICES,PIECES};
+import package::boolean::internal::boundary_vertices::{Words,Scratch,Table,Features,source,inside_wanted};
+import package::geom::contact::{GridFace,grid_face};
+import package::boolean::cuts::Cuts;
+import package::mesh::layout::INVALID;
+import package::boolean::pair::PairReport;
+import package::geom::source::{Surface,SourceTriangle,source_triangle,HIT};
+import package::geom::rational::{RationalPoint,compare_points,projected_turn,grid_corner};
+import package::boolean::split_face::{Corner,Splits,SPLIT_OK};
+import package::boolean::internal::splitter::{orientation,predicate_triangle,child_turn,donor};
+import package::boolean::internal::turn_filter::{exponent,truncate_point,fine_turn};
+import package::boolean::fragment::Links;
+import package::boolean::internal::boundary_pages::{LIMIT,PER_PAGE,SPILLED};
 
 // Count distinct keys without a set. An interior point appears twice on
 // the incident face, a point on the source edge only once. Validate the

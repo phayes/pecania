@@ -4,8 +4,8 @@
 //! A failed mark, invalid item or damaged count requires dirty_reset and
 //! a full rebuild. Aggregate failures across lanes before making a uniform
 //! decision. Never leave a collective early on a lane-local error.
-import super::layout::{MeshWords, MeshDesc, INVALID};
-import super::query::{
+import package::mesh::layout::{MeshWords, MeshDesc, INVALID};
+import package::mesh::query::{
     vertex_fan_begin, vertex_fan_next, VERTEX_FAN_WALKING, VERTEX_FAN_DONE,
 };
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};

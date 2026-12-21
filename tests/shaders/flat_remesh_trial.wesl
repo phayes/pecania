@@ -2,8 +2,8 @@
 // for selection and writable for editing in separate compute passes.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import pecania::workgroup::layout::set_mesh_revision;
-import pecania::workgroup::remesh_trial::{
+import pecania::mesh::layout::set_mesh_revision;
+import pecania::remeshing::trial::{
     Trial, topology_trial, prepare_trial, select_trial, apply_trial,
 };
 

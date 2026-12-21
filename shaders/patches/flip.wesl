@@ -20,7 +20,7 @@
 //! Pecania repository. The steps:
 //!
 //!   1. Find the edge's owning patch through the edge owner table, and decode
-//!      that patch's record with `decode_record` (topology::patch).
+//!      that patch's record with `decode_record` (patches::layout).
 //!   2. Find the two active faces on the edge, then call `flip_quad` with the
 //!      face that runs the edge in its stored order (`runs_stored_order`) as
 //!      `first`. Stop unless its status is FLIP_DONE.
@@ -48,7 +48,7 @@
 //!
 //!   6. The edge and both faces now live in the new slots. Point their
 //!      entries in the mesh's maps there with `map_set` from
-//!      topology::patch_map, passing the owning patch and the mesh-wide IDs
+//!      patches::map, passing the owning patch and the mesh-wide IDs
 //!      from `FlipSlots`. Later edits rely on the maps to find copies.
 //!
 //! Apply the writes with these safeguards:
@@ -68,7 +68,7 @@
 //! A batch can flip several edges safely by choosing flips that share no
 //! corner vertices and reserving separate storage for each. Run `claim`,
 //! `reserve`, and `commit` as three ordered GPU dispatches; there is no need
-//! to read results back to the CPU between them. `topology::flip_pass` does
+//! to read results back to the CPU between them. `patches::flip_pass` does
 //! all of this in one dispatch instead: one workgroup per patch selects the
 //! flips and rewrites each one in place with `flip_in_place_writes`, so it
 //! needs no free slots. If your shader needs to manage its own bindings and
@@ -115,7 +115,7 @@
 //! - List each edge once. At most one duplicate request can flip it; retrying
 //!   another copy after that success can flip the edge back.
 
-import super::patch::{
+import package::patches::layout::{
     PatchRecord, EDGE, FACE, used_offset, mask_word, face_edge_offset,
     edge_vertices_offset, global_edge_offset, global_face_offset, owner_offset,
 };

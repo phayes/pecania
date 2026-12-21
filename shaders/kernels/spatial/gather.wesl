@@ -1,10 +1,10 @@
-//! One workgroup per mesh. See [prepared geometry](../../docs/prepared_geometry.md).
+//! One workgroup per mesh. See [prepared geometry](../../../docs/prepared_geometry.md).
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::prepared::PreparedDesc;
-import super::super::workgroup::prepare::{Reservation, gather_surface};
-import super::super::workgroup::prepared::FaceFeatures;
-import super::super::workgroup::source::SourceTriangle;
-import super::super::workgroup::surface::SurfaceReport;
+import package::spatial::prepared::PreparedDesc;
+import package::spatial::prepare::{Reservation, gather_surface};
+import package::spatial::prepared::FaceFeatures;
+import package::geom::source::SourceTriangle;
+import package::surface::capture::SurfaceReport;
 import nibe_gpu::spatial::bvh_build::BvhItem;
 
 @group(0) @binding(0) var<storage,read> mesh: array<u32>;

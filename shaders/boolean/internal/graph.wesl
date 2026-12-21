@@ -1,8 +1,8 @@
 // Ordering and orientation shared by the full arrangement and cut paths.
-import super::super::arrangement::{Graph,Patch,TurnGrid,VERTICES};
-import super::super::rational::compare_points;
-import super::super::triangle::triangle_frame;
-import super::turn_filter::certified_turn;
+import package::boolean::arrangement::{Graph,Patch,TurnGrid,VERTICES};
+import package::geom::rational::compare_points;
+import package::geom::triangle_frame::triangle_frame;
+import package::boolean::internal::turn_filter::certified_turn;
 
 // Both the exact visibility table and the directed repair index
 // have one owner. Placement never changes the format of an entry.

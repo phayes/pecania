@@ -1,6 +1,6 @@
-//! One workgroup per mesh. See [uniform remeshing](../../docs/uniform_remeshing.md) for dispatch order.
+//! One workgroup per mesh. See [uniform remeshing](../../../docs/uniform_remeshing.md) for dispatch order.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::remeshing::{Job, copy_constraints};
+import package::remeshing::run::{Job, copy_constraints};
 
 @group(0) @binding(0) var<storage,read> mesh: array<u32>;
 @group(0) @binding(1) var<storage,read> pins: array<u32>;

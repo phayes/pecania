@@ -1,7 +1,7 @@
 //! Link with `mesh_read_only`. Dispatch one linear workgroup per mesh.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::positions::VertexReport;
-import super::super::workgroup::analysis::{AnalysisReport, analyze_mesh};
+import package::mesh::positions::VertexReport;
+import package::surface::analysis::{AnalysisReport, analyze_mesh};
 
 struct Params {
     crease_cos: f32,

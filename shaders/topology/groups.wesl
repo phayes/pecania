@@ -3,7 +3,7 @@
 //! Only offer edges between live rows. Unused rows stay isolated.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
-import super::layout::INVALID;
+import package::mesh::layout::INVALID;
 
 public alias Labels = ptr<storage, array<u32>, read_write>;
 public alias Temporary = ptr<storage, array<atomic<u32>>, read_write>;

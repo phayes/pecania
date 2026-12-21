@@ -2,7 +2,7 @@
 // Real callers refresh every input after committing an edit.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import pecania::workgroup::remesh::{
+import pecania::remeshing::select::{
     Choice, choose_edit, split_long, collapse_short, improve_shape,
 };
 

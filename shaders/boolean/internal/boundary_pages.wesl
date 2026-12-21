@@ -1,8 +1,8 @@
 // The origin keeps 17 bits for the two original meshes (at most
 // 2 * 65536 faces). A nonzero page number selects a sparse donor row.
 // Page zero is the ordinary FaceSplit representation.
-import super::super::arrangement::VERTICES;
-import super::super::split_face::Splits;
+import package::boolean::arrangement::VERTICES;
+import package::boolean::split_face::Splits;
 
 public const LIMIT=128u;
 public const PER_PAGE=(VERTICES-3u)/3u;

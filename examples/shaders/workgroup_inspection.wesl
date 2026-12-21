@@ -1,12 +1,12 @@
 // One group per mesh with two ordinary scratch words per lane.
 // Link with mesh_read_only. The application chooses the admission rule.
 import workgroup::context::WORKGROUP_SIZE;
-import pecania::workgroup::inspection::{inspection_current, total_genus, INSPECTION_READY};
-import pecania::workgroup::layout::{INVALID, mesh_desc_checked_rows};
+import pecania::topology::inspection::{inspection_current, total_genus, INSPECTION_READY};
+import pecania::mesh::layout::{INVALID, mesh_desc_checked_rows};
 import workgroup::context::WorkgroupContext;
-import pecania::workgroup::boundary::BoundaryLink;
-import pecania::workgroup::validate::{ValidationState, ValidationRules};
-import pecania::workgroup::inspection::{InspectionReport, inspect_topology};
+import pecania::topology::boundary::BoundaryLink;
+import pecania::topology::validate::{ValidationState, ValidationRules};
+import pecania::topology::inspection::{InspectionReport, inspect_topology};
 
 @group(0) @binding(0) var<storage, read> mesh: array<u32>;
 @group(0) @binding(1) var<storage, read_write> claims: array<atomic<u32>>;

@@ -1,10 +1,10 @@
-import pecania::workgroup::layout::{mesh_desc, INVALID};
-import pecania::workgroup::dirty::{
+import pecania::mesh::layout::{mesh_desc, INVALID};
+import pecania::edit::dirty::{
     dirty_face_words, dirty_faces, dirty_reset, mark_face, mark_vertex_faces, dirty_count,
     dirty_face_at, dirty_clear,
 };
-import pecania::workgroup::query::face_corners;
-import package::flat_support::build_mesh;
+import pecania::mesh::query::face_corners;
+import package::support::mesh::build_mesh;
 import workgroup::context::{WorkgroupContext, WORKGROUP_SIZE};
 
 @group(1) @binding(0) var<storage, read_write> words: array<atomic<u32>>;

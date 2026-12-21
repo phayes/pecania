@@ -1,12 +1,12 @@
 // Exercise the pre-selection checks independently of the validation pass.
-import pecania::workgroup::layout::{
+import pecania::mesh::layout::{
     INVALID, mesh_desc, set_edge_vertices, set_edge_face, set_mesh_growth,
     face_vertices, edge_faces, vertex_edge,
 };
-import pecania::workgroup::split::{
+import pecania::edit::split::{
     split_offer, split_initialize, split_commit, strictly_between_grid, split_corners, SplitOffer, SPLIT_SAMPLE,
 };
-import package::flat_support::build_mesh;
+import package::support::mesh::build_mesh;
 
 @group(1) @binding(0) var<storage, read_write> mesh: array<u32>;
 @group(1) @binding(1) var<storage, read_write> tris: array<u32>;

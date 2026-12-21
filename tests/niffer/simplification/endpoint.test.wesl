@@ -1,11 +1,11 @@
-import pecania::workgroup::layout::{MeshDesc, INVALID};
-import pecania::workgroup::positions::{VertexReport, POSITIONS_READY};
-import pecania::workgroup::simplify::{
+import pecania::mesh::layout::{MeshDesc, INVALID};
+import pecania::mesh::positions::{VertexReport, POSITIONS_READY};
+import pecania::simplification::simplify::{
     SimplificationReport, simplification_matches,
     simplification, concurrent, simplified, simplification_words,
     ACTIVE, REACHED, CONSTRAINED, BUDGET, BAD_INPUT, RESOURCE, STALE,
 };
-import pecania::workgroup::endpoint::{
+import pecania::simplification::endpoint::{
     Cluster, endpoint, add_incident_face, merge_endpoints, endpoint_cost, valid_cluster,
     preserves_orientation, MAX_WEIGHT, MAX_SAMPLES,
 };

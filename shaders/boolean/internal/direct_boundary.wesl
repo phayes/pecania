@@ -4,27 +4,27 @@ import workgroup::context::{WorkgroupContext,WORKGROUP_SIZE};
 @if(subgroups)
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_max_u32};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
-import super::boundary_rows::{originals,build_row};
-import super::boundary_vertices::{Words,Scratch,Features,Positions,table,vertices,failed};
-import super::super::arrangement::{VERTICES,PIECES};
-import super::boundary_pages::{SPILLED,PER_PAGE,PAGE_SHIFT};
-import super::boundary_overflow::{build as overflow,width,page_count};
+import package::boolean::internal::boundary_rows::{originals,build_row};
+import package::boolean::internal::boundary_vertices::{Words,Scratch,Features,Positions,table,vertices,failed};
+import package::boolean::arrangement::{VERTICES,PIECES};
+import package::boolean::internal::boundary_pages::{SPILLED,PER_PAGE,PAGE_SHIFT};
+import package::boolean::internal::boundary_overflow::{build as overflow,width,page_count};
 @if(subgroups)
-import super::boundary_overflow::{cooperative,recover};
-import super::super::fragment::Links;
-import super::super::construction::{BooleanReport,Origins,INDEXED,DIFFERENCE,REVERSE_DIFFERENCE};
-import super::super::selection::{Selection,JOINED};
-import super::super::corefine::RefinementReport;
-import super::super::fragment::{piece_id,REVERSED};
-import super::super::layout::{INVALID,attribute_rows_fit};
-import super::super::pair::{PairReport,Candidates};
-import super::super::prepared::{Prepared,Nodes};
-import super::super::source::Surface;
-import super::super::cuts::Cuts;
-import super::super::split_face::Splits;
-import super::stripe::stripe;
-import super::early::seam_ok;
-import super::one_shot_topology::check_fans;
+import package::boolean::internal::boundary_overflow::{cooperative,recover};
+import package::boolean::fragment::Links;
+import package::boolean::construction::{BooleanReport,Origins,INDEXED,DIFFERENCE,REVERSE_DIFFERENCE};
+import package::boolean::selection::{Selection,JOINED};
+import package::boolean::corefine::RefinementReport;
+import package::boolean::fragment::{piece_id,REVERSED};
+import package::mesh::layout::{INVALID,attribute_rows_fit};
+import package::boolean::pair::{PairReport,Candidates};
+import package::spatial::prepared::{Prepared,Nodes};
+import package::geom::source::Surface;
+import package::boolean::cuts::Cuts;
+import package::boolean::split_face::Splits;
+import package::boolean::internal::stripe::stripe;
+import package::boolean::internal::early::seam_ok;
+import package::boolean::internal::one_shot_topology::check_fans;
 
 alias Counts=ptr<storage,array<vec2u>,read_write>;
 

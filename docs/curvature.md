@@ -3,7 +3,7 @@
 [Run the query](../examples/shaders/workgroup_curvature.wesl)
 on published positions and validated, oriented triangle topology.
 The [Rust pass](../src/workgroup/gpu/curvature.rs) and [standalone WESL](../examples/shaders/workgroup_curvature.wesl)
-use the same [measurement functions](../shaders/workgroup/curvature.wesl).
+use the same [measurement functions](../shaders/surface/curvature.wesl).
 
 ## What the numbers mean
 
@@ -56,7 +56,7 @@ though the smooth unit sphere has Gaussian curvature 1.
    vertices. A fan crosses each incident triangle once. The last
    boundary edge contributes a weight and has no further face.
 4. Nibe reductions count undefined edges and vertices, and the same
-   [publication check](../shaders/workgroup/positions.wesl) used by
+   [publication check](../shaders/mesh/positions.wesl) used by
    normals records the exact source version or a failure.
 
 One group owns the mesh for all phases. A later group must wait for an
@@ -106,4 +106,4 @@ A stale source, insufficient scratch, an undersized binding or an
 incomplete fan walk invalidates every result for that mesh. Read live
 reports and compare the topology and position stamp before reuse.
 
-See the [WESL regression tests](../tests/niffer/flat_surface.test.wesl).
+See the [WESL regression tests](../tests/niffer/surface/vertex_fields.test.wesl).

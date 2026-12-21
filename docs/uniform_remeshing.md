@@ -1,7 +1,7 @@
 # Uniform remeshing
 
 Choose one target edge length per mesh. The [Rust pass](../src/workgroup/gpu/remesh.rs)
-runs bounded rounds on the GPU. The [WESL functions](../shaders/workgroup/remeshing.wesl)
+runs bounded rounds on the GPU. The [WESL functions](../shaders/remeshing/run.wesl)
 let an application use its own bindings and control the same sequence.
 Each mesh stops independently and retains its last accepted state.
 
@@ -75,7 +75,7 @@ the same pass again replaces its entire output, including any later edits.
 Use [safe Metal arithmetic](numerical_contract.md). Supply one workgroup
 per mesh, one scratch word per lane, full-capacity distinct arrays,
 nonoverlapping layout ranges and exclusive access. The [packaged
-kernels](../shaders/kernels/remesh_start.wesl) show the bindings. Keep
+kernels](../shaders/kernels/remeshing/start.wesl) show the bindings. Keep
 one zero-initialized 60-byte `Job` per mesh across executions, one
 56-byte `Trial`, one 64-byte `Evaluation` and one 96-byte
 `RemeshingReport`. Initialize position slots once with `position_slot`.
@@ -96,9 +96,9 @@ the original capture immutable.
    Call `assess_trial` after each relaxation when sampling. In one lane
    replace the job with `decide_round(job, trial, evaluation)`.
 5. Call `copy_constraints` from working to output arrays and then
-   [`save_round`](../shaders/kernels/remesh_save.wesl). Only pending saves
+   [`save_round`](../shaders/kernels/remeshing/save.wesl). Only pending saves
    write the output. This also advances working positions for another round.
-6. Call [`finish_remeshing`](../shaders/kernels/remesh_finish.wesl) on the
+6. Call [`finish_remeshing`](../shaders/kernels/remeshing/finish.wesl) on the
    output once. Synchronize storage before lane zero replaces the position
    stamp and writes the terminal report.
 
@@ -163,7 +163,7 @@ threshold. The budget bounds the work even if edits oscillate.
 
 ## Select one edit in WESL
 
-The [workgroup selector](../shaders/workgroup/remesh.wesl) reads the
+The [workgroup selector](../shaders/remeshing/select.wesl) reads the
 current mesh and returns the same choice in every lane. Each lane scores
 a share of the edges. Four Nibe minima select the price, both stable IDs
 and the edge with its collapse direction. A fifth reduction checks inputs.
@@ -171,7 +171,7 @@ Allow one scratch word per lane. See the [test shader](../tests/shaders/flat_rem
 for a complete set of bindings.
 
 ```wesl
-import pecania::workgroup::remesh::{choose_edit, split_long, SELECTED};
+import pecania::remeshing::select::{choose_edit, split_long, SELECTED};
 
 // All lanes, one group per mesh, with a shared target h.
 let split = choose_edit(&mesh, m, &points, &ids, &pins, &segments, split_long(h), ctx);
@@ -192,7 +192,7 @@ in the edge array. The selector protects both endpoints of every mark
 even if a pin was omitted. Boundary protection is automatic. Also pin
 feature endpoints in the position passes.
 
-All three edits use [orientation_agrees](../shaders/workgroup/triangle.wesl).
+All three edits use [orientation_agrees](../shaders/geom/triangle_frame.wesl).
 For each triangle allow a vector error of eight f32 epsilons times its
 longest squared side. The dot product must exceed the sum of each error
 times the opposite vector length plus their product. This conservative
@@ -233,7 +233,7 @@ edits. Multiple decisions from one snapshot can conflict.
 
 ## Apply a topology trial in WESL
 
-Run the [topology trial](../shaders/workgroup/remesh_trial.wesl) on a
+Run the [topology trial](../shaders/remeshing/trial.wesl) on a
 private copy of a validated, oriented simplicial mesh. Keep the accepted
 mesh for rollback and keep the immutable original for projection. This
 pass handles topology and attribute rows. The application still needs to
@@ -313,7 +313,7 @@ and verifies that failed trials leave it unchanged.
 Capture the original triangles once, before editing. Require a nonempty
 reference with every face usable. A degenerate original face makes the
 remeshing pass return `BAD_REFERENCE`. After a private
-topology trial, use the [motion pass](../shaders/workgroup/remesh_motion.wesl)
+topology trial, use the [motion pass](../shaders/remeshing/motion.wesl)
 to decide whether the updated topology and new positions can be used
 together. The [consumer shader](../tests/shaders/flat_remesh_motion.wesl)
 shows the dispatches and bindings. It pairs with the
@@ -376,4 +376,4 @@ have zero error. Other comparisons remain subject to f32 rounding.
 The sample set can miss
 surface detail. In particular, a pass does not certify a Hausdorff bound.
 
-See the [WESL regression tests](../tests/niffer/flat_adapt.test.wesl).
+See the [WESL regression tests](../tests/niffer/remeshing/adapt.test.wesl).

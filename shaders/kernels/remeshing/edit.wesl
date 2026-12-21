@@ -1,6 +1,6 @@
-//! One workgroup per mesh. See [uniform remeshing](../../docs/uniform_remeshing.md) for dispatch order.
+//! One workgroup per mesh. See [uniform remeshing](../../../docs/uniform_remeshing.md) for dispatch order.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::remesh_trial::{Trial, apply_trial};
+import package::remeshing::trial::{Trial, apply_trial};
 
 @group(0) @binding(0) var<storage,read_write> mesh: array<u32>;
 @group(0) @binding(1) var<storage,read_write> claims: array<atomic<u32>>;

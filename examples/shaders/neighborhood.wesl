@@ -1,6 +1,6 @@
 import pecania::topology::csr::{CsrRow, row_length};
 import pecania::topology::edge::{EdgeRecord, is_boundary_edge};
-import pecania::geometry::edge::edge_length;
+import pecania::geom::edge::edge_length;
 
 @group(0) @binding(0) var<storage, read> adjacency: array<u32>;
 @group(0) @binding(1) var<storage, read> edges: array<EdgeRecord>;

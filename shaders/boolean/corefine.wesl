@@ -2,30 +2,30 @@
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 @if(!shared_boolean_scratch)
-import super::internal::cut_ranges::buckets;
+import package::boolean::internal::cut_ranges::buckets;
 @if(fine_cut_ranges)
-import super::internal::cut_ranges::{bank,mark,detail};
+import package::boolean::internal::cut_ranges::{bank,mark,detail};
 @if(shared_boolean_scratch)
 import workgroup::scratch::{atomic_scratch as buckets,atomic_scratch_acquire,atomic_scratch_release};
 @if(shared_boolean_scratch)
 import workgroup::arena::allocation_ok;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32};
-import super::layout::{INVALID,attribute_rows_fit};
-import super::prepared::{Prepared,FaceFeatures};
-import super::source::Surface;
-import super::pair_job::PairJob;
-import super::pair::{PairReport, Reports, Candidates, pair_current, INTERSECTIONS};
-import super::cuts::Cuts;
+import package::mesh::layout::{INVALID,attribute_rows_fit};
+import package::spatial::prepared::{Prepared,FaceFeatures};
+import package::geom::source::Surface;
+import package::boolean::pair_job::PairJob;
+import package::boolean::pair::{PairReport, Reports, Candidates, pair_current, INTERSECTIONS};
+import package::boolean::cuts::Cuts;
 @if(compact_first)
-import super::arrangement::WIDE_VERTICES;
-import super::split_face::{FaceSplit,SPLIT_OK,split_face};
+import package::boolean::arrangement::WIDE_VERTICES;
+import package::boolean::split_face::{FaceSplit,SPLIT_OK,split_face};
 @if(compact_first || retry_dense)
-import super::split_face::{TOO_DENSE,BAD_CONSTRAINT};
-import super::internal::splitter::{block_stride,split_blocks,RETRY_DENSE};
+import package::boolean::split_face::{TOO_DENSE,BAD_CONSTRAINT};
+import package::boolean::internal::splitter::{block_stride,split_blocks,RETRY_DENSE};
 @if(packed_split)
-import super::internal::splitter::original_row;
+import package::boolean::internal::splitter::original_row;
 @if(packed_split)
-import super::intersection::NO_CUT;
+import package::geom::intersection::NO_CUT;
 
 // The mixed-width retry relies on the original lane's successful
 // prefix. Keep its scheduling independent of the packed splitter.

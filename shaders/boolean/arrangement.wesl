@@ -1,9 +1,9 @@
 //! A bounded planar straight-line graph inside one original triangle.
 //! All vertices are given. Adding a diagonal never constructs a new point.
 //! See [corefinement](../../docs/corefinement.md) for the exact predicates and capacity.
-import super::rational::{RationalPoint,compare_points,projected_turn};
-import super::layout::INVALID;
-import super::internal::graph::{entry,store_entry,preview_turn,order_points,quality};
+import package::geom::rational::{RationalPoint,compare_points,projected_turn};
+import package::mesh::layout::INVALID;
+import package::boolean::internal::graph::{entry,store_entry,preview_turn,order_points,quality};
 
 public const WIDE_VERTICES = 32u;
 public const WIDE_PIECES = 2u * WIDE_VERTICES - 5u;

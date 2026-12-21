@@ -4,11 +4,11 @@
 //!
 //! Use `EdgeFlipQuery::pass_layout` for group 1 in the pipeline layout and
 //! `EdgeFlipQuery::begin_pass` to create its bindings. Group 0 is available
-//! for your own data. Do not also import `topology::patch_arena`: it uses
+//! for your own data. Do not also import `patches::arena`: it uses
 //! group 1 too.
 //!
 //! A batch is one dispatch with one workgroup of PATCH_LANES invocations
-//! (from `topology::patch`) per patch (`FlipPass::patch_grid`). Every active
+//! (from `patches::layout`) per patch (`FlipPass::patch_grid`). Every active
 //! edge the patch owns is offered to your rule once, with its four corners;
 //! then the workgroup picks non-conflicting flips and applies them:
 //!
@@ -43,19 +43,19 @@
 //! compete, and at most one of them succeeds. An edge that reports
 //! FLIP_LOST_CLAIM or FLIP_RETRY can be tried again in a later batch.
 
-import super::patch::{
+import package::patches::layout::{
     PatchRecord, EDGE, FACE, PATCH_COUNT_WORD, RECORDS_WORD, OWNERS_WORD, owner_offset,
     record_offset, decode_record, used_offset, mask_word, mask_test,
     face_edge_offset, edge_vertices_offset, global_vertex_offset, global_edge_offset,
     PATCH_LANES,
 };
-import super::flip::{
+import package::patches::flip::{
     FaceEdges, FlipQuad, flip_quad, flip_in_place_writes, flip_priority, runs_stored_order,
     FLIP_IN_PLACE_WRITES, FLIP_NOT_REQUESTED, FLIP_DONE, FLIP_BOUNDARY, FLIP_NOT_INTERIOR,
     FLIP_CONNECTED, FLIP_LOST_CLAIM, FLIP_NOT_AN_EDGE,
 };
-import super::patch_staging::{clear_staged_edges, stage_face_edge, staged_edge_faces};
-import super::edge::INVALID_FACE;
+import package::patches::staging::{clear_staged_edges, stage_face_edge, staged_edge_faces};
+import package::topology::edge::INVALID_FACE;
 
 const INVALID: u32 = 0xffffffffu;
 

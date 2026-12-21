@@ -1,8 +1,8 @@
 import workgroup::context::{WorkgroupContext, WORKGROUP_SIZE};
-import pecania::workgroup::source::{
+import pecania::geom::source::{
     source_triangle, SourceTriangle, HIT, EMPTY, BAD_INPUT, LIMIT, RESOURCE,
 };
-import pecania::workgroup::projection::{project_triangle, project_point};
+import pecania::geom::projection::{project_triangle, project_point};
 
 @expects(1u)
 fn test_project_oblique_and_reversed() -> u32 {

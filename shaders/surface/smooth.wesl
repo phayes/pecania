@@ -3,15 +3,15 @@
 //! immutable inputs and distinct outputs. Only read each mesh's live prefix
 //! after its matching report succeeds. All position arithmetic, sums, area
 //! vectors and their squared lengths must stay finite.
-import super::positions::{
+import package::mesh::positions::{
     POSITIONS_READY, NORMALS_READY, VERTEX_REFUSED, VertexStep, Positions, ValuesOut,
     Reports, ReportsOut, Locks, begin_field, vertex_result, finish_positions,
 };
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::geom::triangle::triangle_area_vector;
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;
-import super::layout::{MeshWords, MeshDesc, INVALID, attribute_rows_fit};
-import super::query::{
+import package::mesh::layout::{MeshWords, MeshDesc, INVALID, attribute_rows_fit};
+import package::mesh::query::{
     vertex_fan_begin, vertex_fan_next, vertex_is_boundary, face_corners,
     VERTEX_FAN_WALKING, VERTEX_FAN_DONE,
 };

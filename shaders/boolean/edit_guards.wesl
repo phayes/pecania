@@ -1,9 +1,9 @@
 //! Check vertex motion, face orientation and attributes before an edit.
 
 import nibe_gpu::geom::predicates::{orient3d_grid,orient2d_grid};
-import super::source::{SourceTriangle,HIT};
-import super::contact::{grid_face,face_units,planar};
-import super::internal::dyadic::span_fits;
+import package::geom::source::{SourceTriangle,HIT};
+import package::geom::contact::{grid_face,face_units,planar};
+import package::geom::internal::dyadic::span_fits;
 
 public struct Attributes { words: array<u32,16> }
 public struct Options {

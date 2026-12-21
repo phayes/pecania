@@ -5,8 +5,8 @@ import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
-import super::layout::{MeshWords, MeshDesc, INVALID, mesh_desc_checked_rows, attribute_rows_fit};
-import super::query::boundary_next;
+import package::mesh::layout::{MeshWords, MeshDesc, INVALID, mesh_desc_checked_rows, attribute_rows_fit};
+import package::mesh::query::boundary_next;
 
 public const BOUNDARY_READY = 1u;
 public const BOUNDARY_REFUSED = 2u;

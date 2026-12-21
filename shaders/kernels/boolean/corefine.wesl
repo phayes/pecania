@@ -1,14 +1,14 @@
 //! Split the faces of both operands along their intersection.
 
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::prepared::{PreparedDesc,FaceFeatures};
-import super::super::workgroup::source::SourceTriangle;
-import super::super::workgroup::pair::PairReport;
-import super::super::workgroup::intersection::TriangleCut;
-import super::super::workgroup::split_face::FaceSplit;
-import super::super::workgroup::corefine::{RefinementReport,corefine};
+import package::spatial::prepared::{PreparedDesc,FaceFeatures};
+import package::geom::source::SourceTriangle;
+import package::boolean::pair::PairReport;
+import package::geom::intersection::TriangleCut;
+import package::boolean::split_face::FaceSplit;
+import package::boolean::corefine::{RefinementReport,corefine};
 @if(retry_dense)
-import super::super::workgroup::internal::splitter::RETRY_DENSE;
+import package::boolean::internal::splitter::RETRY_DENSE;
 @if(retry_dense)
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 

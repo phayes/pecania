@@ -3,13 +3,13 @@
 import workgroup::context::{WorkgroupContext,WORKGROUP_SIZE};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::reduce_max_u32;
-import super::super::construction::{BooleanReport,Origins,INDEXED,NON_MANIFOLD,RESOURCE,WORK_LIMIT,STITCH_MISMATCH};
-import super::super::layout::INVALID;
-import super::super::split_face::Splits;
+import package::boolean::construction::{BooleanReport,Origins,INDEXED,NON_MANIFOLD,RESOURCE,WORK_LIMIT,STITCH_MISMATCH};
+import package::mesh::layout::INVALID;
+import package::boolean::split_face::Splits;
 @if(one_shot)
-import super::boundary_pages::page_row;
+import package::boolean::internal::boundary_pages::page_row;
 @if(one_shot)
-import super::super::fragment::{piece_face,piece_local,REVERSED};
+import package::boolean::fragment::{piece_face,piece_local,REVERSED};
 
 alias Scratch=ptr<storage,array<atomic<u32>>,read_write>;
 alias Words=ptr<storage,array<u32>,read_write>;

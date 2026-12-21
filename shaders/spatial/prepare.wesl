@@ -11,12 +11,12 @@ import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import nibe_gpu::spatial::bvh::{BvhNode, bvh_view, bvh_node_count};
 import nibe_gpu::spatial::bvh_build::{BvhItem, BvhBranch, bvh_build_plan, bvh_refit};
-import super::layout::{INVALID, MeshWords, mesh_desc_checked_rows, attribute_rows_fit, face_edges};
-import super::query::face_corners;
-import super::source::{Surface, SourceTriangle, HIT, EMPTY, RESOURCE};
-import super::surface::{SurfaceReport, SurfaceReports, surface_status};
-import super::positions::positions_ready;
-import super::prepared::{
+import package::mesh::layout::{INVALID, MeshWords, mesh_desc_checked_rows, attribute_rows_fit, face_edges};
+import package::mesh::query::face_corners;
+import package::geom::source::{Surface, SourceTriangle, HIT, EMPTY, RESOURCE};
+import package::surface::capture::{SurfaceReport, SurfaceReports, surface_status};
+import package::mesh::positions::positions_ready;
+import package::spatial::prepared::{
     PreparedDesc, FaceFeatures, SNAPSHOT, FEATURES, INDEX, REFIT, EXHAUSTED, projection_bounds,
 };
 

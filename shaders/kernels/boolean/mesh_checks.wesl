@@ -1,8 +1,8 @@
 //! Check indexed triangles with one workgroup per input mesh.
 
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::construction::BooleanReport;
-import super::super::workgroup::checks::{CheckOptions,MeshCheckReport,validate};
+import package::boolean::construction::BooleanReport;
+import package::boolean::checks::{CheckOptions,MeshCheckReport,validate};
 
 @group(0) @binding(0) var<storage,read> sizes: array<vec2u>;
 @group(0) @binding(1) var<storage,read> points: array<vec4f>;

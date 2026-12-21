@@ -2,7 +2,7 @@
 //! One lane owns each fragment and writes both its edges and its twin.
 //! With `reuse_contacts`, group 0 also needs read-only arrays of `SolidReport`,
 //! `SourceTriangle` and `FaceFeatures` at bindings 4, 5 and 6 from the same snapshot.
-import super::fragment::{
+import package::boolean::fragment::{
     Neighbors, Links, REVERSED, piece_id, piece_face, piece_local, Fragment, fragment, bounds,
 };
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
@@ -15,25 +15,25 @@ import nibe_gpu::collectives::reduce::{reduce_min_u32,reduce_sum_u32,reduce_max_
 import nibe_gpu::geom::box::{Box_3d_f32,box_overlaps_3d_f32};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import nibe_gpu::spatial::bvh::{Bvh,BvhNode,bvh_node_count,bvh_overlap,bvh_overlap_step};
-import super::prepared::{INDEX,prepared_status};
-import super::triangle::point_supported;
+import package::spatial::prepared::{INDEX,prepared_status};
+import package::geom::triangle_frame::point_supported;
 import nibe_gpu::math::integer::wide::{I64,mul_wide_i64,cmp_i128};
-import super::rational::determinant;
-import super::contact::{GridFace,planar,face_units,grid_face};
-import super::layout::{INVALID,attribute_rows_fit};
-import super::prepared::{Prepared,triangle_bounds};
-import super::source::{SourceTriangle,source_triangle,HIT};
-import super::contact::{triangle_contact,DISJOINT,ADJACENT,UNRESOLVED};
-import super::pair::pair_current;
+import package::geom::rational::determinant;
+import package::geom::contact::{GridFace,planar,face_units,grid_face};
+import package::mesh::layout::{INVALID,attribute_rows_fit};
+import package::spatial::prepared::{Prepared,triangle_bounds};
+import package::geom::source::{SourceTriangle,source_triangle,HIT};
+import package::geom::contact::{triangle_contact,DISJOINT,ADJACENT,UNRESOLVED};
+import package::boolean::pair::pair_current;
 @if(reuse_contacts)
-import super::internal::reuse_contacts::{record,proven};
-import super::corefine::{RefinementReport,Refinements,SPLIT,NO_PAIR,STALE,CAPACITY,RESOURCE,FAILED,LIMIT};
-import super::split_face::{Splits,corner_key,SPLIT_OK};
+import package::boolean::internal::reuse_contacts::{record,proven};
+import package::boolean::corefine::{RefinementReport,Refinements,SPLIT,NO_PAIR,STALE,CAPACITY,RESOURCE,FAILED,LIMIT};
+import package::boolean::split_face::{Splits,corner_key,SPLIT_OK};
 @if(one_shot)
-import super::internal::boundary_pages::page_row;
+import package::boolean::internal::boundary_pages::page_row;
 @if(deferred_quality)
-import super::internal::splitter::predicate_triangle;
-import super::arrangement::{VERTICES,PIECES};
+import package::boolean::internal::splitter::predicate_triangle;
+import package::boolean::arrangement::{VERTICES,PIECES};
 
 public const VERIFIED = 8u;
 /// With `linked_only`, geometric contact tests are omitted.

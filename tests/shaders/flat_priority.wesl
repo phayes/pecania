@@ -3,9 +3,9 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import pecania::workgroup::layout::mesh_desc_checked;
-import pecania::workgroup::select::{FlipState, flip_scratch, flip_select_ranked};
-import pecania::workgroup::batch::{flip_begin, flip_offer, flip_request, flip_apply, flip_end};
+import pecania::mesh::layout::mesh_desc_checked;
+import pecania::edit::select::{FlipState, flip_scratch, flip_select_ranked};
+import pecania::edit::batch::{flip_begin, flip_offer, flip_request, flip_apply, flip_end};
 
 struct Params {
     mesh_count: u32,

@@ -1,10 +1,10 @@
 //! Find triangles overlapping a query box, one lane per box.
 
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::prepared::PreparedDesc;
-import super::super::workgroup::source::SourceTriangle;
+import package::spatial::prepared::PreparedDesc;
+import package::geom::source::SourceTriangle;
 import nibe_gpu::spatial::bvh::BvhNode;
-import super::super::workgroup::spatial::{BoxJob, BoxReport, overlaps};
+import package::spatial::query::{BoxJob, BoxReport, overlaps};
 
 @group(0) @binding(0) var<storage,read> descs: array<PreparedDesc>;
 @group(0) @binding(1) var<storage,read> triangles: array<SourceTriangle>;

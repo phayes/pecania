@@ -1,11 +1,11 @@
 //! Construct triangle cuts for the candidate face pairs.
 
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::prepared::{PreparedDesc,FaceFeatures};
-import super::super::workgroup::source::SourceTriangle;
-import super::super::workgroup::pair::PairReport;
-import super::super::workgroup::intersection::TriangleCut;
-import super::super::workgroup::cuts::construct_cuts;
+import package::spatial::prepared::{PreparedDesc,FaceFeatures};
+import package::geom::source::SourceTriangle;
+import package::boolean::pair::PairReport;
+import package::geom::intersection::TriangleCut;
+import package::boolean::cuts::construct_cuts;
 
 @group(0) @binding(0) var<storage,read> descs: array<PreparedDesc>;
 @group(0) @binding(1) var<storage,read> triangles: array<SourceTriangle>;

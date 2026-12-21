@@ -1,8 +1,8 @@
-import pecania::workgroup::compact::{begin_deletions, mark_deleted, finish_deletions, move_destination, move_source};
-import pecania::workgroup::retire::{can_move_handles, move_handles};
+import pecania::edit::compact::{begin_deletions, mark_deleted, finish_deletions, move_destination, move_source};
+import pecania::edit::retire::{can_move_handles, move_handles};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import pecania::workgroup::layout::INVALID;
-import pecania::workgroup::retire::{
+import pecania::mesh::layout::INVALID;
+import pecania::edit::retire::{
     RowRetirement, retire_rows, source_row, remaining_row, ElementHandle, HandleTable,
     handle_table, initialize_handles, row_handle, handle_row, can_retire_handles, can_append_handles, retire_handles,
 };

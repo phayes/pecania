@@ -2,10 +2,10 @@
 //! These are value functions. The caller supplies the storage, formats,
 //! seam comparisons and lock bits. Use a checked descriptor, q.ok and
 //! arrays checked for the full capacity at the strides below.
-import super::layout::{MeshDesc, MeshWords, INVALID};
-import super::collapse::{CollapseOffer, COLLAPSE_ALLOWED};
-import super::query::{VertexFan, VERTEX_FAN_WALKING, face_corners};
-import super::quad::Quad;
+import package::mesh::layout::{MeshDesc, MeshWords, INVALID};
+import package::edit::collapse::{CollapseOffer, COLLAPSE_ALLOWED};
+import package::mesh::query::{VertexFan, VERTEX_FAN_WALKING, face_corners};
+import package::mesh::quad::Quad;
 
 /// Absolute indices into the caller's vertex, edge and face arrays.
 /// A flip removes the diagonal, changes the incidence of all four

@@ -2,14 +2,14 @@
 //! nearest-point projection for magnitude. No volume allocation.
 import nibe_gpu::geom::predicates::{orient2d_grid,orient3d_grid};
 import nibe_gpu::spatial::bvh::{bvh_node_count,bvh_overlap,bvh_overlap_step};
-import super::layout::INVALID;
-import super::source::{Surface,SourceTriangle,HIT};
-import super::prepared::{Prepared,PreparedDesc,Nodes,INDEX,FEATURES,prepared_status,PointJob,nearest};
-import super::solid::{Solids,solid_matches};
-import super::triangle::point_supported;
-import super::contact::{grid_face,face_units,face_axis,planar,lower,upper};
-import super::internal::dyadic::{grid_units,grid_point,span_fits};
-import super::internal::orientation::{axis_box,turn};
+import package::mesh::layout::INVALID;
+import package::geom::source::{Surface,SourceTriangle,HIT};
+import package::spatial::prepared::{Prepared,PreparedDesc,Nodes,INDEX,FEATURES,prepared_status,PointJob,nearest};
+import package::spatial::solid::{Solids,solid_matches};
+import package::geom::triangle_frame::point_supported;
+import package::geom::contact::{grid_face,face_units,face_axis,planar,lower,upper};
+import package::geom::internal::dyadic::{grid_units,grid_point,span_fits};
+import package::spatial::internal::orientation::{axis_box,turn};
 
 public const INSIDE = 1u;
 public const OUTSIDE = 2u;

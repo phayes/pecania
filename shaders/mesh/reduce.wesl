@@ -13,7 +13,7 @@
 //! Geometry is not computed here, since the positions are the caller's: see
 //! the crate's query kernel for area, bounds and edge lengths in the same
 //! pattern.
-import super::layout::{INVALID, MeshWords, MeshDesc, edge_faces, vertex_edge};
+import package::mesh::layout::{INVALID, MeshWords, MeshDesc, edge_faces, vertex_edge};
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::reduce::reduce_sum_count_u32;
 

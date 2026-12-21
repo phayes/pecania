@@ -4,29 +4,29 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import pecania::workgroup::layout::{
+import pecania::mesh::layout::{
     INVALID, MeshDesc, mesh_desc_checked, mesh_desc_checked_rows,
     set_mesh_revision, set_mesh_growth, face_edges, packed_edge,
 };
-import pecania::workgroup::validate::{ValidationReport, VALIDATION_OK};
-import pecania::workgroup::segment::{SegmentResult, SEGMENT_OK};
-import pecania::workgroup::grid::{delaunay_grid, GRID_SPAN, GRID_DEGENERATE, GRID_WINDING};
-import pecania::workgroup::query::face_corners;
-import pecania::workgroup::height::{
+import pecania::topology::validate::{ValidationReport, VALIDATION_OK};
+import pecania::edit::segment::{SegmentResult, SEGMENT_OK};
+import pecania::geom::grid::{delaunay_grid, GRID_SPAN, GRID_DEGENERATE, GRID_WINDING};
+import pecania::mesh::query::face_corners;
+import pecania::geom::height::{
     HeightError, height_error_grid, height_error_cmp, height_error_over,
     HEIGHT_SPAN, HEIGHT_DEGENERATE, HEIGHT_VERTEX, HEIGHT_EDGE, HEIGHT_FACE,
 };
-import pecania::workgroup::dirty::{
+import pecania::edit::dirty::{
     DirtyFaces, dirty_faces, dirty_reset, mark_face, dirty_count, dirty_face_at, dirty_clear,
 };
-import pecania::workgroup::select::{FlipState, flip_scratch, flip_select};
-import pecania::workgroup::batch::{
+import pecania::edit::select::{FlipState, flip_scratch, flip_select};
+import pecania::edit::batch::{
     flip_begin, flip_offer, flip_request, flip_candidate_count, flip_selected,
     flip_apply_one, flip_applied, flip_end, FLIP_RESULT_FLIPPED, FLIP_RESULT_INVALID,
 };
-import pecania::workgroup::growth::{GrowthRows, GrowthRoom, growth_limit};
-import pecania::workgroup::insert::{INSERT_COST, insert_offer, insert_delta, insert_initialize, insert_commit};
-import pecania::workgroup::split::{split_offer, split_cost, split_delta, split_initialize, split_commit};
+import pecania::mesh::growth::{GrowthRows, GrowthRoom, growth_limit};
+import pecania::edit::insert::{INSERT_COST, insert_offer, insert_delta, insert_initialize, insert_commit};
+import pecania::edit::split::{split_offer, split_cost, split_delta, split_initialize, split_commit};
 
 const RUN = 0u;
 const MEASURE = 1u;

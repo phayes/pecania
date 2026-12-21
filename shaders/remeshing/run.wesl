@@ -8,26 +8,26 @@
 import workgroup::context::{WorkgroupContext, WORKGROUP_SIZE};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_min_f32, reduce_max_f32, reduce_sum_f32, reduce_sum_u32};
-import super::layout::{
+import package::mesh::layout::{
     INVALID, MeshDesc, MeshWords, mesh_desc_checked_rows, edge_vertices, edge_rows_fit, vertex_rows_fit, face_rows_fit,
 };
 @if(!mesh_read_only)
-import super::layout::{set_mesh_growth, set_mesh_shrink};
-import super::query::face_corners;
-import super::triangle::triangle_frame;
-import super::positions::{
+import package::mesh::layout::{set_mesh_growth, set_mesh_shrink};
+import package::mesh::query::face_corners;
+import package::geom::triangle_frame::triangle_frame;
+import package::mesh::positions::{
     Positions, ValuesOut, Locks, VertexReport, positions_ready, position_result, POSITIONS_READY, VERTEX_STALE,
     VERTEX_REFUSED, VERTEX_EXHAUSTED,
 };
-import super::surface::{SurfaceReport, surface_status};
-import super::source::HIT;
-import super::validate::{ValidationReport, VALIDATION_OK, VALIDATION_SCRATCH, FAULT_KINDS};
-import super::remesh::{split_long, quality, valid_geometry};
-import super::remesh_trial::{
+import package::surface::capture::{SurfaceReport, surface_status};
+import package::geom::source::HIT;
+import package::topology::validate::{ValidationReport, VALIDATION_OK, VALIDATION_SCRATCH, FAULT_KINDS};
+import package::remeshing::select::{split_long, quality, valid_geometry};
+import package::remeshing::trial::{
     Trial, topology_trial, prepare_trial, READY, COMPLETE, SPLIT, COLLAPSE, FLIP, NEED_CAPACITY as SPLIT_SHORT,
     STALE as TRIAL_STALE, SHORTAGE, EXHAUSTED as TRIAL_EXHAUSTED,
 };
-import super::remesh_motion::{
+import package::remeshing::motion::{
     Evaluation, sampled_trial, projected_trial, ACCEPTED, STATIONARY as QUIET, UNSAFE as REVERSED, DEVIATION as TOO_FAR,
     LIMIT as TOO_LARGE, BAD_REFERENCE as NO_SURFACE, STALE as MOTION_STALE,
     SHORTAGE as NO_SCRATCH, MOTION,

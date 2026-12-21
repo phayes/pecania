@@ -1,15 +1,15 @@
 // Checks the one-edge fan step and the vertex queries on small meshes built
-// in a setup step by `flat_support::build_mesh`.
-import pecania::workgroup::layout::{INVALID, MeshDesc, mesh_desc, edge_vertices};
-import pecania::workgroup::fan::{
+// in a setup step by `support::mesh::build_mesh`.
+import pecania::mesh::layout::{INVALID, MeshDesc, mesh_desc, edge_vertices};
+import pecania::mesh::fan::{
     FAN_EDGE_CROSSED, FAN_EDGE_BOUNDARY, FAN_EDGE_BAD_EDGE, FAN_EDGE_BAD_FACE, fan_edge,
 };
-import pecania::workgroup::query::{
+import pecania::mesh::query::{
     VERTEX_FAN_WALKING, VERTEX_FAN_DONE, VERTEX_FAN_BROKEN, VERTEX_FAN_LIMIT, VertexFan,
     vertex_fan_begin, vertex_fan_from_seed, vertex_fan_next, vertex_valence, vertex_is_boundary,
     edge_is_boundary, edge_diamond, face_neighbours, face_corners,
 };
-import package::flat_support::{build_mesh, find_edge};
+import package::support::mesh::{build_mesh, find_edge};
 
 @group(1) @binding(0) var<storage, read_write> mesh: array<u32>;
 @group(1) @binding(1) var<storage, read_write> tris: array<u32>;

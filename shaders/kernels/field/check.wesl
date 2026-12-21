@@ -1,11 +1,11 @@
 //! Check the mesh extracted from a field before publication.
 
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::field::FieldReport;
-import super::super::workgroup::prepared::PreparedDesc;
-import super::super::workgroup::build::BuildReport;
-import super::super::workgroup::solid::SolidReport;
-import super::super::workgroup::check_field::check_field;
+import package::field::grid::FieldReport;
+import package::spatial::prepared::PreparedDesc;
+import package::mesh::build::BuildReport;
+import package::spatial::solid::SolidReport;
+import package::field::check::check_field;
 
 @group(0) @binding(0) var<storage,read_write> mesh: array<u32>;
 @group(0) @binding(1) var<storage,read> prior: array<FieldReport>;

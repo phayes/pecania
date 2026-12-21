@@ -1,12 +1,12 @@
 //! Find candidate face pairs for two prepared meshes.
 
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::prepared::PreparedDesc;
-import super::super::workgroup::source::SourceTriangle;
-import super::super::workgroup::solid::SolidReport;
-import super::super::workgroup::pair_job::PairJob;
-import super::super::workgroup::pair::PairReport;
-import super::super::workgroup::candidates::{PairLimits,pair_candidates};
+import package::spatial::prepared::PreparedDesc;
+import package::geom::source::SourceTriangle;
+import package::spatial::solid::SolidReport;
+import package::boolean::pair_job::PairJob;
+import package::boolean::pair::PairReport;
+import package::boolean::candidates::{PairLimits,pair_candidates};
 import nibe_gpu::spatial::bvh::BvhNode;
 
 @group(0) @binding(0) var<storage,read> descs: array<PreparedDesc>;

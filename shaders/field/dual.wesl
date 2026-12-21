@@ -1,6 +1,6 @@
 //! Hermite plane fitting in unit-cell coordinates. The symmetric normal
 //! matrix is stored by columns. A zero constructor starts an empty fit.
-import super::contours::{Cell,corner,low};
+import package::field::contours::{Cell,corner,low};
 
 public struct Qef {
     matrix: mat3x3f,

@@ -1,6 +1,6 @@
 //! Call once per round on the initialized destination.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::simplify::{Face, Vertex, Job, simplify_batch};
+import package::simplification::simplify::{Face, Vertex, Job, simplify_batch};
 
 @group(0) @binding(0) var<storage,read_write> mesh: array<u32>;
 @group(0) @binding(1) var<storage,read_write> claims: array<atomic<u32>>;

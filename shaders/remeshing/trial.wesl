@@ -6,29 +6,29 @@ import workgroup::context::{WorkgroupContext, WORKGROUP_SIZE};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
-import super::layout::{
+import package::mesh::layout::{
     MeshWords, MeshDesc, CheckedMeshDesc, ClaimWords, INVALID, mesh_desc_checked_rows,
     vertex_rows_fit, edge_rows_fit, face_rows_fit, edge_vertices, edge_faces, vertex_edge,
 };
 @if(!mesh_read_only)
-import super::layout::{set_mesh_growth, set_mesh_revision};
-import super::query::{vertex_fan_begin, vertex_fan_next, VERTEX_FAN_WALKING, VERTEX_FAN_DONE};
-import super::positions::{Positions, ValuesOut, Locks};
-import super::remesh::{
+import package::mesh::layout::{set_mesh_growth, set_mesh_revision};
+import package::mesh::query::{vertex_fan_begin, vertex_fan_next, VERTEX_FAN_WALKING, VERTEX_FAN_DONE};
+import package::mesh::positions::{Positions, ValuesOut, Locks};
+import package::remeshing::select::{
     Choice, SELECTED, NO_EDIT, RESOURCE,
     choose_edit, split_long, collapse_short, improve_shape, split_midpoint,
 };
-import super::split::{split_offer, split_delta, SplitOffer};
+import package::edit::split::{split_offer, split_delta, SplitOffer};
 @if(!mesh_read_only)
-import super::split::{split_initialize, split_commit};
-import super::collapse::{collapse_offer, COLLAPSE_ALLOWED};
-import super::contract::{plan_collapse, CollapsePlan};
+import package::edit::split::{split_initialize, split_commit};
+import package::edit::collapse::{collapse_offer, COLLAPSE_ALLOWED};
+import package::edit::contract::{plan_collapse, CollapsePlan};
 @if(!mesh_read_only)
-import super::contract::{apply_collapse, publish_collapse};
-import super::quad::{quad_of, edge_joined, JOIN_NO};
+import package::edit::contract::{apply_collapse, publish_collapse};
+import package::mesh::quad::{quad_of, edge_joined, JOIN_NO};
 @if(!mesh_read_only)
-import super::quad::flip_quad;
-import super::retire::{RowRetirement, remaining_row};
+import package::mesh::quad::flip_quad;
+import package::edit::retire::{RowRetirement, remaining_row};
 
 public const PENDING = 1u;
 public const READY = 2u;

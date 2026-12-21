@@ -5,9 +5,9 @@ import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_min_u32,reduce_sum_u32};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
-import super::contours::{Cell,Contours,contours,corner,low,NETS,CUBES,DUAL};
-import super::dual::dual_vertex;
-import super::field::{Grid,Grids,Values,FieldReport,valid_grid,check_node,coordinates,location,address,
+import package::field::contours::{Cell,Contours,contours,corner,low,NETS,CUBES,DUAL};
+import package::field::dual::dual_vertex;
+import package::field::grid::{Grid,Grids,Values,FieldReport,valid_grid,check_node,coordinates,location,address,
     RESOURCE,INVALID_GRID,CAPACITY,INDEXED};
 
 private alias Offsets = ptr<storage,array<vec2u>,read_write>;

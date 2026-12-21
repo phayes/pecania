@@ -12,10 +12,10 @@
 //! and still ends within its round limit, and an edge reported with the
 //! invalid-topology status is one fault it happened to meet, not a check of
 //! the mesh.
-import super::layout::{
+import package::mesh::layout::{
     MeshWords, ClaimWords, EditWords, MeshDesc, FLIP_RESULT_WORDS, FLIP_CANDIDATE_WORDS,
 };
-import super::quad::{
+import package::mesh::quad::{
     FLIP_PENDING, FLIP_SELECTED, FLIP_JOINED, FLIP_LOST_CLAIM, FLIP_RETRY, FLIP_FAN_LIMIT,
     FLIP_INVALID_TOPOLOGY, JOIN_NO, JOIN_YES, JOIN_LIMIT, JOIN_INVALID, quad_of, edge_joined,
 };

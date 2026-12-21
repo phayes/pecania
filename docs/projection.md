@@ -1,8 +1,8 @@
 # Project onto the original triangles
 
-The [WESL point query](../shaders/workgroup/projection.wesl) is checked against
-[double-precision results](../tests/niffer/flat_projection.test.wesl).
-The [workgroup pass](../shaders/workgroup/surface.wesl) applies the
+The [WESL point query](../shaders/geom/projection.wesl) is checked against
+[double-precision results](../tests/niffer/geom/projection.test.wesl).
+The [workgroup pass](../shaders/surface/capture.wesl) applies the
 same query to all free vertices and publishes each mesh together.
 
 ## Keep an immutable reference
@@ -16,8 +16,8 @@ corners. The second binds these prepared rows for reading. A query lane
 can then project any number of points independently.
 
 ```wesl
-import pecania::workgroup::source::{SourceTriangle, HIT};
-import pecania::workgroup::projection::project_point;
+import pecania::geom::source::{SourceTriangle, HIT};
+import pecania::geom::projection::project_point;
 
 @group(0) @binding(0) var<storage, read> original: array<SourceTriangle>;
 

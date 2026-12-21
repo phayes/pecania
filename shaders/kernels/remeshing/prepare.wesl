@@ -1,7 +1,7 @@
-//! One workgroup per mesh. See [uniform remeshing](../../docs/uniform_remeshing.md) for dispatch order.
+//! One workgroup per mesh. See [uniform remeshing](../../../docs/uniform_remeshing.md) for dispatch order.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::remeshing::{Job, prepare_round};
-import super::super::workgroup::remesh_trial::Trial;
+import package::remeshing::run::{Job, prepare_round};
+import package::remeshing::trial::Trial;
 
 @group(0) @binding(0) var<storage,read> mesh: array<u32>;
 @group(0) @binding(1) var<storage,read> points: array<vec4f>;

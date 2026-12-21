@@ -2,8 +2,8 @@
 // Every lane reads the resulting live revision in the same dispatch.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import pecania::workgroup::legalize::{GridState, LegalizationReport, legalize_mesh};
-import pecania::workgroup::summary::{SummaryReport, summarize_mesh};
+import pecania::edit::legalize::{GridState, LegalizationReport, legalize_mesh};
+import pecania::mesh::summary::{SummaryReport, summarize_mesh};
 
 struct Snapshot {
     edit: LegalizationReport,

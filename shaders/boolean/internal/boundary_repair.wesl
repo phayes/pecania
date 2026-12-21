@@ -1,11 +1,11 @@
 // A failed ranked row may still have a triangulation with usable
 // projection frames. Search only that row, leaving its boundary and
 // stored coordinates untouched. No new vertex or shared scratch.
-import super::super::arrangement::{Patch,TurnGrid,Pieces,VERTICES};
-import super::cut_paths::{Cell,turn,append,next_ring,write_pieces};
-import super::super::source::{source_triangle,HIT};
-import super::super::split_face::FaceSplit;
-import super::splitter::{child_turn,predicate_triangle};
+import package::boolean::arrangement::{Patch,TurnGrid,Pieces,VERTICES};
+import package::boolean::internal::cut_paths::{Cell,turn,append,next_ring,write_pieces};
+import package::geom::source::{source_triangle,HIT};
+import package::boolean::split_face::FaceSplit;
+import package::boolean::internal::splitter::{child_turn,predicate_triangle};
 
 // Test triangles in the cyclic order write_pieces will actually store.
 // Each candidate must have positive exact turn before rounding, preserve

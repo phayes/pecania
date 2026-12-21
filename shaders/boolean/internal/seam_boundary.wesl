@@ -1,10 +1,10 @@
 // Extract the two contact rings from the sides elected by each strip.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
-import super::super::layout::INVALID;
-import super::super::source::SourceTriangle;
-import super::super::contact::{triangle_contact,DISJOINT,CONTACT};
-import super::seam::{following,previous};
-import super::super::seam::{Slot,INCOMPLETE,PENDING};
+import package::mesh::layout::INVALID;
+import package::geom::source::SourceTriangle;
+import package::geom::contact::{triangle_contact,DISJOINT,CONTACT};
+import package::boolean::internal::seam::{following,previous};
+import package::boolean::seam::{Slot,INCOMPLETE,PENDING};
 
 alias Work=ptr<storage,array<Slot>,read_write>;
 var<private> base:u32;

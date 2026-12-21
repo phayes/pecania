@@ -1,5 +1,5 @@
 //! Immutable face records and shared query status codes.
-import super::triangle::{point_supported, triangle_frame};
+import package::geom::triangle_frame::{point_supported, triangle_frame};
 
 public const HIT = 1u;
 public const EMPTY = 2u;

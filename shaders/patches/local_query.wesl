@@ -5,10 +5,10 @@
 //!
 //! This module declares no buffer bindings. You read the patch data from your
 //! own buffers and pass the values in. For ready-made loops over a read-only
-//! arena, import `topology::patch_queries` instead.
+//! arena, import `patches::queries` instead.
 //!
 //! Vertex neighbors (VV) are built in memory shared by a workgroup of
-//! PATCH_LANES invocations (from `topology::patch`), for up to VV_ROWS vertex
+//! PATCH_LANES invocations (from `patches::layout`), for up to VV_ROWS vertex
 //! slots at a time. All PATCH_LANES invocations must run these steps in
 //! order, each in uniform control flow, with a workgroupBarrier() after each
 //! one:
@@ -24,9 +24,9 @@
 //!
 //! Shared memory use is about 7 KB per workgroup.
 
-import super::directed_edge::directed_start;
-import super::csr::CsrRow;
-import super::patch::PATCH_LANES;
+import package::topology::directed_edge::directed_start;
+import package::topology::csr::CsrRow;
+import package::patches::layout::PATCH_LANES;
 
 /// Vertex slots handled per chunk.
 public const VV_ROWS: u32 = 256u;

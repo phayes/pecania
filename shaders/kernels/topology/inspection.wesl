@@ -1,8 +1,8 @@
 //! Link with `mesh_read_only`. One linear group per mesh.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::boundary::BoundaryLink;
-import super::super::workgroup::validate::{ValidationState, ValidationRules};
-import super::super::workgroup::inspection::{InspectionReport, inspect_topology};
+import package::topology::boundary::BoundaryLink;
+import package::topology::validate::{ValidationState, ValidationRules};
+import package::topology::inspection::{InspectionReport, inspect_topology};
 
 @group(0) @binding(0) var<storage, read> mesh: array<u32>;
 @group(0) @binding(1) var<storage, read_write> claims: array<atomic<u32>>;

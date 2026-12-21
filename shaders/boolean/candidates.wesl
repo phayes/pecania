@@ -1,19 +1,19 @@
 //! Count, scan and publish the exact-box candidates for B in A-lane order.
 //! One linear workgroup per pair. Never apply the self-pair ID filter.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
-import super::internal::stripe::stripe;
+import package::boolean::internal::stripe::stripe;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import nibe_gpu::spatial::bvh::{bvh_node_count,bvh_overlap,bvh_overlap_step};
 import nibe_gpu::geom::box::{box_overlaps_3d_f32,Box_3d_f32};
-import super::layout::{INVALID,attribute_rows_fit};
-import super::prepared::{PreparedDesc,Prepared,Nodes,FEATURES,INDEX,triangle_bounds,prepared_status};
-import super::source::{Surface,HIT,EMPTY};
-import super::solid::Solids;
-import super::contact::{face_units,grid_face};
-import super::pair_job::PairJob;
-import super::pair::{
+import package::mesh::layout::{INVALID,attribute_rows_fit};
+import package::spatial::prepared::{PreparedDesc,Prepared,Nodes,FEATURES,INDEX,triangle_bounds,prepared_status};
+import package::geom::source::{Surface,HIT,EMPTY};
+import package::spatial::solid::Solids;
+import package::geom::contact::{face_units,grid_face};
+import package::boolean::pair_job::PairJob;
+import package::boolean::pair::{
     PairReport, admissible, CANDIDATES, STALE, NOT_SOLID, LIMIT, CAPACITY, RANGE, RESOURCE,
 };
 

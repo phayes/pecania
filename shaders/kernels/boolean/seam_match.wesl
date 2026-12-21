@@ -5,18 +5,18 @@ import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_max_f32,reduce_max_u32};
-import super::super::workgroup::layout::INVALID;
-import super::super::workgroup::prepared::{PreparedDesc,FaceFeatures};
-import super::super::workgroup::source::{SourceTriangle,HIT,source_triangle};
-import super::super::workgroup::triangle::point_supported;
-import super::super::workgroup::cuts::feature_id;
-import super::super::workgroup::internal::seam_boundary::{begin_boundary,observe,select_rings};
-import super::super::workgroup::internal::seam_strips::elect;
-import super::super::workgroup::contact::{triangle_contact,DISJOINT,CONTACT};
-import super::super::workgroup::pair::{PairReport,CANDIDATES,pair_current};
-import super::super::workgroup::internal::seam::{following,previous,MAX_FAN};
-import super::super::workgroup::edit_guards::{Options,aligned,sign_on,Sample,sample_at,agrees};
-import super::super::workgroup::seam::{Slot,SeamReport,
+import package::mesh::layout::INVALID;
+import package::spatial::prepared::{PreparedDesc,FaceFeatures};
+import package::geom::source::{SourceTriangle,HIT,source_triangle};
+import package::geom::triangle_frame::point_supported;
+import package::boolean::cuts::feature_id;
+import package::boolean::internal::seam_boundary::{begin_boundary,observe,select_rings};
+import package::boolean::internal::seam_strips::elect;
+import package::geom::contact::{triangle_contact,DISJOINT,CONTACT};
+import package::boolean::pair::{PairReport,CANDIDATES,pair_current};
+import package::boolean::internal::seam::{following,previous,MAX_FAN};
+import package::boolean::edit_guards::{Options,aligned,sign_on,Sample,sample_at,agrees};
+import package::boolean::seam::{Slot,SeamReport,
     PENDING,NO_CANDIDATE,INCOMPLETE,DISTORTION,PROTECTED,LIMIT};
 
 @group(0) @binding(0) var<storage,read> descs: array<PreparedDesc>;

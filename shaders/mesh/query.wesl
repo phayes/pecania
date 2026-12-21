@@ -25,11 +25,11 @@
 //! }
 //! // fan.state is VERTEX_FAN_DONE if every edge was visited.
 //! ```
-import super::layout::{
+import package::mesh::layout::{
     INVALID, MeshWords, MeshDesc, edge_vertices, edge_faces, face_edges, vertex_edge,
 };
-import super::fan::{FAN_EDGE_BOUNDARY, FAN_EDGE_CROSSED, fan_edge};
-import super::quad::{Quad, quad_of};
+import package::mesh::fan::{FAN_EDGE_BOUNDARY, FAN_EDGE_CROSSED, fan_edge};
+import package::mesh::quad::{Quad, quad_of};
 
 /// States of a vertex walk.
 ///

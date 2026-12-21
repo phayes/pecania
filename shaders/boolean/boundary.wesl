@@ -1,11 +1,11 @@
 //! Boolean boundary selection is local once the pair has been classified.
 //! All outputs refer to the exact same pair allocation.
-import super::construction::{UNION, INTERSECTION, DIFFERENCE, REVERSE_DIFFERENCE};
-import super::classification::{INSIDE,ALIGNED,OPPOSED};
-import super::fragment::{piece_face,piece_local,REVERSED};
-import super::layout::INVALID;
-import super::split_face::{Corner,Splits};
-import super::internal::boundary_pages::page_row;
+import package::boolean::construction::{UNION, INTERSECTION, DIFFERENCE, REVERSE_DIFFERENCE};
+import package::boolean::classification::{INSIDE,ALIGNED,OPPOSED};
+import package::boolean::fragment::{piece_face,piece_local,REVERSED};
+import package::mesh::layout::INVALID;
+import package::boolean::split_face::{Corner,Splits};
+import package::boolean::internal::boundary_pages::page_row;
 
 fn member(op: u32, a: bool, b: bool) -> bool {
     switch op {

@@ -3,9 +3,9 @@
 //! Resolve conflicts and write 0 or 1 to each slot before reservation.
 //! Afterward the same slots hold admitted ranks, or INVALID. No topology
 //! or application data is changed until the caller starts initialization.
-import super::layout::{INVALID, MeshDesc, MeshWords, vertex_rows_fit, edge_rows_fit, face_rows_fit};
+import package::mesh::layout::{INVALID, MeshDesc, MeshWords, vertex_rows_fit, edge_rows_fit, face_rows_fit};
 @if(!mesh_read_only)
-import super::layout::set_mesh_growth;
+import package::mesh::layout::set_mesh_growth;
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::allocate::allocate_ranges_ordered;

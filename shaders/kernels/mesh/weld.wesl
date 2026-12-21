@@ -1,7 +1,7 @@
 //! Weld a single range of vertices.
 
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::weld::{weld_vertices,WeldReport};
+import package::mesh::weld::{weld_vertices,WeldReport};
 
 @group(0) @binding(0) var<storage,read> job:vec2u;
 @group(0) @binding(1) var<storage,read> rows:array<vec4u>;

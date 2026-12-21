@@ -1,11 +1,11 @@
 //! Check whether a prepared surface bounds a solid.
 
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::prepared::PreparedDesc;
-import super::super::workgroup::source::SourceTriangle;
-import super::super::workgroup::inspection::InspectionReport;
-import super::super::workgroup::self_contact::{ContactReport,ContactBudget};
-import super::super::workgroup::solid::{SolidReport,check_solid};
+import package::spatial::prepared::PreparedDesc;
+import package::geom::source::SourceTriangle;
+import package::topology::inspection::InspectionReport;
+import package::spatial::self_contact::{ContactReport,ContactBudget};
+import package::spatial::solid::{SolidReport,check_solid};
 import nibe_gpu::spatial::bvh::BvhNode;
 
 @group(0) @binding(0) var<storage,read> descs: array<PreparedDesc>;

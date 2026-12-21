@@ -4,8 +4,8 @@ import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
-import super::layout::{MeshWords,mesh_desc_checked_rows,attribute_rows_fit,edge_faces};
-import super::groups::{Labels,Temporary,clear_choices,offer,join,compress};
+import package::mesh::layout::{MeshWords,mesh_desc_checked_rows,attribute_rows_fit,edge_faces};
+import package::topology::groups::{Labels,Temporary,clear_choices,offer,join,compress};
 
 public const READY = 1u;
 public const REFUSED = 2u;

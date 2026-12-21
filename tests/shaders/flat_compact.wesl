@@ -1,11 +1,11 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import pecania::workgroup::layout::INVALID;
-import pecania::workgroup::compact::{
+import pecania::mesh::layout::INVALID;
+import pecania::edit::compact::{
     begin_deletions, mark_deleted, finish_deletions, move_source, move_destination,
 };
-import pecania::workgroup::retire::{handle_table, can_move_handles, move_handles};
+import pecania::edit::retire::{handle_table, can_move_handles, move_handles};
 
 @group(0) @binding(0) var<storage, read_write> cases: array<u32>;
 @group(0) @binding(1) var<storage, read_write> result: array<u32>;

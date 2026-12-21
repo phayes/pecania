@@ -1,4 +1,4 @@
-import pecania::workgroup::binary_nets::binary_net;
+import pecania::field::binary_nets::binary_net;
 
 @expects(0u)
 fn test_all_binary_cells() -> u32 {

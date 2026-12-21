@@ -5,11 +5,11 @@ import nibe_gpu::math::integer::wide::{
     I64, i64_from_i32, sign_i64,
     mul_wide_i64, sub_i128, add_i128, sign_i128,
 };
-import super::grid::{grid_span_ok, strictly_between_grid, area2_grid};
-import super::layout::{MeshWords, MeshDesc, INVALID, attribute_rows_fit, vertex_edge, edge_vertices, edge_faces};
-import super::quad::{quad_of, JOIN_NO, edge_joined};
+import package::geom::grid::{grid_span_ok, strictly_between_grid, area2_grid};
+import package::mesh::layout::{MeshWords, MeshDesc, INVALID, attribute_rows_fit, vertex_edge, edge_vertices, edge_faces};
+import package::mesh::quad::{quad_of, JOIN_NO, edge_joined};
 @if(!mesh_read_only)
-import super::quad::flip_quad;
+import package::mesh::quad::flip_quad;
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 

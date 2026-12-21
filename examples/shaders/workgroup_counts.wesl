@@ -2,7 +2,7 @@
 // provide one result per mesh. Use a validated layout and topology.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import pecania::workgroup::summary::{SummaryReport, summarize_mesh};
+import pecania::mesh::summary::{SummaryReport, summarize_mesh};
 
 @group(0) @binding(0) var<storage, read_write> results: array<SummaryReport>;
 @group(0) @binding(1) var<storage, read> mesh: array<u32>;

@@ -1,17 +1,17 @@
 import workgroup::context::WorkgroupContext;
-import pecania::workgroup::layout::{mesh_desc, INVALID, face_vertices};
-import pecania::workgroup::validate::{
+import pecania::mesh::layout::{mesh_desc, INVALID, face_vertices};
+import pecania::topology::validate::{
     ValidationRules, ValidationState, validate_mesh_with_rules, VALIDATION_OK,
 };
-import pecania::workgroup::simplify::{
+import pecania::simplification::simplify::{
     Job, Vertex, Face, simplification, start_simplification, simplify_one, simplify_batch,
     concurrent, simplification_words, REACHED, CONSTRAINED, STALE, RESOURCE,
 };
-import pecania::workgroup::remesh::{choose_edit, split_long, SELECTED, NO_EDIT, BAD_INPUT};
-import pecania::workgroup::legalize::{
+import pecania::remeshing::select::{choose_edit, split_long, SELECTED, NO_EDIT, BAD_INPUT};
+import pecania::edit::legalize::{
     GridState, legalize_mesh, GRID_BUDGET, GRID_CONVERGED, REFUSED_DEGENERATE,
 };
-import package::flat_support::{build_mesh, find_edge};
+import package::support::mesh::{build_mesh, find_edge};
 
 @group(1) @binding(0) var<storage,read_write> mesh: array<u32>;
 @group(1) @binding(1) var<storage,read_write> tris: array<u32>;

@@ -1,31 +1,31 @@
 // Shared by the face splitter, packed scan and direct boundary construction.
 import nibe_gpu::geom::predicates::orient2d_grid;
-import super::super::layout::INVALID;
+import package::mesh::layout::INVALID;
 @if(boundary_order)
-import super::graph::order_points;
+import package::boolean::internal::graph::order_points;
 @if(fine_cut_ranges)
-import super::cut_ranges::{detail,offsets};
-import super::super::source::{SourceTriangle, source_triangle, HIT};
-import super::super::projection::project_triangle;
+import package::boolean::internal::cut_ranges::{detail,offsets};
+import package::geom::source::{SourceTriangle, source_triangle, HIT};
+import package::geom::projection::project_triangle;
 @if(deferred_quality)
-import super::super::triangle::point_supported;
-import super::super::prepared::FaceFeatures;
-import super::super::contact::{grid_face,grid_coordinates,face_units,planar,GridFace};
-import super::super::rational::{grid_corner,rounded_point};
+import package::geom::triangle_frame::point_supported;
+import package::spatial::prepared::FaceFeatures;
+import package::geom::contact::{grid_face,grid_coordinates,face_units,planar,GridFace};
+import package::geom::rational::{grid_corner,rounded_point};
 @if(one_shot)
-import super::super::rational::RoundedPoint;
-import super::super::pair::{Candidates,PairReport};
-import super::super::intersection::{CUT_UNRESOLVED,CUT_AREA,CUT_SEGMENT};
-import super::super::cuts::{Cuts,linked,EDGE_ID};
-import super::super::arrangement::{Patch,Graph,TurnGrid,CutIndex,include_indexed,arrange_grid,repair,emit,VERTICES,PIECES};
+import package::geom::rational::RoundedPoint;
+import package::boolean::pair::{Candidates,PairReport};
+import package::geom::intersection::{CUT_UNRESOLVED,CUT_AREA,CUT_SEGMENT};
+import package::boolean::cuts::{Cuts,linked,EDGE_ID};
+import package::boolean::arrangement::{Patch,Graph,TurnGrid,CutIndex,include_indexed,arrange_grid,repair,emit,VERTICES,PIECES};
 @if(path_split)
-import super::super::arrangement::Pieces;
+import package::boolean::arrangement::Pieces;
 @if(path_split)
-import super::cut_paths::paths;
+import package::boolean::internal::cut_paths::paths;
 @if(path_split)
-import super::cut_paths::repair_paths;
-import super::turn_filter::{exponent,truncate_point,cell_shift,cell};
-import super::super::split_face::{Corner,FaceSplit,SPLIT_OK,TOO_DENSE,BAD_CONSTRAINT,PRECISION,WEIGHTS};
+import package::boolean::internal::cut_paths::repair_paths;
+import package::boolean::internal::turn_filter::{exponent,truncate_point,cell_shift,cell};
+import package::boolean::split_face::{Corner,FaceSplit,SPLIT_OK,TOO_DENSE,BAD_CONSTRAINT,PRECISION,WEIGHTS};
 
 // Private between the two corefine dispatches. The first pass still
 // reports failure, so skipping the retry cannot publish a partial split.

@@ -1,7 +1,7 @@
 //! Helpers for reading a patch arena, the buffer that stores mesh sections
 //! called patches. Each patch has local slots for its vertices, edges and faces;
 //! separate masks record which slots are active and which copies it owns.
-//! Use these helpers with your own buffer bindings, or import `patch_arena`
+//! Use these helpers with your own buffer bindings, or import `patches::arena`
 //! for read-only access through group 1.
 //!
 //! Offsets count u32 words, not bytes. Slot numbers refer to one patch.
@@ -14,7 +14,7 @@ public const EDGE: u32 = 1u;
 public const FACE: u32 = 2u;
 
 /// Number of invocations in a workgroup that processes one patch. The
-/// per-patch modules (patch_staging, patch_edge_staging, patch_queries,
+/// per-patch modules (staging, edge_staging, queries,
 /// local_query and flip_pass) require it: declare such kernels with
 /// @workgroup_size(PATCH_LANES), and step loops over slots by PATCH_LANES.
 public const PATCH_LANES: u32 = 128u;

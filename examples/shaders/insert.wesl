@@ -3,11 +3,11 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import pecania::workgroup::layout::{INVALID, MeshDesc, mesh_desc_checked, flip_edit_words};
-import pecania::workgroup::order::{edit_keys, set_edit_key, sort_edits, edit_slot};
-import pecania::workgroup::validate::{ValidationReport, VALIDATION_OK};
-import pecania::workgroup::growth::{GrowthRoom, reserve_growth, publish_growth};
-import pecania::workgroup::insert::{
+import pecania::mesh::layout::{INVALID, MeshDesc, mesh_desc_checked, flip_edit_words};
+import pecania::edit::order::{edit_keys, set_edit_key, sort_edits, edit_slot};
+import pecania::topology::validate::{ValidationReport, VALIDATION_OK};
+import pecania::mesh::growth::{GrowthRoom, reserve_growth, publish_growth};
+import pecania::edit::insert::{
     INSERT_COST, insert_offer, insert_allowed, strictly_inside_grid,
     insert_delta, insert_initialize, insert_commit,
 };

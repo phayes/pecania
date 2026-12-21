@@ -3,7 +3,7 @@
 Convert indexed render geometry into oriented manifold pieces for
 [Phase 4](../ROADMAP.md#phase-4-large-render-meshes-and-meshlets).
 Use the [adjacency rows](roadmap_large_meshes.md#adjacency) to cut irregular
-edges and split pinched fans before [building topology](../shaders/workgroup/build.wesl).
+edges and split pinched fans before [building topology](../shaders/mesh/build.wesl).
 Preserve the source winding and a map back to the input. Lock new cut
 boundaries so that independent [simplification](roadmap_simplifier.md#plan)
 cannot open cracks.

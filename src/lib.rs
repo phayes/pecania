@@ -39,10 +39,6 @@ pub enum ElementKind {
     Face,
 }
 
-// The WESL module `pecania::workgroup` shadows the dependency inside the
-// generated Rust. Put the alias used by build.rs in the extern prelude.
-extern crate workgroup as workgroup_crate;
-
 // Packaged sources can be linked by downstream WESL compilers independently
 // of the optional bindings. No GPU device or Pecania entry point is required.
 wesl_core::wesl_pkg!(pub pecania);

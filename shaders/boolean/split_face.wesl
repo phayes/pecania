@@ -1,12 +1,12 @@
 //! Exact arrangement and checked materialization of one source face.
-import super::arrangement::{VERTICES,PIECES};
-import super::source::SourceTriangle;
-import super::prepared::FaceFeatures;
-import super::pair::{PairReport,Candidates};
-import super::cuts::Cuts;
-import super::internal::splitter::split_blocks;
+import package::boolean::arrangement::{VERTICES,PIECES};
+import package::geom::source::SourceTriangle;
+import package::spatial::prepared::FaceFeatures;
+import package::boolean::pair::{PairReport,Candidates};
+import package::boolean::cuts::Cuts;
+import package::boolean::internal::splitter::split_blocks;
 @if(compact_first)
-import super::arrangement::{WIDE_VERTICES,WIDE_PIECES};
+import package::boolean::arrangement::{WIDE_VERTICES,WIDE_PIECES};
 
 public const SPLIT_OK = 1u;
 public const TOO_DENSE = 2u;

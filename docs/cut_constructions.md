@@ -3,9 +3,9 @@
 ## WESL use
 
 ```wesl
-import pecania::workgroup::contact::face_units;
-import pecania::workgroup::intersection::{triangle_cut,CUT_UNRESOLVED};
-import pecania::workgroup::rational::{compare_points,ordered_output,ORDER_OK};
+import pecania::geom::contact::face_units;
+import pecania::geom::intersection::{triangle_cut,CUT_UNRESOLVED};
+import pecania::geom::rational::{compare_points,ordered_output,ORDER_OK};
 
 // For two captured SourceTriangle rows in one isolated query
 let units = min(face_units(a),face_units(b));
@@ -13,7 +13,7 @@ let cut = triangle_cut(a,b,units);
 ```
 
 [The application shader](../tests/shaders/flat_cuts.wesl) shows the
-storage boundary. The [binding-free routine](../shaders/workgroup/intersection.wesl)
+storage boundary. The [binding-free routine](../shaders/geom/intersection.wesl)
 returns a 496-byte `TriangleCut` with up to six 80-byte `CutVertex`
 rows. The header follows the rows and holds `count`, `kind` and the
 `coplanar` flag. Retain the two snapshot handles, epochs, face IDs
@@ -100,7 +100,7 @@ equality is insufficient. Lexicographic order along a line is monotone
 in one of the two directions. Reverse the comparison for traversal
 from a lexicographically greater endpoint to a smaller one.
 
-The [arithmetic module](../shaders/workgroup/rational.wesl)
+The [arithmetic module](../shaders/geom/rational.wesl)
 also provides `projected_turn` for exact checks on three constructed
 points. Drop the same axis as `contact::planar` and take the sign of
 the determinant of rows (X, Y, D) in that projection. Each 2 by 2
@@ -120,7 +120,7 @@ would give the smallest normal. Each successful coordinate
 has at most half an ulp of rounding error. Preserve untouched input
 positions directly.
 
-The [significand filter](../shaders/workgroup/rational.wesl) uses a
+The [significand filter](../shaders/geom/rational.wesl) uses a
 floating quotient of the leading words only to choose a starting
 integer. Normalize magnitudes N and D so D ≤ N < 2D and the top
 bit of D is 125. D originally had at most 95 bits. Its low 31 bits
@@ -139,7 +139,7 @@ does not depend on a floating division error bound. Apply the
 original carry, exponent and sign rules, including refusals.
 
 Two different ordered points can both round to (1.25, 0, 0).
-The [conversion](../shaders/workgroup/rational.wesl) must report that
+The [conversion](../shaders/geom/rational.wesl) must report that
 loss of precision. Use `compare_points` for exact
 identity and order, then `ordered_output` to check a proposed pair.
 `ORDER_COLLISION` preserves the exact comparison but rejects the
@@ -150,4 +150,4 @@ cut key. A successful individual conversion cannot certify that a
 whole mesh remains representable. Check collisions, orientation and
 intersection again before publication.
 
-See the [WESL regression tests](../tests/niffer/flat_intersection.test.wesl).
+See the [WESL regression tests](../tests/niffer/geom/intersection.test.wesl).

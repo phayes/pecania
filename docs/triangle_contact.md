@@ -1,6 +1,6 @@
 # Exact contact decisions for prepared triangles
 
-Use [triangle_contact](../shaders/workgroup/contact.wesl) to confirm
+Use [triangle_contact](../shaders/geom/contact.wesl) to confirm
 box candidates. This is the contact stage of [solid diagnostics](prepared_geometry.md#solid-diagnostics).
 A ray picker cannot decide whether a triangle touches a surface.
 
@@ -43,7 +43,7 @@ vertices](cut_constructions.md) precedes any publication.
 The wide Verified sweep enables `local_contact_signs`. The same WESL
 feature works with caller-owned buffers. All grid admission checks above
 still apply. Only the integer width used to evaluate the 3D determinant
-changes. See [the implementation](../shaders/workgroup/internal/local_span.wesl)
+changes. See [the implementation](../shaders/geom/internal/local_span.wesl)
 and [timings](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_performance.md#choose-exact-3d-signs-by-local-grid-span).
 
 If the four points span less than 2²⁰ grid steps on each axis, each
@@ -134,7 +134,7 @@ check.encode(&mut encoder);
 Bind already published positions and a validated mesh. Read
 `check.reports()` as one 40-byte `ContactReport` per mesh or use
 `check.prepare_readback()?`. In a custom shader use
-[`self_contacts`](../shaders/workgroup/self_contact.wesl) with one
+[`self_contacts`](../shaders/spatial/self_contact.wesl) with one
 linear workgroup per mesh and one free scratch word per lane.
 
 The check visits each usable triangle, walks the BVH, retains larger
@@ -170,4 +170,4 @@ because exhaustion keeps the last epoch. It requires a nonempty check with all t
 counts zero. An open sheet can pass. Separately validate topology,
 closure and shell orientation before using a solid classifier.
 
-See the [WESL regression tests](../tests/niffer/flat_intersection.test.wesl).
+See the [WESL regression tests](../tests/niffer/geom/intersection.test.wesl).

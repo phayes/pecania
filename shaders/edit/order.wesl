@@ -1,7 +1,7 @@
 //! A dense order for conflict resolution and capacity reservation.
 //! One workgroup, four ordinary storage words per original item. The
 //! application chooses where the disjoint scratch segment lives.
-import super::layout::{EditWords, INVALID};
+import package::mesh::layout::{EditWords, INVALID};
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 

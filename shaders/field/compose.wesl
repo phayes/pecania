@@ -5,12 +5,12 @@ import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_min_u32,reduce_sum_u32};
 import nibe_gpu::sdf::primitives::sdf_sphere;
 import nibe_gpu::sdf::operators::{sdf_smooth_union,sdf_smooth_intersection,sdf_smooth_subtraction};
-import super::field::{Grid,Values,supported,valid_grid,check_node,location,coordinates,address,CLIPPED};
-import super::construction::{UNION,INTERSECTION,DIFFERENCE,REVERSE_DIFFERENCE,XOR};
-import super::prepared::{Prepared,Nodes};
-import super::source::Surface;
-import super::solid::Solids;
-import super::signed_distance::{signed_distance,DistanceJob,BOUNDARY};
+import package::field::grid::{Grid,Values,supported,valid_grid,check_node,location,coordinates,address,CLIPPED};
+import package::boolean::construction::{UNION,INTERSECTION,DIFFERENCE,REVERSE_DIFFERENCE,XOR};
+import package::spatial::prepared::{Prepared,Nodes};
+import package::geom::source::Surface;
+import package::spatial::solid::Solids;
+import package::spatial::signed_distance::{signed_distance,DistanceJob,BOUNDARY};
 
 public const SPHERE=1u;
 public const SAMPLED=2u;

@@ -1,5 +1,5 @@
-import pecania::workgroup::layout::INVALID;
-import pecania::workgroup::order::{
+import pecania::mesh::layout::INVALID;
+import pecania::edit::order::{
     edit_keys, set_edit_key, sort_edits, edit_slot, edit_item,
 };
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};

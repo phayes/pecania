@@ -1,13 +1,13 @@
 // Checks the edge quad, the existing-edge check and the single flip on small
-// meshes built in a setup step by `flat_support::build_mesh`.
-import pecania::workgroup::layout::{
+// meshes built in a setup step by `support::mesh::build_mesh`.
+import pecania::mesh::layout::{
     INVALID, mesh_desc, vertex_edge, set_vertex_edge, pack_face_edge, packed_start, packed_end,
 };
-import pecania::workgroup::quad::{
+import pecania::mesh::quad::{
     FLIP_BOUNDARY, FLIP_DEGENERATE, FLIP_INVALID_TOPOLOGY, JOIN_NO, JOIN_YES, JOIN_LIMIT,
     quad_of, edge_joined, flip_quad,
 };
-import package::flat_support::{build_mesh, find_edge};
+import package::support::mesh::{build_mesh, find_edge};
 
 @group(1) @binding(0) var<storage, read_write> mesh: array<u32>;
 @group(1) @binding(1) var<storage, read_write> tris: array<u32>;

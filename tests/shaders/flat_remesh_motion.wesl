@@ -2,11 +2,11 @@
 // Each relax and assess pair uses the same post-edit and original data.
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
-import pecania::workgroup::source::SourceTriangle;
-import pecania::workgroup::surface::{SurfaceReport, capture_surface};
-import pecania::workgroup::positions::VertexReport;
-import pecania::workgroup::remesh_trial::Trial;
-import pecania::workgroup::remesh_motion::{
+import pecania::geom::source::SourceTriangle;
+import pecania::surface::capture::{SurfaceReport, capture_surface};
+import pecania::mesh::positions::VertexReport;
+import pecania::remeshing::trial::Trial;
+import pecania::remeshing::motion::{
     Evaluation, sampled_trial, projected_trial, relax_trial, assess_trial, SHORTAGE,
 };
 

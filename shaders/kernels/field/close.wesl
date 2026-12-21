@@ -1,8 +1,8 @@
 //! Apply binary closing to a sampled field.
 
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::field::Grid;
-import super::super::workgroup::closing::{ClosingReport, close_grid, invalidate};
+import package::field::grid::Grid;
+import package::field::closing::{ClosingReport, close_grid, invalidate};
 
 @group(0) @binding(0) var<storage,read> jobs: array<Grid>;
 @group(0) @binding(1) var<storage,read> input: array<f32>;

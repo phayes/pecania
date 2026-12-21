@@ -1,9 +1,9 @@
-//! Finds the faces around each edge of a patch read through `patch_arena`,
-//! using the workgroup memory of `patch_staging`. Importing this module
+//! Finds the faces around each edge of a patch read through `patches::arena`,
+//! using the workgroup memory of `patches::staging`. Importing this module
 //! imports both, so the arena and masks are bound at group 1.
 //!
 //! Call these functions from a workgroup of PATCH_LANES invocations (from
-//! `topology::patch`) that all work on the same patch, in uniform control
+//! `patches::layout`) that all work on the same patch, in uniform control
 //! flow:
 //!
 //! ```wesl
@@ -16,9 +16,9 @@
 //! }
 //! ```
 
-import super::patch::{PatchRecord, EDGE, FACE, PATCH_LANES};
-import super::patch_arena::{slot_end, slot_active, face_edge};
-import super::patch_staging::{clear_staged_edges, stage_face_edge};
+import package::patches::layout::{PatchRecord, EDGE, FACE, PATCH_LANES};
+import package::patches::arena::{slot_end, slot_active, face_edge};
+import package::patches::staging::{clear_staged_edges, stage_face_edge};
 
 var<workgroup> shared_edge_end: u32;
 

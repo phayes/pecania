@@ -2,16 +2,10 @@ fn main() {
     println!("cargo:rerun-if-changed=wesl.toml");
     println!("cargo:rerun-if-changed=shaders");
 
-    // WESL 0.6 generates relative Rust paths. Its child module `workgroup`
-    // shadows the dependency. Use the crate alias in lib.rs for codegen
-    // only, so the generated dependency points at the original static.
-    // Remove this alias when WESL emits absolute dependency paths.
-    static WORKGROUP_FOR_CODEGEN: wesl::package::StaticPackage = wesl::package::StaticPackage {
-        crate_name: "workgroup_crate",
-        ..workgroup::workgroup::PACKAGE
-    };
+    // WESL 0.6 generates relative Rust paths, so a top-level shader module
+    // must not share its name with a dependency crate.
     wesl::package::PackageBuilder::new("pecania")
-        .add_packages([&nibe_gpu::nibe_gpu::PACKAGE, &WORKGROUP_FOR_CODEGEN])
+        .add_packages([&nibe_gpu::nibe_gpu::PACKAGE, &workgroup::workgroup::PACKAGE])
         .scan_toml(".")
         .expect("scan Pecania shader package")
         .validate()
@@ -45,14 +39,14 @@ const ONE_SHOT: &[&str] = &[
 ];
 
 macro_rules! kernels {
-    ($($id:ident $(($arg:ident: $ty:ty = $number:literal))? => $module:ident $(.$suffix:ident)? [$($feature:ident),*]
+    ($($id:ident $(($arg:ident: $ty:ty = $number:literal))? => $domain:ident::$module:ident $(.$suffix:ident)? [$($feature:ident),*]
        $entry:ident, [$($access:ident),*], $output:expr, $scratch:expr;)*) => {
         fn link_kernels() {
             let mut modules = std::collections::BTreeMap::new();
             $(
-                let file = kernel_file!($module $(.$suffix)?);
+                let file = kernel_file!($domain::$module $(.$suffix)?);
                 let features: &[&str] = &[$(stringify!($feature)),*];
-                let spec = (stringify!($module), features);
+                let spec = (concat!(stringify!($domain), "::", stringify!($module)), features);
                 // Two entry points may share a linked module.
                 if let Some(previous) = modules.insert(file, spec) {
                     assert_eq!(previous, spec, "conflicting variants for {file}");
@@ -69,8 +63,8 @@ fn link(modules: std::collections::BTreeMap<&str, (&str, &[&str])>) {
     println!("cargo:rerun-if-changed=src/kernels.rs");
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     for (&file, &(name, features)) in &modules {
-        let path = format!("package::shaders::kernels::{name}");
-        let mut resolver = wesl::resolver::StandardResolver::new(".");
+        let path = format!("package::kernels::{name}");
+        let mut resolver = wesl::resolver::StandardResolver::new("shaders");
         for package in [&nibe_gpu::nibe_gpu::PACKAGE, &workgroup::workgroup::PACKAGE] {
             resolver.add_package(package);
         }

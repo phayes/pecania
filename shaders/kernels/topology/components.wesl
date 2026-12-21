@@ -1,6 +1,6 @@
 //! Link with `mesh_read_only`. Dispatch one linear workgroup per mesh.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::components::{ComponentReport, connected_components};
+import package::topology::components::{ComponentReport, connected_components};
 
 @group(0) @binding(0) var<storage, read> mesh: array<u32>;
 @group(0) @binding(1) var<storage, read_write> labels: array<u32>;

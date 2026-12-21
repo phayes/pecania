@@ -1,8 +1,8 @@
 //! Extract an indexed surface with one workgroup per grid.
 
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::field::{Grid,FieldReport};
-import super::super::workgroup::extract::extract;
+import package::field::grid::{Grid,FieldReport};
+import package::field::extract::extract;
 
 @group(0) @binding(0) var<storage,read> jobs: array<Grid>;
 @group(0) @binding(1) var<storage,read> values: array<f32>;

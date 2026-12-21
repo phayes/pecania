@@ -2,10 +2,10 @@
 // Keep the constrained subdivision local to this source face. Consume
 // the directed boundary of the selected domain, including inner rings.
 // This avoids introducing bridge vertices or classifying discarded faces.
-import super::super::arrangement::{Patch,TurnGrid,Graph,Pieces,VERTICES,arrange_grid,repair,emit};
-import super::super::split_face::FaceSplit;
-import super::splitter::checked_cells;
-import super::super::layout::INVALID;
+import package::boolean::arrangement::{Patch,TurnGrid,Graph,Pieces,VERTICES,arrange_grid,repair,emit};
+import package::boolean::split_face::FaceSplit;
+import package::boolean::internal::splitter::checked_cells;
+import package::mesh::layout::INVALID;
 
 fn retain(p:ptr<function,Patch>,all_cells:ptr<function,Pieces>,kept:ptr<function,Pieces>)->bool {
     var front=(*p).selected;

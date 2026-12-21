@@ -1,11 +1,11 @@
 //! Classify each split face against the other operand.
 
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::prepared::PreparedDesc;
-import super::super::workgroup::corefine::RefinementReport;
-import super::super::workgroup::split_face::FaceSplit;
-import super::super::workgroup::fragment::Neighbors;
-import super::super::workgroup::classification::{classify,ClassificationReport};
+import package::spatial::prepared::PreparedDesc;
+import package::boolean::corefine::RefinementReport;
+import package::boolean::split_face::FaceSplit;
+import package::boolean::fragment::Neighbors;
+import package::boolean::classification::{classify,ClassificationReport};
 
 @group(0) @binding(0) var<storage,read> descs: array<PreparedDesc>;
 @group(0) @binding(1) var<storage,read> prior: array<RefinementReport>;

@@ -66,7 +66,7 @@ impl Intersections {
     /// Use spare rows above the combined source face count for oversized
     /// cuts. See [crate::workgroup::SplitLayout::boundary_face_capacity].
     /// Decode live origins with [crate::workgroup::BooleanOrigin] or WESL
-    /// `piece_face` and `boolean::corner` to follow donor pages. Attribute
+    /// `piece_face` and `boolean::boundary::corner` to follow donor pages. Attribute
     /// transfer uses the parent triangle. Request `Checks::QUALITY` before
     /// projecting onto an output that may contain thin triangles.
     ///

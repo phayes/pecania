@@ -20,7 +20,7 @@ pub struct FlipProgress {
     pub joined: u32,
 }
 
-/// Result returned to every lane by WESL `pecania::workgroup::flip::flip_end`.
+/// Result returned to every lane by WESL `pecania::edit::flip::flip_end`.
 /// The application decides whether and where to store it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

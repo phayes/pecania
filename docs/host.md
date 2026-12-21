@@ -78,16 +78,16 @@ once and records the ordered grids using the plan's offsets.
 
 ## Shared records
 
-Import position fields, stamps and publication from `workgroup::positions`,
+Import position fields, stamps and publication from `mesh::positions`,
 including the shared preflight and publication helpers `begin_field`,
 `begin_vertices`, `vertex_result`, and `finish_positions`. A smoothing
 step keeps those preflight results in `step.vertices`. Import
-immutable source triangles from `workgroup::source`, and split piece
-addresses, neighbors and fragments from `workgroup::fragment`.
-Use `workgroup::pair_job` for operand IDs and `workgroup::construction`
+immutable source triangles from `geom::source`, and split piece
+addresses, neighbors and fragments from `boolean::fragment`.
+Use `boolean::pair_job` for operand IDs and `boolean::construction`
 for Boolean reports and their publication checks. Prefix these paths
 with `pecania::` in consumer shaders. The standalone kernel names are
-`weld`, `mesh_checks` and `publish_indexed`.
+`mesh::weld`, `boolean::mesh_checks` and `mesh::publish_indexed`.
 
 In Rust, `IndexedMesh` defaults to the imported source. Use
 `IndexedMesh<BooleanSource>` when naming a constructed result explicitly.

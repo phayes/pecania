@@ -7,17 +7,17 @@
 //! After storageBarrier(), commit the same face/rank pairs, finish updating
 //! attributes and publish the counts. A rank must come from this mesh's
 //! successful plan. No lane may abandon a winner midway through the edit.
-import super::layout::{
+import package::mesh::layout::{
     MeshWords, MeshDesc, face_edges, packed_edge,
     pack_face_edge, packed_reversed,
 };
 @if(!mesh_read_only)
-import super::layout::{
+import package::mesh::layout::{
     set_edge_vertices, set_edge_faces, set_face_edges, set_vertex_edge, set_edge_face,
 };
-import super::growth::GrowthRows;
-import super::face::{FaceSnapshot, checked_face};
-public import super::grid::strictly_inside_grid;
+import package::mesh::growth::GrowthRows;
+import package::edit::face::{FaceSnapshot, checked_face};
+public import package::geom::grid::strictly_inside_grid;
 
 public const INSERT_COST = GrowthRows(1u, 3u, 2u);
 

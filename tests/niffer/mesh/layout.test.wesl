@@ -6,7 +6,7 @@
 // (0, 1, 2) with spare room for one more edge, one more face and two more
 // vertices; its unused rows hold INVALID. Every vertex of both is on the
 // boundary, so each VE word names the boundary edge leaving it.
-import pecania::workgroup::layout::{
+import pecania::mesh::layout::{
     INVALID, MESH_MAGIC, MESH_LAYOUT_VERSION, HEADER_WORDS, DESC_WORDS,
     mesh_header, mesh_desc, mesh_desc_checked, edge_vertices, edge_faces, face_edges,
     face_vertices, vertex_edge, pack_face_edge, packed_edge, packed_reversed, packed_start,

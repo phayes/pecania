@@ -1,5 +1,5 @@
 import pecania::topology::csr::{CsrRow, row_length};
-import pecania::geometry::triangle::normalize_or_zero;
+import pecania::geom::triangle::normalize_or_zero;
 
 // This downstream shader chooses its own bindings and entry point.
 @group(0) @binding(0) var<storage, read> adjacency: array<u32>;

@@ -1,9 +1,9 @@
 //! Check a prepared mesh for self-contact.
 
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::prepared::{PreparedDesc,FaceFeatures};
-import super::super::workgroup::source::SourceTriangle;
-import super::super::workgroup::self_contact::{ContactReport,ContactBudget,self_contacts};
+import package::spatial::prepared::{PreparedDesc,FaceFeatures};
+import package::geom::source::SourceTriangle;
+import package::spatial::self_contact::{ContactReport,ContactBudget,self_contacts};
 import nibe_gpu::spatial::bvh::BvhNode;
 
 @group(0) @binding(0) var<storage,read> descs: array<PreparedDesc>;

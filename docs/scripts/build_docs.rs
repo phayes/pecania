@@ -34,41 +34,56 @@ fn main() -> Result<()> {
     let shaders = root.join("shaders");
     let output = root.join("docs/src");
 
-    // Parse every module before replacing pages. Each top-level directory
-    // becomes a collapsible chapter with its own alphabetical index.
-    let mut groups = BTreeMap::<String, BTreeMap<String, String>>::new();
+    // Parse every module before replacing pages. Each directory becomes a
+    // collapsible chapter with its own alphabetical index.
+    let mut groups = BTreeMap::<String, BTreeMap<String, Option<String>>>::new();
     for path in files_with_suffix(&shaders, ".wesl")? {
         let file = path
             .strip_prefix(&shaders)?
             .to_string_lossy()
             .replace('\\', "/");
         let module = file.trim_end_matches(".wesl");
-        let (group, name) = module.split_once('/').unwrap_or(("root", module));
         let source = fs::read_to_string(&path)?;
         let page = render(&file, &source).map_err(|e| format!("shaders/{file}: {e}"))?;
-        if !page.is_empty() {
+        if page.is_empty() {
+            continue;
+        }
+
+        // List the page in its directory, and each directory in its parent.
+        let (mut group, name) = module
+            .rsplit_once('/')
+            .ok_or("expected a domain directory")?;
+        groups
+            .entry(group.into())
+            .or_default()
+            .insert(name.into(), Some(page));
+        while let Some((parent, child)) = group.rsplit_once('/') {
             groups
-                .entry(group.into())
+                .entry(parent.into())
                 .or_default()
-                .insert(name.into(), page);
+                .entry(child.into())
+                .or_insert(None);
+            group = parent;
         }
     }
 
     let mut summary =
         format!("{HEADER}# Summary\n\n[Introduction](introduction.md)\n\n# WESL reference\n\n");
     let mut pages = BTreeMap::new();
+    for group in groups.keys().filter(|group| !group.contains('/')) {
+        chapter(group, &groups, &mut summary)?;
+    }
     let mut count = 0;
-    for (group, modules) in groups {
+    for (group, entries) in groups {
         let dir = format!("reference/{group}");
-        writeln!(summary, "- [{group}]({dir}.md)")?;
-        let mut index = format!("{HEADER}# `pecania::{group}`\n\n");
-        for (name, page) in modules {
-            let link = format!("{dir}/{name}.md");
-            let label = name.replace('/', "::");
-            writeln!(summary, "  - [{label}]({link})")?;
-            writeln!(index, "- [`{label}`]({group}/{name}.md)")?;
-            pages.insert(output.join(link), page);
-            count += 1;
+        let folder = group.rsplit('/').next().unwrap();
+        let mut index = format!("{HEADER}# `pecania::{}`\n\n", group.replace('/', "::"));
+        for (name, page) in entries {
+            writeln!(index, "- [`{name}`]({folder}/{name}.md)")?;
+            if let Some(page) = page {
+                pages.insert(output.join(format!("{dir}/{name}.md")), page);
+                count += 1;
+            }
         }
         pages.insert(output.join(format!("{dir}.md")), index);
     }
@@ -87,6 +102,31 @@ fn main() -> Result<()> {
         }
     }
     println!("Generated reference for {count} WESL modules.");
+    Ok(())
+}
+
+/// Add a directory's chapter to the table of contents, with its modules and
+/// subdirectories nested below it.
+fn chapter(
+    group: &str,
+    groups: &BTreeMap<String, BTreeMap<String, Option<String>>>,
+    summary: &mut String,
+) -> Result<()> {
+    let indent = |path: &str| "  ".repeat(path.matches('/').count());
+    let title = group.rsplit('/').next().unwrap();
+    writeln!(
+        summary,
+        "{}- [{title}](reference/{group}.md)",
+        indent(group)
+    )?;
+    for (name, page) in &groups[group] {
+        let path = format!("{group}/{name}");
+        if page.is_some() {
+            writeln!(summary, "{}- [{name}](reference/{path}.md)", indent(&path))?;
+        } else {
+            chapter(&path, groups, summary)?;
+        }
+    }
     Ok(())
 }
 
@@ -335,8 +375,9 @@ fn render(file: &str, source: &str) -> Result<String> {
     if !intro.is_empty() {
         writeln!(out, "\n{}", intro.join("\n"))?;
     }
-    // Shader comments link to project guides relative to shaders/<group>/.
-    Ok((out + &body).replace("](../../", &format!("]({SOURCE}/")))
+    // Shader comments link to project guides relative to their own folder.
+    let up = "../".repeat(1 + file.matches('/').count());
+    Ok((out + &body).replace(&format!("]({up}"), &format!("]({SOURCE}/")))
 }
 
 #[cfg(test)]
@@ -391,6 +432,48 @@ public fn read() -> Row {
         for private in ["hidden", "helper", "17u"] {
             assert!(!page.contains(private));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn guide_links_resolve_from_any_folder_depth() -> Result<()> {
+        let item = "public const ONE = 1u;";
+        for (file, up) in [
+            ("mesh/a.wesl", "../../"),
+            ("kernels/mesh/a.wesl", "../../../"),
+        ] {
+            let page = render(file, &format!("//! See [guide]({up}docs/a.md).\n{item}"))?;
+            assert!(
+                page.contains("[guide](https://github.com/phayes/pecania/blob/master/docs/a.md)")
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn nested_folders_become_nested_chapters() -> Result<()> {
+        let entries = |names: &[(&str, bool)]| {
+            names
+                .iter()
+                .map(|&(name, page)| (name.to_string(), page.then(String::new)))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let groups = BTreeMap::from([
+            (
+                "kernels".to_string(),
+                entries(&[("mesh", false), ("run", true)]),
+            ),
+            ("kernels/mesh".to_string(), entries(&[("weld", true)])),
+        ]);
+        let mut summary = String::new();
+        chapter("kernels", &groups, &mut summary)?;
+        assert_eq!(
+            summary,
+            "- [kernels](reference/kernels.md)\n\
+             \x20 - [mesh](reference/kernels/mesh.md)\n\
+             \x20   - [weld](reference/kernels/mesh/weld.md)\n\
+             \x20 - [run](reference/kernels/run.md)\n"
+        );
         Ok(())
     }
 

@@ -3,12 +3,12 @@
 // Reuse the packed splitter's bitmap. Four source faces share each word.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 @if(!shared_boolean_scratch)
-import super::cut_ranges::buckets;
+import package::boolean::internal::cut_ranges::buckets;
 @if(shared_boolean_scratch)
 import workgroup::scratch::{atomic_scratch as buckets,atomic_scratch_acquire,atomic_scratch_release};
 @if(shared_boolean_scratch)
 import workgroup::arena::{Allocation,allocation_ok};
-import super::super::arrangement::VERTICES;
+import package::boolean::arrangement::VERTICES;
 
 @if(!one_shot || !packed_split)
 const_assert false;

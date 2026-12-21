@@ -8,12 +8,12 @@ import package::junction_result::{
     SplitRequest, SplitReport, NO_REPORT, APPLIED, CONTENDED, NEEDS_CAPACITY, STALE_REQUEST,
     NOT_SUPPORTED, SURFACE_ROLLED_BACK, INVALID_SURFACE, REVISION_EXHAUSTED, split_outcome, VertexSample,
 };
-import pecania::workgroup::layout::{
+import pecania::mesh::layout::{
     INVALID, MeshDesc, MeshWords, CheckedMeshDesc, mesh_desc_checked_rows, set_mesh_growth, set_mesh_shrink,
     vertex_edge, edge_vertices, edge_faces, face_edges,
     set_vertex_edge, set_edge_vertices, set_edge_faces, set_face_edges,
 };
-import pecania::workgroup::split::{
+import pecania::edit::split::{
     SPLIT_INTERIOR, SplitOffer, split_offer, split_delta, split_initialize, split_commit,
 };
 

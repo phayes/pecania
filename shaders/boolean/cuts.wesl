@@ -3,18 +3,18 @@
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32};
-import super::layout::{INVALID,attribute_rows_fit};
-import super::prepared::{Prepared,FaceFeatures};
-import super::layout::packed_edge;
+import package::mesh::layout::{INVALID,attribute_rows_fit};
+import package::spatial::prepared::{Prepared,FaceFeatures};
+import package::mesh::layout::packed_edge;
 @if(one_shot)
-import super::internal::direct_eligibility::{begin,finish};
+import package::boolean::internal::direct_eligibility::{begin,finish};
 @if(one_shot)
-import super::internal::direct_eligibility::count_segment;
-import super::source::Surface;
+import package::boolean::internal::direct_eligibility::count_segment;
+import package::geom::source::Surface;
 @if(one_shot)
-import super::rational::rounded_point;
-import super::intersection::{CutVertex,TriangleCut,triangle_cut,CUT_POINT,CUT_SEGMENT,CUT_AREA,CUT_UNRESOLVED};
-import super::pair::{PairReport,Reports,Candidates,pair_current,CANDIDATES,INTERSECTIONS,STALE,RANGE,RESOURCE};
+import package::geom::rational::rounded_point;
+import package::geom::intersection::{CutVertex,TriangleCut,triangle_cut,CUT_POINT,CUT_SEGMENT,CUT_AREA,CUT_UNRESOLVED};
+import package::boolean::pair::{PairReport,Reports,Candidates,pair_current,CANDIDATES,INTERSECTIONS,STALE,RANGE,RESOURCE};
 
 @if(!fused_boolean)
 public alias Cuts = ptr<storage,array<TriangleCut>,read>;

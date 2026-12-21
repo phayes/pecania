@@ -673,7 +673,7 @@ impl Pipeline {
 pub struct Validator(Pipeline);
 
 impl Validator {
-    /// Ready-linked, read-only `pecania::kernels::validate` with entry point `validate`.
+    /// Ready-linked, read-only `pecania::kernels::topology::validate` with entry point `validate`.
     /// Supply workgroup pipeline constants if creating the pipeline yourself.
     pub const WGSL: &'static str = Kernel::Validate(false).source();
 
@@ -733,7 +733,7 @@ impl Validator {
 pub struct Summarizer(Pipeline);
 
 impl Summarizer {
-    /// Ready-linked `pecania::kernels::summary` with entry point `summarize`.
+    /// Ready-linked `pecania::kernels::mesh::summary` with entry point `summarize`.
     /// Supply workgroup pipeline constants if creating the pipeline yourself.
     pub const WGSL: &'static str = Kernel::Summarize.source();
 

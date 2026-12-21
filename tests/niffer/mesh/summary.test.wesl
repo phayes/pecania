@@ -1,9 +1,9 @@
 // Summaries can feed a later collective without storage or a new dispatch.
-import pecania::workgroup::summary::{
+import pecania::mesh::summary::{
     SummaryReport, summarize_mesh, SUMMARY_READY, SUMMARY_REFUSED, SUMMARY_INSUFFICIENT_SCRATCH,
 };
-import pecania::workgroup::layout::set_mesh_revision;
-import package::flat_support::build_mesh;
+import pecania::mesh::layout::set_mesh_revision;
+import package::support::mesh::build_mesh;
 import workgroup::context::{WorkgroupContext, WORKGROUP_SIZE};
 import workgroup::scratch::{SCRATCH_SIZE, scratch_acquire, scratch_release, scratch_max_missing};
 import nibe_gpu::collectives::broadcast::broadcast_u32;

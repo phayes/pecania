@@ -3,17 +3,17 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::spatial::bvh::BvhNode;
-import pecania::workgroup::prepared::{PreparedDesc,FaceFeatures};
-import pecania::workgroup::source::SourceTriangle;
-import pecania::workgroup::solid::SolidReport;
-import pecania::workgroup::pair_job::PairJob;
-import pecania::workgroup::candidates::PairLimits;
-import pecania::workgroup::intersection::TriangleCut;
-import pecania::workgroup::split_face::FaceSplit;
-import pecania::workgroup::fragment::Neighbors;
-import pecania::workgroup::selection::Selection;
-import pecania::workgroup::construction::INDEXED;
-import pecania::workgroup::fusion::{Result,mesh_boolean,select_pair};
+import pecania::spatial::prepared::{PreparedDesc,FaceFeatures};
+import pecania::geom::source::SourceTriangle;
+import pecania::spatial::solid::SolidReport;
+import pecania::boolean::pair_job::PairJob;
+import pecania::boolean::candidates::PairLimits;
+import pecania::geom::intersection::TriangleCut;
+import pecania::boolean::split_face::FaceSplit;
+import pecania::boolean::fragment::Neighbors;
+import pecania::boolean::selection::Selection;
+import pecania::boolean::construction::INDEXED;
+import pecania::boolean::fusion::{Result,mesh_boolean,select_pair};
 
 struct Options {
     limits: PairLimits,

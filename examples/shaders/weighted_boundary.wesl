@@ -1,5 +1,5 @@
 import pecania::topology::edge::{EdgeRecord, is_boundary_edge, edge_face_count};
-import pecania::geometry::edge::edge_length;
+import pecania::geom::edge::edge_length;
 
 // Application-owned bindings and output policy; only public package imports.
 @group(0) @binding(0) var<storage, read> edges: array<EdgeRecord>;

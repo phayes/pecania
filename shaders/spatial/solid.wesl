@@ -4,12 +4,12 @@
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32, reduce_min_u32};
-import super::layout::INVALID;
-import super::inspection::{InspectionReport, INSPECTION_READY};
-import super::self_contact::{ContactReport,ContactBudget,contact_free,CHECKED,BUDGET,TOO_MANY};
-import super::source::{Surface,HIT,EMPTY};
-import super::prepared::{Prepared,PreparedDesc,Nodes,prepared_status,FEATURES,INDEX,SNAPSHOT};
-import super::internal::orientation::{check_normal,REVERSED,AMBIGUOUS,LIMIT,FAULT};
+import package::mesh::layout::INVALID;
+import package::topology::inspection::{InspectionReport, INSPECTION_READY};
+import package::spatial::self_contact::{ContactReport,ContactBudget,contact_free,CHECKED,BUDGET,TOO_MANY};
+import package::geom::source::{Surface,HIT,EMPTY};
+import package::spatial::prepared::{Prepared,PreparedDesc,Nodes,prepared_status,FEATURES,INDEX,SNAPSHOT};
+import package::spatial::internal::orientation::{check_normal,REVERSED,AMBIGUOUS,LIMIT,FAULT};
 
 public const SOLID = 1u;
 public const NO_TOPOLOGY = 2u;

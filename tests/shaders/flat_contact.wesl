@@ -1,5 +1,5 @@
-import pecania::workgroup::source::source_triangle;
-import pecania::workgroup::contact::triangle_contact;
+import pecania::geom::source::source_triangle;
+import pecania::geom::contact::triangle_contact;
 
 struct Face {
     a: vec3f, x: u32,

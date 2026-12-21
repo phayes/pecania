@@ -68,9 +68,9 @@ dummy row and count zero.
 
 ## WESL in your own kernel
 
-Import [`weld_vertices`](../shaders/workgroup/weld.wesl) and call it
+Import [`weld_vertices`](../shaders/mesh/weld.wesl) and call it
 uniformly with one linear workgroup per stream. The
-[ready-to-link kernel](../shaders/kernels/weld.wesl) uses one
+[ready-to-link kernel](../shaders/kernels/mesh/weld.wesl) uses one
 stream starting at zero and a vec2u of count and mode. To batch, assign
 each workgroup a disjoint range `[first, first + count)` in each array.
 
@@ -105,7 +105,7 @@ workgroup scratch. Failures publish zero vertices and can leave partial
 data in the buffers.
 
 Welding may collapse triangles, create duplicate faces or join disconnected
-fans. Preserve corner order and check the [builder report](../shaders/workgroup/build.wesl)
+fans. Preserve corner order and check the [builder report](../shaders/mesh/build.wesl)
 before accepting topology. For solid operations run the solid checks too.
 
 As in [meshoptimizer's binary remap API](https://github.com/zeux/meshoptimizer/blob/master/src/meshoptimizer.h),

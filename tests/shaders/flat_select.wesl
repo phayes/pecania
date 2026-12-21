@@ -1,5 +1,5 @@
-import pecania::workgroup::layout::{INVALID, edge_vertices, mesh_desc_checked_rows};
-import pecania::workgroup::collapse::{collapse_offer, collapse_claim, collapse_won};
+import pecania::mesh::layout::{INVALID, edge_vertices, mesh_desc_checked_rows};
+import pecania::edit::collapse::{collapse_offer, collapse_claim, collapse_won};
 @if(mesh_read_only)
 @group(0) @binding(0) var<storage, read> mesh: array<u32>;
 @if(!mesh_read_only)

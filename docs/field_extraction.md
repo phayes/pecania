@@ -126,7 +126,7 @@ an arbitrary caller buffer.
 
 [Runtime::extract](../src/workgroup/gpu/prepared/field.rs) takes a
 slice of jobs and a shared maximum face count. A job can read the
-same samples as another. The [WESL kernel](../shaders/kernels/prepared_extract.wesl)
+same samples as another. The [WESL kernel](../shaders/kernels/field/extract.wesl)
 takes one linear workgroup per job with one word of scratch per lane.
 Use `FieldJob::words` for its Grid descriptors. Bind an array of vec2u
 offsets with the same per-job stride (the largest sample count in the
@@ -162,7 +162,7 @@ the individual cell and face decisions directly.
    binding with no source metadata can only return an undecodable
    resource sentinel. The runtime allocates the required metadata.
 
-See the [WESL regression tests](../tests/niffer/flat_cells.test.wesl).
+See the [WESL regression tests](../tests/niffer/field/contours.test.wesl).
 
 ## Dual contouring
 
@@ -189,7 +189,7 @@ if report.status == pecania::workgroup::FieldStatus::Valid {
 See the [readback helper](../examples/support/buffers.rs) and
 [complete GPU test](../tests/gpu.rs).
 Downstream exhaustive Rust matches on `Extractor` now need a `DualContouring` arm.
-For WESL, pass `pecania::workgroup::contours::DUAL` (method 3) in `Grid`.
+For WESL, pass `pecania::field::contours::DUAL` (method 3) in `Grid`.
 The counts, offsets, quad diagonals and topology refusals are the same as
 Surface Nets. An ambiguous face or multiple loops need a richer topology.
 Try Marching Cubes on the same grid for these cases.
@@ -216,14 +216,14 @@ report, try Surface Nets or Marching Cubes and recheck the result.
 The trilinear gradient can vary across
 a voxel boundary even at a shared crossing.
 
-For analytic gradients, call the [standalone fitter](../shaders/workgroup/dual.wesl)
+For analytic gradients, call the [standalone fitter](../shaders/field/dual.wesl)
 inside your shader. Supply up to twelve unit-cell crossing positions
 per cell (one per edge) and corresponding finite normals in the field domain.
 Magnitudes need not match. The fitter skips zero and all-subnormal normals and returns
 the cell center when none contribute.
 
 ```wesl
-import pecania::workgroup::dual::{Qef, add_plane, fit};
+import pecania::field::dual::{Qef, add_plane, fit};
 
 fn crease() -> vec3f {
     var q: Qef;
@@ -279,7 +279,7 @@ The original `samples()` and `required_values()` keep their smaller limit.
 
 ### Record the kernel directly
 
-Link [`prepared_extract_device`](../shaders/kernels/prepared_extract_device.wesl)
+Link [`kernels::field::extract_device`](../shaders/kernels/field/extract_device.wesl)
 with a linear workgroup and one ordinary scratch word per lane. Keep
 bindings disjoint. Use the same samples, descriptors, buffer ranges and
 workgroup width throughout. Given N valid logical nodes, let T = ceil(N / 1024).

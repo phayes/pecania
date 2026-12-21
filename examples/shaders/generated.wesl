@@ -3,15 +3,15 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import pecania::workgroup::layout::{MeshDesc, mesh_desc_checked, mesh_desc_checked_rows, set_mesh_revision};
-import pecania::workgroup::build::{BuildReport, BUILD_OK};
-import pecania::workgroup::validate::{ValidationReport, VALIDATION_OK};
-import pecania::workgroup::grid::delaunay_grid;
-import pecania::workgroup::select::{FlipState, flip_scratch, flip_select};
-import pecania::workgroup::batch::{
+import pecania::mesh::layout::{MeshDesc, mesh_desc_checked, mesh_desc_checked_rows, set_mesh_revision};
+import pecania::mesh::build::{BuildReport, BUILD_OK};
+import pecania::topology::validate::{ValidationReport, VALIDATION_OK};
+import pecania::geom::grid::delaunay_grid;
+import pecania::edit::select::{FlipState, flip_scratch, flip_select};
+import pecania::edit::batch::{
     flip_begin, flip_offer, flip_request, flip_apply, flip_end, FLIP_RESULT_REQUESTED, FLIP_RESULT_FLIPPED,
 };
-import pecania::workgroup::draw::{DrawIndexed, write_draw_indices};
+import pecania::mesh::draw::{DrawIndexed, write_draw_indices};
 
 struct Outcome {
     attempted: u32,

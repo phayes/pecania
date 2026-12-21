@@ -1,6 +1,6 @@
 # Prepared geometry
 
-The [WESL test](../tests/niffer/flat_spatial.test.wesl) captures two triangles,
+The [WESL test](../tests/niffer/spatial/query.test.wesl) captures two triangles,
 builds an index, and compares indexed and linear queries.
 
 Capture a surface once and let each consumer request the
@@ -94,7 +94,7 @@ epoch separately.
 Use one job per lane with the same allocation and epoch rules as
 nearest points. Pack each job with its `words()` method. All three
 queries accept a scan-only snapshot. For a custom WESL caller the
-[spatial functions](../shaders/workgroup/spatial.wesl) take the
+[spatial functions](../shaders/spatial/query.wesl) take the
 descriptor, triangle and node arrays directly.
 
 | Call | Input row | Output row |
@@ -152,7 +152,7 @@ can reuse a capture with features and an index.
 | Solid diagnostics | Component labels, boundary and orientation checks, degenerate faces, self-intersection reports and shell nesting | Containment, signed distance and solid Booleans |
 
 Derive normals and areas from the captured triangle with
-[`normal_area`](../shaders/workgroup/prepared.wesl).
+[`normal_area`](../shaders/spatial/prepared.wesl).
 Save source identities before the working mesh can change. If a later
 operation needs connectivity or attributes absent from the snapshot,
 require matching source buffers or a new capture. Never look up an old
@@ -167,8 +167,8 @@ pointers to library functions. Only the application or packaged kernel
 declares bindings.
 
 ```wesl
-import pecania::workgroup::surface::SurfaceReport;
-import pecania::workgroup::source::SourceTriangle;
+import pecania::surface::capture::SurfaceReport;
+import pecania::geom::source::SourceTriangle;
 import nibe_gpu::spatial::bvh::{Bvh, BvhNode};
 
 struct PreparedDesc {
@@ -222,14 +222,14 @@ scaled area vector distinct from a physical area or a unit normal.
 
 ### Generate on the GPU
 
-The [preparation functions](../shaders/workgroup/prepare.wesl) use a
+The [preparation functions](../shaders/spatial/prepare.wesl) use a
 linear group per mesh. Call `begin_snapshot`, `capture_surface`,
 `gather_surface`, then for an index `plan_surface` and `fit_surface`
 in separate dispatches. Capture and gather each need one scratch
 word per lane. Keep all inputs unchanged throughout. Zero descriptors
 initially. Reserve disjoint item and node ranges with a common start
 offset per mesh. The last fit publishes the index. An empty tree
-needs no fit. A [query](../shaders/workgroup/prepared.wesl) uses one
+needs no fit. A [query](../shaders/spatial/prepared.wesl) uses one
 independent lane. A failed or unfinished index prevents a scan on
 that slot as well. Omit `.with_index()` for a scan-only snapshot.
 
@@ -241,7 +241,7 @@ that slot as well. Omit `.with_index()` for a scan-only snapshot.
 2. **Invalidate and capture.** Before overwriting any prepared rows,
    advance the slot's epoch, clear readiness and mark preparation pending.
    Retire a slot on counter exhaustion. Order the existing
-   [capture kernel](../shaders/kernels/surface_capture.wesl) next, with
+   [capture kernel](../shaders/kernels/surface/capture.wesl) next, with
    one workgroup per mesh. It writes source triangles and reports.
    Gather optional identities while the same topology is still available.
 3. **Build.** Check the capture report and compact usable triangles

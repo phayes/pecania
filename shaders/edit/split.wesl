@@ -6,18 +6,18 @@
 //! e = a->b becomes a->n. Its new half r runs n->b. The faces a,b,c
 //! and b,a,d become a,n,c and n,a,d. Their new children are n,b,c
 //! and b,n,d. A missing side contributes no child or spoke.
-import super::layout::{
+import package::mesh::layout::{
     INVALID, MeshWords, MeshDesc, ClaimWords, EditWords, edge_vertices, edge_faces,
     pack_face_edge, packed_edge, packed_reversed, vertex_edge,
 };
 @if(!mesh_read_only)
-import super::layout::{
+import package::mesh::layout::{
     set_edge_vertices, set_edge_faces, set_edge_face, set_face_edges, set_vertex_edge,
 };
-import super::face::checked_face;
-import super::order::{EditOrder, edit_slot};
-import super::growth::GrowthRows;
-public import super::grid::strictly_between_grid;
+import package::edit::face::checked_face;
+import package::edit::order::{EditOrder, edit_slot};
+import package::mesh::growth::GrowthRows;
+public import package::geom::grid::strictly_between_grid;
 
 public const SPLIT_INTERIOR = GrowthRows(1u, 3u, 2u);
 public const SPLIT_BOUNDARY = GrowthRows(1u, 2u, 1u);

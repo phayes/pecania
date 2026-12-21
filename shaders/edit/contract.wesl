@@ -2,21 +2,21 @@
 //! simplicial topology, and exclusive ownership through publication.
 //! The caller chooses geometry, checks features and transfers attributes.
 //! Plan and check all resources before making any changes.
-import super::layout::{
+import package::mesh::layout::{
     INVALID, MeshDesc, MeshWords, ClaimWords, edge_vertices, edge_faces, face_edges,
     packed_edge, packed_reversed, pack_face_edge,
 };
 @if(!mesh_read_only)
-import super::layout::{
+import package::mesh::layout::{
     set_edge_vertices, set_edge_faces, set_edge_face, set_face_edges, set_vertex_edge,
     set_mesh_shrink,
 };
-import super::retire::{RowRetirement, retire_rows, remaining_row, source_row};
-import super::compact::{
+import package::edit::retire::{RowRetirement, retire_rows, remaining_row, source_row};
+import package::edit::compact::{
     Deletions, RowMoves, begin_deletions, mark_deleted, finish_deletions, move_source, move_destination,
 };
-import super::layout::EditWords;
-import super::collapse::{CollapseOffer, COLLAPSE_ALLOWED};
+import package::mesh::layout::EditWords;
+import package::edit::collapse::{CollapseOffer, COLLAPSE_ALLOWED};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 

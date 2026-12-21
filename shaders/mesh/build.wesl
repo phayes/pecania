@@ -1,14 +1,14 @@
 //! Build one empty mesh from indexed triangles in one workgroup. The
 //! caller owns the buffers. Check disjoint layout ranges on the host.
 //! No topology writes until all tests and the allocation scan succeed.
-import super::layout::{
+import package::mesh::layout::{
     MeshWords, ClaimWords, EditWords, MeshDesc, INVALID, mesh_desc_checked, pack_face_edge,
 };
 @if(!mesh_read_only)
-import super::layout::{
+import package::mesh::layout::{
     set_edge_vertices, set_edge_faces, set_face_edges, set_vertex_edge, set_mesh_growth,
 };
-import super::growth::{GrowthRows, GrowthRoom, reserve_growth};
+import package::mesh::growth::{GrowthRows, GrowthRoom, reserve_growth};
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 

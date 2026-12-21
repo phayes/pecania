@@ -1,5 +1,5 @@
-import pecania::workgroup::contours::{Cell, contours, CUBES, SINGULAR, compare_products};
-import package::flat_exact::{advance, draw};
+import pecania::field::contours::{Cell, contours, CUBES, SINGULAR, compare_products};
+import package::geom::integer_oracles::{advance, draw};
 import workgroup::context::WORKGROUP_SIZE;
 
 @group(1) @binding(0) var<storage, read> answers: array<u32>;

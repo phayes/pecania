@@ -1,12 +1,12 @@
 //! Validate one mesh with all lanes of its workgroup. Accepts arbitrary
 //! topology. The host must first establish disjoint ranges across meshes,
 //! including the claim words. No edit scratch or attributes are accessed.
-//! The mesh may be linked read-only. See [the validation kernel](../../shaders/kernels/validate.wesl).
-import super::layout::{
+//! The mesh may be linked read-only. See [the validation kernel](../../shaders/kernels/topology/validate.wesl).
+import package::mesh::layout::{
     INVALID, ClaimWords, MeshDesc, MeshWords, mesh_desc_checked_rows,
     edge_vertices, edge_faces, face_edges, packed_start, packed_end, vertex_edge,
 };
-import super::query::{face_neighbours, vertex_valence, vertex_fan_begin, vertex_fan_next, VERTEX_FAN_WALKING};
+import package::mesh::query::{face_neighbours, vertex_valence, vertex_fan_begin, vertex_fan_next, VERTEX_FAN_WALKING};
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 

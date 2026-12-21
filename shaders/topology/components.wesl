@@ -5,10 +5,10 @@ import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
-import super::layout::{MeshWords, MeshDesc, mesh_desc_checked_rows, attribute_rows_fit, edge_vertices};
+import package::mesh::layout::{MeshWords, MeshDesc, mesh_desc_checked_rows, attribute_rows_fit, edge_vertices};
 
-public import super::groups::{Labels,Temporary};
-import super::groups::{clear_choices,offer,join,compress};
+public import package::topology::groups::{Labels,Temporary};
+import package::topology::groups::{clear_choices,offer,join,compress};
 
 public const COMPONENTS_READY = 1u;
 public const COMPONENTS_REFUSED = 2u;

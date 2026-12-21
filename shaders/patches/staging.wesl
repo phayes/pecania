@@ -1,5 +1,5 @@
 //! Finds the faces touching each edge of a patch using memory shared by a
-//! workgroup of PATCH_LANES invocations (from `topology::patch`). Process up
+//! workgroup of PATCH_LANES invocations (from `patches::layout`). Process up
 //! to STAGED_EDGES local edge slots at a time, starting at `first`. No buffer
 //! bindings are added; shared memory use is STAGED_EDGES * 8 bytes per
 //! workgroup.
@@ -14,8 +14,8 @@
 //! Each edge may have at most two faces. If it has two, they must traverse
 //! the edge in opposite directions.
 
-import super::edge::INVALID_FACE;
-import super::patch::PATCH_LANES;
+import package::topology::edge::INVALID_FACE;
+import package::patches::layout::PATCH_LANES;
 
 public const STAGED_EDGES: u32 = 512u;
 

@@ -1,17 +1,17 @@
 //! Compact corner identities to dense vertex IDs, keeping source attributes
 //! per corner. Hash integer keys, never floating coordinates.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
-import super::internal::stripe::stripe;
+import package::boolean::internal::stripe::stripe;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import nibe_gpu::hash::integer::hash_combine;
-import super::layout::{attribute_rows_fit,INVALID};
-import super::split_face::{Splits,Corner,corner_key};
-import super::construction::{
+import package::mesh::layout::{attribute_rows_fit,INVALID};
+import package::boolean::split_face::{Splits,Corner,corner_key};
+import package::boolean::construction::{
     BooleanReport, Reports, Origins, SELECTED, INDEXED, RESOURCE, WORK_LIMIT, STITCH_MISMATCH,
 };
-import super::boolean::corner;
+import package::boolean::boundary::corner;
 
 alias Scratch = ptr<storage,array<atomic<u32>>,read_write>;
 

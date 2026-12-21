@@ -1,18 +1,18 @@
 // Assemble just the selected boundary of each source triangle, directly
 // from directed seam segments and the selected intervals of its edges.
-import super::boundary_vertices::{Table,Words,Scratch,inside_wanted,source,Features};
-import super::super::arrangement::{Patch,TurnGrid,CutIndex,Pieces,VERTICES,PIECES,include_indexed};
-import super::super::layout::INVALID;
-import super::cut_paths::fill_selected;
-import super::boundary_repair::retry;
-import super::boundary_holes::with_holes;
-import super::super::pair::PairReport;
-import super::super::contact::grid_face;
-import super::super::cuts::Cuts;
-import super::super::source::Surface;
-import super::super::rational::grid_corner;
-import super::super::split_face::{FaceSplit,Splits,SPLIT_OK};
-import super::splitter::{store_original,materialize,turn_grid,orientation,checked_cells};
+import package::boolean::internal::boundary_vertices::{Table,Words,Scratch,inside_wanted,source,Features};
+import package::boolean::arrangement::{Patch,TurnGrid,CutIndex,Pieces,VERTICES,PIECES,include_indexed};
+import package::mesh::layout::INVALID;
+import package::boolean::internal::cut_paths::fill_selected;
+import package::boolean::internal::boundary_repair::retry;
+import package::boolean::internal::boundary_holes::with_holes;
+import package::boolean::pair::PairReport;
+import package::geom::contact::grid_face;
+import package::boolean::cuts::Cuts;
+import package::geom::source::Surface;
+import package::geom::rational::grid_corner;
+import package::boolean::split_face::{FaceSplit,Splits,SPLIT_OK};
+import package::boolean::internal::splitter::{store_original,materialize,turn_grid,orientation,checked_cells};
 
 fn connect(p:ptr<function,Patch>,i:u32,j:u32)->bool {
     if i==j || (*p).selected[i]!=0u {return false;}

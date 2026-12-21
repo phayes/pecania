@@ -1,6 +1,6 @@
 //! Producer reports and publication rules shared by indexed mesh consumers.
 //! These records are independent of boundary selection and solid validation.
-import super::pair_job::PairJob;
+import package::boolean::pair_job::PairJob;
 
 public const UNION = 1u;
 public const INTERSECTION = 2u;

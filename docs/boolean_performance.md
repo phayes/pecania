@@ -103,7 +103,7 @@ row. Keep the single writer and the complete retry for now.
 
 ### What changed
 
-- [Uncut triangles](../shaders/workgroup/internal/boundary_vertices.wesl) connect
+- [Uncut triangles](../shaders/boolean/internal/boundary_vertices.wesl) connect
   original vertices on the same side of the other closed solid. Exclude
   point, area and unsupported events first. Atomic minima build a forest
   of decreasing vertex IDs. Each lane reads at most twelve parents.
@@ -111,7 +111,7 @@ row. Keep the single writer and the complete retry for now.
   query. This reduced 432 in-bounds queries to 54 on the target. Each
   kept vertex still uses its own original position and output ID.
   The forest fits in existing per-job scratch. It never crosses operands.
-- [Crossing conversions](../shaders/workgroup/cuts.wesl) are shared
+- [Crossing conversions](../shaders/boolean/cuts.wesl) are shared
   between directed segments. A transverse crossing is interior to a
   single face on one operand and lies on a shared edge on the other.
   Reversing the edge swaps the integer terms in `edge_crossing` and

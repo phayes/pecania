@@ -1,9 +1,9 @@
 //! Read-only access to mesh patches and their vertices, edges and faces.
 //! Importing this module binds the patch arena at group 1, binding 0, and the
 //! slot masks at group 1, binding 1. Group 0 is available for your own buffers.
-//! To write to the arena or masks, use `patch` with your own bindings instead.
+//! To write to the arena or masks, use `patches::layout` with your own bindings instead.
 
-import super::patch::{
+import package::patches::layout::{
     PatchRecord, PATCH_COUNT_WORD, RECORDS_WORD, record_offset, decode_record, used_offset,
     mask_word, mask_test, face_edge_offset, edge_vertices_offset, global_vertex_offset,
     global_edge_offset, global_face_offset, ID_CAPACITY_WORD, OWNERS_WORD, owner_offset,

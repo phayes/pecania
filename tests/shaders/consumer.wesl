@@ -1,13 +1,13 @@
-import pecania::core::handle::{VertexHandle, same_vertex};
+import pecania::patches::handle::{VertexHandle, same_vertex};
 import pecania::topology::directed_edge::{directed_start, directed_end};
 import pecania::topology::face::face_vertices;
 import pecania::topology::csr::{row_from_count, row_length};
-import pecania::geometry::triangle::triangle_centroid;
+import pecania::geom::triangle::triangle_centroid;
 import pecania::topology::edge::{other_edge_face, other_edge_vertex, INVALID_FACE, INVALID_VERTEX};
 import pecania::topology::face::{face_edge_slot, face_vertex_slot, opposite_vertex, INVALID_SLOT};
-import pecania::build::exact::{is_finite_position, has_coincident_corners};
-import pecania::build::edge_group::{empty_edge_group, edge_group_add, edge_group_error_corner};
-import pecania::build::morton::{morton_code_30, morton_cell};
+import pecania::geom::exact::{is_finite_position, has_coincident_corners};
+import pecania::topology::edge_group::{empty_edge_group, edge_group_add, edge_group_error_corner};
+import pecania::spatial::morton::{morton_code_30, morton_cell};
 
 // This downstream shader chooses its own bindings and entry point.
 @group(0) @binding(0) var<storage, read_write> output: array<u32>;

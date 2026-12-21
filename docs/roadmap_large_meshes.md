@@ -63,7 +63,7 @@ One counter readback per round sizes the buffers for the next round. Everything 
 - A weld key of three full columns costs 24 radix passes, at four bits a pass. Is sorting by a hash of the position and comparing exactly within equal hashes cheaper?
 - Which moves borders most effectively, new seeds, higher weights on old borders or advancing a front a few layers at a time? A front costs one round of label passing per layer with Nibe's graph primitives.
 - How much of a patch may be border before a round stops paying? Trueform keeps at least 12,000 faces per part so the frozen border stays a small share. One workgroup mesh holds at most 21,845 faces, and a meshlet group about 1,000.
-- Do `shaders/build/`, `shaders/topology/` and `shaders/parallel/` get reused, or retired with the examples that import them once this step lands?
+- Do `shaders/patches/`, `shaders/parallel/`, `geom::exact`, `spatial::morton` and the unpacked records in `shaders/topology/` (`csr`, `directed_edge`, `edge`, `edge_group` and `face`) get reused, or retired with the examples that import them once this step lands?
 - How large can a batch of patches be before per-mesh capacity dominates memory?
 
 ## Prior art

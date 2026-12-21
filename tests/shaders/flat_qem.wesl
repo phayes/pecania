@@ -1,4 +1,4 @@
-import pecania::workgroup::qem::{
+import pecania::simplification::qem::{
     GridQuadric, vertex_quadric, plane_quadric, add_quadrics, quadric_cost, quadric_fits,
 };
 

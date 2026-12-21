@@ -5,11 +5,11 @@ import nibe_gpu::geom::predicates::orient2d_grid;
 @if(!local_contact_signs)
 import nibe_gpu::geom::predicates::orient3d_grid;
 @if(local_contact_signs)
-import super::internal::local_span::orient as orient3d_grid;
+import package::geom::internal::local_span::orient as orient3d_grid;
 @if(local_contact_signs)
-import super::internal::local_span::{fits,choose};
-import super::internal::dyadic::{grid_point, grid_units, span_fits};
-import super::source::{HIT, SourceTriangle};
+import package::geom::internal::local_span::{fits,choose};
+import package::geom::internal::dyadic::{grid_point, grid_units, span_fits};
+import package::geom::source::{HIT, SourceTriangle};
 
 public const DISJOINT = 1u;
 public const ADJACENT = 2u;

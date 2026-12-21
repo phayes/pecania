@@ -1,7 +1,7 @@
-//! One workgroup per mesh. See [prepared geometry](../../docs/prepared_geometry.md).
+//! One workgroup per mesh. See [prepared geometry](../../../docs/prepared_geometry.md).
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::prepared::PreparedDesc;
-import super::super::workgroup::prepare::fit_surface;
+import package::spatial::prepared::PreparedDesc;
+import package::spatial::prepare::fit_surface;
 import nibe_gpu::spatial::bvh_build::{BvhItem, BvhBranch};
 import nibe_gpu::spatial::bvh::BvhNode;
 

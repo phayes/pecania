@@ -71,10 +71,10 @@ when uploading a vertex.
 
 | Decision | Current protection | Limit of the claim |
 |---|---|---|
-| Topology, IDs, feature marks and budgets | Integer [validation](../shaders/workgroup/validate.wesl), [link tests](../shaders/workgroup/collapse.wesl), claims and row remapping | Applies to valid input, correct attribute transfer and exclusive writes. Connectivity alone says nothing about 3D intersections. |
-| Planar orientation and incircle | [Grid predicates](../shaders/workgroup/grid.wesl) check the span and use wide integers. | Exact for supplied grid coordinates within the stated domain. Quantization can change the original geometry. |
-| 3D orientation and degeneracy | [Triangle frames](../shaders/workgroup/triangle.wesl) filter unsupported scales and thin faces. A normal dot product must clear an uncertainty margin. [Contraction](../shaders/workgroup/endpoint.wesl), [split and flip](../shaders/workgroup/remesh.wesl) and [motion](../shaders/workgroup/remesh_motion.wesl) share the filter. | Conservative local test. Reject ambiguous turns. The current margin is not a certified predicate for arbitrary f32 expressions. |
-| Simplification cost | [Bounded grid quadrics](../shaders/workgroup/qem.wesl) use exact integer sums under the documented caps. [3D endpoint quadrics](../shaders/workgroup/endpoint.wesl) use a local floating-point factorization. | Cost ranks permitted contractions. A cheap placement cannot override a failed link, seam, pin or orientation check. |
+| Topology, IDs, feature marks and budgets | Integer [validation](../shaders/topology/validate.wesl), [link tests](../shaders/edit/collapse.wesl), claims and row remapping | Applies to valid input, correct attribute transfer and exclusive writes. Connectivity alone says nothing about 3D intersections. |
+| Planar orientation and incircle | [Grid predicates](../shaders/geom/grid.wesl) check the span and use wide integers. | Exact for supplied grid coordinates within the stated domain. Quantization can change the original geometry. |
+| 3D orientation and degeneracy | [Triangle frames](../shaders/geom/triangle_frame.wesl) filter unsupported scales and thin faces. A normal dot product must clear an uncertainty margin. [Contraction](../shaders/simplification/endpoint.wesl), [split and flip](../shaders/remeshing/select.wesl) and [motion](../shaders/remeshing/motion.wesl) share the filter. | Conservative local test. Reject ambiguous turns. The current margin is not a certified predicate for arbitrary f32 expressions. |
+| Simplification cost | [Bounded grid quadrics](../shaders/simplification/qem.wesl) use exact integer sums under the documented caps. [3D endpoint quadrics](../shaders/simplification/endpoint.wesl) use a local floating-point factorization. | Cost ranks permitted contractions. A cheap placement cannot override a failed link, seam, pin or orientation check. |
 | Closest points and shape | [Projection](projection.md) scans a bounded original surface. [Remeshing](uniform_remeshing.md) checks the resulting faces and optionally samples distances in both directions. | Rounding can change a near-tie. Closest points can cross sheets. Samples cannot certify a continuous error bound. |
 | Length, quality and convergence | Compare the actual rounded midpoint and projected positions. Keep a finite round budget. | A threshold can move by rounding. A stationary mesh may still contain protected or otherwise uneditable violations. |
 
@@ -95,8 +95,8 @@ has its own motion budget. Recheck incidence, orientation and bounds
 after moving points. Preserve the independent tests in Verified.
 
 Niffer sets `metal_strict_math = true` for both setup and test dispatches in
-this checkout. The [exact arithmetic](../tests/niffer/flat_exact.test.wesl),
-[projection](../tests/niffer/flat_projection.test.wesl) and
-[cut fixtures](../tests/niffer/flat_intersection.test.wesl) preserve
+this checkout. The [exact arithmetic](../tests/niffer/geom/integer_oracles.test.wesl),
+[projection](../tests/niffer/geom/projection.test.wesl) and
+[cut fixtures](../tests/niffer/geom/intersection.test.wesl) preserve
 independent answers. Check other adapters separately before assuming
 the same decisions near rounding boundaries.

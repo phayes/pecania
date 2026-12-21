@@ -5,11 +5,11 @@ public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_min_u32, reduce_or_u32};
-import pecania::workgroup::layout::{
+import pecania::mesh::layout::{
     INVALID, MeshDesc, mesh_desc_checked_rows, edge_vertices, face_edges,
 };
-import pecania::workgroup::query::face_corners;
-import pecania::workgroup::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
+import pecania::mesh::query::face_corners;
+import pecania::topology::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
 
 public struct Surface {
     first_patch: u32,

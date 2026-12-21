@@ -9,33 +9,33 @@ import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_min_u32, reduce_sum_u32};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import nibe_gpu::collectives::allocate::allocate_ranges_ordered;
-import super::order::{edit_keys, set_edit_key, sort_edits, edit_item, edit_slot};
-import super::compact::move_source;
-import super::layout::{
+import package::edit::order::{edit_keys, set_edit_key, sort_edits, edit_item, edit_slot};
+import package::edit::compact::move_source;
+import package::mesh::layout::{
     INVALID, MeshDesc, mesh_desc_checked_rows, vertex_rows_fit, face_rows_fit, MeshWords, ClaimWords, EditWords,
     attribute_rows_fit,
 };
-import super::query::{
+import package::mesh::query::{
     vertex_fan_begin, vertex_fan_next, vertex_is_boundary, face_corners,
     VERTEX_FAN_WALKING, VERTEX_FAN_DONE,
 };
-import super::split::split_offer;
-import super::policy::collapse_wedge;
-import super::collapse::{
+import package::edit::split::split_offer;
+import package::edit::policy::collapse_wedge;
+import package::edit::collapse::{
     CollapseOffer, collapse_offer, collapse_claim, collapse_won, COLLAPSE_INVALID, COLLAPSE_ALLOWED,
 };
 @if(!mesh_read_only)
-import super::contract::{
+import package::edit::contract::{
     plan_collapse, apply_collapse, publish_collapse, begin_collapses, mark_collapse,
     finish_collapses, apply_collapses, publish_collapses,
 };
-import super::retire::source_row;
-import super::positions::{VertexReport, positions_ready};
-import super::endpoint::{
+import package::edit::retire::source_row;
+import package::mesh::positions::{VertexReport, positions_ready};
+import package::simplification::endpoint::{
     Cluster, endpoint, add_incident_face, valid_cluster, preserves_orientation,
     merge_endpoints, endpoint_cost, MAX_SAMPLES, MAX_WEIGHT,
 };
-import super::validate::{ValidationReport, VALIDATION_OK, VALIDATION_SCRATCH, FAULT_KINDS};
+import package::topology::validate::{ValidationReport, VALIDATION_OK, VALIDATION_SCRATCH, FAULT_KINDS};
 
 /// Store one per face slot. UVs are in triangle corner order. The
 /// application chooses the original face tag. Each survivor keeps its tag.

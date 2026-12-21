@@ -4,21 +4,21 @@
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_min_u32, reduce_sum_u32};
-import super::layout::{
+import package::mesh::layout::{
     MeshWords, MeshDesc, INVALID, mesh_desc_checked_rows, edge_vertices,
     vertex_rows_fit, edge_rows_fit,
 };
-import super::positions::{Positions, Locks};
-import super::triangle::{TriangleFrame, triangle_frame, point_supported, orientation_agrees};
-import super::query::{
+import package::mesh::positions::{Positions, Locks};
+import package::geom::triangle_frame::{TriangleFrame, triangle_frame, point_supported, orientation_agrees};
+import package::mesh::query::{
     face_corners, vertex_is_boundary, vertex_fan_begin, vertex_fan_next,
     VERTEX_FAN_WALKING, VERTEX_FAN_DONE,
 };
-import super::split::split_offer;
-import super::collapse::{CollapseOffer, collapse_offer, COLLAPSE_ALLOWED};
-import super::policy::collapse_wedge;
-import super::endpoint::preserves_orientation;
-import super::quad::{quad_of, edge_joined, JOIN_NO};
+import package::edit::split::split_offer;
+import package::edit::collapse::{CollapseOffer, collapse_offer, COLLAPSE_ALLOWED};
+import package::edit::policy::collapse_wedge;
+import package::simplification::endpoint::preserves_orientation;
+import package::mesh::quad::{quad_of, edge_joined, JOIN_NO};
 
 public const SELECTED = 1u;
 public const NO_EDIT = 2u;

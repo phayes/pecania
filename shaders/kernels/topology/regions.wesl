@@ -1,6 +1,6 @@
 //! Link with `mesh_read_only`. Dispatch one workgroup per mesh.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::regions::{RegionReport,face_regions};
+import package::topology::regions::{RegionReport,face_regions};
 
 @group(0) @binding(0) var<storage,read> mesh: array<u32>;
 @group(0) @binding(1) var<storage,read> barriers: array<u32>;

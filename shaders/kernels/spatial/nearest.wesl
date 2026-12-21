@@ -1,8 +1,8 @@
-//! One lane per point. See [prepared geometry](../../docs/prepared_geometry.md).
+//! One lane per point. See [prepared geometry](../../../docs/prepared_geometry.md).
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::prepared::PreparedDesc;
-import super::super::workgroup::prepared::{PointJob, QueryHit, nearest};
-import super::super::workgroup::source::SourceTriangle;
+import package::spatial::prepared::PreparedDesc;
+import package::spatial::prepared::{PointJob, QueryHit, nearest};
+import package::geom::source::SourceTriangle;
 import nibe_gpu::spatial::bvh::BvhNode;
 
 @group(0) @binding(0) var<storage,read> descs: array<PreparedDesc>;

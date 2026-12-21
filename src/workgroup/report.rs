@@ -1,4 +1,4 @@
-//! Decode reports written by `pecania::workgroup::validate` in WESL.
+//! Decode reports written by `pecania::topology::validate` in WESL.
 use super::{FaultKind, INVALID};
 
 pub(super) fn decode_words<const N: usize>(bytes: &[u8]) -> Option<[u32; N]> {

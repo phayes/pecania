@@ -5,10 +5,10 @@ import nibe_gpu::geom::box::Box_3d_f32;
 import nibe_gpu::geom::predicates::orient2d_grid;
 import nibe_gpu::geom::predicates::orient3d_grid;
 import nibe_gpu::spatial::bvh::{bvh_node_count,bvh_overlap,bvh_overlap_step};
-import super::super::contact::{GridFace,compatible,face_axis,face_units,grid_face,planar};
-import super::super::prepared::{PreparedDesc,Nodes};
-import super::super::source::{Surface,SourceTriangle,HIT};
-import super::super::self_contact::ContactBudget;
+import package::geom::contact::{GridFace,compatible,face_axis,face_units,grid_face,planar};
+import package::spatial::prepared::{PreparedDesc,Nodes};
+import package::geom::source::{Surface,SourceTriangle,HIT};
+import package::spatial::self_contact::ContactBudget;
 
 private const OUTWARD = 1u;
 public const REVERSED = 2u;

@@ -2,12 +2,12 @@
 //! the ordinary cutter and verifier have overwritten its proposed rows.
 //! Only a certified match can bypass those stages.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::layout::INVALID;
-import super::super::workgroup::seam::{SeamReport,MATCHED};
-import super::super::workgroup::internal::seam::SEAM_TAG;
-import super::super::workgroup::pair::{PairReport,RESOURCE};
-import super::super::workgroup::corefine::{RefinementReport,NO_PAIR};
-import super::super::workgroup::verify_split::VERIFIED;
+import package::mesh::layout::INVALID;
+import package::boolean::seam::{SeamReport,MATCHED};
+import package::boolean::internal::seam::SEAM_TAG;
+import package::boolean::pair::{PairReport,RESOURCE};
+import package::boolean::corefine::{RefinementReport,NO_PAIR};
+import package::boolean::verify::VERIFIED;
 @group(0) @binding(0) var<storage,read> matched: array<SeamReport>;
 @group(0) @binding(1) var<storage,read> fallback: array<RefinementReport>;
 @group(0) @binding(2) var<storage,read> headers: array<PairReport>;

@@ -5,22 +5,22 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import package::coarsen::job_fits;
 import workgroup::context::WorkgroupContext;
-import pecania::workgroup::layout::{INVALID, MeshDesc, mesh_desc_checked_rows, mesh_header, edge_vertices};
-import pecania::workgroup::query::face_corners;
+import pecania::mesh::layout::{INVALID, MeshDesc, mesh_desc_checked_rows, mesh_header, edge_vertices};
+import pecania::mesh::query::face_corners;
 import nibe_gpu::math::integer::wide::{mul_wide_i32, cmp_i64};
-import pecania::workgroup::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
-import pecania::workgroup::qem::{
+import pecania::topology::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
+import pecania::simplification::qem::{
     GridQuadric, add_quadrics, quadric_ok, vertex_quadric, plane_quadric, quadric_cost, quadric_fits,
     MAX_QEM_VERTICES, MAX_QEM_WEIGHT, MAX_QEM_PLANES,
 };
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import workgroup::scratch::scratch_max_missing;
-import pecania::workgroup::collapse::{CollapseOffer, COLLAPSE_ALLOWED, collapse_offer};
-import pecania::workgroup::query::{
+import pecania::edit::collapse::{CollapseOffer, COLLAPSE_ALLOWED, collapse_offer};
+import pecania::mesh::query::{
     vertex_is_boundary, vertex_fan_begin, vertex_fan_next, VERTEX_FAN_WALKING, VERTEX_FAN_DONE,
 };
-import pecania::workgroup::policy::collapse_wedge;
-import pecania::workgroup::grid::{replace_corner_grid, GRID_SPAN, GRID_DEGENERATE, GRID_WINDING};
+import pecania::edit::policy::collapse_wedge;
+import pecania::geom::grid::{replace_corner_grid, GRID_SPAN, GRID_DEGENERATE, GRID_WINDING};
 
 @group(0) @binding(0) var<storage, read_write> mesh: array<u32>;
 @group(0) @binding(1) var<storage, read> attributes: array<vec4u>;

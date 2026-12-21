@@ -1,10 +1,10 @@
 //! Compute signed distance to a prepared solid, one lane per query.
 
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::prepared::PreparedDesc;
-import super::super::workgroup::source::SourceTriangle;
-import super::super::workgroup::solid::SolidReport;
-import super::super::workgroup::signed_distance::{DistanceJob, DistanceHit, signed_distance};
+import package::spatial::prepared::PreparedDesc;
+import package::geom::source::SourceTriangle;
+import package::spatial::solid::SolidReport;
+import package::spatial::signed_distance::{DistanceJob, DistanceHit, signed_distance};
 import nibe_gpu::spatial::bvh::BvhNode;
 
 @group(0) @binding(0) var<storage,read> descs: array<PreparedDesc>;

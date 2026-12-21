@@ -1,13 +1,13 @@
 // Transfer per-corner texture coordinates and face material IDs.
 // One workgroup per output slot. Use the original immutable pair,
 // the matching source attributes, and a freshly validated Boolean.
-import pecania::workgroup::prepared::PreparedDesc;
-import pecania::workgroup::pair::pair_current;
-import pecania::workgroup::construction::{BooleanReport, VALID};
-import pecania::workgroup::boolean::corner;
-import pecania::workgroup::fragment::piece_face;
-import pecania::workgroup::split_face::FaceSplit;
-import pecania::workgroup::layout::attribute_rows_fit;
+import pecania::spatial::prepared::PreparedDesc;
+import pecania::boolean::pair::pair_current;
+import pecania::boolean::construction::{BooleanReport, VALID};
+import pecania::boolean::boundary::corner;
+import pecania::boolean::fragment::piece_face;
+import pecania::boolean::split_face::FaceSplit;
+import pecania::mesh::layout::attribute_rows_fit;
 
 struct Style {
     uv: array<vec2f,3>,

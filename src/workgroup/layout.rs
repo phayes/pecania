@@ -1,4 +1,4 @@
-//! Builds the packed flat mesh layout of `shaders/workgroup/layout.wesl` for a
+//! Builds the packed flat mesh layout of `shaders/mesh/layout.wesl` for a
 //! batch of meshes, sizes the scratch the flip functions need, and checks a
 //! packed buffer's descriptors.
 /// A missing face, vertex or edge, `INVALID` in the shaders.

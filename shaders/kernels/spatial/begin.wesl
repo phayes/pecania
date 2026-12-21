@@ -1,7 +1,7 @@
-//! One workgroup per mesh. See [prepared geometry](../../docs/prepared_geometry.md).
+//! One workgroup per mesh. See [prepared geometry](../../../docs/prepared_geometry.md).
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::prepared::PreparedDesc;
-import super::super::workgroup::prepare::begin_snapshot;
+import package::spatial::prepared::PreparedDesc;
+import package::spatial::prepare::begin_snapshot;
 
 @group(0) @binding(0) var<storage,read_write> descs: array<PreparedDesc>;
 

@@ -1,6 +1,6 @@
 // A downstream caller can use the same exact face decisions and cell
 // contours without binding a topology builder.
-import pecania::workgroup::contours::{Cell,contours,CUBES,compare_products};
+import pecania::field::contours::{Cell,contours,CUBES,compare_products};
 
 @group(0) @binding(0) var<storage,read> cells: array<Cell>;
 @group(0) @binding(1) var<storage,read_write> results: array<vec4u>;

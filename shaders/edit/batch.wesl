@@ -52,12 +52,12 @@
 //! rows and scratch ranges and still ends, but the mesh it leaves and the
 //! results it reports are unspecified. `FLIP_RESULT_INVALID` counts the
 //! faults the batch happened to meet; zero does not mean the mesh is valid.
-import super::layout::{MeshWords, ClaimWords, EditWords, MeshDesc};
-import super::quad::{
+import package::mesh::layout::{MeshWords, ClaimWords, EditWords, MeshDesc};
+import package::mesh::quad::{
     Quad, FlipDelta, FLIP_NOT_REQUESTED, FLIP_PENDING, FLIP_SELECTED, FLIP_FLIPPED,
     FLIP_BOUNDARY, FLIP_DEGENERATE, quad_of, flip_quad,
 };
-import super::select::{FlipState, FlipScratch, FlipCandidate, flip_candidate, set_flip_candidate};
+import package::edit::select::{FlipState, FlipScratch, FlipCandidate, flip_candidate, set_flip_candidate};
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 
 /// Steps per fan the existing-edge check takes before it gives up, for

@@ -1,9 +1,9 @@
 // Application-owned analysis. One group per mesh, mesh_read_only,
 // and at least WORKGROUP_SIZE free ordinary scratch words.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import pecania::workgroup::layout::mesh_desc_checked_rows;
-import pecania::workgroup::positions::{VertexReport, POSITIONS_READY};
-import pecania::workgroup::analysis::{
+import pecania::mesh::layout::mesh_desc_checked_rows;
+import pecania::mesh::positions::{VertexReport, POSITIONS_READY};
+import pecania::surface::analysis::{
     AnalysisReport, analyze_mesh, analysis_matches, frozen_locks_ready,
     begin_analysis, measure_faces, classify_vertex, finish_analysis,
 };

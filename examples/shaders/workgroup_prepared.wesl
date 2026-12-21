@@ -1,13 +1,13 @@
 // Read the closest triangle's original corner IDs, normal and area.
 // Dispatch one invocation per point after the prepared surface is built.
-import pecania::workgroup::prepared::{
+import pecania::spatial::prepared::{
     PreparedDesc, FaceFeatures, PointJob, FEATURES, INDEX,
     nearest, feature_mask, normal_area, prepared_status, snapshot_matches,
 };
-import pecania::workgroup::layout::mesh_desc;
-import pecania::workgroup::positions::VertexReport;
-import pecania::workgroup::source::{HIT, EMPTY, SourceTriangle, RESOURCE};
-import pecania::workgroup::spatial::surface_bounds;
+import pecania::mesh::layout::mesh_desc;
+import pecania::mesh::positions::VertexReport;
+import pecania::geom::source::{HIT, EMPTY, SourceTriangle, RESOURCE};
+import pecania::spatial::query::surface_bounds;
 import nibe_gpu::spatial::bvh::BvhNode;
 
 struct Pick {

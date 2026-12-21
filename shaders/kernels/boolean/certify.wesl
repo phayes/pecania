@@ -1,11 +1,11 @@
 //! Check the build and solid reports before publishing a Boolean result.
 
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::construction::BooleanReport;
-import super::super::workgroup::build::BuildReport;
-import super::super::workgroup::solid::SolidReport;
-import super::super::workgroup::selection::Selection;
-import super::super::workgroup::certify::certify;
+import package::boolean::construction::BooleanReport;
+import package::mesh::build::BuildReport;
+import package::spatial::solid::SolidReport;
+import package::boolean::selection::Selection;
+import package::boolean::certify::certify;
 
 @group(0) @binding(0) var<storage,read_write> mesh: array<u32>;
 @group(0) @binding(1) var<storage,read> prior: array<BooleanReport>;

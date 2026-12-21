@@ -25,7 +25,7 @@ the storage order of samples has no influence on ties.
   have label 0. A split copies the label to both halves. A flip may change
   only a free diagonal.
 - A face caches its worst remaining sample, or an explicit empty result.
-  When a face changes, enqueue its local ID in a [dirty list](../shaders/workgroup/dirty.wesl).
+  When a face changes, enqueue its local ID in a [dirty list](../shaders/edit/dirty.wesl).
   More edits to the same face need no additional list slots.
 
 ## One submission
@@ -40,13 +40,13 @@ The host groups up to 16 rounds under one active list.
    counts them. The host records a 12-byte GPU copy into a separate
    indirect argument buffer. List order is immaterial because mesh
    ranges are disjoint. The list stays fixed for this group of rounds.
-2. One workgroup per active mesh runs a [parallel flip batch](../shaders/workgroup/batch.wesl).
-   Free edges use the [projected Delaunay test](../shaders/workgroup/grid.wesl).
+2. One workgroup per active mesh runs a [parallel flip batch](../shaders/edit/batch.wesl).
+   Free edges use the [projected Delaunay test](../shaders/geom/grid.wesl).
    A changing mesh waits for the next round with the affected faces marked dirty.
    A failed offer or a batch unable to make progress cannot certify convergence.
 3. For each settled mesh, recompute the worst sample on every dirty
    triangle. Compare the cached winners of **all** live faces. Use
-   [exact fractions](../shaders/workgroup/height.wesl), then XY order, then
+   [exact fractions](../shaders/geom/height.wesl), then XY order, then
    local face ID. A shared-edge sample has the same error on both sides.
    A workgroup reduction selects a single winner. At or below tolerance,
    finish. Otherwise, insert into a face or split an edge, update labels

@@ -3,14 +3,14 @@
 // Repeating this rule aims for a Delaunay triangulation, where no interior
 // edge exceeds that angle limit.
 //
-// Group 0 holds positions. `topology::flip_pass` supplies group 1 and handles
+// Group 0 holds positions. `patches::flip_pass` supplies group 1 and handles
 // conflicts, mesh updates and each edge's status.
-import pecania::topology::flip_pass::{
+import pecania::patches::flip_pass::{
     flip_patch_count, flip_patch, flip_edge_end, flip_stage, flip_candidate, flip_request,
     flip_finish, flip_has_corners,
 };
-import pecania::topology::patch_staging::STAGED_EDGES;
-import pecania::topology::patch::PATCH_LANES;
+import pecania::patches::staging::STAGED_EDGES;
+import pecania::patches::layout::PATCH_LANES;
 import pecania::parallel::grid::flat_group;
 
 @group(0) @binding(0) var<storage, read> positions: array<vec4<f32>>;

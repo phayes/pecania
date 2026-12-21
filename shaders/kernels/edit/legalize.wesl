@@ -3,7 +3,7 @@
 //! One group per mesh. A nonzero edge flag preserves that edge. This pass
 //! has no corner attributes. Use the lower-level functions for chart transfer.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::legalize::{GridState, LegalizationReport, legalize_mesh};
+import package::edit::legalize::{GridState, LegalizationReport, legalize_mesh};
 
 /// Zero inspects only. A final scan is included even at the budget.
 @id(1000) override PASS_LIMIT: u32 = 16u;

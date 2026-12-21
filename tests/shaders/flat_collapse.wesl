@@ -1,5 +1,5 @@
-import pecania::workgroup::layout::{mesh_desc_checked_rows};
-import pecania::workgroup::collapse::collapse_offer;
+import pecania::mesh::layout::{mesh_desc_checked_rows};
+import pecania::edit::collapse::collapse_offer;
 @if(mesh_read_only)
 @group(0) @binding(0) var<storage, read> mesh: array<u32>;
 @if(!mesh_read_only)

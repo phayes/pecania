@@ -7,10 +7,10 @@ import nibe_gpu::geom::triangle::triangle_ray_intersection;
 import nibe_gpu::spatial::bvh::{
     bvh_node_count, bvh_overlap, bvh_overlap_step, bvh_ray, bvh_ray_step,
 };
-import super::layout::{INVALID};
-import super::prepared::{Prepared, PreparedDesc, Nodes, INDEX, prepared_status, triangle_bounds, projection_bounds};
-import super::source::{Surface, HIT, EMPTY, RESOURCE, BAD_INPUT};
-import super::triangle::point_supported;
+import package::mesh::layout::{INVALID};
+import package::spatial::prepared::{Prepared, PreparedDesc, Nodes, INDEX, prepared_status, triangle_bounds, projection_bounds};
+import package::geom::source::{Surface, HIT, EMPTY, RESOURCE, BAD_INPUT};
+import package::geom::triangle_frame::point_supported;
 
 /// Call after prepared_status(..., INDEX, ...) reports HIT or EMPTY.
 /// A singleton has no right child. Bounds include projection roundoff.

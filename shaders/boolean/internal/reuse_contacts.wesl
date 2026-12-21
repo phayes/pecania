@@ -1,13 +1,13 @@
 // Identity proof for skipping *only* unchanged self-contacts.
 // One bit per original face in the first 4,096 rows of a pair. The GPU
 // initializes workgroup storage to zero. Extra rows use the exact test.
-import super::super::source::{SourceTriangle,HIT};
-import super::super::prepared::{Prepared,FaceFeatures,FEATURES,prepared_status};
-import super::super::pair::certified;
-import super::super::solid::SolidReport;
-import super::super::corefine::RefinementReport;
-import super::super::split_face::{Splits,corner_key};
-import super::super::layout::{INVALID,attribute_rows_fit};
+import package::geom::source::{SourceTriangle,HIT};
+import package::spatial::prepared::{Prepared,FaceFeatures,FEATURES,prepared_status};
+import package::boolean::pair::certified;
+import package::spatial::solid::SolidReport;
+import package::boolean::corefine::RefinementReport;
+import package::boolean::split_face::{Splits,corner_key};
+import package::mesh::layout::{INVALID,attribute_rows_fit};
 
 @group(0) @binding(4) var<storage,read> solids: array<SolidReport>;
 @group(0) @binding(5) var<storage,read> sources: array<SourceTriangle>;

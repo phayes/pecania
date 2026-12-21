@@ -10,7 +10,7 @@
 //! Each step reads only rows below the mesh's counts, checking each index
 //! before it reads with it, and reports relations that disagree instead of
 //! following them. On a valid mesh no step reports them.
-import super::layout::{INVALID, MeshWords, MeshDesc, edge_vertices, edge_faces, face_edges};
+import package::mesh::layout::{INVALID, MeshWords, MeshDesc, edge_vertices, edge_faces, face_edges};
 
 /// How a step ended.
 ///

@@ -1,11 +1,11 @@
 // Compare the open-cell shortcut to exact arrangement and winding.
-import pecania::workgroup::arrangement::{Graph,Patch,Pieces,TurnGrid,VERTICES,arrange,emit,repair,triangulate};
-import pecania::workgroup::arrangement::{CutIndex,include_cut,include_indexed};
-import pecania::workgroup::layout::INVALID;
-import pecania::workgroup::rational::grid_corner;
-import pecania::workgroup::internal::cut_paths::{paths,repair_paths};
+import pecania::boolean::arrangement::{Graph,Patch,Pieces,TurnGrid,VERTICES,arrange,emit,repair,triangulate};
+import pecania::boolean::arrangement::{CutIndex,include_cut,include_indexed};
+import pecania::mesh::layout::INVALID;
+import pecania::geom::rational::grid_corner;
+import pecania::boolean::internal::cut_paths::{paths,repair_paths};
 
-import pecania::workgroup::internal::turn_filter::fine_turn;
+import pecania::boolean::internal::turn_filter::fine_turn;
 
 @expects(0u)
 fn test_fine_filter_uses_both_words_and_an_inclusive_error_bound() -> u32 {

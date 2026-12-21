@@ -1,7 +1,7 @@
 # Edge contraction on a flat surface
 
 The WESL library supports single-edge and [parallel contractions](#committing-many-contractions).
-Both start with a read-only [collapse offer](../shaders/workgroup/collapse.wesl). It checks
+Both start with a read-only [collapse offer](../shaders/edit/collapse.wesl). It checks
 one edge of an oriented, **simplicial** triangle surface with optional
 boundary and isolated vertices. Run [strict validation](calling.md#construct-and-validate)
 on untrusted input first. The ordinary validator permits an
@@ -39,7 +39,7 @@ Topology alone cannot show that a given placement is geometrically safe.
 ## Dense rows and long-lived identity
 
 A local row index is useful while a pass owns the current snapshot.
-A long-lived reference needs a separate identity. [Row retirement](../shaders/workgroup/retire.wesl)
+A long-lived reference needs a separate identity. [Row retirement](../shaders/edit/retire.wesl)
 keeps the version 2 layout dense and moves at most one row per deletion.
 It works independently for vertices, edges and faces. No global renumbering
 or second copy of the mesh is needed.
@@ -95,7 +95,7 @@ or interpolation at those corners.
 1. Validate with the simplicial rule. Resolve the input edge handle
    and verify the expected topology revision. Both checks matter since
    an edge can keep its ID while changing its endpoints.
-2. Read a fresh offer and call [`plan_collapse`](../shaders/workgroup/contract.wesl).
+2. Read a fresh offer and call [`plan_collapse`](../shaders/edit/contract.wesl).
    Reserve one claim word per surviving vertex. Before accepting,
    check the application policy and all three handle tables. Retain
    the plan until every move is complete. Do not start another edit.
@@ -135,7 +135,7 @@ A smaller slot wins. Keep the same offers, slots and mesh until the
 entire round has finished.
 
 1. Clear the claim of each live vertex to `INVALID` and synchronize storage.
-2. Call [`collapse_claim`](../shaders/workgroup/collapse.wesl) for each
+2. Call [`collapse_claim`](../shaders/edit/collapse.wesl) for each
    eligible offer b→a. It bids for b and **all** its neighbours.
 3. Synchronize storage and use `collapse_won` to check the same slots.
    Every claimed vertex must agree. Losing bids can block other offers
@@ -161,7 +161,7 @@ triangles. Contracting both would leave just two vertices on that ring.
 
 ## Retiring many rows at once
 
-[`begin_deletions`](../shaders/workgroup/compact.wesl) takes a disjoint
+[`begin_deletions`](../shaders/edit/compact.wesl) takes a disjoint
 range of two temporary words per original live row and prepares two
 identity maps. Give each deleted row one writer calling `mark_deleted`.
 Call `finish_deletions` uniformly and check `ok`. Discard failed plans.
@@ -219,4 +219,4 @@ the same snapshot under the simplicial rule.
    One changed round advances the revision once. Recompute proposals
    against the new topology before another round.
 
-See the [WESL regression tests](../tests/niffer/flat_retire.test.wesl).
+See the [WESL regression tests](../tests/niffer/edit/retire.test.wesl).

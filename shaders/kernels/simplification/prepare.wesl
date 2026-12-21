@@ -2,9 +2,9 @@
 //! stage current face rows. The host checks allocation sizes and aliasing.
 //! Link with mesh_read_only. One linear workgroup per mesh.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::layout::{mesh_desc_checked_rows, INVALID, face_rows_fit};
-import super::super::workgroup::positions::{positions_ready, VertexReport};
-import super::super::workgroup::simplify::{Face, Job, STALE, simplification, concurrent};
+import package::mesh::layout::{mesh_desc_checked_rows, INVALID, face_rows_fit};
+import package::mesh::positions::{positions_ready, VertexReport};
+import package::simplification::simplify::{Face, Job, STALE, simplification, concurrent};
 
 struct Request {
     goal: u32,

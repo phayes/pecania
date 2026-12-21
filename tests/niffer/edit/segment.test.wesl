@@ -1,7 +1,7 @@
-import package::flat_support::{build_mesh, find_edge};
+import package::support::mesh::{build_mesh, find_edge};
 import workgroup::context::WorkgroupContext;
-import pecania::workgroup::layout::{mesh_desc, INVALID};
-import pecania::workgroup::segment::{
+import pecania::mesh::layout::{mesh_desc, INVALID};
+import pecania::edit::segment::{
     SegmentState, recover_segment_grid, SEGMENT_MORE, SEGMENT_OK, SEGMENT_LOCKED, SEGMENT_TARGET,
 };
 

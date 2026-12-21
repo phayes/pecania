@@ -1,11 +1,11 @@
 // Consume direct intersections without choosing a Boolean operation.
 // One group per job. Reserve one Links per candidate slot, including
 // unused capacity. A vec4u contains the two endpoint keys (xy and zw).
-import pecania::workgroup::prepared::PreparedDesc;
-import pecania::workgroup::pair::{PairReport,INTERSECTIONS,pair_current};
-import pecania::workgroup::intersection::TriangleCut;
-import pecania::workgroup::cuts::linked;
-import pecania::workgroup::layout::{INVALID,attribute_rows_fit};
+import pecania::spatial::prepared::PreparedDesc;
+import pecania::boolean::pair::{PairReport,INTERSECTIONS,pair_current};
+import pecania::geom::intersection::TriangleCut;
+import pecania::boolean::cuts::linked;
+import pecania::mesh::layout::{INVALID,attribute_rows_fit};
 
 struct Links {
     edges: array<vec4u,6>,

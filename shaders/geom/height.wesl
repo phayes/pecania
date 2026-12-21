@@ -1,7 +1,7 @@
 //! Vertical interpolation error at an integer sample. Projected x and y
 //! use the grid predicate domain. Height may use the full signed i32 range.
-import super::grid::{grid_span_ok, area2_grid};
-import super::layout::INVALID;
+import package::geom::grid::{grid_span_ok, area2_grid};
+import package::mesh::layout::INVALID;
 import nibe_gpu::math::integer::wide::{
     I64, I128, i64_from_i32, sub_i64, neg_i64, sign_i64,
     mul_wide_i64, add_i128, neg_i128, sign_i128, cmp_i128,

@@ -1,8 +1,8 @@
 //! Closest points on a bounded, immutable triangle list. Independent lane
 //! queries, no bindings or workgroup state. See [projection](../../docs/projection.md).
-import super::source::{HIT, EMPTY, BAD_INPUT, LIMIT, RESOURCE, SourceTriangle, Surface};
-import super::layout::{INVALID, attribute_rows_fit};
-import super::triangle::point_supported;
+import package::geom::source::{HIT, EMPTY, BAD_INPUT, LIMIT, RESOURCE, SourceTriangle, Surface};
+import package::mesh::layout::{INVALID, attribute_rows_fit};
+import package::geom::triangle_frame::point_supported;
 
 /// Barycentric weights correspond to the original corner order. Only a
 /// HIT has a point. The local face ID is INVALID on every other result.

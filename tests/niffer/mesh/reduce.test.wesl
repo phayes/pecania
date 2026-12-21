@@ -1,11 +1,11 @@
 // Checks the whole-mesh topology counts, every lane cooperating, at each
 // workgroup size, on meshes built in a setup step by
-// `flat_support::build_mesh`.
+// `support::mesh::build_mesh`.
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_max_missing;
-import pecania::workgroup::layout::mesh_desc;
-import pecania::workgroup::reduce::mesh_topology_counts;
-import package::flat_support::{build_mesh, grid_triangles};
+import pecania::mesh::layout::mesh_desc;
+import pecania::mesh::reduce::mesh_topology_counts;
+import package::support::mesh::{build_mesh, grid_triangles};
 
 @group(1) @binding(0) var<storage, read_write> mesh: array<u32>;
 @group(1) @binding(1) var<storage, read_write> tris: array<u32>;

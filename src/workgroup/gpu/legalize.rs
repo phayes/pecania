@@ -111,7 +111,7 @@ pub struct GridLegalizer(pub(super) Pipeline);
 pub type LegalizationPass = ReportPass<LegalizationReport>;
 
 impl GridLegalizer {
-    /// Linked `pecania::kernels::legalize` shader. Entry `legalize`.
+    /// Linked `pecania::kernels::edit::legalize` shader. Entry `legalize`.
     /// Override 1000 sets the pass limit and defaults to 16.
     pub const WGSL: &'static str = Kernel::Legalize(0).source();
 

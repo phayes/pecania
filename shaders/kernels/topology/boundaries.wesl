@@ -1,6 +1,6 @@
 //! Link with `mesh_read_only`. Dispatch one linear workgroup per mesh.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::boundary::{BoundaryLink, BoundaryReport, boundary_loops};
+import package::topology::boundary::{BoundaryLink, BoundaryReport, boundary_loops};
 
 @group(0) @binding(0) var<storage, read> mesh: array<u32>;
 @group(0) @binding(1) var<storage, read_write> links: array<BoundaryLink>;

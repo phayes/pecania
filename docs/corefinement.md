@@ -19,15 +19,15 @@ handles to keep previous results. Re-encoding a handle overwrites its
 work buffers. The dispatches leave both inputs unchanged.
 
 The [Rust handle](../src/workgroup/gpu/prepared/pair.rs) records
-[split](../shaders/kernels/prepared_corefine.wesl) then
-[verify](../shaders/kernels/prepared_verify.wesl), each one workgroup
+[split](../shaders/kernels/boolean/corefine.wesl) then
+[verify](../shaders/kernels/boolean/verify.wesl), each one workgroup
 per job with one free scratch word per lane. The optional
 [adaptive policy](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_width.md) inserts a GPU retry before
 verification. `RefinementReport::matches` requires a verified split.
 The [fast policy](mesh_booleans.md#choose-construction-work) reports
 `Linked` instead. Check `linked_to` for current links on either path.
 Do not infer a checked embedding from links alone. Bind `split.reports()`
-as 64-byte [RefinementReport](../shaders/workgroup/corefine.wesl) rows
+as 64-byte [RefinementReport](../shaders/boolean/corefine.wesl) rows
 or use `split.prepare_readback()`. A failure exposes zero pieces, even
 if individual work slots hold triangles.
 
@@ -40,7 +40,7 @@ original face ID on each operand. Sizes below use compact rows.
 For `SplitLayout::Wide`, compile consumers with `wide_split` and
 use 1,984 bytes per face and 944 bytes per neighbor row.
 
-- `split.faces()` contains one 1,472-byte [FaceSplit](../shaders/workgroup/split_face.wesl)
+- `split.faces()` contains one 1,472-byte [FaceSplit](../shaders/boolean/split_face.wesl)
   per slot. Only the first `vertices` corners and `count` pieces are live.
   The first three corners are the original positions in source order.
   A 32-byte corner holds the rounded position, both [feature IDs](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/intersection_curves.md#shared-curves)
@@ -51,7 +51,7 @@ use 1,984 bytes per face and 944 bytes per neighbor row.
 - Each piece stores three local corner indices and a mask in a `vec4u`.
   Bit i marks the cut from corner i to (i + 1) modulo three. Interior
   diagonals added to complete the triangulation are unmarked.
-- `split.links()` contains one 688-byte [Neighbors](../shaders/workgroup/fragment.wesl)
+- `split.links()` contains one 688-byte [Neighbors](../shaders/boolean/fragment.wesl)
   per slot. Read `links[k].xyz` for the same operand's neighbor across
   each directed edge of piece k. Read `w` for the coincident triangle
   on the other operand. Test for `INVALID` first. Bit 31 on a valid twin
@@ -60,7 +60,7 @@ use 1,984 bytes per face and 944 bytes per neighbor row.
 
 ## Construction
 
-[Each face](../shaders/workgroup/arrangement.wesl) gathers the exact
+[Each face](../shaders/boolean/arrangement.wesl) gathers the exact
 endpoints from all incident triangle pairs. Merge only consistent keys,
 masks and rational points. Sort by exact 3D coordinates. Cache the
 signs of projected homogeneous turns. The [integer filter](boolean_turn_filter.md)
@@ -158,7 +158,7 @@ width retry, retain their original 64-lane schedule.
 
 ### Index for topology
 
-Both modes can [index incident triangles](../shaders/workgroup/verify_split.wesl)
+Both modes can [index incident triangles](../shaders/boolean/verify.wesl)
 without allocating a second buffer. Each lane counts its fragments
 during preflight. A prefix sum assigns one temporary record per live
 fragment, striped across the unused ends of the neighbor rows. If the

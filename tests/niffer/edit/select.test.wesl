@@ -2,15 +2,15 @@
 // small mesh, decided by `flip_select` with every lane cooperating, at each
 // workgroup size.
 import workgroup::context::WorkgroupContext;
-import pecania::workgroup::layout::{mesh_desc, flip_claim_words, flip_edit_words};
-import pecania::workgroup::quad::{
+import pecania::mesh::layout::{mesh_desc, flip_claim_words, flip_edit_words};
+import pecania::mesh::quad::{
     FLIP_PENDING, FLIP_SELECTED, FLIP_JOINED, FLIP_LOST_CLAIM, FLIP_RETRY, quad_of,
 };
-import pecania::workgroup::select::{
+import pecania::edit::select::{
     FlipState, FlipCandidate, FlipScratch, flip_scratch, flip_bid, flip_select,
     set_flip_candidate,
 };
-import package::flat_support::{build_mesh, find_edge, grid_triangles};
+import package::support::mesh::{build_mesh, find_edge, grid_triangles};
 
 @group(1) @binding(0) var<storage, read_write> mesh: array<u32>;
 @group(1) @binding(1) var<storage, read_write> tris: array<u32>;

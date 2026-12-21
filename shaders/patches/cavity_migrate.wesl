@@ -1,4 +1,4 @@
-//! Carries out the edits that `topology::cavity_rounds` selected: each acting
+//! Carries out the edits that `patches::cavity_rounds` selected: each acting
 //! patch takes over the faces around its requests' corners, as RXMesh's
 //! migration does, and every patch involved then drops the copies it no
 //! longer needs.
@@ -15,7 +15,7 @@
 //!      counting the copies the acting patch lacks.
 //!   3. `cavity_preflight`: an acting patch without room for those copies
 //!      fails, and nothing below changes it.
-//!   4. `cavity_conclude` from `topology::cavity_rounds`, one invocation per
+//!   4. `cavity_conclude` from `patches::cavity_rounds`, one invocation per
 //!      request: requests of failed acting patches become CAVITY_FAILED.
 //!   5. `cavity_fill_vertices`, `cavity_fill_edges`, `cavity_fill_faces`:
 //!      the same owners copy the claimed elements into free slots of the
@@ -24,7 +24,7 @@
 //!      vertices, to the acting patch.
 //!   7. `cavity_cleanup`: every involved patch keeps exactly the copies its
 //!      owned faces need, erases the others from its maps (rebuilding a map
-//!      when `topology::patch_map` says it is due), and recomputes its
+//!      when `patches::map` says it is due), and recomputes its
 //!      interior vertices. Patches that are not involved are unchanged by
 //!      the round, so they keep what the previous cleanup left.
 //!
@@ -33,23 +33,23 @@
 //!
 //! Importing this module binds, at group 1: the arena (binding 0), the masks
 //! (binding 1), the round's vertex records (binding 2) and patch words
-//! (binding 3) from `topology::cavity_rounds`, a scratch buffer as long as
+//! (binding 3) from `patches::cavity_rounds`, a scratch buffer as long as
 //! the masks (binding 4), and the maps (binding 7, from
-//! `topology::patch_map`). All are read-write. Clear the scratch buffer to
+//! `patches::map`). All are read-write. Clear the scratch buffer to
 //! zero before each round.
 
-import super::patch::{
+import package::patches::layout::{
     PatchRecord, VERTEX, EDGE, FACE, PATCH_LANES, PATCH_COUNT_WORD, RECORDS_WORD, OWNERS_WORD,
     record_offset, decode_record, used_offset, mask_word, face_edge_offset, edge_vertices_offset,
     global_vertex_offset, global_edge_offset, global_face_offset, owner_offset,
 };
-import super::patch_map::{
+import package::patches::map::{
     map_clear, map_set, map_find, map_claim, map_take, map_erase, map_needs_rebuild,
     MAP_CLAIM_NEW, MAP_CLAIM_FULL,
 };
-import super::directed_edge::directed_start;
-import super::flip::free_bit;
-import super::cavity_rounds::{
+import package::topology::directed_edge::directed_start;
+import package::patches::flip::free_bit;
+import package::patches::cavity_rounds::{
     CAVITY_PATCH_WORDS, CAVITY_FAILED_WORD, CAVITY_NEW_WORDS, CAVITY_RING_WORD,
     CAVITY_ACTING_WORD, CAVITY_INVOLVED_WORD, CAVITY_VERTEX_WORDS, CAVITY_CORNER, CAVITY_RING,
 };

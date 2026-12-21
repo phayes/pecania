@@ -3,16 +3,16 @@
 //! Zero flags mean free motion. Any set bit fixes a vertex in relax_frozen.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::geom::triangle::{triangle_normal, triangle_quality_3d};
-import super::layout::{MeshWords, MeshDesc, INVALID, edge_faces, attribute_rows_fit};
-import super::query::{
+import package::mesh::layout::{MeshWords, MeshDesc, INVALID, edge_faces, attribute_rows_fit};
+import package::mesh::query::{
     face_corners, vertex_fan_begin, vertex_fan_next, VERTEX_FAN_DONE, VERTEX_FAN_WALKING,
 };
-import super::positions::{
+import package::mesh::positions::{
     Positions, Reports, ReportsOut, Locks, ValuesOut, VertexReport, POSITIONS_READY,
     VERTEX_REFUSED, VERTEX_STALE_FEATURES, positions_ready,
 };
-import super::positions::{VertexStep, begin_vertices, vertex_result};
-import super::smooth::{Rule, begin_step, apply_step};
+import package::mesh::positions::{VertexStep, begin_vertices, vertex_result};
+import package::surface::smooth::{Rule, begin_step, apply_step};
 
 public const BOUNDARY = 1u;
 public const CREASE = 2u;

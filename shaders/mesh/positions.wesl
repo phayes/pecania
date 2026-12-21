@@ -2,7 +2,7 @@
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
-import super::layout::{MeshWords, MeshDesc, attribute_rows_fit, mesh_desc_checked_rows};
+import package::mesh::layout::{MeshWords, MeshDesc, attribute_rows_fit, mesh_desc_checked_rows};
 
 public const POSITIONS_READY = 1u;
 public const NORMALS_READY = 2u;

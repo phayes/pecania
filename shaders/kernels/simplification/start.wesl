@@ -1,9 +1,9 @@
 //! Immediately after the topology copy and strict validation. The revision
 //! is independent of the source. No connectivity changes before the start.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::layout::set_mesh_revision;
-import super::super::workgroup::validate::ValidationReport;
-import super::super::workgroup::simplify::{Face, Vertex, Job, start_simplification};
+import package::mesh::layout::set_mesh_revision;
+import package::topology::validate::ValidationReport;
+import package::simplification::simplify::{Face, Vertex, Job, start_simplification};
 
 @group(0) @binding(0) var<storage,read_write> mesh: array<u32>;
 @group(0) @binding(1) var<storage,read> points: array<vec4f>;

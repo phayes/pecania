@@ -3,15 +3,15 @@
 public import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import pecania::workgroup::layout::{INVALID, MeshDesc, mesh_header, mesh_desc_checked_rows};
-import pecania::workgroup::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
-import pecania::workgroup::collapse::{collapse_offer, collapse_claim, collapse_won};
-import pecania::workgroup::contract::{
+import pecania::mesh::layout::{INVALID, MeshDesc, mesh_header, mesh_desc_checked_rows};
+import pecania::topology::validate::{ValidationReport, VALIDATION_OK, FAULT_KINDS};
+import pecania::edit::collapse::{collapse_offer, collapse_claim, collapse_won};
+import pecania::edit::contract::{
     begin_collapses, mark_collapse, finish_collapses, apply_collapses, publish_collapses, batch_vertex,
 };
-import pecania::workgroup::order::{edit_keys, set_edit_key, sort_edits, edit_slot};
-import pecania::workgroup::compact::{RowMoves, move_source};
-import pecania::workgroup::retire::{handle_table, row_handle, can_move_handles, move_handles};
+import pecania::edit::order::{edit_keys, set_edit_key, sort_edits, edit_slot};
+import pecania::edit::compact::{RowMoves, move_source};
+import pecania::edit::retire::{handle_table, row_handle, can_move_handles, move_handles};
 
 @group(0) @binding(0) var<storage, read_write> mesh: array<u32>;
 @group(0) @binding(1) var<storage, read_write> claims: array<atomic<u32>>;

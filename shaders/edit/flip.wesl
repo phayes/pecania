@@ -10,12 +10,12 @@
 //! Even on refusal, run all three phases. Both loops then have zero trips.
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import super::layout::{MeshWords, ClaimWords, EditWords, MeshDesc, mesh_desc_checked, set_mesh_revision};
-public import super::quad::{Quad, FlipDelta};
-public import super::policy::{FlipCorners, flip_corners, FlipRows, flip_rows};
-public import super::select::FlipState;
-import super::select::{FlipScratch, flip_scratch, flip_select as select_candidates};
-import super::batch::{
+import package::mesh::layout::{MeshWords, ClaimWords, EditWords, MeshDesc, mesh_desc_checked, set_mesh_revision};
+public import package::mesh::quad::{Quad, FlipDelta};
+public import package::edit::policy::{FlipCorners, flip_corners, FlipRows, flip_rows};
+public import package::edit::select::FlipState;
+import package::edit::select::{FlipScratch, flip_scratch, flip_select as select_candidates};
+import package::edit::batch::{
     flip_begin as begin_pass, flip_offer as offer, flip_request as request, flip_candidate_count,
     flip_selected as selected, flip_apply_one as apply_one, flip_applied, flip_end as finish_pass,
 };

@@ -1,22 +1,22 @@
 // Two 9V/12E/4F slots. The second starts after the first one's spare
 // capacity. Exercise the real parallel builder with dirty scratch.
 import workgroup::context::{WorkgroupContext, WORKGROUP_SIZE};
-import pecania::workgroup::layout::{
+import pecania::mesh::layout::{
     MESH_MAGIC, MESH_LAYOUT_VERSION, INVALID, mesh_desc, vertex_edge,
     face_edges, face_vertices, edge_vertices, edge_faces,
 };
-import pecania::workgroup::build::{
+import pecania::mesh::build::{
     build_mesh, BuildReport, BuildState, BUILD_OK, BUILD_OCCUPIED, BUILD_INDEX,
     BUILD_CAPACITY, BUILD_FAN, BUILD_DUPLICATE, BUILD_REPEATED, BUILD_INPUT,
 };
-import pecania::workgroup::validate::{
+import pecania::topology::validate::{
     ValidationState, ValidationRules, validate_mesh, validate_mesh_with_rules,
     VALIDATION_OK, VALIDATION_INVALID, FAULT_PILLOW,
 };
-import pecania::workgroup::boundary::BoundaryLink;
-import pecania::workgroup::inspection::{inspect_topology, inspection_current, total_genus};
-import pecania::workgroup::regions::face_regions;
-import pecania::workgroup::collapse::collapse_offer;
+import pecania::topology::boundary::BoundaryLink;
+import pecania::topology::inspection::{inspect_topology, inspection_current, total_genus};
+import pecania::topology::regions::face_regions;
+import pecania::edit::collapse::collapse_offer;
 
 @group(1) @binding(0) var<storage,read_write> mesh: array<u32>;
 @group(1) @binding(1) var<storage,read_write> claims: array<atomic<u32>>;

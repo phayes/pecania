@@ -23,7 +23,7 @@ no new classification.
 ## Read a prepared pair
 
 Use [the Rust handle](../src/workgroup/gpu/prepared/pair.rs) or
-[the WESL kernel](../shaders/kernels/prepared_classify.wesl).
+[the WESL kernel](../shaders/kernels/boolean/classify.wesl).
 Dispatch one group per pair, with one free scratch word per lane.
 Admission still limits the reserved stride to 262,144 slots per lane.
 For contraction each lane counts live pieces. A prefix sum assigns
@@ -78,7 +78,7 @@ when new pieces balance the number retired.
   It is the smallest **job-relative** value `stride * i + k`. Coincident
   pieces label themselves. Ignore unused slots. These offsets use a
   different stride from the packed neighbor IDs. Use
-  [classification::offset](../shaders/workgroup/classification.wesl)
+  [classification::offset](../shaders/boolean/classification.wesl)
   to convert a valid neighbor ID.
 - `pair.sides()` holds a u32 membership code for each piece. Decode
   with `Side::from_word` or the WESL constants below.
@@ -94,8 +94,8 @@ when new pieces balance the number retired.
 
 The verifier supplies a closed adjacency graph with matching cut edges.
 Remove coincident pieces and block traversal across marked edges.
-[Contract](../shaders/workgroup/groups.wesl) the other edges, as for
-[ordinary face regions](../shaders/workgroup/regions.wesl). Each round
+[Contract](../shaders/topology/groups.wesl) the other edges, as for
+[ordinary face regions](../shaders/topology/regions.wesl). Each round
 joins each unfinished set to its lowest neighboring representative.
 Break mutual choices at the smaller ID and compress parent chains.
 At most half the sets in each unfinished component remain after a

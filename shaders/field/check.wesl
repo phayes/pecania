@@ -1,9 +1,9 @@
 //! Publish only the actual stored, built and checked triangles.
-import super::layout::{MeshWords,mesh_desc_checked_rows,set_mesh_shrink};
-import super::build::{BuildReport,BUILD_OK};
-import super::prepared::Prepared;
-import super::solid::{Solids,solid_matches,NO_FACES};
-import super::field::{FieldReport,INDEXED,RESOURCE,BUILD_FAILED,NOT_SOLID,VALID};
+import package::mesh::layout::{MeshWords,mesh_desc_checked_rows,set_mesh_shrink};
+import package::mesh::build::{BuildReport,BUILD_OK};
+import package::spatial::prepared::Prepared;
+import package::spatial::solid::{Solids,solid_matches,NO_FACES};
+import package::field::grid::{FieldReport,INDEXED,RESOURCE,BUILD_FAILED,NOT_SOLID,VALID};
 
 public fn check_field(m: u32,mesh: MeshWords,prior: ptr<storage,array<FieldReport>,read>,
                       builds: ptr<storage,array<BuildReport>,read>,solids: Solids,captures: Prepared,

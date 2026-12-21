@@ -4,14 +4,14 @@
 //! distinct storage arrays and two free ordinary scratch words per lane.
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import super::layout::{MeshWords, ClaimWords, MeshDesc, INVALID};
-import super::validate::{
+import package::mesh::layout::{MeshWords, ClaimWords, MeshDesc, INVALID};
+import package::topology::validate::{
     ValidationReport, ValidationState, ValidationRules, validate_mesh_with_rules, VALIDATION_OK,
 };
-import super::reduce::TopologyCounts;
-import super::summary::{summarize_mesh, SUMMARY_READY};
-import super::boundary::{Links, boundary_loops, BOUNDARY_READY};
-import super::components::{Labels, Temporary, connected_components, COMPONENTS_READY};
+import package::mesh::reduce::TopologyCounts;
+import package::mesh::summary::{summarize_mesh, SUMMARY_READY};
+import package::topology::boundary::{Links, boundary_loops, BOUNDARY_READY};
+import package::topology::components::{Labels, Temporary, connected_components, COMPONENTS_READY};
 
 public const INSPECTION_READY = 1u;
 public const INSPECTION_REJECTED = 2u;

@@ -1,11 +1,11 @@
-import pecania::workgroup::source::source_triangle;
-import pecania::workgroup::internal::orientation::crosses_probe;
-import pecania::workgroup::intersection::triangle_cut;
-import pecania::workgroup::rational::{RationalPoint,rounded_point,ordered_output,projected_turn};
-import pecania::workgroup::split_face::FaceSplit;
-import pecania::workgroup::internal::splitter::turn_grid;
-import pecania::workgroup::internal::graph::preview_turn;
-import pecania::workgroup::arrangement::{TurnGrid,VERTICES};
+import pecania::geom::source::source_triangle;
+import pecania::spatial::internal::orientation::crosses_probe;
+import pecania::geom::intersection::triangle_cut;
+import pecania::geom::rational::{RationalPoint,rounded_point,ordered_output,projected_turn};
+import pecania::boolean::split_face::FaceSplit;
+import pecania::boolean::internal::splitter::turn_grid;
+import pecania::boolean::internal::graph::preview_turn;
+import pecania::boolean::arrangement::{TurnGrid,VERTICES};
 
 struct Job {
     a: array<vec4f,3>,

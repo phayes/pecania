@@ -1,6 +1,7 @@
 # WESL calling conventions
 
-Use `pecania::workgroup` for functions that compose inside a shader and
+Use the [domain modules](../README.md#find-a-module), such as
+`pecania::mesh::query`, for functions that compose inside a shader and
 `pecania::kernels` for ready-made entry points. New whole-mesh operations
 use a verb and `_mesh`. Pass storage pointers explicitly and put the
 unchanged entry-point `ctx` last when required. Mesh indices identify
@@ -14,7 +15,7 @@ descriptors. Vertex, edge and face IDs are local to that mesh.
 
 ## Construct and validate
 
-The [layout](../shaders/workgroup/layout.wesl) starts with eight u32 words
+The [layout](../shaders/mesh/layout.wesl) starts with eight u32 words
 and a table of 16-word descriptors. Each mesh needs two vertex IDs and
 two incident face IDs per edge, three oriented edge words per triangle
 and one incident edge seed per vertex. Reserve full capacities even when
@@ -22,30 +23,30 @@ the live counts are zero. A boundary vertex names its outgoing boundary
 edge. An isolated vertex uses `INVALID`. Attribute bases count rows and
 scratch bases count words.
 
-Call [`build_mesh`](../shaders/workgroup/build.wesl) on an empty descriptor.
+Call [`build_mesh`](../shaders/mesh/build.wesl) on an empty descriptor.
 Use two counts per mesh and three local vertex IDs per face. Construction
 numbers edges by first use, checks directed sides and fans and commits
 a nonempty build with one revision increment. Only `BUILD_OK` authorizes
 use of the new topology. A refusal leaves the previous topology unchanged.
 
-Validate disjoint ranges on the host. Run [`validate_mesh`](../shaders/workgroup/validate.wesl)
+Validate disjoint ranges on the host. Run [`validate_mesh`](../shaders/topology/validate.wesl)
 on external topology. For simplification and other operations that require
 a simplicial surface, use `validate_mesh_with_rules` with `ValidationRules(false)`
 to reject two opposing triangles on the same three vertices. The
-[construction tests](../tests/niffer/flat_build.test.wesl) show both policies.
+[construction tests](../tests/niffer/mesh/build.test.wesl) show both policies.
 
 ## Attributes and constraints
 
 Use `vertex_base + vertex`, `edge_base + edge`, `face_base + face` and
 `3 * (face_base + face) + corner` for application-owned data. Query the
-[incident fan](../shaders/workgroup/query.wesl) to find an edge by endpoints.
+[incident fan](../shaders/mesh/query.wesl) to find an edge by endpoints.
 Mark protected edges and vertices in the caller's buffers. The
-[policy helpers](../shaders/workgroup/policy.wesl) compute affected rows and
+[policy helpers](../shaders/edit/policy.wesl) compute affected rows and
 corner permutations. Save old values before overwriting a source row.
 
 ## Query and edit
 
-**Traversal.** Start a [vertex fan](../shaders/workgroup/query.wesl) with
+**Traversal.** Start a [vertex fan](../shaders/mesh/query.wesl) with
 `vertex_fan_begin`. Call `vertex_fan_next` before consuming the first
 edge. Consume a step only while `VERTEX_FAN_WALKING`. Check `face` before
 indexing face data. The last edge of an open fan has `face == INVALID`.
@@ -60,10 +61,10 @@ after return. A recorded shortfall persists for the workgroup's lifetime.
 Storage reads affect [WGSL uniformity analysis](https://www.w3.org/TR/WGSL/#uniformity)
 even if every lane gets the same result. Before branching around further
 collectives, use a uniform decision such as Nibe's `broadcast_u32` from
-lane zero. The [shader tests](../tests/niffer/flat_summary.test.wesl) exercise
+lane zero. The [shader tests](../tests/niffer/mesh/summary.test.wesl) exercise
 that branch and reuse the entire scratch allocation.
 
-**Flip.** Import [`pecania::workgroup::flip`](../shaders/workgroup/flip.wesl)
+**Flip.** Import [`pecania::edit::flip`](../shaders/edit/flip.wesl)
 for one pass with your own rule and attribute transfer. Give one group
 exclusive write access to each edited mesh. Validate the layout and
 topology first. For vertex and edge capacities V and E reserve
@@ -102,7 +103,7 @@ the descriptor. Decode with Rust's `workgroup::FlipReport::from_bytes`.
 
 Rebuild offers after changes. **Stop if no edges flipped.** With the
 same topology and offers, the same requests will remain undecided. On a
-[tetrahedron](../tests/niffer/flat_flip.test.wesl), four rounds reject four
+[tetrahedron](../tests/niffer/edit/flip.test.wesl), four rounds reject four
 duplicate edges and leave two requests undecided. Use `flip_select_with`
 in place of `flip_select` to supply a round limit and hash seed before
 the state and context arguments. Six rounds resolve all six requests in
@@ -110,8 +111,8 @@ this case. A limit of zero leaves every request undecided. Changing the seed
 alone cannot guarantee progress.
 
 For custom ranks, budgets or publication across multiple passes, use
-[`workgroup::batch`](../shaders/workgroup/batch.wesl) and
-[`workgroup::select`](../shaders/workgroup/select.wesl). These lower-level
+[`edit::batch`](../shaders/edit/batch.wesl) and
+[`edit::select`](../shaders/edit/select.wesl). These lower-level
 functions require explicit descriptor checks, `flip_applied` after
 individual writes, `flip_end` and caller-managed revision publication.
 Keep the two calling sequences separate.

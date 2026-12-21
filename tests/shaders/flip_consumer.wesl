@@ -2,19 +2,19 @@
 // in one dispatch, using Pecania's public topology modules. It chooses its
 // own bindings: the editable arena and masks from `GpuEditableMesh`, plus
 // its own positions and request. The mesh's maps are bound at group 1,
-// binding 7, by `topology::patch_map`.
-import pecania::topology::patch::{
+// binding 7, by `patches::map`.
+import pecania::patches::layout::{
     PatchRecord, EDGE, FACE, ID_CAPACITY_WORD, RECORDS_WORD, OWNERS_WORD,
     record_offset, decode_record, owner_offset, used_offset, mask_word, mask_test,
     face_edge_offset, edge_vertices_offset, global_vertex_offset, global_face_offset,
 };
-import pecania::topology::flip::{
+import pecania::patches::flip::{
     FaceEdges, FlipSlots, flip_quad, flip_writes, free_bit, runs_stored_order,
     MASK_SET, MASK_CLEAR, FLIP_ARENA_WRITES, FLIP_MASK_UPDATES,
     FLIP_NOT_REQUESTED, FLIP_DONE, FLIP_BOUNDARY, FLIP_NOT_INTERIOR,
     FLIP_CONNECTED, FLIP_OUT_OF_CAPACITY, FLIP_NOT_AN_EDGE,
 };
-import pecania::topology::patch_map::map_set;
+import pecania::patches::map::map_set;
 
 const INVALID: u32 = 0xffffffffu;
 

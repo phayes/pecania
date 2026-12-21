@@ -3,9 +3,9 @@
 // vertex. The mixed verifier still requires disjoint edited stars.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import nibe_gpu::collectives::reduce::reduce_max_u32;
-import super::super::layout::INVALID;
-import super::super::pair::{Candidates,PairReport};
-import super::super::seam::{Slot,LIMIT,PENDING};
+import package::mesh::layout::INVALID;
+import package::boolean::pair::{Candidates,PairReport};
+import package::boolean::seam::{Slot,LIMIT,PENDING};
 
 alias Work=ptr<storage,array<Slot>,read_write>;
 var<private> base:u32;

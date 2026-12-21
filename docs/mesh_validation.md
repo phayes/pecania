@@ -52,7 +52,7 @@ internally. Their verdicts are only published if requested.
 `NONDEGENERATE` tests stored triangle area on the supported integer
 grid. `SELF_INTERSECTION` permits contact confined to a shared indexed
 vertex or edge. Coincident but separately indexed features can fail it.
-`QUALITY` uses the [triangle frame](../shaders/workgroup/triangle.wesl),
+`QUALITY` uses the [triangle frame](../shaders/geom/triangle_frame.wesl),
 including its scale range and strict 1/4096 relative altitude threshold.
 Shortest edge and minimum relative altitude are approximate f32 diagnostics
 over the inspected faces. A skinny triangle can pass area and contact checks
@@ -82,7 +82,7 @@ empty slots when requiring quality or orientation.
 
 ## Cost and limits
 
-The [kernel](../shaders/kernels/mesh_checks.wesl) runs one
+The [kernel](../shaders/kernels/boolean/mesh_checks.wesl) runs one
 workgroup per slot. A call records one dispatch, including the empty
 mask. Omit the call for zero work. It emits a 104-byte report per slot
 and uses 80 bytes of workgroup state. Topology and orientation allocate
@@ -111,7 +111,7 @@ Exact predicates have [range limits](triangle_contact.md).
 Invalid indices block all requested checks before any position access.
 Unsupported positions can still permit topological verdicts.
 
-The [WESL API](../shaders/workgroup/checks.wesl) exposes the same flags,
+The [WESL API](../shaders/boolean/checks.wesl) exposes the same flags,
 `validate` and `passed`. See the [GPU consumer](../examples/shaders/workgroup_mesh_checks.wesl)
 and [original raw buffer tests](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/tests/support/mesh_checks.rs).
 
@@ -144,7 +144,7 @@ For repeated solid queries, the explicit validation above checks
 the captured triangles using their existing spatial index. Keep
 the checked handle and its reports. A diagnostic `SOLID` mask alone
 cannot authorize signed queries or contact reuse. The
-[publication kernel](../shaders/kernels/publish_indexed.wesl)
+[publication kernel](../shaders/kernels/mesh/publish_indexed.wesl)
 also checks the original producer for either half of an XOR. A failed
 build or refused result cannot masquerade as a valid empty input.
 

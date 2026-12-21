@@ -1,8 +1,8 @@
-//! One workgroup per mesh. See [uniform remeshing](../../docs/uniform_remeshing.md) for dispatch order.
+//! One workgroup per mesh. See [uniform remeshing](../../../docs/uniform_remeshing.md) for dispatch order.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::source::SourceTriangle;
-import super::super::workgroup::surface::SurfaceReport;
-import super::super::workgroup::remesh_motion::{Evaluation, relax_trial};
+import package::geom::source::SourceTriangle;
+import package::surface::capture::SurfaceReport;
+import package::remeshing::motion::{Evaluation, relax_trial};
 
 @group(0) @binding(0) var<storage,read> mesh: array<u32>;
 @group(0) @binding(1) var<storage,read> points: array<vec4f>;

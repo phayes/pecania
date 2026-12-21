@@ -2,7 +2,7 @@
 //! Build one cluster per vertex with endpoint and add_incident_face.
 //! Score both directed edits, then merge only accepted edits. Use only
 //! values produced here. The zero-initialized cluster means refusal.
-import super::triangle::{triangle_frame, orientation_agrees};
+import package::geom::triangle_frame::{triangle_frame, orientation_agrees};
 
 public const MAX_SAMPLES = 65536u;
 public const MAX_WEIGHT = 1048576.0f;

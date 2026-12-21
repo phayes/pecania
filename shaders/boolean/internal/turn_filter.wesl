@@ -2,7 +2,7 @@
 // nearest-even previews. See [Boolean turn filter](../../../docs/boolean_turn_filter.md) for the bound.
 // Coordinates must be exact zero or rounded to a normal binary32 value.
 
-import super::super::rational::determinant;
+import package::geom::rational::determinant;
 
 public fn exponent(p: vec2f) -> vec2u {
     return (bitcast<vec2u>(p) >> vec2u(23u)) & vec2u(255u);

@@ -2,11 +2,11 @@
 //! input. Failed builds leave an empty descriptor. Never let it pass for
 //! a successful empty result, even if the producer also wrote zero counts.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import super::super::workgroup::construction::{BooleanReport,mesh_ready};
-import super::super::workgroup::layout::{mesh_desc_checked_rows,attribute_rows_fit};
-import super::super::workgroup::build::{BuildReport,BUILD_OK};
-import super::super::workgroup::checks::{MeshCheckReport,passed};
-import super::super::workgroup::positions::{VertexReport,position_result,POSITIONS_READY,VERTEX_REFUSED};
+import package::boolean::construction::{BooleanReport,mesh_ready};
+import package::mesh::layout::{mesh_desc_checked_rows,attribute_rows_fit};
+import package::mesh::build::{BuildReport,BUILD_OK};
+import package::boolean::checks::{MeshCheckReport,passed};
+import package::mesh::positions::{VertexReport,position_result,POSITIONS_READY,VERTEX_REFUSED};
 
 struct Source {
     constructed: u32,

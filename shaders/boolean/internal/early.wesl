@@ -1,13 +1,13 @@
 // Match each transverse segment to its two retained directed sides.
-import super::super::split_face::{Splits,corner_key};
-import super::boundary_pages::{SPILLED,PER_PAGE,PAGE_SHIFT,page_row};
-import super::super::corefine::RefinementReport;
-import super::super::layout::INVALID;
-import super::super::construction::{INTERSECTION,DIFFERENCE,REVERSE_DIFFERENCE};
-import super::super::pair::Candidates;
-import super::super::cuts::Cuts;
-import super::super::fragment::piece_id;
-import super::super::verify_split::selected_crossing;
+import package::boolean::split_face::{Splits,corner_key};
+import package::boolean::internal::boundary_pages::{SPILLED,PER_PAGE,PAGE_SHIFT,page_row};
+import package::boolean::corefine::RefinementReport;
+import package::mesh::layout::INVALID;
+import package::boolean::construction::{INTERSECTION,DIFFERENCE,REVERSE_DIFFERENCE};
+import package::boolean::pair::Candidates;
+import package::boolean::cuts::Cuts;
+import package::boolean::fragment::piece_id;
+import package::boolean::verify::selected_crossing;
 
 fn halfedge(faces:Splits, source:u32, key_a:vec2u, key_b:vec2u) -> vec4u {
     var found=vec4u(INVALID);

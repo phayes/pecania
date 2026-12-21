@@ -2,11 +2,11 @@
 // ordinary scratch word per lane. Dispatch one group per mesh. Keep
 // all bindings stable except the alternating rows and their parity.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import pecania::workgroup::positions::VertexReport;
-import pecania::workgroup::positions::begin_field;
-import pecania::workgroup::smooth::laplacian;
-import pecania::workgroup::layout::mesh_desc_checked_rows;
-import pecania::workgroup::relax::{
+import pecania::mesh::positions::VertexReport;
+import pecania::mesh::positions::begin_field;
+import pecania::surface::smooth::laplacian;
+import pecania::mesh::layout::mesh_desc_checked_rows;
+import pecania::surface::relax::{
     Goal, RelaxationReport, until, taubin, start_relaxation, advance_relaxation,
     finish_relaxation, relaxation_matches, CONVERGED,
 };

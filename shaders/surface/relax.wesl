@@ -5,14 +5,14 @@
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import nibe_gpu::collectives::reduce::reduce_max_f32;
-import super::layout::{MeshWords, MeshDesc, mesh_desc_checked_rows, attribute_rows_fit};
-import super::positions::{
+import package::mesh::layout::{MeshWords, MeshDesc, mesh_desc_checked_rows, attribute_rows_fit};
+import package::mesh::positions::{
     Positions, ValuesOut, ReportsOut, Locks, VertexReport, POSITIONS_READY, VERTEX_REFUSED,
     VERTEX_STALE, VERTEX_INCOMPLETE, VERTEX_NO_SCRATCH, VERTEX_STALE_FEATURES, position_result,
     positions_ready,
 };
-import super::positions::{VertexStep, vertex_result};
-import super::smooth::{
+import package::mesh::positions::{VertexStep, vertex_result};
+import package::surface::smooth::{
     Rule, LAPLACIAN, valid_rule, laplacian, smoothing_displacement, displaced_position,
 };
 

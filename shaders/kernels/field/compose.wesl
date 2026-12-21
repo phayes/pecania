@@ -2,10 +2,10 @@
 
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::spatial::bvh::BvhNode;
-import super::super::workgroup::source::SourceTriangle;
-import super::super::workgroup::prepared::PreparedDesc;
-import super::super::workgroup::solid::SolidReport;
-import super::super::workgroup::compose::{BlendJob,BlendReport,compose,invalidate};
+import package::geom::source::SourceTriangle;
+import package::spatial::prepared::PreparedDesc;
+import package::spatial::solid::SolidReport;
+import package::field::compose::{BlendJob,BlendReport,compose,invalidate};
 
 @group(0) @binding(0) var<storage,read> jobs: array<BlendJob>;
 @group(0) @binding(1) var<storage,read> input: array<f32>;

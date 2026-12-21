@@ -1,9 +1,9 @@
 //! One ordered pair of prepared operands in a common frame.
 //! The owning allocation must be the same across all passes.
-import super::pair_job::PairJob;
-import super::prepared::{PreparedDesc,Prepared};
-import super::source::{HIT,EMPTY};
-import super::solid::{SolidReport,solid_matches,NO_FACES};
+import package::boolean::pair_job::PairJob;
+import package::spatial::prepared::{PreparedDesc,Prepared};
+import package::geom::source::{HIT,EMPTY};
+import package::spatial::solid::{SolidReport,solid_matches,NO_FACES};
 
 public const CANDIDATES = 1u;
 public const INTERSECTIONS = 2u;

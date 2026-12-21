@@ -69,10 +69,10 @@ for queries. The default zero uses exact incidence. Magnitude is the
 square root of the f32 nearest-point result. Neither the sign check
 nor the distance is a volume bake.
 
-WESL callers can use [check_solid](../shaders/workgroup/solid.wesl)
+WESL callers can use [check_solid](../shaders/spatial/solid.wesl)
 with one linear group per mesh, one spare scratch word per lane and
 the same capture, inspection and contact reports. Call
-[signed_distance](../shaders/workgroup/signed_distance.wesl)
+[signed_distance](../shaders/spatial/signed_distance.wesl)
 independently for each point with the descriptor, triangle, node and
 solid report bindings from that preparation. Preserve all four until
 the last consumer. Compile with [strict math](numerical_contract.md).

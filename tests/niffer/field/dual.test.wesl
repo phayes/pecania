@@ -1,5 +1,5 @@
-import pecania::workgroup::dual::{Qef,add_plane,fit,dual_vertex};
-import pecania::workgroup::contours::{Cell,DUAL,MULTIPLE,contours};
+import pecania::field::dual::{Qef,add_plane,fit,dual_vertex};
+import pecania::field::contours::{Cell,DUAL,MULTIPLE,contours};
 
 @expects(0u)
 fn test_hermite_fit() -> u32 {

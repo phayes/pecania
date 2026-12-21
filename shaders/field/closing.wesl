@@ -5,7 +5,7 @@
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::reduce_min_u32;
-import super::field::{Grid, Grids, Values, valid_grid, check_node, coordinates, address};
+import package::field::grid::{Grid, Grids, Values, valid_grid, check_node, coordinates, address};
 
 public const READY=1u;
 public const INVALID_GRID=2u;

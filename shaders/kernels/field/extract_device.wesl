@@ -1,14 +1,14 @@
-//! One immutable grid, six ordered dispatches. See [field extraction](../../docs/field_extraction.md).
+//! One immutable grid, six ordered dispatches. See [field extraction](../../../docs/field_extraction.md).
 //! All group counts are ceil(nodes/1024) except the two summary passes.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import super::super::workgroup::field::{Grid,FieldReport,coordinates,address,check_node,
+import package::field::grid::{Grid,FieldReport,coordinates,address,check_node,
     valid_grid_up_to,INDEXED,INVALID_GRID,CAPACITY,RESOURCE};
-import super::super::workgroup::contours::{NETS,CUBES,DUAL,SINGULAR};
-import super::super::workgroup::extract::{measure,emit_cell};
+import package::field::contours::{NETS,CUBES,DUAL,SINGULAR};
+import package::field::extract::{measure,emit_cell};
 
 struct Job {
     grid: Grid,

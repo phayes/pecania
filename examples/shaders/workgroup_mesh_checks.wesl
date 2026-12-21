@@ -1,6 +1,6 @@
 // Consume validation results on the GPU. Check both XOR slots when
 // accepting an exclusive-or as a single operation.
-import pecania::workgroup::checks::{MeshCheckReport,passed,MANIFOLD,CLOSED,SELF_INTERSECTION};
+import pecania::boolean::checks::{MeshCheckReport,passed,MANIFOLD,CLOSED,SELF_INTERSECTION};
 
 @group(0) @binding(0) var<storage,read> rows: array<MeshCheckReport>;
 @group(0) @binding(1) var<storage,read_write> accept: array<u32>;

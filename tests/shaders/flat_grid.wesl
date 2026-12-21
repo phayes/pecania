@@ -1,4 +1,4 @@
-import pecania::workgroup::grid::delaunay_grid;
+import pecania::geom::grid::delaunay_grid;
 
 struct Case {
     a: vec2i,

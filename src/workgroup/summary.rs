@@ -23,8 +23,8 @@ impl TopologySummary {
     }
 }
 
-/// One output slot of the WESL collective `pecania::workgroup::summary::summarize_mesh`
-/// or its packaged entry point `pecania::kernels::summary`.
+/// One output slot of the WESL collective `pecania::mesh::summary::summarize_mesh`
+/// or its packaged entry point `pecania::kernels::mesh::summary`.
 /// A ready summary assumes a valid mesh. It is not a validation report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

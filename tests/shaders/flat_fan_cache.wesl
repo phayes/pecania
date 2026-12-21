@@ -8,11 +8,11 @@ import nibe_gpu::collectives::reduce::{reduce_argmax_u32, reduce_sum_vec3f};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import nibe_gpu::geom::triangle::triangle_area_vector;
 import nibe_gpu::math::vector::normalize_or_zero_vec3f;
-import pecania::workgroup::layout::{MeshDesc, mesh_desc_checked_rows, INVALID};
-import pecania::workgroup::query::{face_corners, vertex_is_boundary};
-import pecania::workgroup::positions::{VertexReport, POSITIONS_READY, VERTEX_NO_SCRATCH};
-import pecania::workgroup::positions::{begin_vertices, vertex_result};
-import pecania::workgroup::smooth::normal_vertex;
+import pecania::mesh::layout::{MeshDesc, mesh_desc_checked_rows, INVALID};
+import pecania::mesh::query::{face_corners, vertex_is_boundary};
+import pecania::mesh::positions::{VertexReport, POSITIONS_READY, VERTEX_NO_SCRATCH};
+import pecania::mesh::positions::{begin_vertices, vertex_result};
+import pecania::surface::smooth::normal_vertex;
 
 struct Index {
     ready: u32,

@@ -90,7 +90,7 @@ macro_rules! specialization {
     };
 }
 macro_rules! kernels {
-    ($($id:ident $(($arg:ident: $ty:ty = $number:literal))? => $module:ident $(.$suffix:ident)? [$($feature:ident),*]
+    ($($id:ident $(($arg:ident: $ty:ty = $number:literal))? => $domain:ident::$module:ident $(.$suffix:ident)? [$($feature:ident),*]
         $entry:ident, [$($access:ident),*], $output:expr, $scratch:expr;)*) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub(super) enum Kernel {
@@ -105,7 +105,7 @@ macro_rules! kernels {
             const fn spec(self) -> Spec {
                 match self {
                     $(Self::$id $(($arg))? => Spec {
-                        source: include_str!(concat!(env!("OUT_DIR"), "/", kernel_file!($module $(.$suffix)?))),
+                        source: include_str!(concat!(env!("OUT_DIR"), "/", kernel_file!($domain::$module $(.$suffix)?))),
                         specialization: specialization!($($number, $arg)?),
                         entry: stringify!($entry),
                         access: &[$($access),*],

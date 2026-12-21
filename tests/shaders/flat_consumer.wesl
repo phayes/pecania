@@ -16,10 +16,10 @@
 // nothing.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import pecania::workgroup::layout::{MeshDesc, mesh_desc_checked};
-import pecania::workgroup::quad::Quad;
-import pecania::workgroup::select::{FlipState, flip_scratch, flip_select};
-import pecania::workgroup::batch::{
+import pecania::mesh::layout::{MeshDesc, mesh_desc_checked};
+import pecania::mesh::quad::Quad;
+import pecania::edit::select::{FlipState, flip_scratch, flip_select};
+import pecania::edit::batch::{
     FLIP_FAN_LIMIT, flip_begin, flip_offer, flip_request, flip_candidate_count, flip_selected,
     flip_apply_one, flip_applied, flip_end,
 };

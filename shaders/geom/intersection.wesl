@@ -2,9 +2,9 @@
 import nibe_gpu::geom::predicates::orient2d_grid;
 import nibe_gpu::geom::predicates::orient3d_grid;
 import nibe_gpu::math::integer::wide::{sign_i128,I128};
-import super::contact::{GridFace,compatible,face_axis,grid_face,planar};
-import super::source::SourceTriangle;
-import super::rational::{
+import package::geom::contact::{GridFace,compatible,face_axis,grid_face,planar};
+import package::geom::source::SourceTriangle;
+import package::geom::rational::{
     RationalPoint,grid_corner,plane_value,line_value,edge_crossing,compare_points,
 };
 

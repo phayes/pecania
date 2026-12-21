@@ -4,9 +4,9 @@
 // Only the second dispatch can publish a normal report.
 import workgroup::context::{WorkgroupContext, WORKGROUP_SIZE};
 import nibe_gpu::collectives::reduce::reduce_max_u32;
-import pecania::workgroup::positions::{VertexReport, POSITIONS_READY, VERTEX_NO_SCRATCH};
-import pecania::workgroup::positions::{begin_field, vertex_result};
-import pecania::workgroup::smooth::{normal_vertex, finish_normals};
+import pecania::mesh::positions::{VertexReport, POSITIONS_READY, VERTEX_NO_SCRATCH};
+import pecania::mesh::positions::{begin_field, vertex_result};
+import pecania::surface::smooth::{normal_vertex, finish_normals};
 
 struct Job {
     mesh_id: u32,

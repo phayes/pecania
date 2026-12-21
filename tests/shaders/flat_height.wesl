@@ -1,4 +1,4 @@
-import pecania::workgroup::height::{height_error_grid, height_located, height_error_cmp, height_error_over};
+import pecania::geom::height::{height_error_grid, height_located, height_error_cmp, height_error_over};
 
 struct Case { first: array<vec4i,4>, second: array<vec4i,4> }
 struct Answer {

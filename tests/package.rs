@@ -10,8 +10,8 @@ fn pecania_package_depends_on_nibe_and_workgroup() {
     names.sort_unstable();
     assert_eq!(names, ["nibe_gpu", "workgroup"]);
 
-    // The generated Rust also has a child module called `workgroup`.
-    // The direct dependency and Nibe must still reference the same static.
+    // The direct dependency and Nibe must reference the same static, or
+    // linked shaders get two copies of the workgroup configuration.
     for package in [&pecania::pecania::PACKAGE, &nibe_gpu::nibe_gpu::PACKAGE] {
         assert!(
             package
@@ -56,12 +56,12 @@ fn morton_bit_spreading_is_private_to_the_encoder() {
 
     let mut resolver = wesl::resolver::VirtualResolver::new();
     resolver.add_module(
-        "pecania::build::morton".parse().unwrap(),
+        "pecania::spatial::morton".parse().unwrap(),
         pecania::pecania::build::morton::MODULE.source.into(),
     );
     resolver.add_module(
         "package::consumer".parse().unwrap(),
-        "import pecania::build::morton::morton_spread_10;
+        "import pecania::spatial::morton::morton_spread_10;
          @compute @workgroup_size(1) fn run() { let x = morton_spread_10(3u); }"
             .into(),
     );
@@ -151,7 +151,7 @@ fn caller_owned_one_shot_preserves_four_word_options() {
         compiler.options.features.set("compact_link_heads", compact);
         let wgsl = compiler
             .with_resolver(&resolver)
-            .compile_module(&"pecania::kernels::prepared_one".parse().unwrap())
+            .compile_module(&"pecania::kernels::boolean::one_shot".parse().unwrap())
             .unwrap()
             .to_string();
         validate_with(

@@ -27,15 +27,15 @@ adaptive retry and devices with fewer bindings.
 Use [`Intersections::encode_one`](../src/workgroup/gpu/prepared/pair/one.rs)
 for a single indexed result. The operation is known **before** splitting.
 For ranked Fast with zero tolerance, the Rust runtime chooses the
-[one-shot kernel](../shaders/kernels/prepared_one.wesl) on capable devices.
+[one-shot kernel](../shaders/kernels/boolean/one_shot.wesl) on capable devices.
 Each workgroup classifies source vertices,
 assembles retained loops and triangulates the selected surface. It
 can keep islands, cut holes and use spare rows for large faces. The
 final `BooleanReport` authorizes one indexed output. Donor rows supply
-attributes for only the referenced pieces. Use `boolean::corner` to
+attributes for only the referenced pieces. Use `boolean::boundary::corner` to
 follow sparse origins. Call `encode_geometry` for geometry alone.
 
-On the direct path, [uncut source triangles](../shaders/workgroup/internal/boundary_vertices.wesl)
+On the direct path, [uncut source triangles](../shaders/boolean/internal/boundary_vertices.wesl)
 can share a classification. Each of their vertices links to the smallest
 incident ID found on these triangles. Follow at most twelve links.
 Only a self-linked vertex supplies a decision to others. A longer walk
@@ -100,7 +100,7 @@ remains compact Verified.
 
 ## Call inside your own shader
 
-Link [the fusion module](../shaders/workgroup/fusion.wesl) with
+Link [the fusion module](../shaders/boolean/fusion.wesl) with
 `fused_boolean`. This feature gives intermediate storage pointers
 read-write access within the shader. Compile the existing read-only
 consumers separately. Use `deferred_quality`, `packed_split`,
@@ -289,7 +289,7 @@ that were measured and removed.
 ## Retain only changed rows
 
 If you expect several selections, call
-[`retain_pair`](../shaders/workgroup/sparse_pair.wesl) with the
+[`retain_pair`](../shaders/boolean/sparse_pair.wesl) with the
 successful classification and live face and side arrays. The
 [example](../examples/shaders/workgroup_retained.wesl) can consume
 the result of `workgroup_fused` in a later dispatch. All lanes may

@@ -5,10 +5,10 @@ import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32, reduce_min_u32};
 import nibe_gpu::spatial::bvh::{bvh_node_count,bvh_overlap,bvh_overlap_step};
 import nibe_gpu::geom::box::box_overlaps_3d_f32;
-import super::layout::{INVALID,attribute_rows_fit};
-import super::prepared::{FaceFeatures,Prepared,PreparedDesc,Nodes,SNAPSHOT,FEATURES,INDEX,prepared_status,triangle_bounds};
-import super::source::{HIT,EMPTY,Surface};
-import super::contact::{triangle_contact,CONTACT,COPLANAR_CONTACT,UNRESOLVED};
+import package::mesh::layout::{INVALID,attribute_rows_fit};
+import package::spatial::prepared::{FaceFeatures,Prepared,PreparedDesc,Nodes,SNAPSHOT,FEATURES,INDEX,prepared_status,triangle_bounds};
+import package::geom::source::{HIT,EMPTY,Surface};
+import package::geom::contact::{triangle_contact,CONTACT,COPLANAR_CONTACT,UNRESOLVED};
 
 public const CHECKED = 1u;
 public const UNAVAILABLE = 2u;
