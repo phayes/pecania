@@ -1,17 +1,17 @@
-// Selection for a batch of edge flips on one mesh: from the requested
-// candidates, choose a set whose quads share no vertex, in rounds, with every
-// lane of one workgroup cooperating. Scratch lives in two caller-owned
-// storage buffers at the bases the mesh's descriptor gives; small shared
-// counts live in a `FlipState` the caller declares in workgroup memory.
-//
-// The mesh must be valid, as `layout` defines it; check unverified input
-// first. The guarantee that selected quads share no vertex, and so that
-// their flips can be applied together, holds only on a valid mesh. On an
-// invalid one whose descriptor `mesh_desc_checked` accepted, selection
-// still writes only the mesh's own scratch ranges
-// and still ends within its round limit, and an edge reported with the
-// invalid-topology status is one fault it happened to meet, not a check of
-// the mesh.
+//! Selection for a batch of edge flips on one mesh: from the requested
+//! candidates, choose a set whose quads share no vertex, in rounds, with every
+//! lane of one workgroup cooperating. Scratch lives in two caller-owned
+//! storage buffers at the bases the mesh's descriptor gives; small shared
+//! counts live in a `FlipState` the caller declares in workgroup memory.
+//!
+//! The mesh must be valid, as `layout` defines it; check unverified input
+//! first. The guarantee that selected quads share no vertex, and so that
+//! their flips can be applied together, holds only on a valid mesh. On an
+//! invalid one whose descriptor `mesh_desc_checked` accepted, selection
+//! still writes only the mesh's own scratch ranges
+//! and still ends within its round limit, and an edge reported with the
+//! invalid-topology status is one fault it happened to meet, not a check of
+//! the mesh.
 import super::layout::{
     MeshWords, ClaimWords, EditWords, MeshDesc, FLIP_RESULT_WORDS, FLIP_CANDIDATE_WORDS,
 };
@@ -25,9 +25,9 @@ import nibe_gpu::collectives::broadcast::broadcast_u32;
 import nibe_gpu::collections::bitset::{bitset_word_index, bitset_test};
 import nibe_gpu::collections::device::bitset::bitset_try_set;
 
-// Where one mesh's flip scratch starts, in words: `claims` and `taken` in
-// the claim buffer; `results`, `candidates` and `statuses` in the edit
-// buffer. The status of edge `e` is word `statuses + e`.
+/// Where one mesh's flip scratch starts, in words: `claims` and `taken` in
+/// the claim buffer; `results`, `candidates` and `statuses` in the edit
+/// buffer. The status of edge `e` is word `statuses + e`.
 public struct FlipScratch {
     claims: u32,
     taken: u32,
@@ -36,7 +36,7 @@ public struct FlipScratch {
     statuses: u32,
 }
 
-// Returns where mesh `d`'s flip scratch lies, from its claim and edit bases.
+/// Returns where mesh `d`'s flip scratch lies, from its claim and edit bases.
 public fn flip_scratch(d: MeshDesc) -> FlipScratch {
     let candidates = d.edit_base + FLIP_RESULT_WORDS;
     return FlipScratch(
@@ -48,18 +48,18 @@ public fn flip_scratch(d: MeshDesc) -> FlipScratch {
     );
 }
 
-// Counts shared by the lanes of a workgroup running one flip batch. Declare
-// one in workgroup memory and pass the same pointer to every batch function.
-//
-// - `candidates`: edges requested so far, in list order.
-// - `decided`: candidates decided so far in this pass.
-// - `selected`, `joined`, `lost`, `fan_limit`, `invalid`, `retry`: how
-//   many candidates were decided each way.
-// - `boundary`, `degenerate`, `bad_offers`: offers that could not be
-//   requested, by status: boundary, degenerate, invalid topology.
-// - `rounds`: selection rounds run in this pass.
-// - `passes`, `flips_total`: passes run and flips made in this dispatch.
-// - `settled`: 1 after a pass that flipped nothing and left nothing to retry.
+/// Counts shared by the lanes of a workgroup running one flip batch. Declare
+/// one in workgroup memory and pass the same pointer to every batch function.
+///
+/// - `candidates`: edges requested so far, in list order.
+/// - `decided`: candidates decided so far in this pass.
+/// - `selected`, `joined`, `lost`, `fan_limit`, `invalid`, `retry`: how
+///   many candidates were decided each way.
+/// - `boundary`, `degenerate`, `bad_offers`: offers that could not be
+///   requested, by status: boundary, degenerate, invalid topology.
+/// - `rounds`: selection rounds run in this pass.
+/// - `passes`, `flips_total`: passes run and flips made in this dispatch.
+/// - `settled`: 1 after a pass that flipped nothing and left nothing to retry.
 public struct FlipState {
     candidates: atomic<u32>,
     decided: atomic<u32>,
@@ -78,13 +78,13 @@ public struct FlipState {
     settled: atomic<u32>,
 }
 
-// A candidate as stored: its edge and the four corners of its quad.
+/// A candidate as stored: its edge and the four corners of its quad.
 public struct FlipCandidate {
     edge: u32,
     corners: vec4u,
 }
 
-// Returns candidate `i` of mesh scratch `s`.
+/// Returns candidate `i` of mesh scratch `s`.
 public fn flip_candidate(edits: EditWords, s: FlipScratch, i: u32) -> FlipCandidate {
     let at = s.candidates + FLIP_CANDIDATE_WORDS * i;
     return FlipCandidate(
@@ -93,7 +93,7 @@ public fn flip_candidate(edits: EditWords, s: FlipScratch, i: u32) -> FlipCandid
     );
 }
 
-// Stores `c` as candidate `i` of mesh scratch `s`.
+/// Stores `c` as candidate `i` of mesh scratch `s`.
 public fn set_flip_candidate(edits: EditWords, s: FlipScratch, i: u32, c: FlipCandidate) {
     let at = s.candidates + FLIP_CANDIDATE_WORDS * i;
     (*edits)[at] = c.edge;
@@ -103,8 +103,8 @@ public fn set_flip_candidate(edits: EditWords, s: FlipScratch, i: u32, c: FlipCa
     (*edits)[at + 4u] = c.corners.w;
 }
 
-// Returns the bid of `edge` under `seed`. Distinct edges always get distinct
-// bids for the same seed.
+/// Returns the bid of `edge` under `seed`. Distinct edges always get distinct
+/// bids for the same seed.
 public fn flip_bid(edge: u32, seed: u32) -> u32 {
     return lowbias32(edge ^ seed);
 }
@@ -179,21 +179,21 @@ fn finish_selection(
     workgroupBarrier();
 }
 
-// Selects which pending candidates of mesh `d` to flip, in up to `rounds`
-// rounds; each round decides at least one. A candidate whose bid is the
-// highest at all four corners runs the existing-edge check with
-// `fan_limit` steps per fan: if c and d are joined it becomes
-// `FLIP_JOINED`, if the check gives up `FLIP_FAN_LIMIT`, and otherwise
-// `FLIP_SELECTED`, taking its corners. A candidate with a corner taken by an
-// earlier round becomes `FLIP_LOST_CLAIM`. Candidates still pending when the
-// rounds run out become `FLIP_RETRY`.
-//
-// For the same mesh, candidates, rule results and `seed`, the selected set
-// is the same at any workgroup size and in any candidate order.
-//
-// Every lane of the workgroup must call it, in uniform control flow, with
-// the same `rounds`, `seed` and `fan_limit`, after the candidates are
-// listed. It contains barriers. Reads the mesh but does not write it.
+/// Selects which pending candidates of mesh `d` to flip, in up to `rounds`
+/// rounds; each round decides at least one. A candidate whose bid is the
+/// highest at all four corners runs the existing-edge check with
+/// `fan_limit` steps per fan: if c and d are joined it becomes
+/// `FLIP_JOINED`, if the check gives up `FLIP_FAN_LIMIT`, and otherwise
+/// `FLIP_SELECTED`, taking its corners. A candidate with a corner taken by an
+/// earlier round becomes `FLIP_LOST_CLAIM`. Candidates still pending when the
+/// rounds run out become `FLIP_RETRY`.
+///
+/// For the same mesh, candidates, rule results and `seed`, the selected set
+/// is the same at any workgroup size and in any candidate order.
+///
+/// Every lane of the workgroup must call it, in uniform control flow, with
+/// the same `rounds`, `seed` and `fan_limit`, after the candidates are
+/// listed. It contains barriers. Reads the mesh but does not write it.
 public fn flip_select(
     mesh: MeshWords,
     claims: ClaimWords,
@@ -259,17 +259,12 @@ public fn flip_select(
 // first place. No published FLIP_* outcome has this bit.
 const PREFIX: u32 = 0x80000000u;
 
-// Like flip_select, but bid the largest (priority, tie key, edge ID)
-// lexicographically. Store (priority, tie key) at keys[d.edge_base + e].
-// Keep the table stable for this call. Distinct pairs for conflicting
-// edges give an ID-independent selection. Even duplicate pairs are safe.
-// Returns false for a short table. In that case no flip is selected and
-// all candidates get FLIP_RETRY. Complete the batch as usual in both cases.
-//
-// Reuse the existing claim and status words. After each digit, a corner
-// bit remains set iff this candidate matches the maximum prefix at that
-// corner. A candidate that lost elsewhere still bids on its tied corners.
-// The unique last digit ensures at most one winner per corner.
+/// Like flip_select, but bid the largest (priority, tie key, edge ID)
+/// lexicographically. Store (priority, tie key) at keys[d.edge_base + e].
+/// Keep the table stable for this call. Distinct pairs for conflicting
+/// edges give an ID-independent selection. Even duplicate pairs are safe.
+/// Returns false for a short table. In that case no flip is selected and
+/// all candidates get FLIP_RETRY. Complete the batch as usual in both cases.
 public fn flip_select_ranked(
     mesh: MeshWords,
     claims: ClaimWords,
@@ -282,6 +277,10 @@ public fn flip_select_ranked(
     state: ptr<workgroup, FlipState>,
     ctx: WorkgroupContext,
 ) -> bool {
+    // Reuse the existing claim and status words. After each digit, a corner
+    // bit remains set iff this candidate matches the maximum prefix at that
+    // corner. A candidate that lost elsewhere still bids on its tied corners.
+    // The unique last digit ensures at most one winner per corner.
     storageBarrier();
     let count = workgroupUniformLoad(&(*state).candidates);
     let fits = d.edge_count == 0u || d.edge_base + d.edge_count <= arrayLength(keys);

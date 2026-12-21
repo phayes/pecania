@@ -1,11 +1,11 @@
-// Subdivide an edge at a point strictly between its ends. Run separate
-// interior and boundary rounds. The caller must check the layout,
-// validate topology and supply one request per original edge ID.
-// A checked offer and the same admitted rank are used throughout.
-//
-// e = a->b becomes a->n. Its new half r runs n->b. The faces a,b,c
-// and b,a,d become a,n,c and n,a,d. Their new children are n,b,c
-// and b,n,d. A missing side contributes no child or spoke.
+//! Subdivide an edge at a point strictly between its ends. Run separate
+//! interior and boundary rounds. The caller must check the layout,
+//! validate topology and supply one request per original edge ID.
+//! A checked offer and the same admitted rank are used throughout.
+//!
+//! e = a->b becomes a->n. Its new half r runs n->b. The faces a,b,c
+//! and b,a,d become a,n,c and n,a,d. Their new children are n,b,c
+//! and b,n,d. A missing side contributes no child or spoke.
 import super::layout::{
     INVALID, MeshWords, MeshDesc, ClaimWords, EditWords, edge_vertices, edge_faces,
     pack_face_edge, packed_edge, packed_reversed, vertex_edge,
@@ -27,9 +27,9 @@ public fn split_cost(boundary: bool) -> GrowthRows {
     return SPLIT_INTERIOR;
 }
 
-// The two rows of each pair follow the original edge's forward and
-// reversed sides. A missing face and its opposite vertex are INVALID.
-// next and prev name the two oriented outer edges of the triangle.
+/// The two rows of each pair follow the original edge's forward and
+/// reversed sides. A missing face and its opposite vertex are INVALID.
+/// next and prev name the two oriented outer edges of the triangle.
 public struct SplitOffer {
     ok: bool,
     boundary: bool,
@@ -42,20 +42,22 @@ public struct SplitOffer {
     prev: vec2u,
 }
 
-// Source indices for one side of the split. Slots 0..2 select a
-// corner of the original face. Slot 3 is the application's sample for
-// this side, which can differ across a seam. Both triples follow the
-// winding of the corresponding destination face.
+/// Source indices for one side of the split. Slots 0..2 select a
+/// corner of the original face. Slot 3 is the application's sample for
+/// this side, which can differ across a seam. Both triples follow the
+/// winding of the corresponding destination face.
 public const SPLIT_SAMPLE = 3u;
 
 public struct SplitCorners {
     ok: bool,
-    parent: vec3u, // original face ID, after commit
-    child: vec3u,  // new face ID, during initialization
+    /// Original face ID, after commit.
+    parent: vec3u,
+    /// New face ID, during initialization.
+    child: vec3u,
 }
 
-// Local. Side 0 runs along the stored edge, side 1 against it.
-// A boundary has exactly one present side, which can be either one.
+/// Local. Side 0 runs along the stored edge, side 1 against it.
+/// A boundary has exactly one present side, which can be either one.
 public fn split_corners(q: SplitOffer, side: u32) -> SplitCorners {
     if !q.ok || side >= 2u || q.faces[side] == INVALID { return SplitCorners(); }
     let start = q.slots[side];
@@ -96,9 +98,9 @@ public fn split_offer(mesh: MeshWords, d: MeshDesc, e: u32) -> SplitOffer {
     return q;
 }
 
-// One conservative selection round. Clear live vertex claims to INVALID
-// before bidding. Synchronize storage after clearing, after the bids,
-// and after testing the winners. Ineligible edges must not bid.
+/// One conservative selection round. Clear live vertex claims to INVALID
+/// before bidding. Synchronize storage after clearing, after the bids,
+/// and after testing the winners. Ineligible edges must not bid.
 public fn split_claim(claims: ClaimWords, d: MeshDesc, q: SplitOffer) {
     claim_slot(claims, d, q, q.edge);
 }
@@ -107,9 +109,9 @@ public fn split_won(claims: ClaimWords, d: MeshDesc, q: SplitOffer) -> bool {
     return won_slot(claims, d, q, q.edge);
 }
 
-// Use a single completed order over the original edges throughout:
-// claims, winner checks and the flags passed to reserve_growth. The
-// dense slots are unique even when application keys are duplicated.
+/// Use a single completed order over the original edges throughout:
+/// claims, winner checks and the flags passed to reserve_growth. The
+/// dense slots are unique even when application keys are duplicated.
 public fn split_claim_ordered(
     claims: ClaimWords, d: MeshDesc, q: SplitOffer, edits: EditWords, order: EditOrder,
 ) {
@@ -139,8 +141,8 @@ fn won_slot(claims: ClaimWords, d: MeshDesc, q: SplitOffer, slot: u32) -> bool {
     return true;
 }
 
-// New IDs local to the mesh. One additional half plus one spoke and
-// one additional face per live side. The original edge keeps its ID.
+/// New IDs local to the mesh. One additional half plus one spoke and
+/// one additional face per live side. The original edge keeps its ID.
 public struct SplitDelta {
     vertex: u32,
     other: u32,
@@ -171,8 +173,8 @@ fn rank_fits(d: MeshDesc, q: SplitOffer, rank: u32) -> bool {
         && rank < (d.face_capacity - d.face_count) / cost.faces;
 }
 
-// Each winner initializes only fresh rows. The entry of n names the
-// outgoing boundary half when there is only one incident face.
+/// Each winner initializes only fresh rows. The entry of n names the
+/// outgoing boundary half when there is only one incident face.
 @if(!mesh_read_only)
 public fn split_initialize(mesh: MeshWords, d: MeshDesc, q: SplitOffer, rank: u32) {
     if !rank_fits(d, q, rank) { return; }
@@ -198,8 +200,8 @@ public fn split_initialize(mesh: MeshWords, d: MeshDesc, q: SplitOffer, rank: u3
     }
 }
 
-// After initialization and a storage barrier. Winners have disjoint
-// vertices, hence no shared faces, edges or vertex entries.
+/// After initialization and a storage barrier. Winners have disjoint
+/// vertices, hence no shared faces, edges or vertex entries.
 @if(!mesh_read_only)
 public fn split_commit(mesh: MeshWords, d: MeshDesc, q: SplitOffer, rank: u32) {
     if !rank_fits(d, q, rank) { return; }

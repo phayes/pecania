@@ -1,5 +1,6 @@
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Check a prepared mesh for self-contact.
+
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::prepared::{PreparedDesc,FaceFeatures};
 import super::super::workgroup::source::SourceTriangle;
 import super::super::workgroup::self_contact::{ContactReport,ContactBudget,self_contacts};

@@ -1,5 +1,7 @@
-// Validate the rounded embedding before any fragment can be selected.
-// One lane owns each fragment and writes both its edges and its twin.
+//! Validate the rounded embedding before any fragment can be selected.
+//! One lane owns each fragment and writes both its edges and its twin.
+//! With `reuse_contacts`, group 0 also needs read-only arrays of `SolidReport`,
+//! `SourceTriangle` and `FaceFeatures` at bindings 4, 5 and 6 from the same snapshot.
 import super::fragment::{
     Neighbors, Links, REVERSED, piece_id, piece_face, piece_local, Fragment, fragment, bounds,
 };
@@ -24,18 +26,19 @@ import super::source::{SourceTriangle,source_triangle,HIT};
 import super::contact::{triangle_contact,DISJOINT,ADJACENT,UNRESOLVED};
 import super::pair::pair_current;
 @if(reuse_contacts)
-import super::reuse_contacts::{record,proven};
+import super::internal::reuse_contacts::{record,proven};
 import super::corefine::{RefinementReport,Refinements,SPLIT,NO_PAIR,STALE,CAPACITY,RESOURCE,FAILED,LIMIT};
 import super::split_face::{Splits,corner_key,SPLIT_OK};
 @if(one_shot)
-import super::boundary_pages::page_row;
+import super::internal::boundary_pages::page_row;
 @if(deferred_quality)
-import super::split_face::predicate_triangle;
+import super::internal::splitter::predicate_triangle;
 import super::arrangement::{VERTICES,PIECES};
 
 public const VERIFIED = 8u;
+/// With `linked_only`, geometric contact tests are omitted.
 @if(linked_only)
-public const READY = 9u; // linked, geometric contact tests omitted
+public const READY = 9u;
 @if(!linked_only)
 public const READY = VERIFIED;
 public const BAD_EDGE = 6u;
@@ -367,8 +370,8 @@ fn crossing_order(r: RefinementReport, faces: Splits, task: vec4u) -> i32 {
     return select(2i,before,crossing(a.t,b.t,task.z) == before);
 }
 
-// One-shot selections have only one incident triangle per operand.
-// Require a transverse crossing with its original order.
+/// One-shot selections have only one incident triangle per operand.
+/// Require a transverse crossing with its original order.
 @if(one_shot)
 public fn selected_crossing(r:RefinementReport, faces:Splits, a:u32, b:u32, axis:u32)->bool {
     let order=crossing_order(r,faces,vec4u(a,b,axis,0u));

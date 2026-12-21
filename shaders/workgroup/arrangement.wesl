@@ -1,10 +1,9 @@
-// A bounded planar straight-line graph inside one original triangle.
-// All vertices are given. Adding a diagonal never constructs a new point.
-// See docs/corefinement.md for the exact predicates and capacity.
+//! A bounded planar straight-line graph inside one original triangle.
+//! All vertices are given. Adding a diagonal never constructs a new point.
+//! See [corefinement](../../docs/corefinement.md) for the exact predicates and capacity.
 import super::rational::{RationalPoint,compare_points,projected_turn};
 import super::layout::INVALID;
-import super::triangle::triangle_frame;
-import super::turn_filter::certified_turn;
+import super::internal::graph::{entry,store_entry,preview_turn,order_points,quality};
 
 public const WIDE_VERTICES = 32u;
 public const WIDE_PIECES = 2u * WIDE_VERTICES - 5u;
@@ -43,16 +42,16 @@ fn equal_hit(a: RationalPoint, b: RationalPoint) -> bool {
     return compare_points(a,b) == 0i;
 }
 
-// Corners 0..2 must already occupy their own rows. A cut on an
-// original corner replaces its one-sided key with a key on both sides.
+/// Corners 0..2 must already occupy their own rows. A cut on an
+/// original corner replaces its one-sided key with a key on both sides.
 public fn include_cut(p: ptr<function,Patch>, key: vec2u, mask: u32, point: RationalPoint) -> u32 {
     var unused: CutIndex;
     return include(p,key,mask,point,&unused,false);
 }
 
-// A fresh index belongs to one patch starting with its three original
-// corners. Pass it to every insertion until that patch is complete.
-// Bits refer to the original insertion order, even on collisions.
+/// A fresh index belongs to one patch starting with its three original
+/// corners. Pass it to every insertion until that patch is complete.
+/// Bits refer to the original insertion order, even on collisions.
 public struct CutIndex {
     seen: array<u32,16>,
 }
@@ -97,8 +96,8 @@ fn include(p: ptr<function,Patch>, key: vec2u, mask: u32, point: RationalPoint,
     return n;
 }
 
-// One bit per vertex. left[VERTICES*i+j] contains those strictly to the
-// left of i -> j. Adjacency and barrier masks are symmetric.
+/// One bit per vertex. `left[VERTICES*i+j]` contains those strictly to the
+/// left of i -> j. Adjacency and barrier masks are symmetric.
 public struct Graph {
     left: array<u32,VERTICES*VERTICES>,
     edges: array<u32,VERTICES>,
@@ -108,86 +107,16 @@ public struct Graph {
     before: array<u32,VERTICES>,
 }
 
-// Both the exact visibility table and the directed repair index
-// have one owner. Placement never changes the format of an entry.
-public fn entry(g:ptr<function,Graph>,i:u32)->u32 {
-    return (*g).left[i];
-}
-
-public fn store_entry(g:ptr<function,Graph>,i:u32,v:u32) {
-    (*g).left[i]=v;
-}
-
 fn add_left(g:ptr<function,Graph>,i:u32,bit:u32) {
     store_entry(g,i,entry(g,i)|bit);
 }
 
-// Only split_blocks supplies a grid. Standalone callers can pass
-// arbitrary rational constructions to arrange without a rounded preview.
+/// Optional rounded preview for `arrange_grid`. For arbitrary rational
+/// constructions call `arrange` without a preview.
 public struct TurnGrid {
     enabled: bool,
     xy: array<vec2i,VERTICES>,
     x: array<f32,VERTICES>,
-}
-
-public fn preview(g: ptr<function,TurnGrid>, i: u32) -> vec2i {
-    return (*g).xy[i];
-}
-
-public fn preview_turn(grid: ptr<function,TurnGrid>, i: u32,j: u32,k: u32) -> i32 {
-    let a = preview(grid,i);
-    let b = preview(grid,j);
-    let c = preview(grid,k);
-    return certified_turn(a,b,c);
-}
-
-// Lexicographic 3D order is common to every overlapping face. It
-// also orders any collinear chain regardless of the projection axis.
-public fn order_points(p: ptr<function,Patch>, g: ptr<function,Graph>,
-                       grid: ptr<function,TurnGrid>) -> bool {
-    return rank_points(p,g,grid,0xffffffffu);
-}
-
-// With the ear schedule only edge nodes need a rank until a
-// stored child fails. The exact comparison on ties is unchanged.
-@if(boundary_order)
-public fn order_subset(p: ptr<function,Patch>, g: ptr<function,Graph>,
-                       grid: ptr<function,TurnGrid>, subset:u32) -> bool {
-    let n=(*p).n;
-    if n==0u || n>VERTICES {return false;}
-    return rank_points(p,g,grid,subset & (0xffffffffu >> (32u-n)));
-}
-
-fn rank_points(p: ptr<function,Patch>, g: ptr<function,Graph>,
-               grid: ptr<function,TurnGrid>, subset:u32) -> bool {
-    @if(boundary_order) var pending=subset;
-    @if(boundary_order) let n=min((*p).n,countOneBits(pending));
-    @if(!boundary_order) let n=(*p).n;
-    for (var pos=0u;pos<n;pos++) {
-        @if(boundary_order) let i=firstTrailingBit(pending);
-        @if(boundary_order) {pending &= pending-1u;}
-        @if(!boundary_order) let i=pos;
-        var j = pos;
-        while j > 0u {
-            let k = (*g).order[j-1u];
-            // Nearest rounding is monotone. Equal x previews still need
-            // exact comparison, including the y and z tie breakers.
-            if (*grid).enabled && (*grid).x[k] != (*grid).x[i] {
-                if (*grid).x[k] < (*grid).x[i] { break; }
-                (*g).order[j] = k;
-                j--;
-                continue;
-            }
-            let cmp = compare_points((*p).exact[k],(*p).exact[i]);
-            if cmp == 0i { return false; }
-            if cmp < 0i { break; }
-            (*g).order[j] = k;
-            j--;
-        }
-        (*g).order[j] = i;
-    }
-    for (var i = 0u; i < n; i++) { (*g).rank[(*g).order[i]] = i; }
-    return true;
 }
 
 fn prepare(p: ptr<function,Patch>, g: ptr<function,Graph>, axis: u32,
@@ -276,7 +205,7 @@ fn chain(g: ptr<function,Graph>, i: u32, j: u32) -> bool {
 }
 
 public struct Pieces {
-    // xyz are vertex indices, w has one cut flag per directed edge.
+    /// xyz are vertex indices, w has one cut flag per directed edge.
     triangles: array<vec4u,PIECES>,
     count: u32,
 }
@@ -293,20 +222,9 @@ fn opposite(g: ptr<function,Graph>, i: u32, j: u32) -> u32 {
     return INVALID;
 }
 
-// A permutation-independent score for this triple. It only ranks
-// diagonals. All children still have to pass the original predicates.
-public fn quality(p: ptr<function,array<vec3f,VERTICES>>, i: u32, j: u32, k: u32) -> f32 {
-    let a = min(i,min(j,k));
-    let c = max(i,max(j,k));
-    let frame = triangle_frame((*p)[a],(*p)[i+j+k-a-c],(*p)[c]);
-    if frame.unit == 0.0 { return 0.0; }
-    let longest = max(dot(frame.ab,frame.ab),max(dot(frame.ac,frame.ac),dot(frame.bc,frame.bc)));
-    return dot(frame.area,frame.area)/(longest*longest);
-}
-
-// Only flip unconstrained interior edges of strictly convex quads
-// with a strict increase in the worse squared altitude / side ratio.
-// Ignore ties, and stop after at most four sweeps in exact rank order.
+/// Only flip unconstrained interior edges of strictly convex quads
+/// with a strict increase in the worse squared altitude / side ratio.
+/// Ignore ties, and stop after at most four sweeps in exact rank order.
 public fn repair(g: ptr<function,Graph>, n: u32, p: ptr<function,array<vec3f,VERTICES>>) {
     for (var sweep = 0u; sweep < 4u; sweep++) {
         var changed = false;
@@ -332,15 +250,15 @@ public fn repair(g: ptr<function,Graph>, n: u32, p: ptr<function,array<vec3f,VER
     }
 }
 
-// Keep the exact turns and constraints for a possible second emission.
-// Supply a zero-initialized graph. Zero expected pieces means failure.
+/// Keep the exact turns and constraints for a possible second emission.
+/// Supply a zero-initialized graph. Zero expected pieces means failure.
 public fn arrange(p: ptr<function,Patch>, axis: u32, g: ptr<function,Graph>) -> u32 {
     var grid: TurnGrid;
     return arrange_grid(p,axis,g,&grid);
 }
 
-// A nonempty grid must bound the corresponding exact points and masks
-// must be those of the certified source incidences.
+/// A nonempty grid must bound the corresponding exact points and masks
+/// must be those of the certified source incidences.
 public fn arrange_grid(p: ptr<function,Patch>, axis: u32, g: ptr<function,Graph>,
                        grid: ptr<function,TurnGrid>) -> u32 {
     let n = (*p).n;

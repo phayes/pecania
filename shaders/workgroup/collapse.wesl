@@ -1,7 +1,7 @@
-// Topological eligibility for contracting one edge of a validated
-// simplicial triangle surface. Per lane, no topology writes, no barriers.
-// The application must separately check geometry, constraints and
-// attribute transfer. Recompute after any change to either endpoint star.
+//! Topological eligibility for contracting one edge of a validated
+//! simplicial triangle surface. Per lane, no topology writes, no barriers.
+//! The application must separately check geometry, constraints and
+//! attribute transfer. Recompute after any change to either endpoint star.
 import super::layout::{
     INVALID, MeshWords, MeshDesc, ClaimWords, packed_edge, edge_faces,
 };
@@ -18,9 +18,9 @@ public const COLLAPSE_LAST_FACE: u32 = 3u;
 public const COLLAPSE_SHARED_NEIGHBOUR: u32 = 4u;
 public const COLLAPSE_DUPLICATE_FACE: u32 = 5u;
 
-// The site describes the original edge and triangles in stored order.
-// kept and removed give the directed edit. Only use a site with status
-// COLLAPSE_ALLOWED. No row is reserved or retired by this query.
+/// The site describes the original edge and triangles in stored order.
+/// kept and removed give the directed edit. Only use a site with status
+/// COLLAPSE_ALLOWED. No row is reserved or retired by this query.
 public struct CollapseOffer {
     status: u32,
     kept: u32,
@@ -76,20 +76,20 @@ fn check_links(mesh: MeshWords, d: MeshDesc, q: SplitOffer) -> u32 {
     return COLLAPSE_ALLOWED;
 }
 
-// keep_second selects the second stored endpoint. Topological eligibility
-// itself is symmetric. Worst-case cost is the product of the two degrees.
+/// keep_second selects the second stored endpoint. Topological eligibility
+/// itself is symmetric. Worst-case cost is the product of the two degrees.
 public fn collapse_offer(mesh: MeshWords, d: MeshDesc, edge: u32, keep_second: bool) -> CollapseOffer {
     let site = split_offer(mesh, d, edge);
     let k = u32(keep_second);
     return CollapseOffer(check_links(mesh, d, site), site.ends[k], site.ends[1u - k], site);
 }
 
-// One conflict round for contractions with a fixed retained endpoint.
-// Use one unique slot per eligible directed offer, e.g. the original
-// edge or edit_slot if each edge supplies at most one direction.
-// Clear the live vertex claims to INVALID first. Synchronize storage
-// after clearing, after claiming, and after checking all winners.
-// Keep the topology and all policy inputs unchanged throughout.
+/// One conflict round for contractions with a fixed retained endpoint.
+/// Use one unique slot per eligible directed offer, e.g. the original
+/// edge or edit_slot if each edge supplies at most one direction.
+/// Clear the live vertex claims to INVALID first. Synchronize storage
+/// after clearing, after claiming, and after checking all winners.
+/// Keep the topology and all policy inputs unchanged throughout.
 public fn collapse_claim(mesh: MeshWords, claims: ClaimWords, d: MeshDesc, q: CollapseOffer, slot: u32) {
     if q.status != COLLAPSE_ALLOWED || slot == INVALID { return; }
     atomicMin(&(*claims)[d.claim_base + q.removed], slot);
@@ -101,9 +101,9 @@ public fn collapse_claim(mesh: MeshWords, claims: ClaimWords, d: MeshDesc, q: Co
     }
 }
 
-// The removed vertex and every neighbour must agree. This includes
-// the kept endpoint and the last neighbour of an open boundary fan.
-// Only test an offer that bid in this round with the same slot.
+/// The removed vertex and every neighbour must agree. This includes
+/// the kept endpoint and the last neighbour of an open boundary fan.
+/// Only test an offer that bid in this round with the same slot.
 public fn collapse_won(mesh: MeshWords, claims: ClaimWords, d: MeshDesc, q: CollapseOffer, slot: u32) -> bool {
     if q.status != COLLAPSE_ALLOWED || slot == INVALID { return false; }
     if atomicLoad(&(*claims)[d.claim_base + q.removed]) != slot { return false; }

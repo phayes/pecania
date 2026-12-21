@@ -1,7 +1,7 @@
-// One or more contractions in a round. Require a checked descriptor,
-// simplicial topology, and exclusive ownership through publication.
-// The caller chooses geometry, checks features and transfers attributes.
-// Plan and check all resources before making any changes.
+//! One or more contractions in a round. Require a checked descriptor,
+//! simplicial topology, and exclusive ownership through publication.
+//! The caller chooses geometry, checks features and transfers attributes.
+//! Plan and check all resources before making any changes.
 import super::layout::{
     INVALID, MeshDesc, MeshWords, ClaimWords, edge_vertices, edge_faces, face_edges,
     packed_edge, packed_reversed, pack_face_edge,
@@ -20,10 +20,10 @@ import super::collapse::{CollapseOffer, COLLAPSE_ALLOWED};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 
-// All IDs and packed words in the plan refer to the old snapshot.
-// Opposite each side, discard the leg at the removed endpoint and
-// keep the leg at the surviving endpoint. Both packed words run in
-// the direction of that side's deleted triangle.
+/// All IDs and packed words in the plan refer to the old snapshot.
+/// Opposite each side, discard the leg at the removed endpoint and
+/// keep the leg at the surviving endpoint. Both packed words run in
+/// the direction of that side's deleted triangle.
 public struct CollapsePlan {
     ok: bool,
     kept: u32,
@@ -41,8 +41,8 @@ fn legs(q: CollapseOffer, k: u32) -> vec2u {
     return select(pair, pair.yx, q.site.ends[k] == q.kept);
 }
 
-// Use a fresh collapse_offer on this descriptor. One claim word per
-// surviving vertex is required for deterministic VE repair.
+/// Use a fresh collapse_offer on this descriptor. One claim word per
+/// surviving vertex is required for deterministic VE repair.
 public fn plan_collapse(d: MeshDesc, q: CollapseOffer, claim_words: u32) -> CollapsePlan {
     var p: CollapsePlan;
     if q.status != COLLAPSE_ALLOWED { return p; }
@@ -68,8 +68,8 @@ public fn plan_collapse(d: MeshDesc, q: CollapseOffer, claim_words: u32) -> Coll
     return p;
 }
 
-// Where an original vertex now lands. Unlike remaining_row, map the
-// removed endpoint to its replacement as well.
+/// Where an original vertex now lands. Unlike remaining_row, map the
+/// removed endpoint to its replacement as well.
 public fn contracted_vertex(p: CollapsePlan, old: u32) -> u32 {
     return remaining_row(p.vertices, select(old, p.kept, old == p.removed));
 }
@@ -88,9 +88,9 @@ fn new_word(p: CollapsePlan, old: u32) -> u32 {
     return pack_face_edge(e, packed_reversed(word));
 }
 
-// Collective. Call uniformly with the same successful plan. Finish all
-// original-row reads before mutation. This changes only the topology
-// rows and claims. Use publish_collapse after transferring attributes.
+/// Collective. Call uniformly with the same successful plan. Finish all
+/// original-row reads before mutation. This changes only the topology
+/// rows and claims. Use publish_collapse after transferring attributes.
 @if(!mesh_read_only)
 public fn apply_collapse(mesh: MeshWords, claims: ClaimWords, d: MeshDesc, p: CollapsePlan, ctx: WorkgroupContext) {
     if broadcast_u32(u32(p.ok), 0u, ctx) == 0u { return; }
@@ -167,8 +167,8 @@ fn repair(mesh: MeshWords, claims: ClaimWords, d: MeshDesc, live: vec3u, ctx: Wo
     storageBarrier();
 }
 
-// Collective. Publish only after the topology, tables and attributes
-// are ready. Re-read the descriptor before making another offer.
+/// Collective. Publish only after the topology, tables and attributes
+/// are ready. Re-read the descriptor before making another offer.
 @if(!mesh_read_only)
 public fn publish_collapse(mesh: MeshWords, m: u32, p: CollapsePlan, revision: u32, ctx: WorkgroupContext) {
     storageBarrier();
@@ -179,8 +179,8 @@ public fn publish_collapse(mesh: MeshWords, m: u32, p: CollapsePlan, revision: u
     storageBarrier();
 }
 
-// Batch path. Keep the temporary storage disjoint from offers and
-// priority keys. The two substitution tables use original row IDs.
+/// Batch path. Keep the temporary storage disjoint from offers and
+/// priority keys. The two substitution tables use original row IDs.
 public struct CollapseMarks {
     ok: bool,
     vmap: u32,
@@ -199,8 +199,8 @@ public struct CollapseBatch {
     faces: RowMoves,
 }
 
-// Collective. Reserve 3*V + 3*E + 2*F temporary storage words. Pass
-// the claim binding length in words. Check this before bidding.
+/// Collective. Reserve `3*V + 3*E + 2*F` temporary storage words. Pass
+/// the claim binding length in words. Check this before bidding.
 public fn begin_collapses(
     words: EditWords, base: u32, d: MeshDesc, claim_words: u32, ctx: WorkgroupContext,
 ) -> CollapseMarks {
@@ -223,8 +223,8 @@ public fn begin_collapses(
     return CollapseMarks(true, base, emap, vertices, edges, faces);
 }
 
-// Per winning offer, exactly once. Require collapse_won with a unique
-// slot on the same snapshot. No other winner writes any of these rows.
+/// Per winning offer, exactly once. Require collapse_won with a unique
+/// slot on the same snapshot. No other winner writes any of these rows.
 public fn mark_collapse(words: EditWords, p: CollapseMarks, q: CollapseOffer) {
     if !p.ok || q.status != COLLAPSE_ALLOWED { return; }
     mark_deleted(words, p.vertices, q.removed);
@@ -242,8 +242,8 @@ public fn mark_collapse(words: EditWords, p: CollapseMarks, q: CollapseOffer) {
     }
 }
 
-// Collective. All marks must be complete. Needs WORKGROUP_SIZE ordinary
-// scratch words. No change to live topology, attributes or handles.
+/// Collective. All marks must be complete. Needs WORKGROUP_SIZE ordinary
+/// scratch words. No change to live topology, attributes or handles.
 public fn finish_collapses(words: EditWords, p: CollapseMarks, ctx: WorkgroupContext) -> CollapseBatch {
     let v = finish_deletions(words, p.vertices, ctx);
     let e = finish_deletions(words, p.edges, ctx);
@@ -251,8 +251,8 @@ public fn finish_collapses(words: EditWords, p: CollapseMarks, ctx: WorkgroupCon
     return CollapseBatch(p.ok && v.ok && e.ok && f.ok, p.vmap, p.emap, v, e, f);
 }
 
-// Resolve an original vertex to its final live row, including every
-// removed vertex. Its replacement may itself have moved from the tail.
+/// Resolve an original vertex to its final live row, including every
+/// removed vertex. Its replacement may itself have moved from the tail.
 public fn batch_vertex(words: EditWords, p: CollapseBatch, old: u32) -> u32 {
     if !p.ok || old >= p.vertices.before { return INVALID; }
     return move_destination(words, p.vertices, (*words)[p.vmap + old]);
@@ -264,9 +264,9 @@ fn batch_word(words: EditWords, p: CollapseBatch, old: u32) -> u32 {
     return pack_face_edge(move_destination(words, p.edges, packed_edge(word)), packed_reversed(word));
 }
 
-// Collective. Require a successful plan and completed preflights. Gather
-// topology in place. Transfer attributes and handles separately before
-// publishing. Empty rounds leave even the chosen incident seeds intact.
+/// Collective. Require a successful plan and completed preflights. Gather
+/// topology in place. Transfer attributes and handles separately before
+/// publishing. Empty rounds leave even the chosen incident seeds intact.
 @if(!mesh_read_only)
 public fn apply_collapses(
     mesh: MeshWords, claims: ClaimWords, d: MeshDesc, words: EditWords, p: CollapseBatch, ctx: WorkgroupContext,
@@ -289,7 +289,7 @@ public fn apply_collapses(
     repair(mesh, claims, d, live, ctx);
 }
 
-// Collective. Empty rounds must not advance the revision.
+/// Collective. Empty rounds must not advance the revision.
 @if(!mesh_read_only)
 public fn publish_collapses(mesh: MeshWords, m: u32, p: CollapseBatch, revision: u32, ctx: WorkgroupContext) {
     storageBarrier();

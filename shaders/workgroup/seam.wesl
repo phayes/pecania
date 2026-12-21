@@ -1,6 +1,6 @@
-// Pair-local workspace. Source vertex v on B starts at 3*faces_a+v.
-// Every array shares the same stride of six slots per face capacity.
-// Corner, vertex and face fields at a given offset have separate owners.
+//! Pair-local workspace. Source vertex v on B starts at `3*faces_a+v`.
+//! Every array shares the same stride of six slots per face capacity.
+//! Corner, vertex and face fields at a given offset have separate owners.
 public struct Slot {
     head: atomic<u32>,
     degree: atomic<u32>,
@@ -24,12 +24,7 @@ public struct Slot {
     live: u32,
 }
 
-public const PAIRED = 1u;
-public const SHORT = 2u;
-public const SIMPLIFY = 3u;
-public const INSERT = 4u;
-
-// The first six fields pass source counts through to the resolver.
+/// The first six fields pass source counts through to the resolver.
 public struct SeamReport {
     status: u32,
     candidates: u32,
@@ -57,6 +52,3 @@ public const PROTECTED = 5u;
 public const TOPOLOGY = 6u;
 public const CONTACT = 7u;
 public const LIMIT = 8u;
-public const MAX_FAN = 48u;
-public const MAX_ROWS = 16384u;
-public const SEAM_TAG = 0x5345414du;

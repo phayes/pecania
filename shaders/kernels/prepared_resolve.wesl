@@ -1,10 +1,10 @@
-// The matcher has its own private refinement allocation. On rejection,
-// the ordinary cutter and verifier have overwritten its proposed rows.
-// Only a certified match can bypass those stages.
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! The matcher has its own private refinement allocation. On rejection,
+//! the ordinary cutter and verifier have overwritten its proposed rows.
+//! Only a certified match can bypass those stages.
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::layout::INVALID;
-import super::super::workgroup::seam::{SeamReport,MATCHED,SEAM_TAG};
+import super::super::workgroup::seam::{SeamReport,MATCHED};
+import super::super::workgroup::internal::seam::SEAM_TAG;
 import super::super::workgroup::pair::{PairReport,RESOURCE};
 import super::super::workgroup::corefine::{RefinementReport,NO_PAIR};
 import super::super::workgroup::verify_split::VERIFIED;

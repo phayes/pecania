@@ -4,7 +4,7 @@ import workgroup::context::WorkgroupContext;
 import pecania::workgroup::prepared::PreparedDesc;
 import pecania::workgroup::corefine::RefinementReport;
 import pecania::workgroup::split_face::FaceSplit;
-import pecania::workgroup::reuse_contacts::{record,proven};
+import pecania::workgroup::internal::reuse_contacts::{record,proven};
 
 @group(0) @binding(0) var<storage,read> descs: array<PreparedDesc>;
 @group(0) @binding(1) var<storage,read> reports: array<RefinementReport>;

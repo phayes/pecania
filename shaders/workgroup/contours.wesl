@@ -1,6 +1,6 @@
-// Oriented Marching Cubes contours for a trilinear cell.
-// Corners have bits x,y,z. Edge 4*k+i points in positive direction k,
-// with i packing the two remaining coordinates in cyclic order.
+//! Oriented Marching Cubes contours for a trilinear cell.
+//! Corners have bits x,y,z. Edge `4*k+i` points in positive direction k,
+//! with i packing the two remaining coordinates in cyclic order.
 import nibe_gpu::math::integer::wide::mul_wide_u32;
 
 public const NETS = 1u;
@@ -52,7 +52,7 @@ fn product(a: f32, b: f32) -> vec3u {
     return vec3u(exponent-1u,(p.y<<1u)|(p.x>>31u),p.x<<1u);
 }
 
-// Compare absolute products. All inputs must be finite normals or zeros.
+/// Compare absolute products. All inputs must be finite normals or zeros.
 public fn compare_products(a: f32,b: f32,c: f32,d: f32) -> i32 {
     let p = product(a,b);
     let q = product(c,d);
@@ -132,7 +132,7 @@ fn diagonal(f: Cell, inside: u32) -> u32 {
     return select(0u,1u,cmp>0i);
 }
 
-// Pass finite normal or zero residuals and the NETS, DUAL or CUBES method.
+/// Pass finite normal or zero residuals and the NETS, DUAL or CUBES method.
 public fn contours(f: Cell, method: u32) -> Contours {
     var c: Contours;
     var inside = 0u;

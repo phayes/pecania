@@ -26,6 +26,27 @@ memory budget or lowers memory at the same throughput. Verify each slot
 against an isolated run. Check job order, stale inputs, geometry and donor
 data, including results held across workspace reuse.
 
+## Large chained Booleans
+
+**Aspirational goal.** Where practical, use Pecania’s general-purpose GPU
+Boolean API to run the same three subtractions as
+[BoolMesh’s depth-4 Menger sponge example](https://github.com/komietty/boolmesh/blob/951372ea556fd5418e7087dc6f728cb3f4bb4768/examples/menger_sponge.rs#L97-L118).
+Start with the same cube and
+subtract the full cutter meshes in order (`holes_z`, `holes_x`, `holes_y`).
+Feed each GPU result into the next subtraction. Use no Menger-specific
+tiling, assembly or other optimizations.
+
+Investigate how to reuse results above 65,536 triangles, handle dense cuts
+on individual faces and bound memory for candidate pairs. Check the final
+mesh for closure, winding, volume and surface area. Record peak memory and
+elapsed time, or the first limit that prevents completion.
+
+Keep the API simple, keep the algorithms maintainable and preserve
+[existing Boolean benchmark performance](docs/boolean_performance.md).
+Allow at most a 1% regression on each benchmark under comparable conditions.
+If reaching depth 4 would compromise any of these goals, document the
+remaining limit and stop there.
+
 ## Phase 4. Large render meshes and meshlets
 
 Turn indexed render meshes of up to a few million triangles into assets

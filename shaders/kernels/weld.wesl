@@ -1,5 +1,6 @@
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Weld a single range of vertices.
+
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::weld::{weld_vertices,WeldReport};
 
 @group(0) @binding(0) var<storage,read> job:vec2u;
@@ -10,7 +11,7 @@ import super::super::workgroup::weld::{weld_vertices,WeldReport};
 @group(0) @binding(5) var<storage,read_write> unique:array<vec4u>;
 @group(0) @binding(6) var<storage,read_write> reports:array<WeldReport>;
 
-// Dispatch exactly one workgroup.
+/// Dispatch exactly one workgroup.
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn weld(ctx:WorkgroupContext) {
     let r=weld_vertices(&rows,0u,job.x,job.y,&table,&remap,&source,&unique,ctx);

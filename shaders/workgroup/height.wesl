@@ -1,5 +1,5 @@
-// Vertical interpolation error at an integer sample. Projected x and y
-// use the grid predicate domain. Height may use the full signed i32 range.
+//! Vertical interpolation error at an integer sample. Projected x and y
+//! use the grid predicate domain. Height may use the full signed i32 range.
 import super::grid::{grid_span_ok, area2_grid};
 import super::layout::INVALID;
 import nibe_gpu::math::integer::wide::{
@@ -15,9 +15,9 @@ public const HEIGHT_VERTEX = 3u;
 public const HEIGHT_EDGE = 4u;
 public const HEIGHT_FACE = 5u;
 
-// The absolute error is numerator / denominator, unreduced. Valid only
-// for VERTEX, EDGE or FACE. slot identifies a corner or the oriented
-// edge starting there. It is INVALID on a face interior or refusal.
+/// The absolute error is numerator / denominator, unreduced. Valid only
+/// for VERTEX, EDGE or FACE. slot identifies a corner or the oriented
+/// edge starting there. It is INVALID on a face interior or refusal.
 public struct HeightError {
     numerator: I128,
     denominator: I64,
@@ -34,8 +34,8 @@ fn weighted_error(weight: I64, h: i32, sample: i32) -> I128 {
     return mul_wide_i64(weight, sub_i64(i64_from_i32(h), i64_from_i32(sample)));
 }
 
-// a,b,c are triangle corners in order. p is a sample. Same result for
-// either winding, with the slot relative to the supplied corner order.
+/// a,b,c are triangle corners in order. p is a sample. Same result for
+/// either winding, with the slot relative to the supplied corner order.
 public fn height_error_grid(a: vec3i, b: vec3i, c: vec3i, p: vec3i) -> HeightError {
     var out: HeightError;
     out.slot = INVALID;
@@ -71,18 +71,18 @@ public fn height_error_grid(a: vec3i, b: vec3i, c: vec3i, p: vec3i) -> HeightErr
     return out;
 }
 
-// Require height_located for both samples before comparing. A refused
-// sample has no error ratio and must be excluded from the reduction.
-// Return -1, 0 or 1. Each cross product can require up to 156 magnitude
-// bits. Do not truncate to 128 bits.
+/// Require height_located for both samples before comparing. A refused
+/// sample has no error ratio and must be excluded from the reduction.
+/// Return -1, 0 or 1. Each cross product can require up to 156 magnitude
+/// bits. Do not truncate to 128 bits.
 public fn height_error_cmp(a: HeightError, b: HeightError) -> i32 {
     let x = mul_wide_i128_i64(a.numerator,b.denominator);
     let y = mul_wide_i128_i64(neg_i128(b.numerator),a.denominator);
     return sign_i192(add_i192(x,y));
 }
 
-// Strict comparison, in the same integer units as the elevations.
-// A sample exactly at the tolerance is accepted.
+/// Strict comparison, in the same integer units as the elevations.
+/// A sample exactly at the tolerance is accepted.
 public fn height_error_over(e: HeightError, tolerance: u32) -> bool {
     let bound = mul_wide_i64(e.denominator, I64(vec2u(tolerance,0u)));
     return height_located(e) && cmp_i128(e.numerator, bound) > 0;

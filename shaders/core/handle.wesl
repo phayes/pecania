@@ -1,4 +1,4 @@
-// Mesh-relative patch/local addresses. Migration and slot reuse invalidate them.
+//! Mesh-relative patch/local addresses. Migration and slot reuse invalidate them.
 public struct VertexHandle {
     patch_id: u32,
     local_id: u32,

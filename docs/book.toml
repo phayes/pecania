@@ -1,0 +1,20 @@
+[book]
+title = "Pecania"
+description = "Triangle mesh processing on the GPU with WESL"
+src = "src"
+
+[build]
+build-dir = "../target/book"
+create-missing = false
+
+[output.html]
+default-theme = "coal"
+preferred-dark-theme = "coal"
+additional-css = ["theme/machlit.css", "theme/pecania.css"]
+additional-js = ["theme/wesl.js"]
+git-repository-url = "https://github.com/phayes/pecania"
+no-section-label = true
+
+[output.html.fold]
+enable = true
+level = 0

@@ -1,8 +1,8 @@
-// Synchronous Jacobi relaxation and area-weighted vertex normals.
-// One workgroup per validated mesh. Use disjoint vertex allocations,
-// immutable inputs and distinct outputs. Only read each mesh's live prefix
-// after its matching report succeeds. All position arithmetic, sums, area
-// vectors and their squared lengths must stay finite.
+//! Synchronous Jacobi relaxation and area-weighted vertex normals.
+//! One workgroup per validated mesh. Use disjoint vertex allocations,
+//! immutable inputs and distinct outputs. Only read each mesh's live prefix
+//! after its matching report succeeds. All position arithmetic, sums, area
+//! vectors and their squared lengths must stay finite.
 import super::positions::{
     POSITIONS_READY, NORMALS_READY, VERTEX_REFUSED, VertexStep, Positions, ValuesOut,
     Reports, ReportsOut, Locks, begin_field, vertex_result, finish_positions,
@@ -16,8 +16,8 @@ import super::query::{
     VERTEX_FAN_WALKING, VERTEX_FAN_DONE,
 };
 
-// One synchronous update. Only full Taubin pairs may extrapolate,
-// through the bounded relaxation API.
+/// One synchronous update. Only full Taubin pairs may extrapolate,
+/// through the bounded relaxation API.
 public const LAPLACIAN = 1u;
 public const TANGENTIAL = 2u;
 
@@ -40,16 +40,16 @@ public fn valid_rule(rule: Rule) -> bool {
         && rule.factor >= 0.0 && rule.factor <= 1.0;
 }
 
-// Keep the checked rule with its preflight result.
+/// Keep the checked rule with its preflight result.
 public struct SmoothingStep {
     vertices: VertexStep,
     rule: Rule,
 }
 
-// Every lane calls with identical inputs. Supply one output report per
-// mesh and finish even refused steps with that same output binding.
-// A missing output slot leaves both data and reports untouched.
-// A caller may turn a ready step into a refusal. Preserve every other field.
+/// Every lane calls with identical inputs. Supply one output report per
+/// mesh and finish even refused steps with that same output binding.
+/// A missing output slot leaves both data and reports untouched.
+/// A caller may turn a ready step into a refusal. Preserve every other field.
 public fn begin_step(mesh: MeshWords, m: u32, source: Positions, reports: Reports,
                      output: ValuesOut, out: ReportsOut, locks: Locks, rule: Rule) -> SmoothingStep {
     var step = begin_field(mesh, m, source, reports, output, out);
@@ -66,8 +66,8 @@ public struct VertexValue {
     ok: bool,
 }
 
-// One lane per live vertex. Keep boundary, locked and isolated positions.
-// A short or broken walk never contributes a partial average. Preserve w.
+/// One lane per live vertex. Keep boundary, locked and isolated positions.
+/// A short or broken walk never contributes a partial average. Preserve w.
 public fn smooth_vertex(mesh: MeshWords, step: SmoothingStep, source: Positions, locks: Locks,
                           v: u32, limit: u32) -> VertexValue {
     let p = (*source)[step.vertices.desc.vertex_base + v];
@@ -83,16 +83,16 @@ public struct Motion {
     ok: bool,
 }
 
-// Gather differences to keep sub-ULP motion at large coordinates
-// observable to the stopping test. Fixed rows have zero displacement.
-// Tangential motion needs a usable current normal, computed in this walk.
+/// Gather differences to keep sub-ULP motion at large coordinates
+/// observable to the stopping test. Fixed rows have zero displacement.
+/// Tangential motion needs a usable current normal, computed in this walk.
 public fn smoothing_displacement(mesh: MeshWords, d: MeshDesc, source: Positions, locks: Locks,
                             rule: Rule, v: u32, limit: u32) -> Motion {
     return displacement(mesh,d,source,locks,rule,v,limit,false);
 }
 
-// For remeshing, reject nearly cancelling one-rings. The caller checks
-// each incident face separately with triangle_frame.
+/// For remeshing, reject nearly cancelling one-rings. The caller checks
+/// each incident face separately with triangle_frame.
 public fn stable_tangent(mesh: MeshWords, d: MeshDesc, source: Positions, locks: Locks,
                          v: u32, limit: u32) -> Motion {
     return displacement(mesh,d,source,locks,tangential(1.0),v,limit,true);
@@ -160,8 +160,8 @@ fn incident_area(mesh: MeshWords, d: MeshDesc, source: Positions, f: u32) -> Ver
     return VertexValue(vec4f(a, 0.0), true);
 }
 
-// Apply damping before rounding back to an absolute position.
-// Keep the fourth component and all fixed coordinates unchanged.
+/// Apply damping before rounding back to an absolute position.
+/// Keep the fourth component and all fixed coordinates unchanged.
 public fn displaced_position(p: vec4f, motion: Motion, factor: f32) -> vec4f {
     if factor == 0.0 { return p; }
     var q = motion.endpoint;
@@ -169,9 +169,9 @@ public fn displaced_position(p: vec4f, motion: Motion, factor: f32) -> vec4f {
     return vec4f(select(q, p.xyz, motion.delta == vec3f()), p.w);
 }
 
-// Include incident triangles of pinned and boundary vertices. The last
-// edge of an open fan has no next triangle. Isolated vertices and small
-// or cancelling area sums get zero normals.
+/// Include incident triangles of pinned and boundary vertices. The last
+/// edge of an open fan has no next triangle. Isolated vertices and small
+/// or cancelling area sums get zero normals.
 public fn normal_vertex(mesh: MeshWords, d: MeshDesc, source: Positions,
                         v: u32, limit: u32) -> VertexValue {
     var fan = vertex_fan_begin(mesh, d, v, limit);
@@ -188,7 +188,7 @@ public fn normal_vertex(mesh: MeshWords, d: MeshDesc, source: Positions,
     return VertexValue(vec4f(normalize_or_zero_vec3f(area), 0.0), true);
 }
 
-// After begin_field, publish a normal field with the source stamp.
+/// After begin_field, publish a normal field with the source stamp.
 public fn finish_normals(step: VertexStep, failed: u32, out: ReportsOut, ctx: WorkgroupContext) {
     var result = vertex_result(step, failed, ctx);
     if result.status == POSITIONS_READY { result.status = NORMALS_READY; }
@@ -198,8 +198,8 @@ public fn finish_normals(step: VertexStep, failed: u32, out: ReportsOut, ctx: Wo
     storageBarrier();
 }
 
-// Call both collectives in uniform control flow with the unchanged
-// entry-point context. Consume their results in later dispatches.
+/// Call both collectives in uniform control flow with the unchanged
+/// entry-point context. Consume their results in later dispatches.
 public fn smooth_mesh(mesh: MeshWords, m: u32, source: Positions, reports: Reports,
                       output: ValuesOut, locks: Locks, rule: Rule, limit: u32,
                       out: ReportsOut, ctx: WorkgroupContext) {
@@ -207,8 +207,8 @@ public fn smooth_mesh(mesh: MeshWords, m: u32, source: Positions, reports: Repor
     apply_step(mesh, step, source, output, locks, limit, out, ctx);
 }
 
-// Run the selected vertex rule after preflight. A caller may additionally
-// refuse the step before calling this collective.
+/// Run the selected vertex rule after preflight. A caller may additionally
+/// refuse the step before calling this collective.
 public fn apply_step(mesh: MeshWords, step: SmoothingStep, source: Positions, output: ValuesOut,
                      locks: Locks, limit: u32, out: ReportsOut, ctx: WorkgroupContext) {
     let d = step.vertices.desc;

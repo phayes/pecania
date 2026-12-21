@@ -1,5 +1,6 @@
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Extract an indexed surface with one workgroup per grid.
+
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::field::{Grid,FieldReport};
 import super::super::workgroup::extract::extract;
 

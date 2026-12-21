@@ -1,5 +1,6 @@
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Classify each split face against the other operand.
+
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::prepared::PreparedDesc;
 import super::super::workgroup::corefine::RefinementReport;
 import super::super::workgroup::split_face::FaceSplit;

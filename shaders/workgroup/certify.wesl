@@ -1,5 +1,5 @@
-// Publish each result only after the GPU builder and full solid checks.
-// For XOR, one invocation decides both slots before either can be used.
+//! Publish each result only after the GPU builder and full solid checks.
+//! For XOR, one invocation decides both slots before either can be used.
 import super::selection::Selection;
 import super::layout::{MeshWords,mesh_desc_checked_rows,set_mesh_shrink};
 import super::build::{BuildReport,BUILD_OK,BUILD_FAN,BUILD_DUPLICATE,BUILD_REPEATED};

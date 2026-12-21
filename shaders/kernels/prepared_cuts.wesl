@@ -1,5 +1,6 @@
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Construct triangle cuts for the candidate face pairs.
+
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::prepared::{PreparedDesc,FaceFeatures};
 import super::super::workgroup::source::SourceTriangle;
 import super::super::workgroup::pair::PairReport;

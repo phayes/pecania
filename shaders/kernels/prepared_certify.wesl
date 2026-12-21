@@ -1,5 +1,6 @@
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Check the build and solid reports before publishing a Boolean result.
+
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::construction::BooleanReport;
 import super::super::workgroup::build::BuildReport;
 import super::super::workgroup::solid::SolidReport;

@@ -1,7 +1,7 @@
-// Batch counterpart to retire_rows. The caller owns disjoint temporary
-// storage of two words per original live row. A single workgroup operates
-// on each range, with at least WORKGROUP_SIZE free ordinary scratch words.
-// No persistent data changes until the caller starts gathering rows.
+//! Batch counterpart to retire_rows. The caller owns disjoint temporary
+//! storage of two words per original live row. A single workgroup operates
+//! on each range, with at least WORKGROUP_SIZE free ordinary scratch words.
+//! No persistent data changes until the caller starts gathering rows.
 import super::layout::{EditWords, INVALID};
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
@@ -22,7 +22,7 @@ public struct RowMoves {
     after: u32,
 }
 
-// Collective. Clear prior marks and prepare the identity permutation.
+/// Collective. Clear prior marks and prepare the identity permutation.
 public fn begin_deletions(words: EditWords, base: u32, before: u32, ctx: WorkgroupContext) -> Deletions {
     let length = arrayLength(words);
     let ok = base <= length && before <= (length - base) / 2u;
@@ -36,15 +36,15 @@ public fn begin_deletions(words: EditWords, base: u32, before: u32, ctx: Workgro
     return Deletions(ok, base, before);
 }
 
-// Per lane. Give each deleted row exactly one writer. Pass only valid
-// live indices. The plan remains private until finish_deletions returns.
+/// Per lane. Give each deleted row exactly one writer. Pass only valid
+/// live indices. The plan remains private until finish_deletions returns.
 public fn mark_deleted(words: EditWords, p: Deletions, row: u32) {
     if p.ok && row < p.before { (*words)[p.base + row] = INVALID; }
 }
 
-// Collective. Match increasing holes below 'after' with increasing
-// surviving rows in [after,before). Pairing is independent of lane count,
-// bid order and the order in which the rows were marked.
+/// Collective. Match increasing holes below 'after' with increasing
+/// surviving rows in [after,before). Pairing is independent of lane count,
+/// bid order and the order in which the rows were marked.
 public fn finish_deletions(words: EditWords, p: Deletions, ctx: WorkgroupContext) -> RowMoves {
     if broadcast_u32(u32(p.ok), 0u, ctx) == 0u { return RowMoves(); }
     let n = broadcast_u32(p.before, 0u, ctx);
@@ -92,8 +92,8 @@ public fn finish_deletions(words: EditWords, p: Deletions, ctx: WorkgroupContext
     return RowMoves(true, dst, n, after);
 }
 
-// These lookups require a completed plan with unmodified storage.
-// A deleted row has no destination. The free tail has no source.
+/// These lookups require a completed plan with unmodified storage.
+/// A deleted row has no destination. The free tail has no source.
 public fn move_destination(words: EditWords, p: RowMoves, old: u32) -> u32 {
     if !p.ok || old >= p.before { return INVALID; }
     return (*words)[p.base + old];

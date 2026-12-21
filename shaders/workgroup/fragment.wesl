@@ -1,14 +1,14 @@
-// Split piece addresses, connectivity and geometry shared by Boolean stages.
+//! Split piece addresses, connectivity and geometry shared by Boolean stages.
 import nibe_gpu::geom::box::Box_3d_f32;
 import super::arrangement::PIECES;
 import super::source::{SourceTriangle, source_triangle, HIT};
 import super::split_face::{Splits, corner_key};
 @if(deferred_quality)
-import super::split_face::predicate_triangle;
+import super::internal::splitter::predicate_triangle;
 
-// xyz identify the unique neighbor across each directed edge on
-// this operand. w names the coincident piece on the other operand
-// or INVALID. The top bit of a coincident ID marks opposite winding.
+/// xyz identify the unique neighbor across each directed edge on
+/// this operand. w names the coincident piece on the other operand
+/// or INVALID. The top bit of a coincident ID marks opposite winding.
 public struct Neighbors {
     links: array<vec4u,PIECES>,
 }
@@ -20,8 +20,8 @@ public alias Links = ptr<storage,array<Neighbors>,read_write>;
 public const REVERSED = 0x80000000u;
 
 public fn piece_id(face: u32, piece: u32) -> u32 { return (face << 6u) | piece; }
-// The maximum of 65,536 faces per operand fits 17 bits. Direct
-// boundaries use bits 23..30 to locate sparse donor pages.
+/// The maximum of 65,536 faces per operand fits 17 bits. Direct
+/// boundaries use bits 23..30 to locate sparse donor pages.
 public fn piece_face(id: u32) -> u32 { return (id >> 6u) & 0x1ffffu; }
 public fn piece_local(id: u32) -> u32 { return id & 63u; }
 

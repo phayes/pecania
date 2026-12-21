@@ -1,7 +1,7 @@
-// Compact corner identities to dense vertex IDs, keeping source attributes
-// per corner. Hash integer keys, never floating coordinates.
+//! Compact corner identities to dense vertex IDs, keeping source attributes
+//! per corner. Hash integer keys, never floating coordinates.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
-import super::stripe::stripe;
+import super::internal::stripe::stripe;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
@@ -25,9 +25,9 @@ fn at(faces: Splits, origins: Origins, start: u32, base: u32, i: u32) -> Corner 
     return corner(faces,start,(*origins)[base+i/3u],i%3u);
 }
 
-// The open table occupies four words per live face. The fallback
-// reinitializes this range as heads and links. Both reuse the final
-// three words per reserved face for mapping representatives to IDs.
+/// The open table occupies four words per live face. The fallback
+/// reinitializes this range as heads and links. Both reuse the final
+/// three words per reserved face for mapping representatives to IDs.
 public fn index_faces(index: u32, prior: Reports, faces: Splits, origins: Origins, temp: Scratch,
     positions: ptr<storage,array<vec4f>,read_write>, indices: ptr<storage,array<u32>,read_write>,
     counts: ptr<storage,array<vec2u>,read_write>, ctx: WorkgroupContext) -> BooleanReport {

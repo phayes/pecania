@@ -1,5 +1,6 @@
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Split the faces of both operands along their intersection.
+
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::prepared::{PreparedDesc,FaceFeatures};
 import super::super::workgroup::source::SourceTriangle;
 import super::super::workgroup::pair::PairReport;
@@ -7,7 +8,7 @@ import super::super::workgroup::intersection::TriangleCut;
 import super::super::workgroup::split_face::FaceSplit;
 import super::super::workgroup::corefine::{RefinementReport,corefine};
 @if(retry_dense)
-import super::super::workgroup::corefine::RETRY_DENSE;
+import super::super::workgroup::internal::splitter::RETRY_DENSE;
 @if(retry_dense)
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 

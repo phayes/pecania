@@ -1,7 +1,6 @@
-// One immutable grid, six ordered dispatches. See docs/field_extraction.md.
-// All group counts are ceil(nodes/1024) except the two summary passes.
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! One immutable grid, six ordered dispatches. See [field extraction](../../docs/field_extraction.md).
+//! All group counts are ceil(nodes/1024) except the two summary passes.
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;

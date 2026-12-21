@@ -1,8 +1,7 @@
-// Publish the result of building connectivity for a fresh indexed
-// input. Failed builds leave an empty descriptor. Never let it pass for
-// a successful empty result, even if the producer also wrote zero counts.
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Publish the result of building connectivity for a fresh indexed
+//! input. Failed builds leave an empty descriptor. Never let it pass for
+//! a successful empty result, even if the producer also wrote zero counts.
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::construction::{BooleanReport,mesh_ready};
 import super::super::workgroup::layout::{mesh_desc_checked_rows,attribute_rows_fit};
 import super::super::workgroup::build::{BuildReport,BUILD_OK};

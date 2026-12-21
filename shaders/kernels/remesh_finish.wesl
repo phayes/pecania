@@ -1,6 +1,5 @@
-// One workgroup per mesh. See docs/uniform_remeshing.md for dispatch order.
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! One workgroup per mesh. See [uniform remeshing](../../docs/uniform_remeshing.md) for dispatch order.
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::remeshing::{Job, RemeshingReport, finish_remeshing, RESOURCE};
 import super::super::workgroup::positions::VertexReport;
 

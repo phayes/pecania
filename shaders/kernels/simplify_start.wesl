@@ -1,7 +1,6 @@
-// Immediately after the topology copy and strict validation. The revision
-// is independent of the source. No connectivity changes before the start.
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Immediately after the topology copy and strict validation. The revision
+//! is independent of the source. No connectivity changes before the start.
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::layout::set_mesh_revision;
 import super::super::workgroup::validate::ValidationReport;
 import super::super::workgroup::simplify::{Face, Vertex, Job, start_simplification};

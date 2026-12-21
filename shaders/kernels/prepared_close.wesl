@@ -1,5 +1,6 @@
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Apply binary closing to a sampled field.
+
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::field::Grid;
 import super::super::workgroup::closing::{ClosingReport, close_grid, invalidate};
 

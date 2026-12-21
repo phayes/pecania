@@ -1,14 +1,14 @@
-// Exact incidence tests on the stored corners. See docs/triangle_contact.md.
+//! Exact incidence tests on the stored corners. See [triangle contact](../../docs/triangle_contact.md).
 import nibe_gpu::geom::predicates::orient2d_grid;
 // Wide Verified uses the six-point guard only for paired plane
 // signs. Every vertex or edge test checks its own four points.
 @if(!local_contact_signs)
 import nibe_gpu::geom::predicates::orient3d_grid;
 @if(local_contact_signs)
-import super::local_span::orient as orient3d_grid;
+import super::internal::local_span::orient as orient3d_grid;
 @if(local_contact_signs)
-import super::local_span::{fits,choose};
-import super::dyadic::{grid_point, grid_units, span_fits};
+import super::internal::local_span::{fits,choose};
+import super::internal::dyadic::{grid_point, grid_units, span_fits};
 import super::source::{HIT, SourceTriangle};
 
 public const DISJOINT = 1u;
@@ -26,8 +26,8 @@ public fn face_units(t: SourceTriangle) -> vec3u {
     return min(grid_units(t.a),min(grid_units(t.b),grid_units(t.c)));
 }
 
-// Drop a coordinate axis without flattening the triangle into a line.
-// The orientation in the remaining coordinates need only be consistent.
+/// Drop a coordinate axis without flattening the triangle into a line.
+/// The orientation in the remaining coordinates need only be consistent.
 public fn face_axis(a: vec3i, b: vec3i, c: vec3i) -> u32 {
     if orient2d_grid(a.yz,b.yz,c.yz) != 0i { return 0u; }
     if orient2d_grid(a.zx,b.zx,c.zx) != 0i { return 1u; }
@@ -41,7 +41,7 @@ public fn planar(p: vec3i, axis: u32) -> vec2i {
     return p.xy;
 }
 
-// Separate unsupported coordinates from a proved zero-area face.
+/// Separate unsupported coordinates from a proved zero-area face.
 public fn grid_coordinates(t: SourceTriangle, units: vec3u) -> GridFace {
     let a = grid_point(t.a,units);
     let b = grid_point(t.b,units);
@@ -162,9 +162,9 @@ fn interval_contact(a: GridFace, b: GridFace) -> u32 {
     return CONTACT;
 }
 
-// Each ID triple must be distinct within that face. With shared_ids
-// true both triples refer to the same validated capture and mesh.
-// Otherwise ignore IDs and include all contact. No rounding fallback.
+/// Each ID triple must be distinct within that face. With shared_ids
+/// true both triples refer to the same validated capture and mesh.
+/// Otherwise ignore IDs and include all contact. No rounding fallback.
 public fn triangle_contact(a: SourceTriangle, b: SourceTriangle, av: vec3u, bv: vec3u,
                            shared_ids: bool) -> u32 {
     let units = min(face_units(a),face_units(b));

@@ -25,7 +25,7 @@ monotonicity. Equal previews require the exact comparison.
 
 ## Integer bound
 
-The [filter](../shaders/workgroup/turn_filter.wesl) uses bit extraction
+The [filter](../shaders/workgroup/internal/turn_filter.wesl) uses bit extraction
 and integer arithmetic. It never subtracts two floating-point coordinates.
 
 1. For one axis let E be the largest biased exponent of the stored
@@ -66,7 +66,7 @@ Emission still checks triangle count, winding and every rounded child.
 
 ## Before coarsening
 
-The [overflow walk](../shaders/workgroup/boundary_overflow.wesl)
+The [overflow walk](../shaders/workgroup/internal/boundary_overflow.wesl)
 uses `fine_turn` with q from step 1. Its absolute
 value is below 2²⁴, so each signed difference has magnitude below
 2²⁵. The exact two-product difference fits a signed 64-bit word

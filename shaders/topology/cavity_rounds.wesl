@@ -1,48 +1,48 @@
-// Rounds that decide which pending edits may proceed together across patch
-// borders, as RXMesh's patch locking does, but without waiting: no
-// workgroup ever spins on another.
-//
-// An edit here is a cavity: the faces around up to four corner vertices,
-// such as an edge flip's quad [a, b, c, d]. A cavity is made by one acting
-// patch, which may take over faces, vertices and edges from other patches.
-// Its footprint is every patch owning a face around one of its corners, or
-// a vertex or edge of such a face. Each round:
-//
-//   1. `cavity_lead`, one workgroup per patch: each vertex's owner counts
-//      how many faces around the vertex each patch owns.
-//   2. `cavity_bid`, one invocation per request: pending requests with a
-//      corner already used by an earlier selection become CAVITY_LOST; the
-//      rest pick their acting patch (`cavity_actor`) and bid its round
-//      priority on their four corners.
-//   3. `cavity_relay_forward`, one workgroup per patch: each vertex's owner
-//      raises the lock word of every patch in the footprint of the vertex's
-//      star to the vertex's bid.
-//   4. `cavity_relay_back`, one workgroup per patch: a vertex is lost if any
-//      of those lock words holds a higher bid.
-//   5. `cavity_check`, one invocation per request: a request becomes
-//      CAVITY_WON if every corner carries its acting patch's bid and none is
-//      lost.
-//   6. `cavity_claim`, then `cavity_resolve`, one invocation per request
-//      each: among one acting patch's won requests, those holding the highest
-//      priority at all four corners become CAVITY_SELECTED and use up their
-//      corners; the others become pending again. Resolve also flags the
-//      acting patches and the owners of selected corners in the patch words
-//      (CAVITY_ACTING_WORD, CAVITY_RING_WORD).
-//
-// To carry out the selected edits, run the stages of
-// `topology::cavity_migrate` next; `cavity_conclude` runs among them and
-// turns the requests of acting patches without room into CAVITY_FAILED.
-//
-// Selected requests of different acting patches have disjoint footprints,
-// so their patches can edit independently. Every round selects at least one
-// request, unless every pending one has lost to a used corner. Run the
-// stages as separate dispatches in this order; each reads what the previous
-// one wrote, after `cavity_plan`, which skips the whole round once no
-// request is pending. Before each round, clear the vertex records and patch words to
-// zero.
-//
-// Importing this module binds the mesh read-only through
-// `topology::patch_arena` at group 1, and this module's state at group 2.
+//! Rounds that decide which pending edits may proceed together across patch
+//! borders, as RXMesh's patch locking does, but without waiting: no
+//! workgroup ever spins on another.
+//!
+//! An edit here is a cavity: the faces around up to four corner vertices,
+//! such as an edge flip's quad [a, b, c, d]. A cavity is made by one acting
+//! patch, which may take over faces, vertices and edges from other patches.
+//! Its footprint is every patch owning a face around one of its corners, or
+//! a vertex or edge of such a face. Each round:
+//!
+//!   1. `cavity_lead`, one workgroup per patch: each vertex's owner counts
+//!      how many faces around the vertex each patch owns.
+//!   2. `cavity_bid`, one invocation per request: pending requests with a
+//!      corner already used by an earlier selection become CAVITY_LOST; the
+//!      rest pick their acting patch and bid its round
+//!      priority on their four corners.
+//!   3. `cavity_relay_forward`, one workgroup per patch: each vertex's owner
+//!      raises the lock word of every patch in the footprint of the vertex's
+//!      star to the vertex's bid.
+//!   4. `cavity_relay_back`, one workgroup per patch: a vertex is lost if any
+//!      of those lock words holds a higher bid.
+//!   5. `cavity_check`, one invocation per request: a request becomes
+//!      CAVITY_WON if every corner carries its acting patch's bid and none is
+//!      lost.
+//!   6. `cavity_claim`, then `cavity_resolve`, one invocation per request
+//!      each: among one acting patch's won requests, those holding the highest
+//!      priority at all four corners become CAVITY_SELECTED and use up their
+//!      corners; the others become pending again. Resolve also flags the
+//!      acting patches and the owners of selected corners in the patch words
+//!      (CAVITY_ACTING_WORD, CAVITY_RING_WORD).
+//!
+//! To carry out the selected edits, run the stages of
+//! `topology::cavity_migrate` next; `cavity_conclude` runs among them and
+//! turns the requests of acting patches without room into CAVITY_FAILED.
+//!
+//! Selected requests of different acting patches have disjoint footprints,
+//! so their patches can edit independently. Every round selects at least one
+//! request, unless every pending one has lost to a used corner. Run the
+//! stages as separate dispatches in this order; each reads what the previous
+//! one wrote, after `cavity_plan`, which skips the whole round once no
+//! request is pending. Before each round, clear the vertex records and patch words to
+//! zero.
+//!
+//! Importing this module binds the mesh read-only through
+//! `topology::patch_arena` at group 1, and this module's state at group 2.
 
 import super::patch::{PatchRecord, VERTEX, EDGE, FACE, PATCH_LANES};
 import super::patch_arena::{
@@ -52,52 +52,52 @@ import super::patch_arena::{
 import super::directed_edge::directed_start;
 import super::flip::flip_priority;
 
-// Words per request: stage, acting patch, then four corner vertex IDs.
+/// Words per request: stage, acting patch, then four corner vertex IDs.
 public const CAVITY_REQUEST_WORDS: u32 = 6u;
-// Not requested.
+/// Not requested.
 public const CAVITY_NONE: u32 = 0u;
-// Requested and not yet decided.
+/// Requested and not yet decided.
 public const CAVITY_PENDING: u32 = 1u;
-// Won its footprint this round; claim and resolve decide it.
+/// Won its footprint this round; claim and resolve decide it.
 public const CAVITY_WON: u32 = 2u;
-// Selected: its acting patch may edit its footprint this round.
+/// Selected: its acting patch may edit its footprint this round.
 public const CAVITY_SELECTED: u32 = 3u;
-// Shares a corner with a request selected in an earlier round.
+/// Shares a corner with a request selected in an earlier round.
 public const CAVITY_LOST: u32 = 4u;
-// Was selected, but its acting patch had no room for the copies it needed
-// (`topology::cavity_migrate`). Its corners are free again.
+/// Was selected, but its acting patch had no room for the copies it needed
+/// (`topology::cavity_migrate`). Its corners are free again.
 public const CAVITY_FAILED: u32 = 5u;
-// Was selected in an earlier round and carried out. Set it yourself after
-// carrying out a selected request, so that CAVITY_SELECTED only marks this
-// round's selections.
+/// Was selected in an earlier round and carried out. Set it yourself after
+/// carrying out a selected request, so that CAVITY_SELECTED only marks this
+/// round's selections.
 public const CAVITY_DONE: u32 = 6u;
 
-// Words per mesh vertex in the round's vertex records.
+/// Words per mesh vertex in the round's vertex records.
 public const CAVITY_VERTEX_WORDS: u32 = 14u;
-// Offsets within a vertex record, written by `cavity_resolve` and
-// `topology::cavity_migrate`: one more than the acting patch of the
-// selected request using the vertex as a corner, and one more than the
-// acting patch whose cavity faces have the vertex as a corner. 0 when unset.
+/// Offsets within a vertex record, written by `cavity_resolve` and
+/// `topology::cavity_migrate`: one more than the acting patch of the
+/// selected request using the vertex as a corner, and one more than the
+/// acting patch whose cavity faces have the vertex as a corner. 0 when unset.
 public const CAVITY_CORNER: u32 = 12u;
 public const CAVITY_RING: u32 = 13u;
-// Words per patch in the round's patch words.
+/// Words per patch in the round's patch words.
 public const CAVITY_PATCH_WORDS: u32 = 8u;
-// Offsets within a patch's words: the highest bid on the patch; nonzero if
-// the patch's edits this round failed for lack of room; then how many new
-// vertex, edge and face copies they need.
-public const CAVITY_LOCK_WORD: u32 = 0u;
+// Highest bid on the patch this round.
+private const CAVITY_LOCK_WORD: u32 = 0u;
+/// Nonzero if the patch's edits this round failed for lack of room.
 public const CAVITY_FAILED_WORD: u32 = 1u;
+/// First of three counts of new vertex, edge and face copies needed.
 public const CAVITY_NEW_WORDS: u32 = 2u;
-// Nonzero if the patch owns a corner of a request selected this round.
-// Set by `cavity_resolve`.
+/// Nonzero if the patch owns a corner of a request selected this round.
+/// Set by `cavity_resolve`.
 public const CAVITY_RING_WORD: u32 = 5u;
-// Nonzero if the patch is the acting patch of a request selected this
-// round. Set by `cavity_resolve`.
+/// Nonzero if the patch is the acting patch of a request selected this
+/// round. Set by `cavity_resolve`.
 public const CAVITY_ACTING_WORD: u32 = 6u;
-// Nonzero if the patch is an acting patch, or owns a face, edge or vertex
-// of a selected request's cavity faces: the only patches that
-// `topology::cavity_migrate` changes this round. Set by `cavity_resolve`
-// and `cavity_ring`.
+/// Nonzero if the patch is an acting patch, or owns a face, edge or vertex
+/// of a selected request's cavity faces: the only patches that
+/// `topology::cavity_migrate` changes this round. Set by `cavity_resolve`
+/// and `cavity_ring`.
 public const CAVITY_INVOLVED_WORD: u32 = 7u;
 // Owners counted around one vertex; a vertex with more is left out of
 // choosing acting patches.
@@ -132,10 +132,10 @@ struct RoundParams {
     patch_grid: vec2<u32>,
 }
 
-// Words of the plan buffer: the number of pending requests, then from
-// CAVITY_PLAN_FLAT and CAVITY_PLAN_PATCHES, the three workgroup counts of an
-// indirect dispatch for one invocation per request and for one workgroup
-// per patch.
+/// Words of the plan buffer: the number of pending requests, then from
+/// CAVITY_PLAN_FLAT and CAVITY_PLAN_PATCHES, the three workgroup counts of an
+/// indirect dispatch for one invocation per request and for one workgroup
+/// per patch.
 public const CAVITY_PLAN_WORDS: u32 = 12u;
 public const CAVITY_PLAN_PENDING: u32 = 0u;
 public const CAVITY_PLAN_FLAT: u32 = 4u;
@@ -210,7 +210,7 @@ fn count_leader(v: u32, tag: u32) {
     atomicStore(&vertex_records[record_word(v, OVERFLOW)], 1u);
 }
 
-// Stage 1 for patch `r`, from a workgroup of PATCH_LANES invocations.
+/// Stage 1 for patch `r`, from a workgroup of PATCH_LANES invocations.
 public fn cavity_lead(lane: u32, r: PatchRecord) {
     let faces = slot_end(r, FACE);
     for (var f = lane; f < faces; f += PATCH_LANES) {
@@ -255,7 +255,7 @@ fn endpoint_actor(c: vec4<u32>) -> u32 {
 // the patch owning the most faces, summed over the corners' stars, the
 // lower ID on ties. Stars with more than LEADER_SLOTS owners are left out;
 // if all four are, the owner of a or b that owns more corners.
-public fn cavity_actor(c: vec4<u32>) -> u32 {
+private fn cavity_actor(c: vec4<u32>) -> u32 {
     var best = INVALID;
     var best_score = 0u;
     for (var i = 0u; i < 4u; i++) {
@@ -277,7 +277,7 @@ public fn cavity_actor(c: vec4<u32>) -> u32 {
     return best;
 }
 
-// Stage 2 for request `request`; skip requests at or above request_count.
+/// Stage 2 for request `request`; skip requests at or above request_count.
 public fn cavity_bid(request: u32) {
     let at = stage_word(request);
     if (requests[at] != CAVITY_PENDING) { return; }
@@ -348,17 +348,17 @@ fn relay(lane: u32, r: PatchRecord, forward: bool) {
     }
 }
 
-// Stage 3 for patch `r`, from a workgroup of PATCH_LANES invocations.
+/// Stage 3 for patch `r`, from a workgroup of PATCH_LANES invocations.
 public fn cavity_relay_forward(lane: u32, r: PatchRecord) {
     relay(lane, r, true);
 }
 
-// Stage 4 for patch `r`, from a workgroup of PATCH_LANES invocations.
+/// Stage 4 for patch `r`, from a workgroup of PATCH_LANES invocations.
 public fn cavity_relay_back(lane: u32, r: PatchRecord) {
     relay(lane, r, false);
 }
 
-// Stage 5 for request `request`.
+/// Stage 5 for request `request`.
 public fn cavity_check(request: u32) {
     let at = stage_word(request);
     if (requests[at] != CAVITY_PENDING) { return; }
@@ -373,7 +373,7 @@ public fn cavity_check(request: u32) {
     requests[at] = CAVITY_WON;
 }
 
-// Stage 6a for request `request`.
+/// Stage 6a for request `request`.
 public fn cavity_claim(request: u32) {
     if (requests[stage_word(request)] != CAVITY_WON) { return; }
     let c = corners(request);
@@ -382,7 +382,7 @@ public fn cavity_claim(request: u32) {
     }
 }
 
-// Stage 6b for request `request`.
+/// Stage 6b for request `request`.
 public fn cavity_resolve(request: u32) {
     let at = stage_word(request);
     if (requests[at] != CAVITY_WON) { return; }
@@ -409,9 +409,9 @@ public fn cavity_resolve(request: u32) {
     atomicStore(&patch_words[CAVITY_PATCH_WORDS * actor + CAVITY_INVOLVED_WORD], 1u);
 }
 
-// After `cavity_preflight` from `topology::cavity_migrate`, for request
-// `request`: a selected request whose acting patch failed becomes
-// CAVITY_FAILED and frees its corners.
+/// After `cavity_preflight` from `topology::cavity_migrate`, for request
+/// `request`: a selected request whose acting patch failed becomes
+/// CAVITY_FAILED and frees its corners.
 public fn cavity_conclude(request: u32) {
     let at = stage_word(request);
     if (requests[at] != CAVITY_SELECTED) { return; }
@@ -429,10 +429,10 @@ public fn cavity_conclude(request: u32) {
     }
 }
 
-// Before a round's first stage, from a single invocation: writes the
-// round's indirect dispatch sizes into the plan buffer, the full grids
-// while any request is pending and zero workgroups otherwise. Record every
-// stage of the round, migration included, with these sizes.
+/// Before a round's first stage, from a single invocation: writes the
+/// round's indirect dispatch sizes into the plan buffer, the full grids
+/// while any request is pending and zero workgroups otherwise. Record every
+/// stage of the round, migration included, with these sizes.
 public fn cavity_plan() {
     let busy = atomicLoad(&plan[CAVITY_PLAN_PENDING]) != 0u;
 
@@ -455,7 +455,7 @@ public fn cavity_plan() {
     atomicStore(&plan[CAVITY_PLAN_PATCHES + 2u], 1u);
 }
 
-// Returns the number of requests, for skipping spare invocations.
+/// Returns the number of requests, for skipping spare invocations.
 public fn cavity_request_count() -> u32 {
     return round_params.request_count;
 }

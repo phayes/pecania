@@ -1,9 +1,9 @@
-// One linear workgroup per mesh, all lanes. Order these dispatches
-// around capture_surface. All bound arrays are disjoint. The matching
-// validated topology must stay fixed through gather_surface.
-// REFIT callers retain the same descriptors, items and branch plan
-// across captures without external writes. Shaders can check ranges
-// and revisions but cannot detect a substituted buffer.
+//! One linear workgroup per mesh, all lanes. Order these dispatches
+//! around capture_surface. All bound arrays are disjoint. The matching
+//! validated topology must stay fixed through gather_surface.
+//! REFIT callers retain the same descriptors, items and branch plan
+//! across captures without external writes. Shaders can check ranges
+//! and revisions but cannot detect a substituted buffer.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
@@ -20,12 +20,12 @@ import super::prepared::{
     PreparedDesc, FaceFeatures, SNAPSHOT, FEATURES, INDEX, REFIT, EXHAUSTED, projection_bounds,
 };
 
-public alias DescriptorsOut = ptr<storage, array<PreparedDesc>, read_write>;
-public alias Items = ptr<storage, array<BvhItem>, read>;
-public alias Branches = ptr<storage, array<BvhBranch>, read>;
+private alias DescriptorsOut = ptr<storage, array<PreparedDesc>, read_write>;
+private alias Items = ptr<storage, array<BvhItem>, read>;
+private alias Branches = ptr<storage, array<BvhBranch>, read>;
 
-// Reserve disjoint intervals across meshes. Items and nodes use the
-// same offset in different arrays. Features use the original face base.
+/// Reserve disjoint intervals across meshes. Items and nodes use the
+/// same offset in different arrays. Features use the original face base.
 public struct Reservation {
     offset: u32,
     capacity: u32,
@@ -36,7 +36,7 @@ const CAPTURING = 0x80000000u;
 const PLANNING = 0x80000001u;
 const FITTING = 0x80000002u;
 
-// First dispatch, including retries. Descriptors initially zero.
+/// First dispatch, including retries. Descriptors initially zero.
 public fn begin_snapshot(m: u32, out: DescriptorsOut, ctx: WorkgroupContext) {
     if ctx.index != 0u || m >= arrayLength(out) { return; }
     var d: PreparedDesc;
@@ -57,8 +57,8 @@ public fn begin_snapshot(m: u32, out: DescriptorsOut, ctx: WorkgroupContext) {
     (*out)[m] = d;
 }
 
-// After capture_surface. Needs one free scratch word per lane for
-// counting and optional compaction. Never compact face IDs.
+/// After capture_surface. Needs one free scratch word per lane for
+/// counting and optional compaction. Never compact face IDs.
 public fn gather_surface(mesh: MeshWords, m: u32, reports: SurfaceReports, triangles: Surface,
     reservations: ptr<storage, array<Reservation>, read>,
     features: ptr<storage, array<FaceFeatures>, read_write>,
@@ -167,8 +167,8 @@ fn fits(d: PreparedDesc, items: u32, plan: u32) -> bool {
         && attribute_rows_fit(d.tree.offset,bvh_node_count(d.tree.count),plan);
 }
 
-// The plan and every refit run as distinct dispatches. Its parent
-// words and split words have different writers within the group.
+/// The plan and every refit run as distinct dispatches. Its parent
+/// words and split words have different writers within the group.
 public fn plan_surface(m: u32, items: Items,
     plan: ptr<storage, array<BvhBranch>, read_write>, out: DescriptorsOut, ctx: WorkgroupContext) {
     var d: PreparedDesc;
@@ -189,8 +189,8 @@ public fn plan_surface(m: u32, items: Items,
     if ctx.index == 0u && m < arrayLength(out) { (*out)[m] = d; }
 }
 
-// All keys equal. Schedule level zero even for a singleton and stop
-// after ceil(log2(maximum leaf capacity)) levels. Completed meshes idle.
+/// All keys equal. Schedule level zero even for a singleton and stop
+/// after ceil(log2(maximum leaf capacity)) levels. Completed meshes idle.
 public fn fit_surface(m: u32, level: u32, items: Items, plan: Branches,
     nodes: ptr<storage, array<BvhNode>, read_write>, out: DescriptorsOut, ctx: WorkgroupContext) {
     var d: PreparedDesc;

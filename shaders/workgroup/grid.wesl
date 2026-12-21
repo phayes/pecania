@@ -1,6 +1,6 @@
-// Exact local tests on a caller-chosen integer projection. Use one
-// consistent grid for the mesh. Nibe's grid predicates require every
-// coordinate difference to fit a signed 32-bit integer in both directions.
+//! Exact local tests on a caller-chosen integer projection. Use one
+//! consistent grid for the mesh. Nibe's grid predicates require every
+//! coordinate difference to fit a signed 32-bit integer in both directions.
 import nibe_gpu::geom::predicates::{orient2d_grid, incircle_grid};
 import nibe_gpu::math::integer::wide::{I64, sub_i64, mul_wide_i32};
 
@@ -11,15 +11,15 @@ public fn grid_span_ok(a: vec2i, b: vec2i, c: vec2i, d: vec2i) -> bool {
     return all(vec2u(hi) - vec2u(lo) <= vec2u(0x7fffffffu));
 }
 
-// Signed double area. Requires a successful grid_span_ok check.
-// For a box of side L the magnitude is at most L squared.
+/// Signed double area. Requires a successful grid_span_ok check.
+/// For a box of side L the magnitude is at most L squared.
 public fn area2_grid(a: vec2i, b: vec2i, c: vec2i) -> I64 {
     let u = b - a;
     let v = c - a;
     return sub_i64(mul_wide_i32(u.x, v.y), mul_wide_i32(u.y, v.x));
 }
 
-// Either winding. A point on a side belongs to an edge split.
+/// Either winding. A point on a side belongs to an edge split.
 public fn strictly_inside_grid(a: vec2i, b: vec2i, c: vec2i, p: vec2i) -> bool {
     if !grid_span_ok(a, b, c, p) { return false; }
     let sign_ab = orient2d_grid(a, b, p);
@@ -49,15 +49,15 @@ fn before(p: vec2i, q: vec2i) -> bool {
     return p.x < q.x || (p.x == q.x && p.y < q.y);
 }
 
-// Are a-b-c and b-a-d a strictly convex pair on which a-d-c and
-// d-b-c keep the winding? Return the decisions for invalid input,
-// a nonflippable pair and an already legal diagonal separately.
-// On a circle, prefer the diagonal containing the lexicographically
-// smallest point. This choice is invariant to vertex IDs, rotation of
-// face slots, winding and reversal of the stored edge. Applying the
-// same test to the new diagonal will never immediately undo the flip.
-// Call only on q.ok, then also require the caller's constraint policy
-// and normal flip selection (including the existing-edge test).
+/// Are a-b-c and b-a-d a strictly convex pair on which a-d-c and
+/// d-b-c keep the winding? Return the decisions for invalid input,
+/// a nonflippable pair and an already legal diagonal separately.
+/// On a circle, prefer the diagonal containing the lexicographically
+/// smallest point. This choice is invariant to vertex IDs, rotation of
+/// face slots, winding and reversal of the stored edge. Applying the
+/// same test to the new diagonal will never immediately undo the flip.
+/// Call only on q.ok, then also require the caller's constraint policy
+/// and normal flip selection (including the existing-edge test).
 public fn delaunay_grid(a: vec2i, b: vec2i, c: vec2i, d: vec2i) -> GridFlip {
     if !grid_span_ok(a, b, c, d) { return GridFlip(GRID_SPAN, false); }
     let first = orient2d_grid(a, b, c);
@@ -76,9 +76,9 @@ public fn delaunay_grid(a: vec2i, b: vec2i, c: vec2i, d: vec2i) -> GridFlip {
     return GridFlip(GRID_LEGAL, false);
 }
 
-// Replace b by a in a surviving triangle (b,x,y). A consistently
-// oriented planar input can have either winding. Reject collinearity
-// on both sides of the move. This says nothing about distant geometry.
+/// Replace b by a in a surviving triangle (b,x,y). A consistently
+/// oriented planar input can have either winding. Reject collinearity
+/// on both sides of the move. This says nothing about distant geometry.
 public fn replace_corner_grid(b: vec2i, x: vec2i, y: vec2i, a: vec2i) -> u32 {
     if !grid_span_ok(b, x, y, a) { return GRID_SPAN; }
     let old = orient2d_grid(b, x, y);

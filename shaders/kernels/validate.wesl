@@ -1,8 +1,7 @@
-// Link with mesh_read_only. Dispatch one workgroup per attempted mesh
-// along x. Bind disjoint claim ranges and one 22-word report per group.
-// Every attempted mesh with a slot gets a fresh result even on refusal.
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Link with `mesh_read_only`. Dispatch one workgroup per attempted mesh
+//! along x. Bind disjoint claim ranges and one 22-word report per group.
+//! Every attempted mesh with a slot gets a fresh result even on refusal.
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::validate::{ValidationReport, ValidationState, ValidationRules, validate_mesh_with_rules};
 
 @id(1001) override PILLOW_ALLOWED: bool = true;

@@ -1,6 +1,6 @@
-// Bounded, topology-only legalization of an integer projection.
-// This module has no bindings or entry points. See grid for the local
-// predicates and batch for edits with application-defined transfers.
+//! Bounded, topology-only legalization of an integer projection.
+//! This module has no bindings or entry points. See grid for the local
+//! predicates and batch for edits with application-defined transfers.
 import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
@@ -30,14 +30,17 @@ public const REFUSED_WINDING = 9u;
 public struct LegalizationReport {
     status: u32,
     revision: u32,
-    passes: u32, // passes that changed the mesh
+    /// Passes that changed the mesh.
+    passes: u32,
     flips: u32,
-    saturated: u32, // 1 iff the true total exceeded u32::MAX
-    remaining: u32, // unlocked requests on the final topology
+    /// Set to 1 when the true total exceeds `0xffffffff`.
+    saturated: u32,
+    /// Unlocked requests on the final topology.
+    remaining: u32,
 }
 
-// The revision, totals and final scan are meaningful for these statuses.
-// A blocked edit may include progress made before it stalled.
+/// The revision, totals and final scan are meaningful for these statuses.
+/// A blocked edit may include progress made before it stalled.
 public fn legalization_committed(status: u32) -> bool {
     return status == GRID_CONVERGED || status == GRID_BUDGET || status == GRID_BLOCKED;
 }
@@ -54,8 +57,8 @@ struct Projection {
     pending: atomic<u32>,
 }
 
-// One instance per workgroup. All phases reset their own state.
-// Reuse it after the collective returns, including after a refusal.
+/// One instance per workgroup. All phases reset their own state.
+/// Reuse it after the collective returns, including after a refusal.
 public struct GridState {
     projection: Projection,
     validation: ValidationState,
@@ -128,18 +131,18 @@ fn remaining(
     return workgroupUniformLoad(&(*bounds).pending);
 }
 
-// Every lane calls with the same arguments except for its unchanged
-// entry-point context. One workgroup owns this mesh. The caller checks
-// disjoint layout ranges and supplies a planar embedding, one point per
-// live vertex and one flag per live edge. Nonzero flags preserve edges.
-// Use the ordinary flip claim and edit ranges. No Nibe arena allocations.
-//
-// Order prior storage writes before entry. Every lane gets the same
-// report. Orders writes to topology and scratch before returning.
-// Refusals leave topology untouched. Ignore scratch on every outcome.
-// Zero budget counts requests without editing. A changed mesh advances
-// its revision once per call, even on budget exhaustion or blockage.
-// Invalidate caches before the revision wraps.
+/// Every lane calls with the same arguments except for its unchanged
+/// entry-point context. One workgroup owns this mesh. The caller checks
+/// disjoint layout ranges and supplies a planar embedding, one point per
+/// live vertex and one flag per live edge. Nonzero flags preserve edges.
+/// Use the ordinary flip claim and edit ranges. No Nibe arena allocations.
+///
+/// Order prior storage writes before entry. Every lane gets the same
+/// report. Orders writes to topology and scratch before returning.
+/// Refusals leave topology untouched. Ignore scratch on every outcome.
+/// Zero budget counts requests without editing. A changed mesh advances
+/// its revision once per call, even on budget exhaustion or blockage.
+/// Invalidate caches before the revision wraps.
 public fn legalize_mesh(
     mesh: MeshWords, claims: ClaimWords, edits: EditWords,
     points: Points, protected_edges: ProtectedEdges,

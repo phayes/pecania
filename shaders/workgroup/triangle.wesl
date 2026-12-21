@@ -1,10 +1,10 @@
-// A common scale and area test for cotangents and endpoint placement.
-// Requires finite inputs and finite edge differences. The edge vectors
-// are divided by unit, the area vector by unit squared. unit == 0 means
-// the scale or the shortest relative altitude failed the test.
+//! A common scale and area test for cotangents and endpoint placement.
+//! Requires finite inputs and finite edge differences. The edge vectors
+//! are divided by unit, the area vector by unit squared. unit == 0 means
+//! the scale or the shortest relative altitude failed the test.
 import nibe_gpu::geom::triangle::triangle_area_vector;
 
-// Use before subtracting corners, including for non-finite input.
+/// Use before subtracting corners, including for non-finite input.
 public fn point_supported(p: vec3f) -> bool {
     let bits = bitcast<vec3u>(p) & vec3u(0x7fffffffu);
     return all(bits <= vec3u(0x4e800000u)); // 2^30
@@ -56,8 +56,8 @@ fn area_uncertainty(t: TriangleFrame) -> f32 {
     return longest * (1.0 / 1048576.0);
 }
 
-// Reject an unresolved triangle or a turn too close to 90 degrees to
-// distinguish reliably. Scales may differ between the two frames.
+/// Reject an unresolved triangle or a turn too close to 90 degrees to
+/// distinguish reliably. Scales may differ between the two frames.
 public fn orientation_agrees(a: TriangleFrame, b: TriangleFrame) -> bool {
     if a.unit == 0.0 || b.unit == 0.0 { return false; }
     let ea = area_uncertainty(a);

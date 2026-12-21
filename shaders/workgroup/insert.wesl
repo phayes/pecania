@@ -1,12 +1,12 @@
-// Strictly interior face insertion. First validate the mesh and evaluate
-// every request against the same live counts. Check the local offer,
-// locks and application geometry before calling reserve_growth with
-// INSERT_COST. At most one request may win per face.
-//
-// For each admitted rank initialize fresh rows, attributes and provenance.
-// After storageBarrier(), commit the same face/rank pairs, finish updating
-// attributes and publish the counts. A rank must come from this mesh's
-// successful plan. No lane may abandon a winner midway through the edit.
+//! Strictly interior face insertion. First validate the mesh and evaluate
+//! every request against the same live counts. Check the local offer,
+//! locks and application geometry before calling reserve_growth with
+//! INSERT_COST. At most one request may win per face.
+//!
+//! For each admitted rank initialize fresh rows, attributes and provenance.
+//! After storageBarrier(), commit the same face/rank pairs, finish updating
+//! attributes and publish the counts. A rank must come from this mesh's
+//! successful plan. No lane may abandon a winner midway through the edit.
 import super::layout::{
     MeshWords, MeshDesc, face_edges, packed_edge,
     pack_face_edge, packed_reversed,
@@ -21,22 +21,22 @@ public import super::grid::strictly_inside_grid;
 
 public const INSERT_COST = GrowthRows(1u, 3u, 2u);
 
-// A spoke changes incidence at each old vertex. The original boundary
-// edges are retained, including their endpoint locks and discontinuities.
+/// A spoke changes incidence at each old vertex. The original boundary
+/// edges are retained, including their endpoint locks and discontinuities.
 public fn insert_allowed(locked_face: bool, locked_vertices: vec3<bool>) -> bool {
     return !locked_face && !any(locked_vertices);
 }
 
-// A valid insertion offer owns exactly the three directed EF slots
-// in its snapshot. Adjacent insertions therefore need no claims.
+/// A valid insertion offer owns exactly the three directed EF slots
+/// in its snapshot. Adjacent insertions therefore need no claims.
 public alias InsertOffer = FaceSnapshot;
 
 public fn insert_offer(mesh: MeshWords, d: MeshDesc, face: u32) -> InsertOffer {
     return checked_face(mesh, d, face);
 }
 
-// All IDs local. faces[0] reuses the parent. Spoke i runs from the
-// new vertex to old vertex i. Child i starts on original side i.
+/// All IDs local. faces[0] reuses the parent. Spoke i runs from the
+/// new vertex to old vertex i. Child i starts on original side i.
 public struct InsertDelta {
     vertex: u32,
     spokes: vec3u,
@@ -60,8 +60,8 @@ fn child(outer: u32, delta: InsertDelta, i: u32) -> vec3u {
     return vec3(outer, pack_face_edge(delta.spokes[next], true), pack_face_edge(delta.spokes[i], false));
 }
 
-// Per winner. Only new rows are written. Use the offer for the same
-// face and snapshot that supplied the eligibility flag.
+/// Per winner. Only new rows are written. Use the offer for the same
+/// face and snapshot that supplied the eligibility flag.
 @if(!mesh_read_only)
 public fn insert_initialize(mesh: MeshWords, d: MeshDesc, site: InsertOffer, rank: u32) {
     if !site.ok || site.face >= d.face_count || !rank_fits(d, rank) { return; }
@@ -77,9 +77,9 @@ public fn insert_initialize(mesh: MeshWords, d: MeshDesc, site: InsertOffer, ran
     set_vertex_edge(mesh, d, delta.vertex, pack_face_edge(delta.spokes.x, false));
 }
 
-// Per winner, after initialization and a storage barrier. No old vertex
-// changes its seed. Only the caller's FE row and the two EF words proved
-// to belong to this face can move. Do not load the opposite EF words.
+/// Per winner, after initialization and a storage barrier. No old vertex
+/// changes its seed. Only the caller's FE row and the two EF words proved
+/// to belong to this face can move. Do not load the opposite EF words.
 @if(!mesh_read_only)
 public fn insert_commit(mesh: MeshWords, d: MeshDesc, face: u32, rank: u32) {
     if face >= d.face_count || !rank_fits(d, rank) { return; }

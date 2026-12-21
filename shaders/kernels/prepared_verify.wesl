@@ -1,5 +1,9 @@
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Check connectivity and geometry after splitting faces.
+//! With `indexed_verify`, bind BVH nodes and source triangles at 4 and 5.
+//! With `reuse_contacts`, bind solid reports, source triangles and face
+//! features at 4, 5 and 6. The three arrays must describe the same snapshot.
+
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::prepared::PreparedDesc;
 import super::super::workgroup::corefine::RefinementReport;
 import super::super::workgroup::split_face::FaceSplit;

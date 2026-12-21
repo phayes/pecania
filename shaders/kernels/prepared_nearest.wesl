@@ -1,6 +1,5 @@
-// One lane per point. See docs/prepared_geometry.md.
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! One lane per point. See [prepared geometry](../../docs/prepared_geometry.md).
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::prepared::PreparedDesc;
 import super::super::workgroup::prepared::{PointJob, QueryHit, nearest};
 import super::super::workgroup::source::SourceTriangle;

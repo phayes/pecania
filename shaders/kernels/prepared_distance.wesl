@@ -1,5 +1,6 @@
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Compute signed distance to a prepared solid, one lane per query.
+
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::prepared::PreparedDesc;
 import super::super::workgroup::source::SourceTriangle;
 import super::super::workgroup::solid::SolidReport;

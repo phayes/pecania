@@ -1,8 +1,8 @@
-// Fixed-endpoint simplification of a strictly validated triangle surface.
-// One workgroup per mesh. Each collective is a separate ordered dispatch.
-// The caller owns all storage and must check that mesh ranges, workspace
-// ranges and attribute ranges are disjoint across meshes. Never interleave
-// other writes with a run. See docs/surface_simplification.md.
+//! Fixed-endpoint simplification of a strictly validated triangle surface.
+//! One workgroup per mesh. Each collective is a separate ordered dispatch.
+//! The caller owns all storage and must check that mesh ranges, workspace
+//! ranges and attribute ranges are disjoint across meshes. Never interleave
+//! other writes with a run. See [surface simplification](../../docs/surface_simplification.md).
 import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_max_missing;
@@ -37,15 +37,15 @@ import super::endpoint::{
 };
 import super::validate::{ValidationReport, VALIDATION_OK, VALIDATION_SCRATCH, FAULT_KINDS};
 
-// Store one per face slot. UVs are in triangle corner order. The
-// application chooses the original face tag. Each survivor keeps its tag.
+/// Store one per face slot. UVs are in triangle corner order. The
+/// application chooses the original face tag. Each survivor keeps its tag.
 public struct Face {
     uv: array<vec2f,3>,
     material: u32,
     original: u32,
 }
 
-// One row per vertex slot. original is the source mesh-local vertex ID.
+/// One row per vertex slot. original is the source mesh-local vertex ID.
 public struct Vertex {
     q: Cluster,
     original: u32,
@@ -53,8 +53,8 @@ public struct Vertex {
     uv: vec2f,
 }
 
-// Construct a fresh request per run. status, revision, steps, faces,
-// offered and won are updated in place. Steps count accepted edits.
+/// Construct a fresh request per run. status, revision, steps, faces,
+/// offered and won are updated in place. Steps count accepted edits.
 public struct Job {
     goal: u32,
     limit: u32,
@@ -88,10 +88,10 @@ public const EXHAUSTED = 8u;
 public const PINNED = 1u;
 public const SEAM = 2u;
 
-// The face target is an upper bound. The edit limit also bounds the
-// number of dispatches needed after initialization, including a final
-// unsuccessful search. Give a fresh request the current topology revision.
-// An active job at revision INVALID stops with STALE before any new edit.
+/// The face target is an upper bound. The edit limit also bounds the
+/// number of dispatches needed after initialization, including a final
+/// unsuccessful search. Give a fresh request the current topology revision.
+/// An active job at revision INVALID stops with STALE before any new edit.
 public fn simplification(goal: u32, limit: u32, weight: f32, revision: u32) -> Job {
     var job: Job;
     job.goal = goal;
@@ -102,16 +102,16 @@ public fn simplification(goal: u32, limit: u32, weight: f32, revision: u32) -> J
     return job;
 }
 
-// Temporary words needed for concurrent rounds on an eligible initial
-// mesh. Use disjoint ranges per mesh. INVALID means unsupported counts.
+/// Temporary words needed for concurrent rounds on an eligible initial
+/// mesh. Use disjoint ranges per mesh. INVALID means unsupported counts.
 public fn simplification_words(d: MeshDesc) -> u32 {
     if d.vertex_count > MAX_SAMPLES || d.face_count > MAX_SAMPLES / 3u
         || d.edge_count > MAX_SAMPLES { return INVALID; }
     return 3u*d.vertex_count + 8u*d.edge_count + 2u*d.face_count;
 }
 
-// Configure concurrent rounds. A positive cap limits edits per round.
-// INVALID admits all compatible winners within the job's two budgets.
+/// Configure concurrent rounds. A positive cap limits edits per round.
+/// INVALID admits all compatible winners within the job's two budgets.
 public fn concurrent(job: Job, base: u32, words: u32, cap: u32) -> Job {
     var out = job;
     out.base = base;
@@ -128,8 +128,8 @@ public fn simplified(job: Job) -> bool {
     return usable(job.status);
 }
 
-// Terminal slot published by the Rust pass. Use jobs directly for
-// custom schedules that manage their own position publication.
+/// Terminal slot published by the Rust pass. Use jobs directly for
+/// custom schedules that manage their own position publication.
 public struct SimplificationReport {
     stop: u32,
     faces: u32,
@@ -137,7 +137,7 @@ public struct SimplificationReport {
     positions: VertexReport,
 }
 
-// Check the live output descriptor and position stamp for this mesh.
+/// Check the live output descriptor and position stamp for this mesh.
 public fn simplification_matches(d: MeshDesc, p: VertexReport, r: SimplificationReport) -> bool {
     return usable(r.stop) && r.faces == d.face_count
         && d.vertex_count <= MAX_SAMPLES && r.edits <= MAX_SAMPLES - d.vertex_count
@@ -193,11 +193,11 @@ fn progress(job: Job) -> u32 {
     return select(ACTIVE, BUDGET, job.steps >= job.limit);
 }
 
-// Consume a fresh request from jobs[m] and the current strict validation
-// result for the same mesh. Supply positions with a scalar in w, one u32
-// pin per vertex, and one material and three UVs per face. Nonzero pins
-// prevent removal. Faces and vertices must be the same buffers in all
-// rounds. history_rows is the bound length in vec4u, one per vertex slot.
+/// Consume a fresh request from jobs[m] and the current strict validation
+/// result for the same mesh. Supply positions with a scalar in w, one u32
+/// pin per vertex, and one material and three UVs per face. Nonzero pins
+/// prevent removal. Faces and vertices must be the same buffers in all
+/// rounds. history_rows is the bound length in vec4u, one per vertex slot.
 public fn start_simplification(
     mesh: MeshWords, points: Points, pins: Pins, faces: Faces,
     vertices: Vertices, jobs: Jobs, validation: ValidationReport, history_rows: u32,
@@ -252,8 +252,8 @@ public fn start_simplification(
 // sample. Distinct live IDs make the all-ones sentinel unreachable.
 const_assert MAX_SAMPLES <= 65536u;
 
-// Per lane on an initialized live snapshot. Check a topologically allowed
-// direction against pins, seams and all surviving triangles of the fan.
+/// Per lane on an initialized live snapshot. Check a topologically allowed
+/// direction against pins, seams and all surviving triangles of the fan.
 public fn simplification_allowed(mesh: MeshWords, vertices: Vertices, d: MeshDesc, q: CollapseOffer) -> bool {
     if q.status != COLLAPSE_ALLOWED || q.removed >= d.vertex_count || q.kept >= d.vertex_count
         || !vertex_rows_fit(d, arrayLength(vertices)) { return false; }
@@ -324,10 +324,10 @@ fn winner(mesh: MeshWords, vertices: Vertices, d: MeshDesc, weight: f32, ctx: Wo
     return vec3u(cost, ids, code);
 }
 
-// Select the cheapest admissible directed collapse and commit at most one.
-// Call after start_simplification, with no intervening writes.
-// history[vertex_base + i] records original removed ID, retained ID,
-// cost bits and published revision. Inactive jobs do nothing.
+/// Select the cheapest admissible directed collapse and commit at most one.
+/// Call after start_simplification, with no intervening writes.
+/// history[vertex_base + i] records original removed ID, retained ID,
+/// cost bits and published revision. Inactive jobs do nothing.
 @if(!mesh_read_only)
 public fn simplify_one(
     mesh: MeshWords, claims: ClaimWords, faces: Faces, vertices: Vertices,
@@ -400,13 +400,13 @@ fn halt(jobs: Jobs, m: u32, condition: bool, status: u32, ctx: WorkgroupContext)
     return stop;
 }
 
-// Select concurrent edits using the range and cap given to concurrent().
-// In each 3V + 8E + 2F range, the first 4E words hold sort keys and
-// permutations, the next E directions then ranks, and the remaining
-// 3V + 3E + 2F the existing batch compaction maps.
-// Call after start_simplification, with no intervening writes.
-// history[vertex_base + i] records original removed ID, retained ID,
-// cost bits and published revision. Inactive jobs do nothing.
+/// Select concurrent edits using the range and cap given to concurrent().
+/// In each 3V + 8E + 2F range, the first 4E words hold sort keys and
+/// permutations, the next E directions then ranks, and the remaining
+/// 3V + 3E + 2F the existing batch compaction maps.
+/// Call after start_simplification, with no intervening writes.
+/// history[vertex_base + i] records original removed ID, retained ID,
+/// cost bits and published revision. Inactive jobs do nothing.
 @if(!mesh_read_only)
 public fn simplify_batch(
     mesh: MeshWords, claims: ClaimWords, faces: Faces, vertices: Vertices,

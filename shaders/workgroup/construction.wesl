@@ -1,5 +1,5 @@
-// Producer reports and publication rules shared by indexed mesh consumers.
-// These records are independent of boundary selection and solid validation.
+//! Producer reports and publication rules shared by indexed mesh consumers.
+//! These records are independent of boundary selection and solid validation.
 import super::pair_job::PairJob;
 
 public const UNION = 1u;

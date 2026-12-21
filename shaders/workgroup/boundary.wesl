@@ -1,6 +1,6 @@
-// One linear workgroup per validated mesh. Use distinct output and
-// temporary storage with one link per vertex slot. Only live rows
-// belonging to a successful report are defined.
+//! One linear workgroup per validated mesh. Use distinct output and
+//! temporary storage with one link per vertex slot. Only live rows
+//! belonging to a successful report are defined.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
@@ -12,8 +12,8 @@ public const BOUNDARY_READY = 1u;
 public const BOUNDARY_REFUSED = 2u;
 public const BOUNDARY_NO_SCRATCH = 3u;
 
-// Mesh-local IDs. Both fields are INVALID off the boundary. Each
-// loop has exactly one start, the lowest vertex ID on the loop.
+/// Mesh-local IDs. Both fields are INVALID off the boundary. Each
+/// loop has exactly one start, the lowest vertex ID on the loop.
 public struct BoundaryLink {
     first: u32,
     next: u32,
@@ -30,8 +30,8 @@ public struct BoundaryReport {
 
 public alias Links = ptr<storage, array<BoundaryLink>, read_write>;
 
-// Compare the report for this mesh in the same allocation. Edits must
-// publish a new revision. Positions do not affect the result.
+/// Compare the report for this mesh in the same allocation. Edits must
+/// publish a new revision. Positions do not affect the result.
 public fn boundaries_current(d: MeshDesc, r: BoundaryReport) -> bool {
     return r.status == BOUNDARY_READY && r.revision == d.revision && r.vertices == d.vertex_count;
 }
@@ -52,10 +52,10 @@ fn double_segments(d: MeshDesc, source: Links, dest: Links, ctx: WorkgroupContex
     storageBarrier();
 }
 
-// All lanes call in uniform control flow with the same bindings, mesh
-// ID and unchanged entry-point context. Requires WORKGROUP_SIZE free
-// ordinary scratch words. The returned report and output links can be
-// consumed by the same group immediately. Never read temporary rows.
+/// All lanes call in uniform control flow with the same bindings, mesh
+/// ID and unchanged entry-point context. Requires WORKGROUP_SIZE free
+/// ordinary scratch words. The returned report and output links can be
+/// consumed by the same group immediately. Never read temporary rows.
 public fn boundary_loops(mesh: MeshWords, m: u32, links: Links, temp: Links,
                          ctx: WorkgroupContext) -> BoundaryReport {
     let checked = mesh_desc_checked_rows(mesh, m);

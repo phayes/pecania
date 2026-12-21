@@ -1,5 +1,5 @@
-// Independent queries on prepared surfaces. Read only immutable rows.
-// Box queries write disjoint ranges, one fixed-size range per job.
+//! Independent queries on prepared surfaces. Read only immutable rows.
+//! Box queries write disjoint ranges, one fixed-size range per job.
 import nibe_gpu::geom::box::{
     Box_3d_f32, box_empty_3d_f32, box_overlaps_3d_f32, box_ray_interval_conservative_3d,
 };
@@ -12,8 +12,8 @@ import super::prepared::{Prepared, PreparedDesc, Nodes, INDEX, prepared_status, 
 import super::source::{Surface, HIT, EMPTY, RESOURCE, BAD_INPUT};
 import super::triangle::point_supported;
 
-// Call after prepared_status(..., INDEX, ...) reports HIT or EMPTY.
-// A singleton has no right child. Bounds include projection roundoff.
+/// Call after prepared_status(..., INDEX, ...) reports HIT or EMPTY.
+/// A singleton has no right child. Bounds include projection roundoff.
 public fn surface_bounds(d: PreparedDesc, nodes: Nodes) -> Box_3d_f32 {
     if d.tree.count == 0u { return box_empty_3d_f32(); }
     let root = (*nodes)[d.tree.offset];
@@ -37,9 +37,9 @@ public struct BoxReport {
     visits: u32,
 }
 
-// Touching counts. Return the full required count on CAPACITY, even
-// with stride zero. Only HIT authorizes reading count entries from
-// ids[slot*stride..]. Ignore any scratch writes on a failed job.
+/// Touching counts. Return the full required count on CAPACITY, even
+/// with stride zero. Only HIT authorizes reading count entries from
+/// ids[slot*stride..]. Ignore any scratch writes on a failed job.
 public fn overlaps(surface: Prepared, triangles: Surface, nodes: Nodes, job: BoxJob,
     indexed: bool, slot: u32, stride: u32, ids: ptr<storage, array<u32>, read_write>) -> BoxReport {
     if job.mesh >= arrayLength(surface) { return BoxReport(RESOURCE,0u,0u,0u); }
@@ -123,9 +123,9 @@ fn ray_supported(job: RayJob) -> bool {
         && all(endpoints < vec2u(0x7f800000u)) && job.t_min <= job.t_max;
 }
 
-// Two-sided picking. Keep the original interval throughout the BVH
-// walk so a rounded hit cannot prune a competing face. Retain the
-// full winning record locally. Do not use this picker for parity.
+/// Two-sided picking. Keep the original interval throughout the BVH
+/// walk so a rounded hit cannot prune a competing face. Retain the
+/// full winning record locally. Do not use this picker for parity.
 public fn raycast(surface: Prepared, triangles: Surface, nodes: Nodes,
                    job: RayJob, indexed: bool) -> RayHit {
     if job.mesh >= arrayLength(surface) { return rejected(RESOURCE,0u); }

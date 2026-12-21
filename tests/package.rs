@@ -50,6 +50,37 @@ fn validate(wgsl: &str) -> naga::Module {
 }
 
 #[test]
+fn morton_bit_spreading_is_private_to_the_encoder() {
+    use wesl::error::{Diagnostic, UsageError};
+    use wesl::syntax::Visibility;
+
+    let mut resolver = wesl::resolver::VirtualResolver::new();
+    resolver.add_module(
+        "pecania::build::morton".parse().unwrap(),
+        pecania::pecania::build::morton::MODULE.source.into(),
+    );
+    resolver.add_module(
+        "package::consumer".parse().unwrap(),
+        "import pecania::build::morton::morton_spread_10;
+         @compute @workgroup_size(1) fn run() { let x = morton_spread_10(3u); }"
+            .into(),
+    );
+    let result = wesl::Compiler::default()
+        .with_resolver(resolver)
+        .compile_module(&"package::consumer".parse().unwrap());
+    let Err(error) = result else {
+        panic!("imported a private helper");
+    };
+    assert!(matches!(
+        *Diagnostic::from(error).error,
+        wesl::Error::UsageError(UsageError::Visibility {
+            decl_vis: Visibility::Private,
+            ..
+        })
+    ));
+}
+
+#[test]
 fn flat_consumer_and_library_share_the_workgroup_size() {
     let module = validate(&link_consumer("flat_consumer"));
     let config = WorkgroupConfig::linear(128);

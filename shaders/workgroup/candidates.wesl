@@ -1,7 +1,7 @@
-// Count, scan and publish the exact-box candidates for B in A-lane order.
-// One linear workgroup per pair. Never apply the self-pair ID filter.
+//! Count, scan and publish the exact-box candidates for B in A-lane order.
+//! One linear workgroup per pair. Never apply the self-pair ID filter.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
-import super::stripe::stripe;
+import super::internal::stripe::stripe;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;

@@ -1,5 +1,5 @@
-// Hermite plane fitting in unit-cell coordinates. The symmetric normal
-// matrix is stored by columns. A zero constructor starts an empty fit.
+//! Hermite plane fitting in unit-cell coordinates. The symmetric normal
+//! matrix is stored by columns. A zero constructor starts an empty fit.
 import super::contours::{Cell,corner,low};
 
 public struct Qef {
@@ -9,8 +9,8 @@ public struct Qef {
     count: u32,
 }
 
-// Supply up to 12 points in [0,1]^3 and finite normals in the field
-// domain. A zero normal (or all subnormal components) contributes nothing.
+/// Supply up to 12 points in [0,1]^3 and finite normals in the field
+/// domain. A zero normal (or all subnormal components) contributes nothing.
 public fn add_plane(q: ptr<function,Qef>, point: vec3f, normal: vec3f) {
     let scale = max(max(abs(normal.x),abs(normal.y)),abs(normal.z));
     if bitcast<u32>(scale) < 0x00800000u || any((bitcast<vec3u>(normal)&vec3u(0x7fffffffu))>=vec3u(0x7f800000u)) { return; }
@@ -31,8 +31,8 @@ fn solve(a: mat3x3f,b: vec3f) -> vec3f {
     return vec3f((b.x-dot(a[0].yz,vec2f(py,pz)))/a[0].x,py,pz);
 }
 
-// Minimize mean squared plane distance plus 0.01 times squared distance
-// to the crossings' centroid. Keep the result 1/1024 inside the cell.
+/// Minimize mean squared plane distance plus 0.01 times squared distance
+/// to the crossings' centroid. Keep the result 1/1024 inside the cell.
 public fn fit(q: Qef) -> vec3f {
     if q.count==0u { return vec3f(0.5); }
     let lo = 1.0/1024.0;
@@ -74,8 +74,8 @@ public fn fit(q: Qef) -> vec3f {
     return best;
 }
 
-// Evaluate the trilinear gradient on a crossing edge. Transverse
-// derivatives interpolate the two parallel differences at its endpoints.
+/// Evaluate the trilinear gradient on a crossing edge. Transverse
+/// derivatives interpolate the two parallel differences at its endpoints.
 public fn dual_vertex(f: Cell,edges: u32) -> vec3f {
     var q: Qef;
     var rest=edges;

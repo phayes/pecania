@@ -1,6 +1,6 @@
-// One workgroup, one pair. Use the fused_boolean WESL feature to
-// bind intermediate arrays read-write throughout the caller's shader.
-// All lanes call each function together on identical arguments.
+//! One workgroup, one pair. Use the fused_boolean WESL feature to
+//! bind intermediate arrays read-write throughout the caller's shader.
+//! All lanes call each function together on identical arguments.
 import workgroup::context::WorkgroupContext;
 import super::prepared::{Prepared,Nodes,FaceFeatures};
 import super::source::Surface;
@@ -19,12 +19,12 @@ import super::construction::{Origins,BooleanReport};
 @if(one_shot)
 import super::construction::{INDEXED,REVERSE_DIFFERENCE,UNION};
 @if(one_shot)
-import super::direct_eligibility::route;
+import super::internal::direct_eligibility::route;
 import super::index_faces::index_selection;
 @if(one_shot)
 import super::corefine::{start as preflight,SPLIT};
 @if(one_shot)
-import super::direct_boundary::construct as construct_boundary;
+import super::internal::direct_boundary::construct as construct_boundary;
 
 public struct Pair {
     cuts: PairReport,
@@ -49,9 +49,9 @@ alias Counts = ptr<storage,array<vec2u>,read_write>;
 // status check. The workgroup context and all writes belong to one pair.
 var<workgroup> result: Result;
 
-// Phase transitions transfer reports by value. Every producer
-// completes its storage writes before the next phase reads them.
-// Never use row contents as authorization after a refusal.
+/// Phase transitions transfer reports by value. Every producer
+/// completes its storage writes before the next phase reads them.
+/// Never use row contents as authorization after a refusal.
 @if(fused_boolean)
 public fn prepare_pair(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Surface,
         features: Features, nodes: Nodes, checks: Solids, limits: PairLimits,
@@ -88,9 +88,9 @@ fn complete_pair(index:u32, count:u32, surfaces:Prepared, triangles:Surface, fea
     return workgroupUniformLoad(&result.pair);
 }
 
-// Restrict this entry point to one materialized output per input pair.
-// The staged XOR convention may need two output slots. Keep the counts
-// and reports authoritative, even on a failed reuse of the same slot.
+/// Restrict this entry point to one materialized output per input pair.
+/// The staged XOR convention may need two output slots. Keep the counts
+/// and reports authoritative, even on a failed reuse of the same slot.
 @if(fused_boolean)
 public fn select_pair(index: u32, count: u32, surfaces: Prepared,
         prior: ClassificationReport, faces: Splits, sides: Sides,
@@ -165,8 +165,8 @@ fn try_fast(index:u32, jobs:Jobs, surfaces:Prepared, triangles:Surface,
         scratch,positions,indices,counts,ctx);
 }
 
-// With weights=false only the indexed mesh is public. Retry from the
-// original cuts on any unsupported or ambiguous boundary.
+/// With weights=false only the indexed mesh is public. Retry from the
+/// original cuts on any unsupported or ambiguous boundary.
 @if(one_shot)
 public fn mesh_boolean_boundary(index:u32,jobs:Jobs,surfaces:Prepared,triangles:Surface,
         features:Features,nodes:Nodes,checks:Solids,limits:PairLimits,
@@ -177,8 +177,8 @@ public fn mesh_boolean_boundary(index:u32,jobs:Jobs,surfaces:Prepared,triangles:
         faces,links,labels,temp,sides,selection,origins,scratch,positions,indices,counts,weights,ctx);
 }
 
-// The only reusable output of this call is the indexed mesh and its
-// donors. No partial refinement or classification leaves the workgroup.
+/// The only reusable output of this call is the indexed mesh and its
+/// donors. No partial refinement or classification leaves the workgroup.
 @if(one_shot)
 public fn mesh_boolean_one(index: u32, jobs: Jobs, surfaces: Prepared, triangles: Surface,
         features: Features, nodes: Nodes, checks: Solids, limits: PairLimits,

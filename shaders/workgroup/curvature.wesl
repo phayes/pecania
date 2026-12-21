@@ -1,6 +1,6 @@
-// Cotangent weights, barycentric areas and vertex curvature on validated
-// topology. One group per mesh. Supply finite positions with finite
-// edge differences and use only rows covered by a matching report.
+//! Cotangent weights, barycentric areas and vertex curvature on validated
+//! topology. One group per mesh. Supply finite positions with finite
+//! edge differences and use only rows covered by a matching report.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::triangle::triangle_frame;
 import nibe_gpu::collectives::reduce::reduce_sum_count_u32;
@@ -28,8 +28,8 @@ public struct CotangentWeight {
     kind: u32,
 }
 
-// Zero is reserved for a failed walk or a broken relation. At the
-// boundary only area, integrated turn (defect) and valence apply.
+/// Zero is reserved for a failed walk or a broken relation. At the
+/// boundary only area, integrated turn (defect) and valence apply.
 public struct VertexCurvature {
     mean_normal: vec3f,
     area: f32,
@@ -47,9 +47,9 @@ public struct CurvatureReport {
     undefined_vertices: u32,
 }
 
-public alias Corners = ptr<storage, array<vec4f>, read_write>;
-public alias Weights = ptr<storage, array<CotangentWeight>, read_write>;
-public alias Values = ptr<storage, array<VertexCurvature>, read_write>;
+private alias Corners = ptr<storage, array<vec4f>, read_write>;
+private alias Weights = ptr<storage, array<CotangentWeight>, read_write>;
+private alias Values = ptr<storage, array<VertexCurvature>, read_write>;
 
 public fn curvature_matches(d: MeshDesc, p: VertexReport, r: CurvatureReport) -> bool {
     return positions_ready(d, p) && positions_ready(d, r.source)
@@ -60,7 +60,7 @@ public fn curvature_matches(d: MeshDesc, p: VertexReport, r: CurvatureReport) ->
 // One local measurement in face order. The first three components
 // are cotangents, the fourth is triangle area. Zero area means all
 // three corners are unusable. A valid right angle has zero cotangent.
-public fn triangle_cotangents(a: vec3f, b: vec3f, c: vec3f) -> vec4f {
+private fn triangle_cotangents(a: vec3f, b: vec3f, c: vec3f) -> vec4f {
     let t = triangle_frame(a, b, c);
     if t.unit == 0.0 { return vec4f(); }
     let twice = sqrt(dot(t.area, t.area));
@@ -71,7 +71,7 @@ public fn triangle_cotangents(a: vec3f, b: vec3f, c: vec3f) -> vec4f {
 // After measuring all faces, read the cotangent at the corner
 // opposite this edge in each incident triangle. Preserve the sign.
 // A zero kind indicates a bad relation. No barrier in this function.
-public fn cotangent_weight(mesh: MeshWords, d: MeshDesc, faces: Corners, e: u32) -> CotangentWeight {
+private fn cotangent_weight(mesh: MeshWords, d: MeshDesc, faces: Corners, e: u32) -> CotangentWeight {
     if e >= d.edge_count { return CotangentWeight(); }
     let pair = edge_faces(mesh, d, e);
     var sum = 0.0;
@@ -119,7 +119,7 @@ fn defect(angles: U64, border: bool) -> f32 {
 // One lane visits a vertex using completed face measurements and
 // weights. Use one third of each incident area. The outward mean
 // curvature normal is half the negative cotangent Laplacian.
-public fn curvature_vertex(mesh: MeshWords, d: MeshDesc, source: Positions,
+private fn curvature_vertex(mesh: MeshWords, d: MeshDesc, source: Positions,
                            faces: Corners, weights: Weights, v: u32, limit: u32) -> VertexCurvature {
     if v >= d.vertex_count { return VertexCurvature(); }
     let p = (*source)[d.vertex_base + v].xyz;
@@ -174,9 +174,9 @@ public fn curvature_vertex(mesh: MeshWords, d: MeshDesc, source: Positions,
     return value;
 }
 
-// All lanes of one group per mesh, with two ordinary scratch words
-// per lane. Supply disjoint arrays for the three domains. The rows
-// are visible on return. Only successful reports permit reads.
+/// All lanes of one group per mesh, with two ordinary scratch words
+/// per lane. Supply disjoint arrays for the three domains. The rows
+/// are visible on return. Only successful reports permit reads.
 public fn measure_curvature(mesh: MeshWords, m: u32, source: Positions, reports: Reports,
                            limit: u32, faces: Corners, weights: Weights, values: Values,
                            ctx: WorkgroupContext) -> CurvatureReport {

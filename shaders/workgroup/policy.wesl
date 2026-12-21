@@ -1,16 +1,16 @@
-// Application attributes and constraints on checked offers.
-// These are value functions. The caller supplies the storage, formats,
-// seam comparisons and lock bits. Use a checked descriptor, q.ok and
-// arrays checked for the full capacity at the strides below.
+//! Application attributes and constraints on checked offers.
+//! These are value functions. The caller supplies the storage, formats,
+//! seam comparisons and lock bits. Use a checked descriptor, q.ok and
+//! arrays checked for the full capacity at the strides below.
 import super::layout::{MeshDesc, MeshWords, INVALID};
 import super::collapse::{CollapseOffer, COLLAPSE_ALLOWED};
 import super::query::{VertexFan, VERTEX_FAN_WALKING, face_corners};
 import super::quad::Quad;
 
-// Absolute indices into the caller's vertex, edge and face arrays.
-// A flip removes the diagonal, changes the incidence of all four
-// vertices (a,b,c,d), and rewrites both faces (first,second). It keeps
-// all four outer edges, including any constraints on their endpoints.
+/// Absolute indices into the caller's vertex, edge and face arrays.
+/// A flip removes the diagonal, changes the incidence of all four
+/// vertices (a,b,c,d), and rewrites both faces (first,second). It keeps
+/// all four outer edges, including any constraints on their endpoints.
 public struct FlipRows {
     diagonal: u32,
     vertices: vec4u,
@@ -25,11 +25,11 @@ public fn flip_rows(desc: MeshDesc, q: Quad) -> FlipRows {
     );
 }
 
-// Slot numbers in the old corner array, three consecutive entries per
-// face. a and b each name the same vertex on both sides, in first,
-// second order. Compare both pairs for a seam. first and second give
-// the source indices in new winding order. Snapshot the values before
-// writing either destination. Use this map only for continuous data.
+/// Slot numbers in the old corner array, three consecutive entries per
+/// face. a and b each name the same vertex on both sides, in first,
+/// second order. Compare both pairs for a seam. first and second give
+/// the source indices in new winding order. Snapshot the values before
+/// writing either destination. Use this map only for continuous data.
 public struct FlipCorners {
     a: vec2u,
     b: vec2u,
@@ -47,10 +47,10 @@ public fn flip_corners(desc: MeshDesc, q: Quad) -> FlipCorners {
     return FlipCorners(a, b, vec3(a.x, d, c), vec3(d, b.y, c));
 }
 
-// A vertex lock protects incidence. A face lock protects the triangle.
-// A diagonal lock protects the unordered endpoint pair. A discontinuity
-// is an application-defined reason to keep this diagonal, for instance
-// a UV seam, a material boundary or incompatible corner normals.
+/// A vertex lock protects incidence. A face lock protects the triangle.
+/// A diagonal lock protects the unordered endpoint pair. A discontinuity
+/// is an application-defined reason to keep this diagonal, for instance
+/// a UV seam, a material boundary or incompatible corner normals.
 public struct FlipProtection {
     diagonal: bool,
     vertices: vec4<bool>,
@@ -58,16 +58,16 @@ public struct FlipProtection {
     discontinuity: bool,
 }
 
-// Check before requesting the flip. Topology and geometry checks still
-// apply. The result says only whether application constraints allow it.
+/// Check before requesting the flip. Topology and geometry checks still
+/// apply. The result says only whether application constraints allow it.
 public fn flip_allowed(protection: FlipProtection) -> bool {
     return !(protection.diagonal || any(protection.vertices)
         || any(protection.faces) || protection.discontinuity);
 }
 
-// One triangle in the removed endpoint's fan. All indices are local.
-// before and after retain the face's slot order, so 'corner' is the
-// slot whose original vertex is replaced. Ignore after if erased.
+/// One triangle in the removed endpoint's fan. All indices are local.
+/// before and after retain the face's slot order, so 'corner' is the
+/// slot whose original vertex is replaced. Ignore after if erased.
 public struct CollapseWedge {
     ok: bool,
     erased: bool,
@@ -76,9 +76,9 @@ public struct CollapseWedge {
     after: vec3u,
 }
 
-// Pass a step returned by vertex_fan_next around q.removed. The last
-// step of an open fan has an edge but no face (ok = false). Inspect
-// that edge separately when checking locks.
+/// Pass a step returned by vertex_fan_next around q.removed. The last
+/// step of an open fan has an edge but no face (ok = false). Inspect
+/// that edge separately when checking locks.
 public fn collapse_wedge(mesh: MeshWords, d: MeshDesc, q: CollapseOffer, fan: VertexFan) -> CollapseWedge {
     var w: CollapseWedge;
     if q.status != COLLAPSE_ALLOWED || fan.state != VERTEX_FAN_WALKING

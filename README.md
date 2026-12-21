@@ -6,13 +6,15 @@
 
 Pecania is a WESL package for building, querying and editing triangle meshes on the GPU. Import functions from [`pecania::workgroup`](shaders/workgroup) into your own shader, or use the [compute entry points](shaders/kernels). The application owns the buffers and decides when to publish results.
 
+Browse the [WESL reference](docs/src/SUMMARY.md) or [build the book](#build-the-book) locally.
+
 ## Count one mesh per workgroup
 
 Save this as `shaders/count.wesl` in a consumer project. Link with `mesh_read_only = true`. Dispatch one linear workgroup per validated mesh, bind one output record per mesh and reserve two ordinary scratch words per lane.
 
+<!-- ANCHOR: count -->
 ```wesl
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import pecania::workgroup::summary::{SummaryReport, summarize_mesh};
 
 @group(0) @binding(0) var<storage, read_write> results: array<SummaryReport>;
@@ -25,6 +27,7 @@ fn count(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     if ctx.index == 0u { results[group.x] = summary; }
 }
 ```
+<!-- ANCHOR_END: count -->
 
 Every lane participates in the collective. One lane writes the report. Check `summary.status == SUMMARY_READY` before using its counts. The [summary function](shaders/workgroup/summary.wesl) checks descriptor bounds. Validate connectivity separately when accepting external data.
 
@@ -38,12 +41,27 @@ The shaders pass storage pointers to functions. Use the [pinned wgpu and Naga fo
 | --- | --- |
 | Weld vertices | [Exact positions, seam tags and keys](docs/welding.md), [kernel](shaders/kernels/weld.wesl) |
 | Build and check topology | [Packed layout](shaders/workgroup/layout.wesl), [construction](shaders/workgroup/build.wesl), [validation](shaders/workgroup/validate.wesl), [two-mesh test](tests/niffer/flat_build.test.wesl) |
+| Sample a projected mesh | [Integer lattice coverage, single-writer ownership, normalized weights, scalar interpolation and gradients](shaders/geometry/lattice.wesl), [split-square examples](tests/niffer/lattice.test.wesl) |
 | Walk incident elements | [Queries](shaders/workgroup/query.wesl), [boundaries](examples/shaders/workgroup_boundaries.wesl), [components](examples/shaders/workgroup_components.wesl) |
 | Change connectivity | [Flips](examples/shaders/workgroup.wesl), [split and retry](examples/shaders/split.wesl), [contraction](examples/shaders/contract.wesl), [legalization](examples/shaders/workgroup_legalize.wesl) |
 | Process a surface | [Smoothing](examples/shaders/workgroup_smooth.wesl), [curvature](examples/shaders/workgroup_curvature.wesl), [simplification](examples/shaders/workgroup_simplification.wesl), [remeshing](examples/shaders/workgroup_remeshing.wesl) |
 | Query or combine solids | [Prepared geometry](examples/shaders/workgroup_prepared.wesl), [Booleans](docs/mesh_booleans.md), [fused dispatch](docs/boolean_dispatch.md), [field extraction and dual contouring](docs/field_extraction.md), [large grids](docs/field_extraction.md#device-wide-extraction) |
 
 During edits, one workgroup owns each mesh. Give it disjoint topology, claim, edit and attribute ranges. Keep local IDs separate from absolute attribute bases. Order dependent dispatches and compare revisions before reusing a derived result. See [calling conventions](docs/calling.md), [workgroup parallelism](docs/workgroup_parallelism.md) and [the roadmap](ROADMAP.md).
+
+## Build the book
+
+Install the tools once, then regenerate the reference and build from the repository root.
+
+```sh
+cargo install --locked mdbook@0.5.4 rust-script@0.36.0
+rust-script docs/scripts/build_docs.rs
+mdbook build docs
+```
+
+Open `target/book/index.html` or run `mdbook serve docs`. The [generator](docs/scripts/build_docs.rs) reads `//!` module introductions and `///` comments on declarations and fields in `shaders/`. Keep implementation notes in `//` comments.
+
+Use `private` for helpers local to one module. Shared helpers under `workgroup::internal` are omitted from the reference. WESL 0.6.0 requires `public` on declarations shared between modules when linking Pecania as a dependency.
 
 ## Test shaders
 

@@ -1,6 +1,6 @@
 // Prefix allocation must preserve the same row order for all supported
 // Boolean widths, even when most lanes own no rows.
-import pecania::workgroup::stripe::stripe;
+import pecania::workgroup::internal::stripe::stripe;
 import workgroup::context::{WorkgroupContext,WORKGROUP_SIZE};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;

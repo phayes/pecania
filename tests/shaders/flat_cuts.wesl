@@ -1,9 +1,11 @@
 import pecania::workgroup::source::source_triangle;
-import pecania::workgroup::orientation::crosses_probe;
+import pecania::workgroup::internal::orientation::crosses_probe;
 import pecania::workgroup::intersection::triangle_cut;
 import pecania::workgroup::rational::{RationalPoint,rounded_point,ordered_output,projected_turn};
-import pecania::workgroup::split_face::{FaceSplit,turn_grid};
-import pecania::workgroup::arrangement::{TurnGrid,VERTICES,preview_turn};
+import pecania::workgroup::split_face::FaceSplit;
+import pecania::workgroup::internal::splitter::turn_grid;
+import pecania::workgroup::internal::graph::preview_turn;
+import pecania::workgroup::arrangement::{TurnGrid,VERTICES};
 
 struct Job {
     a: array<vec4f,3>,

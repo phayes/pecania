@@ -1,4 +1,4 @@
-// Exact intersection of two independent triangles. See docs/cut_constructions.md.
+//! Exact intersection of two independent triangles. See [cut constructions](../../docs/cut_constructions.md).
 import nibe_gpu::geom::predicates::orient2d_grid;
 import nibe_gpu::geom::predicates::orient3d_grid;
 import nibe_gpu::math::integer::wide::{sign_i128,I128};
@@ -14,18 +14,18 @@ public const CUT_SEGMENT = 3u;
 public const CUT_AREA = 4u;
 public const CUT_UNRESOLVED = 5u;
 
-// Bit i indicates a strictly positive barycentric coordinate. A single
-// bit denotes an original vertex, two an edge, three a face interior.
+/// Bit i indicates a strictly positive barycentric coordinate. A single
+/// bit denotes an original vertex, two an edge, three a face interior.
 public struct CutVertex {
     point: RationalPoint,
     on_a: u32,
     on_b: u32,
-    // Set by the batch pass when source IDs are available.
+    /// Set by the batch pass when source IDs are available.
     key: vec2u,
 }
 
-// Lexicographic order. For a coplanar area use common edge masks to
-// find neighbors along its boundary, not the order in this array.
+/// Lexicographic order. For a coplanar area use common edge masks to
+/// find neighbors along its boundary, not the order in this array.
 public struct TriangleCut {
     vertices: array<CutVertex,6>,
     count: u32,
@@ -158,8 +158,8 @@ fn entering(v: CutVertex, a: vec3i, b: vec3i) -> u32 {
     return select(1u,2u,(before < 0i) == edge_a);
 }
 
-// Choose the same units for every pair whose coordinates will be
-// compared. Units, operand slots and face IDs live with the caller.
+/// Choose the same units for every pair whose coordinates will be
+/// compared. Units, operand slots and face IDs live with the caller.
 public fn triangle_cut(a: SourceTriangle, b: SourceTriangle, units: vec3u) -> TriangleCut {
     let u = grid_face(a,units);
     let v = grid_face(b,units);

@@ -1,7 +1,6 @@
-// Publish only completed jobs. Failed output rows are unspecified. Link
-// with mesh_read_only. The host provisions all arrays for full capacity.
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Publish only completed jobs. Failed output rows are unspecified. Link
+//! with mesh_read_only. The host provisions all arrays for full capacity.
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::layout::{mesh_desc_checked_rows, INVALID, vertex_rows_fit};
 import super::super::workgroup::positions::{
     VertexReport, position_result, POSITIONS_READY, VERTEX_STALE, VERTEX_REFUSED, VERTEX_EXHAUSTED,

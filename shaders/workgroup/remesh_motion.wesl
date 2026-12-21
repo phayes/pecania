@@ -1,6 +1,6 @@
-// Evaluate a private topology trial. Keep the post-edit positions
-// unchanged through every attempt. Never read the output as accepted
-// until the matching report has status ACCEPTED or STATIONARY.
+//! Evaluate a private topology trial. Keep the post-edit positions
+//! unchanged through every attempt. Never read the output as accepted
+//! until the matching report has status ACCEPTED or STATIONARY.
 import workgroup::context::{WorkgroupContext, WORKGROUP_SIZE};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_max_f32, reduce_max_u32, reduce_sum_u32};
@@ -30,11 +30,11 @@ public const DEVIATION = 10u;
 public const LIMIT = 11u;
 public const BAD_TOLERANCE = 12u;
 
-// Evaluation.changed includes Trial.changed and this attempt's motion bit.
+/// Evaluation.changed includes Trial.changed and this attempt's motion bit.
 public const MOTION = 8u;
 
-// 64 bytes per mesh. Distances and displacements use position units.
-// Use only the constructors. The face range belongs to the trial copy.
+/// 64 bytes per mesh. Distances and displacements use position units.
+/// Use only the constructors. The face range belongs to the trial copy.
 public struct Evaluation {
     status: u32,
     attempts: u32,
@@ -56,9 +56,9 @@ public struct Evaluation {
 
 alias Evaluations = ptr<storage, array<Evaluation>, read_write>;
 
-// Prepare from a completed private trial and a successful, immutable
-// capture of the corresponding original surface. Projection alone
-// constrains vertices. Use sampled_trial to test face interiors too.
+/// Prepare from a completed private trial and a successful, immutable
+/// capture of the corresponding original surface. Projection alone
+/// constrains vertices. Use sampled_trial to test face interiors too.
 public fn projected_trial(t: Trial, original: SurfaceReport) -> Evaluation {
     var r: Evaluation;
     r.status = NO_TRIAL;
@@ -77,8 +77,8 @@ public fn projected_trial(t: Trial, original: SurfaceReport) -> Evaluation {
     return r;
 }
 
-// Bound both sides of the all-pairs comparison. Refuse before the first
-// projection if either surface exceeds the caller's sampling budget.
+/// Bound both sides of the all-pairs comparison. Refuse before the first
+/// projection if either surface exceeds the caller's sampling budget.
 public fn sampled_trial(t: Trial, original: SurfaceReport, tolerance: f32, limit: u32) -> Evaluation {
     var r = projected_trial(t,original);
     if r.status != READY { return r; }
@@ -151,9 +151,9 @@ fn check_face(mesh: MeshWords, d: MeshDesc, points: Positions, moved: ValuesOut,
     return true;
 }
 
-// One ordered dispatch per attempt. All lanes, same arguments. Use
-// distinct buffers with capacity for all vertices. Only sampled trials
-// need prepared triangle rows, at the current live face indices.
+/// One ordered dispatch per attempt. All lanes, same arguments. Use
+/// distinct buffers with capacity for all vertices. Only sampled trials
+/// need prepared triangle rows, at the current live face indices.
 public fn relax_trial(mesh: MeshWords, m: u32, points: Positions, pins: Locks, original: Surface,
                       reports: SurfaceReports, moved: ValuesOut, prepared: SurfaceOut,
                       out: Evaluations, ctx: WorkgroupContext) {
@@ -294,8 +294,8 @@ fn sampled_distance(a: Surface, base: u32, count: u32, b: Surface, other: u32,
     return worst;
 }
 
-// Follow every sampled relax_trial with this dispatch. The original
-// and trial ranges can have different bases and numbers of faces.
+/// Follow every sampled relax_trial with this dispatch. The original
+/// and trial ranges can have different bases and numbers of faces.
 public fn assess_trial(m: u32, original: Surface, reports: SurfaceReports, prepared: Surface,
                        out: Evaluations, ctx: WorkgroupContext) {
     if m >= arrayLength(out) { return; }

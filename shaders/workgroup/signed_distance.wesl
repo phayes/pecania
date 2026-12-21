@@ -1,5 +1,5 @@
-// One lane per sample. Use the exact crossing test for sign and
-// nearest-point projection for magnitude. No volume allocation.
+//! One lane per sample. Use the exact crossing test for sign and
+//! nearest-point projection for magnitude. No volume allocation.
 import nibe_gpu::geom::predicates::{orient2d_grid,orient3d_grid};
 import nibe_gpu::spatial::bvh::{bvh_node_count,bvh_overlap,bvh_overlap_step};
 import super::layout::INVALID;
@@ -8,8 +8,8 @@ import super::prepared::{Prepared,PreparedDesc,Nodes,INDEX,FEATURES,prepared_sta
 import super::solid::{Solids,solid_matches};
 import super::triangle::point_supported;
 import super::contact::{grid_face,face_units,face_axis,planar,lower,upper};
-import super::dyadic::{grid_units,grid_point,span_fits};
-import super::orientation::{axis_box,turn};
+import super::internal::dyadic::{grid_units,grid_point,span_fits};
+import super::internal::orientation::{axis_box,turn};
 
 public const INSIDE = 1u;
 public const OUTSIDE = 2u;
@@ -28,8 +28,8 @@ public struct DistanceJob {
     tolerance: f32,
 }
 
-// Only INSIDE, OUTSIDE and BOUNDARY publish a distance and face.
-// tests and visits count the sign walk, across all directions tried.
+/// Only INSIDE, OUTSIDE and BOUNDARY publish a distance and face.
+/// tests and visits count the sign walk, across all directions tried.
 public struct DistanceHit {
     status: u32,
     epoch: u32,

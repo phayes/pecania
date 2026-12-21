@@ -1,7 +1,6 @@
-// Compact only after all edits have been agreed. The scratch rows
-// capture the original inputs, so direct output writes cannot race.
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Compact only after all edits have been agreed. The scratch rows
+//! capture the original inputs, so direct output writes cannot race.
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import super::super::workgroup::construction::{BooleanReport,INDEXED};
 import super::super::workgroup::cleanup::{Row,Donor,CHANGED,NEW};

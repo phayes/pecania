@@ -1,11 +1,11 @@
-// Boolean boundary selection is local once the pair has been classified.
-// All outputs refer to the exact same pair allocation.
+//! Boolean boundary selection is local once the pair has been classified.
+//! All outputs refer to the exact same pair allocation.
 import super::construction::{UNION, INTERSECTION, DIFFERENCE, REVERSE_DIFFERENCE};
 import super::classification::{INSIDE,ALIGNED,OPPOSED};
 import super::fragment::{piece_face,piece_local,REVERSED};
 import super::layout::INVALID;
 import super::split_face::{Corner,Splits};
-import super::boundary_pages::page_row;
+import super::internal::boundary_pages::page_row;
 
 fn member(op: u32, a: bool, b: bool) -> bool {
     switch op {
@@ -17,8 +17,8 @@ fn member(op: u32, a: bool, b: bool) -> bool {
     }
 }
 
-// A coincident pair has exactly one donor. Evaluate occupancy behind
-// and ahead of the oriented fragment, and point away from material.
+/// A coincident pair has exactly one donor. Evaluate occupancy behind
+/// and ahead of the oriented fragment, and point away from material.
 public fn orientation(op: u32, from_b: bool, side: u32) -> u32 {
     if from_b != (op == REVERSE_DIFFERENCE) && (side == ALIGNED || side == OPPOSED) { return INVALID; }
     let inner = side == INSIDE || side == ALIGNED;
@@ -29,8 +29,8 @@ public fn orientation(op: u32, from_b: bool, side: u32) -> u32 {
     return select(0u,REVERSED,front);
 }
 
-// An origin packs the job-relative piece ID and an optional winding flip.
-// The caller takes the source triangle from A or B according to faces_a.
+/// An origin packs the job-relative piece ID and an optional winding flip.
+/// The caller takes the source triangle from A or B according to faces_a.
 public fn corner(faces: Splits, source_base: u32, origin: u32, k: u32) -> Corner {
     let row = page_row(faces,source_base+piece_face(origin),origin);
     let t = (*faces)[row].pieces[piece_local(origin)];

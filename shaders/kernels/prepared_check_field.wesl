@@ -1,5 +1,6 @@
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Check the mesh extracted from a field before publication.
+
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::field::FieldReport;
 import super::super::workgroup::prepared::PreparedDesc;
 import super::super::workgroup::build::BuildReport;

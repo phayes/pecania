@@ -1,7 +1,6 @@
-// Only box candidates have been generated. Search their incident
-// features for a correspondence before constructing intersections.
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Only box candidates have been generated. Search their incident
+//! features for a correspondence before constructing intersections.
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
@@ -11,13 +10,13 @@ import super::super::workgroup::prepared::{PreparedDesc,FaceFeatures};
 import super::super::workgroup::source::{SourceTriangle,HIT,source_triangle};
 import super::super::workgroup::triangle::point_supported;
 import super::super::workgroup::cuts::feature_id;
-import super::super::workgroup::seam_boundary::{begin_boundary,observe,select_rings};
-import super::super::workgroup::seam_strips::elect;
+import super::super::workgroup::internal::seam_boundary::{begin_boundary,observe,select_rings};
+import super::super::workgroup::internal::seam_strips::elect;
 import super::super::workgroup::contact::{triangle_contact,DISJOINT,CONTACT};
 import super::super::workgroup::pair::{PairReport,CANDIDATES,pair_current};
-import super::super::workgroup::cleanup::{following,previous};
+import super::super::workgroup::internal::seam::{following,previous,MAX_FAN};
 import super::super::workgroup::edit_guards::{Options,aligned,sign_on,Sample,sample_at,agrees};
-import super::super::workgroup::seam::{Slot,SeamReport,PAIRED,SHORT,SIMPLIFY,INSERT,MAX_FAN,MAX_ROWS,
+import super::super::workgroup::seam::{Slot,SeamReport,
     PENDING,NO_CANDIDATE,INCOMPLETE,DISTORTION,PROTECTED,LIMIT};
 
 @group(0) @binding(0) var<storage,read> descs: array<PreparedDesc>;
@@ -28,6 +27,12 @@ import super::super::workgroup::seam::{Slot,SeamReport,PAIRED,SHORT,SIMPLIFY,INS
 @group(0) @binding(5) var<storage,read> options: Options;
 @group(0) @binding(6) var<storage,read_write> work: array<Slot>;
 @group(0) @binding(7) var<storage,read_write> reports: array<SeamReport>;
+
+private const PAIRED = 1u;
+private const SHORT = 2u;
+private const SIMPLIFY = 3u;
+private const INSERT = 4u;
+private const MAX_ROWS = 16384u;
 
 var<private> base: u32;
 var<private> na: u32;

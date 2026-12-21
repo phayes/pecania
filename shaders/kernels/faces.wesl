@@ -1,20 +1,19 @@
-// Compile with mesh_read_only on. Requires validated, disjoint meshes,
-// immutable topology and positions, and whole buffers at offset zero.
-// Use by_mesh (one workgroup per mesh) or by_job (one group per Job).
-// Each report is (1, revision, live face count, 0) on successful setup
-// or (2, 0, 0, 0) on refusal. This is a range check, not validation.
-// Consume only the reported live rows in a subsequent pass. Positions
-// must satisfy the numeric preconditions of Nibe's triangle functions.
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Compile with `mesh_read_only` on. Requires validated, disjoint meshes,
+//! immutable topology and positions, and whole buffers at offset zero.
+//! Use by_mesh (one workgroup per mesh) or by_job (one group per Job).
+//! Each report is (1, revision, live face count, 0) on successful setup
+//! or (2, 0, 0, 0) on refusal. This is a range check, not validation.
+//! Consume only the reported live rows in a subsequent pass. Positions
+//! must satisfy the numeric preconditions of Nibe's triangle functions.
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::geom::triangle::{triangle_centroid_3d, triangle_area_3d, triangle_normal};
 import super::super::workgroup::layout::{INVALID, attribute_rows_fit, mesh_desc_checked_rows};
 import super::super::workgroup::query::face_corners;
 
-// Trusted schedule. For each mesh include every part in 0..parts
-// exactly once with identical parts. Use 1 <= parts <= max(1,
-// ceil(face_capacity / WORKGROUP_SIZE)). Include empty meshes.
-// Malformed or incomplete schedules can race or leave stale outputs.
+/// Trusted schedule. For each mesh include every part in 0..parts
+/// exactly once with identical parts. Use 1 <= parts <= max(1,
+/// ceil(face_capacity / WORKGROUP_SIZE)). Include empty meshes.
+/// Malformed or incomplete schedules can race or leave stale outputs.
 public struct Job {
     mesh_id: u32,
     part: u32,

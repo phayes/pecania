@@ -1,5 +1,6 @@
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Compute one indexed Boolean result per workgroup.
+
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::spatial::bvh::BvhNode;
 import super::super::workgroup::prepared::{PreparedDesc,FaceFeatures};
 import super::super::workgroup::source::SourceTriangle;

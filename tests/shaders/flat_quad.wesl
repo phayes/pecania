@@ -4,8 +4,9 @@
 // variant the same diagonal is blocked by the interior point.
 import pecania::workgroup::arrangement::{Patch,Graph,TurnGrid,Pieces};
 import pecania::workgroup::rational::grid_corner;
-import pecania::workgroup::cut_paths::paths;
-import pecania::workgroup::split_face::{FaceSplit,turn_grid};
+import pecania::workgroup::internal::cut_paths::paths;
+import pecania::workgroup::split_face::FaceSplit;
+import pecania::workgroup::internal::splitter::turn_grid;
 
 @group(0) @binding(0) var<storage,read_write> result:array<u32>;
 

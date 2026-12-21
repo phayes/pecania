@@ -1,6 +1,6 @@
-// A dense order for conflict resolution and capacity reservation.
-// One workgroup, four ordinary storage words per original item. The
-// application chooses where the disjoint scratch segment lives.
+//! A dense order for conflict resolution and capacity reservation.
+//! One workgroup, four ordinary storage words per original item. The
+//! application chooses where the disjoint scratch segment lives.
 import super::layout::{EditWords, INVALID};
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
@@ -12,7 +12,7 @@ public struct EditKeys {
     base: u32,
 }
 
-// Only a completed order may be passed to claims or position lookups.
+/// Only a completed order may be passed to claims or position lookups.
 public struct EditOrder {
     ok: bool,
     ranked: bool,
@@ -21,9 +21,9 @@ public struct EditOrder {
     ranks: u32,
 }
 
-// The identity order needs no storage. Otherwise reserve four words per
-// item. Range checks cover the binding. The caller must keep this segment
-// separate from other meshes and from flags, statuses and live data.
+/// The identity order needs no storage. Otherwise reserve four words per
+/// item. Range checks cover the binding. The caller must keep this segment
+/// separate from other meshes and from flags, statuses and live data.
 public fn edit_keys(words: EditWords, base: u32, count: u32, ranked: bool) -> EditKeys {
     if !ranked { return EditKeys(true, false, count, 0u); }
     let size = arrayLength(words);
@@ -31,7 +31,7 @@ public fn edit_keys(words: EditWords, base: u32, count: u32, ranked: bool) -> Ed
     return EditKeys(true, true, count, base);
 }
 
-// Write one key per item, including ineligible items, before sorting.
+/// Write one key per item, including ineligible items, before sorting.
 public fn set_edit_key(words: EditWords, order: EditKeys, item: u32, key: vec2u) {
     if order.ranked && item < order.count {
         (*words)[order.base + 2u * item] = key.x;
@@ -49,10 +49,10 @@ fn precedes(words: EditWords, keys: u32, a: u32, b: u32) -> bool {
     return a > b;
 }
 
-// Collective. Use the returned order for lookups. The two halves of
-// each merge are sorted by induction. An item's position is the number
-// before it in its own half plus the number before it in the other half.
-// All lanes read one complete level and write the next to separate rows.
+/// Collective. Use the returned order for lookups. The two halves of
+/// each merge are sorted by induction. An item's position is the number
+/// before it in its own half plus the number before it in the other half.
+/// All lanes read one complete level and write the next to separate rows.
 public fn sort_edits(words: EditWords, order: EditKeys, ctx: WorkgroupContext) -> EditOrder {
     let n = broadcast_u32(select(0u, order.count, order.ranked), 0u, ctx);
     if n == 0u { return EditOrder(order.ok, order.ranked, order.count, 0u, 0u); }
@@ -93,7 +93,7 @@ public fn sort_edits(words: EditWords, order: EditKeys, ctx: WorkgroupContext) -
     return EditOrder(true, true, n, src, dst);
 }
 
-// Lookups require the completed sort and unmodified scratch.
+/// Lookups require the completed sort and unmodified scratch.
 public fn edit_slot(words: EditWords, order: EditOrder, item: u32) -> u32 {
     if !order.ok || item >= order.count { return INVALID; }
     if !order.ranked { return item; }

@@ -1,4 +1,4 @@
-// Publish only the actual stored, built and checked triangles.
+//! Publish only the actual stored, built and checked triangles.
 import super::layout::{MeshWords,mesh_desc_checked_rows,set_mesh_shrink};
 import super::build::{BuildReport,BUILD_OK};
 import super::prepared::Prepared;

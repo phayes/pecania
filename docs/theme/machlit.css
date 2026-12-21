@@ -1,0 +1,325 @@
+/*
+ * Dark theme from mdbook-machlit, src/machlit.css at a9b0110.
+ * https://github.com/hitblast/mdbook-machlit
+ * Use :root so this book stays dark without changing the theme saved by
+ * another mdBook on the same origin.
+ *
+ * MIT License
+ *
+ * Copyright (c) 2025 Machlit
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+:root {
+    font-family:
+        -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial,
+        sans-serif;
+}
+
+:root code,
+:root pre,
+:root .hljs {
+    font-family:
+        ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+}
+
+:root pre .hljs {
+    color: #c9c7c2;
+    background: #121212;
+}
+
+:root .hljs-keyword {
+    color: #d8c8ff;
+    font-weight: bold;
+}
+
+:root .hljs-property {
+    color: #b8b2a7;
+}
+
+:root .hljs-tag {
+    color: #a7b8b2;
+}
+
+:root .hljs-built_in {
+    color: #cfe8c5;
+}
+
+:root .hljs-type {
+    color: #dad8ff;
+}
+
+:root .hljs-literal {
+    color: #f1e8b0;
+}
+
+:root .hljs-number {
+    color: #f1e8b0;
+}
+
+:root .hljs-operator {
+    color: #b3a7b2;
+}
+
+:root .hljs-entity {
+    color: #a7b8b2;
+}
+
+:root .hljs-url {
+    color: #a7b8b2;
+    text-decoration: underline;
+}
+
+:root .hljs-punctuation {
+    color: #c9c7c2;
+}
+
+:root .hljs-regexp {
+    color: #b8b2a7;
+}
+
+:root .hljs-string {
+    color: #cfe8c5;
+}
+
+:root .hljs-char.escape_ {
+    color: #b8b2a7;
+}
+
+:root .hljs-subst {
+    color: #e0dfdb;
+}
+
+:root .hljs-symbol {
+    color: #f1e8b0;
+}
+
+:root .hljs-variable {
+    color: #dad8ff;
+}
+
+:root .hljs-variable.language_ {
+    color: #dad8ff;
+}
+
+:root .hljs-variable.constant_ {
+    color: #f1e8b0;
+}
+
+:root .hljs-title {
+    color: #a7b8b2;
+    font-weight: bold;
+}
+
+:root .hljs-title.class_ {
+    color: #b8b2a7;
+    font-weight: bold;
+}
+
+:root .hljs-title.function_ {
+    color: #cfe8c5;
+    font-weight: bold;
+}
+
+:root .hljs-params {
+    color: #c9c7c2;
+}
+
+:root .hljs-comment,
+:root .hljs-doctag {
+    color: #7a7975;
+    font-style: italic;
+}
+
+:root .hljs-meta {
+    color: #b3a7b2;
+}
+
+:root .hljs-section {
+    color: #a7b8b2;
+    font-weight: bold;
+}
+
+:root .hljs-name {
+    color: #a7b8b2;
+}
+
+:root .hljs-attr {
+    color: #f1e8b0;
+}
+
+:root .hljs-attribute {
+    color: #f1e8b0;
+}
+
+:root .hljs-bullet {
+    color: #b8b2a7;
+}
+
+:root .hljs-code {
+    color: #cfe8c5;
+}
+
+:root .hljs-emphasis {
+    color: #b8b2a7;
+    font-style: italic;
+}
+
+:root .hljs-strong {
+    color: #b3a7b2;
+    font-weight: bold;
+}
+
+:root .hljs-formula {
+    color: #dad8ff;
+}
+
+:root .hljs-link {
+    color: #a7b8b2;
+    font-style: italic;
+    text-decoration: underline;
+}
+
+:root .hljs-quote {
+    color: #7a7975;
+    font-style: italic;
+}
+
+:root .hljs-selector-tag {
+    color: #d8c8ff;
+}
+
+:root .hljs-selector-id {
+    color: #dad8ff;
+}
+
+:root .hljs-selector-class {
+    color: #a7b8b2;
+}
+
+:root .hljs-selector-attr {
+    color: #f1e8b0;
+}
+
+:root .hljs-selector-pseudo {
+    color: #b8b2a7;
+}
+
+:root .hljs-template-tag {
+    color: #b3a7b2;
+}
+
+:root .hljs-template-variable {
+    color: #dad8ff;
+}
+
+:root .hljs-addition {
+    color: #cfe8c5;
+    background: rgba(167, 184, 167, 0.08);
+}
+
+:root .hljs-deletion {
+    color: #c2a7a7;
+    background: rgba(194, 167, 167, 0.08);
+}
+
+:root :is(h1, h2, h3, h4, h5, h6) a code {
+    color: #c9c7c2;
+}
+
+:root a code {
+    color: #b8b8b8;
+}
+
+:root code {
+    color: #e6e5e2;
+    background: #191919;
+    border-radius: 0.7rem;
+}
+
+:root blockquote blockquote {
+    border-top: 0.1em solid #b8b8b8;
+    border-bottom: 0.1em solid #b8b8b8;
+}
+
+:root a {
+    text-decoration: underline;
+}
+
+:root hr {
+    border-color: #b8b8b8;
+    border-style: solid;
+}
+
+:root del {
+    color: #7a7975;
+}
+
+:root .ace_gutter {
+    color: #b8b8b8;
+    background: #23221f;
+}
+
+:root .ace_gutter-active-line.ace_gutter-cell {
+    color: #c9c7c2;
+    background: #23221f;
+}
+
+:root .tooltiptext {
+    background: #23221f;
+    color: #c9c7c2;
+}
+
+:root {
+    --bg: #222222;
+    --fg: #c9c7c2;
+    --sidebar-bg: #121212;
+    --sidebar-fg: #c9c7c2;
+    --sidebar-non-existant: #888682;
+    --sidebar-active: #b8b8b8;
+    --sidebar-spacer: #888682;
+    --scrollbar: #888682;
+    --icons: #888682;
+    --icons-hover: #b8b8b8;
+    --links: #b8b8b8;
+    --inline-code-color: #c9c7c2;
+    --theme-popup-bg: #23221f;
+    --theme-popup-border: #b8b8b8;
+    --theme-hover: #2c2b28;
+    --quote-bg: #23221f;
+    --quote-border: #b8b8b8;
+    --table-border-color: #b8b8b8;
+    --table-header-bg: #23221f;
+    --table-alternate-bg: #23221f;
+    --searchbar-border-color: #b8b8b8;
+    --searchbar-bg: #23221f;
+    --searchbar-fg: #c9c7c2;
+    --searchbar-shadow-color: #b8b8b8;
+    --searchresults-header-fg: #c9c7c2;
+    --searchresults-border-color: #b8b8b8;
+    --searchresults-li-bg: #23221f;
+    --search-mark-bg: #b8b8b8;
+    --warning-border: #b8b8b8;
+    --color-scheme: dark;
+    --copy-button-filter: brightness(0) saturate(0%) invert(70%) brightness(85%)
+        contrast(100%);
+    --copy-button-filter-hover: brightness(0) saturate(0%) invert(70%)
+        brightness(100%) contrast(100%);
+}

@@ -1,5 +1,5 @@
-// Cache the position of each verified piece relative to the other
-// operand. No operation-specific coincidence decisions in this pass.
+//! Cache the position of each verified piece relative to the other
+//! operand. No operation-specific coincidence decisions in this pass.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
@@ -12,9 +12,9 @@ import super::prepared::{Prepared,triangle_bounds};
 import super::pair_job::PairJob;
 import super::pair::pair_current;
 import super::contact::{grid_face,face_axis,face_units};
-import super::orientation::{axis_box,crosses_probe};
+import super::internal::orientation::{axis_box,crosses_probe};
 import super::arrangement::PIECES;
-import super::seam::SEAM_TAG;
+import super::internal::seam::SEAM_TAG;
 import super::corefine::{RefinementReport,Refinements};
 import super::split_face::Splits;
 import super::fragment::{Links, REVERSED, fragment, piece_face, piece_local, bounds};

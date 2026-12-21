@@ -1,8 +1,7 @@
-// Before copying topology, preserve the previous output revision and
-// stage current face rows. The host checks allocation sizes and aliasing.
-// Link with mesh_read_only. One linear workgroup per mesh.
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Before copying topology, preserve the previous output revision and
+//! stage current face rows. The host checks allocation sizes and aliasing.
+//! Link with mesh_read_only. One linear workgroup per mesh.
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::layout::{mesh_desc_checked_rows, INVALID, face_rows_fit};
 import super::super::workgroup::positions::{positions_ready, VertexReport};
 import super::super::workgroup::simplify::{Face, Job, STALE, simplification, concurrent};

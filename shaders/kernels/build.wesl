@@ -1,6 +1,5 @@
-// Group x indexes both counts and reports. Each output mesh must be empty.
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Group x indexes both counts and reports. Each output mesh must be empty.
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::build::{BuildState, BuildReport, BUILD_INPUT, build_mesh};
 
 @group(0) @binding(0) var<storage, read_write> mesh: array<u32>;

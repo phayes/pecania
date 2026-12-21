@@ -1,6 +1,5 @@
-// Link with mesh_read_only. One linear group per mesh.
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Link with `mesh_read_only`. One linear group per mesh.
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::boundary::BoundaryLink;
 import super::super::workgroup::validate::{ValidationState, ValidationRules};
 import super::super::workgroup::inspection::{InspectionReport, inspect_topology};

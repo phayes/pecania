@@ -1,7 +1,7 @@
-// Inspect one mesh with disjoint topology, claims and vertex ranges.
-// Connectivity may be untrusted. All lanes call with the same inputs,
-// rules and unchanged context. Supply one workgroup ValidationState,
-// distinct storage arrays and two free ordinary scratch words per lane.
+//! Inspect one mesh with disjoint topology, claims and vertex ranges.
+//! Connectivity may be untrusted. All lanes call with the same inputs,
+//! rules and unchanged context. Supply one workgroup ValidationState,
+//! distinct storage arrays and two free ordinary scratch words per lane.
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import super::layout::{MeshWords, ClaimWords, MeshDesc, INVALID};
@@ -19,10 +19,10 @@ public const INSPECTION_SUMMARY_FAILED = 3u;
 public const INSPECTION_BOUNDARIES_FAILED = 4u;
 public const INSPECTION_COMPONENTS_FAILED = 5u;
 
-// A rejection includes the validator's full diagnostic. For the
-// remaining failures missing is the scratch shortfall or zero for a
-// refused binding. Only READY publishes counts. Both counts.vertices
-// and components exclude isolated vertices.
+/// A rejection includes the validator's full diagnostic. For the
+/// remaining failures missing is the scratch shortfall or zero for a
+/// refused binding. Only READY publishes counts. Both counts.vertices
+/// and components exclude isolated vertices.
 public struct InspectionReport {
     validation: ValidationReport,
     status: u32,
@@ -37,16 +37,16 @@ fn stop(validation: ValidationReport, status: u32, missing: u32) -> InspectionRe
     return InspectionReport(validation, status, missing, 0u, TopologyCounts(), 0u, 0u);
 }
 
-// Only compare the same mesh and allocation. Publish a revision after edits.
+/// Only compare the same mesh and allocation. Publish a revision after edits.
 public fn inspection_current(d: MeshDesc, r: InspectionReport) -> bool {
     return r.status == INSPECTION_READY && r.revision == d.revision
         && r.counts.vertices + r.counts.isolated == d.vertex_count
         && r.counts.edges == d.edge_count && r.counts.faces == d.face_count;
 }
 
-// Sum of genera across all oriented surface components. Every component
-// has at least three vertices. The packed layout bounds V + 4E + 3F,
-// so both positive terms and their difference fit in u32.
+/// Sum of genera across all oriented surface components. Every component
+/// has at least three vertices. The packed layout bounds V + 4E + 3F,
+/// so both positive terms and their difference fit in u32.
 public fn total_genus(r: InspectionReport) -> u32 {
     if r.status != INSPECTION_READY { return INVALID; }
     let positive = 2u * r.components + r.counts.edges;
@@ -54,11 +54,11 @@ public fn total_genus(r: InspectionReport) -> u32 {
     return (positive - negative) / 2u;
 }
 
-// The four vertex arrays are workspace. Closed surfaces skip boundary
-// traversal, so no links are promised even on success. To retain labels
-// or links, use the individual queries on validated topology.
-// Broadcast status before branching around any further collective.
-// WGSL treats fields derived from storage as potentially nonuniform.
+/// The four vertex arrays are workspace. Closed surfaces skip boundary
+/// traversal, so no links are promised even on success. To retain labels
+/// or links, use the individual queries on validated topology.
+/// Broadcast status before branching around any further collective.
+/// WGSL treats fields derived from storage as potentially nonuniform.
 public fn inspect_topology(mesh: MeshWords, m: u32, claims: ClaimWords,
                            state: ptr<workgroup, ValidationState>, rules: ValidationRules,
                            links: Links, temp_links: Links, labels: Labels, temp_labels: Temporary,

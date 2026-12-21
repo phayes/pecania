@@ -1,0 +1,50 @@
+#mdbook-theme-toggle {
+    display: none;
+}
+
+#mdbook-sidebar code {
+    font-size: 1.5rem;
+}
+
+#mdbook-sidebar .active,
+#mdbook-sidebar .active code {
+    color: #eed090;
+}
+
+main h1 .header code {
+    font-size: clamp(1.8rem, 5.9vw, 3rem);
+    background: transparent;
+}
+
+main :is(h1, h3) code,
+#mdbook-sidebar a {
+    overflow-wrap: anywhere;
+}
+
+main pre code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+main > h1 + ul {
+    columns: 19rem;
+    padding-left: 0;
+    list-style: none;
+}
+
+main > h1 + ul li {
+    break-inside: avoid;
+    margin-bottom: 0.6em;
+}
+
+.pecania-logo {
+    float: right;
+    width: min(30%, 16rem);
+    margin: 0 0 1em 1.5em;
+}
+
+.pecania-logo svg {
+    display: block;
+    width: 100%;
+    height: auto;
+}

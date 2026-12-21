@@ -1,45 +1,47 @@
-// Flip many edges at once from your own compute shaders, with your own rule
-// for which edges to flip. An edge flip replaces the shared edge of two
-// triangles with the other diagonal of their four-vertex region.
-//
-// Use `EdgeFlipQuery::pass_layout` for group 1 in the pipeline layout and
-// `EdgeFlipQuery::begin_pass` to create its bindings. Group 0 is available
-// for your own data. Do not also import `topology::patch_arena`: it uses
-// group 1 too.
-//
-// A batch is one dispatch with one workgroup of PATCH_LANES invocations
-// (from `topology::patch`) per patch (`FlipPass::patch_grid`). Every active
-// edge the patch owns is offered to your rule once, with its four corners;
-// then the workgroup picks non-conflicting flips and applies them:
-//
-//     @compute @workgroup_size(PATCH_LANES)
-//     fn flip(@builtin(workgroup_id) group: vec3<u32>,
-//             @builtin(num_workgroups) groups: vec3<u32>,
-//             @builtin(local_invocation_index) lane: u32) {
-//         let p = flat_group(group, groups);
-//         if (p >= flip_patch_count(lane)) { return; }
-//         let r = flip_patch(p);
-//         let edges = flip_edge_end(lane, r);
-//         for (var first = 0u; first < edges; first += STAGED_EDGES) {
-//             flip_stage(lane, r, first);
-//             for (var e = first + lane; e < min(edges, first + STAGED_EDGES); e += PATCH_LANES) {
-//                 let c = flip_candidate(r, first, e);
-//                 flip_request(c, !flip_has_corners(c) || my_rule(c.corners));
-//             }
-//         }
-//         flip_finish(lane, r, edges);
-//     }
-//
-// Call flip_patch_count, flip_edge_end, flip_stage and flip_finish from
-// every invocation, in uniform control flow, exactly as above.
-//
-// The dispatch flips the requested edges whose four corners are interior to
-// one patch. Requested edges that cross patch borders report
-// FLIP_NOT_INTERIOR; record `EdgeFlipQuery::finish_pass` after the dispatch
-// to flip them too. Then each edge's outcome is in the status buffer,
-// indexed by mesh-wide edge ID. Flips that share any of their four vertices
-// compete, and at most one of them succeeds. An edge that reports
-// FLIP_LOST_CLAIM or FLIP_RETRY can be tried again in a later batch.
+//! Flip many edges at once from your own compute shaders, with your own rule
+//! for which edges to flip. An edge flip replaces the shared edge of two
+//! triangles with the other diagonal of their four-vertex region.
+//!
+//! Use `EdgeFlipQuery::pass_layout` for group 1 in the pipeline layout and
+//! `EdgeFlipQuery::begin_pass` to create its bindings. Group 0 is available
+//! for your own data. Do not also import `topology::patch_arena`: it uses
+//! group 1 too.
+//!
+//! A batch is one dispatch with one workgroup of PATCH_LANES invocations
+//! (from `topology::patch`) per patch (`FlipPass::patch_grid`). Every active
+//! edge the patch owns is offered to your rule once, with its four corners;
+//! then the workgroup picks non-conflicting flips and applies them:
+//!
+//! ```wesl
+//! @compute @workgroup_size(PATCH_LANES)
+//! fn flip(@builtin(workgroup_id) group: vec3<u32>,
+//!         @builtin(num_workgroups) groups: vec3<u32>,
+//!         @builtin(local_invocation_index) lane: u32) {
+//!     let p = flat_group(group, groups);
+//!     if (p >= flip_patch_count(lane)) { return; }
+//!     let r = flip_patch(p);
+//!     let edges = flip_edge_end(lane, r);
+//!     for (var first = 0u; first < edges; first += STAGED_EDGES) {
+//!         flip_stage(lane, r, first);
+//!         for (var e = first + lane; e < min(edges, first + STAGED_EDGES); e += PATCH_LANES) {
+//!             let c = flip_candidate(r, first, e);
+//!             flip_request(c, !flip_has_corners(c) || my_rule(c.corners));
+//!         }
+//!     }
+//!     flip_finish(lane, r, edges);
+//! }
+//! ```
+//!
+//! Call flip_patch_count, flip_edge_end, flip_stage and flip_finish from
+//! every invocation, in uniform control flow, exactly as above.
+//!
+//! The dispatch flips the requested edges whose four corners are interior to
+//! one patch. Requested edges that cross patch borders report
+//! FLIP_NOT_INTERIOR; record `EdgeFlipQuery::finish_pass` after the dispatch
+//! to flip them too. Then each edge's outcome is in the status buffer,
+//! indexed by mesh-wide edge ID. Flips that share any of their four vertices
+//! compete, and at most one of them succeeds. An edge that reports
+//! FLIP_LOST_CLAIM or FLIP_RETRY can be tried again in a later batch.
 
 import super::patch::{
     PatchRecord, EDGE, FACE, PATCH_COUNT_WORD, RECORDS_WORD, OWNERS_WORD, owner_offset,
@@ -76,11 +78,11 @@ struct PassParams { seed: u32, _pad0: u32, _pad1: u32, _pad2: u32, }
 // this vertex, or zero. Zero-initialized.
 @group(1) @binding(6) var<storage, read_write> partners: array<u32>;
 
-// Words per edge in the pass's state buffer: a stage marker, the two face
-// slots, and the four corners' mesh-wide vertex IDs, which `flip_request`
-// saves for every requested edge with `flip_has_corners`.
+/// Words per edge in the pass's state buffer: a stage marker, the two face
+/// slots, and the four corners' mesh-wide vertex IDs, which `flip_request`
+/// saves for every requested edge with `flip_has_corners`.
 public const FLIP_STATE_WORDS: u32 = 7u;
-// Offset of the four corners within an edge's state words.
+/// Offset of the four corners within an edge's state words.
 public const FLIP_STATE_CORNERS: u32 = 3u;
 const STATE_WORDS: u32 = FLIP_STATE_WORDS;
 const STATE_STAGE: u32 = 0u;
@@ -98,17 +100,17 @@ const STAGE_SELECTED: u32 = 4u;
 var<workgroup> shared_word: u32;
 var<workgroup> undecided: atomic<u32>;
 
-// An edge offered to your rule by `flip_candidate`.
-// `status == FLIP_DONE` means the edge can be requested and flipped inside
-// this patch; FLIP_NOT_INTERIOR means it can be requested but crosses patch
-// borders. Neither means it has flipped. Any other status says why it can't
-// flip. Only read `corners` when `flip_has_corners` returns true.
-//
-// `corners` contains mesh-wide vertex IDs [a, b, c, d]. The current edge
-// joins a to b, with a -> b in the edge's stored order; the replacement would
-// join c to d. The two triangles are oriented a -> b -> c and b -> a -> d.
-// `edge` is the mesh-wide edge ID. Pass the candidate unchanged to
-// `flip_request`; its remaining fields are not inputs for your rule.
+/// An edge offered to your rule by `flip_candidate`.
+/// `status == FLIP_DONE` means the edge can be requested and flipped inside
+/// this patch; FLIP_NOT_INTERIOR means it can be requested but crosses patch
+/// borders. Neither means it has flipped. Any other status says why it can't
+/// flip. Only read `corners` when `flip_has_corners` returns true.
+///
+/// `corners` contains mesh-wide vertex IDs [a, b, c, d]. The current edge
+/// joins a to b, with a -> b in the edge's stored order; the replacement would
+/// join c to d. The two triangles are oriented a -> b -> c and b -> a -> d.
+/// `edge` is the mesh-wide edge ID. Pass the candidate unchanged to
+/// `flip_request`; its remaining fields are not inputs for your rule.
 public struct FlipCandidate {
     status: u32,
     corners: array<u32, 4>,
@@ -161,17 +163,17 @@ fn quad_of(r: PatchRecord, edge: u32, first: FaceEdges, second: FaceEdges) -> Fl
     return flip_quad(edge, first, face_edge_vertices(r, first), second, face_edge_vertices(r, second));
 }
 
-// Returns the number of patches, the same in every invocation. A workgroup
-// whose index (parallel::grid::flat_group) is not below it must return
-// without calling the other flip functions.
+/// Returns the number of patches, the same in every invocation. A workgroup
+/// whose index (parallel::grid::flat_group) is not below it must return
+/// without calling the other flip functions.
 public fn flip_patch_count(lane: u32) -> u32 {
     return broadcast(lane, arena[PATCH_COUNT_WORD]);
 }
 
-// Reports FLIP_NOT_AN_EDGE for `edge` if no edge uses that mesh-wide ID,
-// and returns whether it did. Per-patch kernels only visit edges in use, so
-// call this from a separate dispatch for each requested ID, which must be
-// below the edge ID capacity.
+/// Reports FLIP_NOT_AN_EDGE for `edge` if no edge uses that mesh-wide ID,
+/// and returns whether it did. Per-patch kernels only visit edges in use, so
+/// call this from a separate dispatch for each requested ID, which must be
+/// below the edge ID capacity.
 public fn flip_reject_unused(edge: u32) -> bool {
     let at = owner_offset(arena[OWNERS_WORD + EDGE], edge);
     if (arena[at] != 0xffffffffu) { return false; }
@@ -179,19 +181,19 @@ public fn flip_reject_unused(edge: u32) -> bool {
     return true;
 }
 
-// Returns the record of patch `p`, which must be less than flip_patch_count.
+/// Returns the record of patch `p`, which must be less than flip_patch_count.
 public fn flip_patch(p: u32) -> PatchRecord {
     return record(p);
 }
 
-// Returns the bound on the patch's edge slots, the same in every invocation,
-// so it can bound the chunk loop.
+/// Returns the bound on the patch's edge slots, the same in every invocation,
+/// so it can bound the chunk loop.
 public fn flip_edge_end(lane: u32, r: PatchRecord) -> u32 {
     return broadcast(lane, atomicLoad(&masks[used_offset(r, EDGE)]));
 }
 
-// Finds the two faces of every edge slot in the chunk of STAGED_EDGES slots
-// starting at `first`, for flip_candidate.
+/// Finds the two faces of every edge slot in the chunk of STAGED_EDGES slots
+/// starting at `first`, for flip_candidate.
 public fn flip_stage(lane: u32, r: PatchRecord, first: u32) {
     // Wait until the previous chunk is no longer being read.
     workgroupBarrier();
@@ -208,13 +210,13 @@ public fn flip_stage(lane: u32, r: PatchRecord, first: u32) {
     workgroupBarrier();
 }
 
-// Checks edge slot `e` of the chunk staged at `first`. Skipped by
-// flip_request when the slot is empty or another patch owns its edge.
-// Otherwise the edge must join two triangles forming a proper four-sided
-// region; if one of its four vertices is not interior to this patch, the
-// status is FLIP_NOT_INTERIOR. This check doesn't look at positions,
-// competing flips, or an existing c-d edge; flip_finish (and finish_pass
-// for flips across patch borders) checks the last two.
+/// Checks edge slot `e` of the chunk staged at `first`. Skipped by
+/// flip_request when the slot is empty or another patch owns its edge.
+/// Otherwise the edge must join two triangles forming a proper four-sided
+/// region; if one of its four vertices is not interior to this patch, the
+/// status is FLIP_NOT_INTERIOR. This check doesn't look at positions,
+/// competing flips, or an existing c-d edge; flip_finish (and finish_pass
+/// for flips across patch borders) checks the last two.
 public fn flip_candidate(r: PatchRecord, first: u32, e: u32) -> FlipCandidate {
     var out: FlipCandidate;
     out.status = FLIP_NOT_REQUESTED;
@@ -248,19 +250,19 @@ public fn flip_candidate(r: PatchRecord, first: u32, e: u32) -> FlipCandidate {
     return out;
 }
 
-// Returns true when `candidate.corners` holds the edge's four corners:
-// for an edge that can flip inside this patch (FLIP_DONE) and for one that
-// would cross patch borders (FLIP_NOT_INTERIOR). Run your rule on every
-// such candidate.
+/// Returns true when `candidate.corners` holds the edge's four corners:
+/// for an edge that can flip inside this patch (FLIP_DONE) and for one that
+/// would cross patch borders (FLIP_NOT_INTERIOR). Run your rule on every
+/// such candidate.
 public fn flip_has_corners(candidate: FlipCandidate) -> bool {
     return candidate.status == FLIP_DONE || candidate.status == FLIP_NOT_INTERIOR;
 }
 
-// Records your decision for a candidate. With `wanted` false, the edge is
-// left alone and reports FLIP_NOT_REQUESTED. With `wanted` true, an edge
-// that can't flip reports why, and an eligible edge becomes a request that
-// flip_finish settles. Call once per candidate, after its flip_candidate
-// call.
+/// Records your decision for a candidate. With `wanted` false, the edge is
+/// left alone and reports FLIP_NOT_REQUESTED. With `wanted` true, an edge
+/// that can't flip reports why, and an eligible edge becomes a request that
+/// flip_finish settles. Call once per candidate, after its flip_candidate
+/// call.
 public fn flip_request(candidate: FlipCandidate, wanted: bool) {
     let edge = candidate.edge;
     if (edge == INVALID) { return; }
@@ -388,12 +390,12 @@ fn select_round(lane: u32, r: PatchRecord, edges: u32) -> u32 {
     return broadcast(lane, atomicLoad(&undecided));
 }
 
-// Settles every request made in this patch and applies the selected flips,
-// after every candidate has been passed to flip_request. Requests are
-// selected in decreasing priority: a request goes ahead unless an
-// already-selected flip uses one of its corners (FLIP_LOST_CLAIM) or c and d
-// are already joined by an edge (FLIP_CONNECTED). Selected flips report
-// FLIP_DONE. `edges` is the value returned by flip_edge_end.
+/// Settles every request made in this patch and applies the selected flips,
+/// after every candidate has been passed to flip_request. Requests are
+/// selected in decreasing priority: a request goes ahead unless an
+/// already-selected flip uses one of its corners (FLIP_LOST_CLAIM) or c and d
+/// are already joined by an edge (FLIP_CONNECTED). Selected flips report
+/// FLIP_DONE. `edges` is the value returned by flip_edge_end.
 public fn flip_finish(lane: u32, r: PatchRecord, edges: u32) {
     // Every flip that shares a corner with one in this patch is in this patch,
     // so the requests are complete once this workgroup has made them.

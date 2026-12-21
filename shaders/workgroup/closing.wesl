@@ -1,6 +1,7 @@
-// Binary closing by one integer lattice ball. Each transform is
-// truncated just above the squared radius, so six bounded line scans
-// replace enumeration of the full ball at every grid node.
+//! Binary closing by one integer lattice ball.
+
+// Each transform is truncated just above the squared radius, so six
+// bounded line scans replace enumeration of the full ball at every grid node.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::reduce_min_u32;
@@ -20,7 +21,7 @@ public struct ClosingReport {
     first: u32,
 }
 
-public alias Workspace=ptr<storage,array<f32>,read_write>;
+private alias Workspace=ptr<storage,array<f32>,read_write>;
 public fn invalidate(m: u32, jobs: Grids, output: Workspace) {
     if arrayLength(jobs)==0u || arrayLength(output)==0u { return; }
     let stride=(*jobs)[0].slots;
@@ -53,8 +54,8 @@ fn transform(a: Workspace,b: Workspace,start: u32,n: u32,size: vec3u,radius: u32
     storageBarrier();
 }
 
-// The jobs are input Grids. capacity is the squared radius threshold
-// in cell units. slots is the common output and workspace stride.
+/// The jobs are input Grids. capacity is the squared radius threshold
+/// in cell units. slots is the common output and workspace stride.
 public fn close_grid(m: u32,jobs: Grids,input: Values,output: Workspace,temp: Workspace,
         ctx: WorkgroupContext) -> ClosingReport {
     var r=ClosingReport(RESOURCE,0u,0u,0xffffffffu);

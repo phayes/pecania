@@ -1,10 +1,10 @@
-// Propose one edit per generated cut point. Work on the selected
-// boundary before the first topology build. One group owns both sides.
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Propose one edit per generated cut point. Work on the selected
+//! boundary before the first topology build. One group owns both sides.
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32,reduce_max_f32};
 import super::super::workgroup::edit_guards::{Options,within_travel,aligned,sign_on,Sample,sample_at,agrees};
-import super::super::workgroup::cleanup::{Row,CleanupReport,following,previous,CUT,NEW,OPEN,SHORT,SIMPLIFY};
+import super::super::workgroup::cleanup::{Row,CleanupReport,CUT,NEW,OPEN,SHORT,SIMPLIFY};
+import super::super::workgroup::internal::seam::{following,previous};
 import super::super::workgroup::layout::INVALID;
 import super::super::workgroup::split_face::{FaceSplit,Corner,corner_key};
 import super::super::workgroup::fragment::{piece_face,piece_local,REVERSED};

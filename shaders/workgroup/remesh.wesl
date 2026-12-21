@@ -1,6 +1,6 @@
-// Choose one edit on a validated simplicial mesh. Read one immutable
-// snapshot per call. Refresh the snapshot and all attributes after each
-// accepted edit. See docs/uniform_remeshing.md.
+//! Choose one edit on a validated simplicial mesh. Read one immutable
+//! snapshot per call. Refresh the snapshot and all attributes after each
+//! accepted edit. See [uniform remeshing](../../docs/uniform_remeshing.md).
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_min_u32, reduce_sum_u32};
@@ -31,8 +31,8 @@ const SPLIT = 1u;
 const COLLAPSE = 2u;
 const FLIP = 3u;
 
-// Use only values from the constructors below. Both limits are inclusive.
-// An unsupported target produces an invalid request.
+/// Use only values from the constructors below. Both limits are inclusive.
+/// An unsupported target produces an invalid request.
 public struct Step {
     kind: u32,
     low_squared: f32,
@@ -51,8 +51,8 @@ public fn split_long(h: f32) -> Step {
     return uniform_step(SPLIT, h, INVALID);
 }
 
-// inserted is the local vertex row just created by this round's split,
-// or INVALID. Do not collapse any incident edge in this round.
+/// inserted is the local vertex row just created by this round's split,
+/// or INVALID. Do not collapse any incident edge in this round.
 public fn collapse_short(h: f32, inserted: u32) -> Step {
     return uniform_step(COLLAPSE, h, inserted);
 }
@@ -61,9 +61,9 @@ public fn improve_shape(h: f32) -> Step {
     return uniform_step(FLIP, h, INVALID);
 }
 
-// Only SELECTED supplies a mesh-local edge and a positive score.
-// kept is a mesh-local vertex for a collapse, INVALID otherwise.
-// Scores are squared lengths for splits and collapses, gain for flips.
+/// Only SELECTED supplies a mesh-local edge and a positive score.
+/// kept is a mesh-local vertex for a collapse, INVALID otherwise.
+/// Scores are squared lengths for splits and collapses, gain for flips.
 public struct Choice {
     status: u32,
     edge: u32,
@@ -79,7 +79,7 @@ fn distance2(a: vec3f, b: vec3f) -> f32 {
     return dot(b-a, b-a);
 }
 
-// Commit exactly this point, including f32 rounding at large offsets.
+/// Commit exactly this point, including f32 rounding at large offsets.
 public fn split_midpoint(a: vec3f, b: vec3f) -> vec3f {
     return (a + b) * 0.5;
 }
@@ -99,7 +99,7 @@ fn can_split(a: vec3f, b: vec3f, c: vec3f, d: vec3f, parent: f32, step: Step) ->
         && split_side(a,b,c,p,parent) && split_side(b,a,d,p,parent);
 }
 
-// Supply a supported, nondegenerate frame from triangle_frame.
+/// Supply a supported, nondegenerate frame from triangle_frame.
 public fn quality(t: TriangleFrame) -> f32 {
     let sides = vec3f(dot(t.ab,t.ab),dot(t.ac,t.ac),dot(t.bc,t.bc));
     return sqrt(12.0 * dot(t.area,t.area)) / (sides.x + sides.y + sides.z);
@@ -203,7 +203,7 @@ fn better(a: vec4u, b: vec4u) -> bool {
     return a.w < b.w;
 }
 
-// One lane's share. The caller checks topology and attribute capacities first.
+/// One lane's share. The caller checks topology and attribute capacities first.
 public fn valid_geometry(mesh: MeshWords, d: MeshDesc, points: Positions, ids: Ids, lane: u32) -> bool {
     for (var v = lane; v < d.vertex_count; v += WORKGROUP_SIZE) {
         let row = d.vertex_base + v;
@@ -222,12 +222,12 @@ public fn valid_geometry(mesh: MeshWords, d: MeshDesc, points: Positions, ids: I
     return true;
 }
 
-// Collective, all lanes of one workgroup with identical arguments.
-// Supply compact live prefixes with no retired slots, and a fresh,
-// unique stable ID other than INVALID for every new vertex. Pins protect
-// vertices, segment marks protect edges and both ends. Include chart
-// separators in segments. The boundary is implicit. Neither position
-// nor topology is written. Reserve capacity separately before splitting.
+/// Collective, all lanes of one workgroup with identical arguments.
+/// Supply compact live prefixes with no retired slots, and a fresh,
+/// unique stable ID other than INVALID for every new vertex. Pins protect
+/// vertices, segment marks protect edges and both ends. Include chart
+/// separators in segments. The boundary is implicit. Neither position
+/// nor topology is written. Reserve capacity separately before splitting.
 public fn choose_edit(mesh: MeshWords, m: u32, points: Positions, ids: Ids, pins: Locks,
                       segments: Locks, step: Step, ctx: WorkgroupContext) -> Choice {
     let checked = mesh_desc_checked_rows(mesh,m);

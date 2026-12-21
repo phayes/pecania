@@ -1,6 +1,6 @@
-// Merge checks for one validated mesh, then test every face against
-// the complete shell arrangement. One linear group per mesh and one
-// free scratch word per lane. Read only reports from the same capture.
+//! Merge checks for one validated mesh, then test every face against
+//! the complete shell arrangement. One linear group per mesh and one
+//! free scratch word per lane. Read only reports from the same capture.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32, reduce_min_u32};
@@ -9,7 +9,7 @@ import super::inspection::{InspectionReport, INSPECTION_READY};
 import super::self_contact::{ContactReport,ContactBudget,contact_free,CHECKED,BUDGET,TOO_MANY};
 import super::source::{Surface,HIT,EMPTY};
 import super::prepared::{Prepared,PreparedDesc,Nodes,prepared_status,FEATURES,INDEX,SNAPSHOT};
-import super::orientation::{check_normal,REVERSED,AMBIGUOUS,LIMIT,FAULT};
+import super::internal::orientation::{check_normal,REVERSED,AMBIGUOUS,LIMIT,FAULT};
 
 public const SOLID = 1u;
 public const NO_TOPOLOGY = 2u;
@@ -63,9 +63,9 @@ fn initial(d: PreparedDesc, inspection: InspectionReport, contacts: ContactRepor
     return SOLID;
 }
 
-// Check simplicial topology on live connectivity and capture the same
-// source before this dispatch. Do not rebind a report from another
-// mesh, batch or allocation even if its counts and revision match.
+/// Check simplicial topology on live connectivity and capture the same
+/// source before this dispatch. Do not rebind a report from another
+/// mesh, batch or allocation even if its counts and revision match.
 public fn check_solid(m: u32, surfaces: Prepared, triangles: Surface, nodes: Nodes,
     inspections: ptr<storage,array<InspectionReport>,read>,
     contacts: ptr<storage,array<ContactReport>,read>,

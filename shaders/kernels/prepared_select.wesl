@@ -1,5 +1,6 @@
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Select the pieces of the classified pair for a Boolean operation.
+
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::construction::BooleanReport;
 import super::super::workgroup::prepared::PreparedDesc;
 import super::super::workgroup::classification::ClassificationReport;

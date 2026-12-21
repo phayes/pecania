@@ -35,7 +35,7 @@ final `BooleanReport` authorizes one indexed output. Donor rows supply
 attributes for only the referenced pieces. Use `boolean::corner` to
 follow sparse origins. Call `encode_geometry` for geometry alone.
 
-On the direct path, [uncut source triangles](../shaders/workgroup/boundary_vertices.wesl)
+On the direct path, [uncut source triangles](../shaders/workgroup/internal/boundary_vertices.wesl)
 can share a classification. Each of their vertices links to the smallest
 incident ID found on these triangles. Follow at most twelve links.
 Only a self-linked vertex supplies a decision to others. A longer walk

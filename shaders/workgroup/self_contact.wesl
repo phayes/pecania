@@ -1,5 +1,5 @@
-// Inspect the current immutable snapshot, one linear workgroup per
-// mesh. Requires FEATURES and INDEX and one free scratch word per lane.
+//! Inspect the current immutable snapshot, one linear workgroup per
+//! mesh. Requires FEATURES and INDEX and one free scratch word per lane.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32, reduce_min_u32};
@@ -15,13 +15,13 @@ public const UNAVAILABLE = 2u;
 public const TOO_MANY = 3u;
 public const BUDGET = 4u;
 
-// Per lane across all faces. No partial counts on exhaustion.
+/// Per lane across all faces. No partial counts on exhaustion.
 public struct ContactBudget { tests: u32, visits: u32 }
 
-public alias Features = ptr<storage, array<FaceFeatures>, read>;
+private alias Features = ptr<storage, array<FaceFeatures>, read>;
 
-// CHECKED publishes counts, including unresolved pairs. Each pair
-// witness is the smallest (i << 16) | j with i < j, or INVALID.
+/// CHECKED publishes counts, including unresolved pairs. Each pair
+/// witness is the smallest (i << 16) | j with i < j, or INVALID.
 public struct ContactReport {
     status: u32,
     epoch: u32,
@@ -35,7 +35,7 @@ public struct ContactReport {
     first_skipped: u32,
 }
 
-// A prerequisite for solid checks. Topology and orientation are separate.
+/// A prerequisite for solid checks. Topology and orientation are separate.
 public fn contact_free(r: ContactReport, d: PreparedDesc) -> bool {
     let required = SNAPSHOT | FEATURES | INDEX;
     return r.status == CHECKED && d.epoch != 0u && r.epoch == d.epoch && r.faces != 0u

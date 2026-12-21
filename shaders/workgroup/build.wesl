@@ -1,6 +1,6 @@
-// Build one empty mesh from indexed triangles in one workgroup. The
-// caller owns the buffers. Check disjoint layout ranges on the host.
-// No topology writes until all tests and the allocation scan succeed.
+//! Build one empty mesh from indexed triangles in one workgroup. The
+//! caller owns the buffers. Check disjoint layout ranges on the host.
+//! No topology writes until all tests and the allocation scan succeed.
 import super::layout::{
     MeshWords, ClaimWords, EditWords, MeshDesc, INVALID, mesh_desc_checked, pack_face_edge,
 };
@@ -25,7 +25,8 @@ public const BUILD_SCRATCH = 10u;
 
 public struct BuildReport {
     status: u32,
-    detail: u32, // first bad face or vertex, missing scratch, or edges known (capacity)
+    /// First bad face or vertex, missing scratch, or edges known (capacity).
+    detail: u32,
     revision: u32,
     vertices: u32,
     edges: u32,
@@ -148,11 +149,11 @@ fn check_fan(edits: EditWords, t: Corners, head: u32) -> vec2u {
     return vec2u(u32(seen == count && i == select(start, INVALID, boundary)), seed);
 }
 
-// counts.x is the number of vertices, counts.y the number of faces.
-// Triangle indices are three consecutive words per face at d.face_base.
-// Use flip-sized scratch, one ordinary workgroup word per lane for Nibe,
-// and one state for the whole workgroup. Synchronize prior input writes.
-// The empty destination must remain exclusive through publication.
+/// counts.x is the number of vertices, counts.y the number of faces.
+/// Triangle indices are three consecutive words per face at d.face_base.
+/// Use flip-sized scratch, one ordinary workgroup word per lane for Nibe,
+/// and one state for the whole workgroup. Synchronize prior input writes.
+/// The empty destination must remain exclusive through publication.
 @if(!mesh_read_only)
 public fn build_mesh(
     mesh: MeshWords, m: u32, input: Input, counts: vec2u,

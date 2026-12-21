@@ -1,7 +1,7 @@
-// Bounded Jacobi iteration. One group per mesh, one dispatch per
-// collective, with no interleaved edits or external writes. Use distinct
-// buffers and keep the same mesh, goal, locks and progress slots throughout.
-// See workgroup_smooth for the position field contract.
+//! Bounded Jacobi iteration. One group per mesh, one dispatch per
+//! collective, with no interleaved edits or external writes. Use distinct
+//! buffers and keep the same mesh, goal, locks and progress slots throughout.
+//! See workgroup_smooth for the position field contract.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import nibe_gpu::collectives::reduce::reduce_max_f32;
@@ -35,15 +35,15 @@ public fn until(rule: Rule, tolerance: f32, max_steps: u32) -> Goal {
     return Goal(rule, RESIDUAL, max_steps, tolerance);
 }
 
-// Each pair first contracts by 0.5, then extrapolates by 0.53.
-// An unrepresentable count produces an invalid (odd) step budget.
+/// Each pair first contracts by 0.5, then extrapolates by 0.53.
+/// An unrepresentable count produces an invalid (odd) step budget.
 public fn taubin(pairs: u32) -> Goal {
     let steps = select(2u * pairs, 0xffffffffu, pairs > 0x7fffffffu);
     return Goal(laplacian(0.5), TAUBIN, steps, 0.0);
 }
 
-// Check an application-provided goal before recording a sequence.
-// Both start and advance perform this check even for raw storage.
+/// Check an application-provided goal before recording a sequence.
+/// Both start and advance perform this check even for raw storage.
 public fn valid_goal(goal: Goal) -> bool {
     if !valid_rule(goal.rule) { return false; }
     if goal.mode == RESIDUAL {
@@ -61,15 +61,15 @@ public const BUDGET = 3u;
 public const STALLED = 4u;
 public const FAILED = 5u;
 
-// While pending, positions holds the source stamp or a refusal. Only
-// finish_relaxation can publish the destination stamp and stop reason.
+/// While pending, positions holds the source stamp or a refusal. Only
+/// finish_relaxation can publish the destination stamp and stop reason.
 public struct RelaxationReport {
     reason: u32,
     steps: u32,
     residual: f32,
     positions: VertexReport,
 }
-public alias Progress = ptr<storage, array<RelaxationReport>, read_write>;
+private alias Progress = ptr<storage, array<RelaxationReport>, read_write>;
 
 public fn relaxation_matches(d: MeshDesc, p: VertexReport, r: RelaxationReport) -> bool {
     return r.reason >= FIXED && r.reason <= STALLED && positions_ready(d, p)
@@ -77,10 +77,10 @@ public fn relaxation_matches(d: MeshDesc, p: VertexReport, r: RelaxationReport) 
         && r.positions.generation == p.generation;
 }
 
-// Pass the result of begin_field with the same source, destination
-// and destination reports. A caller can additionally refuse the step,
-// e.g. for stale frozen locks. Copy the initial snapshot to the even
-// buffer and invalidate the destination until the final dispatch.
+/// Pass the result of begin_field with the same source, destination
+/// and destination reports. A caller can additionally refuse the step,
+/// e.g. for stale frozen locks. Copy the initial snapshot to the even
+/// buffer and invalidate the destination until the final dispatch.
 public fn start_relaxation(step: VertexStep, source: Positions, even: ValuesOut,
                            out: ReportsOut, goal: Goal, state: Progress, ctx: WorkgroupContext) {
     let m = step.mesh_id;
@@ -138,11 +138,11 @@ fn max_component(v: vec3f) -> f32 {
     return max(max(v.x, v.y), v.z);
 }
 
-// Start with even -> odd (parity 0), then odd -> even (parity 1).
-// Encode max_steps rounds and one more for a tolerance check. Finished
-// groups skip the walks and reductions. Needs WORKGROUP_SIZE free
-// ordinary scratch words. As for smooth_mesh all arithmetic must stay
-// finite. The walk limit bounds the cost of each row in each round.
+/// Start with even -> odd (parity 0), then odd -> even (parity 1).
+/// Encode max_steps rounds and one more for a tolerance check. Finished
+/// groups skip the walks and reductions. Needs WORKGROUP_SIZE free
+/// ordinary scratch words. As for smooth_mesh all arithmetic must stay
+/// finite. The walk limit bounds the cost of each row in each round.
 public fn advance_relaxation(mesh: MeshWords, m: u32, current: Positions, trial: ValuesOut,
                              locks: Locks, goal: Goal, limit: u32, parity: u32,
                              state: Progress, ctx: WorkgroupContext) {
@@ -195,9 +195,9 @@ public fn advance_relaxation(mesh: MeshWords, m: u32, current: Positions, trial:
     }
 }
 
-// Gather only committed odd snapshots. Publish exactly once on success.
-// A missing round, an earlier failure or counter exhaustion invalidates
-// the destination for this mesh, including when reusing a prepared pass.
+/// Gather only committed odd snapshots. Publish exactly once on success.
+/// A missing round, an earlier failure or counter exhaustion invalidates
+/// the destination for this mesh, including when reusing a prepared pass.
 public fn finish_relaxation(mesh: MeshWords, m: u32, odd: Positions, even: ValuesOut,
                             state: Progress, out: ReportsOut, ctx: WorkgroupContext) {
     let checked = mesh_desc_checked_rows(mesh, m);

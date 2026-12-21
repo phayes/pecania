@@ -1,4 +1,4 @@
-// Immutable face records and shared query status codes.
+//! Immutable face records and shared query status codes.
 import super::triangle::{point_supported, triangle_frame};
 
 public const HIT = 1u;
@@ -7,8 +7,8 @@ public const BAD_INPUT = 3u;
 public const LIMIT = 4u;
 public const RESOURCE = 5u;
 
-// Prepare once per original face, in source face order. Never edit the
-// resulting rows in place. The zero row is invalid. Storage stride 64.
+/// Prepare once per original face, in source face order. Never edit the
+/// resulting rows in place. The zero row is invalid. Storage stride 64.
 public struct SourceTriangle {
     a: vec3f,
     unit: f32,
@@ -60,8 +60,8 @@ fn zero_cross(u: vec3f, v: vec3f) -> bool {
     return all(u.yzx * v.zxy == u.zxy * v.yzx);
 }
 
-// Omit collapsed and collinear faces. Refuse an unsupported nonzero
-// triangle rather than quietly choosing a more distant surface.
+/// Omit collapsed and collinear faces. Refuse an unsupported nonzero
+/// triangle rather than quietly choosing a more distant surface.
 public fn source_triangle(a: vec3f, b: vec3f, c: vec3f) -> SourceTriangle {
     var t: SourceTriangle;
     t.kind = BAD_INPUT;

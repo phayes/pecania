@@ -1,9 +1,9 @@
-// Capture the original faces once, before editing. Project all free
-// vertices of each mesh as a unit. One workgroup per mesh, one free
-// ordinary scratch word per lane, distinct storage for every argument.
-// Use the same mesh ordering throughout. Vertex and face bases may
-// differ between the original and the working batch. Both use dense
-// live prefixes. An invalid face below face_count is an error.
+//! Capture the original faces once, before editing. Project all free
+//! vertices of each mesh as a unit. One workgroup per mesh, one free
+//! ordinary scratch word per lane, distinct storage for every argument.
+//! Use the same mesh ordering throughout. Vertex and face bases may
+//! differ between the original and the working batch. Both use dense
+//! live prefixes. An invalid face below face_count is an error.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::reduce::{reduce_sum_u32, reduce_max_f32};
 import super::layout::{INVALID, MeshDesc, MeshWords, attribute_rows_fit};
@@ -21,8 +21,8 @@ import super::projection::{Projection, project_point};
 
 public alias SurfaceOut = ptr<storage, array<SourceTriangle>, read_write>;
 
-// Only HIT and EMPTY authorize a subsequent projection. The stamp
-// belongs to the original mesh at capture time, even after later edits.
+/// Only HIT and EMPTY authorize a subsequent projection. The stamp
+/// belongs to the original mesh at capture time, even after later edits.
 public struct SurfaceReport {
     status: u32,
     base: u32,
@@ -33,12 +33,12 @@ public struct SurfaceReport {
 }
 
 public alias SurfaceReports = ptr<storage, array<SurfaceReport>, read>;
-public alias SurfaceReportsOut = ptr<storage, array<SurfaceReport>, read_write>;
+private alias SurfaceReportsOut = ptr<storage, array<SurfaceReport>, read_write>;
 
-// Keep each report with its triangle rows until the last projection.
-// Refuse an oversized mesh before reading its first face. Only store
-// rows at the original face base when there is a matching report
-// slot. Consume in a later dispatch.
+/// Keep each report with its triangle rows until the last projection.
+/// Refuse an oversized mesh before reading its first face. Only store
+/// rows at the original face base when there is a matching report
+/// slot. Consume in a later dispatch.
 public fn capture_surface(mesh: MeshWords, m: u32, source: Positions, reports: Reports,
                           limit: u32, original: SurfaceOut, out: SurfaceReportsOut, ctx: WorkgroupContext) {
     var step = begin_vertices(mesh, m, source, reports, arrayLength(source), arrayLength(out));
@@ -113,12 +113,12 @@ public struct ProjectionReport {
     positions: VertexReport,
 }
 
-public alias Candidates = ptr<storage, array<Projection>, read_write>;
-public alias Results = ptr<storage, array<Projection>, read>;
-public alias Progress = ptr<storage, array<ProjectionReport>, read_write>;
+private alias Candidates = ptr<storage, array<Projection>, read_write>;
+private alias Results = ptr<storage, array<Projection>, read>;
+private alias Progress = ptr<storage, array<ProjectionReport>, read_write>;
 
-// Compare live slots for this mesh. Recapturing a different source
-// invalidates the face mapping even when the destination is unchanged.
+/// Compare live slots for this mesh. Recapturing a different source
+/// invalidates the face mapping even when the destination is unchanged.
 public fn projection_matches(d: MeshDesc, p: VertexReport, original: SurfaceReport, r: ProjectionReport) -> bool {
     return r.status == HIT && (original.status == HIT || (original.status == EMPTY && r.projected == 0u))
         && original.source.status == POSITIONS_READY && original.source.failed == 0u
@@ -129,7 +129,7 @@ public fn projection_matches(d: MeshDesc, p: VertexReport, original: SurfaceRepo
         && p.id == r.positions.id && p.generation == r.positions.generation;
 }
 
-// Check a capture against the number of bound SourceTriangle rows.
+/// Check a capture against the number of bound SourceTriangle rows.
 public fn surface_status(r: SurfaceReport, length: u32) -> u32 {
     if r.status == BAD_INPUT || r.status == LIMIT { return r.status; }
     if r.source.status != POSITIONS_READY || r.source.id == 0u || r.source.generation == 0u
@@ -140,9 +140,9 @@ public fn surface_status(r: SurfaceReport, length: u32) -> u32 {
     return r.status;
 }
 
-// Stage only. A nonzero pin keeps the finite input row. An empty
-// reference works for an empty or fully pinned mesh. Every free vertex
-// requires a hit, including boundary and isolated vertices.
+/// Stage only. A nonzero pin keeps the finite input row. An empty
+/// reference works for an empty or fully pinned mesh. Every free vertex
+/// requires a hit, including boundary and isolated vertices.
 public fn project_vertices(mesh: MeshWords, m: u32, source: Positions, reports: Reports,
                            pins: Locks, original: Surface, surfaces: SurfaceReports,
                            hits: Candidates, state: Progress, ctx: WorkgroupContext) {
@@ -201,9 +201,9 @@ public fn project_vertices(mesh: MeshWords, m: u32, source: Positions, reports: 
     }
 }
 
-// Publish exactly once, in the dispatch following project_vertices.
-// Keep the working mesh, positions, hit rows and progress unchanged
-// between the two calls. Recheck the source stamp before copying.
+/// Publish exactly once, in the dispatch following project_vertices.
+/// Keep the working mesh, positions, hit rows and progress unchanged
+/// between the two calls. Recheck the source stamp before copying.
 public fn publish_projection(mesh: MeshWords, m: u32, source: Positions, reports: Reports,
                              hits: Results, state: Progress, output: ValuesOut, out: ReportsOut,
                              ctx: WorkgroupContext) {

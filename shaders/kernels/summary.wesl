@@ -1,9 +1,7 @@
-// Compile with mesh_read_only on. Dispatch one workgroup per mesh.
-// Check topology separately after import or untrusted writes.
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
-public import super::super::workgroup::summary::SummaryReport;
-import super::super::workgroup::summary::summarize_mesh;
+//! Compile with `mesh_read_only` on. Dispatch one workgroup per mesh.
+//! Check topology separately after import or untrusted writes.
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
+import super::super::workgroup::summary::{SummaryReport, summarize_mesh};
 
 @group(0) @binding(0) var<storage, read> mesh: array<u32>;
 @group(0) @binding(1) var<storage, read_write> reports: array<SummaryReport>;

@@ -1,5 +1,4 @@
-// Grid layout and value contract. All strides are counts of f32 values.
-import super::contours::{Cell,corner};
+//! Grid layout and value contract. All strides are counts of f32 values.
 
 public const INVALID_GRID = 1u;
 public const BAD_SAMPLE = 2u;
@@ -80,19 +79,11 @@ public fn valid_grid_up_to(g: Grid, available: u32, limit: u32) -> bool {
 public fn coordinates(g: Grid, index: u32) -> vec3u {
     return vec3u(index%g.size.x,(index/g.size.x)%g.size.y,index/(g.size.x*g.size.y));
 }
-public fn linear(g: Grid, p: vec3u) -> u32 {
-    return p.x+g.size.x*(p.y+g.size.y*p.z);
-}
+
 public fn address(g: Grid,p: vec3u) -> u32 {
     return g.offset+p.x+p.y*g.row+p.z*g.layer;
 }
-public fn cell(g: Grid, p: vec3u, values: Values) -> Cell {
-    var c: Cell;
-    for (var i=0u;i<8u;i++) {
-        c.values[i]=(*values)[address(g,p+corner(i))]-g.iso;
-    }
-    return c;
-}
+
 public fn check_node(g: Grid, p: vec3u, x: f32) -> u32 {
     let point = location(g,p);
     for (var i=0u;i<3u;i++) {

@@ -1,6 +1,6 @@
-// The original triangle soup and the classified pair stay immutable.
-// Slot i stores both corner i's list entry and vertex i's proposal.
-// No geometry or topology is overwritten before conflict resolution.
+//! The original triangle soup and the classified pair stay immutable.
+//! Slot i stores both corner i's list entry and vertex i's proposal.
+//! No geometry or topology is overwritten before conflict resolution.
 public const CUT = 1u;
 public const NEW = 2u;
 public const CHANGED = 4u;
@@ -27,8 +27,8 @@ public struct Row {
     padding: vec2u,
 }
 
-// One row per surviving corner in result winding. The low four bits
-// describe the outgoing edge. Bits 4..6 identify this vertex's edit.
+/// One row per surviving corner in result winding. The low four bits
+/// describe the outgoing edge. Bits 4..6 identify this vertex's edit.
 public struct Donor {
     weights: vec3f,
     source: u32,
@@ -55,11 +55,4 @@ public struct CleanupReport {
     attribute_rejections: u32,
     conflicts: u32,
     max_move: f32,
-}
-
-public fn following(c: u32) -> u32 {
-    return select(c+1u,c-2u,c%3u == 2u);
-}
-public fn previous(c: u32) -> u32 {
-    return select(c-1u,c+2u,c%3u == 0u);
 }

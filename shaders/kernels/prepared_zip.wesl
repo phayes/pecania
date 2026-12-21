@@ -1,21 +1,20 @@
-// Certify a whole proposal before allowing it to bypass exact cutting.
-// All source self-pairs outside the edited set were already certified.
-// The original cross-pair search covered all unchanged cross pairs.
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Certify a whole proposal before allowing it to bypass exact cutting.
+//! All source self-pairs outside the edited set were already certified.
+//! The original cross-pair search covered all unchanged cross pairs.
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_max_u32};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import nibe_gpu::geom::predicates::orient3d_grid;
 import super::super::workgroup::layout::INVALID;
-import super::super::workgroup::cleanup::{following,previous};
+import super::super::workgroup::internal::seam::{following,previous,MAX_FAN};
 import super::super::workgroup::prepared::PreparedDesc;
 import super::super::workgroup::pair::{PairReport,CANDIDATES,RESOURCE,pair_current};
 import super::super::workgroup::source::{SourceTriangle,source_triangle};
-import super::super::workgroup::dyadic::{grid_units,grid_point,span_fits};
+import super::super::workgroup::internal::dyadic::{grid_units,grid_point,span_fits};
 import super::super::workgroup::contact::{triangle_contact,ADJACENT,DISJOINT,grid_face,face_units,lower,upper};
-import super::super::workgroup::seam::{Slot,SeamReport,MAX_FAN,
+import super::super::workgroup::seam::{Slot,SeamReport,
     PENDING,MATCHED,TOPOLOGY,CONTACT,LIMIT};
 import super::super::workgroup::split_face::{FaceSplit,Corner,SPLIT_OK};
 import super::super::workgroup::fragment::{Neighbors,piece_id};

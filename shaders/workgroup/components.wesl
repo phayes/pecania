@@ -1,6 +1,6 @@
-// One linear workgroup per validated mesh. Labels and temporary words
-// must be distinct arrays indexed by vertex row. Only live labels with
-// a current report are defined. Isolated vertices label themselves.
+//! One linear workgroup per validated mesh. Labels and temporary words
+//! must be distinct arrays indexed by vertex row. Only live labels with
+//! a current report are defined. Isolated vertices label themselves.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
@@ -23,7 +23,7 @@ public struct ComponentReport {
     rounds: u32,
 }
 
-// Compare with the same mesh and allocation. Edits must publish a new revision.
+/// Compare with the same mesh and allocation. Edits must publish a new revision.
 public fn components_current(d: MeshDesc, r: ComponentReport) -> bool {
     return r.status == COMPONENTS_READY && r.revision == d.revision && r.vertices == d.vertex_count;
 }
@@ -40,9 +40,9 @@ fn join_sets(mesh: MeshWords, d: MeshDesc, labels: Labels, temp: Temporary,
     return join(base,d.vertex_count,labels,temp,ctx);
 }
 
-// All lanes call in uniform flow with the same bindings, mesh ID
-// and unchanged entry-point context. Needs WORKGROUP_SIZE free ordinary
-// scratch words. The same group may immediately consume successful labels.
+/// All lanes call in uniform flow with the same bindings, mesh ID
+/// and unchanged entry-point context. Needs WORKGROUP_SIZE free ordinary
+/// scratch words. The same group may immediately consume successful labels.
 public fn connected_components(mesh: MeshWords, m: u32, labels: Labels,
                                temp: Temporary, ctx: WorkgroupContext) -> ComponentReport {
     let checked = mesh_desc_checked_rows(mesh, m);

@@ -1,6 +1,6 @@
-// Homogeneous grid positions for direct cuts. See docs/cut_constructions.md.
-// All components are in a common power-of-two frame. Only constructors
-// from original corners and proper edge crossings satisfy these bounds.
+//! Homogeneous grid positions for direct cuts. See [cut constructions](../../docs/cut_constructions.md).
+//! All components are in a common power-of-two frame. Only constructors
+//! from original corners and proper edge crossings satisfy these bounds.
 import nibe_gpu::math::integer::wide::{
     I64,I128,U64,U128,add_i128,add_u128,sub_i64,sub_u128,cmp_u128,cmp_i128,
     mul_wide_i32,mul_wide_i64,mul_wide_u32,mul_wide_u64,mul_wide_i128_i64,
@@ -26,12 +26,12 @@ fn magnitude(a: I128) -> I128 {
     return a;
 }
 
-// Both inputs must be differences with magnitude below 2^31 per axis.
+/// Both inputs must be differences with magnitude below 2^31 per axis.
 public fn determinant(u: vec2i, v: vec2i) -> I64 {
     return sub_i64(mul_wide_i32(u.x,v.y),mul_wide_i32(u.y,v.x));
 }
 
-// Signed homogeneous distances. The span on each axis is below 2^31.
+/// Signed homogeneous distances. The span on each axis is below 2^31.
 public fn plane_value(a: vec3i, b: vec3i, c: vec3i, p: vec3i) -> I128 {
     let u = b-a;
     let v = c-a;
@@ -46,8 +46,8 @@ public fn line_value(a: vec2i, b: vec2i, p: vec2i) -> I128 {
     return i128_from_i64(determinant(b-a,p-a));
 }
 
-// Requires opposite nonzero signs. No common factor reduction needed.
-// Each product and sum is below 2^126 in magnitude, including negatives.
+/// Requires opposite nonzero signs. No common factor reduction needed.
+/// Each product and sum is below 2^126 in magnitude, including negatives.
 public fn edge_crossing(a: vec3i, b: vec3i, at_a: I128, at_b: I128) -> RationalPoint {
     let u = magnitude(at_b);
     let v = magnitude(at_a);
@@ -79,7 +79,7 @@ fn product(a: vec4u, b: vec4u) -> Product {
     return Product(U128(vec4u(l.xy,m.words.xy)),hi);
 }
 
-public fn compare_axis(a: RationalPoint, b: RationalPoint, i: u32) -> i32 {
+private fn compare_axis(a: RationalPoint, b: RationalPoint, i: u32) -> i32 {
     let u = a.xyz[i];
     let v = b.xyz[i];
     if all(a.d.words == b.d.words) { return cmp_i128(u,v); }
@@ -94,7 +94,7 @@ public fn compare_axis(a: RationalPoint, b: RationalPoint, i: u32) -> i32 {
     return cmp_u128(left.low,right.low)*sign;
 }
 
-// Equal iff all three rational coordinates agree, regardless of scale.
+/// Equal iff all three rational coordinates agree, regardless of scale.
 public fn compare_points(a: RationalPoint, b: RationalPoint) -> i32 {
     for (var i = 0u; i < 3u; i++) {
         let order = compare_axis(a,b,i);
@@ -211,7 +211,7 @@ public struct RoundedPoint {
     ok: bool,
 }
 
-// A preview only. A mesh needs additional embedding checks.
+/// A preview only. A mesh needs additional embedding checks.
 public fn rounded_point(r: RationalPoint, units: vec3u) -> RoundedPoint {
     if sign_i128(r.d) <= 0i || top(r.d.words) > 94u { return RoundedPoint(); }
     var bits: vec3u;
@@ -222,8 +222,8 @@ public fn rounded_point(r: RationalPoint, units: vec3u) -> RoundedPoint {
     return RoundedPoint(bitcast<vec3f>(bits),true);
 }
 
-// Compare cuts even when they came from different triangle pairs.
-// A rounded collision must never be treated as an exact tie.
+/// Compare cuts even when they came from different triangle pairs.
+/// A rounded collision must never be treated as an exact tie.
 public const ORDER_OK = 1u;
 public const ORDER_RANGE = 2u;
 public const ORDER_COLLISION = 3u;
@@ -287,8 +287,8 @@ fn sum(a: I384, b: I384) -> I384 {
     return I384(low,mid,add_u128(add_u128(a.h,b.h),c));
 }
 
-// Sign of the projected homogeneous determinant. Use the cyclic
-// projection from contact::planar. Six terms below 2^347 each.
+/// Sign of the projected homogeneous determinant. Use the cyclic
+/// projection from contact::planar. Six terms below 2^347 each.
 public fn projected_turn(a: RationalPoint, b: RationalPoint, c: RationalPoint, axis: u32) -> i32 {
     let i = (axis+1u)%3u;
     let j = (axis+2u)%3u;

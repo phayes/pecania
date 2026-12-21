@@ -1,5 +1,5 @@
-// Connected patches of faces with caller-supplied per-edge barriers.
-// Pass validated topology. The caller tracks edits to barriers.
+//! Connected patches of faces with caller-supplied per-edge barriers.
+//! Pass validated topology. The caller tracks edits to barriers.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;

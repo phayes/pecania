@@ -1,5 +1,5 @@
-// One ordered pair of prepared operands in a common frame.
-// The owning allocation must be the same across all passes.
+//! One ordered pair of prepared operands in a common frame.
+//! The owning allocation must be the same across all passes.
 import super::pair_job::PairJob;
 import super::prepared::{PreparedDesc,Prepared};
 import super::source::{HIT,EMPTY};
@@ -34,11 +34,11 @@ public alias Candidates = ptr<storage,array<vec2u>,read>;
 @if(fused_boolean)
 public alias Candidates = ptr<storage,array<vec2u>,read_write>;
 
-// Explicit pair-only policy. Never pass it off as a certificate. The
-// caller warrants a closed consistently oriented manifold, no self-
-// intersections and correct shell nesting. Otherwise even a verified
-// split can select the wrong region. Use actual check_solid results
-// when validation is required, including failed or unresolved results.
+/// Explicit pair-only policy. Never pass it off as a certificate. The
+/// caller warrants a closed consistently oriented manifold, no self-
+/// intersections and correct shell nesting. Otherwise even a verified
+/// split can select the wrong region. Use actual check_solid results
+/// when validation is required, including failed or unresolved results.
 public fn assume_solid() -> SolidReport {
     return SolidReport(0x4153534du,0u,0u,0u,0u,0u,0xffffffffu,0xffffffffu);
 }
@@ -63,7 +63,7 @@ fn current(d: PreparedDesc, epoch: u32) -> bool {
     return (d.status == HIT || d.status == EMPTY) && epoch != 0u && d.epoch == epoch;
 }
 
-// Recapture, including a failed or exhausted one, invalidates the pair.
+/// Recapture, including a failed or exhausted one, invalidates the pair.
 public fn pair_current(job: PairJob, surfaces: Prepared) -> bool {
     if job.a >= arrayLength(surfaces) || job.b >= arrayLength(surfaces) { return false; }
     return current((*surfaces)[job.a],job.epoch_a) && current((*surfaces)[job.b],job.epoch_b);

@@ -1,7 +1,9 @@
+//! Check vertex motion, face orientation and attributes before an edit.
+
 import nibe_gpu::geom::predicates::{orient3d_grid,orient2d_grid};
 import super::source::{SourceTriangle,HIT};
 import super::contact::{grid_face,face_units,planar};
-import super::dyadic::span_fits;
+import super::internal::dyadic::span_fits;
 
 public struct Attributes { words: array<u32,16> }
 public struct Options {
@@ -10,12 +12,12 @@ public struct Options {
     data: array<Attributes>,
 }
 
-// Supported positive limits are normal even when squared. Leave eight
-// f32 epsilons for rounding the differences, squares, sums and limit.
-// Resolve an axis-aligned tie only with exact subtraction (Sterbenz).
-// A rejected offer leaves the vertex where it was.
+/// Supported positive limits must stay normal when squared.
+/// A rejected offer leaves the vertex where it was.
 public fn within_travel(p:vec3f,q:vec3f,d2:f32,limit:f32) -> bool {
     if !(d2>0. && d2<=limit*limit) { return false; }
+    // Leave eight f32 epsilons for rounding the differences, squares, sums
+    // and limit. Resolve an axis-aligned tie only with exact subtraction (Sterbenz).
     if d2<=limit*limit*(1.-1./1048576.) { return true; }
     let different=bitcast<vec3u>(p)!=bitcast<vec3u>(q);
     if u32(different.x)+u32(different.y)+u32(different.z)!=1u { return false; }

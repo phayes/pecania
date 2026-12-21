@@ -1,6 +1,10 @@
-// One independent, bounded run per mesh. The trial is destructive.
-// Copy an accepted snapshot before starting the next trial. Never
-// expose the private buffers. See docs/uniform_remeshing.md.
+//! One independent, bounded run per mesh. The trial is destructive.
+//! Copy an accepted snapshot before starting the next trial. Never
+//! expose the private buffers. See [uniform remeshing](../../docs/uniform_remeshing.md).
+//!
+//! Each collective below is a separate dispatch, with full capacity
+//! bindings and disjoint mesh ranges. Use the same buffers throughout.
+//! See the `remesh_*` kernels for binding layouts.
 import workgroup::context::{WorkgroupContext, WORKGROUP_SIZE};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_min_f32, reduce_max_f32, reduce_sum_f32, reduce_sum_u32};
@@ -29,12 +33,12 @@ import super::remesh_motion::{
     SHORTAGE as NO_SCRATCH, MOTION,
 };
 
-public const STARTING = 1u;
+private const STARTING = 1u;
 public const ACTIVE = 2u;
-public const SAVE_INITIAL = 3u;
-public const SAVE = 4u;
+private const SAVE_INITIAL = 3u;
+private const SAVE = 4u;
 
-// Terminal stops. BUDGET through LIMIT keep the last accepted snapshot.
+/// Terminal stops. BUDGET through LIMIT keep the last accepted snapshot.
 public const BUDGET = 5u;
 public const STATIONARY = 6u;
 public const NEED_CAPACITY = 7u;
@@ -50,7 +54,8 @@ public const EXHAUSTED = 15u;
 public struct Request {
     h: f32,
     budget: u32,
-    tolerance: f32, // Zero disables sampling.
+    /// Zero disables sampling.
+    tolerance: f32,
     limit: u32,
 }
 
@@ -95,19 +100,19 @@ public struct RemeshingReport {
     positions: VertexReport,
 }
 
-public fn remeshed(status: u32) -> bool {
+private fn remeshed(status: u32) -> bool {
     return status >= BUDGET && status <= LIMIT;
 }
 
-// Compare the current output descriptor and live position slot.
+/// Compare the current output descriptor and live position slot.
 public fn remeshing_matches(d: MeshDesc, p: VertexReport, r: RemeshingReport) -> bool {
     return remeshed(r.status) && positions_ready(d,p) && positions_ready(d,r.positions)
         && p.id == r.positions.id && p.generation == r.positions.generation
         && d.vertex_count == r.vertices && d.edge_count == r.edges && d.face_count == r.faces;
 }
 
-// Supply a fresh strict validation of the current mesh, the original
-// capture and the greatest previous revision in the output's own scope.
+/// Supply a fresh strict validation of the current mesh, the original
+/// capture and the greatest previous revision in the output's own scope.
 public fn start_remeshing(d: MeshDesc, p: VertexReport, check: ValidationReport,
                           surface: SurfaceReport, request: Request, previous: u32) -> Job {
     var j: Job;
@@ -136,11 +141,7 @@ alias Jobs = ptr<storage, array<Job>, read_write>;
 alias Tags = ptr<storage, array<u32>, read_write>;
 alias Trials = ptr<storage, array<Trial>, read_write>;
 
-// Each collective below is a separate dispatch, with full capacity
-// bindings and disjoint mesh ranges. Use the same buffers throughout.
-// See the remesh_* kernels for binding layouts.
-
-// Initialize the private positions and mesh-local IDs.
+/// Initialize the private positions and mesh-local IDs.
 public fn seed_vertices(mesh: MeshWords, m: u32, source: Positions, points: ValuesOut,
                         ids: Tags, jobs: Jobs, ctx: WorkgroupContext) {
     if m >= arrayLength(jobs) { return; }
@@ -158,7 +159,7 @@ public fn seed_vertices(mesh: MeshWords, m: u32, source: Positions, points: Valu
     if ctx.index == 0u && !fits && (*jobs)[m].status == STARTING { (*jobs)[m].status = RESOURCE; }
 }
 
-// Copy live marks before the first trial or when saving a snapshot.
+/// Copy live marks before the first trial or when saving a snapshot.
 public fn copy_constraints(mesh: MeshWords, m: u32, pins: Locks, segments: Locks, charts: Locks,
                            out_pins: Tags, out_segments: Tags, out_charts: Tags,
                            jobs: Jobs, ctx: WorkgroupContext) {
@@ -185,8 +186,8 @@ public fn copy_constraints(mesh: MeshWords, m: u32, pins: Locks, segments: Locks
     if ctx.index == 0u && copy && !fits { (*jobs)[m].status = RESOURCE; }
 }
 
-// Prepare a fresh trial. On the first call also validate geometry and
-// request a save of the initial mesh with its derived locks.
+/// Prepare a fresh trial. On the first call also validate geometry and
+/// request a save of the initial mesh with its derived locks.
 public fn prepare_round(mesh: MeshWords, m: u32, points: Positions, ids: Locks, pins: Tags,
                         segments: Tags, charts: Locks, jobs: Jobs, trials: Trials, ctx: WorkgroupContext) {
     if m >= arrayLength(trials) { return; }
@@ -224,15 +225,15 @@ public fn prepare_round(mesh: MeshWords, m: u32, points: Positions, ids: Locks, 
     }
 }
 
-// Begin the motion attempts after the last topology dispatch.
+/// Begin the motion attempts after the last topology dispatch.
 public fn begin_motion(j: Job, t: Trial, surface: SurfaceReport) -> Evaluation {
     if j.status != ACTIVE { return Evaluation(); }
     if j.request.tolerance == 0.0 { return projected_trial(t,surface); }
     return sampled_trial(t,surface,j.request.tolerance,j.request.limit);
 }
 
-// One lane per mesh, once after all attempts. On a normal refusal
-// only the stop reason changes. The working copy may already differ.
+/// One lane per mesh, once after all attempts. On a normal refusal
+/// only the stop reason changes. The working copy may already differ.
 public fn decide_round(previous: Job, t: Trial, r: Evaluation) -> Job {
     var j = previous;
     if j.status != ACTIVE { return j; }
@@ -274,7 +275,7 @@ public fn decide_round(previous: Job, t: Trial, r: Evaluation) -> Job {
     return j;
 }
 
-// Save the working topology, positions and IDs after copy_constraints.
+/// Save the working topology, positions and IDs after copy_constraints.
 @if(!mesh_read_only)
 public fn save_round(mesh: MeshWords, m: u32, output: MeshWords, points: ValuesOut,
                      moved: Positions, published: ValuesOut, ids: Locks, origins: Tags,
@@ -378,9 +379,9 @@ fn measure(mesh: MeshWords, d: MeshDesc, points: Positions, segments: Locks,
     return q;
 }
 
-// Collective on the output after all saves. The position slot retains
-// its own identity and generation even if the pass is run again.
-// Synchronize storage before letting lane zero replace the old slot.
+/// Collective on the output after all saves. The position slot retains
+/// its own identity and generation even if the pass is run again.
+/// Synchronize storage before letting lane zero replace the old slot.
 public fn finish_remeshing(mesh: MeshWords, m: u32, points: Positions, segments: Locks,
                            j: Job, old: VertexReport, ctx: WorkgroupContext) -> RemeshingReport {
     let checked = mesh_desc_checked_rows(mesh,m);

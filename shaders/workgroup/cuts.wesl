@@ -1,5 +1,5 @@
-// Resolve every reported box candidate. A refusal invalidates this
-// pair's full range. No crossing or contact result is truncated.
+//! Resolve every reported box candidate. A refusal invalidates this
+//! pair's full range. No crossing or contact result is truncated.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32};
@@ -7,9 +7,9 @@ import super::layout::{INVALID,attribute_rows_fit};
 import super::prepared::{Prepared,FaceFeatures};
 import super::layout::packed_edge;
 @if(one_shot)
-import super::direct_eligibility::{begin,finish};
+import super::internal::direct_eligibility::{begin,finish};
 @if(one_shot)
-import super::direct_eligibility::count_segment;
+import super::internal::direct_eligibility::count_segment;
 import super::source::Surface;
 @if(one_shot)
 import super::rational::rounded_point;
@@ -21,15 +21,15 @@ public alias Cuts = ptr<storage,array<TriangleCut>,read>;
 @if(fused_boolean)
 public alias Cuts = ptr<storage,array<TriangleCut>,read_write>;
 
-// The crossing vote is 2 at a departing first endpoint. Invalid
-// votes route to the full split, which ignores the conversion cache.
+/// The crossing vote is 2 at a departing first endpoint. Invalid
+/// votes route to the full split, which ignores the conversion cache.
 @if(one_shot)
 public fn departing(vote:u32)->u32 {
     return u32(vote!=2u);
 }
 
-// Two bits of kind and 30 bits of original mesh-local ID. A missing
-// side will identify a vertex off the intersection in corefinement.
+/// Two bits of kind and 30 bits of original mesh-local ID. A missing
+/// side will identify a vertex off the intersection in corefinement.
 public const EDGE_ID = 0x40000000u;
 public const FACE_ID = 0x80000000u;
 
@@ -48,9 +48,9 @@ public fn feature_id(f: FaceFeatures, face: u32, mask: u32) -> u32 {
     return select(kind | id,INVALID,id >= EDGE_ID);
 }
 
-// For a segment this links the two endpoints. For a convex area
-// the neighbors share an edge of at least one original triangle.
-// Emit each undirected link once per record by taking j > i.
+/// For a segment this links the two endpoints. For a convex area
+/// the neighbors share an edge of at least one original triangle.
+/// Emit each undirected link once per record by taking j > i.
 public fn linked(a: CutVertex, b: CutVertex, kind: u32) -> bool {
     return kind == CUT_SEGMENT || (kind == CUT_AREA &&
         ((a.on_a | b.on_a) != 7u || (a.on_b | b.on_b) != 7u));

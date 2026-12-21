@@ -1,8 +1,8 @@
-// Fixed-cost edits. All IDs and capacities are local to one mesh.
-// Give every potential edit one stable slot (e.g. its parent face ID).
-// Resolve conflicts and write 0 or 1 to each slot before reservation.
-// Afterward the same slots hold admitted ranks, or INVALID. No topology
-// or application data is changed until the caller starts initialization.
+//! Fixed-cost edits. All IDs and capacities are local to one mesh.
+//! Give every potential edit one stable slot (e.g. its parent face ID).
+//! Resolve conflicts and write 0 or 1 to each slot before reservation.
+//! Afterward the same slots hold admitted ranks, or INVALID. No topology
+//! or application data is changed until the caller starts initialization.
 import super::layout::{INVALID, MeshDesc, MeshWords, vertex_rows_fit, edge_rows_fit, face_rows_fit};
 @if(!mesh_read_only)
 import super::layout::set_mesh_growth;
@@ -11,25 +11,25 @@ import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::allocate::allocate_ranges_ordered;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 
-// Numbers of rows in vertex, edge, face order. For a reservation these
-// are counts. For a particular edit they identify the first new IDs.
+/// Numbers of rows in vertex, edge, face order. For a reservation these
+/// are counts. For a particular edit they identify the first new IDs.
 public struct GrowthRows {
     vertices: u32,
     edges: u32,
     faces: u32,
 }
 
-// Free application rows, after subtracting all live rows and taking
-// the minimum across attributes of each kind. records is the number of
-// complete edits for which all other resources (e.g. provenance) fit.
-// Use INVALID for an unlimited resource. The descriptor independently
-// limits the room for topology.
+/// Free application rows, after subtracting all live rows and taking
+/// the minimum across attributes of each kind. records is the number of
+/// complete edits for which all other resources (e.g. provenance) fit.
+/// Use INVALID for an unlimited resource. The descriptor independently
+/// limits the room for topology.
 public struct GrowthRoom {
     rows: GrowthRows,
     records: u32,
 }
 
-// Reasons the next complete edit cannot fit. Several may tie.
+/// Reasons the next complete edit cannot fit. Several may tie.
 public const GROWTH_VERTEX_CAPACITY = 1u;
 public const GROWTH_EDGE_CAPACITY = 2u;
 public const GROWTH_FACE_CAPACITY = 4u;
@@ -39,8 +39,8 @@ public const GROWTH_FACE_VALUES = 32u;
 public const GROWTH_RECORDS = 64u;
 
 public struct GrowthBindings {
-    // Nonzero means that live rows are missing. Refuse before reading
-    // attributes or reserving space. Only the three VALUES bits apply.
+    /// Nonzero means that live rows are missing. Refuse before reading
+    /// attributes or reserving space. Only the three VALUES bits apply.
     short_live: u32,
     room: GrowthRoom,
 }
@@ -49,12 +49,12 @@ fn available(base: u32, length: u32) -> u32 {
     return length - min(base, length);
 }
 
-// Local, on a checked descriptor. Supply total bound array lengths in
-// whole rows, taking the minimum over arrays of each kind. For flat
-// corner values, divide arrayLength by three before counting face rows.
-// records is a mesh-local budget. Use INVALID for an absent constraint.
-// A binding covering the full allocation adds no further constraint.
-// Topology capacity always stops admission before a neighboring range.
+/// Local, on a checked descriptor. Supply total bound array lengths in
+/// whole rows, taking the minimum over arrays of each kind. For flat
+/// corner values, divide arrayLength by three before counting face rows.
+/// records is a mesh-local budget. Use INVALID for an absent constraint.
+/// A binding covering the full allocation adds no further constraint.
+/// Topology capacity always stops admission before a neighboring range.
 public fn growth_bindings(d: MeshDesc, lengths: GrowthRows, records: u32) -> GrowthBindings {
     var result: GrowthBindings;
     let v = available(d.vertex_base, lengths.vertices);
@@ -80,8 +80,8 @@ public struct GrowthPlan {
     admitted: u32,
     start: GrowthRows,
     cost: GrowthRows,
-    // Zero on failure or full admission. Otherwise, all resources
-    // blocking the first excluded winner. Check again after growth.
+    /// Zero on failure or full admission. Otherwise, all resources
+    /// blocking the first excluded winner. Check again after growth.
     limited_by: u32,
 }
 
@@ -90,8 +90,8 @@ fn fit(rows: u32, per_edit: u32) -> u32 {
     return rows / per_edit;
 }
 
-// Maximum number of complete edits. Requires a checked descriptor.
-// Dividing the room first avoids overflow even for very large costs.
+/// Maximum number of complete edits. Requires a checked descriptor.
+/// Dividing the room first avoids overflow even for very large costs.
 public fn growth_limit(d: MeshDesc, cost: GrowthRows, room: GrowthRoom) -> u32 {
     let v = min(d.vertex_capacity - d.vertex_count, room.rows.vertices);
     let e = min(d.edge_capacity - d.edge_count, room.rows.edges);
@@ -113,15 +113,15 @@ fn limiting_resources(d: MeshDesc, cost: GrowthRows, room: GrowthRoom, n: u32) -
     return bits;
 }
 
-// Exactly one reserving workgroup per mesh until publication, with
-// every lane using the same arguments except ctx. The range of
-// slots [base, base + count) must be disjoint from all other groups.
-// The caller can reuse edit storage or bind a separate table. A 1 is
-// eligible. Every other input word is ineligible. Only consume output
-// slots when ok is true. Missing ordinary scratch or a short binding
-// refuses the whole plan. Every successful plan admits the prefix of
-// eligible slots in increasing slot order, independent of workgroup size.
-// With a ranked order, slots follow priority instead of mesh-local IDs.
+/// Exactly one reserving workgroup per mesh until publication, with
+/// every lane using the same arguments except ctx. The range of
+/// slots [base, base + count) must be disjoint from all other groups.
+/// The caller can reuse edit storage or bind a separate table. A 1 is
+/// eligible. Every other input word is ineligible. Only consume output
+/// slots when ok is true. Missing ordinary scratch or a short binding
+/// refuses the whole plan. Every successful plan admits the prefix of
+/// eligible slots in increasing slot order, independent of workgroup size.
+/// With a ranked order, slots follow priority instead of mesh-local IDs.
 public fn reserve_growth(
     ranks: ptr<storage, array<u32>, read_write>, base: u32, count: u32,
     d: MeshDesc, cost: GrowthRows, room: GrowthRoom, ctx: WorkgroupContext,
@@ -177,9 +177,9 @@ public fn reserve_growth(
     return plan;
 }
 
-// The first free row of each kind after 'edits' admitted edits. For
-// an individual edit pass its zero-based rank. For the final counts
-// pass plan.admitted. Requires plan.ok and edits <= plan.admitted.
+/// The first free row of each kind after 'edits' admitted edits. For
+/// an individual edit pass its zero-based rank. For the final counts
+/// pass plan.admitted. Requires plan.ok and edits <= plan.admitted.
 public fn growth_rows(plan: GrowthPlan, edits: u32) -> GrowthRows {
     return GrowthRows(
         plan.start.vertices + edits * plan.cost.vertices,
@@ -188,10 +188,10 @@ public fn growth_rows(plan: GrowthPlan, edits: u32) -> GrowthRows {
     );
 }
 
-// Finish a successful plan for this mesh. All lanes must have completed
-// every admitted edit, including the caller's attribute and provenance
-// writes. Keep the same live counts from reservation to publication.
-// A refusal or an empty prefix leaves both counts and revision untouched.
+/// Finish a successful plan for this mesh. All lanes must have completed
+/// every admitted edit, including the caller's attribute and provenance
+/// writes. Keep the same live counts from reservation to publication.
+/// A refusal or an empty prefix leaves both counts and revision untouched.
 @if(!mesh_read_only)
 public fn publish_growth(mesh: MeshWords, m: u32, plan: GrowthPlan, revision: u32, ctx: WorkgroupContext) {
     storageBarrier();

@@ -1,6 +1,6 @@
-// Keep the actual failure witness, but retire a passing peer too.
-// The preceding capture gate already checked both inputs together.
-public import workgroup::context::WORKGROUP_SIZE;
+//! Keep the actual failure witness, but retire a passing peer too.
+//! The preceding capture gate already checked both inputs together.
+import workgroup::context::WORKGROUP_SIZE;
 import super::super::workgroup::solid::{SolidReport,SOLID,NO_FACES,UNAVAILABLE};
 import super::super::workgroup::layout::INVALID;
 @group(0) @binding(0) var<storage,read_write> rows: array<SolidReport>;

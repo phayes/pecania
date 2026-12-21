@@ -1,6 +1,5 @@
-// Call once per round on the initialized destination.
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Call once per round on the initialized destination.
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::simplify::{Face, Vertex, Job, simplify_one};
 
 @group(0) @binding(0) var<storage,read_write> mesh: array<u32>;

@@ -1,11 +1,11 @@
-// Closest points on a bounded, immutable triangle list. Independent lane
-// queries, no bindings or workgroup state. See docs/projection.md.
+//! Closest points on a bounded, immutable triangle list. Independent lane
+//! queries, no bindings or workgroup state. See [projection](../../docs/projection.md).
 import super::source::{HIT, EMPTY, BAD_INPUT, LIMIT, RESOURCE, SourceTriangle, Surface};
 import super::layout::{INVALID, attribute_rows_fit};
 import super::triangle::point_supported;
 
-// Barycentric weights correspond to the original corner order. Only a
-// HIT has a point. The local face ID is INVALID on every other result.
+/// Barycentric weights correspond to the original corner order. Only a
+/// HIT has a point. The local face ID is INVALID on every other result.
 public struct Projection {
     point: vec3f,
     distance_squared: f32,
@@ -129,15 +129,15 @@ fn project(t: SourceTriangle, p: vec3f, face: u32) -> Projection {
     return Projection(point, dot(delta,delta), w, face, HIT);
 }
 
-// A single prepared triangle has local ID zero.
+/// A single prepared triangle has local ID zero.
 public fn project_triangle(t: SourceTriangle, p: vec3f) -> Projection {
     if !point_supported(p) { return refused(BAD_INPUT); }
     return project(t,p,0u);
 }
 
-// Project an offset relative to the prepared triangle's first corner.
-// Return point in that same frame. Subtract the origin before forming
-// fractional samples. A difference of supported coordinates can reach 2^31.
+/// Project an offset relative to the prepared triangle's first corner.
+/// Return point in that same frame. Subtract the origin before forming
+/// fractional samples. A difference of supported coordinates can reach 2^31.
 public fn project_relative(t: SourceTriangle, offset: vec3f) -> Projection {
     let bits = bitcast<vec3u>(offset) & vec3u(0x7fffffffu);
     if any(bits > vec3u(0x4f000000u)) { return refused(BAD_INPUT); }
@@ -148,9 +148,9 @@ public fn project_relative(t: SourceTriangle, offset: vec3f) -> Projection {
     return project(local,offset,0u);
 }
 
-// Check the complete range before scanning. Face IDs are relative to
-// base. Keep the first face at an equal computed squared distance.
-// A bad row anywhere refuses the query, even after an exact hit.
+/// Check the complete range before scanning. Face IDs are relative to
+/// base. Keep the first face at an equal computed squared distance.
+/// A bad row anywhere refuses the query, even after an exact hit.
 public fn project_point(surface: Surface, base: u32, count: u32, limit: u32, p: vec3f) -> Projection {
     if count > limit { return refused(LIMIT); }
     if !attribute_rows_fit(base,count,arrayLength(surface)) { return refused(RESOURCE); }

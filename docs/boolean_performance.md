@@ -103,7 +103,7 @@ row. Keep the single writer and the complete retry for now.
 
 ### What changed
 
-- [Uncut triangles](../shaders/workgroup/boundary_vertices.wesl) connect
+- [Uncut triangles](../shaders/workgroup/internal/boundary_vertices.wesl) connect
   original vertices on the same side of the other closed solid. Exclude
   point, area and unsupported events first. Atomic minima build a forest
   of decreasing vertex IDs. Each lane reads at most twelve parents.

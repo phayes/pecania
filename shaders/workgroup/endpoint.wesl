@@ -1,16 +1,16 @@
-// Fixed-endpoint quadrics for general surfaces. No bindings or barriers.
-// Build one cluster per vertex with endpoint and add_incident_face.
-// Score both directed edits, then merge only accepted edits. Use only
-// values produced here. The zero-initialized cluster means refusal.
+//! Fixed-endpoint quadrics for general surfaces. No bindings or barriers.
+//! Build one cluster per vertex with endpoint and add_incident_face.
+//! Score both directed edits, then merge only accepted edits. Use only
+//! values produced here. The zero-initialized cluster means refusal.
 import super::triangle::{triangle_frame, orientation_agrees};
 
 public const MAX_SAMPLES = 65536u;
 public const MAX_WEIGHT = 1048576.0f;
 
-// Upper triangle of a square-root factor in the retained point's local
-// coordinates. Each row represents one linear residual in (dx,dy,dz,1).
-// The fourth residual contributes only a constant, stored squared.
-// The scalar mean is an offset from sample.w. Storage stride 80 bytes.
+/// Upper triangle of a square-root factor in the retained point's local
+/// coordinates. Each row represents one linear residual in (dx,dy,dz,1).
+/// The fourth residual contributes only a constant, stored squared.
+/// The scalar mean is an offset from sample.w. Storage stride 80 bytes.
 public struct Cluster {
     sample: vec4f,
     x: vec4f,
@@ -76,8 +76,8 @@ fn append_row(q: Cluster, row: vec4f) -> Cluster {
     return out;
 }
 
-// Call once per original incident face, on a singleton cluster. Its
-// sample is the first corner, so the plane offset is exactly zero.
+/// Call once per original incident face, on a singleton cluster. Its
+/// sample is the first corner, so the plane offset is exactly zero.
 public fn add_incident_face(q: Cluster, b: vec3f, c: vec3f) -> Cluster {
     if q.vertices != 1u || q.planes >= MAX_SAMPLES
         || !bounded(vec4f(b, 0.0)) || !bounded(vec4f(c, 0.0)) { return Cluster(); }
@@ -89,7 +89,7 @@ public fn add_incident_face(q: Cluster, b: vec3f, c: vec3f) -> Cluster {
     return out;
 }
 
-// Both triangles use the same two unchanged corners, in the same order.
+/// Both triangles use the same two unchanged corners, in the same order.
 public fn preserves_orientation(old: vec3f, proposed: vec3f, b: vec3f, c: vec3f) -> bool {
     if !bounded(vec4f(old, 0.0)) || !bounded(vec4f(proposed, 0.0))
         || !bounded(vec4f(b, 0.0)) || !bounded(vec4f(c, 0.0)) { return false; }
@@ -122,8 +122,8 @@ fn evaluate(q: Cluster, offset: vec4f, weight: f32) -> f32 {
     return q.constant + dot(r, r) + weight * scalar;
 }
 
-// Evaluate both clusters at the retained endpoint before any merge.
-// Only compare valid results. The scalar weight may change per query.
+/// Evaluate both clusters at the retained endpoint before any merge.
+/// Only compare valid results. The scalar weight may change per query.
 public fn endpoint_cost(keep: Cluster, remove: Cluster, weight: f32) -> Cost {
     let bits = bitcast<u32>(weight);
     if !fits(keep, remove) || (bits > bitcast<u32>(MAX_WEIGHT) && bits != 0x80000000u) {

@@ -1,6 +1,6 @@
-// Analyze one validated mesh per group. Faces have one writer each,
-// then vertices gather face measurements through the incident edges.
-// Zero flags mean free motion. Any set bit fixes a vertex in relax_frozen.
+//! Analyze one validated mesh per group. Faces have one writer each,
+//! then vertices gather face measurements through the incident edges.
+//! Zero flags mean free motion. Any set bit fixes a vertex in relax_frozen.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::geom::triangle::{triangle_normal, triangle_quality_3d};
 import super::layout::{MeshWords, MeshDesc, INVALID, edge_faces, attribute_rows_fit};
@@ -19,27 +19,27 @@ public const CREASE = 2u;
 public const UNDEFINED_NORMAL = 4u;
 public const CALLER_LOCK = 8u;
 
-// A successful measurement records the exact source position stamp,
-// live face count and the cosine threshold. Failures carry no stamp.
+/// A successful measurement records the exact source position stamp,
+/// live face count and the cosine threshold. Failures carry no stamp.
 public struct AnalysisReport {
     source: VertexReport,
     faces: u32,
     crease_cos: f32,
 }
 
-public alias Measurements = ptr<storage, array<vec4f>, read_write>;
-public alias Marks = ptr<storage, array<u32>, read_write>;
-public alias AnalysisOut = ptr<storage, array<AnalysisReport>, read_write>;
-public alias Analyses = ptr<storage, array<AnalysisReport>, read>;
+private alias Measurements = ptr<storage, array<vec4f>, read_write>;
+private alias Marks = ptr<storage, array<u32>, read_write>;
+private alias AnalysisOut = ptr<storage, array<AnalysisReport>, read_write>;
+private alias Analyses = ptr<storage, array<AnalysisReport>, read>;
 
-// A frozen lock is tied to the topology of the same mesh in the same
-// allocation. Position changes deliberately leave that constraint intact.
+/// A frozen lock is tied to the topology of the same mesh in the same
+/// allocation. Position changes deliberately leave that constraint intact.
 public fn frozen_locks_ready(d: MeshDesc, r: AnalysisReport) -> bool {
     return positions_ready(d, r.source) && d.face_count == r.faces;
 }
 
-// Quality, normals and current feature classification additionally need
-// the exact position snapshot. Always compare live reports.
+/// Quality, normals and current feature classification additionally need
+/// the exact position snapshot. Always compare live reports.
 public fn analysis_matches(d: MeshDesc, p: VertexReport, r: AnalysisReport) -> bool {
     return frozen_locks_ready(d, r) && positions_ready(d, p)
         && p.id == r.source.id && p.generation == r.source.generation;
@@ -50,8 +50,8 @@ public struct AnalysisStep {
     crease_cos: f32,
 }
 
-// Use one group per mesh with one free ordinary scratch word per lane.
-// Supply distinct bindings. Never mutate any returned step fields.
+/// Use one group per mesh with one free ordinary scratch word per lane.
+/// Supply distinct bindings. Never mutate any returned step fields.
 public fn begin_analysis(mesh: MeshWords, m: u32, source: Positions, reports: Reports,
                          locks: Locks, crease_cos: f32, faces: Measurements,
                          marks: Marks, out: AnalysisOut) -> AnalysisStep {
@@ -65,9 +65,9 @@ public fn begin_analysis(mesh: MeshWords, m: u32, source: Positions, reports: Re
     return AnalysisStep(step, crease_cos);
 }
 
-// Every lane calls this collective including on refusal. Each output is
-// (unit normal or zero, quality). Observe Nibe's triangle_quality_3d
-// numeric bounds. All measurements are visible on return.
+/// Every lane calls this collective including on refusal. Each output is
+/// (unit normal or zero, quality). Observe Nibe's triangle_quality_3d
+/// numeric bounds. All measurements are visible on return.
 public fn measure_faces(mesh: MeshWords, step: AnalysisStep, source: Positions,
                         faces: Measurements, ctx: WorkgroupContext) -> u32 {
     let d = step.vertices.desc;
@@ -114,9 +114,9 @@ fn sharper_than(a: vec3f, b: vec3f, cosine: f32) -> bool {
     return dot(a, b) < cosine;
 }
 
-// One lane per live vertex after measure_faces. The minimum is 1 for
-// isolated vertices. A zero normal has no angle and fixes its vertices.
-// The strict comparison excludes equality at the supplied cosine.
+/// One lane per live vertex after measure_faces. The minimum is 1 for
+/// isolated vertices. A zero normal has no angle and fixes its vertices.
+/// The strict comparison excludes equality at the supplied cosine.
 public fn classify_vertex(mesh: MeshWords, step: AnalysisStep, faces: Measurements,
                           locks: Locks, v: u32, limit: u32) -> VertexFeatures {
     let d = step.vertices.desc;
@@ -150,8 +150,8 @@ public fn classify_vertex(mesh: MeshWords, step: AnalysisStep, faces: Measuremen
     return VertexFeatures(flags, worst, fan.state == VERTEX_FAN_DONE);
 }
 
-// Include this lane's failed face and vertex counts. On failure the
-// entire mesh's measurements and flags become unavailable.
+/// Include this lane's failed face and vertex counts. On failure the
+/// entire mesh's measurements and flags become unavailable.
 public fn finish_analysis(step: AnalysisStep, failed: u32, out: AnalysisOut,
                           ctx: WorkgroupContext) {
     let result = vertex_result(step.vertices, failed, ctx);
@@ -166,7 +166,7 @@ public fn finish_analysis(step: AnalysisStep, failed: u32, out: AnalysisOut,
     storageBarrier();
 }
 
-// Run in uniform control flow with the unchanged entry-point context.
+/// Run in uniform control flow with the unchanged entry-point context.
 public fn analyze_mesh(mesh: MeshWords, m: u32, source: Positions, reports: Reports,
                        locks: Locks, crease_cos: f32, limit: u32, faces: Measurements,
                        marks: Marks, out: AnalysisOut, ctx: WorkgroupContext) {
@@ -186,9 +186,9 @@ public fn analyze_mesh(mesh: MeshWords, m: u32, source: Positions, reports: Repo
     finish_analysis(step, failed, out, ctx);
 }
 
-// Keep the classification fixed through any number of position steps.
-// Recompute it after topology edits or to adopt a new reference shape.
-// The marks and analysis reports must come from the same pass.
+/// Keep the classification fixed through any number of position steps.
+/// Recompute it after topology edits or to adopt a new reference shape.
+/// The marks and analysis reports must come from the same pass.
 public fn smooth_frozen(mesh: MeshWords, m: u32, source: Positions, reports: Reports,
                         output: ValuesOut, marks: Locks, analysis: Analyses,
                         rule: Rule, limit: u32, out: ReportsOut, ctx: WorkgroupContext) {

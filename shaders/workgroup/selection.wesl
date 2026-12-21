@@ -1,8 +1,8 @@
-// Dispatch once per output mesh. XOR has two slots for each job.
-// Both workgroups make the same whole-job decision about joining.
+//! Dispatch once per output mesh. XOR has two slots for each job.
+//! Both workgroups make the same whole-job decision about joining.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 @if(fused_boolean)
-import super::stripe::stripe;
+import super::internal::stripe::stripe;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;

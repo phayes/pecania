@@ -1,7 +1,7 @@
-// Validate one mesh with all lanes of its workgroup. Accepts arbitrary
-// topology. The host must first establish disjoint ranges across meshes,
-// including the claim words. No edit scratch or attributes are accessed.
-// The mesh may be linked read-only. See shaders/kernels/validate.wesl.
+//! Validate one mesh with all lanes of its workgroup. Accepts arbitrary
+//! topology. The host must first establish disjoint ranges across meshes,
+//! including the claim words. No edit scratch or attributes are accessed.
+//! The mesh may be linked read-only. See [the validation kernel](../../shaders/kernels/validate.wesl).
 import super::layout::{
     INVALID, ClaimWords, MeshDesc, MeshWords, mesh_desc_checked_rows,
     edge_vertices, edge_faces, face_edges, packed_start, packed_end, vertex_edge,
@@ -10,13 +10,13 @@ import super::query::{face_neighbours, vertex_valence, vertex_fan_begin, vertex_
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 
-// The status of the entire check. Only VALIDATION_OK allows an edit.
+/// The status of the entire check. Only VALIDATION_OK allows an edit.
 public const VALIDATION_REFUSED: u32 = 0u;
 public const VALIDATION_SCRATCH: u32 = 1u;
 public const VALIDATION_INVALID: u32 = 2u;
 public const VALIDATION_OK: u32 = 3u;
 
-// Row fault indices in diagnostic order, matching Rust's FaultKind.
+/// Row fault indices in diagnostic order, matching Rust's FaultKind.
 public const FAULT_EDGE_VERTEX: u32 = 0u;
 public const FAULT_FACE_EDGE: u32 = 1u;
 public const FAULT_EDGE_FACE: u32 = 2u;
@@ -33,9 +33,9 @@ public struct ValidationRules {
     pillow_allowed: bool,
 }
 
-// Kinds below checked have been examined. For each kind, count is
-// the number of bad rows and first is the lowest such ID, or INVALID.
-// Unexamined kinds always have count zero and first INVALID.
+/// Kinds below checked have been examined. For each kind, count is
+/// the number of bad rows and first is the lowest such ID, or INVALID.
+/// Unexamined kinds always have count zero and first INVALID.
 public struct ValidationReport {
     status: u32,
     checked: u32,
@@ -43,7 +43,7 @@ public struct ValidationReport {
     first: array<u32, FAULT_KINDS>,
 }
 
-// One instance in workgroup memory, reusable across collective calls.
+/// One instance in workgroup memory, reusable across collective calls.
 public struct ValidationState {
     failed: atomic<u32>,
     count: array<atomic<u32>, FAULT_KINDS>,
@@ -181,17 +181,17 @@ fn duplicate(mesh: MeshWords, d: MeshDesc, claims: ClaimWords, e: u32) -> bool {
     return false;
 }
 
-// Every lane calls with the same m, mesh, claims and state. Reserve one
-// claim word per live vertex at claim_base. The result is the same in
-// every lane. Failed checks stop dependent stages for the whole group.
-// No walk has a policy limit. The actual degree is a sufficient bound.
+/// Every lane calls with the same m, mesh, claims and state. Reserve one
+/// claim word per live vertex at claim_base. The result is the same in
+/// every lane. Failed checks stop dependent stages for the whole group.
+/// No walk has a policy limit. The actual degree is a sufficient bound.
 public fn validate_mesh(mesh: MeshWords, m: u32, claims: ClaimWords, state: State,
                         ctx: WorkgroupContext) -> ValidationReport {
     return validate_mesh_with_rules(mesh,m,claims,state,ValidationRules(true),ctx);
 }
 
-// Supply uniform rules. Mandatory checks always run first. Set
-// pillow_allowed to false to require distinct unordered triangles.
+/// Supply uniform rules. Mandatory checks always run first. Set
+/// pillow_allowed to false to require distinct unordered triangles.
 public fn validate_mesh_with_rules(mesh: MeshWords, m: u32, claims: ClaimWords, state: State,
                         rules: ValidationRules, ctx: WorkgroupContext) -> ValidationReport {
     if ctx.index == 0u {

@@ -1,5 +1,5 @@
-// Evaluate both operands at a common point. Only the combined values
-// are stored. A refusal invalidates the job before extraction.
+//! Evaluate both operands at a common point. Only the combined values
+//! are stored. A refusal invalidates the job before extraction.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_min_u32,reduce_sum_u32};
@@ -55,7 +55,7 @@ public struct BlendReport {
     zeros: u32,
 }
 
-public fn valid_width(w: f32) -> bool {
+private fn valid_width(w: f32) -> bool {
     return supported(w) && (w==0.0 || w>=(1.0/1073741824.0));
 }
 
@@ -70,7 +70,7 @@ fn difference(a: f32,b: f32,w: f32) -> f32 {
 
 // Supply a valid operation, supported finite residuals at the same
 // point, and a length passing valid_width. Test the output range too.
-public fn combine(a: f32,b: f32,op: u32,w: f32) -> f32 {
+private fn combine(a: f32,b: f32,op: u32,w: f32) -> f32 {
     if op==UNION { return either(a,b,w); }
     if op==INTERSECTION {
         if w==0.0 { return max(a,b); }
@@ -139,8 +139,8 @@ fn evaluate(o: Operand,p: vec3u,x: vec3f,input: Values,descs: Prepared,
     return Sample(hit.distance,0u);
 }
 
-// Even a partial last slot must not retain a previous grid on failure.
-// The first descriptor fixes the stride across all slots.
+/// Even a partial last slot must not retain a previous grid on failure.
+/// The first descriptor fixes the stride across all slots.
 public fn invalidate(m: u32,jobs: ptr<storage,array<BlendJob>,read>,
                      result: ptr<storage,array<f32>,read_write>) {
     if arrayLength(jobs)==0u || arrayLength(result)==0u { return; }

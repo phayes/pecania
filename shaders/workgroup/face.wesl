@@ -1,8 +1,8 @@
-// Shared checks before admitting an insertion or an edge split.
+//! Shared checks before admitting an insertion or an edge split.
 import super::layout::{MeshWords, MeshDesc, face_edges, packed_edge, packed_start, packed_end};
 
-// Face-local snapshot. outer holds the original three oriented FE words.
-// Read the other fields only when ok is true.
+/// Face-local snapshot. outer holds the original three oriented FE words.
+/// Read the other fields only when ok is true.
 public struct FaceSnapshot {
     ok: bool,
     face: u32,
@@ -10,9 +10,9 @@ public struct FaceSnapshot {
     outer: vec3u,
 }
 
-// Requires a checked descriptor. Test both range and ownership before
-// allocating IDs. Adjacent faces own opposite scalar EF words. Finish
-// these reads before any potentially overlapping rewrite.
+/// Requires a checked descriptor. Test both range and ownership before
+/// allocating IDs. Adjacent faces own opposite scalar EF words. Finish
+/// these reads before any potentially overlapping rewrite.
 public fn checked_face(mesh: MeshWords, d: MeshDesc, face: u32) -> FaceSnapshot {
     var out: FaceSnapshot;
     if face >= d.face_count { return out; }

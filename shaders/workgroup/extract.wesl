@@ -1,6 +1,6 @@
-// Shared cell routines and the single-workgroup extractor. A crossing along a positive grid
-// direction belongs to the node at its lower end. Compact by lane,
-// then emit after all the owners' offsets are visible.
+//! Shared cell routines and the single-workgroup extractor. A crossing along a positive grid
+//! direction belongs to the node at its lower end. Compact by lane,
+//! then emit after all the owners' offsets are visible.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_min_u32,reduce_sum_u32};
@@ -8,15 +8,27 @@ import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import super::contours::{Cell,Contours,contours,corner,low,NETS,CUBES,DUAL};
 import super::dual::dual_vertex;
 import super::field::{Grid,Grids,Values,FieldReport,valid_grid,check_node,coordinates,location,address,
-    linear,cell,RESOURCE,INVALID_GRID,CAPACITY,INDEXED};
+    RESOURCE,INVALID_GRID,CAPACITY,INDEXED};
 
-public alias Offsets = ptr<storage,array<vec2u>,read_write>;
+private alias Offsets = ptr<storage,array<vec2u>,read_write>;
 alias Points = ptr<storage,array<vec4f>,read_write>;
 alias Indices = ptr<storage,array<u32>,read_write>;
 alias Sizes = ptr<storage,array<vec2u>,read_write>;
 
 const MASK = 0x00ffffffu;
 const EMPTY = 0xffffffffu;
+
+private fn linear(g: Grid, p: vec3u) -> u32 {
+    return p.x+g.size.x*(p.y+g.size.y*p.z);
+}
+
+private fn cell(g: Grid, p: vec3u, values: Values) -> Cell {
+    var c: Cell;
+    for (var i=0u;i<8u;i++) {
+        c.values[i]=(*values)[address(g,p+corner(i))]-g.iso;
+    }
+    return c;
+}
 
 fn crossings(c: Contours) -> u32 {
     return (c.edges&1u)|((c.edges>>3u)&2u)|((c.edges>>6u)&4u);
@@ -131,8 +143,8 @@ fn cubes(g: Grid,p: vec3u,c: Contours,values: Values,offsets: Offsets,
     }
 }
 
-// Assign compact tile-local offsets in logical sample order. Each lane
-// owns [begin,stop) and all lanes agree on the tile's exclusive end n.
+/// Assign compact tile-local offsets in logical sample order. Each lane
+/// owns [begin,stop) and all lanes agree on the tile's exclusive end n.
 public fn measure(g:Grid,values:Values,offsets:Offsets,start:u32,
         begin:u32,stop:u32,n:u32,prior:FieldReport,ctx:WorkgroupContext)->FieldReport {
     var r=prior;
@@ -188,7 +200,7 @@ public fn measure(g:Grid,values:Values,offsets:Offsets,start:u32,
     return r;
 }
 
-// All owner offsets must be global within this grid and visible to the caller.
+/// All owner offsets must be global within this grid and visible to the caller.
 public fn emit_cell(g:Grid,i:u32,values:Values,offsets:Offsets,points:Points,
         indices:Indices,base:u32,start:u32) {
     let p=coordinates(g,i);
@@ -200,8 +212,8 @@ public fn emit_cell(g:Grid,i:u32,values:Values,offsets:Offsets,points:Points,
     else { nets(g,p,f,c,values,offsets,points,indices,base,start); }
 }
 
-// Inputs must remain immutable through the dispatch. Slots and capacity
-// are common strides in a batch. The builder takes local indices.
+/// Inputs must remain immutable through the dispatch. Slots and capacity
+/// are common strides in a batch. The builder takes local indices.
 public fn extract(m: u32,jobs: Grids,values: Values,offsets: Offsets,
         points: Points,indices: Indices,sizes: Sizes,ctx: WorkgroupContext) -> FieldReport {
     var g: Grid;

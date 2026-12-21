@@ -1,10 +1,10 @@
-// One face split per source triangle. Never write either input.
+//! One face split per source triangle. Never write either input.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 @if(!shared_boolean_scratch)
-import super::cut_ranges::buckets;
+import super::internal::cut_ranges::buckets;
 @if(fine_cut_ranges)
-import super::cut_ranges::{bank,mark,detail};
+import super::internal::cut_ranges::{bank,mark,detail};
 @if(shared_boolean_scratch)
 import workgroup::scratch::{atomic_scratch as buckets,atomic_scratch_acquire,atomic_scratch_release};
 @if(shared_boolean_scratch)
@@ -21,9 +21,9 @@ import super::arrangement::WIDE_VERTICES;
 import super::split_face::{FaceSplit,SPLIT_OK,split_face};
 @if(compact_first || retry_dense)
 import super::split_face::{TOO_DENSE,BAD_CONSTRAINT};
-import super::split_face::{block_stride,split_blocks};
+import super::internal::splitter::{block_stride,split_blocks,RETRY_DENSE};
 @if(packed_split)
-import super::split_face::original_row;
+import super::internal::splitter::original_row;
 @if(packed_split)
 import super::intersection::NO_CUT;
 
@@ -79,8 +79,8 @@ public const RESOURCE = 5u;
 public const FAILED = 6u;
 public const LIMIT = 7u;
 
-// A faces followed by B faces starting at base. first and second
-// are face indices relative to base, or INVALID.
+/// A faces followed by B faces starting at base. first and second
+/// are face indices relative to base, or INVALID.
 public struct RefinementReport {
     job: PairJob,
     status: u32,
@@ -131,9 +131,6 @@ public fn start(index: u32, jobs: u32, surfaces: Prepared, p: PairReport, rows: 
 // A veto saves a speculative retry. It never certifies a subdivision.
 @if(compact_first && wide_split) const_assert false;
 @if(retry_dense && !wide_split) const_assert false;
-// Private between the two corefine dispatches. The first pass still
-// reports failure, so skipping the retry cannot publish a partial split.
-public const RETRY_DENSE = 1u;
 @if(compact_first)
 fn over_width(side:u32,face:u32,r:PairReport,ids:Candidates,cuts:Cuts)->bool {
     var extra:array<vec2u,WIDE_VERTICES - 3u>;

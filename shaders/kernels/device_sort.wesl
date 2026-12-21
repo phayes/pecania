@@ -1,5 +1,6 @@
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Run one step of a device-wide radix sort of indices by key.
+
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::device::sort::{SortStep, radix_sort_indices};
 
 @group(0) @binding(0) var<uniform> step: SortStep;

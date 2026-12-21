@@ -1,42 +1,42 @@
-// Carries out the edits that `topology::cavity_rounds` selected: each acting
-// patch takes over the faces around its requests' corners, as RXMesh's
-// migration does, and every patch involved then drops the copies it no
-// longer needs.
-//
-// Run these stages as separate dispatches, in this order, right after a
-// round's `cavity_resolve`, on the same vertex records and patch words:
-//
-//   1. `cavity_ring`: each corner's owner marks the vertices of the faces
-//      around the corner, the cavity faces, and flags every patch owning a
-//      cavity face, edge or vertex as involved. Only involved patches take
-//      part in the stages below; the rest return at once.
-//   2. `cavity_claim`: each marked vertex's owner adds the faces around the
-//      vertex, with their edges and vertices, to the acting patch's maps,
-//      counting the copies the acting patch lacks.
-//   3. `cavity_preflight`: an acting patch without room for those copies
-//      fails, and nothing below changes it.
-//   4. `cavity_conclude` from `topology::cavity_rounds`, one invocation per
-//      request: requests of failed acting patches become CAVITY_FAILED.
-//   5. `cavity_fill_vertices`, `cavity_fill_edges`, `cavity_fill_faces`:
-//      the same owners copy the claimed elements into free slots of the
-//      acting patch.
-//   6. `cavity_transfer`: owners hand the cavity faces, and their edges and
-//      vertices, to the acting patch.
-//   7. `cavity_cleanup`: every involved patch keeps exactly the copies its
-//      owned faces need, erases the others from its maps (rebuilding a map
-//      when `topology::patch_map` says it is due), and recomputes its
-//      interior vertices. Patches that are not involved are unchanged by
-//      the round, so they keep what the previous cleanup left.
-//
-// Every stage except conclude runs one workgroup of PATCH_LANES
-// invocations per patch, from uniform control flow.
-//
-// Importing this module binds, at group 1: the arena (binding 0), the masks
-// (binding 1), the round's vertex records (binding 2) and patch words
-// (binding 3) from `topology::cavity_rounds`, a scratch buffer as long as
-// the masks (binding 4), and the maps (binding 7, from
-// `topology::patch_map`). All are read-write. Clear the scratch buffer to
-// zero before each round.
+//! Carries out the edits that `topology::cavity_rounds` selected: each acting
+//! patch takes over the faces around its requests' corners, as RXMesh's
+//! migration does, and every patch involved then drops the copies it no
+//! longer needs.
+//!
+//! Run these stages as separate dispatches, in this order, right after a
+//! round's `cavity_resolve`, on the same vertex records and patch words:
+//!
+//!   1. `cavity_ring`: each corner's owner marks the vertices of the faces
+//!      around the corner, the cavity faces, and flags every patch owning a
+//!      cavity face, edge or vertex as involved. Only involved patches take
+//!      part in the stages below; the rest return at once.
+//!   2. `cavity_claim`: each marked vertex's owner adds the faces around the
+//!      vertex, with their edges and vertices, to the acting patch's maps,
+//!      counting the copies the acting patch lacks.
+//!   3. `cavity_preflight`: an acting patch without room for those copies
+//!      fails, and nothing below changes it.
+//!   4. `cavity_conclude` from `topology::cavity_rounds`, one invocation per
+//!      request: requests of failed acting patches become CAVITY_FAILED.
+//!   5. `cavity_fill_vertices`, `cavity_fill_edges`, `cavity_fill_faces`:
+//!      the same owners copy the claimed elements into free slots of the
+//!      acting patch.
+//!   6. `cavity_transfer`: owners hand the cavity faces, and their edges and
+//!      vertices, to the acting patch.
+//!   7. `cavity_cleanup`: every involved patch keeps exactly the copies its
+//!      owned faces need, erases the others from its maps (rebuilding a map
+//!      when `topology::patch_map` says it is due), and recomputes its
+//!      interior vertices. Patches that are not involved are unchanged by
+//!      the round, so they keep what the previous cleanup left.
+//!
+//! Every stage except conclude runs one workgroup of PATCH_LANES
+//! invocations per patch, from uniform control flow.
+//!
+//! Importing this module binds, at group 1: the arena (binding 0), the masks
+//! (binding 1), the round's vertex records (binding 2) and patch words
+//! (binding 3) from `topology::cavity_rounds`, a scratch buffer as long as
+//! the masks (binding 4), and the maps (binding 7, from
+//! `topology::patch_map`). All are read-write. Clear the scratch buffer to
+//! zero before each round.
 
 import super::patch::{
     PatchRecord, VERTEX, EDGE, FACE, PATCH_LANES, PATCH_COUNT_WORD, RECORDS_WORD, OWNERS_WORD,
@@ -117,8 +117,8 @@ fn global_id(r: PatchRecord, kind: u32, slot: u32) -> u32 {
     return arena[ids[kind] + slot];
 }
 
-// Returns the number of patches, the same in every invocation of the
-// workgroup. Call it from every invocation, in uniform control flow.
+/// Returns the number of patches, the same in every invocation of the
+/// workgroup. Call it from every invocation, in uniform control flow.
 public fn cavity_migrate_patch_count(lane: u32) -> u32 {
     return broadcast(lane, arena[PATCH_COUNT_WORD]);
 }
@@ -160,8 +160,8 @@ fn face_edge_slots(r: PatchRecord, face: u32) -> array<u32, 3> {
     return array(edge_slot(r, face, 0u), edge_slot(r, face, 1u), edge_slot(r, face, 2u));
 }
 
-// Stage 1 for patch `p`. Also flags the owners of every cavity face, its
-// edges and its vertices as involved.
+/// Stage 1 for patch `p`. Also flags the owners of every cavity face, its
+/// edges and its vertices as involved.
 public fn cavity_ring(lane: u32, p: u32) {
     if (!flagged(p, CAVITY_RING_WORD)) { return; }
     let r = record(p);
@@ -212,7 +212,7 @@ fn claim(actor: u32, kind: u32, global: u32) {
     }
 }
 
-// Stage 2 for patch `p`.
+/// Stage 2 for patch `p`.
 public fn cavity_claim(lane: u32, p: u32) {
     if (!flagged(p, CAVITY_INVOLVED_WORD)) { return; }
     let r = record(p);
@@ -230,7 +230,7 @@ public fn cavity_claim(lane: u32, p: u32) {
     }
 }
 
-// Stage 3 for patch `p`. Only the first invocation does any work.
+/// Stage 3 for patch `p`. Only the first invocation does any work.
 public fn cavity_preflight(lane: u32, p: u32) {
     if (lane != 0u || !flagged(p, CAVITY_ACTING_WORD)) { return; }
     let r = record(p);
@@ -297,8 +297,8 @@ fn fill(r: PatchRecord, kind: u32, slot: u32, actor: u32) {
     map_set(actor, kind, global, s);
 }
 
-// Stage 5 for patch `p`, once per kind: VERTEX, then EDGE, then FACE, each
-// in its own dispatch.
+/// Stage 5 for patch `p`, once per kind: VERTEX, then EDGE, then FACE, each
+/// in its own dispatch.
 public fn cavity_fill(lane: u32, p: u32, kind: u32) {
     if (!flagged(p, CAVITY_INVOLVED_WORD)) { return; }
     let r = record(p);
@@ -332,7 +332,7 @@ fn hand_over(r: PatchRecord, kind: u32, slot: u32, actor: u32) {
     arena[at + 1u] = s;
 }
 
-// Stage 6 for patch `p`.
+/// Stage 6 for patch `p`.
 public fn cavity_transfer(lane: u32, p: u32) {
     if (!flagged(p, CAVITY_INVOLVED_WORD)) { return; }
     let r = record(p);
@@ -384,11 +384,11 @@ fn deactivate(r: PatchRecord, kind: u32, slot: u32) {
     atomicAnd(&masks[mask_word(r.owned_masks[kind], slot)], clear);
 }
 
-// Stage 7 for patch `p`. Does nothing unless the patch is involved this
-// round (CAVITY_INVOLVED_WORD). Afterwards the patch holds exactly its
-// owned elements and every face at a vertex of a face it owns, with their
-// edges and vertices; its maps record exactly its active slots; and its
-// interior bits mark the vertices whose faces it all owns.
+/// Stage 7 for patch `p`. Does nothing unless the patch is involved this
+/// round (CAVITY_INVOLVED_WORD). Afterwards the patch holds exactly its
+/// owned elements and every face at a vertex of a face it owns, with their
+/// edges and vertices; its maps record exactly its active slots; and its
+/// interior bits mark the vertices whose faces it all owns.
 public fn cavity_cleanup(lane: u32, p: u32) {
     let involved = atomicLoad(&patch_words[patch_word(p, CAVITY_INVOLVED_WORD)]);
     if (broadcast(lane, involved) == 0u) { return; }

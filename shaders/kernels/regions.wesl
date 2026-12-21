@@ -1,6 +1,5 @@
-// Link with mesh_read_only. Dispatch one workgroup per mesh.
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Link with `mesh_read_only`. Dispatch one workgroup per mesh.
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::regions::{RegionReport,face_regions};
 
 @group(0) @binding(0) var<storage,read> mesh: array<u32>;

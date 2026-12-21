@@ -1,6 +1,6 @@
-// Reusable classified boundary. Unchanged originals refer to the
-// immutable captured geometry. Only replacement rows need a payload.
-// See docs/boolean_dispatch.md for the arena and lifetime contract.
+//! Reusable classified boundary. Unchanged originals refer to the
+//! immutable captured geometry. Only replacement rows need a payload.
+//! See [Boolean dispatch](../../docs/boolean_dispatch.md) for the arena and lifetime contract.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
@@ -10,7 +10,7 @@ import super::layout::{INVALID,attribute_rows_fit};
 import super::source::{SourceTriangle,Surface};
 import super::prepared::{FaceFeatures,Prepared,FEATURES};
 import super::pair::pair_current;
-import super::stripe::stripe;
+import super::internal::stripe::stripe;
 import super::classification::{ClassificationReport,CLASSIFIED,Sides,INSIDE,OPPOSED};
 import super::arrangement::{VERTICES,PIECES};
 import super::split_face::{Corner,Splits,SPLIT_OK,corner_key};
@@ -102,10 +102,10 @@ fn save(data: Words, at: u32, a: Corner) {
     (*data)[at+7u] = a.b;
 }
 
-// The directory has one word per source face. High bit set means
-// original, with its classification in the low bits. Otherwise the
-// word points to a header, packed pieces, then the full corner rows.
-// All stored offsets are relative to this job, including hash links.
+/// The directory has one word per source face. High bit set means
+/// original, with its classification in the low bits. Otherwise the
+/// word points to a header, packed pieces, then the full corner rows.
+/// All stored offsets are relative to this job, including hash links.
 public fn retain_pair(index: u32, jobs: u32, c: ClassificationReport, surfaces: Prepared,
         triangles: Surface, features: Features, faces: Splits, sides: Sides,
         data: Words, temp: Scratch, ctx: WorkgroupContext) -> RetainedPair {
@@ -267,8 +267,8 @@ fn vertex_key(data: Words, base: u32, c: ClassificationReport, surfaces: Prepare
     return (*features)[row].vertices[at & 3u]+select(0u,3u*c.faces_a,i >= c.faces_a);
 }
 
-// Like boolean::corner, only valid on an emitted origin from this
-// successful, unchanged pair. Use this for exact attribute provenance.
+/// Like boolean::corner, only valid on an emitted origin from this
+/// successful, unchanged pair. Use this for exact attribute provenance.
 public fn retained_corner(index: u32, pair: RetainedPair, surfaces: Prepared, triangles: Surface,
                           features: Features, data: Words, origin: u32, k: u32) -> Corner {
     let base = index*pair.stride;

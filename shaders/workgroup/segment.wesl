@@ -1,5 +1,5 @@
-// Insert a straight segment between existing vertices in a valid planar
-// triangulation. See docs/segment_recovery.md for the descent argument.
+//! Insert a straight segment between existing vertices in a valid planar
+//! triangulation. See [segment recovery](../../docs/segment_recovery.md) for the descent argument.
 import nibe_gpu::geom::predicates::orient2d_grid;
 import nibe_gpu::math::integer::wide::{
     I64, i64_from_i32, sign_i64,
@@ -13,8 +13,8 @@ import super::quad::flip_quad;
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 
-// Strict interior intersection. Touches and collinear overlaps are
-// excluded. All points must lie on the same bounded grid.
+/// Strict interior intersection. Touches and collinear overlaps are
+/// excluded. All points must lie on the same bounded grid.
 public fn crosses_grid(s: vec2i, t: vec2i, a: vec2i, b: vec2i) -> bool {
     if !grid_span_ok(s, t, a, b) { return false; }
     return orient2d_grid(s, t, a) * orient2d_grid(s, t, b) == -1
@@ -27,10 +27,10 @@ fn lift(s: vec2i, t: vec2i, p: vec2i) -> I64 {
     return h;
 }
 
-// For a crossed edge a-b in triangles abc, bad, is replacing it by
-// c-d a strict descent? Test the lifted determinant expanded down its
-// height column. A span L <= 2^31 - 1 bounds each term by L^4 and
-// the sum of absolute values by 4 L^4 < 2^126.
+/// For a crossed edge a-b in triangles abc, bad, is replacing it by
+/// c-d a strict descent? Test the lifted determinant expanded down its
+/// height column. A span L <= 2^31 - 1 bounds each term by L^4 and
+/// the sum of absolute values by 4 L^4 < 2^126.
 public fn recovery_flip_grid(
     s: vec2i, t: vec2i, a: vec2i, b: vec2i, c: vec2i, d: vec2i,
 ) -> bool {
@@ -61,11 +61,13 @@ public const SEGMENT_INVALID = 9u;
 
 public struct SegmentResult {
     status: u32,
-    edge: u32, // only on success
-    flips: u32, // committed changes, even when more work is needed
+    /// The recovered edge ID, valid only on success.
+    edge: u32,
+    /// Committed changes, even when more work is needed.
+    flips: u32,
 }
 
-// One per workgroup. Initialized on every attempt.
+/// One per workgroup. Initialized on every attempt.
 public struct SegmentState {
     min_x: atomic<i32>,
     min_y: atomic<i32>,
@@ -77,15 +79,15 @@ public struct SegmentState {
     candidate: atomic<u32>,
 }
 
-// One segment per mesh at a time. Requires valid topology and an
-// embedded planar mesh with distinct grid positions. The only attributes
-// attached to connectivity here are protected edge labels. Zero is free.
-// Preserve a matching label and refuse a conflicting label. A caller
-// with other transfer rules can use the predicates and flip_quad directly.
-//
-// All lanes supply the same values, except ctx. A budget bounds work.
-// Retry SEGMENT_MORE with the same request. Publish a revision whenever
-// flips != 0, invalidate face data and track label changes separately.
+/// One segment per mesh at a time. Requires valid topology and an
+/// embedded planar mesh with distinct grid positions. The only attributes
+/// attached to connectivity here are protected edge labels. Zero is free.
+/// Preserve a matching label and refuse a conflicting label. A caller
+/// with other transfer rules can use the predicates and flip_quad directly.
+///
+/// All lanes supply the same values, except ctx. A budget bounds work.
+/// Retry SEGMENT_MORE with the same request. Publish a revision whenever
+/// flips != 0, invalidate face data and track label changes separately.
 @if(!mesh_read_only)
 public fn recover_segment_grid(
     mesh: MeshWords, desc: MeshDesc,

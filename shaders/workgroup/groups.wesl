@@ -1,6 +1,6 @@
-// Contraction of a graph with mesh-local row IDs. All lanes initialize
-// labels to row IDs, then clear, offer, join and compress in uniform rounds.
-// Only offer edges between live rows. Unused rows stay isolated.
+//! Contraction of a graph with mesh-local row IDs. All lanes initialize
+//! labels to row IDs, then clear, offer, join and compress in uniform rounds.
+//! Only offer edges between live rows. Unused rows stay isolated.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import super::layout::INVALID;
@@ -15,8 +15,8 @@ public fn clear_choices(base: u32, size: u32, temp: Temporary, ctx: WorkgroupCon
     storageBarrier();
 }
 
-// Each set chooses its lowest neighboring representative, even if
-// that neighbor has a larger ID. Both directions see the same snapshot.
+/// Each set chooses its lowest neighboring representative, even if
+/// that neighbor has a larger ID. Both directions see the same snapshot.
 public fn offer(base: u32, ends: vec2u, labels: Labels, temp: Temporary) {
     let x = (*labels)[base + ends.x];
     let y = (*labels)[base + ends.y];

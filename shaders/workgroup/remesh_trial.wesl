@@ -1,7 +1,7 @@
-// One topology trial on a private copy. One workgroup per mesh. Run
-// prepare_trial, then three ordered pairs of select_trial and apply_trial.
-// Never expose the working copy before the caller's movement and surface
-// checks. Discard it on failure. See docs/uniform_remeshing.md.
+//! One topology trial on a private copy. One workgroup per mesh. Run
+//! prepare_trial, then three ordered pairs of select_trial and apply_trial.
+//! Never expose the working copy before the caller's movement and surface
+//! checks. Discard it on failure. See [uniform remeshing](../../docs/uniform_remeshing.md).
 import workgroup::context::{WorkgroupContext, WORKGROUP_SIZE};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;
@@ -40,14 +40,14 @@ public const STALE = 7u;
 public const EXHAUSTED = 8u;
 public const INVALID_INPUT = 9u;
 
-// Phase and changed flags. At most one of each edit can be accepted.
+/// Phase and changed flags. At most one of each edit can be accepted.
 public const SPLIT = 1u;
 public const COLLAPSE = 2u;
 public const FLIP = 4u;
 
-// One slot per mesh. Local rows, except for the monotonic stable ID
-// counter. On NEED_CAPACITY vertices/edges/faces report the required
-// live counts. On COMPLETE they report the final live counts.
+/// One slot per mesh. Local rows, except for the monotonic stable ID
+/// counter. On NEED_CAPACITY vertices/edges/faces report the required
+/// live counts. On COMPLETE they report the final live counts.
 public struct Trial {
     status: u32,
     phase: u32,
@@ -65,9 +65,9 @@ public struct Trial {
 alias Trials = ptr<storage, array<Trial>, read_write>;
 alias Tags = ptr<storage, array<u32>, read_write>;
 
-// Initialize once for the current private snapshot. Supply the next
-// unused stable ID, above every previously issued ID, or INVALID if
-// exhausted. Keep all bindings and the trial slot exclusive throughout.
+/// Initialize once for the current private snapshot. Supply the next
+/// unused stable ID, above every previously issued ID, or INVALID if
+/// exhausted. Keep all bindings and the trial slot exclusive throughout.
 public fn topology_trial(h: f32, revision: u32, next_id: u32) -> Trial {
     var t: Trial;
     t.status = PENDING;
@@ -92,8 +92,8 @@ fn snapshot_fault(checked: CheckedMeshDesc, t: Trial) -> u32 {
     return 0u;
 }
 
-// Include boundary edges, chart changes, explicit segment endpoints
-// and isolates in the constraints consumed by all later passes.
+/// Include boundary edges, chart changes, explicit segment endpoints
+/// and isolates in the constraints consumed by all later passes.
 public fn prepare_trial(mesh: MeshWords, m: u32, ids: Locks, pins: Tags,
                         segments: Tags, charts: Locks, trials: Trials, ctx: WorkgroupContext) {
     if m >= arrayLength(trials) { return; }
@@ -153,8 +153,8 @@ public fn prepare_trial(mesh: MeshWords, m: u32, ids: Locks, pins: Tags,
     save(trials,m,t,ctx);
 }
 
-// Keep the selection bindings read-only. Rebind their same buffers
-// writable in the next dispatch to apply the choice.
+/// Keep the selection bindings read-only. Rebind their same buffers
+/// writable in the next dispatch to apply the choice.
 public fn select_trial(mesh: MeshWords, m: u32, points: Positions, ids: Locks, pins: Locks,
                        segments: Locks, trials: Trials, ctx: WorkgroupContext) {
     if m >= arrayLength(trials) { return; }
@@ -212,9 +212,9 @@ fn contract_rows(d: MeshDesc, p: CollapsePlan, points: ValuesOut, ids: Tags,
     move_tags(charts,d.face_base,p.faces);
 }
 
-// Only consume a PICKED slot produced by select_trial with no intervening
-// edits or binding changes. Recheck the revision and all resource ranges
-// before writing any topology or attributes for this edit.
+/// Only consume a PICKED slot produced by select_trial with no intervening
+/// edits or binding changes. Recheck the revision and all resource ranges
+/// before writing any topology or attributes for this edit.
 @if(!mesh_read_only)
 public fn apply_trial(mesh: MeshWords, m: u32, claims: ClaimWords, points: ValuesOut, ids: Tags,
                       pins: Tags, segments: Tags, charts: Tags, trials: Trials, ctx: WorkgroupContext) {

@@ -1,5 +1,5 @@
-// One workgroup per disjoint range. Set first=0 for standalone buffers.
-// Input and unique rows have the same 16-byte stride. IDs are range-local.
+//! One workgroup per disjoint range. Set first=0 for standalone buffers.
+//! Input and unique rows have the same 16-byte stride. IDs are range-local.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::reduce_min_u32;
@@ -54,8 +54,8 @@ fn insert(rows:Rows,first:u32,n:u32,i:u32,mode:u32,table:Table)->u32 {
     return NONE;
 }
 
-// All lanes call together. Reserve two atomic words per input row and
-// one ordinary workgroup scratch word per lane. Consume only WELDED.
+/// All lanes call together. Reserve two atomic words per input row and
+/// one ordinary workgroup scratch word per lane. Consume only WELDED.
 public fn weld_vertices(rows:Rows,first:u32,count:u32,mode:u32,table:Table,
         remap:Map,source:Map,unique:ptr<storage,array<vec4u>,read_write>,
         ctx:WorkgroupContext)->WeldReport {

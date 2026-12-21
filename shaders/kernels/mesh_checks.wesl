@@ -1,5 +1,6 @@
-public import workgroup::context::WORKGROUP_SIZE;
-import workgroup::context::WorkgroupContext;
+//! Check indexed triangles with one workgroup per input mesh.
+
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import super::super::workgroup::construction::BooleanReport;
 import super::super::workgroup::checks::{CheckOptions,MeshCheckReport,validate};
 
