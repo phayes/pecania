@@ -1,8 +1,7 @@
-// A downstream kernel that flips an edge only when the flip shortens it,
-// in one dispatch, using Pecania's public topology modules. It chooses its
-// own bindings: the editable arena and masks from `GpuEditableMesh`, plus
-// its own positions and request. The mesh's maps are bound at group 1,
-// binding 7, by `patches::map`.
+// This kernel uses Pecania's public helpers to flip an edge in one dispatch
+// only if the replacement is shorter. It binds the editable arena and masks
+// from `GpuEditableMesh` alongside its own positions and flip request.
+// `patches::map` binds the mesh maps at group 1, binding 7.
 import pecania::patches::layout::{
     PatchRecord, EDGE, FACE, ID_CAPACITY_WORD, RECORDS_WORD, OWNERS_WORD,
     record_offset, decode_record, owner_offset, used_offset, mask_word, mask_test,

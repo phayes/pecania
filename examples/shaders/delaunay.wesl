@@ -1,10 +1,10 @@
-// Example application rule for a flat mesh: request a flip when the angles
-// opposite an edge sum to more than 180 degrees, allowing a small tolerance.
-// Repeating this rule aims for a Delaunay triangulation, where no interior
-// edge exceeds that angle limit.
+// On a flat mesh, add the two angles opposite each interior edge. Request
+// a flip if the sum exceeds 180 degrees by more than a small tolerance.
+// Repeated passes aim for a Delaunay triangulation, where every interior
+// edge meets the angle limit.
 //
-// Group 0 holds positions. `patches::flip_pass` supplies group 1 and handles
-// conflicts, mesh updates and each edge's status.
+// Bind positions at group 0. `patches::flip_pass` provides group 1,
+// resolves conflicting requests, updates the mesh and reports each edge's status.
 import pecania::patches::flip_pass::{
     flip_patch_count, flip_patch, flip_edge_end, flip_stage, flip_candidate, flip_request,
     flip_finish, flip_has_corners,

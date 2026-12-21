@@ -2,8 +2,8 @@ fn main() {
     println!("cargo:rerun-if-changed=wesl.toml");
     println!("cargo:rerun-if-changed=shaders");
 
-    // WESL 0.6 generates relative Rust paths, so a top-level shader module
-    // must not share its name with a dependency crate.
+    // Give top-level shader modules names distinct from dependency crates.
+    // WESL 0.6 generates relative Rust paths, so a module can hide a crate.
     wesl::package::PackageBuilder::new("pecania")
         .add_packages([&nibe_gpu::nibe_gpu::PACKAGE, &workgroup::workgroup::PACKAGE])
         .scan_toml(".")

@@ -267,8 +267,9 @@ fn vertex_key(data: Words, base: u32, c: ClassificationReport, surfaces: Prepare
     return (*features)[row].vertices[at & 3u]+select(0u,3u*c.faces_a,i >= c.faces_a);
 }
 
-/// Like boundary::corner, only valid on an emitted origin from this
-/// successful, unchanged pair. Use this for exact attribute provenance.
+/// Returns the exact source of corner `k` for attribute transfer.
+/// As with `boundary::corner`, use only an origin emitted by a successful
+/// operation on this pair. The pair must remain unchanged.
 public fn retained_corner(index: u32, pair: RetainedPair, surfaces: Prepared, triangles: Surface,
                           features: Features, data: Words, origin: u32, k: u32) -> Corner {
     let base = index*pair.stride;

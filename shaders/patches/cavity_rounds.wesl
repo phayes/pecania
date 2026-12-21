@@ -1,48 +1,46 @@
-//! Rounds that decide which pending edits may proceed together across patch
-//! borders, as RXMesh's patch locking does, but without waiting: no
-//! workgroup ever spins on another.
+//! Choose which pending edits can run together across patch boundaries.
+//! Workgroups decide by priority without waiting for one another.
 //!
-//! An edit here is a cavity: the faces around up to four corner vertices,
-//! such as an edge flip's quad [a, b, c, d]. A cavity is made by one acting
-//! patch, which may take over faces, vertices and edges from other patches.
-//! Its footprint is every patch owning a face around one of its corners, or
-//! a vertex or edge of such a face. Each round:
+//! An edit names up to four corner vertices, such as the four vertices of
+//! an edge flip. The faces touching those corners form the *cavity*. One
+//! patch, called the acting patch, may take ownership of these faces and
+//! their edges and vertices. All patches that own any of those elements
+//! make up the edit's *footprint*.
 //!
-//!   1. `cavity_lead`, one workgroup per patch: each vertex's owner counts
-//!      how many faces around the vertex each patch owns.
-//!   2. `cavity_bid`, one invocation per request: pending requests with a
-//!      corner already used by an earlier selection become CAVITY_LOST; the
-//!      rest pick their acting patch and bid its round
-//!      priority on their four corners.
-//!   3. `cavity_relay_forward`, one workgroup per patch: each vertex's owner
-//!      raises the lock word of every patch in the footprint of the vertex's
-//!      star to the vertex's bid.
-//!   4. `cavity_relay_back`, one workgroup per patch: a vertex is lost if any
-//!      of those lock words holds a higher bid.
-//!   5. `cavity_check`, one invocation per request: a request becomes
-//!      CAVITY_WON if every corner carries its acting patch's bid and none is
-//!      lost.
-//!   6. `cavity_claim`, then `cavity_resolve`, one invocation per request
-//!      each: among one acting patch's won requests, those holding the highest
-//!      priority at all four corners become CAVITY_SELECTED and use up their
-//!      corners; the others become pending again. Resolve also flags the
-//!      acting patches and the owners of selected corners in the patch words
-//!      (CAVITY_ACTING_WORD, CAVITY_RING_WORD).
+//! This module reads the mesh through `patches::arena` in group 1 and
+//! binds the selection state in group 2. Before each round, zero the
+//! vertex records and patch words. Run `cavity_plan` once from a single
+//! invocation. Use its dispatch sizes for the entire round, including
+//! migration, so the GPU skips the round when no requests are pending.
 //!
-//! To carry out the selected edits, run the stages of
-//! `patches::cavity_migrate` next; `cavity_conclude` runs among them and
-//! turns the requests of acting patches without room into CAVITY_FAILED.
+//! Run each function in a separate dispatch in the following order.
+//! Use one workgroup per patch for steps 1, 3 and 4. For every other
+//! dispatch below, use one invocation per request.
 //!
-//! Selected requests of different acting patches have disjoint footprints,
-//! so their patches can edit independently. Every round selects at least one
-//! request, unless every pending one has lost to a used corner. Run the
-//! stages as separate dispatches in this order; each reads what the previous
-//! one wrote, after `cavity_plan`, which skips the whole round once no
-//! request is pending. Before each round, clear the vertex records and patch words to
-//! zero.
+//! 1. `cavity_lead` counts how many faces each patch owns around each
+//!    vertex. The vertex owner does the counting.
+//! 2. `cavity_bid` marks pending requests that share a previously selected
+//!    corner as `CAVITY_LOST`. Each remaining request picks an acting
+//!    patch and bids that patch's priority for the round on its corners.
+//! 3. `cavity_relay_forward` lets each vertex owner raise the lock value
+//!    of every patch in the footprint around that vertex to its bid.
+//! 4. `cavity_relay_back` marks a vertex as lost if any of those patches
+//!    received a higher bid.
+//! 5. `cavity_check` sets `CAVITY_WON` if every corner carries the acting
+//!    patch's bid and none was lost.
+//! 6. `cavity_claim` ranks winning requests within each acting patch.
+//! 7. `cavity_resolve` sets `CAVITY_SELECTED` for requests with the highest
+//!    priority at all four corners and reserves those corners. Other winners
+//!    return to pending. It flags acting patches (`CAVITY_ACTING_WORD`)
+//!    and owners of selected corners (`CAVITY_RING_WORD`).
 //!
-//! Importing this module binds the mesh read-only through
-//! `patches::arena` at group 1, and this module's state at group 2.
+//! Different acting patches now have disjoint footprints and can work
+//! independently. Each round selects at least one request unless all
+//! pending requests lost to previously used corners.
+//!
+//! Next, follow the dispatch order in `patches::cavity_migrate`. During
+//! migration, `cavity_conclude` marks selected requests as `CAVITY_FAILED`
+//! if their acting patch lacks space.
 
 import package::patches::layout::{PatchRecord, VERTEX, EDGE, FACE, PATCH_LANES};
 import package::patches::arena::{
@@ -64,8 +62,8 @@ public const CAVITY_WON: u32 = 2u;
 public const CAVITY_SELECTED: u32 = 3u;
 /// Shares a corner with a request selected in an earlier round.
 public const CAVITY_LOST: u32 = 4u;
-/// Was selected, but its acting patch had no room for the copies it needed
-/// (`patches::cavity_migrate`). Its corners are free again.
+/// The acting patch lacked space for the copies needed by
+/// `patches::cavity_migrate`. The selected request releases its corners.
 public const CAVITY_FAILED: u32 = 5u;
 /// Was selected in an earlier round and carried out. Set it yourself after
 /// carrying out a selected request, so that CAVITY_SELECTED only marks this
@@ -74,10 +72,10 @@ public const CAVITY_DONE: u32 = 6u;
 
 /// Words per mesh vertex in the round's vertex records.
 public const CAVITY_VERTEX_WORDS: u32 = 14u;
-/// Offsets within a vertex record, written by `cavity_resolve` and
-/// `patches::cavity_migrate`: one more than the acting patch of the
-/// selected request using the vertex as a corner, and one more than the
-/// acting patch whose cavity faces have the vertex as a corner. 0 when unset.
+/// Both vertex record offsets store an acting patch ID plus one, or zero
+/// when unset. `cavity_resolve` writes `CAVITY_CORNER` for each corner of
+/// a selected request. `patches::cavity_migrate` writes `CAVITY_RING` for
+/// each vertex of a cavity face.
 public const CAVITY_CORNER: u32 = 12u;
 public const CAVITY_RING: u32 = 13u;
 /// Words per patch in the round's patch words.
@@ -94,10 +92,9 @@ public const CAVITY_RING_WORD: u32 = 5u;
 /// Nonzero if the patch is the acting patch of a request selected this
 /// round. Set by `cavity_resolve`.
 public const CAVITY_ACTING_WORD: u32 = 6u;
-/// Nonzero if the patch is an acting patch, or owns a face, edge or vertex
-/// of a selected request's cavity faces: the only patches that
-/// `patches::cavity_migrate` changes this round. Set by `cavity_resolve`
-/// and `cavity_ring`.
+/// `cavity_resolve` and `cavity_ring` flag acting patches and patches that
+/// own a cavity face or any of its edges or vertices. Only patches with a
+/// nonzero flag can change during `patches::cavity_migrate` this round.
 public const CAVITY_INVOLVED_WORD: u32 = 7u;
 // Owners counted around one vertex; a vertex with more is left out of
 // choosing acting patches.
@@ -409,9 +406,9 @@ public fn cavity_resolve(request: u32) {
     atomicStore(&patch_words[CAVITY_PATCH_WORDS * actor + CAVITY_INVOLVED_WORD], 1u);
 }
 
-/// After `cavity_preflight` from `patches::cavity_migrate`, for request
-/// `request`: a selected request whose acting patch failed becomes
-/// CAVITY_FAILED and frees its corners.
+/// Call once per request after `cavity_preflight` in `patches::cavity_migrate`.
+/// If the acting patch failed, this marks the selected request as
+/// `CAVITY_FAILED` and releases its corners.
 public fn cavity_conclude(request: u32) {
     let at = stage_word(request);
     if (requests[at] != CAVITY_SELECTED) { return; }

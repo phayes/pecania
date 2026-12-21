@@ -182,8 +182,9 @@ fn divide_significand(n: U128, divisor: U128) -> u32 {
     return value;
 }
 
-// Return the bits of a normal f32 or exact zero. 0xffffffff signals
-// a range failure. Unit exponents are biased by 150 (see internal/dyadic.wesl).
+// Pass the exponent plus 150 as `unit` (see internal/dyadic.wesl).
+// Returns the bit pattern of a normal f32 or exact zero. A result of
+// 0xffffffff means the value is out of range.
 fn round_bits(n: I128, d: I128, unit: u32) -> u32 {
     let sign = sign_i128(n);
     if sign == 0i { return 0u; }

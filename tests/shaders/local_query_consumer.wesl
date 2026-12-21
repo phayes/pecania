@@ -1,7 +1,6 @@
-// A downstream shader that works out edge diamonds and vertex neighbors
-// inside its own kernels with `patches::queries`, one workgroup per
-// patch, and writes them in the layout of the library's global queries so a
-// test can compare the two.
+// Use `patches::queries` with one workgroup per patch to find each edge's
+// endpoints and opposite vertices (its diamond), plus each vertex's neighbors.
+// Match the global query layout so the test can compare results directly.
 import pecania::patches::layout::{PatchRecord, VERTEX, EDGE, PATCH_LANES};
 import pecania::patches::arena::{
     patch_count, patch_record, slot_active, slot_owned, global_vertex, global_edge,

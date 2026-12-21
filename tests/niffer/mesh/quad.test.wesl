@@ -1,5 +1,6 @@
-// Checks the edge quad, the existing-edge check and the single flip on small
-// meshes built in a setup step by `support::mesh::build_mesh`.
+// On small meshes built by `support::mesh::build_mesh` during setup, check
+// the four vertices around a shared edge, whether the replacement edge
+// already exists, and the result of a single flip.
 import pecania::mesh::layout::{
     INVALID, mesh_desc, vertex_edge, set_vertex_edge, pack_face_edge, packed_start, packed_end,
 };

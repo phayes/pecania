@@ -1,18 +1,19 @@
-//! Finds the faces touching each edge of a patch using memory shared by a
-//! workgroup of PATCH_LANES invocations (from `patches::layout`). Process up
-//! to STAGED_EDGES local edge slots at a time, starting at `first`. No buffer
-//! bindings are added; shared memory use is STAGED_EDGES * 8 bytes per
-//! workgroup.
+//! Collect the faces touching each edge in shared workgroup memory.
+//! Each chunk covers up to `STAGED_EDGES` local edge slots starting at
+//! `first`. This uses `STAGED_EDGES * 8` bytes per workgroup and adds
+//! no buffer bindings.
 //!
-//! For each chunk, all invocations must follow the same sequence:
-//! 1. Call clear_staged_edges, then workgroupBarrier().
-//! 2. Divide the active faces among invocations and call stage_face_edge for
-//!    each face's three edges, then workgroupBarrier().
-//! 3. Read staged_edge_faces for the chunk, then workgroupBarrier() before
-//!    clearing shared memory for the next chunk.
+//! An edge can have at most two faces. If two faces share an edge, they
+//! must follow it in opposite directions.
 //!
-//! Each edge may have at most two faces. If it has two, they must traverse
-//! the edge in opposite directions.
+//! Use `PATCH_LANES` invocations per workgroup (from `patches::layout`).
+//! For each chunk, all lanes must follow these steps in order.
+//!
+//! 1. Call `clear_staged_edges`, then `workgroupBarrier()`.
+//! 2. Divide the active faces among lanes. For each assigned face, call
+//!    `stage_face_edge` for all three edges. Then call `workgroupBarrier()`.
+//! 3. Read the results with `staged_edge_faces`. Call `workgroupBarrier()`
+//!    before clearing the shared memory for the next chunk.
 
 import package::topology::edge::INVALID_FACE;
 import package::patches::layout::PATCH_LANES;

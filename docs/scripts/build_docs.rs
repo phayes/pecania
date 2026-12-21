@@ -34,8 +34,8 @@ fn main() -> Result<()> {
     let shaders = root.join("shaders");
     let output = root.join("docs/src");
 
-    // Parse every module before replacing pages. Each directory becomes a
-    // collapsible chapter with its own alphabetical index.
+    // Parse all modules before replacing any pages. Each directory gets a
+    // collapsible chapter with an alphabetical index.
     let mut groups = BTreeMap::<String, BTreeMap<String, Option<String>>>::new();
     for path in files_with_suffix(&shaders, ".wesl")? {
         let file = path
@@ -49,7 +49,7 @@ fn main() -> Result<()> {
             continue;
         }
 
-        // List the page in its directory, and each directory in its parent.
+        // Add the module to its directory's index and each directory to its parent's index.
         let (mut group, name) = module
             .rsplit_once('/')
             .ok_or("expected a domain directory")?;
@@ -105,8 +105,8 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// Add a directory's chapter to the table of contents, with its modules and
-/// subdirectories nested below it.
+/// Add a chapter for this directory to the table of contents. Nest its
+/// module pages and subchapters under the chapter heading.
 fn chapter(
     group: &str,
     groups: &BTreeMap<String, BTreeMap<String, Option<String>>>,
@@ -375,7 +375,8 @@ fn render(file: &str, source: &str) -> Result<String> {
     if !intro.is_empty() {
         writeln!(out, "\n{}", intro.join("\n"))?;
     }
-    // Shader comments link to project guides relative to their own folder.
+    // Links that climb from the shader directory to the repository root
+    // need a GitHub URL because the generated page lives elsewhere.
     let up = "../".repeat(1 + file.matches('/').count());
     Ok((out + &body).replace(&format!("]({up}"), &format!("]({SOURCE}/")))
 }

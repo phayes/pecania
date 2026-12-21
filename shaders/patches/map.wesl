@@ -69,9 +69,9 @@ fn map_entry(t: MapTable, global: u32) -> u32 {
     return MAP_MISSING;
 }
 
-/// Returns the slot holding mesh-wide ID `global` of `kind` (VERTEX, EDGE or
-/// FACE from `patches::layout`) in patch `p`, or MAP_MISSING if the patch holds no copy of it.
-/// `p` must be below the patch count.
+/// Look up a mesh-wide ID (`global`) in patch `p`. Returns the local slot
+/// or `MAP_MISSING` if the patch has no copy. Use `VERTEX`, `EDGE` or `FACE`
+/// from `patches::layout` for `kind`. `p` must be below the patch count.
 public fn map_find(p: u32, kind: u32, global: u32) -> u32 {
     let e = map_entry(map_table(p, kind), global);
     if (e == MAP_MISSING) { return MAP_MISSING; }

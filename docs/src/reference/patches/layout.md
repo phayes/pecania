@@ -4,13 +4,13 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/patches/layout.wesl)
 
-Helpers for reading a patch arena, the buffer that stores mesh sections
-called patches. Each patch has local slots for its vertices, edges and faces;
-separate masks record which slots are active and which copies it owns.
-Use these helpers with your own buffer bindings, or import `patches::arena`
-for read-only access through group 1.
+A patch stores part of a mesh in a shared buffer called the arena.
+Within each patch, vertices, edges and faces have local slot numbers.
+Separate bit masks tell you which slots are active and which copies
+belong to this patch. Arena offsets count 32-bit words (u32).
 
-Offsets count u32 words, not bytes. Slot numbers refer to one patch.
+Use these helpers with your own bindings. For read-only access through
+group 1, import `patches::arena`.
 
 ## Constants
 
@@ -44,10 +44,10 @@ Selects triangular faces in fields and functions indexed by element kind.
 public const PATCH_LANES: u32 = 128u;
 ```
 
-Number of invocations in a workgroup that processes one patch. The
-per-patch modules (staging, edge_staging, queries,
-local_query and flip_pass) require it: declare such kernels with
-@workgroup_size(PATCH_LANES), and step loops over slots by PATCH_LANES.
+Use one workgroup of this many invocations per patch. Kernels using
+`staging`, `edge_staging`, `queries`, `local_query` or `flip_pass` must
+declare `@workgroup_size(PATCH_LANES)`. Start each lane at its own
+slot in the range and advance by `PATCH_LANES` each iteration.
 
 ### `ID_CAPACITY_WORD`
 

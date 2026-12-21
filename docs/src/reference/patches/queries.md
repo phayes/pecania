@@ -4,14 +4,14 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/patches/queries.wesl)
 
-Ready-made loops for local mesh relations inside one patch: each edge's
-diamond, and each vertex's neighbors. They read the patch as it is now,
-so results stay correct after edits. Importing this module imports
-`patches::arena`, which binds the arena and masks at group 1 (read-only).
+Find a vertex's neighbors or an edge's diamond (its endpoints and the
+opposite vertices of its adjoining faces). Queries read the current patch,
+so they reflect edits. This module imports `patches::arena`, which binds
+the arena and masks for reading in group 1.
 
-Call these functions from a workgroup of PATCH_LANES invocations (from
-`patches::layout`) that all work on the same patch, in uniform control
-flow. Example over vertex neighbors:
+Use one workgroup of `PATCH_LANES` invocations (from `patches::layout`)
+per patch. All lanes must call the collective functions in uniform control
+flow. This example visits the neighbors of each active, owned vertex.
 
 ```wesl
 let vertices = patch_slot_end(lane, r, VERTEX);
@@ -28,9 +28,9 @@ while (first < vertices) {
 }
 ```
 
-The neighbors of a vertex the patch owns are complete, because the patch
-holds every face around it. Rows of vertices the patch doesn't own may
-miss neighbors held only by other patches.
+A patch stores all faces around each vertex it owns, so its neighbor
+list is complete. For other vertices, the list may omit neighbors
+stored only in another patch.
 
 ## Structs
 
@@ -66,12 +66,13 @@ local_invocation_index.
 public fn edge_diamond(r: PatchRecord, first: u32, e: u32) -> vec4<u32>
 ```
 
-Returns the diamond of active edge slot `e`: its two endpoints in stored
-order, then the vertex opposite the edge in each adjoining face, all as
-local vertex slots. The opposite vertices follow the face order of
-staged_edge_faces, and a missing boundary face gives INVALID_VERTEX.
-Stage the chunk containing `e` with `patches::edge_staging` first; `first`
-is that chunk's first edge slot.
+Use `patches::edge_staging` to stage the chunk containing active edge
+`e` before calling. Pass the chunk's first edge slot as `first`.
+
+Returns four local vertex slots. The first two are the endpoints in
+stored order. The last two are the opposite vertices in the face order
+returned by `staged_edge_faces`. A missing boundary face contributes
+`INVALID_VERTEX`.
 
 ### `stage_vertex_neighbors`
 

@@ -1,28 +1,25 @@
-//! Mesh relations within one patch, worked out inside your own compute
-//! shader instead of read from precomputed query buffers. Because they are
-//! rebuilt from the patch as it is now, they stay correct after edits such as
-//! edge flips.
+//! Find connections between vertices, edges and faces using the current
+//! patch data, even after an edge flip. Supply values from your own buffers.
+//! This module adds no bindings. For loops that read directly from a
+//! read-only arena, use `patches::queries`.
 //!
-//! This module declares no buffer bindings. You read the patch data from your
-//! own buffers and pass the values in. For ready-made loops over a read-only
-//! arena, import `patches::queries` instead.
+//! Build vertex neighbor lists (VV) in chunks of up to `VV_ROWS` vertex
+//! slots. Each workgroup uses about 7 KB of shared memory. All `PATCH_LANES`
+//! invocations (from `patches::layout`) must follow the steps below in
+//! uniform control flow. Call `workgroupBarrier()` after every step.
 //!
-//! Vertex neighbors (VV) are built in memory shared by a workgroup of
-//! PATCH_LANES invocations (from `patches::layout`), for up to VV_ROWS vertex
-//! slots at a time. All PATCH_LANES invocations must run these steps in
-//! order, each in uniform control flow, with a workgroupBarrier() after each
-//! one:
+//! 1. Clear the counts with `vv_clear(lane)`.
+//! 2. Divide all active edges among lanes. For each assigned edge, call
+//!    `vv_count_edge(first, endpoints)`.
+//! 3. Run `let end = vv_plan(lane, first, vertex_end);` to choose the range
+//!    `[first, end)`. This call also uses barriers internally.
+//! 4. Visit every active edge again, calling
+//!    `vv_scatter_edge(first, end, endpoints)` for each.
+//! 5. For vertex slots in `[first, end)`, read the lists with `vv_size`,
+//!    `vv_oversized`, `vv_row` and `vv_entry`. If a list is oversized,
+//!    scan the patch's edges for that vertex.
 //!
-//! 1. vv_clear(lane).
-//! 2. For every active edge of the patch, divided among the invocations:
-//!    vv_count_edge(first, endpoints).
-//! 3. let end = vv_plan(lane, first, vertex_end). This includes its own
-//!    barriers. Rows for vertex slots [first, end) are being built.
-//! 4. For every active edge again: vv_scatter_edge(first, end, endpoints).
-//! 5. Read rows with vv_size, vv_oversized, vv_row and vv_entry for vertex
-//!    slots in [first, end). Then start the next chunk at `end`.
-//!
-//! Shared memory use is about 7 KB per workgroup.
+//! After the final barrier, start the next chunk at `end`.
 
 import package::topology::directed_edge::directed_start;
 import package::topology::csr::CsrRow;

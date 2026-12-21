@@ -1,6 +1,6 @@
-// Checks the whole-mesh topology counts, every lane cooperating, at each
-// workgroup size, on meshes built in a setup step by
-// `support::mesh::build_mesh`.
+// Build test meshes with `support::mesh::build_mesh` during setup.
+// At each workgroup size, check that all lanes together produce the
+// correct topology counts for the entire mesh.
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_max_missing;
 import pecania::mesh::layout::mesh_desc;

@@ -4,40 +4,36 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/patches/flip.wesl)
 
-Edge flips on triangle meshes, as binding-free helpers.
+An edge flip changes how two triangles connect without moving any
+vertices. It replaces their shared edge with the other diagonal of the
+four-sided region they form. For triangles `a → b → c` and `b → a → d`,
+flipping `a-b` to `c-d` gives `a → d → c` and `d → b → c`. The new
+triangles keep the original winding (the order around each face).
 
-Flipping the edge shared by two triangles replaces it with the other
-diagonal of the four-sided region they form. If the two triangles are
-a -> b -> c and b -> a -> d, the flip removes edge a-b and adds edge c-d,
-giving a -> d -> c and d -> b -> c. Every vertex keeps its position, and
-both new triangles keep the winding of the old ones.
+These helpers declare no bindings and never access your buffers. Load
+each face's edges and each edge's endpoints from your own storage.
 
-The caller loads each face's edges and each edge's endpoints from its own
-storage and passes the values in. Nothing here reads or writes buffers.
-To apply a flip to an editable patch arena, see `flip_writes` below.
+### Apply one flip to an editable patch
 
-### Committing a flip to an editable patch arena
+Your kernel can test a condition, choose an edge and apply a flip in
+one dispatch. `flip_writes` lists the changes to the patch data (the
+arena) and the bits in the slot masks. Your kernel makes those changes.
+See [`flip_consumer.wesl`](https://github.com/phayes/pecania/blob/master/tests/shaders/flip_consumer.wesl) for
+a complete example.
 
-`flip_writes` turns a checked flip into a list of word writes for the
-arena and bit updates for the mask buffer. The library never touches your
-buffers: your kernel applies the list to its own bindings. That lets one
-kernel test its own condition, pick an edge and flip it in a single
-dispatch. A complete kernel is [`flip_consumer.wesl`](https://github.com/phayes/pecania/blob/master/tests/shaders/flip_consumer.wesl) in the
-Pecania repository. The steps:
-
-  1. Find the edge's owning patch through the edge owner table, and decode
-     that patch's record with `decode_record` (patches::layout).
-  2. Find the two active faces on the edge, then call `flip_quad` with the
-     face that runs the edge in its stored order (`runs_stored_order`) as
-     `first`. Stop unless its status is FLIP_DONE.
-  3. Check that all four corners are interior to the patch (interior mask),
-     and that no active edge already joins c and d. Otherwise stop with
-     FLIP_NOT_INTERIOR or FLIP_CONNECTED.
-  4. Pick one inactive edge slot and two inactive face slots, using
-     `free_bit` on active-mask words. Stop with FLIP_OUT_OF_CAPACITY if
-     there aren't enough.
-  5. Call `flip_writes`, giving the mesh-wide vertex IDs of c and d in
-     `FlipSlots`, and apply every entry.
+1. Look up the edge's patch in the edge owner table. Decode the patch
+   record with `decode_record` from `patches::layout`.
+2. Find the two active faces sharing the edge. Pass the face that follows
+   the stored edge direction (`runs_stored_order`) as `first` to `flip_quad`.
+   Stop unless the returned status is `FLIP_DONE`.
+3. Check the interior mask for all four corners. Stop with
+   `FLIP_NOT_INTERIOR` if any corner fails. If an active edge already
+   joins `c` and `d`, stop with `FLIP_CONNECTED`.
+4. Use `free_bit` on the active mask words to find one inactive edge slot
+   and two inactive face slots. If any are missing, stop with
+   `FLIP_OUT_OF_CAPACITY`.
+5. Put the mesh-wide vertex IDs of `c` and `d` in `FlipSlots`. Call
+   `flip_writes` and apply every entry exactly once.
 
      ```wesl
        for (var i = 0u; i < FLIP_ARENA_WRITES; i++) {
@@ -52,74 +48,65 @@ Pecania repository. The steps:
        }
      ```
 
-  6. The edge and both faces now live in the new slots. Point their
-     entries in the mesh's maps there with `map_set` from
-     patches::map, passing the owning patch and the mesh-wide IDs
-     from `FlipSlots`. Later edits rely on the maps to find copies.
+6. Update the maps so later edits can find the replacement edge and
+   faces in their new slots. Call `map_set` from `patches::map` for each,
+   passing the owning patch and mesh-wide IDs from `FlipSlots`.
 
-Apply the writes with these safeguards:
-- Complete all checks and slot selection before writing anything. Apply
-  the entire list exactly once; partial or repeated writes can corrupt
-  the patch, the part of the mesh that stores this edge and its faces.
-- The entries do not overlap, so they may be applied in any order.
-- Plain stores are sufficient for arena entries only when no other GPU
-  invocation accesses the same slots during the writes.
-- Use atomic operations for mask entries. Masks pack the state of several
-  slots into one word, which other flips may also update.
-- The steps above support one flip per patch per dispatch. For several
-  flips in the same patch, use the three stages below.
+Finish all checks and choose all slots before writing. The entries do
+not overlap, so you can apply them in any order. Skipping or repeating
+an entry can corrupt the patch. Use plain stores for arena entries only
+if no other invocation accesses those slots during the writes. Always
+update masks atomically because other flips can change bits in the
+same word.
 
-### Flipping many edges at once
+This procedure supports one flip per patch per dispatch.
 
-A batch can flip several edges safely by choosing flips that share no
-corner vertices and reserving separate storage for each. Run `claim`,
-`reserve`, and `commit` as three ordered GPU dispatches; there is no need
-to read results back to the CPU between them. `patches::flip_pass` does
-all of this in one dispatch instead: one workgroup per patch selects the
-flips and rewrites each one in place with `flip_in_place_writes`, so it
-needs no free slots. If your shader needs to manage its own bindings and
-buffers, the steps below are a simpler version with one invocation per
-request in every stage, using free slots.
+### Flip several edges in one patch
 
-Give every request a unique index. For each request, allocate a status
-word and five slot indices: two for the original faces, followed by one
-for the replacement edge and two for the replacement faces. Also allocate
-one atomic claim word per mesh vertex and clear those words to zero.
+For a single dispatch, `patches::flip_pass` uses one workgroup per patch
+to choose flips that share no corners. It updates each edge in place
+with `flip_in_place_writes` and needs no free slots.
 
-1. Claim: perform checks 1-3 above without changing the mesh. For each
-   valid request, save its face slots and use `atomicMax` to write
-   `flip_priority(index, seed)` to all four corners' claim words, indexed
-   by global vertex ID. Set its status to FLIP_DONE. At this stage that
-   status means eligible to continue, not that the flip has happened.
-   Store the reason for rejection for any invalid request.
-2. Reserve: for each eligible request, rebuild its quad from the saved
-   face slots. It must have the highest priority at all four corners;
-   otherwise set FLIP_LOST_CLAIM. For each winner, reserve one inactive
-   edge slot and two inactive face slots. Use `free_bit` to find a slot,
-   check the patch capacity, and set its active bit with `atomicOr`.
-   The slot is yours only if the returned word had that bit clear. If
-   any reservation fails, release only this request's reservations and
-   set FLIP_OUT_OF_CAPACITY. Do not clear any other bits in this stage.
-3. Commit: for each request still at FLIP_DONE, reload its saved faces,
-   call `flip_quad` and `flip_writes` with its reserved slots, apply
-   every write, and update the maps as in step 6 above. After this stage,
-   FLIP_DONE means the edge was flipped.
+To manage your own bindings and buffers, reserve separate slots for
+each flip. Run `claim`, `reserve` and `commit` as three dispatches in
+order, with one invocation per request in each. You can keep all
+intermediate results on the GPU.
 
-Keep these constraints when adapting the example:
-- Unique request indices give unique priorities for a fixed seed, so
-  each corner has at most one winner.
-- In reserve and commit, read only the request's own owner entry, saved
-  face rows, and their edge rows. Do not scan the patch for faces or
-  edges: reservations and commits change data elsewhere in the patch.
-- Reserve replacement storage before freeing the original slots. A flip
-  needs one spare edge slot and two spare face slots; slots freed in this
-  batch become available to later batches.
-- Requests rejected with FLIP_LOST_CLAIM or FLIP_OUT_OF_CAPACITY make no
-  mesh changes themselves and may be retried. Change the seed for later
-  batches to vary priorities. This does not guarantee a particular
-  request will win, or make space in a patch with no spare slots.
-- List each edge once. At most one duplicate request can flip it; retrying
-  another copy after that success can flip the edge back.
+Give each request a unique index, one status word and five slot indices.
+Store the two original face slots first, then the replacement edge slot
+and the two replacement face slots. Allocate one atomic claim word per
+mesh vertex and clear all claim words to zero.
+
+1. **Claim.** Run checks 1–3 above without changing the mesh. Record the
+   reason for each rejection. For each valid request, save its face slots
+   and use `atomicMax` to bid `flip_priority(index, seed)` on all four
+   claim words, indexed by mesh-wide vertex ID. Set `FLIP_DONE` to mark
+   the request as eligible. The mesh is still unchanged.
+2. **Reserve.** Rebuild each eligible request's quad from its saved face
+   slots. Set `FLIP_LOST_CLAIM` unless it won all four corners. For each
+   winner, reserve one inactive edge slot and two inactive face slots.
+   Use `free_bit`, check patch capacity and set each active bit with
+   `atomicOr`. You own a slot only if the returned word had that bit
+   clear. If any reservation fails, release only this request's reserved
+   slots and set `FLIP_OUT_OF_CAPACITY`. Clear no other bits in this stage.
+3. **Commit.** For each request still marked `FLIP_DONE`, reload the saved
+   faces, call `flip_quad` and `flip_writes` using the reserved slots,
+   apply all writes and update the maps as in step 6. Now `FLIP_DONE`
+   means the flip succeeded.
+
+During reserve and commit, read only the request's own owner entry,
+saved face rows and their edge rows when looking up the original mesh.
+Scanning the patch can read data that other requests are changing.
+Reserve all replacement slots before freeing the originals. Slots freed
+in this batch become available to later batches.
+
+For a fixed seed, unique indices give unique priorities, so each corner
+has at most one winner. List each edge only once. Retrying a duplicate
+after a successful flip can flip the edge back.
+
+Requests marked `FLIP_LOST_CLAIM` or `FLIP_OUT_OF_CAPACITY` make no mesh
+changes themselves. You can retry them with a different seed to vary
+priorities. This cannot guarantee a win or supply missing slots.
 
 ## Constants
 

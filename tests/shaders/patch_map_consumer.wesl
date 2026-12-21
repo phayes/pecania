@@ -1,6 +1,5 @@
-// A downstream kernel that runs lookups, sets and erases on an editable
-// mesh's maps through `patches::map`, which binds the maps at
-// group 1, binding 7.
+// Exercise `patches::map` on an editable mesh by looking up, setting and
+// erasing entries. The module binds the maps at group 1, binding 7.
 import pecania::patches::map::{map_find, map_set, map_erase};
 
 // Five words per operation: code (0 find, 1 set, 2 erase), patch, kind,

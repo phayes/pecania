@@ -5,11 +5,17 @@ macro_rules! kernel_file {
     };
 }
 
-// ID (optional override name, type and WGSL ID) => domain::module[.variant] [WESL features] entry,
-// storage bindings, row type or dynamic uniform size, workgroup scratch.
-// R = read, W = read/write, O = read/write report. Device uniforms precede storage.
-// scratch(other shared bytes, ordinary words/lane). WorkgroupConfig accounts
-// for the arrays and allocator state. Round other shared variables individually.
+// Each row describes one pipeline. Read it from left to right.
+//
+// ID(override name: type = WGSL ID) => domain::module.variant [WESL features] entry,
+// storage bindings, output row type or dynamic uniform size, scratch(bytes, words per lane).
+//
+// The override and variant are optional. Device uniforms come before storage
+// bindings. R means read-only, W means read/write and O means a read/write report.
+//
+// WorkgroupConfig already counts the arrays and allocator state. For scratch,
+// round each remaining shared variable separately before adding its size in
+// bytes. The second argument counts ordinary words per lane.
 kernels! {
     Validate(pillow: bool = 1001) => topology::validate [mesh_read_only] validate, [R, W, O], row!(ValidationReport), scratch(112, 0);
     Inspect(pillow: bool = 1001) => topology::inspection [mesh_read_only] inspect, [R, W, W, W, W, W, O], row!(InspectionReport), scratch(112, 2);

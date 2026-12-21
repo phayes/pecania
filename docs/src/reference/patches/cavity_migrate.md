@@ -4,45 +4,40 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/patches/cavity_migrate.wesl)
 
-Carries out the edits that `patches::cavity_rounds` selected: each acting
-patch takes over the faces around its requests' corners, as RXMesh's
-migration does, and every patch involved then drops the copies it no
-longer needs.
+Move the faces around selected corners (the cavity) to the patch
+responsible for each edit. This acting patch needs local copies of
+nearby mesh elements before it can take ownership.
 
-Run these stages as separate dispatches, in this order, right after a
-round's `cavity_resolve`, on the same vertex records and patch words:
+Use read/write buffers in group 1. Bind the arena at 0, masks at 1,
+vertex records at 2, patch words at 3, scratch at 4 and the maps from
+`patches::map` at 7. Reuse the vertex records and patch words from
+`patches::cavity_rounds`. Give scratch the same length as the masks
+and clear it to zero before each round.
 
-  1. `cavity_ring`: each corner's owner marks the vertices of the faces
-     around the corner, the cavity faces, and flags every patch owning a
-     cavity face, edge or vertex as involved. Only involved patches take
-     part in the stages below; the rest return at once.
-  2. `cavity_claim`: each marked vertex's owner adds the faces around the
-     vertex, with their edges and vertices, to the acting patch's maps,
-     counting the copies the acting patch lacks.
-  3. `cavity_preflight`: an acting patch without room for those copies
-     fails, and nothing below changes it.
-  4. `cavity_conclude` from `patches::cavity_rounds`, one invocation per
-     request: requests of failed acting patches become CAVITY_FAILED.
-  5. `cavity_fill_vertices`, `cavity_fill_edges`, `cavity_fill_faces`:
-     the same owners copy the claimed elements into free slots of the
-     acting patch.
-  6. `cavity_transfer`: owners hand the cavity faces, and their edges and
-     vertices, to the acting patch.
-  7. `cavity_cleanup`: every involved patch keeps exactly the copies its
-     owned faces need, erases the others from its maps (rebuilding a map
-     when `patches::map` says it is due), and recomputes its
-     interior vertices. Patches that are not involved are unchanged by
-     the round, so they keep what the previous cleanup left.
+Immediately after `cavity_resolve`, run the following dispatches in
+order. Use one workgroup of `PATCH_LANES` invocations per patch in
+uniform control flow, except for `cavity_conclude`.
 
-Every stage except conclude runs one workgroup of PATCH_LANES
-invocations per patch, from uniform control flow.
-
-Importing this module binds, at group 1: the arena (binding 0), the masks
-(binding 1), the round's vertex records (binding 2) and patch words
-(binding 3) from `patches::cavity_rounds`, a scratch buffer as long as
-the masks (binding 4), and the maps (binding 7, from
-`patches::map`). All are read-write. Clear the scratch buffer to
-zero before each round.
+1. In `cavity_ring` each corner's owner marks every vertex of the
+   surrounding faces. It flags all patches that own any of these
+   faces, edges or vertices. Uninvolved patches skip the remaining
+   patch work and keep their previous state.
+2. In `cavity_claim` each marked vertex's owner adds its surrounding
+   faces, edges and vertices to the acting patch's maps and counts
+   the missing copies.
+3. `cavity_preflight` checks space for those copies. If the acting
+   patch fails this check, later stages leave it unchanged.
+4. Run `cavity_conclude` from `patches::cavity_rounds` with one invocation
+   per request. Selected requests on failed patches become `CAVITY_FAILED`.
+5. Dispatch `cavity_fill` three times with `VERTEX`, then `EDGE`,
+   then `FACE`. The owners copy the claimed elements into free slots
+   in the acting patch.
+6. `cavity_transfer` gives the acting patch ownership of the cavity
+   faces and their edges and vertices.
+7. In `cavity_cleanup` each involved patch keeps only copies needed by
+   its own faces. It removes the others from its maps, rebuilds maps
+   when `patches::map` indicates they are due and recomputes which
+   vertices are interior.
 
 ## Bindings
 

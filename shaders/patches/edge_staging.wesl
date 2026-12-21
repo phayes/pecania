@@ -1,10 +1,10 @@
-//! Finds the faces around each edge of a patch read through `patches::arena`,
-//! using the workgroup memory of `patches::staging`. Importing this module
-//! imports both, so the arena and masks are bound at group 1.
+//! Find the faces that meet at each edge, one chunk of edges at a time.
+//! This module imports `patches::arena` for the read-only arena and masks
+//! in group 1 and `patches::staging` for shared workgroup memory.
 //!
-//! Call these functions from a workgroup of PATCH_LANES invocations (from
-//! `patches::layout`) that all work on the same patch, in uniform control
-//! flow:
+//! Assign one workgroup of `PATCH_LANES` invocations (from `patches::layout`)
+//! to the same patch. All lanes must call the staging functions in uniform
+//! control flow. Wait for every lane to finish reading before reusing memory.
 //!
 //! ```wesl
 //! let edges = patch_edge_end(lane, r);

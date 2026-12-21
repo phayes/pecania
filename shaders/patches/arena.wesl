@@ -1,7 +1,9 @@
-//! Read-only access to mesh patches and their vertices, edges and faces.
-//! Importing this module binds the patch arena at group 1, binding 0, and the
-//! slot masks at group 1, binding 1. Group 0 is available for your own buffers.
-//! To write to the arena or masks, use `patches::layout` with your own bindings instead.
+//! Read the vertices, edges and faces of each patch. This module reserves
+//! two read-only bindings in group 1. Binding 0 holds the patch data
+//! (the arena) and binding 1 holds the masks that track slot use and
+//! ownership. Group 0 is free for your buffers.
+//!
+//! To update the arena or masks, use `patches::layout` with your own bindings.
 
 import package::patches::layout::{
     PatchRecord, PATCH_COUNT_WORD, RECORDS_WORD, record_offset, decode_record, used_offset,

@@ -233,8 +233,9 @@ impl BooleanEdits {
     pub fn reports(&self) -> &wgpu::Buffer {
         &self.reports
     }
-    /// Three 32-byte rows per result triangle. See boolean::cleanup::Donor
-    /// for the actual interpolation weights, source, flags and original IDs.
+    /// Each result triangle has three 32-byte rows, one per corner.
+    /// The WESL type `boolean::cleanup::Donor` gives the layout for the
+    /// interpolation weights, source, flags and original IDs used for transfer.
     pub fn corners(&self) -> &wgpu::Buffer {
         &self.corners
     }

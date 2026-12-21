@@ -1,16 +1,16 @@
-//! Flip many edges at once from your own compute shaders, with your own rule
-//! for which edges to flip. An edge flip replaces the shared edge of two
-//! triangles with the other diagonal of their four-vertex region.
+//! Use your own rule to choose which edges to flip in parallel. A flip
+//! replaces the shared edge of two triangles with the other diagonal of
+//! the four-sided region they form.
 //!
-//! Use `EdgeFlipQuery::pass_layout` for group 1 in the pipeline layout and
-//! `EdgeFlipQuery::begin_pass` to create its bindings. Group 0 is available
-//! for your own data. Do not also import `patches::arena`: it uses
-//! group 1 too.
+//! Set up group 1 with `EdgeFlipQuery::pass_layout` and create its bindings
+//! with `EdgeFlipQuery::begin_pass`. Keep group 0 for your data. Do not
+//! import `patches::arena` in the same shader because it also uses group 1.
 //!
-//! A batch is one dispatch with one workgroup of PATCH_LANES invocations
-//! (from `patches::layout`) per patch (`FlipPass::patch_grid`). Every active
-//! edge the patch owns is offered to your rule once, with its four corners;
-//! then the workgroup picks non-conflicting flips and applies them:
+//! Dispatch one batch with `FlipPass::patch_grid`. Each patch gets one
+//! workgroup of `PATCH_LANES` invocations (from `patches::layout`). Consider
+//! each active edge owned by the patch once. When `flip_has_corners` is true,
+//! pass the four vertices to your rule. The workgroup selects compatible
+//! requests and applies the flips it can complete locally.
 //!
 //! ```wesl
 //! @compute @workgroup_size(PATCH_LANES)
@@ -32,16 +32,16 @@
 //! }
 //! ```
 //!
-//! Call flip_patch_count, flip_edge_end, flip_stage and flip_finish from
-//! every invocation, in uniform control flow, exactly as above.
+//! Every lane must call `flip_patch_count`, `flip_edge_end`, `flip_stage`
+//! and `flip_finish` in uniform control flow as shown above.
 //!
-//! The dispatch flips the requested edges whose four corners are interior to
-//! one patch. Requested edges that cross patch borders report
-//! FLIP_NOT_INTERIOR; record `EdgeFlipQuery::finish_pass` after the dispatch
-//! to flip them too. Then each edge's outcome is in the status buffer,
-//! indexed by mesh-wide edge ID. Flips that share any of their four vertices
-//! compete, and at most one of them succeeds. An edge that reports
-//! FLIP_LOST_CLAIM or FLIP_RETRY can be tried again in a later batch.
+//! The dispatch handles flips with all four corners inside one patch.
+//! Requests that cross a patch border report `FLIP_NOT_INTERIOR`. Record
+//! `EdgeFlipQuery::finish_pass` after the dispatch to process them too.
+//! Read each result from the status buffer using the mesh-wide edge ID.
+//!
+//! If two flips share even one corner, at most one can succeed. Retry
+//! edges marked `FLIP_LOST_CLAIM` or `FLIP_RETRY` in a later batch.
 
 import package::patches::layout::{
     PatchRecord, EDGE, FACE, PATCH_COUNT_WORD, RECORDS_WORD, OWNERS_WORD, owner_offset,

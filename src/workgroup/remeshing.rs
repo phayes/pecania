@@ -79,7 +79,7 @@ pub struct RemeshingReport {
 }
 
 impl RemeshingReport {
-    /// Number of scalar words in a WESL `remeshing::run::RemeshingReport`.
+    /// How many 32-bit words one WESL `remeshing::run::RemeshingReport` occupies.
     pub const WORDS: usize = 18 + VertexReport::WORDS;
     /// Bytes per mesh.
     pub const BYTES: usize = 4 * Self::WORDS;

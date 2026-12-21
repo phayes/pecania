@@ -1,5 +1,6 @@
-// Checks the one-edge fan step and the vertex queries on small meshes built
-// in a setup step by `support::mesh::build_mesh`.
+// Use `support::mesh::build_mesh` during setup to build small test meshes.
+// Check one step across an edge in a walk around a vertex, then test
+// which vertices, edges and faces are connected.
 import pecania::mesh::layout::{INVALID, MeshDesc, mesh_desc, edge_vertices};
 import pecania::mesh::fan::{
     FAN_EDGE_CROSSED, FAN_EDGE_BOUNDARY, FAN_EDGE_BAD_EDGE, FAN_EDGE_BAD_FACE, fan_edge,

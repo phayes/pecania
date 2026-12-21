@@ -10,8 +10,8 @@ fn pecania_package_depends_on_nibe_and_workgroup() {
     names.sort_unstable();
     assert_eq!(names, ["nibe_gpu", "workgroup"]);
 
-    // The direct dependency and Nibe must reference the same static, or
-    // linked shaders get two copies of the workgroup configuration.
+    // Check that Pecania and Nibe share the same workgroup package instance.
+    // Otherwise linked shaders get two copies of the workgroup configuration.
     for package in [&pecania::pecania::PACKAGE, &nibe_gpu::nibe_gpu::PACKAGE] {
         assert!(
             package

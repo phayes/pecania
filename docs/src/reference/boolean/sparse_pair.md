@@ -70,8 +70,9 @@ public fn retained_corner(
 ) -> Corner
 ```
 
-Like boundary::corner, only valid on an emitted origin from this
-successful, unchanged pair. Use this for exact attribute provenance.
+Returns the exact source of corner `k` for attribute transfer.
+As with `boundary::corner`, use only an origin emitted by a successful
+operation on this pair. The pair must remain unchanged.
 
 ### `select_retained`
 

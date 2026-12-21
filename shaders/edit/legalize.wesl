@@ -1,6 +1,8 @@
-//! Bounded, topology-only legalization of an integer projection.
-//! This module has no bindings or entry points. See geom::grid for the local
-//! predicates and batch for edits with application-defined transfers.
+//! Flip edges to work toward a Delaunay triangulation in a 2D integer
+//! projection. The pass budget limits the work. Only connectivity changes.
+//!
+//! Supply your own bindings and entry point. See `geom::grid` for the
+//! geometric tests and `edit::batch` to customize attribute transfers.
 import workgroup::context::WORKGROUP_SIZE;
 import workgroup::context::WorkgroupContext;
 import nibe_gpu::collectives::broadcast::broadcast_u32;

@@ -53,26 +53,28 @@ enum Construction {
 }
 
 impl Intersections {
-    /// Record one operation per job, including the intersections.
-    /// Supply the combined source face capacity and output face capacity
+    /// Record one Boolean operation per job, including the intersections.
+    /// Pass the combined input face capacity and the output face capacity
     /// separately. Setup errors leave the encoder unchanged.
     ///
-    /// Ranked Fast with zero tolerance uses one dispatch where supported.
-    /// Each workgroup can retry the complete Fast construction from the
-    /// same cuts. No input or output solid checks are added. As with all
-    /// Fast results, an indexed mesh can represent the wrong region.
+    /// Where supported, ranked Fast mode with zero tolerance uses a single
+    /// dispatch. Each workgroup can retry the full Fast construction using
+    /// the same cuts. Fast mode skips solid checks on both inputs and outputs,
+    /// so even a successfully indexed mesh can describe the wrong region.
     ///
-    /// The fused path selects the retained boundary, including holes.
-    /// Use spare rows above the combined source face count for oversized
-    /// cuts. See [crate::workgroup::SplitLayout::boundary_face_capacity].
-    /// Decode live origins with [crate::workgroup::BooleanOrigin] or WESL
-    /// `piece_face` and `boolean::boundary::corner` to follow donor pages. Attribute
-    /// transfer uses the parent triangle. Request `Checks::QUALITY` before
-    /// projecting onto an output that may contain thin triangles.
+    /// The single dispatch selects the boundary to keep, including holes.
+    /// For large cuts, reserve extra rows beyond the combined input face count.
+    /// See [crate::workgroup::SplitLayout::boundary_face_capacity].
     ///
-    /// Verified, XOR, cleanup, lexicographic order and smaller device
-    /// limits use the staged implementation. For repeated selections
-    /// record [Self::encode_pair] instead.
+    /// To trace a live output face through donor pages, decode its origin with
+    /// [crate::workgroup::BooleanOrigin] or the WESL helpers `piece_face` and
+    /// `boolean::boundary::corner`. Attributes come from the parent triangle.
+    /// Request `Checks::QUALITY` before projecting onto a result that may
+    /// contain thin triangles.
+    ///
+    /// Verified mode, XOR, cleanup, lexicographic order and smaller device
+    /// limits use multiple stages. For repeated selections, record
+    /// [Self::encode_pair] instead.
     pub fn encode_one(
         self,
         encoder: &mut wgpu::CommandEncoder,
