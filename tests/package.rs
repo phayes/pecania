@@ -57,7 +57,7 @@ fn morton_bit_spreading_is_private_to_the_encoder() {
     let mut resolver = wesl::resolver::VirtualResolver::new();
     resolver.add_module(
         "pecania::spatial::morton".parse().unwrap(),
-        pecania::pecania::build::morton::MODULE.source.into(),
+        pecania::pecania::spatial::morton::MODULE.source.into(),
     );
     resolver.add_module(
         "package::consumer".parse().unwrap(),
