@@ -1,6 +1,6 @@
 # Independent WESL test fixtures
 
-These are raw u32 words for Niffer. Float values and negative integers retain their bit patterns. The expected values came from the independent [reference tests at 530c591](https://github.com/phayes/pecania/tree/530c591e800ca2d48ffa13793ec75b6e2917f971/tests) before the CPU code was removed. To extend a fixture, compute the new answer independently and keep the field order used by its WESL reader. GPU output alone cannot establish the expected answer.
+These are raw u32 words for Niffer. Float values and negative integers retain their bit patterns. Unless noted below, the expected values came from the independent [reference tests at 530c591](https://github.com/phayes/pecania/tree/530c591e800ca2d48ffa13793ec75b6e2917f971/tests) before the CPU code was removed. To extend a fixture, compute the new answer independently and keep the field order used by its WESL reader. GPU output alone cannot establish the expected answer.
 
 | File | Reference at that revision | Coverage and packing |
 | --- | --- | --- |
@@ -12,7 +12,7 @@ These are raw u32 words for Niffer. Float values and negative integers retain th
 | cuts.json | flat_cuts.rs and support/cut_reference.rs | 135 sampled intersections covering zero through six vertices, including the narrow-grid regressions. Seven vec4 words per job encode both triangles, units and twice the vertex count plus the coplanar flag. Two vec4 words per hit encode a reduced rational point, rounded coordinates and feature masks. |
 | projection.json | flat_projection.rs and support/closest.rs | 353 sampled single-triangle hits. Each row has nine corner values, the query point, the expected point, squared distance, barycentric weights, scale and tolerance. The reference used f64 before rounding. |
 
-turns.json comes from Python integers, which have no size limit. It holds 524 triples of rational points for `projected_turn`: random ones of up to 126 bits, points on one line, the same points moved by the smallest step, and the largest allowed values. Each case has 49 words: x, y, z and the denominator of three points, four words per number with the lowest first, then the expected turn plus one for axes 0, 1 and 2, two bits each.
+turns.json comes from [`tools/turn_fixture.py`](../../tools/turn_fixture.py), which uses Python's exact integers. Run the script to rebuild it. It holds 529 made-up triples of rational points for `projected_turn`, with coordinates below 2^126 and denominators below 2^95: random points, points on one line, the same points with one number changed by 1, the largest allowed numbers, and inputs that reach each carry. Each case has 49 words: x, y, z and the denominator of three points, four words per number with the lowest first, then the expected turn plus one for axes 0, 1 and 2, two bits each.
 
 Three fixtures come from meshoptimizer instead. Rebuild them with the [reference tool](../../tools/meshopt_reference/README.md), which also defines the meshes.
 

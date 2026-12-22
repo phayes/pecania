@@ -13,14 +13,14 @@ fn point(i: u32) -> RationalPoint {
     return RationalPoint(array(number(i),number(i+4u),number(i+8u)),number(i+12u));
 }
 
-// Exact answers for coordinates of up to 126 bits, points on one line, and points that are
-// off the line by the smallest possible step.
+// Exact answers for coordinates of up to 126 bits, points on one line, and points moved off
+// the line by changing one number by 1.
 @buffer(triples, fixture(turns.triples))
 @dispatch(8,1,1)
 @expects(0u)
 fn test_projected_turn_matches_exact_integers(@builtin(global_invocation_id) id: vec3u) -> u32 {
     let cases = arrayLength(&triples)/49u;
-    if cases != 524u { return 0xffffffffu; }
+    if cases != 529u { return 0xffffffffu; }
     for (var i = id.x; i < cases; i += 8u*WORKGROUP_SIZE) {
         let j = i*49u;
         let a = point(j);
