@@ -5,7 +5,7 @@ use super::meshlets::{ChunkPass, chunk_words, cut_into_chunks};
 use super::simplify::job_words;
 use super::{
     DEFAULT_LANES, Input, Kernel, MeshletInput, Runtime, SetupError, SimplificationInput,
-    VertexAttributes, input, storage, storage_limit,
+    VertexAttributes, input, storage, storage_limit, wait,
 };
 use crate::workgroup::lod::{Draft, assemble, enclose, raise};
 use crate::workgroup::{
@@ -32,31 +32,32 @@ const LEADS: [u32; 4] = [512, 256, 384, 128];
 const PIECES_PER_TILE: u32 = 64;
 const NONE: u32 = u32::MAX;
 
-/// Why a hierarchy could not be built.
+/// Why a hierarchy could not be built, or meshlets could not be compressed.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
-pub enum MeshletLodError {
+pub enum MeshletError {
     /// The buffers or options cannot be used, or the mesh is too large for the
     /// device.
     Setup(SetupError),
     /// An index is out of range, or a position or weighted attribute is not finite
-    /// or exceeds 2³⁰ in magnitude.
+    /// or exceeds 2³⁰ in magnitude. When compressing, a meshlet is too large or lies
+    /// outside its buffers.
     BadInput,
     /// The GPU did not finish its work, for example because the device was lost.
     Device(String),
 }
 
-impl fmt::Display for MeshletLodError {
+impl fmt::Display for MeshletError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Setup(error) => error.fmt(f),
-            Self::BadInput => f.write_str("the mesh has an invalid index, position or attribute"),
+            Self::BadInput => f.write_str("an index, position, attribute or meshlet is invalid"),
             Self::Device(reason) => write!(f, "the GPU did not finish: {reason}"),
         }
     }
 }
 
-impl std::error::Error for MeshletLodError {
+impl std::error::Error for MeshletError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Setup(error) => Some(error),
@@ -65,7 +66,7 @@ impl std::error::Error for MeshletLodError {
     }
 }
 
-impl From<SetupError> for MeshletLodError {
+impl From<SetupError> for MeshletError {
     fn from(error: SetupError) -> Self {
         Self::Setup(error)
     }
@@ -136,7 +137,7 @@ impl Runtime {
         source: MeshletLodInput<'_>,
         triangles: u32,
         options: MeshletLodOptions,
-    ) -> Result<MeshletLod, MeshletLodError> {
+    ) -> Result<MeshletLod, MeshletError> {
         let MeshletLodInput {
             mesh,
             attributes,
@@ -286,7 +287,7 @@ impl Build<'_> {
         self.device().create_command_encoder(&Default::default())
     }
 
-    fn run(&mut self, source: [Input<'_>; 2], triangles: u32) -> Result<(), MeshletLodError> {
+    fn run(&mut self, source: [Input<'_>; 2], triangles: u32) -> Result<(), MeshletError> {
         // Number the positions, and put the triangles in an order that keeps close
         // ones together.
         let weld = self
@@ -314,8 +315,8 @@ impl Build<'_> {
         };
         match report.status {
             WeldStatus::Welded => {}
-            WeldStatus::NonFinite => return Err(MeshletLodError::BadInput),
-            status => return Err(MeshletLodError::Device(format!("{status:?}"))),
+            WeldStatus::NonFinite => return Err(MeshletError::BadInput),
+            status => return Err(MeshletError::Device(format!("{status:?}"))),
         }
 
         let mut chunks = Vec::new();
@@ -360,7 +361,7 @@ impl Build<'_> {
         indices: &wgpu::Buffer,
         chunks: &[[u32; 2]],
         sources: &[u32],
-    ) -> Result<Vec<Range<u32>>, MeshletLodError> {
+    ) -> Result<Vec<Range<u32>>, MeshletError> {
         let options = self.options.meshlets;
         // One step has a workgroup per chunk, and another one per 64 meshlets.
         let weights = chunks.iter().map(|&[_, triangles]| {
@@ -391,7 +392,7 @@ impl Build<'_> {
         pass: &ChunkPass,
         sources: &[u32],
         added: &mut Vec<Range<u32>>,
-    ) -> Result<(), MeshletLodError> {
+    ) -> Result<(), MeshletError> {
         const BYTES: u64 = MeshletReport::BYTES as u64;
         let mut encoder = self.encoder();
         pass.encode(&mut encoder);
@@ -405,7 +406,7 @@ impl Build<'_> {
         let total = MeshletReport::from_bytes(&total).ok_or_else(unfinished)?;
         match total.status {
             MeshletStatus::Built => {}
-            MeshletStatus::BadInput => return Err(MeshletLodError::BadInput),
+            MeshletStatus::BadInput => return Err(MeshletError::BadInput),
             MeshletStatus::Resource => return Err(unfinished()),
         }
 
@@ -447,7 +448,7 @@ impl Build<'_> {
         pending: &[u32],
         level: u32,
         places: &Places<'_>,
-    ) -> Result<Option<Vec<u32>>, MeshletLodError> {
+    ) -> Result<Option<Vec<u32>>, MeshletError> {
         let limit = storage_limit(&self.device().limits());
 
         // Collect the vertex lists and find groups.
@@ -549,11 +550,7 @@ impl Build<'_> {
 
     // Splits a level into groups, ordered by their first meshlet. `roots` names one
     // meshlet of the same group for each.
-    fn candidates(
-        &self,
-        pending: &[u32],
-        roots: &[u32],
-    ) -> Result<Vec<Candidate>, MeshletLodError> {
+    fn candidates(&self, pending: &[u32], roots: &[u32]) -> Result<Vec<Candidate>, MeshletError> {
         let mut places = BTreeMap::new();
         let mut candidates: Vec<Candidate> = Vec::new();
         for (&m, &root) in pending.iter().zip(roots) {
@@ -594,7 +591,7 @@ impl Build<'_> {
         tags: &wgpu::Buffer,
         indices: &wgpu::Buffer,
         permissive: bool,
-    ) -> Result<Vec<Attempt>, MeshletLodError> {
+    ) -> Result<Vec<Attempt>, MeshletError> {
         let jobs: Vec<_> = groups
             .iter()
             .map(|group| SimplificationJob {
@@ -630,7 +627,7 @@ impl Build<'_> {
                 let report = SimplificationReport::from_bytes(row).ok_or_else(unfinished)?;
                 // The indices and positions are known to be good, but not the attributes.
                 if report.stop == SimplificationStop::BadInput {
-                    return Err(MeshletLodError::BadInput);
+                    return Err(MeshletError::BadInput);
                 }
                 if !report.usable() {
                     return Err(unfinished());
@@ -659,7 +656,7 @@ impl Build<'_> {
         attempts: &[Attempt],
         level: u32,
         indices: &wgpu::Buffer,
-    ) -> Result<Option<Vec<u32>>, MeshletLodError> {
+    ) -> Result<Option<Vec<u32>>, MeshletError> {
         let total: u32 = attempts.iter().map(|attempt| attempt.before).sum();
         let removed: u32 = attempts
             .iter()
@@ -793,64 +790,23 @@ impl Build<'_> {
         Ok(self.device().create_buffer_init(&descriptor))
     }
 
-    fn submit(
-        &self,
-        encoder: wgpu::CommandEncoder,
-    ) -> Result<wgpu::SubmissionIndex, MeshletLodError> {
-        let submission = self.queue.submit([encoder.finish()]);
-        submission.ok_or_else(|| MeshletLodError::Device("submission failed".into()))
+    fn submit(&self, encoder: wgpu::CommandEncoder) -> Result<wgpu::SubmissionIndex, MeshletError> {
+        wait::submit(self.queue, encoder).map_err(MeshletError::Device)
     }
 
     // Submits the commands, waits, and returns the first bytes of each buffer.
     fn read<const N: usize>(
         &self,
-        mut encoder: wgpu::CommandEncoder,
+        encoder: wgpu::CommandEncoder,
         buffers: [(&wgpu::Buffer, u64); N],
-    ) -> Result<[Vec<u8>; N], MeshletLodError> {
-        let copies = buffers.map(|(buffer, bytes)| {
-            let copy = self.device().create_buffer(&wgpu::BufferDescriptor {
-                label: Some("meshlet readback"),
-                size: bytes,
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            });
-            encoder.copy_buffer_to_buffer(buffer, 0, &copy, 0, bytes);
-            copy
-        });
-        let submission = self.submit(encoder)?;
-        let (sender, receiver) = std::sync::mpsc::channel();
-        for copy in &copies {
-            let sender = sender.clone();
-            copy.map_async(wgpu::MapMode::Read, .., move |result| {
-                _ = sender.send(result);
-            });
-        }
-        // If another thread polls the device, it may run the callbacks a little
-        // later. Without this sender, waiting for them cannot last forever.
-        drop(sender);
-        let failed = |error: &dyn fmt::Display| MeshletLodError::Device(error.to_string());
-        self.device()
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: None,
-            })
-            .map_err(|error| failed(&error))?;
-        for _ in 0..N {
-            let mapped = receiver.recv().map_err(|error| failed(&error))?;
-            mapped.map_err(|error| failed(&error))?;
-        }
-        let mut contents = [const { Vec::new() }; N];
-        for (bytes, copy) in contents.iter_mut().zip(&copies) {
-            let range = copy.get_mapped_range(..).map_err(|error| failed(&error))?;
-            bytes.extend_from_slice(&range);
-        }
-        Ok(contents)
+    ) -> Result<[Vec<u8>; N], MeshletError> {
+        wait::read(self.device(), self.queue, encoder, buffers).map_err(MeshletError::Device)
     }
 
-    fn finish(self) -> Result<MeshletLod, MeshletLodError> {
+    fn finish(self) -> Result<MeshletLod, MeshletError> {
         let hierarchy = assemble(&self.meshlets, &self.bounds, &self.drafts);
         if let Err(fault) = hierarchy.validate() {
-            return Err(MeshletLodError::Device(format!("bad output, {fault:?}")));
+            return Err(MeshletError::Device(format!("bad output, {fault:?}")));
         }
         // Give back the room that was not needed.
         let mut encoder = self.encoder();
@@ -876,8 +832,8 @@ impl Build<'_> {
 }
 
 // The GPU left an output unwritten or inconsistent.
-fn unfinished() -> MeshletLodError {
-    MeshletLodError::Device("incomplete output".into())
+fn unfinished() -> MeshletError {
+    MeshletError::Device("incomplete output".into())
 }
 
 // What one item adds to a pass.
@@ -924,7 +880,7 @@ mod tests {
         triangles: Vec<u32>,
     }
 
-    fn try_build(gpu: &Gpu, mesh: &Mesh) -> Result<Lod, MeshletLodError> {
+    fn try_build(gpu: &Gpu, mesh: &Mesh) -> Result<Lod, MeshletError> {
         try_build_with(gpu, mesh, MeshletLodOptions::default())
     }
 
@@ -940,7 +896,7 @@ mod tests {
         gpu: &Gpu,
         mesh: &Mesh,
         options: MeshletLodOptions,
-    ) -> Result<Lod, MeshletLodError> {
+    ) -> Result<Lod, MeshletError> {
         try_build_from(gpu, mesh, None, None, options)
     }
 
@@ -950,7 +906,7 @@ mod tests {
         normals: Option<&[[f32; 3]]>,
         locks: Option<&[u32]>,
         options: MeshletLodOptions,
-    ) -> Result<Lod, MeshletLodError> {
+    ) -> Result<Lod, MeshletError> {
         let normals = normals.map(|normals| upload(gpu, normals));
         let locks = locks.map(|locks| upload(gpu, locks));
         let source = MeshletLodInput {
@@ -1479,7 +1435,7 @@ mod tests {
 
         list[9000][1] = points.len() as u32;
         let bad = try_build(&gpu, &(points.clone(), list.clone()));
-        assert!(matches!(bad, Err(MeshletLodError::BadInput)));
+        assert!(matches!(bad, Err(MeshletError::BadInput)));
         list[9000][1] = 0;
         let mut points = points;
         let mut normals = vec![[0., 0., 1.]; points.len()];
@@ -1487,16 +1443,16 @@ mod tests {
         let mesh = (points.clone(), list.clone());
         let options = MeshletLodOptions::default();
         let bad = try_build_from(&gpu, &mesh, Some(&normals), None, options);
-        assert!(matches!(bad, Err(MeshletLodError::BadInput)));
+        assert!(matches!(bad, Err(MeshletError::BadInput)));
         // One value or lock too few for the vertices.
         let short = try_build_from(&gpu, &mesh, Some(&normals[1..]), None, options);
-        assert!(matches!(short, Err(MeshletLodError::Setup(_))));
+        assert!(matches!(short, Err(MeshletError::Setup(_))));
         let locks = vec![0; points.len() - 1];
         let short = try_build_from(&gpu, &mesh, None, Some(&locks), options);
-        assert!(matches!(short, Err(MeshletLodError::Setup(_))));
+        assert!(matches!(short, Err(MeshletError::Setup(_))));
 
         points[77][2] = f32::NAN;
         let bad = try_build(&gpu, &(points, list));
-        assert!(matches!(bad, Err(MeshletLodError::BadInput)));
+        assert!(matches!(bad, Err(MeshletError::BadInput)));
     }
 }

@@ -12,12 +12,21 @@ These are raw u32 words for Niffer. Float values and negative integers retain th
 | cuts.json | flat_cuts.rs and support/cut_reference.rs | 135 sampled intersections covering zero through six vertices, including the narrow-grid regressions. Seven vec4 words per job encode both triangles, units and twice the vertex count plus the coplanar flag. Two vec4 words per hit encode a reduced rational point, rounded coordinates and feature masks. |
 | projection.json | flat_projection.rs and support/closest.rs | 353 sampled single-triangle hits. Each row has nine corner values, the query point, the expected point, squared distance, barycentric weights, scale and tolerance. The reference used f64 before rounding. |
 
-Two fixtures come from meshoptimizer instead. Rebuild them with the [reference tool](../../tools/meshopt_reference/README.md), which also defines the meshes.
+Three fixtures come from meshoptimizer instead. Rebuild them with the [reference tool](../../tools/meshopt_reference/README.md), which also defines the meshes.
 
 | File | Coverage and packing |
 | --- | --- |
 | simplify.json | 36 simplifications. Cases 0 to 21 have no attributes: 0 to 10 halve a small test mesh, 11 to 15 halve one with part of it locked, and 16 to 19 aim for no triangles. Cases 20 and 21 keep a half and a tenth of a sheet with a seam that ends in its middle. Cases 22 to 28 also keep normals, and in the last two UV coordinates. Cases 29 to 35 are permissive and keep a tenth, and the last three have attributes. |
 | meshlets.json | 25 meshlets that meshoptimizer builds from five of the test meshes. The first 23 have at most 128 triangles and 128 vertices. The last two have 256 triangles. They are listed before and after it puts their triangles in order. |
+| codec.json | 26 meshlets and the bytes that meshoptimizer compresses them to. The first 18 come from four of the test meshes. The next four cover the smallest meshlet, repeated corners and vertex steps of every size. Three have 256 vertices and 256 triangles with random corners. The last one has a triangle that shares one vertex but no edge. |
+
+The arrays of codec.json are:
+
+| Array | Contents |
+| --- | --- |
+| `rows` | Six words per meshlet: first list entry, vertex count, first triangle, triangle count, first word of its bytes and their exact number. |
+| `vertices`, `triangles` | As in meshlets.json. |
+| `stream` | The bytes, four per word with the first one lowest. Zeros fill the last word of each meshlet. |
 
 The arrays of meshlets.json are:
 

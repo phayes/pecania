@@ -16,6 +16,8 @@ mod classification;
 mod closing;
 mod components;
 pub use closing::{ClosingJob, ClosingReport, ClosingStatus};
+mod codec;
+pub use codec::{DecodeStatus, EncodedMeshlet};
 mod compose;
 pub use compose::{BlendJob, BlendReport, BlendStatus, FieldSource, SampleFailure};
 mod corefine;

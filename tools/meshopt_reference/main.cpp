@@ -563,6 +563,9 @@ void codecFixture(const std::string& folder)
 			local.push_back((unsigned char)(random() % range));
 		add(list, local);
 	}
+
+	// A fan that starts over at a used vertex, the only case with one stored corner.
+	add({4, 5, 6, 7, 8}, {0, 1, 2, 0, 3, 4});
 	writeFixture(folder + "/codec.json", {{"rows", rows}, {"vertices", vertices}, {"triangles", triangles}, {"stream", stream}});
 	printf("%zu encoded meshlets, %zu list entries, %zu triangles, %zu words\n", rows.size() / 6, vertices.size(), triangles.size(), stream.size());
 }
@@ -604,6 +607,48 @@ void timeMeshlets(const std::string& name)
 	    mesh.indices.size() / 3, count, build[build.size() / 2], finish[finish.size() / 2]);
 }
 
+// Times all levels of detail with normals on one thread, including the tree.
+void timeLevels(const std::string& name)
+{
+	Mesh mesh = loadMesh(name);
+	clodMesh input = {};
+	input.indices = mesh.indices.data();
+	input.index_count = mesh.indices.size();
+	input.vertex_count = mesh.vertices.size();
+	input.vertex_positions = mesh.vertices[0].position;
+	input.vertex_positions_stride = sizeof(Vertex);
+	input.vertex_attributes = mesh.vertices[0].normal;
+	input.vertex_attributes_stride = sizeof(Vertex);
+	input.attribute_weights = kNormalWeights;
+	input.attribute_count = 3;
+
+	std::vector<double> times;
+	size_t meshlets = 0, levels = 0;
+	for (int run = 0; run < 5; ++run)
+	{
+		auto start = std::chrono::steady_clock::now();
+		std::vector<clodGroup> groups;
+		meshlets = levels = 0;
+		clodBuild(configuration(), input, [&](clodGroup group, const clodCluster* clusters, size_t count)
+		    {
+			// Pecania stores vertex lists and short triangles too.
+			std::vector<unsigned int> list(256);
+			std::vector<unsigned char> local(3 * 256);
+			for (size_t i = 0; i < count; ++i)
+				clodLocalIndices(list.data(), local.data(), clusters[i].indices, clusters[i].index_count);
+			groups.push_back(group);
+			meshlets += count;
+			levels = std::max(levels, size_t(group.depth + 1));
+			return int(groups.size()) - 1; });
+		std::vector<clodNode> nodes(clodBuildHierarchyBound(groups.size(), 8, levels));
+		clodBuildHierarchy(nodes.data(), groups.data(), groups.size(), 8, levels);
+		auto end = std::chrono::steady_clock::now();
+		times.push_back(std::chrono::duration<double, std::milli>(end - start).count());
+	}
+	std::sort(times.begin(), times.end());
+	printf("%s: %zu triangles, %zu meshlets on %zu levels, median %.2f ms\n", name.c_str(), mesh.indices.size() / 3, meshlets, levels, times[times.size() / 2]);
+}
+
 int main(int argc, char** argv)
 {
 	std::string command = argc > 1 ? argv[1] : "";
@@ -616,6 +661,9 @@ int main(int argc, char** argv)
 	else if (command == "time" && argc >= 3)
 		for (int i = 2; i < argc; ++i)
 			timeMeshlets(argv[i]);
+	else if (command == "time-levels" && argc >= 3)
+		for (int i = 2; i < argc; ++i)
+			timeLevels(argv[i]);
 	else if (command == "export" && argc == 4)
 		writeRaw(loadMesh(argv[2]), argv[3]);
 	else if (command == "fixtures" && argc == 3)
@@ -625,7 +673,7 @@ int main(int argc, char** argv)
 		codecFixture(argv[2]);
 	}
 	else
-		fail("usage: reference statistics|geometry|time <mesh>...\n"
+		fail("usage: reference statistics|geometry|time|time-levels <mesh>...\n"
 		     "       reference export <mesh> <file>\n"
 		     "       reference fixtures <folder>");
 }

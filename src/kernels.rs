@@ -123,6 +123,9 @@ kernels! {
     MeshletsLink => meshlets::link [] meshlets_link, [R, R, R, W, W, R, W], Device(16), scratch(0, 0);
     MeshletsGroup => meshlets::group [] meshlets_group, [R, R, R, W, W, W], Device(16), scratch(16, 2);
     MeshletsLock => meshlets::lock [] meshlets_lock, [R, R, R, R, R, W, W, R], Device(16), scratch(0, 0);
+    MeshletsMeasure => meshlets::measure [] meshlets_measure, [R, R, R, W, W], Device(16), scratch(0, 0);
+    MeshletsEncode => meshlets::encode [] meshlets_encode, [R, R, R, R, W], Device(16), scratch(0, 0);
+    MeshletsDecode => meshlets::decode [] meshlets_decode, [R, R, R, W, W, O], row!(DecodeStatus), scratch(0, 0);
 
     RemeshStart =>remeshing::start [] remesh_start, [W, W, R, R, R, R, O], words::<15>(), scratch(0, 0);
     RemeshSeed => remeshing::seed [mesh_read_only] remesh_seed, [R, R, W, W, O], words::<15>(), scratch(0, 0);

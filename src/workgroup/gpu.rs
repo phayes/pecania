@@ -31,12 +31,15 @@ mod faces;
 pub use faces::{FacePass, FaceQuery};
 mod groups;
 mod lod;
-pub use lod::{MeshletLod, MeshletLodError, MeshletLodInput};
+pub use lod::{MeshletError, MeshletLod, MeshletLodInput};
+mod codec;
+pub use codec::{EncodedMeshlets, MeshletDecodePass, MeshletLists};
 mod growth;
 mod indexed;
 mod legalize;
 #[cfg(test)]
 mod testing;
+mod wait;
 pub use indexed::{Imported, IndexedMesh};
 mod weld;
 pub use weld::WeldPass;

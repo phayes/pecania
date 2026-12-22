@@ -1,13 +1,17 @@
-//! Times the meshlet builder. The meshes are generated, so it needs no files. For
-//! meshoptimizer's time on the same torus, run the `time` command of
+//! Times the meshlet builder, first for one level and then for all levels of detail
+//! with normals. The meshes are generated, so it needs no files. For meshoptimizer's
+//! time on the same torus, run the `time` and `time-levels` commands of
 //! tools/meshopt_reference. Close other programs first.
+//!
+//! To run only some of the measurements, pass a part of their names, such as
+//! `"torus1m levels"`.
 #[allow(dead_code)]
 #[path = "support/buffers.rs"]
 mod buffers;
 use pecania::wgpu::{self, util::DeviceExt};
 use pecania::workgroup::{
-    MeshletOptions, MeshletReport, MeshletStatus,
-    gpu::{MeshletInput, Runtime},
+    MeshletLodOptions, MeshletOptions, MeshletReport, MeshletStatus,
+    gpu::{MeshletInput, MeshletLodInput, Runtime, VertexAttributes},
 };
 use std::time::{Duration, Instant};
 
@@ -116,14 +120,98 @@ fn measure(device: &wgpu::Device, queue: &wgpu::Queue, mesh: &Mesh) {
     );
 }
 
+// The average normal of the triangles at each vertex, weighted by their areas.
+fn normals(mesh: &Mesh) -> Vec<[f32; 3]> {
+    let mut sums = vec![[0f32; 3]; mesh.points.len()];
+    for corners in &mesh.triangles {
+        let [a, b, c] = corners.map(|v| mesh.points[v as usize]);
+        let (u, v) = (
+            [0, 1, 2].map(|k| b[k] - a[k]),
+            [0, 1, 2].map(|k| c[k] - a[k]),
+        );
+        for corner in corners {
+            for (k, sum) in sums[*corner as usize].iter_mut().enumerate() {
+                let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+                *sum += u[i] * v[j] - u[j] * v[i];
+            }
+        }
+    }
+    sums.iter()
+        .map(|n| n.map(|x| x / n.iter().map(|x| x * x).sum::<f32>().sqrt()))
+        .collect()
+}
+
+fn measure_levels(device: &wgpu::Device, queue: &wgpu::Queue, mesh: &Mesh) {
+    let buffer = |contents| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            usage: wgpu::BufferUsages::STORAGE,
+            contents,
+        })
+    };
+    let source = MeshletLodInput {
+        mesh: MeshletInput {
+            positions: &buffer(bytemuck::cast_slice(&mesh.points)),
+            indices: &buffer(bytemuck::cast_slice(&mesh.triangles)),
+        },
+        attributes: Some(VertexAttributes {
+            values: &buffer(bytemuck::cast_slice(&normals(mesh))),
+            weights: &[0.5; 3],
+        }),
+        locks: None,
+    };
+    let count = mesh.triangles.len() as u32;
+    let runtime = Runtime::new(device);
+
+    // The whole call, which includes making buffers and waiting between levels. The
+    // first run also compiles the pipelines.
+    let mut times = Vec::new();
+    let mut found = (0, 0);
+    for run in 0..6 {
+        let start = Instant::now();
+        let lod = runtime
+            .build_meshlet_lod(queue, source, count, MeshletLodOptions::default())
+            .unwrap();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        if run != 0 {
+            times.push(start.elapsed());
+        }
+        let groups = &lod.hierarchy.groups;
+        found = (
+            lod.hierarchy.meshlets.len(),
+            groups.iter().map(|group| group.level + 1).max().unwrap(),
+        );
+    }
+    times.sort_unstable();
+    let ms = |time: Duration| 1000. * time.as_secs_f64();
+    println!(
+        "{:<12} {count:>9} triangles  {:>7} meshlets on {} levels  fastest {:>8.2} ms  median {:>8.2} ms  slowest {:>8.2} ms",
+        mesh.name,
+        found.0,
+        found.1,
+        ms(times[0]),
+        ms(times[times.len() / 2]),
+        ms(times[times.len() - 1]),
+    );
+}
+
 fn main() {
+    let filter = std::env::args().nth(1).unwrap_or_default();
     let (device, queue) = buffers::device().unwrap();
-    for mesh in [
+    let meshes = [
         torus("torus20k", 144, 72),
         torus("torus1m", 1000, 501),
         fans("one fan", 1, 4096),
         fans("64 fans", 64, 4096),
-    ] {
-        measure(&device, &queue, &mesh);
+    ];
+    for mesh in &meshes {
+        if format!("{} split", mesh.name).contains(&filter) {
+            measure(&device, &queue, mesh);
+        }
+    }
+    for mesh in &meshes[..2] {
+        if format!("{} levels", mesh.name).contains(&filter) {
+            measure_levels(&device, &queue, mesh);
+        }
     }
 }
