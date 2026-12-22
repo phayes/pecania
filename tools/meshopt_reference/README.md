@@ -24,6 +24,7 @@ ARM Mac. Math functions such as `sin` can still differ in the last bit elsewhere
 | `fixtures tests/fixtures` | Rewrite the fixtures that come from meshoptimizer |
 | `statistics <mesh>...` | Print each level of the detail hierarchy, with normals weighted at 0.5 |
 | `geometry <mesh>...` | The same without attributes |
+| `time <mesh>...` | Time one level of meshlets on one thread. Build with `-O3` for this. The `meshlet_performance` example times Pecania's builder. |
 | `export <mesh> <file>` | Write a mesh for another program to read |
 
 A mesh is a name from [meshes.h](meshes.h), such as `sphere` or `torus1m`, or the

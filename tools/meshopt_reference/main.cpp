@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cfloat>
+#include <chrono>
 #include <cstring>
 #include <set>
 
@@ -444,6 +445,41 @@ void meshletFixture(const std::string& folder)
 
 } // namespace
 
+// Times one level of meshlets on one thread, with the work that Pecania's builder
+// does: build, order the triangles of each meshlet, and compute its bounds.
+void timeMeshlets(const std::string& name)
+{
+	Mesh mesh = loadMesh(name);
+	size_t bound = meshopt_buildMeshletsBound(mesh.indices.size(), 128, 42), count = 0;
+	std::vector<meshopt_Meshlet> meshlets(bound);
+	std::vector<unsigned int> list(mesh.indices.size());
+	std::vector<unsigned char> local(mesh.indices.size());
+	std::vector<meshopt_Bounds> bounds(bound);
+
+	std::vector<double> build, finish;
+	for (int run = 0; run < 7; ++run)
+	{
+		auto start = std::chrono::steady_clock::now();
+		count = meshopt_buildMeshletsFlex(meshlets.data(), list.data(), local.data(), mesh.indices.data(), mesh.indices.size(),
+		    mesh.vertices[0].position, mesh.vertices.size(), sizeof(Vertex), 128, 42, 128, 0.f, 2.f);
+		auto built = std::chrono::steady_clock::now();
+		for (size_t i = 0; i < count; ++i)
+		{
+			const meshopt_Meshlet& m = meshlets[i];
+			meshopt_optimizeMeshletLevel(&list[m.vertex_offset], m.vertex_count, &local[m.triangle_offset], m.triangle_count, 1);
+			bounds[i] = meshopt_computeMeshletBounds(&list[m.vertex_offset], &local[m.triangle_offset], m.triangle_count,
+			    mesh.vertices[0].position, mesh.vertices.size(), sizeof(Vertex));
+		}
+		auto end = std::chrono::steady_clock::now();
+		build.push_back(std::chrono::duration<double, std::milli>(built - start).count());
+		finish.push_back(std::chrono::duration<double, std::milli>(end - built).count());
+	}
+	std::sort(build.begin(), build.end());
+	std::sort(finish.begin(), finish.end());
+	printf("%s: %zu triangles, %zu meshlets, median %.2f ms to build and %.2f ms for order and bounds\n", name.c_str(),
+	    mesh.indices.size() / 3, count, build[build.size() / 2], finish[finish.size() / 2]);
+}
+
 int main(int argc, char** argv)
 {
 	std::string command = argc > 1 ? argv[1] : "";
@@ -453,6 +489,9 @@ int main(int argc, char** argv)
 	else if (command == "geometry" && argc >= 3)
 		for (int i = 2; i < argc; ++i)
 			statistics(argv[i], false);
+	else if (command == "time" && argc >= 3)
+		for (int i = 2; i < argc; ++i)
+			timeMeshlets(argv[i]);
 	else if (command == "export" && argc == 4)
 		writeRaw(loadMesh(argv[2]), argv[3]);
 	else if (command == "fixtures" && argc == 3)
@@ -461,7 +500,7 @@ int main(int argc, char** argv)
 		meshletFixture(argv[2]);
 	}
 	else
-		fail("usage: reference statistics|geometry <mesh>...\n"
+		fail("usage: reference statistics|geometry|time <mesh>...\n"
 		     "       reference export <mesh> <file>\n"
 		     "       reference fixtures <folder>");
 }
