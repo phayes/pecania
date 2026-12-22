@@ -38,7 +38,7 @@ requires.
 | Reference | Revision read | Licence | Status |
 |---|---|---|---|
 | [Bevy](https://github.com/bevyengine/bevy/tree/5c485c424a0834de2a701c85af364ec72367bb22/crates/bevy_pbr/src/meshlet) | `5c485c4` in `/opt/bevy` | MIT or Apache-2.0 | Approved for direct ports |
-| [meshoptimizer](https://github.com/zeux/meshoptimizer/tree/67a14bf4845963b35b67f857234ab3baf62260d9) | `67a14bf`, version 1.3, no local checkout | [MIT](https://github.com/zeux/meshoptimizer/blob/67a14bf4845963b35b67f857234ab3baf62260d9/LICENSE.md) | Approved for direct ports |
+| [meshoptimizer](https://github.com/zeux/meshoptimizer/tree/67a14bf4845963b35b67f857234ab3baf62260d9) | `67a14bf`, version 1.3, used by the [reference tool](../tools/meshopt_reference/README.md) | [MIT](https://github.com/zeux/meshoptimizer/blob/67a14bf4845963b35b67f857234ab3baf62260d9/LICENSE.md) | Approved for direct ports |
 | [Manifold](https://github.com/elalish/manifold/tree/6141fa33dc0f8581ca07c8e30a85c2002b4d5f69) | `6141fa3` in `/opt/manifold` | Apache-2.0 | Approved for direct ports |
 | [Trueform](https://github.com/polydera/trueform/tree/9c39e59e9ded5a0c5941026930601a882f99aefe) | `9c39e59` in `/opt/trueform` | PolyForm Noncommercial 1.0.0, or a paid commercial agreement | Ideas only. Do not copy code. |
 | [BoolMesh](https://github.com/komietty/boolmesh/tree/951372ea556fd5418e7087dc6f728cb3f4bb4768) | `951372e` in `/opt/boolmesh` | MPL-2.0 | Ideas only |

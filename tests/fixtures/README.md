@@ -12,4 +12,10 @@ These are raw u32 words for Niffer. Float values and negative integers retain th
 | cuts.json | flat_cuts.rs and support/cut_reference.rs | 135 sampled intersections covering zero through six vertices, including the narrow-grid regressions. Seven vec4 words per job encode both triangles, units and twice the vertex count plus the coplanar flag. Two vec4 words per hit encode a reduced rational point, rounded coordinates and feature masks. |
 | projection.json | flat_projection.rs and support/closest.rs | 353 sampled single-triangle hits. Each row has nine corner values, the query point, the expected point, squared distance, barycentric weights, scale and tolerance. The reference used f64 before rounding. |
 
+One fixture comes from meshoptimizer instead. Rebuild it with the [reference tool](../../tools/meshopt_reference/README.md), which also defines the meshes.
+
+| File | Coverage and packing |
+| --- | --- |
+| simplify.json | 15 simplifications without attributes. Each `cases` row has eight words: first vertex, vertex count, first corner, corner count, target corner count, corner count reached, absolute error as f32 bits and zero. `points` has three f32 words per vertex and `corners` one vertex ID per corner, counted from the first vertex of the case. `locks` is 1 for a vertex that must stay. `kinds` is meshoptimizer's vertex kind: 0 manifold, 1 border, 2 seam, 5 locked and all-ones for a vertex no corner uses. Cases 0 to 8 halve every small test mesh, 9 to 11 halve one with part of it locked, and 12 to 14 aim for no triangles. |
+
 [Exact arithmetic](../niffer/geom/integer_oracles.test.wesl) and [cell decisions](../niffer/field/contours.test.wesl) regenerate the seeded inputs in WESL. The [quadric implementation](../../shaders/simplification/qem.wesl) includes the signed 64-bit bound and compile-time limits. [Contact and cut](../niffer/geom/intersection.test.wesl) and [projection](../niffer/geom/projection.test.wesl) tests read complete records. An integer result other than zero in a corpus test identifies the first failing row for that lane, counting from one.
