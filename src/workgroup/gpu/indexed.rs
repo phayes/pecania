@@ -1,5 +1,7 @@
 //! Independent checks over the indexed buffers, before connectivity exists.
-use super::{DEFAULT_LANES, Input, Kernel, ReportPass, SetupError, input, params, require};
+use super::{
+    Input, Kernel, ReportPass, SetupError, input, params, prepared::validation_width, require,
+};
 use crate::workgroup::{
     BooleanReport, Checks, MeshCheckReport,
     gpu::{Runtime, binding},
@@ -171,8 +173,9 @@ impl<S> IndexedMesh<S> {
                 self.generation,
             ],
         );
-        self.defaults
-            .pipeline(Kernel::MeshChecks, DEFAULT_LANES)?
+        let lanes = validation_width(self.cap, self.count as usize);
+        Kernel::MeshChecks
+            .validation_kernel(&self.defaults, lanes)?
             .bind_rows(
                 self.count,
                 self.count.into(),

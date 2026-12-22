@@ -85,16 +85,27 @@ empty slots when requiring quality or orientation.
 The [kernel](../shaders/kernels/boolean/mesh_checks.wesl) runs one
 workgroup per slot. A call records one dispatch, including the empty
 mask. Omit the call for zero work. It emits a 104-byte report per slot
-and uses 80 bytes of workgroup state. Topology and orientation allocate
-four bytes per reserved vertex and corner for incidence. Other masks
-use a four-byte placeholder. Inspect `mesh.validation_scratch_bytes(mask)`
-before allocating a pass. Topology alone skips all geometry tests.
-Contact and orientation each scan pairs with box rejection. This first
-implementation favors low scratch use and can take quadratic time.
+and uses 104 bytes of workgroup state. Topology and orientation allocate
+four bytes per reserved vertex and corner for incidence. Contact and
+orientation allocate about 48 bytes per reserved face for a search tree.
+Each buffer that a mask doesn't need is a four-byte placeholder. Inspect
+`mesh.validation_scratch_bytes(mask)` before allocating a pass. Topology
+alone skips all geometry tests.
+
+Contact and orientation share one [tree of face boxes](../shaders/spatial/box_tree.wesl).
+The faces are sorted by position first, so the order of the index buffer
+has little effect on the cost. The tree finds the faces whose boxes overlap,
+and only those get an exact test. The largest batch is limited by the size
+of one storage binding. With the default 128 MiB, about 680 slots of 4,096
+faces fit.
+
+The Rust runtime uses 64, 128 or 256 lanes, following the
+[validation policy](boolean_validation.md) for the number of slots and
+their face capacity.
 
 Each lane has 262,144 incidence comparisons and a separate
 262,144 fan walk steps. Contact and orientation each
-have 262,144 candidate visits and 8,192 narrow tests per lane. Exceeding
+have 262,144 box tests and 8,192 exact tests per lane. Exceeding
 a budget leaves the affected property unresolved unless a violation was
 already found. Issue bits cover the whole slot, including prerequisites.
 A flat face can leave contact coverage incomplete while an independent
@@ -102,11 +113,11 @@ pair supplies a definite collision witness.
 
 The capacity limits address storage. A vertex of degree above 512
 exceeds the incidence budget by itself. Several smaller fans on one
-lane can exhaust it too. Even with perfect load balance, at 256 lanes
-the visit cap limits a completed self-intersection scan to about 11,600
-faces and orientation to about 8,200. At 64 lanes those figures fall
-to about 5,800 and 4,100. Imbalance or expensive narrow tests can lower
-them further. Explicit solid preparation uses its own indexed traversal.
+lane can exhaust it too. A smooth surface with 65,280 faces passes every
+check at 256 lanes. At 64 lanes, on a device that supports no more, its
+orientation check runs out of exact tests. A mesh in which many boxes
+overlap reaches the limit at a smaller size. Explicit solid preparation
+uses its own indexed traversal.
 Exact predicates have [range limits](triangle_contact.md).
 Invalid indices block all requested checks before any position access.
 Unsupported positions can still permit topological verdicts.

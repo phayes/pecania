@@ -62,7 +62,7 @@ Modules are grouped by subject. Import `summarize_mesh` from `pecania::mesh::sum
 | [`simplification`](shaders/simplification) | Simplification and its error quadrics |
 | [`meshlets`](shaders/meshlets) | Splitting a surface into small pieces that are drawn as units, with levels of detail and compression |
 | [`remeshing`](shaders/remeshing) | Uniform remeshing with trial edits |
-| [`spatial`](shaders/spatial) | Prepared geometry, nearest, ray and box queries, signed distance and solid checks |
+| [`spatial`](shaders/spatial) | Prepared geometry, nearest, ray and box queries, box trees, signed distance and solid checks |
 | [`field`](shaders/field) | Sampled fields, contouring, dual contouring and field composition |
 | [`boolean`](shaders/boolean) | Mesh Booleans, from candidate pairs to the finished boundary |
 | [`patches`](shaders/patches) | Meshes stored as patches in an arena |

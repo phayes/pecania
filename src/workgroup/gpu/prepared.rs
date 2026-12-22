@@ -168,7 +168,7 @@ impl Stage {
         DEFAULT_LANES
     }
 
-    fn validation_kernel(
+    pub(super) fn validation_kernel(
         self,
         defaults: &Defaults,
         preferred: u32,
@@ -184,7 +184,7 @@ impl Stage {
 // A single width serves every mesh in this dispatch. On M1 Max, the
 // seventh concurrent mesh made 128 lanes faster than 256 even for
 // large surfaces. See docs/boolean_validation.md for the crossover.
-fn validation_width(max_faces: u32, meshes: usize) -> u32 {
+pub(super) fn validation_width(max_faces: u32, meshes: usize) -> u32 {
     let ceiling = if meshes > 6 { 128 } else { 256 };
     max_faces.clamp(DEFAULT_LANES, ceiling).next_power_of_two()
 }

@@ -19,6 +19,8 @@ stage, including final certification.
   for eight. A batch of 12-face reservations uses 64. For a Boolean
   or field output, the capacity is already known before launch. No GPU
   readback or estimate of the live count is needed.
+- [Output checks](mesh_validation.md) on indexed meshes follow the same rule
+  with their own slot count and face capacity.
 - Respect the device limits on group size in X, invocations and
   workgroup memory. Fall back to a smaller width as needed. Setup fails
   if even 64 cannot run. Cache each stage and width separately on the

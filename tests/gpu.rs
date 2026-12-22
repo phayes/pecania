@@ -601,6 +601,92 @@ fn dual_contouring_certifies_a_fitted_box() {
     }
 }
 
+// A ring with twice as many triangles as segments * sides. Coordinates are
+// multiples of 1/1024 so that all of them fit the exact tests.
+fn ring(segments: u32, sides: u32) -> (Vec<[f32; 4]>, Vec<[u32; 3]>) {
+    let turn = |i: u32, n: u32| f64::from(i) / f64::from(n) * std::f64::consts::TAU;
+    let mut points = Vec::new();
+    let mut faces = Vec::new();
+    for i in 0..segments {
+        for j in 0..sides {
+            let (a, b) = (turn(i, segments), turn(j, sides));
+            let r = 40. + 16. * b.cos();
+            let p = [r * a.cos(), r * a.sin(), 16. * b.sin()].map(|x| (x * 1024.).round() / 1024.);
+            points.push([p[0] as f32, p[1] as f32, p[2] as f32, 0.]);
+            let at = |i: u32, j: u32| (i % segments) * sides + j % sides;
+            let [p, q, r, s] = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+            faces.extend([[p, q, r], [p, r, s]]);
+        }
+    }
+    (points, faces)
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn output_check_finds_one_collision_in_a_full_size_shuffled_mesh() {
+    use pecania::workgroup::{CheckResult, Checks, MeshCheckReport, gpu::Runtime};
+    const FACES: u32 = 65_536;
+    let (device, queue) = buffers::device().unwrap();
+    let (mut points, mut faces) = ring(255, 128);
+    let live = [points.len() as u32, faces.len() as u32];
+    // A small pyramid that sticks through the outside of the ring, last in the list.
+    let v = live[0];
+    points.extend([
+        [55., 0.25, 0.25, 0.],
+        [57., 0.25, 0.25, 0.],
+        [56., 1.25, 0.25, 0.],
+        [56., 0.5, 1.25, 0.],
+    ]);
+    faces.extend([
+        [v, v + 2, v + 1],
+        [v, v + 1, v + 3],
+        [v + 1, v + 2, v + 3],
+        [v + 2, v, v + 3],
+    ]);
+    let capacity = points.len() as u32;
+    let pierced = [capacity, faces.len() as u32];
+
+    // Neighbors in the list are far apart in space. The step has no factor in
+    // common with the ring's face count, so every face is listed once.
+    let n = live[1] as usize;
+    let mut order: Vec<_> = (0..n).map(|i| i * 40_507 % n).collect();
+    order.extend(n..faces.len());
+    let mut slot: Vec<_> = order.iter().map(|&i| faces[i]).collect();
+    slot.resize(FACES as usize, [INVALID; 3]);
+
+    let buffer = |data: &[u8]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: data,
+            usage: Usage::STORAGE,
+        })
+    };
+    let positions = buffer(bytemuck::cast_slice(&points.repeat(2)));
+    let indices = buffer(bytemuck::cast_slice(&slot.repeat(2)));
+    // The first slot leaves out the pyramid and the vertices it uses.
+    let counts = buffer(bytemuck::cast_slice(&[live, pierced]));
+    let runtime = Runtime::new(&device);
+    let mesh = runtime
+        .indexed_mesh(&positions, &indices, &counts, 2, capacity, FACES)
+        .unwrap();
+    let pass = mesh.validate(Checks::ALL).unwrap();
+    let mut encoder = device.create_command_encoder(&Default::default());
+    pass.encode(&mut encoder);
+    let words = buffers::finish(&device, &queue, encoder, &[pass.reports()]).unwrap();
+    let rows: Vec<_> = bytemuck::cast_slice::<_, u8>(&words)
+        .chunks_exact(MeshCheckReport::BYTES)
+        .map(|row| MeshCheckReport::from_bytes(row).unwrap())
+        .collect();
+
+    assert_eq!(rows[0].passed(), Checks::ALL, "{:?}", rows[0]);
+    let hit = &rows[1];
+    assert_eq!(hit.failed, Checks::SELF_INTERSECTION, "{hit:?}");
+    assert_eq!(hit.result(Checks::ORIENTATION), CheckResult::Unresolved);
+    // Every collision is between the ring and one of the last four faces.
+    assert!(hit.witness(Checks::SELF_INTERSECTION).unwrap() < live[1]);
+    assert!(hit.other_face.unwrap() >= live[1]);
+}
+
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn weld_triangle_soup_in_source_order() {
