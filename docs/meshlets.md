@@ -15,7 +15,8 @@ changed to run many small jobs at once.
 | --- | --- |
 | Split a mesh into meshlets | [`Runtime::build_meshlets`](#split-a-mesh) |
 | Build all levels of detail | [`Runtime::build_meshlet_lod`](#build-levels-of-detail) |
-| Choose what to draw | [`pecania::meshlets::select`](#choose-what-to-draw) |
+| Choose what to draw | [`pecania::meshlets::cull`](#choose-what-to-draw) |
+| Draw meshlets | [`pecania::meshlets::draw`](#draw-them) |
 | Store or stream meshlets | [`Runtime::encode_meshlets`](#compress-meshlets) |
 
 The Rust functions need the Cargo feature `workgroup-gpu`.
@@ -32,17 +33,7 @@ and no new vertices are made.
 | Triangles | One u32 per triangle, with three 8-bit positions in the vertex list of the meshlet, lowest first |
 | Bounds | One [`MeshletBounds`](../src/workgroup/meshlets.rs) per meshlet: a sphere, a box and a cone for skipping it |
 
-To draw triangle `t` of a meshlet, look up its three vertex numbers like this:
-
-```wgsl
-import pecania::meshlets::layout::unpack_triangle;
-
-let corners = unpack_triangle(triangles[meshlet.first_triangle + t]);
-let vertex = vertices[meshlet.first_vertex + corners[k]]; // k is 0, 1 or 2
-```
-
-To skip a meshlet that faces away from the camera, call
-[`faces_away`](../shaders/meshlets/bounds.wesl) with its bounds.
+[Draw them](#draw-them) shows how to find the vertices of a triangle in a shader.
 
 ## Split a mesh
 
@@ -138,52 +129,57 @@ Every group has an error: about how far its replacement is from the original
 surface. Draw a meshlet if the error of the group it was made from is small enough to
 accept, and the error of its own group is not.
 
-```wgsl
-import pecania::meshlets::layout::Meshlet;
-import pecania::meshlets::select::{NO_ERROR, draws, seen_error, view_scale};
+[`meshlets::cull`](../shaders/meshlets/cull.wesl) does this in a compute shader. First
+work out the camera for each place where the mesh is drawn:
 
-// One row of the group table, 48 bytes.
-struct Group {
-    sphere: vec4f,
-    error: f32,
-    first_meshlet: u32,
-    meshlet_count: u32,
-    level: u32,
-    kept: f32,
-    status: u32,
-    padding: vec2u,
+```wgsl
+import pecania::meshlets::cull::{meshlet_view, picks_meshlet, sees_meshlet};
+
+let view = meshlet_view(view_from_mesh, clip_from_view, image_size, near, 1.0);
+```
+
+The last argument is the error to accept, here one pixel. It holds in the middle of the
+image. Towards the corners of a wide view, an error covers more pixels, so pass less if
+that matters.
+
+Then test each meshlet:
+
+```wgsl
+if picks_meshlet(view, &groups, meshlets[m]) && sees_meshlet(view, bounds[m]) {
+    /* draw it */
 }
 ```
 
-Then, for each `meshlet`:
+The first test chooses the level of detail and the second skips meshlets that are out
+of view or face away. Test them in any order, but use the same `view` for the whole
+mesh, or gaps can open. The mesh can be moved, turned, scaled, stretched or mirrored,
+and the camera can be perspective or orthographic.
+
+To test fewer meshlets, start at node 0 of the tree and call `visits_node`. If it
+returns true, go on with the node's children, or test the meshlets of its group if it
+has none. An empty mesh has no nodes, and its buffers hold one unused row.
+
+If you only need the level of detail, [`meshlets::select`](../shaders/meshlets/select.wesl)
+has the parts of the first test.
+
+## Draw them
+
+Collect the meshlets that pass in a list, and draw it with one indirect draw. Each
+instance of the draw is one meshlet, and no index buffer is needed:
 
 ```wgsl
-let scale = view_scale(image_height, tan(0.5 * vertical_field_of_view));
-let own = groups[meshlet.group];
-let own_error = seen_error(own.sphere, own.error, eye, near, scale);
-var finer_error = NO_ERROR;
-if meshlet.source != 0xffffffffu {
-    let finer = groups[meshlet.source];
-    finer_error = seen_error(finer.sphere, finer.error, eye, near, scale);
-}
-if draws(finer_error, own_error, 1.0) { /* draw it: the error is about a pixel or less */ }
+import pecania::meshlets::draw::{NO_POSITION, NO_VERTEX, corner_vertex};
+
+let vertex = corner_vertex(&vertices, &triangles, meshlet, vertex_index);
+if vertex == NO_VERTEX { return NO_POSITION; }
+return clip_from_mesh * vec4f(positions[vertex].xyz, 1.0);
 ```
 
-This works for perspective views. `eye` is the camera position in the space of the
-mesh, and `near` the distance to the near plane in the same units, so convert both if
-the mesh is moved or scaled. The seen error is an estimate for the middle of the image.
-Towards the corners of a wide view, an error covers more pixels, so use a lower
-threshold if that matters.
+You can shade right away, or store which triangle covers each pixel and shade later.
+[`meshlets::draw`](../shaders/meshlets/draw.wesl) can pack that into 32 bits.
 
-Each meshlet can be tested on its own, in any order. Use the same `eye`, `near`,
-`scale` and threshold for all of them, or gaps can open. Meshlets from
-`build_meshlets` have no group, so draw all of those.
-
-To test fewer meshlets, start at node 0 of the tree. Skip a node when its own seen
-error is at most the threshold, because everything below it is finer than needed.
-Otherwise go on with its children, or test the meshlets of its group if it has none.
-[`MeshletNode`](../src/workgroup/lod.rs) describes the 32 bytes of a node. An
-empty mesh has no nodes, and its buffers hold one unused row.
+A [small renderer](../examples/support/meshlets.rs) and its
+[shader](../examples/shaders/draw_meshlets.wesl) show all steps together.
 
 ## Compress meshlets
 

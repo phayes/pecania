@@ -65,3 +65,8 @@ required-features = ["workgroup-gpu"]
 name = "gpu"
 path = "tests/gpu.rs"
 required-features = ["workgroup-gpu"]
+
+[[test]]
+name = "meshlet_drawing"
+path = "tests/meshlet_drawing.rs"
+required-features = ["workgroup-gpu"]

@@ -25,6 +25,14 @@ public const MESHLET_MAX_TRIANGLES = 256u;
 
 Maximum number of triangles per meshlet.
 
+### `NO_GROUP`
+
+```wesl
+public const NO_GROUP = 4294967295u;
+```
+
+Marks a missing group in [`Meshlet`] and an internal [`MeshletNode`].
+
 ## Structs
 
 ### `Meshlet`
@@ -51,11 +59,70 @@ detail.
 
 - `triangle_count` Number of triangles.
 
-- `group` Group that simplifies this meshlet together with its neighbors, or `0xffffffffu`
-  for none.
+- `group` Group that simplifies this meshlet together with its neighbors, or [`NO_GROUP`].
 
-- `source` Finer group that produced this meshlet, or `0xffffffffu` for an original
-  meshlet.
+- `source` Finer group that produced this meshlet, or [`NO_GROUP`] for an original meshlet.
+
+### `MeshletGroup`
+
+```wesl
+public struct MeshletGroup {
+    sphere: vec4f,
+    error: f32,
+    first_meshlet: u32,
+    meshlet_count: u32,
+    level: u32,
+    kept: f32,
+    status: u32,
+    padding: vec2u
+}
+```
+
+Meshlets that a renderer replaces together when less detail is enough. One row of the
+group table, 48 bytes.
+
+- `sphere` Center and radius of a sphere around the group, in mesh space.
+
+- `error` Estimated distance between the group's replacement and the original surface. At
+  least `1e30` if it has no replacement.
+
+- `first_meshlet` First meshlet of the group. The others follow it.
+
+- `meshlet_count` Number of meshlets.
+
+- `level` Level of detail, from 0 for the original triangles.
+
+- `kept` Fraction of the group's triangles that its last simplification kept.
+
+- `status` 0 if the group has a replacement, 1 if it could not be simplified enough and 2 if
+  it is the last meshlet left.
+
+- `padding` Unused.
+
+### `MeshletNode`
+
+```wesl
+public struct MeshletNode {
+    sphere: vec4f,
+    error: f32,
+    first_child: u32,
+    child_count: u32,
+    group: u32
+}
+```
+
+Part of the tree for finding groups quickly. One row of the node table, 32 bytes.
+Node 0 is the root. A mesh without triangles has no nodes.
+
+- `sphere` Center and radius of a sphere around everything below the node, in mesh space.
+
+- `error` Largest error of the groups below.
+
+- `first_child` First child node. The others follow it.
+
+- `child_count` Number of children, at most 8. Zero for a leaf.
+
+- `group` Group of a leaf, or [`NO_GROUP`] for other nodes.
 
 ## Functions
 

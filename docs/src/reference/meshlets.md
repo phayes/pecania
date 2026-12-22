@@ -4,7 +4,9 @@
 
 - [`bounds`](meshlets/bounds.md)
 - [`build`](meshlets/build.md)
+- [`cull`](meshlets/cull.md)
 - [`decode`](meshlets/decode.md)
+- [`draw`](meshlets/draw.md)
 - [`encode`](meshlets/encode.md)
 - [`layout`](meshlets/layout.md)
 - [`optimize`](meshlets/optimize.md)

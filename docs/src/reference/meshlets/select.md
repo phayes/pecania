@@ -15,6 +15,9 @@ Test meshlets in any order. Use the same camera and threshold throughout the vie
 so a group and its replacement agree on when to switch. To skip whole branches,
 start at the root and skip any node whose [`seen_error`] is at most the threshold.
 
+For moved or scaled instances and orthographic views, `meshlets::cull` does these
+steps for you.
+
 ## Constants
 
 ### `NO_ERROR`
@@ -59,6 +62,17 @@ wide view.
 
 With the same `eye`, `near` and `scale`, a coarser group's error stays at least as
 large as its source's. Groups with no replacement return `1e30` at any distance.
+
+### `projected_error`
+
+```wesl
+public fn projected_error(error: f32, closest: f32, near: f32, scale: f32) -> f32
+```
+
+Returns the size in pixels of an error at a distance, in the middle of the image. Use
+it when [`seen_error`] does not fit your camera. Distances below `near` count as
+`near`, which must be positive. `scale` is the pixels per unit at distance one. An
+`error` of `1e30` or more returns `1e30` at any distance.
 
 ### `draws`
 

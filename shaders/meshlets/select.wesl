@@ -8,6 +8,9 @@
 //! Test meshlets in any order. Use the same camera and threshold throughout the view
 //! so a group and its replacement agree on when to switch. To skip whole branches,
 //! start at the root and skip any node whose [`seen_error`] is at most the threshold.
+//!
+//! For moved or scaled instances and orthographic views, `meshlets::cull` does these
+//! steps for you.
 
 /// Pass this as `finer` to [`draws`] when the meshlet has no source group.
 public const NO_ERROR = 0.0;
@@ -32,9 +35,16 @@ public fn view_scale(height: f32, half_angle_tangent: f32) -> f32 {
 /// With the same `eye`, `near` and `scale`, a coarser group's error stays at least as
 /// large as its source's. Groups with no replacement return `1e30` at any distance.
 public fn seen_error(sphere: vec4f, error: f32, eye: vec3f, near: f32, scale: f32) -> f32 {
+    return projected_error(error, distance(sphere.xyz, eye) - sphere.w, near, scale);
+}
+
+/// Returns the size in pixels of an error at a distance, in the middle of the image. Use
+/// it when [`seen_error`] does not fit your camera. Distances below `near` count as
+/// `near`, which must be positive. `scale` is the pixels per unit at distance one. An
+/// `error` of `1e30` or more returns `1e30` at any distance.
+public fn projected_error(error: f32, closest: f32, near: f32, scale: f32) -> f32 {
     // Keep the last available level visible even at great distances.
     if error >= NOT_REPLACED { return NOT_REPLACED; }
-    let closest = distance(sphere.xyz, eye) - sphere.w;
     return min(error / max(closest, near) * scale, NOT_REPLACED);
 }
 
