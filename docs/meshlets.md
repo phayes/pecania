@@ -17,6 +17,7 @@ changed to run many small jobs at once.
 | Build all levels of detail | [`Runtime::build_meshlet_lod`](#build-levels-of-detail) |
 | Choose what to draw | [`pecania::meshlets::cull`](#choose-what-to-draw) |
 | Draw meshlets | [`pecania::meshlets::draw`](#draw-them) |
+| Skip what is behind something else | [`pecania::meshlets::cull`](#skip-hidden-meshlets) |
 | Store or stream meshlets | [`Runtime::encode_meshlets`](#compress-meshlets) |
 
 The Rust functions need the Cargo feature `workgroup-gpu`.
@@ -155,6 +156,11 @@ of view or face away. Test them in any order, but use the same `view` for the wh
 mesh, or gaps can open. The mesh can be moved, turned, scaled, stretched or mirrored,
 and the camera can be perspective or orthographic.
 
+If you draw both sides of the triangles, or front faces are clockwise in your mesh, call
+`in_view` instead of `sees_meshlet`. Otherwise you skip meshlets that should be visible.
+Mirroring an instance turns its triangles inside out, so draw it with the other front
+face.
+
 To test fewer meshlets, start at node 0 of the tree and call `visits_node`. If it
 returns true, go on with the node's children, or test the meshlets of its group if it
 has none. An empty mesh has no nodes, and its buffers hold one unused row.
@@ -176,10 +182,46 @@ return clip_from_mesh * vec4f(positions[vertex].xyz, 1.0);
 ```
 
 You can shade right away, or store which triangle covers each pixel and shade later.
-[`meshlets::draw`](../shaders/meshlets/draw.wesl) can pack that into 32 bits.
+[`meshlets::draw`](../shaders/meshlets/draw.wesl) can pack that into 32 bits. To
+interpolate values in the later pass, use `nibe_gpu::geom::screen_barycentric`.
+
+## Skip hidden meshlets
+
+A meshlet can be in view and still lie behind something else. `hides_meshlet` finds
+these by comparing the meshlet's box with a depth pyramid, which is a depth buffer with
+its smaller versions. `nibe_gpu::sampling::depth_pyramid` shows how to make one.
+
+You need depth before you can skip anything, so draw in two rounds:
+
+1. Test each meshlet against the previous frame's pyramid, with the matrix that its
+   instance had in that frame. Draw the ones that were not hidden, and list the others.
+2. Make a new pyramid from the depth of the first round.
+3. Test the listed meshlets against the new pyramid, with this frame's matrix. Draw the
+   ones that are not hidden.
+
+Keep the new pyramid for the next frame. It lacks what the second round drew, so the next
+frame may draw a few hidden meshlets. Make it again after the second round if that
+matters. The previous frame only decides what is drawn first. If it is outdated, more
+meshlets need the second round, but nothing goes missing.
+
+Use the test that matches your depth buffer: `hides_meshlet_reversed` if depth is 1 at
+the near plane, and `hides_meshlet` if it is 0 there. To make sure that no visible
+meshlet is skipped:
+
+- In the vertex shader, multiply by the same matrix that you pass to the test.
+- Make the pyramid from exactly the part of the texture that you draw to.
+- With multisampling, store the farthest sample of each pixel.
+- If the depth buffer is not `depth32float`, pass the step between its values.
+
+## See it all together
 
 A [small renderer](../examples/support/meshlets.rs) and its
-[shader](../examples/shaders/draw_meshlets.wesl) show all steps together.
+[shader](../examples/shaders/draw_meshlets.wesl) show all steps. This example draws 400
+rings with it and saves an image:
+
+```sh
+cargo run --release --features workgroup-gpu --example draw_meshlets -- meshlets.ppm
+```
 
 ## Compress meshlets
 

@@ -52,6 +52,11 @@ path = "examples/meshlet_performance.rs"
 required-features = ["workgroup-gpu"]
 
 [[example]]
+name = "draw_meshlets"
+path = "examples/draw_meshlets.rs"
+required-features = ["workgroup-gpu"]
+
+[[example]]
 name = "field_blend"
 path = "examples/field_blend.rs"
 required-features = ["workgroup-gpu"]

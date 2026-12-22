@@ -36,10 +36,14 @@ pub fn take<T: bytemuck::Pod>(words: &mut &[u32], len: usize) -> Vec<T> {
 }
 
 pub fn shader(name: &str) -> String {
-    let mut resolver = wesl::resolver::StandardResolver::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/examples/shaders"
-    ));
+    linked("examples/shaders", name)
+}
+
+/// Returns linked shader source for module `name` in the repository-relative `folder`. Panics
+/// if the module name is invalid or linking fails.
+pub fn linked(folder: &str, name: &str) -> String {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut resolver = wesl::resolver::StandardResolver::new(root.join(folder));
     for package in pecania::shader_packages() {
         resolver.add_package(package);
     }

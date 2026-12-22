@@ -4,12 +4,13 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/meshlets/draw.wesl)
 
-Draw meshlets without an index buffer, and find out later which triangle covers a
-pixel.
+Draw meshlets without an index buffer and identify the triangle at each pixel for
+later shading.
 
-Draw one instance per meshlet with `3 * MESHLET_MAX_TRIANGLES` vertices, or fewer if
-you build smaller meshlets. Start the draw at vertex 0. In the vertex shader, use the
-instance index to look up the meshlet and pass the vertex index to [`corner_vertex`]:
+Draw one instance per meshlet, starting at vertex 0. Allow
+`3 * MESHLET_MAX_TRIANGLES` vertices per instance. For smaller meshlets, three
+times the largest triangle count is enough. Use the instance index to find the
+meshlet and pass the vertex index to [`corner_vertex`].
 
 ```wgsl
 let vertex = corner_vertex(&vertices, &triangles, meshlet, vertex_index);
@@ -17,9 +18,10 @@ if vertex == NO_VERTEX { return NO_POSITION; }
 return clip_from_mesh * vec4f(positions[vertex].xyz, 1.0);
 ```
 
-To shade in a later pass, write [`pack_triangle_id`] to an `r32uint` target cleared to
-zero. The later pass reads it with [`unpack_triangle_id`] and gets the vertices from
-[`triangle_vertices`].
+To shade later, clear an `r32uint` target to zero and write the result of
+[`pack_triangle_id`] for each visible triangle. In the shading pass, skip zero
+pixels, decode the rest with [`unpack_triangle_id`] and fetch the vertex indices
+with [`triangle_vertices`].
 
 ## Constants
 
@@ -29,7 +31,7 @@ zero. The later pass reads it with [`unpack_triangle_id`] and gets the vertices 
 public const NO_VERTEX = 4294967295u;
 ```
 
-Returned by [`corner_vertex`] past the last triangle of a meshlet.
+Value returned by [`corner_vertex`] for unused corners after the last triangle.
 
 ### `NO_POSITION`
 
@@ -37,7 +39,7 @@ Returned by [`corner_vertex`] past the last triangle of a meshlet.
 public const NO_POSITION = vec4f(2.0, 2.0, 0.0, 1.0);
 ```
 
-Position to output for [`NO_VERTEX`]. It draws nothing.
+Clip position for [`NO_VERTEX`]. It puts unused triangles outside the view.
 
 ### `MAX_TRIANGLE_SLOT`
 
@@ -58,9 +60,9 @@ public struct TriangleId {
 }
 ```
 
-A triangle found in the image.
+Identifies a triangle by its draw list entry and its index within a meshlet.
 
-- `slot` The number passed to [`pack_triangle_id`], such as a place in the draw list.
+- `slot` Value passed to [`pack_triangle_id`], typically an index into the draw list.
 
 - `triangle` Triangle number within the meshlet.
 
@@ -77,8 +79,8 @@ public fn corner_vertex(
 ) -> u32
 ```
 
-Returns the mesh vertex for one corner of a meshlet, or [`NO_VERTEX`] past its last
-triangle. Corners 0, 1 and 2 belong to the first triangle.
+Returns the mesh vertex index for a corner, or [`NO_VERTEX`] past the last triangle.
+Corners 0, 1 and 2 form the first triangle.
 
 ### `triangle_vertices`
 
@@ -91,8 +93,8 @@ public fn triangle_vertices(
 ) -> vec3u
 ```
 
-Returns the three mesh vertices of a triangle in winding order. `triangle` must be
-less than the meshlet's triangle count.
+Returns the triangle's three mesh vertex indices in winding order. `triangle` must
+be less than the meshlet's triangle count.
 
 ### `pack_triangle_id`
 
@@ -100,9 +102,9 @@ less than the meshlet's triangle count.
 public fn pack_triangle_id(slot: u32, triangle: u32) -> u32
 ```
 
-Packs a triangle into one nonzero word, so zero can mean that a pixel is empty.
-`slot` must be at most [`MAX_TRIANGLE_SLOT`] and `triangle` less than 256. The slot
-usually tells you both the instance and the meshlet, through a list of what was drawn.
+Packs a triangle ID into one nonzero word, reserving zero for empty pixels. Use a
+`slot` up to [`MAX_TRIANGLE_SLOT`] and a `triangle` index below 256. Typically,
+`slot` indexes a draw list entry that identifies both the instance and the meshlet.
 
 ### `unpack_triangle_id`
 
@@ -110,4 +112,4 @@ usually tells you both the instance and the meshlet, through a list of what was 
 public fn unpack_triangle_id(packed: u32) -> TriangleId
 ```
 
-Reads a nonzero word from [`pack_triangle_id`]. Check for zero first.
+Decodes a nonzero word from [`pack_triangle_id`]. Check for zero first.

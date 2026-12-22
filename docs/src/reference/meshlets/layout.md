@@ -31,7 +31,7 @@ Maximum number of triangles per meshlet.
 public const NO_GROUP = 4294967295u;
 ```
 
-Marks a missing group in [`Meshlet`] and an internal [`MeshletNode`].
+Marks an absent group in [`Meshlet`] or a [`MeshletNode`] with children.
 
 ## Structs
 
@@ -78,24 +78,24 @@ public struct MeshletGroup {
 }
 ```
 
-Meshlets that a renderer replaces together when less detail is enough. One row of the
-group table, 48 bytes.
+A set of meshlets that switch to a coarser surface together. Each group occupies 48
+bytes in the group table.
 
-- `sphere` Center and radius of a sphere around the group, in mesh space.
+- `sphere` Bounding sphere in mesh space, with center in `xyz` and radius in `w`.
 
-- `error` Estimated distance between the group's replacement and the original surface. At
-  least `1e30` if it has no replacement.
+- `error` Estimated distance from the replacement to the original surface. A value of at
+  least `1e30` means there is no replacement.
 
-- `first_meshlet` First meshlet of the group. The others follow it.
+- `first_meshlet` Index of the first meshlet in the group's consecutive range.
 
 - `meshlet_count` Number of meshlets.
 
-- `level` Level of detail, from 0 for the original triangles.
+- `level` Level of detail. Level 0 contains the original triangles.
 
-- `kept` Fraction of the group's triangles that its last simplification kept.
+- `kept` Fraction of the group's triangles retained in the last simplification.
 
-- `status` 0 if the group has a replacement, 1 if it could not be simplified enough and 2 if
-  it is the last meshlet left.
+- `status` 0 means the group has a replacement. 1 means the group or its entire level could
+  not be simplified enough. 2 marks the last remaining meshlet.
 
 - `padding` Unused.
 
@@ -111,18 +111,20 @@ public struct MeshletNode {
 }
 ```
 
-Part of the tree for finding groups quickly. One row of the node table, 32 bytes.
-Node 0 is the root. A mesh without triangles has no nodes.
+A 32-byte entry in the tree used to find groups. Start at node 0 and follow children
+to the leaves. A mesh without triangles has no nodes.
 
-- `sphere` Center and radius of a sphere around everything below the node, in mesh space.
+- `sphere` Sphere enclosing the subtree in mesh space, with center in `xyz` and radius in
+  `w`.
 
-- `error` Largest error of the groups below.
+- `error` Upper bound on all group errors in this subtree. A leaf stores its group's exact
+  error value.
 
-- `first_child` First child node. The others follow it.
+- `first_child` Index of the first child in a consecutive range of nodes.
 
 - `child_count` Number of children, at most 8. Zero for a leaf.
 
-- `group` Group of a leaf, or [`NO_GROUP`] for other nodes.
+- `group` Group index for a leaf, or [`NO_GROUP`] for a node with children.
 
 ## Functions
 

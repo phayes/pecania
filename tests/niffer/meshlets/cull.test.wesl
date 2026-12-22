@@ -1,5 +1,5 @@
-// Checks what one camera needs to draw. Unless a test says otherwise, an instance is
-// twice its original size, turned by a quarter and 20 units in front of the camera.
+// Check detail selection and visibility for one camera. The default instance is twice
+// the original size, rotated a quarter turn and placed 20 units in front of the camera.
 import pecania::meshlets::bounds::MeshletBounds;
 import pecania::meshlets::cull::{
     MeshletView, in_view, meshlet_view, picks_meshlet, sees_meshlet, view_error, visits_node,
@@ -18,13 +18,14 @@ const SHEARED = 4u;
 const SQUASHED = 5u;
 const ENLARGED = 6u;
 
-// Each matrix moves the mesh from its own space into the view.
+// Each matrix transforms mesh coordinates into view space.
 fn prepare(@builtin(local_invocation_index) lane: u32) {
     if lane != 0u { return; }
     let moved = vec4f(0.0, 0.0, -20.0, 1.0);
     let y = vec4f(0.0, 1.0, 0.0, 0.0);
     let z = vec4f(0.0, 0.0, 1.0, 0.0);
-    // The mesh's +x axis points away from the camera, or towards it.
+    // The positive x axis points away from the camera in TURNED and toward it in
+    // TURNED_BACK.
     places[TURNED] = mat4x4f(-2.0 * z, 2.0 * y, vec4f(2.0, 0.0, 0.0, 0.0), moved);
     places[TURNED_BACK] = mat4x4f(2.0 * z, 2.0 * y, vec4f(-2.0, 0.0, 0.0, 0.0), moved);
     places[STRETCHED] = mat4x4f(vec4f(1.0, 0.0, 0.0, 0.0), 3.0 * y, z, moved);
@@ -36,15 +37,16 @@ fn prepare(@builtin(local_invocation_index) lane: u32) {
     places[ENLARGED] = mat4x4f(
         vec4f(1.002, 0.0, 0.0, 0.0), 1.002 * y, 1.002 * z, vec4f(0.0, 0.0, 0.0, 1.0),
     );
-    // Three versions of one surface at the origin. The last has no replacement.
+    // Three levels of detail share a sphere at the origin. The coarsest has no
+    // replacement.
     let sphere = vec4f(0.0, 0.0, 0.0, 5.0);
     groups_out[0] = MeshletGroup(sphere, 0.1, 0u, 1u, 0u, 0.5, 0u, vec2u());
     groups_out[1] = MeshletGroup(sphere, 0.2, 1u, 1u, 1u, 0.5, 0u, vec2u());
     groups_out[2] = MeshletGroup(sphere, 3.4028234e38, 2u, 1u, 2u, 1.0, 2u, vec2u());
 }
 
-// One unit covers 400 pixels at distance one, both across and down. The view reaches
-// 1.25 units to the side and 1 unit up at that distance.
+// At distance one, a unit spans 400 pixels in either direction. The image extends 1.25
+// units to either side of the center and 1 unit above it.
 fn perspective(place: u32, threshold: f32) -> MeshletView {
     let clip_from_view = mat4x4f(
         0.8, 0.0, 0.0, 0.0,
@@ -55,8 +57,8 @@ fn perspective(place: u32, threshold: f32) -> MeshletView {
     return meshlet_view(places[place], clip_from_view, vec2f(1000.0, 800.0), 0.5, threshold);
 }
 
-// The view is 25 units wide, 20 units high and 100 units deep, so one unit covers 40
-// pixels.
+// The orthographic view spans 25 units horizontally, 20 vertically and 100 in depth.
+// Each unit across or up covers 40 pixels.
 fn orthographic(place: u32, threshold: f32) -> MeshletView {
     let clip_from_view = mat4x4f(
         0.08, 0.0, 0.0, 0.0,
@@ -69,10 +71,11 @@ fn orthographic(place: u32, threshold: f32) -> MeshletView {
 
 fn near(a: f32, b: f32) -> u32 { return u32(abs(a - b) <= 1e-4 * b); }
 
-// Turned: the center is 22 units away and the radius 2, so an error of 0.2 is seen from
-// 20 units: 0.2 / 20 * 400 = 4. Stretched: the radius grows to 6 and the error to 0.21,
-// so 0.21 / 14 * 400 = 6. A camera inside the sphere sees the error at the near plane:
-// 0.2 / 0.5 * 400 = 160.
+// The rotated sphere has center distance 22 and radius 2. Its nearest point is 20 units
+// away, so the error spans 0.2 / 20 * 400 = 4 pixels.
+// Stretching gives radius 6 and error 0.21, or 0.21 / 14 * 400 = 6 pixels.
+// Inside the sphere, use the near plane distance of 0.5 for 0.2 / 0.5 * 400 = 160
+// pixels.
 @buffer(places, 112u, 0u)
 @buffer(groups_out, 36u, 0u)
 @setup(prepare)
@@ -85,7 +88,8 @@ fn test_an_instance_transform_scales_the_error() -> vec3u {
     );
 }
 
-// An error of 0.1 becomes 0.2 units, or 8 pixels, at any distance.
+// Scaling doubles the error from 0.1 to 0.2 units. Orthographic projection maps that to
+// 8 pixels at every distance.
 @buffer(places, 112u, 0u)
 @buffer(groups_out, 36u, 0u)
 @setup(prepare)
@@ -99,8 +103,8 @@ fn test_an_orthographic_error_ignores_distance() -> vec3u {
     );
 }
 
-// This shear lengthens some vectors by (1 + sqrt(5)) / 2 = 1.618. The bound may be a
-// little higher but never lower.
+// The greatest stretch under this shear is (1 + sqrt(5)) / 2, about 1.618. The bound
+// may slightly overestimate it but must never underestimate it.
 @buffer(places, 112u, 0u)
 @buffer(groups_out, 36u, 0u)
 @setup(prepare)
@@ -110,9 +114,9 @@ fn test_shear_never_hides_an_error() -> vec2u {
     return vec2u(u32(stretch >= 1.618), u32(stretch < 1.8));
 }
 
-// This instance is squashed almost flat, so distances to its camera lose most of their
-// digits. The outer sphere holds the inner one with the margin that the tables have, so its
-// error must not come out smaller.
+// Flattening the instance makes camera distances prone to rounding. The outer sphere
+// encloses the inner one with the same margin used in the tables. Its projected error
+// must remain at least as large as the inner sphere's.
 @buffer(places, 112u, 0u)
 @buffer(groups_out, 36u, 0u)
 @setup(prepare)
@@ -127,17 +131,19 @@ fn test_a_squashed_instance_keeps_errors_in_order() -> vec2u {
     let view = meshlet_view(places[SQUASHED], clip_from_view, vec2f(1000.0, 800.0), 0.5, 1.0);
     let inner = view_error(view, vec4f(0.0009613037, 0.0, 0.0, 0.25), 0.015625);
     let outer = view_error(view, vec4f(0.0009918213, 0.0, 0.0, 0.25003436), 0.015625238);
-    // At its true distance of 17.6 units or more, the error covers at most 1.02 pixels.
+    // At the true distance of at least 17.6 units, the error spans at most 1.02 pixels.
+    // The estimate may be larger. Check only the lower bound of 0.7 pixels here.
     return vec2u(u32(outer >= inner), u32(inner >= 0.7));
 }
 
-// The far plane is 32,769 units away. The first sphere ends about 45 units before it and
-// the second starts about 190 units behind it.
+// The far plane lies about 32,705 mesh units away. The first sphere is in front of it.
+// The second lies just beyond it, where rounding the combined matrix still lets the GPU
+// draw points. Only the third is far enough beyond the plane to skip.
 @buffer(places, 112u, 0u)
 @buffer(groups_out, 36u, 0u)
 @setup(prepare)
-@expects(vec2u(1u, 0u))
-fn test_a_distant_far_plane_stays_in_place() -> vec2u {
+@expects(vec3u(1u, 1u, 0u))
+fn test_a_distant_far_plane_allows_for_rounding() -> vec3u {
     let clip_from_view = mat4x4f(
         1.0, 0.0, 0.0, 0.0,
         0.0, 1.0, 0.0, 0.0,
@@ -145,13 +151,39 @@ fn test_a_distant_far_plane_stays_in_place() -> vec2u {
         0.0, 0.0, -1.0000305, 0.0,
     );
     let view = meshlet_view(places[ENLARGED], clip_from_view, vec2f(1000.0), 1.0, 1.0);
-    return vec2u(
+    return vec3u(
         u32(visits_node(view, node(vec4f(0.0, 0.0, -32655.0, 4.0), 1e30))),
-        u32(visits_node(view, node(vec4f(0.0, 0.0, -32900.0, 4.0), 1e30))),
+        u32(visits_node(view, node(vec4f(0.0, 0.0, -32767.0, 4.0), 1e30))),
+        u32(visits_node(view, node(vec4f(0.0, 0.0, -36000.0, 4.0), 1e30))),
     );
 }
 
-// Halving every entry of a projection changes nothing in the image.
+// The projection shifts the camera by 12 million units. Moving the mesh nearly as far
+// cancels most of that shift. The camera ends up at x = 2/3 or at 0 if the GPU rounds
+// the product earlier. The meshlet at x = 0.8 faces either position.
+@expects(1u)
+fn test_large_offsets_that_cancel_keep_the_right_side() -> u32 {
+    let clip_from_view = mat4x4f(
+        1.5, 0.0, 0.0, 0.0,
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, -1.0,
+        -18000004.0, 0.0, 0.1, 0.0,
+    );
+    let view_from_mesh = mat4x4f(
+        1.0, 0.0, 0.0, 0.0,
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        12000002.0, 0.0, 0.0, 1.0,
+    );
+    let view = meshlet_view(view_from_mesh, clip_from_view, vec2f(1000.0), 0.1, 1.0);
+    let flat = MeshletBounds(
+        vec4f(0.8125, 0.0, -1.5, 0.05), vec4f(-1.0, 0.0, 0.0, 0.0),
+        vec3f(0.8125, -0.05, -1.55), vec3f(0.8125, 0.05, -1.45),
+    );
+    return u32(sees_meshlet(view, flat));
+}
+
+// Halving every matrix entry leaves the projected image unchanged.
 @buffer(places, 112u, 0u)
 @buffer(groups_out, 36u, 0u)
 @setup(prepare)
@@ -177,8 +209,8 @@ fn test_a_scaled_projection_gives_the_same_error() -> vec2u {
     );
 }
 
-// The image is wider than the view needs, so one unit covers 800 pixels across and 400
-// down. The larger number counts, even when the projection turns the image by a quarter.
+// One unit spans 800 pixels horizontally and 400 vertically. The larger scale must win
+// even after a quarter turn.
 @buffer(places, 112u, 0u)
 @buffer(groups_out, 36u, 0u)
 @setup(prepare)
@@ -204,7 +236,37 @@ fn test_the_error_uses_the_finer_direction() -> vec2u {
     );
 }
 
-// The projection puts the camera 3 units to the right, which is z = 1.5 in the turned mesh.
+// Rotating the stretched image by 45 degrees makes both projection rows equally long.
+// Neither row alone captures the maximum scale, still 800 pixels per unit.
+// The orthographic projection shifts points right with depth. A unit vector halfway
+// between x and z spans 400 * sqrt(2) pixels. The mesh scale is 2.
+@buffer(places, 112u, 0u)
+@buffer(groups_out, 36u, 0u)
+@setup(prepare)
+@expects(vec2u(1u))
+fn test_the_error_covers_the_worst_direction() -> vec2u {
+    let half = 0.70710678;
+    let rolled = mat4x4f(
+        half, half, 0.0, 0.0,
+        -0.5 * half, 0.5 * half, 0.0, 0.0,
+        0.0, 0.0, 0.0, -1.0,
+        0.0, 0.0, 0.5, 0.0,
+    );
+    let slanted = mat4x4f(
+        1.0, 0.0, 0.0, 0.0,
+        0.0, 1.0, 0.0, 0.0,
+        1.0, 0.0, 0.001, 0.0,
+        0.0, 0.0, 1.0, 1.0,
+    );
+    let sphere = vec4f(1.0, 0.0, 0.0, 1.0);
+    return vec2u(
+        near(view_error(meshlet_view(places[TURNED], rolled, vec2f(1600.0), 0.5, 1.0), sphere, 0.1), 8.0),
+        near(view_error(meshlet_view(places[TURNED], slanted, vec2f(800.0), 0.5, 1.0), sphere, 0.1), 113.137085),
+    );
+}
+
+// The projection shifts the camera 3 units right, placing it at z = 1.5 in the rotated
+// mesh.
 @buffer(places, 112u, 0u)
 @buffer(groups_out, 36u, 0u)
 @setup(prepare)
@@ -220,8 +282,9 @@ fn test_the_camera_can_be_moved_by_the_projection() -> vec4u {
     return vec4u(off < vec4f(1e-4));
 }
 
-// The spheres are 10 units away, so the first two errors cover 8 and 16 pixels. Bits 0 to 2
-// say which versions are drawn. The fourth meshlet has no group and is always drawn.
+// At a nearest distance of 10 units, the first two errors span 8 and 16 pixels. Bits 0
+// through 2 identify the selected level. Bit 3 is always set because the fourth meshlet
+// has no group.
 @buffer(places, 112u, 0u)
 @buffer(groups_out, 36u, 0u)
 @buffer_view(groups, groups_out)
@@ -244,8 +307,8 @@ fn test_exactly_one_version_is_picked() -> vec4u {
 
 fn node(sphere: vec4f, error: f32) -> MeshletNode { return MeshletNode(sphere, error, 0u, 0u, 0u); }
 
-// The first node is in view and needs more detail. The others are fine enough, behind
-// the camera and above the view.
+// Only the first node needs a visit. The second already has enough detail, the third is
+// behind the camera and the fourth is above the view.
 @buffer(places, 112u, 0u)
 @buffer(groups_out, 36u, 0u)
 @setup(prepare)
@@ -264,8 +327,8 @@ fn facing(axis: vec3f) -> MeshletBounds {
     return MeshletBounds(vec4f(0.0, 0.0, 0.0, 1.0), vec4f(axis, 0.5), vec3f(-0.5), vec3f(0.5));
 }
 
-// Each pair looks at the same meshlet from behind and then from the front. The mirrored
-// instance turns the mesh's +z axis away from the camera.
+// Each pair tests the same meshlet from behind and then from the front. Mirroring
+// points the mesh's positive z axis away from the camera.
 fn both_sides(turned: MeshletView, back: MeshletView, mirrored: MeshletView) -> vec4u {
     return vec4u(
         u32(sees_meshlet(turned, facing(vec3f(1.0, 0.0, 0.0)))),
@@ -291,9 +354,9 @@ fn test_orthographic_views_skip_meshlets_facing_away() -> vec4u {
     return both_sides(orthographic(TURNED, 1.0), orthographic(TURNED_BACK, 1.0), orthographic(MIRRORED, 1.0));
 }
 
-// A meshlet facing away is still in view. At distance 20 the image ends at y = 20 in view
-// space, or 10 in the mesh. The sphere of the third meshlet reaches into the view but its
-// box does not. For the fourth it is the other way around.
+// Facing away does not affect this test. At distance 20 the image ends at y = 20 in
+// view space, or y = 10 in mesh space. Only the sphere overlaps the view for the third
+// meshlet and only the box overlaps for the fourth. Both meshlets must fail.
 @buffer(places, 112u, 0u)
 @buffer(groups_out, 36u, 0u)
 @setup(prepare)

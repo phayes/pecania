@@ -4,21 +4,22 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/meshlets/cull.wesl)
 
-Decide which meshlets one camera needs to draw. Work out the camera once per mesh
-instance, then test tree nodes and meshlets in any order. Every test runs in the
-mesh's own space, so the tables stay as they were built.
+Choose how much detail to draw and skip meshlets the camera cannot see. All tests
+run in mesh space, so instances can share the original tables. You can test nodes
+and meshlets in any order.
 
-1. Call [`meshlet_view`] once for each instance.
-2. Optionally walk the tree from node 0. Follow only the nodes that pass
-   [`visits_node`].
-3. Keep a meshlet if [`picks_meshlet`] and [`sees_meshlet`] both return true.
+1. Build one [`meshlet_view`] per instance.
+2. Optionally start at node 0 and follow only branches that pass [`visits_node`].
+3. Keep meshlets that pass both [`picks_meshlet`] and [`sees_meshlet`].
+4. If you have depth data from surfaces already drawn, skip meshlets that pass
+   [`hides_meshlet`].
 
-[`picks_meshlet`] chooses the level of detail. It has to use the same view for all
-meshlets of an instance, or gaps can open. [`sees_meshlet`] only skips meshlets that
-cannot appear in the image, so you can leave it out or replace it.
+Use the same view for every [`picks_meshlet`] call on an instance. Otherwise
+neighboring parts may switch levels of detail at different times and leave gaps. You
+can omit or replace [`sees_meshlet`], which only checks visibility.
 
 On Metal, compile the passes with strict math. In Rust,
-`pecania::geometry_pipeline_options` turns it on.
+`pecania::geometry_pipeline_options` enables it.
 
 ## Structs
 
@@ -36,22 +37,22 @@ public struct MeshletView {
 }
 ```
 
-One camera as seen from one mesh instance. Build it with [`meshlet_view`]. You can
-store it in a buffer and share it between passes. It takes 176 bytes.
+Camera data for one mesh instance. Build it with [`meshlet_view`] and share it
+across passes in a buffer. Each view takes 176 bytes.
 
 - `frustum` The visible region in mesh space.
 
-- `axes` Turns offsets from the camera into view-space distances. Usually the first three
-  columns of the matrix from mesh to view space.
+- `axes` Converts offsets from the camera to vectors used to measure view-space distance.
+  Usually the upper-left 3 by 3 part of the mesh-to-view matrix.
 
-- `eye` The camera in mesh space. For a perspective view, `xyz` is its position and `w`
-  is 1. For an orthographic view, `xyz` is the unit viewing direction and `w` is 0.
+- `eye` Camera in mesh space. Perspective views store the position in `xyz` and 1 in
+  `w`. Orthographic views store the unit viewing direction in `xyz` and 0 in `w`.
 
 - `near` Distance to the near plane in view space. Orthographic views ignore it.
 
 - `scale` Pixels per view-space unit, at distance 1 for a perspective view.
 
-- `stretch` The most that the instance's transform can lengthen a vector.
+- `stretch` Upper bound on the factor by which the instance can stretch a vector.
 
 - `threshold` Largest acceptable error in pixels.
 
@@ -69,25 +70,28 @@ public fn meshlet_view(
 ) -> MeshletView
 ```
 
-Prepares a perspective or orthographic camera for one mesh instance.
+Returns the view for one mesh instance and a perspective or orthographic camera.
 
-`view_from_mesh` places the instance in view space. It must be invertible and may
-move, rotate, mirror, scale and shear. It must not shrink or enlarge the mesh by more
-than about a million times or move it by more than about 2^30 units. For large worlds,
-compute it relative to the camera to keep it accurate. An instance that is stretched
-more than 8 times as much in one direction as in another can get more detail than it
-needs.
+`view_from_mesh` must be invertible. It may translate, rotate, mirror, scale or
+shear the mesh. Limit scaling in either direction to about a factor of a million and
+translation to about 2^30 units. In large worlds, compute the transform relative to
+the camera to preserve precision. If one direction stretches more than 8 times as
+much as another, the view may select extra detail.
 
-`clip_from_view` is the projection, with depth from 0 to 1 in either direction. It can
-be off-center, rolled, mirrored or oblique. An orthographic camera must look towards
-negative z in view space. With standard depth, a far plane more than about 100,000
-times as far as the near plane is inaccurate, so prefer reversed depth.
+`clip_from_view` projects to depths between 0 and 1 in either direction. It may be
+off-center, rolled, mirrored or oblique. Orthographic cameras must look along
+negative z in view space.
 
-`image` is the size of the image in pixels. `near` is the distance to the near plane,
-at least 1e-6. `threshold` is the error to accept in pixels, from 0 up to but not
-including `1e30`. It holds straight ahead of the camera. At an angle `a` to the side,
-an error can cover up to `1 / cos(a)^2` times as many pixels, about 2.4 times in the
-corners of a wide image with a vertical field of view of 60 degrees.
+With standard depth, rounding can make meshlets just beyond a distant far plane
+visible, so the view keeps them. If the far plane is more than about 100,000 times
+as distant as the near plane, the view skips few meshlets there. Reversed depth
+avoids this problem.
+
+Pass the image size in pixels as `image` and the distance to the near plane as
+`near` (at least `1e-6`). Choose a pixel error budget of `0 <= threshold < 1e30`.
+It applies straight ahead. At angle `a` off axis, the same error can span up to
+`1 / cos(a)^2` times as many pixels. That's about 2.4 times as many in the corners
+of a wide image with a vertical field of view of 60 degrees.
 
 ### `view_error`
 
@@ -95,9 +99,9 @@ corners of a wide image with a vertical field of view of 60 degrees.
 public fn view_error(view: MeshletView, sphere: vec4f, error: f32) -> f32
 ```
 
-Estimates the error of a group or tree node in pixels. Pass its `sphere` and `error`
-as stored. Groups without a replacement return `1e30`. Like the threshold of
-[`meshlet_view`], the estimate holds straight ahead of the camera.
+Estimates a group or node's error in pixels straight ahead of the camera, where the
+[`meshlet_view`] threshold applies. Pass its stored `sphere` and `error`. Groups
+without a replacement return `1e30`.
 
 ### `visits_node`
 
@@ -105,9 +109,9 @@ as stored. Groups without a replacement return `1e30`. Like the threshold of
 public fn visits_node(view: MeshletView, node: MeshletNode) -> bool
 ```
 
-Returns false if nothing below this tree node needs drawing, because finer detail is
-not needed there or it lies outside the view. Otherwise go on with its children. If
-it has none, test the meshlets of `node.group`.
+Returns false when you can skip the entire branch because it lies outside the view
+or coarser detail suffices. On true, visit the children. At a leaf, test the
+meshlets in `node.group`.
 
 ### `picks_meshlet`
 
@@ -119,9 +123,9 @@ public fn picks_meshlet(
 ) -> bool
 ```
 
-Returns true if this meshlet has the right level of detail for the view. Exactly one
-version of each part of the surface passes. Pass the group table that belongs to the
-meshlet. Meshlets without a group always pass.
+Returns true if the view selects this meshlet's level of detail. Use the meshlet's
+own group table and the same view throughout the instance so exactly one version of
+each surface region passes. Meshlets without a group always pass.
 
 ### `sees_meshlet`
 
@@ -129,15 +133,18 @@ meshlet. Meshlets without a group always pass.
 public fn sees_meshlet(view: MeshletView, bounds: MeshletBounds) -> bool
 ```
 
-Returns false if the meshlet cannot appear in the image, because it lies outside the
-view or all its triangles face away. Near the edges of the view it can return true for
-a meshlet that is just outside.
+Returns false when the meshlet is outside the view or all its triangles face away. A
+meshlet just outside the view can still pass.
 
-Front faces have counterclockwise winding in mesh space. If the mesh has clockwise
-front faces, or you draw back faces too, call [`in_view`] instead.
+Front faces must wind counterclockwise in mesh space. Use [`in_view`] instead for
+clockwise front faces or when drawing both sides.
 
-A mirrored instance turns counterclockwise triangles clockwise in the image. Draw it
-with the other front face, or exchange two corners of each triangle.
+Mirroring either the instance or the projection reverses the winding on screen.
+Switch the front face setting or swap two corners of each triangle. If both are
+mirrored, leave the winding unchanged.
+
+For a roughly pixel-sized triangle seen almost edge-on, rounding can reverse the
+winding. The GPU may draw a pixel that this test skips.
 
 ### `in_view`
 
@@ -145,6 +152,53 @@ with the other front face, or exchange two corners of each triangle.
 public fn in_view(view: MeshletView, bounds: MeshletBounds) -> bool
 ```
 
-Returns false if the meshlet lies outside the view. Near the edges it can return true
-for a meshlet that is just outside. The view ends at the near plane, so do not use this
-for shadow casters that you draw with depth clipping turned off.
+Returns true if the meshlet may be in view, regardless of which way it faces.
+Meshlets just outside the view can pass. This test clips at the near plane, so avoid
+it for shadow casters drawn with depth clipping disabled.
+
+### `hides_meshlet`
+
+```wesl
+public fn hides_meshlet(
+    pyramid: texture_2d<f32>,
+    clip_from_mesh: mat4x4f,
+    bounds: MeshletBounds,
+    depth_step: f32,
+) -> bool
+```
+
+Returns true only when surfaces in the depth buffer hide the entire meshlet. Use
+standard depth (0 at the near plane, 1 at the far plane). Check [`sees_meshlet`]
+first because meshlets outside the image return false here.
+
+Build `pyramid` from the depth buffer with `nibe_gpu::sampling::depth_pyramid`. Its
+full-resolution level must match the viewport exactly. For a viewport inside a
+larger texture, such as half a split screen, copy just that region into its own
+pyramid. Keep the viewport depth range at 0 to 1. With multisampling, store the
+farthest sample of each pixel.
+
+Use the instance's mesh-to-clip matrix for the frame that produced the depth buffer.
+When drawing, multiply vertices directly by that same `clip_from_mesh` matrix. Two
+separate transforms through view space can round differently and hide a visible
+meshlet.
+
+For a previous frame, use the instance's matrix from that frame. A hidden meshlet
+may now be visible. Retest it against the current frame's depth before skipping it.
+
+`depth_step` accounts for the spacing between stored depth values. Use 0 for
+`depth32float`, `1.0 / 65535.0` for `depth16unorm` and `1.0 / 16777215.0` for
+24-bit depth. For `depth24plus` with unknown precision, use the 24-bit value.
+
+### `hides_meshlet_reversed`
+
+```wesl
+public fn hides_meshlet_reversed(
+    pyramid: texture_2d<f32>,
+    clip_from_mesh: mat4x4f,
+    bounds: MeshletBounds,
+    depth_step: f32,
+) -> bool
+```
+
+Tests for hidden meshlets like [`hides_meshlet`] with depth reversed (1 at the near
+plane, 0 at the far plane). The same requirements apply.

@@ -9,8 +9,8 @@
 //! so a group and its replacement agree on when to switch. To skip whole branches,
 //! start at the root and skip any node whose [`seen_error`] is at most the threshold.
 //!
-//! For moved or scaled instances and orthographic views, `meshlets::cull` does these
-//! steps for you.
+//! Use `meshlets::cull` to handle these steps for moved or scaled instances and for
+//! orthographic views.
 
 /// Pass this as `finer` to [`draws`] when the meshlet has no source group.
 public const NO_ERROR = 0.0;
@@ -24,24 +24,24 @@ public fn view_scale(height: f32, half_angle_tangent: f32) -> f32 {
     return height / (2.0 * half_angle_tangent);
 }
 
-/// Estimates a group or node's error in pixels. Use [`view_scale`] for `scale`. Give
-/// the sphere's center (`xyz`), radius (`w`) and camera position `eye` in the same
-/// space. Pass a positive distance to the near plane.
+/// Estimates a group or tree node's error in pixels. Pass [`view_scale`] as `scale` and
+/// a positive near-plane distance as `near`. Use the same coordinate space for the
+/// sphere's center (`xyz`), radius (`w`) and camera position `eye`.
 ///
-/// The estimate uses the closest point on the sphere, clamped to the near plane. It
-/// assumes the center of the image. Error may cover more pixels near the corners of a
-/// wide view.
+/// The estimate uses the distance to the nearest point on the sphere, clamped to at
+/// least `near`. It applies at the image center. The same error may span more pixels
+/// near the corners of a wide view.
 ///
-/// With the same `eye`, `near` and `scale`, a coarser group's error stays at least as
-/// large as its source's. Groups with no replacement return `1e30` at any distance.
+/// For fixed `eye`, `near` and `scale`, a coarser group's error is at least its source
+/// group's error. Groups without a replacement return `1e30` at every distance.
 public fn seen_error(sphere: vec4f, error: f32, eye: vec3f, near: f32, scale: f32) -> f32 {
     return projected_error(error, distance(sphere.xyz, eye) - sphere.w, near, scale);
 }
 
-/// Returns the size in pixels of an error at a distance, in the middle of the image. Use
-/// it when [`seen_error`] does not fit your camera. Distances below `near` count as
-/// `near`, which must be positive. `scale` is the pixels per unit at distance one. An
-/// `error` of `1e30` or more returns `1e30` at any distance.
+/// Returns the error in pixels at the image center. Use this when you need to supply
+/// your own distance `closest` instead of using [`seen_error`]. Distances below `near`
+/// count as `near`, which must be positive. Set `scale` to pixels per unit at distance
+/// one. An `error` of at least `1e30` returns `1e30` at any distance.
 public fn projected_error(error: f32, closest: f32, near: f32, scale: f32) -> f32 {
     // Keep the last available level visible even at great distances.
     if error >= NOT_REPLACED { return NOT_REPLACED; }

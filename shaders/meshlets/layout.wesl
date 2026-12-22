@@ -23,44 +23,46 @@ public struct Meshlet {
     source: u32,
 }
 
-/// Marks a missing group in [`Meshlet`] and an internal [`MeshletNode`].
+/// Marks an absent group in [`Meshlet`] or a [`MeshletNode`] with children.
 public const NO_GROUP = 0xffffffffu;
 
-/// Meshlets that a renderer replaces together when less detail is enough. One row of the
-/// group table, 48 bytes.
+/// A set of meshlets that switch to a coarser surface together. Each group occupies 48
+/// bytes in the group table.
 public struct MeshletGroup {
-    /// Center and radius of a sphere around the group, in mesh space.
+    /// Bounding sphere in mesh space, with center in `xyz` and radius in `w`.
     sphere: vec4f,
-    /// Estimated distance between the group's replacement and the original surface. At
-    /// least `1e30` if it has no replacement.
+    /// Estimated distance from the replacement to the original surface. A value of at
+    /// least `1e30` means there is no replacement.
     error: f32,
-    /// First meshlet of the group. The others follow it.
+    /// Index of the first meshlet in the group's consecutive range.
     first_meshlet: u32,
     /// Number of meshlets.
     meshlet_count: u32,
-    /// Level of detail, from 0 for the original triangles.
+    /// Level of detail. Level 0 contains the original triangles.
     level: u32,
-    /// Fraction of the group's triangles that its last simplification kept.
+    /// Fraction of the group's triangles retained in the last simplification.
     kept: f32,
-    /// 0 if the group has a replacement, 1 if it could not be simplified enough and 2 if
-    /// it is the last meshlet left.
+    /// 0 means the group has a replacement. 1 means the group or its entire level could
+    /// not be simplified enough. 2 marks the last remaining meshlet.
     status: u32,
     /// Unused.
     padding: vec2u,
 }
 
-/// Part of the tree for finding groups quickly. One row of the node table, 32 bytes.
-/// Node 0 is the root. A mesh without triangles has no nodes.
+/// A 32-byte entry in the tree used to find groups. Start at node 0 and follow children
+/// to the leaves. A mesh without triangles has no nodes.
 public struct MeshletNode {
-    /// Center and radius of a sphere around everything below the node, in mesh space.
+    /// Sphere enclosing the subtree in mesh space, with center in `xyz` and radius in
+    /// `w`.
     sphere: vec4f,
-    /// Largest error of the groups below.
+    /// Upper bound on all group errors in this subtree. A leaf stores its group's exact
+    /// error value.
     error: f32,
-    /// First child node. The others follow it.
+    /// Index of the first child in a consecutive range of nodes.
     first_child: u32,
     /// Number of children, at most 8. Zero for a leaf.
     child_count: u32,
-    /// Group of a leaf, or [`NO_GROUP`] for other nodes.
+    /// Group index for a leaf, or [`NO_GROUP`] for a node with children.
     group: u32,
 }
 
