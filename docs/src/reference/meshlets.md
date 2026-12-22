@@ -6,3 +6,5 @@
 - [`build`](meshlets/build.md)
 - [`layout`](meshlets/layout.md)
 - [`optimize`](meshlets/optimize.md)
+- [`partition`](meshlets/partition.md)
+- [`select`](meshlets/select.md)

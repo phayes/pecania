@@ -41,6 +41,7 @@ off.
 | Column | Meaning |
 | --- | --- |
 | border | Total length of the edges between meshlets and at open borders. Repeated triangles and triangles without area do not count. |
+| group border | The same length for whole groups instead of meshlets |
 | final triangles | Triangles in groups that could not be simplified further |
 | largest error | Largest error of replacing a group on this level with its coarser version |
 

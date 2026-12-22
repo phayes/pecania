@@ -7,4 +7,8 @@
 - [`begin`](meshlets/begin.md)
 - [`copy`](meshlets/copy.md)
 - [`finish`](meshlets/finish.md)
+- [`gather`](meshlets/gather.md)
+- [`group`](meshlets/group.md)
+- [`link`](meshlets/link.md)
+- [`lock`](meshlets/lock.md)
 - [`total`](meshlets/total.md)

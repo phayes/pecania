@@ -29,9 +29,14 @@ pub use defaults::{DEFAULT_LANES, Runtime};
 pub use device::{DevicePass, IndexSortPlan};
 mod faces;
 pub use faces::{FacePass, FaceQuery};
+mod groups;
+mod lod;
+pub use lod::{MeshletLod, MeshletLodError};
 mod growth;
 mod indexed;
 mod legalize;
+#[cfg(test)]
+mod testing;
 pub use indexed::{Imported, IndexedMesh};
 mod weld;
 pub use weld::WeldPass;
@@ -221,6 +226,8 @@ fn storage_limit(limits: &wgpu::Limits) -> u64 {
         .max_storage_buffer_binding_size
         .min(limits.max_buffer_size)
         .min(u64::from(u32::MAX) * 4)
+        // Some devices report one byte less than a power of two.
+        & !3
 }
 
 fn bytes(words: u32) -> u64 {

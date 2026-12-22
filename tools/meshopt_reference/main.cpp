@@ -197,19 +197,22 @@ void statistics(const std::string& name, bool attributes)
 		depth = std::max(depth, group.depth);
 
 	printf("%s: %zu vertices, %zu triangles\n", name.c_str(), mesh.vertices.size(), mesh.indices.size() / 3);
-	printf("level  groups  meshlets  triangles  tri/meshlet  vert/meshlet  border  final triangles  largest error\n");
+	printf("level  groups  meshlets  triangles  tri/meshlet  vert/meshlet  border  group border  final triangles  largest error\n");
 	for (int level = 0; level <= depth; ++level)
 	{
 		std::vector<const Cluster*> clusters;
+		std::vector<Cluster> whole;
 		size_t count = 0, triangles = 0, vertices = 0, final = 0;
 		float error = 0;
 		for (const Group& group : groups)
 			if (group.depth == level)
 			{
 				count++;
+				whole.push_back({-1, {}, 0});
 				for (const Cluster& cluster : group.clusters)
 				{
 					clusters.push_back(&cluster);
+					whole.back().indices.insert(whole.back().indices.end(), cluster.indices.begin(), cluster.indices.end());
 					triangles += cluster.indices.size() / 3;
 					vertices += cluster.vertices;
 					final += group.bounds.error == FLT_MAX ? cluster.indices.size() / 3 : 0;
@@ -217,8 +220,12 @@ void statistics(const std::string& name, bool attributes)
 				if (group.bounds.error != FLT_MAX)
 					error = std::max(error, group.bounds.error);
 			}
-		printf("%5d  %6zu  %8zu  %9zu  %11.1f  %12.1f  %6.1f  %15zu  %g\n", level, count, clusters.size(), triangles,
-		    double(triangles) / clusters.size(), double(vertices) / clusters.size(), borderLength(mesh, clusters), final, error);
+		std::vector<const Cluster*> surfaces;
+		for (const Cluster& surface : whole)
+			surfaces.push_back(&surface);
+		printf("%5d  %6zu  %8zu  %9zu  %11.1f  %12.1f  %6.1f  %12.1f  %15zu  %g\n", level, count, clusters.size(), triangles,
+		    double(triangles) / clusters.size(), double(vertices) / clusters.size(), borderLength(mesh, clusters),
+		    borderLength(mesh, surfaces), final, error);
 	}
 
 	// Count the triangles drawn when the same error is allowed everywhere.
@@ -443,6 +450,73 @@ void meshletFixture(const std::string& folder)
 	printf("%zu meshlets, %zu points, %zu list entries, %zu triangles\n", rows.size() / 4, points.size() / 3, vertices.size(), triangles.size());
 }
 
+// Meshlets with the bytes that meshoptimizer compresses them to. The README
+// describes the packing.
+void codecFixture(const std::string& folder)
+{
+	std::vector<unsigned int> rows, vertices, triangles, stream;
+	auto add = [&](const std::vector<unsigned int>& list, const std::vector<unsigned char>& local)
+	{
+		size_t faces = local.size() / 3;
+		std::vector<unsigned char> bytes(meshopt_encodeMeshletBound(list.size(), faces));
+		bytes.resize(meshopt_encodeMeshlet(bytes.data(), bytes.size(), list.data(), list.size(), local.data(), faces));
+		if (bytes.empty())
+			fail("Expected an encoded meshlet");
+		for (size_t word : {vertices.size(), list.size(), triangles.size(), faces, stream.size(), bytes.size()})
+			rows.push_back(unsigned(word));
+		vertices.insert(vertices.end(), list.begin(), list.end());
+		for (size_t i = 0; i < faces; ++i)
+			triangles.push_back(local[3 * i] | local[3 * i + 1] << 8 | local[3 * i + 2] << 16);
+		bytes.resize((bytes.size() + 3) / 4 * 4);
+		for (size_t i = 0; i < bytes.size(); i += 4)
+			stream.push_back(bytes[i] | bytes[i + 1] << 8 | bytes[i + 2] << 16 | unsigned(bytes[i + 3]) << 24);
+	};
+
+	// Real meshlets, in the order that compresses well.
+	for (const char* name : {"hills", "torus", "cube", "strip"})
+	{
+		Mesh mesh = loadMesh(name);
+		std::vector<meshopt_Meshlet> meshlets(meshopt_buildMeshletsBound(mesh.indices.size(), 128, 42));
+		std::vector<unsigned int> list(mesh.indices.size());
+		std::vector<unsigned char> local(mesh.indices.size());
+		meshlets.resize(meshopt_buildMeshletsFlex(meshlets.data(), list.data(), local.data(), mesh.indices.data(), mesh.indices.size(),
+		    mesh.vertices[0].position, mesh.vertices.size(), sizeof(Vertex), 128, 42, 128, 0.f, 2.f));
+		for (const meshopt_Meshlet& m : meshlets)
+		{
+			unsigned int* v = &list[m.vertex_offset];
+			unsigned char* t = &local[m.triangle_offset];
+			meshopt_optimizeMeshletLevel(v, m.vertex_count, t, m.triangle_count, 1);
+			add({v, v + m.vertex_count}, {t, t + 3 * m.triangle_count});
+		}
+	}
+
+	// One triangle, one with equal corners, and every size of step up and down.
+	add({7, 8, 9}, {0, 1, 2});
+	add({0, 1, 2, 3}, {0, 0, 0, 3, 3, 3, 0, 1, 0});
+	std::vector<unsigned int> steps = {0x80000000u};
+	for (unsigned int size : {0u, 1u, 127u, 128u, 32767u, 32768u, 8388607u, 8388608u, 0x7fffffffu})
+		for (unsigned int k = 0; k < 6; ++k)
+			steps.push_back(steps.back() + (k % 2 ? size + 1 : 1 - size));
+	add(steps, {0, 1, 2, 2, 1, 3});
+	add(std::vector<unsigned int>(steps.begin(), steps.begin() + 17), {4, 2, 0});
+
+	// The largest meshlets, from no order at all to triangles that share edges.
+	unsigned int seed = 1;
+	auto random = [&]() { return (seed = seed * 1664525u + 1013904223u) >> 8; };
+	for (unsigned int range : {256u, 12u, 5u})
+	{
+		std::vector<unsigned int> list;
+		std::vector<unsigned char> local;
+		for (int i = 0; i < 256; ++i)
+			list.push_back(random() * 257u);
+		for (int i = 0; i < 3 * 256; ++i)
+			local.push_back((unsigned char)(random() % range));
+		add(list, local);
+	}
+	writeFixture(folder + "/codec.json", {{"rows", rows}, {"vertices", vertices}, {"triangles", triangles}, {"stream", stream}});
+	printf("%zu encoded meshlets, %zu list entries, %zu triangles, %zu words\n", rows.size() / 6, vertices.size(), triangles.size(), stream.size());
+}
+
 } // namespace
 
 // Times one level of meshlets on one thread, with the work that Pecania's builder
@@ -498,6 +572,7 @@ int main(int argc, char** argv)
 	{
 		simplifyFixture(argv[2]);
 		meshletFixture(argv[2]);
+		codecFixture(argv[2]);
 	}
 	else
 		fail("usage: reference statistics|geometry|time <mesh>...\n"

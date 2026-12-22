@@ -28,6 +28,7 @@ pub use field::{Extractor, FieldJob, FieldReport, FieldStatus, SampleGrid};
 pub use weld::{WeldBy, WeldReport, WeldStatus};
 mod flip;
 pub(crate) mod inspection;
+mod lod;
 mod meshlets;
 mod pair;
 mod positions;
@@ -53,6 +54,10 @@ pub use distance::{DistanceHit, DistanceJob, Region};
 pub use faces::{FaceGeometry, FaceReport};
 pub use flip::{FlipProgress, FlipReport};
 pub use inspection::{InspectionReport, InspectionStage, SurfaceTopology};
+pub use lod::{
+    HierarchyFault, MeshletGroup, MeshletGroupStatus, MeshletHierarchy, MeshletLodOptions,
+    MeshletNode,
+};
 pub use meshlets::{Meshlet, MeshletBounds, MeshletOptions, MeshletReport, MeshletStatus};
 pub use pair::{PairJob, PairReport, PairStatus};
 pub use positions::{PositionStamp, VertexReport};

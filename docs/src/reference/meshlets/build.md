@@ -180,7 +180,7 @@ public fn advance_chunk(
 
 Places up to `steps` more triangles of chunk `c`. Does nothing if the chunk is
 done or was refused. Pass the same buffers as to [`begin_chunk`]. `steps` must
-be the same on every lane. Needs two free scratch words per lane.
+be the same on every lane. Uses no scratch.
 
 ### `copy_chunk`
 

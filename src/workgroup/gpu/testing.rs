@@ -1,0 +1,189 @@
+//! Meshes, buffers and measurements that the meshlet tests share.
+use super::{MeshletInput, Runtime};
+use crate::workgroup::{Meshlet, MeshletBounds, MeshletOptions, MeshletReport};
+use std::collections::HashMap;
+use wgpu::{BufferUsages as Usage, util::DeviceExt};
+
+pub type Gpu = (wgpu::Device, wgpu::Queue);
+
+pub fn device() -> Gpu {
+    device_with(wgpu::Limits::default())
+}
+
+pub fn device_with(required_limits: wgpu::Limits) -> Gpu {
+    let adapter = pollster::block_on(
+        wgpu::Instance::default().request_adapter(&wgpu::RequestAdapterOptions::default()),
+    )
+    .unwrap();
+    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_limits,
+        ..Default::default()
+    }))
+    .unwrap()
+}
+
+pub fn upload<T: bytemuck::NoUninit>((device, _): &Gpu, rows: &[T]) -> wgpu::Buffer {
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        usage: Usage::STORAGE | Usage::COPY_SRC,
+        contents: bytemuck::cast_slice(rows),
+    })
+}
+
+/// Runs the recorded commands, then returns the bytes of each buffer.
+pub fn read<const N: usize>(
+    (device, queue): &Gpu,
+    mut encoder: wgpu::CommandEncoder,
+    buffers: [&wgpu::Buffer; N],
+) -> [Vec<u8>; N] {
+    let copies = buffers.map(|buffer| {
+        let copy = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: buffer.size(),
+            usage: Usage::COPY_DST | Usage::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_buffer_to_buffer(buffer, 0, &copy, 0, buffer.size());
+        copy
+    });
+    queue.submit([encoder.finish()]).unwrap();
+    for copy in &copies {
+        copy.map_async(wgpu::MapMode::Read, .., |result| result.unwrap());
+    }
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(60)),
+        })
+        .unwrap();
+    copies.map(|copy| copy.get_mapped_range(..).unwrap().to_vec())
+}
+
+pub struct Built {
+    pub report: MeshletReport,
+    pub meshlets: Vec<Meshlet>,
+    pub vertices: Vec<u32>,
+    pub triangles: Vec<u32>,
+    pub bounds: Vec<MeshletBounds>,
+}
+
+impl Built {
+    pub fn corners(&self, m: usize) -> impl Iterator<Item = [u32; 3]> + '_ {
+        let meshlet = self.meshlets[m];
+        let first = meshlet.first_triangle as usize;
+        self.triangles[first..first + meshlet.triangle_count as usize]
+            .iter()
+            .map(move |packed| {
+                [0, 8, 16].map(|shift| {
+                    let local = packed >> shift & 255;
+                    assert!(local < meshlet.vertex_count);
+                    self.vertices[(meshlet.first_vertex + local) as usize]
+                })
+            })
+    }
+}
+
+/// Builds one level of meshlets with default options.
+pub fn build(
+    gpu: &Gpu,
+    points: &[[f32; 4]],
+    list: &[[u32; 3]],
+    lanes: impl Into<Option<u32>>,
+) -> Built {
+    let options = MeshletOptions::default();
+    // A binding cannot be empty, even when no triangles are used.
+    let unused = [[u32::MAX; 3]];
+    let bound = if list.is_empty() { &unused } else { list };
+    let source = MeshletInput {
+        positions: &upload(gpu, points),
+        indices: &upload(gpu, bound),
+    };
+    let pass = Runtime::new(&gpu.0)
+        .build_meshlets_with_lanes(source, list.len() as u32, options, lanes.into())
+        .unwrap();
+    let mut encoder = gpu.0.create_command_encoder(&Default::default());
+    pass.encode(&mut encoder);
+    let outputs = [
+        pass.report(),
+        pass.meshlets(),
+        pass.vertices(),
+        pass.triangles(),
+        pass.bounds(),
+    ];
+    let [report, meshlets, vertices, triangles, bounds] = read(gpu, encoder, outputs);
+    let report = MeshletReport::from_bytes(&report).unwrap();
+    let mut built = Built {
+        report,
+        meshlets: bytemuck::pod_collect_to_vec(&meshlets),
+        vertices: bytemuck::pod_collect_to_vec(&vertices),
+        triangles: bytemuck::pod_collect_to_vec(&triangles),
+        bounds: bytemuck::pod_collect_to_vec(&bounds),
+    };
+    built.meshlets.truncate(report.meshlets as usize);
+    built.bounds.truncate(report.meshlets as usize);
+    built.vertices.truncate(report.vertices as usize);
+    built.triangles.truncate(report.triangles as usize);
+    built
+}
+
+/// The mesh `torus20k` in tools/meshopt_reference/meshes.h.
+pub fn torus() -> (Vec<[f32; 4]>, Vec<[u32; 3]>) {
+    const AROUND: u32 = 144;
+    const ACROSS: u32 = 72;
+    let (mut points, mut list) = (Vec::new(), Vec::new());
+    for i in 0..AROUND {
+        for j in 0..ACROSS {
+            let a = std::f32::consts::TAU * i as f32 / AROUND as f32;
+            let b = std::f32::consts::TAU * j as f32 / ACROSS as f32;
+            let wave = (9. * a).sin() * (5. * b).cos() + 0.3 * (41. * a + 23. * b).sin();
+            let r = 0.4 + 0.03 * wave;
+            let ring = 1. + r * b.cos();
+            points.push([ring * a.cos(), ring * a.sin(), r * b.sin(), 5.]);
+            let (p, q) = ((i + 1) % AROUND, (j + 1) % ACROSS);
+            let at = |i, j| i * ACROSS + j;
+            list.push([at(i, j), at(p, j), at(p, q)]);
+            list.push([at(i, j), at(p, q), at(i, q)]);
+        }
+    }
+    (points, list)
+}
+
+/// The same torus with a seam, where two different vertices are at each position.
+pub fn seamed_torus() -> (Vec<[f32; 4]>, Vec<[u32; 3]>) {
+    const RING: u32 = 72;
+    let (mut points, mut list) = torus();
+    let first = points.len() as u32;
+    points.extend_from_within(..RING as usize);
+    let last = list.len() - 2 * RING as usize;
+    for corner in list[last..].as_flattened_mut() {
+        if *corner < RING {
+            *corner += first;
+        }
+    }
+    (points, list)
+}
+
+pub fn distance(a: [f32; 4], b: [f32; 4]) -> f64 {
+    (0..3)
+        .map(|k| (f64::from(a[k]) - f64::from(b[k])).powi(2))
+        .sum::<f64>()
+        .sqrt()
+}
+
+/// Total length of the edges between two pieces of a surface. Each triangle comes
+/// with the number of its piece.
+pub fn border(points: &[[f32; 4]], triangles: impl Iterator<Item = ([u32; 3], usize)>) -> f64 {
+    let mut sides: HashMap<[u32; 2], (usize, bool)> = HashMap::new();
+    for (v, piece) in triangles {
+        for k in 0..3 {
+            let (a, b) = (v[k], v[(k + 1) % 3]);
+            let side = sides.entry([a.min(b), a.max(b)]).or_insert((piece, false));
+            side.1 |= side.0 != piece;
+        }
+    }
+    sides
+        .iter()
+        .filter(|(_, side)| side.1)
+        .map(|(edge, _)| distance(points[edge[0] as usize], points[edge[1] as usize]))
+        .sum()
+}

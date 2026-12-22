@@ -35,7 +35,7 @@ import package::meshlets::layout::{Meshlet, MESHLET_MAX_VERTICES, MESHLET_MAX_TR
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::{broadcast_u32, broadcast_vec4u};
-import nibe_gpu::collectives::reduce::{reduce_or_u32, reduce_argmin_u32, reduce_min_max_vec3f};
+import nibe_gpu::collectives::reduce::{reduce_or_u32, reduce_min_max_vec3f};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 
 /// Most triangles in one chunk.
@@ -281,13 +281,19 @@ public fn begin_chunk(
     }
     number_vertices(indices, words, t, job.first, corners, ctx);
 
-    // One lane adds the areas, so that rounding is the same for every lane count.
-    var area = 0.0;
-    for (var f = 0u; f < select(0u, triangles, ctx.index == 0u); f++) {
+    // Compute the areas together, but let one lane add them, so that rounding is the
+    // same for every lane count. The space for packed triangles is still free.
+    for (var f = ctx.index; f < triangles; f += WORKGROUP_SIZE) {
         let corner = job.first + 3u * f;
         let a = (*points)[(*indices)[corner]].xyz;
         let b = (*points)[(*indices)[corner + 1u]].xyz;
-        area += 0.5 * length(cross(b - a, (*points)[(*indices)[corner + 2u]].xyz - a));
+        let double = length(cross(b - a, (*points)[(*indices)[corner + 2u]].xyz - a));
+        (*words)[t.packed + f] = bitcast<u32>(0.5 * double);
+    }
+    storageBarrier();
+    var area = 0.0;
+    for (var f = 0u; f < select(0u, triangles, ctx.index == 0u); f++) {
+        area += bitcast<f32>((*words)[t.packed + f]);
     }
     // A meshlet is roughly a square patch of average triangles.
     let radius = 0.5 * sqrt(area / f32(max(triangles, 1u)) * f32(job.max_triangles));
@@ -350,7 +356,7 @@ fn starts_vertex(indices: EditWords, words: EditWords, t: Tables, first: u32, s:
 
 /// Places up to `steps` more triangles of chunk `c`. Does nothing if the chunk is
 /// done or was refused. Pass the same buffers as to [`begin_chunk`]. `steps` must
-/// be the same on every lane. Needs two free scratch words per lane.
+/// be the same on every lane. Uses no scratch.
 public fn advance_chunk(
     jobs: Jobs, words: EditWords, reports: Reports, c: u32, steps: u32, ctx: WorkgroupContext,
 ) {
@@ -360,32 +366,47 @@ public fn advance_chunk(
     let job = (*jobs)[c];
     let shape = broadcast_vec4u(vec4u(job.triangles, job.max_vertices, job.max_triangles, job.min_triangles), 0u, ctx);
 
-    // Make sure that every later choice can be made.
-    _ = reduce_argmin_u32(0u, 0u, ctx);
-    if scratch_max_missing(ctx) != 0u {
-        report_chunk(reports, c, ChunkReport(CHUNK_RESOURCE, 0u, 0u, 0u), ctx);
-        return;
-    }
     let t = tables_at(job.words, shape.x);
     var g = load_growth(words, t, ctx);
     for (var step = 0u; step < steps && g.placed < shape.x; step++) {
         let inside = g.placed - g.first_triangle;
         let middle = g.sum / f32(max(inside, 1u));
 
-        // Prefer a triangle that touches the meshlet, then the closest one.
-        var found = neighbor(words, t, g, middle, ctx);
-        var distant = false;
-        if found == INVALID {
-            let near = closest(words, t, shape.x, select(middle, g.origin, inside == 0u), ctx);
-            found = near.index;
-            distant = inside >= shape.w && job.split_distance > 0.0
-                && sqrt(bitcast<f32>(near.value)) > g.radius * job.split_distance;
+        // Prefer a triangle that touches the meshlet. Usually it fits, and then one
+        // lane places it at once, because each wait for all lanes takes time.
+        compete(neighbor(words, t, g, middle, ctx));
+        storageBarrier();
+        if ctx.index == 0u {
+            var next = Turn(Pick(winner().triangle, 0u, 0u, vec3f()), 0u);
+            if next.pick.triangle != INVALID {
+                next.pick = look_at(words, t, next.pick.triangle);
+                if g.vertices + next.pick.fresh <= shape.y && inside < shape.z {
+                    place(words, t, g, next.pick);
+                    next.placed = 1u;
+                }
+            }
+            turn = next;
         }
-        var pick = describe(words, t, found, ctx);
+        storageBarrier();
+        let taken = workgroupUniformLoad(&turn);
+        if taken.placed != 0u {
+            g = grown(g, taken.pick);
+            continue;
+        }
+
+        // Otherwise prefer the closest one.
+        var pick = taken.pick;
+        var distant = false;
+        if pick.triangle == INVALID {
+            let near = closest(words, t, shape.x, select(middle, g.origin, inside == 0u), ctx);
+            pick = describe(words, t, near.triangle, ctx);
+            distant = inside >= shape.w && job.split_distance > 0.0
+                && sqrt(bitcast<f32>(near.key)) > g.radius * job.split_distance;
+        }
         if distant || g.vertices + pick.fresh > shape.y || inside >= shape.z {
             // Continue from a better place. That triangle may still fit.
             let seed = next_seed(words, t, shape.x, g.origin, ctx);
-            pick = describe(words, t, select(seed, found, seed == INVALID), ctx);
+            pick = describe(words, t, select(seed, pick.triangle, seed == INVALID), ctx);
             if distant || g.vertices + pick.fresh > shape.y || inside >= shape.z {
                 close_meshlet(words, t, g, ctx);
                 g = Growth(
@@ -396,11 +417,11 @@ public fn advance_chunk(
                 pick = describe(words, t, pick.triangle, ctx);
             }
         }
-        place(words, t, g, pick, ctx);
-        g.placed++;
-        g.vertices += pick.fresh;
-        g.wide += pick.wide;
-        g.sum += pick.center;
+        // Other lanes may have just read what this overwrites.
+        storageBarrier();
+        if ctx.index == 0u { place(words, t, g, pick); }
+        storageBarrier();
+        g = grown(g, pick);
     }
 
     if g.placed == shape.x {
@@ -410,6 +431,16 @@ public fn advance_chunk(
         save_growth(words, t, g, ctx);
         report_chunk(reports, c, ChunkReport(CHUNK_ACTIVE, 0u, 0u, g.placed), ctx);
     }
+}
+
+// The meshlet after it gains a triangle.
+fn grown(before: Growth, pick: Pick) -> Growth {
+    var g = before;
+    g.placed++;
+    g.vertices += pick.fresh;
+    g.wide += pick.wide;
+    g.sum += pick.center;
+    return g;
 }
 
 fn center_of(words: EditWords, t: Tables, f: u32) -> vec3f {
@@ -432,8 +463,39 @@ fn better(best: Choice, key: u32, f: u32) -> Choice {
     return best;
 }
 
-// Collective. The best triangle that shares a vertex with the meshlet.
-fn neighbor(words: EditWords, t: Tables, g: Growth, middle: vec3f, ctx: WorkgroupContext) -> u32 {
+// The best choice of all lanes. Keys and triangles are stored with every bit
+// flipped, so that zero stands for `INVALID` and the largest value wins. Both are
+// zero between two competitions.
+var<workgroup> top_key: atomic<u32>;
+var<workgroup> top_triangle: atomic<u32>;
+var<workgroup> elected: Choice;
+
+// Collective. Finds the lowest key, and the lowest triangle with that key. One lane
+// must call `winner` before the next competition. Two atomic variables need fewer
+// waits than a reduction that combines pairs of lanes.
+fn compete(mine: Choice) {
+    atomicMax(&top_key, ~mine.key);
+    workgroupBarrier();
+    if atomicLoad(&top_key) == ~mine.key { atomicMax(&top_triangle, ~mine.triangle); }
+    workgroupBarrier();
+}
+
+fn winner() -> Choice {
+    let best = Choice(~atomicLoad(&top_key), ~atomicLoad(&top_triangle));
+    atomicStore(&top_key, 0u);
+    atomicStore(&top_triangle, 0u);
+    return best;
+}
+
+// Collective. Returns the winner to every lane.
+fn elect(mine: Choice, ctx: WorkgroupContext) -> Choice {
+    compete(mine);
+    if ctx.index == 0u { elected = winner(); }
+    return workgroupUniformLoad(&elected);
+}
+
+// This lane's best triangle that shares a vertex with the meshlet.
+fn neighbor(words: EditWords, t: Tables, g: Growth, middle: vec3f, ctx: WorkgroupContext) -> Choice {
     var best = Choice(INVALID, INVALID);
     for (var i = ctx.index; i < g.vertices; i += WORKGROUP_SIZE) {
         let v = (*words)[t.list + g.first_vertex + i];
@@ -447,7 +509,7 @@ fn neighbor(words: EditWords, t: Tables, g: Growth, middle: vec3f, ctx: Workgrou
         let live = (*words)[t.live + v];
         if live > WIDE_FAN { best = scan_fan(words, t, v, live, ctx.index, WORKGROUP_SIZE, middle, best); }
     }
-    return reduce_argmin_u32(best.key, best.triangle, ctx).index;
+    return best;
 }
 
 // The best of `prior` and the triangles at every `stride`th corner of the vertex,
@@ -456,14 +518,42 @@ fn scan_fan(
     words: EditWords, t: Tables, v: u32, live: u32, begin: u32, stride: u32, middle: vec3f, prior: Choice,
 ) -> Choice {
     var best = prior;
-    let first = (*words)[t.fan_first + v];
-    for (var i = begin; i < live; i += stride) {
-        let f = (*words)[t.fan + first + i] / 3u;
+    if begin >= live { return best; }
+    let first = t.fan + (*words)[t.fan_first + v];
+
+    // Each step needs the result of the one before, and waiting for storage takes
+    // most of the time. Taking four triangles through the steps together waits
+    // about a quarter as often.
+    for (var i = begin; i < live; i += 4u * stride) {
+        // Past the end, take the last triangle again. That changes nothing.
+        let f = four(words, first + min(vec4u(i) + vec4u(0u, 1u, 2u, 3u) * stride, vec4u(live - 1u))) / 3u;
+        let corner = t.corner + 3u * f;
+        let a = four(words, corner);
+        let b = four(words, corner + 1u);
+        let c = four(words, corner + 2u);
+        let center = t.center + 3u * f;
+        let x = bitcast<vec4f>(four(words, center)) - middle.x;
+        let y = bitcast<vec4f>(four(words, center + 1u)) - middle.y;
+        let z = bitcast<vec4f>(four(words, center + 2u)) - middle.z;
+        let ranks = priority(
+            four(words, t.live + a), four(words, t.live + b), four(words, t.live + c),
+            four(words, t.slot + a), four(words, t.slot + b), four(words, t.slot + c),
+        );
         // Rank by priority, then by distance with its last two bits dropped.
-        let squared = bitcast<u32>(squared_distance(center_of(words, t, f), middle));
-        best = better(best, (priority(words, t, f) << 29u) | (squared >> 2u), f);
+        let keys = (ranks << vec4u(29u)) | (bitcast<vec4u>(x * x + y * y + z * z) >> vec4u(2u));
+        best = better(better(best, keys.x, f.x), keys.y, f.y);
+        best = better(better(best, keys.z, f.z), keys.w, f.w);
     }
     return best;
+}
+
+fn four(words: EditWords, at: vec4u) -> vec4u {
+    return vec4u((*words)[at.x], (*words)[at.y], (*words)[at.z], (*words)[at.w]);
+}
+
+fn corners_of(words: EditWords, t: Tables, f: u32) -> vec3u {
+    let at = t.corner + 3u * f;
+    return vec3u((*words)[at], (*words)[at + 1u], (*words)[at + 2u]);
 }
 
 fn is_placed(words: EditWords, t: Tables, f: u32) -> bool {
@@ -472,37 +562,27 @@ fn is_placed(words: EditWords, t: Tables, f: u32) -> bool {
 
 // Lower is better. Triangles that add no vertices come first. Next come those
 // that would be expensive to leave behind, because few others use their vertices.
-fn priority(words: EditWords, t: Tables, f: u32) -> u32 {
-    var fresh = 0u;
-    var last = 0u;
-    var pairs = 0u;
-    for (var k = 0u; k < 3u; k++) {
-        let v = (*words)[t.corner + 3u * f + k];
-        let live = (*words)[t.live + v];
-        fresh += u32((*words)[t.slot + v] >= SEEN);
-        last += u32(live == 1u);
-        pairs += u32(live == 2u);
-    }
-    if fresh == 0u { return 0u; }
-    if last != 0u { return 1u; }
-    return select(2u, 1u, pairs >= 2u) + fresh;
+// Takes four triangles at once. Each argument holds one table entry of one corner.
+fn priority(live_a: vec4u, live_b: vec4u, live_c: vec4u, slot_a: vec4u, slot_b: vec4u, slot_c: vec4u) -> vec4u {
+    let seen = vec4u(SEEN);
+    let fresh = vec4u(slot_a >= seen) + vec4u(slot_b >= seen) + vec4u(slot_c >= seen);
+    let two = vec4u(2u);
+    let pairs = vec4u(live_a == two) + vec4u(live_b == two) + vec4u(live_c == two);
+    let one = vec4u(1u);
+    let last = (live_a == one) | (live_b == one) | (live_c == one);
+    let ranks = select(select(two, one, pairs >= two) + fresh, one, last);
+    return select(ranks, vec4u(0u), fresh == vec4u(0u));
 }
 
-struct Nearest {
-    index: u32,
-    // Bits of the squared distance.
-    value: u32,
-}
-
-// Collective. The unplaced triangle whose center is closest to `point`.
-fn closest(words: EditWords, t: Tables, triangles: u32, point: vec3f, ctx: WorkgroupContext) -> Nearest {
+// Collective. The unplaced triangle whose center is closest to `point`. The key
+// holds the bits of the squared distance.
+fn closest(words: EditWords, t: Tables, triangles: u32, point: vec3f, ctx: WorkgroupContext) -> Choice {
     var best = Choice(INVALID, INVALID);
     for (var f = ctx.index; f < triangles; f += WORKGROUP_SIZE) {
         if is_placed(words, t, f) { continue; }
         best = better(best, bitcast<u32>(squared_distance(center_of(words, t, f), point)), f);
     }
-    let r = reduce_argmin_u32(best.key, best.triangle, ctx);
-    return Nearest(r.index, r.value);
+    return elect(best, ctx);
 }
 
 // Collective. Where to continue when the best neighbor does not fit: beside the
@@ -524,10 +604,10 @@ fn next_seed(words: EditWords, t: Tables, triangles: u32, origin: vec3f, ctx: Wo
         let squared = bitcast<u32>(squared_distance(center_of(words, t, f), origin));
         best = better(best, (min(live, 254u) << 24u) | (squared >> 7u), f);
     }
-    return reduce_argmin_u32(best.key, best.triangle, ctx).index;
+    return elect(best, ctx).triangle;
 }
 
-// A triangle to place, the same on every lane.
+// A triangle to place.
 struct Pick {
     triangle: u32,
     // Different vertices that it adds to the meshlet, and how many have wide fans.
@@ -536,17 +616,27 @@ struct Pick {
     center: vec3f,
 }
 
+struct Turn {
+    pick: Pick,
+    // One if lane 0 already placed it.
+    placed: u32,
+}
+
+var<workgroup> turn: Turn;
+
+// Collective. Gives every lane the same description of the triangle.
 fn describe(words: EditWords, t: Tables, f: u32, ctx: WorkgroupContext) -> Pick {
-    let a = (*words)[t.corner + 3u * f];
-    let b = (*words)[t.corner + 3u * f + 1u];
-    let c = (*words)[t.corner + 3u * f + 2u];
-    let slots = vec3u((*words)[t.slot + a], (*words)[t.slot + b], (*words)[t.slot + c]);
-    let live = vec3u((*words)[t.live + a], (*words)[t.live + b], (*words)[t.live + c]);
-    let fresh = (slots >= vec3u(SEEN)) & vec3<bool>(true, b != a, c != a && c != b);
+    if ctx.index == 0u { turn = Turn(look_at(words, t, f), 0u); }
+    return workgroupUniformLoad(&turn).pick;
+}
+
+fn look_at(words: EditWords, t: Tables, f: u32) -> Pick {
+    let v = corners_of(words, t, f);
+    let slots = vec3u((*words)[t.slot + v.x], (*words)[t.slot + v.y], (*words)[t.slot + v.z]);
+    let live = vec3u((*words)[t.live + v.x], (*words)[t.live + v.y], (*words)[t.live + v.z]);
+    let fresh = (slots >= vec3u(SEEN)) & vec3<bool>(true, v.y != v.x, v.z != v.x && v.z != v.y);
     let wide = fresh & (live > vec3u(WIDE_FAN));
-    let counts = dot(vec3u(fresh), vec3u(1u)) | (dot(vec3u(wide), vec3u(1u)) << 2u);
-    let row = broadcast_vec4u(vec4u(counts, bitcast<vec3u>(center_of(words, t, f))), 0u, ctx);
-    return Pick(f, row.x & 3u, row.x >> 2u, bitcast<vec3f>(row.yzw));
+    return Pick(f, dot(vec3u(fresh), vec3u(1u)), dot(vec3u(wide), vec3u(1u)), center_of(words, t, f));
 }
 
 // Collective. Records the meshlet and frees its vertices for the next one.
@@ -566,40 +656,36 @@ fn close_meshlet(words: EditWords, t: Tables, g: Growth, ctx: WorkgroupContext) 
     storageBarrier();
 }
 
-// Collective. Adds the triangle to the meshlet and takes it out of the fans.
-fn place(words: EditWords, t: Tables, g: Growth, pick: Pick, ctx: WorkgroupContext) {
-    // Other lanes may have just read what this overwrites.
-    storageBarrier();
-    if ctx.index == 0u {
-        var count = g.vertices;
-        var wide = g.wide;
-        var packed = 0u;
-        for (var k = 0u; k < 3u; k++) {
-            let corner = 3u * pick.triangle + k;
-            let v = (*words)[t.corner + corner];
-            let live = (*words)[t.live + v];
-            if (*words)[t.slot + v] >= SEEN {
-                (*words)[t.slot + v] = count;
-                (*words)[t.list + g.first_vertex + count] = v;
-                count++;
-                if live > WIDE_FAN {
-                    (*words)[t.wide + wide] = v;
-                    wide++;
-                }
+// Adds the triangle to the meshlet and takes it out of the fans. Only one lane may
+// call this, while no other lane uses the tables.
+fn place(words: EditWords, t: Tables, g: Growth, pick: Pick) {
+    var count = g.vertices;
+    var wide = g.wide;
+    var packed = 0u;
+    for (var k = 0u; k < 3u; k++) {
+        let corner = 3u * pick.triangle + k;
+        let v = (*words)[t.corner + corner];
+        let live = (*words)[t.live + v];
+        if (*words)[t.slot + v] >= SEEN {
+            (*words)[t.slot + v] = count;
+            (*words)[t.list + g.first_vertex + count] = v;
+            count++;
+            if live > WIDE_FAN {
+                (*words)[t.wide + wide] = v;
+                wide++;
             }
-            packed |= (*words)[t.slot + v] << (8u * k);
-
-            // Fill the gap in the fan with its last corner.
-            let gap = (*words)[t.position + corner];
-            let moved = (*words)[t.fan + (*words)[t.fan_first + v] + live - 1u];
-            (*words)[t.fan + gap] = moved;
-            (*words)[t.position + moved] = gap;
-            (*words)[t.position + corner] = INVALID;
-            (*words)[t.live + v] = live - 1u;
         }
-        (*words)[t.packed + g.placed] = packed;
+        packed |= (*words)[t.slot + v] << (8u * k);
+
+        // Fill the gap in the fan with its last corner.
+        let gap = (*words)[t.position + corner];
+        let moved = (*words)[t.fan + (*words)[t.fan_first + v] + live - 1u];
+        (*words)[t.fan + gap] = moved;
+        (*words)[t.position + moved] = gap;
+        (*words)[t.position + corner] = INVALID;
+        (*words)[t.live + v] = live - 1u;
     }
-    storageBarrier();
+    (*words)[t.packed + g.placed] = packed;
 }
 
 /// Copies the finished meshlets of chunk `c` to their final place. `first` holds

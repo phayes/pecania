@@ -86,10 +86,9 @@ impl Runtime {
                 claims as u32,
                 0,
             ]);
-            words += STATE_WORDS
-                + WORDS_PER_CORNER * u64::from(job.index_count)
-                + WORDS_PER_VERTEX * u64::from(vertices);
-            claims += CLAIMS_PER_VERTEX * u64::from(vertices);
+            let (more_words, more_claims) = job_words(job);
+            words += more_words;
+            claims += more_claims;
         }
         let limit = super::storage_limit(&device.limits());
         super::require("simplification words", 4 * words, limit)?;
@@ -142,6 +141,16 @@ impl Runtime {
             rounds: max_rounds,
         })
     }
+}
+
+/// The temporary words and atomic words that a job needs.
+pub(super) fn job_words(job: &SimplificationJob) -> (u64, u64) {
+    let vertices = u64::from(job.vertices.min(job.index_count));
+    let corners = u64::from(job.index_count);
+    (
+        STATE_WORDS + WORDS_PER_CORNER * corners + WORDS_PER_VERTEX * vertices,
+        CLAIMS_PER_VERTEX * vertices,
+    )
 }
 
 fn check_ranges(jobs: &[SimplificationJob], indices: u64) -> Result<(), SetupError> {
