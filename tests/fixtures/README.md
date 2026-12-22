@@ -12,6 +12,8 @@ These are raw u32 words for Niffer. Float values and negative integers retain th
 | cuts.json | flat_cuts.rs and support/cut_reference.rs | 135 sampled intersections covering zero through six vertices, including the narrow-grid regressions. Seven vec4 words per job encode both triangles, units and twice the vertex count plus the coplanar flag. Two vec4 words per hit encode a reduced rational point, rounded coordinates and feature masks. |
 | projection.json | flat_projection.rs and support/closest.rs | 353 sampled single-triangle hits. Each row has nine corner values, the query point, the expected point, squared distance, barycentric weights, scale and tolerance. The reference used f64 before rounding. |
 
+turns.json comes from Python integers, which have no size limit. It holds 524 triples of rational points for `projected_turn`: random ones of up to 126 bits, points on one line, the same points moved by the smallest step, and the largest allowed values. Each case has 49 words: x, y, z and the denominator of three points, four words per number with the lowest first, then the expected turn plus one for axes 0, 1 and 2, two bits each.
+
 Three fixtures come from meshoptimizer instead. Rebuild them with the [reference tool](../../tools/meshopt_reference/README.md), which also defines the meshes.
 
 | File | Coverage and packing |

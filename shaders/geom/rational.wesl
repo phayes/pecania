@@ -258,8 +258,15 @@ fn carry(c: bool) -> U128 {
 }
 
 fn minor(a: RationalPoint, b: RationalPoint, i: u32, j: u32) -> Product {
-    let p = signed_product(a.xyz[i],b.xyz[j]);
-    let q = signed_product(a.xyz[j],b.xyz[i]);
+    // A loop keeps one copy of the long multiplication in the compiled shader.
+    var products: array<Product,2>;
+    for (var k = 0u; k < 2u; k++) {
+        let first = select(i,j,k == 1u);
+        let second = select(j,i,k == 1u);
+        products[k] = signed_product(a.xyz[first],b.xyz[second]);
+    }
+    let p = products[0];
+    let q = products[1];
     let borrow = carry(cmp_u128(p.low,q.low) < 0i);
     return Product(sub_u128(p.low,q.low),sub_u128(sub_u128(p.high,q.high),borrow));
 }
@@ -272,8 +279,11 @@ struct I384 {
 
 // Multiply a signed minor by the positive opposite denominator.
 fn term(p: Product, d: I128) -> I384 {
-    let x = product(p.low.words,d.words);
-    let y = product(p.high.words,d.words);
+    let halves = array(p.low.words,p.high.words);
+    var products: array<Product,2>;
+    for (var k = 0u; k < 2u; k++) { products[k] = product(halves[k],d.words); }
+    let x = products[0];
+    let y = products[1];
     let mid = add_u128(x.high,y.low);
     var high = add_u128(y.high,carry(cmp_u128(mid,x.high) < 0i));
     if (p.high.words.w >> 31u) != 0u { high = sub_u128(high,U128(d.words)); }
@@ -293,10 +303,14 @@ fn sum(a: I384, b: I384) -> I384 {
 public fn projected_turn(a: RationalPoint, b: RationalPoint, c: RationalPoint, axis: u32) -> i32 {
     let i = (axis+1u)%3u;
     let j = (axis+2u)%3u;
-    let x = term(minor(a,b,i,j),c.d);
-    let y = term(minor(b,c,i,j),a.d);
-    let z = term(minor(c,a,i,j),b.d);
-    let r = sum(sum(x,y),z);
+    // Add the terms of ab, bc and ca, each times the third point's denominator.
+    let points = array(a,b,c);
+    var r: I384;
+    for (var k = 0u; k < 3u; k++) {
+        let next = (k+1u)%3u;
+        let last = (k+2u)%3u;
+        r = sum(r,term(minor(points[k],points[next],i,j),points[last].d));
+    }
     if (r.h.words.w >> 31u) != 0u { return -1i; }
     return i32(any((r.l.words | r.m.words | r.h.words) != vec4u()));
 }
