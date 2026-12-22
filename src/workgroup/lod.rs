@@ -10,14 +10,19 @@ pub struct MeshletLodOptions {
     /// up a third larger. Larger groups simplify better, but a renderer switches
     /// detail for a whole group at once.
     pub group_size: u32,
+    /// Where a group cannot be simplified otherwise, allow edits that break seams.
+    /// Attributes such as UV coordinates can jump or stretch there, but no gaps open.
+    /// Turn this off, or protect some of the vertices, if that would show.
+    pub permissive: bool,
 }
 
 impl Default for MeshletLodOptions {
-    /// Default meshlets in groups of about 16.
+    /// Default meshlets in groups of about 16, with permissive edits where needed.
     fn default() -> Self {
         Self {
             meshlets: MeshletOptions::default(),
             group_size: 16,
+            permissive: true,
         }
     }
 }
@@ -57,7 +62,8 @@ pub struct MeshletGroup {
     /// and the spheres of all finer groups they were made from.
     pub sphere: [f32; 4],
     /// Estimated distance between the original surface and the meshlets that
-    /// replace this group. `f32::MAX` if nothing replaces it.
+    /// replace this group. It is larger where attributes changed, and `f32::MAX` if
+    /// nothing replaces the group.
     pub error: f32,
     /// First of its meshlets, which follow each other.
     pub first_meshlet: u32,

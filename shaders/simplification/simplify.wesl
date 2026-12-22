@@ -5,7 +5,10 @@
 //! One workgroup handles one job. The input does not need to be a clean mesh.
 //! Open borders, seams, repeated triangles and edges shared by many triangles
 //! are all accepted. Where the surface is too irregular to edit, its vertices
-//! stay in place.
+//! stay in place, unless the job has the option [`SIMPLIFY_PERMISSIVE`].
+//!
+//! Give a job attributes, such as normals, to also keep the shading. Without them,
+//! only the shape counts, and shading can change a lot where the shape hardly does.
 //!
 //! ### Run a job
 //!
@@ -37,16 +40,20 @@ import package::mesh::layout::{ClaimWords, EditWords, INVALID};
 import package::edit::order::{edit_keys, set_edit_key, sort_edits, edit_item, EditOrder};
 import package::geom::triangle_frame::point_supported;
 import package::simplification::quadric::{
-    Quadric, quadric_add, quadric_error, triangle_quadric, edge_quadric, point_quadric,
+    Quadric, QUADRIC_WORDS, quadric_add, quadric_error, quadric_sum, triangle_quadric, edge_quadric,
+    point_quadric,
+};
+import package::simplification::attributes::{
+    attribute_error, attribute_gradient, attribute_term, gradient_quadric,
 };
 import package::simplification::kinds::{
-    KIND_MANIFOLD, KIND_BORDER, KIND_SEAM, KIND_LOCKED,
-    kind_can_collapse, kind_has_opposite, open_edges, classify_place,
+    KIND_MANIFOLD, KIND_BORDER, KIND_SEAM, KIND_COMPLEX, KIND_FRINGE, KIND_LOCKED,
+    kind_can_collapse, kind_has_opposite, kind_is_loose, open_edges, classify_place, loose_kind, loose_target,
 };
 import package::simplification::internal::workspace::{
-    Workspace, workspace_words, workspace_claims, workspace_at, next_corner, previous_corner,
-    place_of, corner_place, point_at, set_point, place_quadric, set_place_quadric, lane_block,
-    rebuild_fans, drop_collapsed,
+    Workspace, workspace_words, workspace_claims, workspace_at, shading_words, next_corner, previous_corner,
+    place_of, corner_place, point_at, set_point, place_quadric, set_place_quadric, load_quadric, store_quadric,
+    lane_block, rebuild_fans, drop_collapsed,
 };
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
@@ -73,8 +80,15 @@ public struct SimplifyJob {
     words: u32,
     /// First atomic word reserved for this job.
     claims: u32,
-    /// Ignored.
-    padding: u32,
+    /// Zero, or [`SIMPLIFY_PERMISSIVE`].
+    options: u32,
+    /// How many attributes each vertex has, at most [`SIMPLIFY_ATTRIBUTES`]. With
+    /// zero, only the shape counts.
+    attributes: u32,
+    /// How much each attribute matters. With a weight of 1, changing the attribute
+    /// by 1 over some distance is as bad as moving the surface by that distance. A
+    /// good weight for each part of a normal is 0.5.
+    weights: array<f32, SIMPLIFY_ATTRIBUTES>,
 }
 
 /// The outcome of one job.
@@ -83,7 +97,8 @@ public struct SimplifyReport {
     status: u32,
     /// Triangles left. Their indices start at the first entry of the job.
     triangles: u32,
-    /// Largest distance error of any edit, in the units of the positions.
+    /// Largest error of any edit, as a distance in the units of the positions.
+    /// Includes the error of the attributes.
     error: f32,
     /// Rounds used.
     rounds: u32,
@@ -97,15 +112,28 @@ public const SIMPLIFY_REACHED = 2u;
 public const SIMPLIFY_CONSTRAINED = 3u;
 /// Ran out of rounds above the goal. The result is still usable.
 public const SIMPLIFY_BUDGET = 4u;
-/// Refused an index out of range, a position that is not finite or exceeds 2^30
-/// in magnitude, a negative error limit, or an incomplete triangle.
+/// Refused an index out of range, a position or weighted attribute that is not
+/// finite or exceeds 2^30 in magnitude, a missing attribute, a negative error limit,
+/// or an incomplete triangle.
 public const SIMPLIFY_BAD_INPUT = 5u;
-/// Refused because the job has more than 2^22 indices, `vertices` is lower than the
-/// number it uses or higher than `corners`, or a buffer was too small.
+/// Refused because the job has more than 2^22 indices or too many attributes per
+/// vertex, `vertices` is lower than the number it uses or higher than `corners`, or a
+/// buffer was too small.
 public const SIMPLIFY_RESOURCE = 6u;
 
-/// In the second word of a vertex tag, keeps that vertex in place.
+/// In the second word of a vertex tag, keeps that vertex in place. It can still
+/// disappear together with every triangle that uses it, for example when a small
+/// separate piece collapses.
 public const VERTEX_LOCKED = 1u;
+/// In the second word of a vertex tag, keeps a permissive job from breaking the
+/// seams at its position. Other jobs never break seams.
+public const VERTEX_PROTECTED = 2u;
+
+/// In the options of a job, also simplifies where the surface is irregular or
+/// several seams meet. Attributes can jump or stretch there, but no gaps open.
+public const SIMPLIFY_PERMISSIVE = 1u;
+/// Most attributes per vertex.
+public const SIMPLIFY_ATTRIBUTES = 16u;
 
 const MAX_CORNERS = 4194304u;
 const BORDER_WEIGHT = 10.0;
@@ -113,6 +141,9 @@ const BORDER_WEIGHT = 10.0;
 const SEAM_WEIGHT = 0.5;
 // Large enough to guide edits on flat areas, too small to affect the error.
 const POINT_WEIGHT = 1e-7;
+const MAX_ATTRIBUTE = 1073741824.0;
+// The rounding error of a triangle's height, 2^-22 of the size of the surface.
+const THINNEST = 0.0000002384185791015625;
 const MAX_COST = 1e30;
 // A smaller surface cannot be scaled to unit size, so none of it moves.
 const MIN_EXTENT = 1e-30;
@@ -130,13 +161,15 @@ const REMOVED = 1u;
 const KEPT = 2u;
 
 alias Points = ptr<storage, array<vec4f>, read>;
+alias Values = ptr<storage, array<f32>, read>;
 alias Tags = ptr<storage, array<vec2u>, read>;
 alias Jobs = ptr<storage, array<SimplifyJob>, read>;
 alias Reports = ptr<storage, array<SimplifyReport>, read_write>;
 
-/// Returns the ordinary words a job needs for its `corners` and `vertices`.
-public fn simplify_words(corners: u32, vertices: u32) -> u32 {
-    return workspace_words(corners, vertices);
+/// Returns the ordinary words a job needs for its `corners`, `vertices` and
+/// `attributes`.
+public fn simplify_words(corners: u32, vertices: u32, attributes: u32) -> u32 {
+    return workspace_words(corners, vertices, attributes);
 }
 
 /// Returns the atomic words a job needs for its `vertices`.
@@ -160,7 +193,7 @@ fn load_state(words: EditWords, w: Workspace, ctx: WorkgroupContext) -> State {
 }
 
 fn job_workspace(job: SimplifyJob) -> Workspace {
-    return workspace_at(job.words, job.claims, job.corners, job.vertices);
+    return workspace_at(job.words, job.claims, job.corners, job.vertices, job.attributes);
 }
 
 fn range_fits(first: u32, count: u32, length: u32) -> bool {
@@ -170,25 +203,33 @@ fn range_fits(first: u32, count: u32, length: u32) -> bool {
 /// Starts job `m`. Each vertex has one row in `points`, whose fourth component
 /// is ignored, and one in `tags`. The first word of a tag names the position:
 /// give two vertices the same number exactly when their positions are equal.
-/// The second word is zero or [`VERTEX_LOCKED`]. A lock on one vertex holds every
-/// vertex at that position in the same job. Another job does not see it unless
-/// one of its own vertices has the lock.
+/// The second word is a sum of [`VERTEX_LOCKED`] and [`VERTEX_PROTECTED`], or zero.
+/// Each of them also applies to every other vertex at that position in the same job.
+/// Another job does not see it unless one of its own vertices has it.
+///
+/// `values` holds the attributes of all vertices, those of one vertex after each
+/// other. It is not used by a job without attributes. Vertices at one position can
+/// have different attributes. A value with weight zero is ignored. Values times
+/// their weights should differ by less than about 100 within a job, because larger
+/// differences make the attribute error inaccurate.
 ///
 /// Positions are scaled to the size of the job, so shapes about a million times
-/// smaller than the whole surface are not resolved well.
+/// smaller than the whole surface are not resolved well. If a triangle is thinner than
+/// about a four-millionth of that size, its corners only move where it disappears.
 ///
 /// Reads `indices` and leaves them unchanged. A refused job reports
 /// `SIMPLIFY_BAD_INPUT` or `SIMPLIFY_RESOURCE`, and later calls ignore it.
 /// Needs four free scratch words per lane.
 public fn begin_simplify(
-    jobs: Jobs, points: Points, tags: Tags, indices: EditWords, words: EditWords,
+    jobs: Jobs, points: Points, tags: Tags, values: Values, indices: EditWords, words: EditWords,
     claims: ClaimWords, reports: Reports, m: u32, ctx: WorkgroupContext,
 ) {
     if m >= arrayLength(jobs) || m >= arrayLength(reports) { return; }
     let job = (*jobs)[m];
     let sized = job.corners <= MAX_CORNERS && job.vertices <= job.corners
+        && job.attributes <= SIMPLIFY_ATTRIBUTES
         && range_fits(job.first, job.corners, arrayLength(indices))
-        && range_fits(job.words, simplify_words(job.corners, job.vertices), arrayLength(words))
+        && range_fits(job.words, simplify_words(job.corners, job.vertices, job.attributes), arrayLength(words))
         && range_fits(job.claims, simplify_claims(job.vertices), arrayLength(claims));
     let shape = broadcast_vec4u(vec4u(u32(sized), job.corners, job.goal, job.vertices), 0u, ctx);
     if shape.x == 0u {
@@ -196,6 +237,7 @@ public fn begin_simplify(
         return;
     }
     let corners = shape.y;
+    let attributes = broadcast_u32(job.attributes, 0u, ctx);
 
     // Check the input before using any index as an address.
     var bad = u32(corners % 3u != 0u || !(job.max_error >= 0.0));
@@ -208,7 +250,7 @@ public fn begin_simplify(
             continue;
         }
         let p = (*points)[v].xyz;
-        if !point_supported(p) {
+        if !point_supported(p) || !attributes_supported(values, job, v) {
             bad = 1u;
             continue;
         }
@@ -242,12 +284,14 @@ public fn begin_simplify(
     }
     storageBarrier();
 
-    find_kinds(tags, words, w, sizes, !usable, ctx);
+    find_kinds(tags, words, w, sizes, !usable, (job.options & SIMPLIFY_PERMISSIVE) != 0u, ctx);
     for (var p = ctx.index; p < sizes.y; p += WORKGROUP_SIZE) {
         set_place_quadric(words, w, p, initial_quadric(words, w, p));
     }
     storageBarrier();
+    begin_shading(values, words, w, job, sizes.x, attributes, ctx);
 
+    // The fans are in a fixed order until this call.
     let kept = drop_collapsed(words, w, corners, ctx);
     if ctx.index == 0u {
         (*words)[w.state] = kept;
@@ -320,7 +364,10 @@ fn starts(tags: Tags, indices: EditWords, words: EditWords, order: EditOrder, fi
     return vec2u(u32(a != b), u32((*tags)[a].x != (*tags)[b].x));
 }
 
-fn find_kinds(tags: Tags, words: EditWords, w: Workspace, sizes: vec2u, lock_all: bool, ctx: WorkgroupContext) {
+fn find_kinds(
+    tags: Tags, words: EditWords, w: Workspace, sizes: vec2u, lock_all: bool, permissive: bool,
+    ctx: WorkgroupContext,
+) {
     for (var v = ctx.index; v < sizes.x; v += WORKGROUP_SIZE) {
         let open = open_edges(words, w, v);
         (*words)[w.next + v] = open.x;
@@ -329,12 +376,101 @@ fn find_kinds(tags: Tags, words: EditWords, w: Workspace, sizes: vec2u, lock_all
     storageBarrier();
     for (var p = ctx.index; p < sizes.y; p += WORKGROUP_SIZE) {
         var kind = classify_place(words, w, p);
+        var tag = 0u;
         for (var v = (*words)[w.wedge_first + p]; v < (*words)[w.wedge_first + p + 1u]; v++) {
-            if ((*tags)[(*words)[w.source + v]].y & VERTEX_LOCKED) != 0u { kind = KIND_LOCKED; }
+            tag |= (*tags)[(*words)[w.source + v]].y;
         }
+        let loose = permissive && (tag & VERTEX_PROTECTED) == 0u;
+        if loose && (kind == KIND_SEAM || kind == KIND_LOCKED) { kind = loose_kind(words, w, p); }
+        if (tag & VERTEX_LOCKED) != 0u { kind = KIND_LOCKED; }
         (*words)[w.kind + p] = select(kind, KIND_LOCKED, lock_all);
     }
     storageBarrier();
+}
+
+// First word of the summed gradient of attribute `k` at a wedge.
+fn gradient_at(w: Workspace, wedge: u32, k: u32) -> u32 {
+    return w.shading + shading_words(w.attributes) * wedge + QUADRIC_WORDS + 4u * k;
+}
+
+// The word that holds attribute `k` of a wedge, times its weight.
+fn value_at(w: Workspace, wedge: u32, k: u32) -> u32 {
+    return gradient_at(w, wedge, w.attributes) + k;
+}
+
+fn corner_value(words: EditWords, w: Workspace, corner: u32, k: u32) -> f32 {
+    return bitcast<f32>((*words)[value_at(w, (*words)[w.tri + corner], k)]);
+}
+
+fn attributes_supported(values: Values, job: SimplifyJob, vertex: u32) -> bool {
+    if job.attributes == 0u { return true; }
+    if job.attributes > SIMPLIFY_ATTRIBUTES || vertex >= arrayLength(values) / job.attributes { return false; }
+    for (var k = 0u; k < job.attributes; k++) {
+        if !(abs(weighted_value(values, job, vertex, k)) <= MAX_ATTRIBUTE) { return false; }
+    }
+    return true;
+}
+
+// A weight of zero also hides a value that is not a number.
+fn weighted_value(values: Values, job: SimplifyJob, vertex: u32, k: u32) -> f32 {
+    let weight = job.weights[k];
+    return select((*values)[job.attributes * vertex + k] * weight, 0.0, weight == 0.0);
+}
+
+// Collective. Stores the attributes of each wedge and the error of its triangles.
+fn begin_shading(
+    values: Values, words: EditWords, w: Workspace, job: SimplifyJob, wedges: u32, attributes: u32,
+    ctx: WorkgroupContext,
+) {
+    if attributes == 0u { return; }
+    // Only differences matter. Large values would lose them to rounding, so count from
+    // the values of the first vertex.
+    let base = (*words)[w.source];
+    for (var v = ctx.index; v < wedges; v += WORKGROUP_SIZE) {
+        let source = (*words)[w.source + v];
+        for (var k = 0u; k < attributes; k++) {
+            let value = weighted_value(values, job, source, k) - weighted_value(values, job, base, k);
+            (*words)[value_at(w, v, k)] = bitcast<u32>(value);
+        }
+    }
+    storageBarrier();
+    for (var v = ctx.index; v < wedges; v += WORKGROUP_SIZE) { sum_gradients(words, w, v); }
+    storageBarrier();
+}
+
+// Adds up the attribute errors of the triangles around one wedge. The triangles are
+// in a fixed order, so rounding does not depend on the lane count.
+fn sum_gradients(words: EditWords, w: Workspace, wedge: u32) {
+    let place = place_of(words, w, wedge);
+    let end = (*words)[w.fan_first + place + 1u];
+    var total = Quadric();
+    var weight = 0.0;
+    for (var k = 0u; k < w.attributes; k++) {
+        var sum = vec4f();
+        weight = 0.0;
+        for (var s = (*words)[w.fan_first + place]; s < end; s++) {
+            let c = (*words)[w.fan + s];
+            if (*words)[w.tri + c] != wedge { continue; }
+            let f = c - c % 3u;
+            let a = corner_point(words, w, f);
+            let b = corner_point(words, w, f + 1u);
+            let d = corner_point(words, w, f + 2u);
+            // The gradient of such a triangle is noise, and could be infinite.
+            if is_thin(a, b, d) { continue; }
+            let area = 0.5 * length(cross(b - a, d - a));
+            let corners = vec3f(
+                corner_value(words, w, f, k), corner_value(words, w, f + 1u, k), corner_value(words, w, f + 2u, k),
+            );
+            let gradient = attribute_gradient(a, b, d, corners);
+            total = quadric_add(total, gradient_quadric(gradient, area));
+            sum += gradient * area;
+            weight += area;
+        }
+        let at = gradient_at(w, wedge, k);
+        for (var i = 0u; i < 4u; i++) { (*words)[at + i] = bitcast<u32>(sum[i]); }
+    }
+    total.weight = weight;
+    store_quadric(words, w.shading + shading_words(w.attributes) * wedge, total);
 }
 
 fn corner_point(words: EditWords, w: Workspace, corner: u32) -> vec3f {
@@ -374,7 +510,11 @@ fn guide_weight(words: EditWords, w: Workspace, corner: u32) -> f32 {
     let ka = (*words)[w.kind + place_of(words, w, a)];
     let kb = (*words)[w.kind + place_of(words, w, b)];
     if ka == KIND_MANIFOLD || kb == KIND_MANIFOLD { return 0.0; }
-    if !follows_line(ka) && !follows_line(kb) { return 0.0; }
+    // Fringe vertices have no single line to follow. Hold every edge between them, but
+    // not those that lead inside.
+    if ka == KIND_FRINGE || kb == KIND_FRINGE {
+        if ka == KIND_COMPLEX || kb == KIND_COMPLEX { return 0.0; }
+    } else if !follows_line(ka) && !follows_line(kb) { return 0.0; }
     if follows_line(ka) && (*words)[w.next + a] != b { return 0.0; }
     if follows_line(kb) && (*words)[w.previous + b] != a { return 0.0; }
     return select(BORDER_WEIGHT, SEAM_WEIGHT, ka == KIND_SEAM || kb == KIND_SEAM);
@@ -514,8 +654,46 @@ fn price_edge(words: EditWords, w: Workspace, corner: u32, choice: u32) -> Edit 
 }
 
 fn merge_cost(words: EditWords, w: Workspace, removed: u32, kept: u32) -> f32 {
-    let q = place_quadric(words, w, place_of(words, w, removed));
-    return quadric_error(q, point_at(words, w, place_of(words, w, kept)));
+    let place = place_of(words, w, removed);
+    var cost = quadric_error(place_quadric(words, w, place), point_at(words, w, place_of(words, w, kept)));
+    if w.attributes == 0u { return cost; }
+
+    // The other vertices at this position move too, each with its own attributes.
+    cost += shading_cost(words, w, removed, kept);
+    let kind = (*words)[w.kind + place];
+    if kind == KIND_SEAM {
+        let twin = seam_twin(words, w, removed, kept);
+        cost += shading_cost(words, w, twin.x, twin.y);
+    } else if kind_is_loose(kind) {
+        for (var v = (*words)[w.wedge_first + place]; v < (*words)[w.wedge_first + place + 1u]; v++) {
+            if v != removed { cost += shading_cost(words, w, v, loose_target(words, w, v, kept)); }
+        }
+    }
+    return cost;
+}
+
+// How much the attributes around wedge `removed` change if it takes over the
+// position and the attributes of wedge `kept`.
+fn shading_cost(words: EditWords, w: Workspace, removed: u32, kept: u32) -> f32 {
+    let q = load_quadric(words, w.shading + shading_words(w.attributes) * removed);
+    let point = point_at(words, w, place_of(words, w, kept));
+    var total = quadric_sum(q, point);
+    for (var k = 0u; k < w.attributes; k++) {
+        let at = gradient_at(w, removed, k);
+        let sum = bitcast<vec4f>(vec4u((*words)[at], (*words)[at + 1u], (*words)[at + 2u], (*words)[at + 3u]));
+        total += attribute_term(sum, q.weight, point, bitcast<f32>((*words)[value_at(w, kept, k)]));
+    }
+    return attribute_error(total, q.weight);
+}
+
+// Adds the attribute errors of wedge `removed` to those of wedge `kept`.
+fn merge_shading(words: EditWords, w: Workspace, removed: u32, kept: u32) {
+    let stride = shading_words(w.attributes);
+    let source = w.shading + stride * removed;
+    let to = w.shading + stride * kept;
+    for (var i = 0u; i < QUADRIC_WORDS + 4u * w.attributes; i++) {
+        (*words)[to + i] = bitcast<u32>(bitcast<f32>((*words)[to + i]) + bitcast<f32>((*words)[source + i]));
+    }
 }
 
 fn collapse_gain(words: EditWords, w: Workspace, removed: u32, kept: u32) -> u32 {
@@ -538,10 +716,18 @@ fn collapse_gain(words: EditWords, w: Workspace, removed: u32, kept: u32) -> u32
     return gain;
 }
 
-// Does a triangle on edge `ab` turn by more than about 75 degrees?
+// Is a triangle so thin that rounding decides which way it faces?
+fn is_thin(a: vec3f, b: vec3f, c: vec3f) -> bool {
+    let longest = max(length(b - a), max(length(c - a), length(c - b)));
+    return length(cross(b - a, c - a)) <= THINNEST * longest;
+}
+
+// Does a triangle on edge `ab` turn by more than about 75 degrees? Also true if it is
+// thin before or after, because it could then end up with its back to the outside.
 fn flips(a: vec3f, b: vec3f, old: vec3f, moved: vec3f) -> bool {
     let before = cross(b - a, old - a);
     let after = cross(b - a, moved - a);
+    if is_thin(a, b, old) || is_thin(a, b, moved) { return true; }
     // Multiply the lengths, because the product of their squares can underflow.
     return dot(before, after) <= 0.25 * sqrt(dot(before, before)) * sqrt(dot(after, after));
 }
@@ -702,6 +888,13 @@ fn apply_edits(
         if (*words)[w.kind + removed] == KIND_SEAM {
             let twin = seam_twin(words, w, a, b);
             (*words)[w.moved + twin.x] = twin.y;
+        }
+        let end = (*words)[w.wedge_first + removed + 1u];
+        for (var v = (*words)[w.wedge_first + removed]; v < end; v++) {
+            if kind_is_loose((*words)[w.kind + removed]) && v != a {
+                (*words)[w.moved + v] = loose_target(words, w, v, b);
+            }
+            if w.attributes != 0u { merge_shading(words, w, v, (*words)[w.moved + v]); }
         }
         set_place_quadric(words, w, kept, quadric_add(place_quadric(words, w, kept), place_quadric(words, w, removed)));
     }

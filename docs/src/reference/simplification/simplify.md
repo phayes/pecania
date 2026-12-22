@@ -11,7 +11,10 @@ other vertex data stay where they are. Only the index list changes.
 One workgroup handles one job. The input does not need to be a clean mesh.
 Open borders, seams, repeated triangles and edges shared by many triangles
 are all accepted. Where the surface is too irregular to edit, its vertices
-stay in place.
+stay in place, unless the job has the option [`SIMPLIFY_PERMISSIVE`].
+
+Give a job attributes, such as normals, to also keep the shading. Without them,
+only the shape counts, and shading can change a lot where the shape hardly does.
 
 ### Run a job
 
@@ -66,8 +69,9 @@ Ran out of rounds above the goal. The result is still usable.
 public const SIMPLIFY_BAD_INPUT = 5u;
 ```
 
-Refused an index out of range, a position that is not finite or exceeds 2^30
-in magnitude, a negative error limit, or an incomplete triangle.
+Refused an index out of range, a position or weighted attribute that is not
+finite or exceeds 2^30 in magnitude, a missing attribute, a negative error limit,
+or an incomplete triangle.
 
 ### `SIMPLIFY_RESOURCE`
 
@@ -75,8 +79,9 @@ in magnitude, a negative error limit, or an incomplete triangle.
 public const SIMPLIFY_RESOURCE = 6u;
 ```
 
-Refused because the job has more than 2^22 indices, `vertices` is lower than the
-number it uses or higher than `corners`, or a buffer was too small.
+Refused because the job has more than 2^22 indices or too many attributes per
+vertex, `vertices` is lower than the number it uses or higher than `corners`, or a
+buffer was too small.
 
 ### `VERTEX_LOCKED`
 
@@ -84,7 +89,35 @@ number it uses or higher than `corners`, or a buffer was too small.
 public const VERTEX_LOCKED = 1u;
 ```
 
-In the second word of a vertex tag, keeps that vertex in place.
+In the second word of a vertex tag, keeps that vertex in place. It can still
+disappear together with every triangle that uses it, for example when a small
+separate piece collapses.
+
+### `VERTEX_PROTECTED`
+
+```wesl
+public const VERTEX_PROTECTED = 2u;
+```
+
+In the second word of a vertex tag, keeps a permissive job from breaking the
+seams at its position. Other jobs never break seams.
+
+### `SIMPLIFY_PERMISSIVE`
+
+```wesl
+public const SIMPLIFY_PERMISSIVE = 1u;
+```
+
+In the options of a job, also simplifies where the surface is irregular or
+several seams meet. Attributes can jump or stretch there, but no gaps open.
+
+### `SIMPLIFY_ATTRIBUTES`
+
+```wesl
+public const SIMPLIFY_ATTRIBUTES = 16u;
+```
+
+Most attributes per vertex.
 
 ## Structs
 
@@ -99,7 +132,9 @@ public struct SimplifyJob {
     max_error: f32,
     words: u32,
     claims: u32,
-    padding: u32
+    options: u32,
+    attributes: u32,
+    weights: array<f32, SIMPLIFY_ATTRIBUTES>
 }
 ```
 
@@ -120,7 +155,14 @@ One surface to simplify.
 
 - `claims` First atomic word reserved for this job.
 
-- `padding` Ignored.
+- `options` Zero, or [`SIMPLIFY_PERMISSIVE`].
+
+- `attributes` How many attributes each vertex has, at most [`SIMPLIFY_ATTRIBUTES`]. With
+  zero, only the shape counts.
+
+- `weights` How much each attribute matters. With a weight of 1, changing the attribute
+  by 1 over some distance is as bad as moving the surface by that distance. A
+  good weight for each part of a normal is 0.5.
 
 ### `SimplifyReport`
 
@@ -139,7 +181,8 @@ The outcome of one job.
 
 - `triangles` Triangles left. Their indices start at the first entry of the job.
 
-- `error` Largest distance error of any edit, in the units of the positions.
+- `error` Largest error of any edit, as a distance in the units of the positions.
+  Includes the error of the attributes.
 
 - `rounds` Rounds used.
 
@@ -148,10 +191,11 @@ The outcome of one job.
 ### `simplify_words`
 
 ```wesl
-public fn simplify_words(corners: u32, vertices: u32) -> u32
+public fn simplify_words(corners: u32, vertices: u32, attributes: u32) -> u32
 ```
 
-Returns the ordinary words a job needs for its `corners` and `vertices`.
+Returns the ordinary words a job needs for its `corners`, `vertices` and
+`attributes`.
 
 ### `simplify_claims`
 
@@ -168,6 +212,7 @@ public fn begin_simplify(
     jobs: ptr<storage, array<SimplifyJob>, read>,
     points: ptr<storage, array<vec4f>, read>,
     tags: ptr<storage, array<vec2u>, read>,
+    values: ptr<storage, array<f32>, read>,
     indices: EditWords,
     words: EditWords,
     claims: ClaimWords,
@@ -180,12 +225,19 @@ public fn begin_simplify(
 Starts job `m`. Each vertex has one row in `points`, whose fourth component
 is ignored, and one in `tags`. The first word of a tag names the position:
 give two vertices the same number exactly when their positions are equal.
-The second word is zero or [`VERTEX_LOCKED`]. A lock on one vertex holds every
-vertex at that position in the same job. Another job does not see it unless
-one of its own vertices has the lock.
+The second word is a sum of [`VERTEX_LOCKED`] and [`VERTEX_PROTECTED`], or zero.
+Each of them also applies to every other vertex at that position in the same job.
+Another job does not see it unless one of its own vertices has it.
+
+`values` holds the attributes of all vertices, those of one vertex after each
+other. It is not used by a job without attributes. Vertices at one position can
+have different attributes. A value with weight zero is ignored. Values times
+their weights should differ by less than about 100 within a job, because larger
+differences make the attribute error inaccurate.
 
 Positions are scaled to the size of the job, so shapes about a million times
-smaller than the whole surface are not resolved well.
+smaller than the whole surface are not resolved well. If a triangle is thinner than
+about a four-millionth of that size, its corners only move where it disappears.
 
 Reads `indices` and leaves them unchanged. A refused job reports
 `SIMPLIFY_BAD_INPUT` or `SIMPLIFY_RESOURCE`, and later calls ignore it.

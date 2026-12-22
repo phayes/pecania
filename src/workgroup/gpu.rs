@@ -31,7 +31,7 @@ mod faces;
 pub use faces::{FacePass, FaceQuery};
 mod groups;
 mod lod;
-pub use lod::{MeshletLod, MeshletLodError};
+pub use lod::{MeshletLod, MeshletLodError, MeshletLodInput};
 mod growth;
 mod indexed;
 mod legalize;
@@ -60,7 +60,7 @@ mod simplify;
 pub use remesh::{Remeshing, RemeshingPass};
 mod kernel;
 use kernel::{Kernel, Pipeline};
-pub use simplify::{SimplificationInput, SimplificationPass};
+pub use simplify::{SimplificationInput, SimplificationPass, VertexAttributes};
 mod smooth;
 mod surface;
 pub use growth::{AttributeCopy, Growth, GrowthError};
@@ -137,7 +137,10 @@ pub enum SetupError {
     InvalidEffort,
     /// Two simplification jobs cover some of the same indices.
     OverlappingJobs,
-    /// A field of [`MeshletOptions`](super::MeshletOptions) is outside its range.
+    /// There are more than 16 attribute weights, or one is negative or not finite.
+    InvalidAttributeWeights,
+    /// A field of [`MeshletOptions`](super::MeshletOptions) or
+    /// [`MeshletLodOptions`](super::MeshletLodOptions) is outside its range.
     InvalidMeshletOptions,
     /// A remeshing length must be in [2⁻³⁰, 2³⁰].
     InvalidTargetLength,
@@ -190,6 +193,9 @@ impl fmt::Display for SetupError {
             }
             Self::WrongBatch => f.write_str("position field belongs to another batch"),
             Self::OverlappingJobs => f.write_str("simplification jobs must not share indices"),
+            Self::InvalidAttributeWeights => {
+                f.write_str("need at most 16 attribute weights, finite and not negative")
+            }
             Self::InvalidMeshletOptions => f.write_str("meshlet option out of range"),
             Self::InvalidTargetLength => f.write_str("target length must be in [2^-30, 2^30]"),
             Self::InvalidDistance => f.write_str("sampled distance must be a positive normal f32"),

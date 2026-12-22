@@ -6,7 +6,7 @@
 // See THIRD_PARTY_NOTICES.
 import package::mesh::layout::{EditWords, INVALID};
 import package::simplification::internal::workspace::{
-    Workspace, next_corner, previous_corner, place_of,
+    Workspace, next_corner, previous_corner, place_of, corner_place,
 };
 
 /// Surrounded by triangles that share all attributes. May move anywhere.
@@ -15,6 +15,13 @@ public const KIND_MANIFOLD = 0u;
 public const KIND_BORDER = 1u;
 /// On a line where attributes such as UVs change. Moves along that line.
 public const KIND_SEAM = 2u;
+/// Where attributes change in an irregular way, away from the outer border. Moves
+/// onto others of its kind, or onto fringe or locked vertices, together with every
+/// other vertex at its position. This can break seams, so only permissive jobs use
+/// this kind.
+public const KIND_COMPLEX = 3u;
+/// Like [`KIND_COMPLEX`], but on the outer border. Moves only onto its own kind.
+public const KIND_FRINGE = 4u;
 /// Must not move.
 public const KIND_LOCKED = 5u;
 
@@ -22,16 +29,25 @@ public const KIND_LOCKED = 5u;
 public fn kind_can_collapse(removed: u32, kept: u32) -> bool {
     switch removed {
         case KIND_MANIFOLD: { return true; }
-        case KIND_BORDER: { return kept == KIND_BORDER || kept == KIND_LOCKED; }
+        case KIND_BORDER: { return kept == KIND_BORDER || kept == KIND_FRINGE || kept == KIND_LOCKED; }
         case KIND_SEAM: { return kept == KIND_SEAM || kept == KIND_LOCKED; }
+        case KIND_COMPLEX: { return kept == KIND_COMPLEX || kept == KIND_FRINGE || kept == KIND_LOCKED; }
+        case KIND_FRINGE: { return kept == KIND_FRINGE; }
         default: { return false; }
     }
+}
+
+/// Returns whether vertices of this kind move together with every other vertex at
+/// their position, whichever way their attributes change.
+public fn kind_is_loose(kind: u32) -> bool {
+    return kind == KIND_COMPLEX || kind == KIND_FRINGE;
 }
 
 /// Returns whether an edge between vertices of these kinds always has a
 /// triangle on both sides, so each direction of the edge appears once.
 public fn kind_has_opposite(a: u32, b: u32) -> bool {
-    return a == KIND_MANIFOLD || b == KIND_MANIFOLD || a == KIND_SEAM || b == KIND_SEAM;
+    if a == KIND_MANIFOLD || b == KIND_MANIFOLD { return true; }
+    return (a == KIND_SEAM && !kind_is_loose(b)) || (b == KIND_SEAM && !kind_is_loose(a));
 }
 
 // Does any triangle run from wedge `a` to wedge `b`?
@@ -98,4 +114,35 @@ public fn classify_place(words: EditWords, w: Workspace, place: u32) -> u32 {
     if !single(out, a) || !single(back, a) || !single(out_b, b) || !single(back_b, b) { return KIND_LOCKED; }
     let seam = same_place(words, w, back, out_b) && same_place(words, w, out, back_b) && !same_place(words, w, back, out);
     return select(KIND_LOCKED, KIND_SEAM, seam);
+}
+
+/// Returns the kind that a seam or locked vertex gets in a permissive job.
+public fn loose_kind(words: EditWords, w: Workspace, place: u32) -> u32 {
+    let end = (*words)[w.fan_first + place + 1u];
+    for (var s = (*words)[w.fan_first + place]; s < end; s++) {
+        let to = corner_place(words, w, next_corner((*words)[w.fan + s]));
+        if !places_joined(words, w, to, place) { return KIND_FRINGE; }
+    }
+    return KIND_COMPLEX;
+}
+
+// Does any triangle run from place `a` to place `b`?
+fn places_joined(words: EditWords, w: Workspace, a: u32, b: u32) -> bool {
+    let end = (*words)[w.fan_first + a + 1u];
+    for (var s = (*words)[w.fan_first + a]; s < end; s++) {
+        if corner_place(words, w, next_corner((*words)[w.fan + s])) == b { return true; }
+    }
+    return false;
+}
+
+/// Returns where a vertex of a loose kind goes when its position merges into that
+/// of wedge `kept`. If the two are joined by an edge with a triangle on one side
+/// only, it follows that edge, so that the attributes on its side continue.
+public fn loose_target(words: EditWords, w: Workspace, wedge: u32, kept: u32) -> u32 {
+    let to = place_of(words, w, kept);
+    let out = (*words)[w.next + wedge];
+    if out != INVALID && place_of(words, w, out) == to { return out; }
+    let back = (*words)[w.previous + wedge];
+    if back != INVALID && place_of(words, w, back) == to { return back; }
+    return kept;
 }

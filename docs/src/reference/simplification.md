@@ -2,6 +2,7 @@
 
 # `pecania::simplification`
 
+- [`attributes`](simplification/attributes.md)
 - [`kinds`](simplification/kinds.md)
 - [`qem`](simplification/qem.md)
 - [`quadric`](simplification/quadric.md)

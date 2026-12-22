@@ -283,7 +283,11 @@ struct Spread
 	Range corners, error, deviation, area, border;
 };
 
-Spread simplifySpread(const Mesh& mesh, const std::vector<unsigned char>& locked, size_t target)
+// The weights of the normal and the UV coordinates.
+const float kWeights[5] = {0.5f, 0.5f, 0.5f, 0.25f, 0.25f};
+
+// Counts the first `attributes` numbers after the position of each vertex as attributes.
+Spread simplifySpread(const Mesh& mesh, const std::vector<unsigned char>& locked, size_t target, size_t attributes, unsigned int options)
 {
 	Spread result;
 	std::vector<unsigned int> in = mesh.indices;
@@ -303,7 +307,8 @@ Spread simplifySpread(const Mesh& mesh, const std::vector<unsigned char>& locked
 		std::vector<unsigned int> out(in.size());
 		float error = 0;
 		out.resize(meshopt_simplifyWithAttributes(out.data(), in.data(), in.size(), mesh.vertices[0].position, mesh.vertices.size(), sizeof(Vertex),
-		    nullptr, 0, nullptr, 0, locked.data(), target, FLT_MAX, meshopt_SimplifySparse | meshopt_SimplifyErrorAbsolute, &error));
+		    mesh.vertices[0].normal, sizeof(Vertex), kWeights, attributes, locked.data(), target, FLT_MAX,
+		    meshopt_SimplifySparse | meshopt_SimplifyErrorAbsolute | meshopt_SimplifyErrorClamped | options, &error));
 		Cluster whole = {-1, out, 0};
 		result.corners.add(double(out.size()));
 		result.error.add(error);
@@ -314,14 +319,33 @@ Spread simplifySpread(const Mesh& mesh, const std::vector<unsigned char>& locked
 	return result;
 }
 
-// Simplification results without attributes. The README describes the packing.
+// Moves each coordinate by up to `amount` times the largest coordinate. The mesh must
+// not have two vertices at one position.
+Mesh nudge(Mesh mesh, float amount, unsigned int seed)
+{
+	float largest = 0;
+	for (const Vertex& v : mesh.vertices)
+		for (float x : v.position)
+			largest = std::max(largest, fabsf(x));
+	for (Vertex& v : mesh.vertices)
+		for (float& x : v.position)
+		{
+			seed ^= seed << 13;
+			seed ^= seed >> 17;
+			seed ^= seed << 5;
+			x += amount * largest * (float(seed) / 2147483648.f - 1);
+		}
+	return mesh;
+}
+
+// Simplification results. The README describes the packing.
 void simplifyFixture(const std::string& folder)
 {
-	std::vector<unsigned int> cases, points, corners, locks, kinds, lines;
+	std::vector<unsigned int> cases, points, corners, locks, kinds, lines, attributes;
 	std::vector<std::string> names;
 	// Positions with x above `lock_above` must not move. Only the last vertex at
 	// each position carries the lock, so it has to spread to the others.
-	auto add = [&](const std::string& name, float ratio, float lock_above)
+	auto add = [&](const std::string& name, float ratio, float lock_above, size_t count = 0, unsigned int options = 0)
 	{
 		Mesh mesh = loadMesh(name);
 		names.push_back(name);
@@ -335,19 +359,34 @@ void simplifyFixture(const std::string& folder)
 			locked[i] = last[remap[i]] == i && mesh.vertices[i].position[0] > lock_above ? meshopt_SimplifyVertex_Lock : 0;
 
 		size_t target = size_t(mesh.indices.size() / 3 * ratio) * 3;
-		Spread spread = simplifySpread(mesh, locked, target);
+		Spread spread = simplifySpread(mesh, locked, target, count, options);
+		// The same holds for curved meshes with attributes, so move their vertices
+		// a little instead.
+		if (count && (name == "hills" || name == "sphere"))
+			for (unsigned int i = 1; i < 22; ++i)
+			{
+				Mesh nudged = nudge(mesh, 1e-4f, i);
+				spread.deviation.add(simplifySpread(nudged, locked, target, count, options).deviation.most);
+			}
+		// Keeping more of the original surface than meshoptimizer does is no fault.
+		if (count || options)
+		{
+			Cluster whole = {-1, mesh.indices, 0};
+			spread.area.add(totalArea(mesh, mesh.indices));
+			spread.border.add(borderLength(mesh, {&whole}));
+		}
 		// Few edges of the slit cost the same, so the triangle order hardly
 		// matters. Shifting its waves shows how far one vertex can stray.
 		if (name == "slit")
 			for (int i = 1; i < 22; ++i)
-				spread.deviation.add(simplifySpread(slit(12, 0.29f * i), locked, target).deviation.most);
+				spread.deviation.add(simplifySpread(slit(12, 0.29f * i), locked, target, count, options).deviation.most);
 
 		// With no work to do, the debug option returns each corner's vertex kind.
 		// Its top bit is set where the edge that leaves the corner is part of a
 		// border or seam.
 		std::vector<unsigned int> tagged(mesh.indices.size());
 		size_t same = meshopt_simplifyWithAttributes(tagged.data(), mesh.indices.data(), mesh.indices.size(), mesh.vertices[0].position, n, sizeof(Vertex),
-		    nullptr, 0, nullptr, 0, locked.data(), mesh.indices.size(), FLT_MAX, 1 << 30, nullptr);
+		    nullptr, 0, nullptr, 0, locked.data(), mesh.indices.size(), FLT_MAX, 1 << 30 | options, nullptr);
 		if (same != mesh.indices.size())
 			fail("Expected no simplification while reading vertex kinds");
 
@@ -358,7 +397,8 @@ void simplifyFixture(const std::string& folder)
 			cases.push_back(bits(float(range.least)));
 			cases.push_back(bits(float(range.most)));
 		}
-		cases.insert(cases.end(), 2, 0u);
+		cases.push_back(unsigned(count));
+		cases.push_back(options ? 1 : 0);
 		std::vector<unsigned int> kind(n, ~0u);
 		for (size_t i = 0; i < tagged.size(); ++i)
 		{
@@ -369,6 +409,8 @@ void simplifyFixture(const std::string& folder)
 		{
 			for (float x : mesh.vertices[i].position)
 				points.push_back(bits(x));
+			for (int k = 0; k < 5; ++k)
+				attributes.push_back(bits(k < 3 ? mesh.vertices[i].normal[k] : mesh.vertices[i].uv[k - 3]));
 			locks.push_back(locked[i] ? 1 : 0);
 			kinds.push_back(kind[i]);
 		}
@@ -386,7 +428,15 @@ void simplifyFixture(const std::string& folder)
 		add(name, 0.f, FLT_MAX);
 	add("slit", 0.5f, FLT_MAX);
 	add("slit", 0.1f, FLT_MAX);
-	writeFixture(folder + "/simplify.json", {{"cases", cases}, {"points", points}, {"corners", corners}, {"locks", locks}, {"kinds", kinds}, {"lines", lines}});
+	for (const char* name : {"hills", "sphere", "torus", "cube", "cylinder"})
+		add(name, 0.5f, FLT_MAX, 3);
+	add("cylinder", 0.1f, FLT_MAX, 5);
+	add("hills", 0.5f, 8.f, 5);
+	for (const char* name : {"cube", "panels", "pinch", "book"})
+		add(name, 0.1f, FLT_MAX, 0, meshopt_SimplifyPermissive);
+	for (const char* name : {"cube", "panels", "cylinder"})
+		add(name, 0.1f, FLT_MAX, 5, meshopt_SimplifyPermissive);
+	writeFixture(folder + "/simplify.json", {{"cases", cases}, {"points", points}, {"corners", corners}, {"locks", locks}, {"kinds", kinds}, {"lines", lines}, {"attributes", attributes}});
 
 	printf("case  mesh        triangles  target  reached  error                 deviation             area                  border\n");
 	for (size_t i = 0; i < cases.size(); i += 16)

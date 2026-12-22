@@ -5,8 +5,9 @@
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/meshlets/lock.wesl)
 
 Lock every position that more than one group uses, so that simplifying each
-group on its own opens no gaps. Dispatch one workgroup per 1,024 positions,
-entries or vertices. Run phases 0, 1 and 2 in order for each new set of groups.
+group on its own opens no gaps. Then add the locks that the caller asked for.
+Dispatch one workgroup per 1,024 positions, entries or vertices. Run phases 0 to 3
+in order for each new set of groups.
 
 ## Entry points
 
@@ -28,4 +29,5 @@ fn meshlets_lock(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u)
 @group(0) @binding(5) var<storage, read> groups: array<u32>;
 @group(0) @binding(6) var<storage, read_write> locks: array<atomic<u32>>;
 @group(0) @binding(7) var<storage, read_write> tags: array<vec2u>;
+@group(0) @binding(8) var<storage, read> kept: array<u32>;
 ```

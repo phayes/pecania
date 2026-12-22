@@ -16,6 +16,10 @@ pub struct SimplificationJob {
     /// Largest allowed error, as a distance in the units of the positions. Use
     /// infinity for no limit.
     pub max_error: f32,
+    /// Also simplify where several seams meet or the surface is irregular, which
+    /// other jobs leave alone. Attributes such as UV coordinates can jump or stretch
+    /// there, but no gaps open.
+    pub permissive: bool,
 }
 
 /// Why a job stopped. The first three leave a usable result.
@@ -28,9 +32,9 @@ pub enum SimplificationStop {
     Constrained,
     /// Ran out of rounds above the goal.
     Budget,
-    /// An index was out of range, a position was not finite or exceeded 2³⁰ in
-    /// magnitude, the error limit was negative, or a triangle was incomplete.
-    /// The indices are unchanged.
+    /// An index was out of range, a position or weighted attribute was not finite or
+    /// exceeded 2³⁰ in magnitude, an attribute was missing, the error limit was
+    /// negative, or a triangle was incomplete. The indices are unchanged.
     BadInput,
     /// The surface uses more vertices than the job allows. The indices are
     /// unchanged.
@@ -46,7 +50,7 @@ pub struct SimplificationReport {
     /// job's first index. The rest of its range is left over from the input.
     pub triangles: u32,
     /// Estimated distance between the old and new surface, in the units of the
-    /// positions.
+    /// positions. It is larger where attributes changed.
     pub error: f32,
     /// Rounds used.
     pub rounds: u32,

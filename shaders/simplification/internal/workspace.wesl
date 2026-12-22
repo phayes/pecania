@@ -42,6 +42,9 @@ public struct Workspace {
     mark: u32,
     point: u32,
     quadric: u32,
+    // Per wedge: a quadric, four gradient words per attribute, then the values.
+    shading: u32,
+    attributes: u32,
     // Two claim words per vertex, in the atomic buffer.
     claims: u32,
 }
@@ -49,16 +52,22 @@ public struct Workspace {
 const CORNER_WORDS = 10u;
 const VERTEX_WORDS = 9u + 3u + QUADRIC_WORDS;
 
-/// Words one job needs. Keep `corners` and `vertices` below 2^24.
-public fn workspace_words(corners: u32, vertices: u32) -> u32 {
-    return STATE_WORDS + CORNER_WORDS * corners + VERTEX_WORDS * vertices + 2u;
+/// Words one job needs. Keep `corners` and `vertices` at most 2^22, and `attributes`
+/// at most 16.
+public fn workspace_words(corners: u32, vertices: u32, attributes: u32) -> u32 {
+    return STATE_WORDS + CORNER_WORDS * corners + (VERTEX_WORDS + shading_words(attributes)) * vertices + 2u;
+}
+
+/// Words per wedge in the `shading` table.
+public fn shading_words(attributes: u32) -> u32 {
+    return select(QUADRIC_WORDS + 5u * attributes, 0u, attributes == 0u);
 }
 
 public fn workspace_claims(vertices: u32) -> u32 {
     return 2u * vertices;
 }
 
-public fn workspace_at(base: u32, claims: u32, corners: u32, vertices: u32) -> Workspace {
+public fn workspace_at(base: u32, claims: u32, corners: u32, vertices: u32, attributes: u32) -> Workspace {
     let tri = base + STATE_WORDS;
     let source = tri + CORNER_WORDS * corners;
     let fan_first = source + 5u * vertices;
@@ -69,6 +78,7 @@ public fn workspace_at(base: u32, claims: u32, corners: u32, vertices: u32) -> W
         tri, tri + corners, tri + 2u * corners, tri + 6u * corners, tri + 8u * corners, tri + 9u * corners,
         source, source + vertices, source + 2u * vertices, source + 3u * vertices, source + 4u * vertices,
         fan_first, wedge_first, kind, kind + vertices, kind + 2u * vertices, kind + 5u * vertices,
+        kind + (5u + QUADRIC_WORDS) * vertices, attributes,
         claims,
     );
 }

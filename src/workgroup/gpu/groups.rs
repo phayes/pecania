@@ -126,17 +126,19 @@ impl Runtime {
 
     /// Prepares an update of `tags`, which holds two words per vertex as
     /// [`SimplificationInput::tags`](super::SimplificationInput::tags) describes.
-    /// Every position used by several groups is locked.
+    /// Every position used by several groups is locked. `locks` holds more locks, one
+    /// word per vertex, and can end early. They apply to the position of the vertex.
     pub(super) fn lock_groups(
         &self,
         pass: &GroupPass,
         entries: u32,
         places: &Places<'_>,
+        locks: &wgpu::Buffer,
         tags: &wgpu::Buffer,
         lanes: u32,
     ) -> Result<DevicePass, SetupError> {
         let bytes = 4 * u64::from(places.count.max(1));
-        let locks = storage(&self.0.device, "position locks", bytes);
+        let shared = storage(&self.0.device, "position locks", bytes);
         let step = |phase: u32, count: u32| ([phase, count, 0, 0], count.div_ceil(TILE));
         self.phases(
             Kernel::MeshletsLock,
@@ -145,6 +147,7 @@ impl Runtime {
                 step(0, places.count),
                 step(1, entries),
                 step(2, places.vertices),
+                step(3, places.vertices),
             ],
             [
                 input("meshlet links", &pass.links),
@@ -152,8 +155,9 @@ impl Runtime {
                 input("entry order", &pass.order),
                 input("entry positions", &pass.keys),
                 input("meshlet groups", &pass.groups),
-                input("position locks", &locks),
+                input("position locks", &shared),
                 input("vertex tags", tags),
+                input("vertex locks", locks),
             ],
         )
     }
@@ -196,6 +200,9 @@ mod tests {
     use std::collections::{HashMap, HashSet};
 
     const GOAL: u32 = 16;
+    // The locks of the first vertices: keep in place, protect its seams, both, and
+    // a bit that means nothing.
+    const KEPT: [u32; 5] = [0, 1, 2, 3, 4];
 
     struct Grouped {
         groups: Vec<u32>,
@@ -236,8 +243,9 @@ mod tests {
             .group_meshlets(level, &places, GOAL, lead, lanes)
             .unwrap();
         let tags = storage(&gpu.0, "tags", 8 * points.len() as u64);
+        let kept = upload(gpu, &KEPT);
         let lock = runtime
-            .lock_groups(&pass, level.entries, &places, &tags, lanes)
+            .lock_groups(&pass, level.entries, &places, &kept, &tags, lanes)
             .unwrap();
         let mut encoder = gpu.0.create_command_encoder(&Default::default());
         pass.encode(&mut encoder);
@@ -302,7 +310,9 @@ mod tests {
             let mut shared = 0;
             for (v, tag) in found.tags.iter().enumerate() {
                 let locked = u32::from(users[numbers[v] as usize].len() > 1);
-                assert_eq!(*tag, [numbers[v], locked], "vertex {v}");
+                // Position i is that of vertex i and, on the seam, of a second one.
+                let kept = [0, 1, 2, 3, 0].get(numbers[v] as usize).unwrap_or(&0);
+                assert_eq!(*tag, [numbers[v], locked | kept], "vertex {v}");
                 shared += locked;
             }
             assert!(shared > 100 && shared < count / 2);

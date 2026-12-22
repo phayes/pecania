@@ -109,7 +109,7 @@ kernels! {
     OneSubgroups => boolean::one_shot.subgroups [ONE_SHOT, DEFERRED_SPLIT, optional_weights, subgroups] prepared_one, [R, R, R, R, R, R, W, W, W, W, W, W, W, W, W, W, W, W, R, O], row!(BooleanReport), one_shot(352);
     OneWideSubgroups => boolean::one_shot.wide_subgroups [ONE_SHOT, DEFERRED_SPLIT, optional_weights, wide_split, subgroups] prepared_one, [R, R, R, R, R, R, W, W, W, W, W, W, W, W, W, W, W, W, R, O], row!(BooleanReport), one_shot(352);
 
-    SimplifyStart => simplification::start [] simplify_start, [R, R, R, W, W, W, O], row!(SimplificationReport), scratch(16, 4);
+    SimplifyStart => simplification::start [] simplify_start, [R, R, R, R, W, W, W, O], row!(SimplificationReport), scratch(16, 4);
     SimplifyAdvance => simplification::advance [] simplify_advance, [R, W, W, O], row!(SimplificationReport), scratch(16, 1);
     SimplifyFinish => simplification::finish [] simplify_finish, [R, W, W, O], row!(SimplificationReport), scratch(16, 0);
 
@@ -122,7 +122,7 @@ kernels! {
     MeshletsGather => meshlets::gather [] meshlets_gather, [R, R, R, W, W], Device(16), scratch(0, 0);
     MeshletsLink => meshlets::link [] meshlets_link, [R, R, R, W, W, R, W], Device(16), scratch(0, 0);
     MeshletsGroup => meshlets::group [] meshlets_group, [R, R, R, W, W, W], Device(16), scratch(16, 2);
-    MeshletsLock => meshlets::lock [] meshlets_lock, [R, R, R, R, R, W, W], Device(16), scratch(0, 0);
+    MeshletsLock => meshlets::lock [] meshlets_lock, [R, R, R, R, R, W, W, R], Device(16), scratch(0, 0);
 
     RemeshStart =>remeshing::start [] remesh_start, [W, W, R, R, R, R, O], words::<15>(), scratch(0, 0);
     RemeshSeed => remeshing::seed [mesh_read_only] remesh_seed, [R, R, W, W, O], words::<15>(), scratch(0, 0);

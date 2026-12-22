@@ -201,6 +201,7 @@
   - [select](reference/remeshing/select.md)
   - [trial](reference/remeshing/trial.md)
 - [simplification](reference/simplification.md)
+  - [attributes](reference/simplification/attributes.md)
   - [kinds](reference/simplification/kinds.md)
   - [qem](reference/simplification/qem.md)
   - [quadric](reference/simplification/quadric.md)

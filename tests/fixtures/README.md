@@ -16,8 +16,7 @@ Two fixtures come from meshoptimizer instead. Rebuild them with the [reference t
 
 | File | Coverage and packing |
 | --- | --- |
-| simplify.json | 22 simplifications without attributes. Cases 0 to 10 halve a small test mesh, 11 to 15 halve one with part of it locked, and 16 to 19 aim for no triangles. Cases 20 and 21 keep a half and a tenth of a sheet with a seam that ends in its middle. |
-
+| simplify.json | 36 simplifications. Cases 0 to 21 have no attributes: 0 to 10 halve a small test mesh, 11 to 15 halve one with part of it locked, and 16 to 19 aim for no triangles. Cases 20 and 21 keep a half and a tenth of a sheet with a seam that ends in its middle. Cases 22 to 28 also keep normals, and in the last two UV coordinates. Cases 29 to 35 are permissive and keep a tenth, and the last three have attributes. |
 | meshlets.json | 25 meshlets that meshoptimizer builds from five of the test meshes. The first 23 have at most 128 triangles and 128 vertices. The last two have 256 triangles. They are listed before and after it puts their triangles in order. |
 
 The arrays of meshlets.json are:
@@ -34,18 +33,21 @@ The arrays of simplify.json are:
 
 | Array | Contents |
 | --- | --- |
-| `cases` | 16 words per case: first vertex, vertex count, first corner, corner count, target corner count, largest corner count reached, then four pairs of f32 bits and two zeros. |
+| `cases` | 16 words per case: first vertex, vertex count, first corner, corner count, target corner count, largest corner count reached, four pairs of f32 bits, how many attributes count, and 1 for a permissive case. |
 | `points` | Three f32 words per vertex. |
 | `corners` | One vertex ID per corner, counted from the first vertex of the case. |
 | `locks` | 1 for a vertex that must stay. Where several vertices share a position, only the last one has the lock, and the others must stay with it. |
-| `kinds` | meshoptimizer's vertex kind: 0 manifold, 1 border, 2 seam or 5 locked. |
+| `kinds` | meshoptimizer's vertex kind: 0 manifold, 1 border, 2 seam, 3 complex, 4 fringe or 5 locked. |
 | `lines` | 1 for a corner whose outgoing edge follows a border or seam. |
+| `attributes` | Five f32 words per vertex: the normal, with a weight of 0.5, and the UV coordinates, with a weight of 0.25. |
 
 meshoptimizer's result depends on the order of the triangles, so the tool simplifies each case with its triangles in 100 different orders. The four pairs in `cases` give the smallest and largest value over those runs:
 
 1. The error that meshoptimizer reports. It is an estimate from its cost function, not a measured distance. Flat surfaces report a small error even though nothing moved.
-2. The largest measured distance from an original vertex to the simplified surface. For cases 20 and 21 this range also covers 21 copies of the sheet with its waves shifted, because the triangle order alone hardly changes the result there.
+2. The largest measured distance from an original vertex to the simplified surface. For cases 20 and 21 this range also covers 21 copies of the sheet with its waves shifted, because the triangle order alone hardly changes the result there. For the same reason, cases 22, 23 and 28 cover 21 copies whose vertices moved by up to 0.01% of the largest coordinate.
 3. The total area.
 4. The total length of the open edges, counted by position. Repeated triangles and triangles without area do not count.
+
+From case 22 on, the ranges of the area and the open edges also include the values of the original surface.
 
 [Exact arithmetic](../niffer/geom/integer_oracles.test.wesl) and [cell decisions](../niffer/field/contours.test.wesl) regenerate the seeded inputs in WESL. The [quadric implementation](../../shaders/simplification/qem.wesl) includes the signed 64-bit bound and compile-time limits. [Contact and cut](../niffer/geom/intersection.test.wesl) and [projection](../niffer/geom/projection.test.wesl) tests read complete records. An integer result other than zero in a corpus test identifies the first failing row for that lane, counting from one.

@@ -4,14 +4,14 @@ use super::groups::{Level, Places};
 use super::meshlets::{ChunkPass, chunk_words, cut_into_chunks};
 use super::simplify::job_words;
 use super::{
-    DEFAULT_LANES, Input, Kernel, MeshletInput, Runtime, SetupError, SimplificationInput, input,
-    storage, storage_limit,
+    DEFAULT_LANES, Input, Kernel, MeshletInput, Runtime, SetupError, SimplificationInput,
+    VertexAttributes, input, storage, storage_limit,
 };
 use crate::workgroup::lod::{Draft, assemble, enclose, raise};
 use crate::workgroup::{
     Meshlet, MeshletBounds, MeshletGroup, MeshletGroupStatus, MeshletHierarchy, MeshletLodOptions,
-    MeshletReport, MeshletStatus, SimplificationJob, SimplificationReport, WeldBy, WeldReport,
-    WeldStatus,
+    MeshletReport, MeshletStatus, SimplificationJob, SimplificationReport, SimplificationStop,
+    WeldBy, WeldReport, WeldStatus,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -39,8 +39,8 @@ pub enum MeshletLodError {
     /// The buffers or options cannot be used, or the mesh is too large for the
     /// device.
     Setup(SetupError),
-    /// An index is out of range, or a position is not finite or exceeds 2³⁰ in
-    /// magnitude.
+    /// An index is out of range, or a position or weighted attribute is not finite
+    /// or exceeds 2³⁰ in magnitude.
     BadInput,
     /// The GPU did not finish its work, for example because the device was lost.
     Device(String),
@@ -50,7 +50,7 @@ impl fmt::Display for MeshletLodError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Setup(error) => error.fmt(f),
-            Self::BadInput => f.write_str("the mesh has an invalid index or position"),
+            Self::BadInput => f.write_str("the mesh has an invalid index, position or attribute"),
             Self::Device(reason) => write!(f, "the GPU did not finish: {reason}"),
         }
     }
@@ -68,6 +68,34 @@ impl std::error::Error for MeshletLodError {
 impl From<SetupError> for MeshletLodError {
     fn from(error: SetupError) -> Self {
         Self::Setup(error)
+    }
+}
+
+/// The mesh to build a hierarchy from, and what to preserve. The buffers must all be
+/// different, need STORAGE usage and stay unchanged.
+#[derive(Clone, Copy, Debug)]
+pub struct MeshletLodInput<'a> {
+    /// The vertices and triangles.
+    pub mesh: MeshletInput<'a>,
+    /// Values to preserve besides the shape, if any. Without normals here, coarse
+    /// levels can look right in outline and still be shaded wrongly. A mesh that fits
+    /// in one meshlet is not simplified, so its values are not checked.
+    pub attributes: Option<VertexAttributes<'a>>,
+    /// One u32 per vertex, if some must keep their place: 1 to never move the vertex,
+    /// 2 to keep permissive edits from breaking the seams there, 3 for both, or 0. It
+    /// also applies to other vertices at the same position. A locked vertex can still
+    /// disappear with all its triangles, such as when a small loose piece collapses.
+    pub locks: Option<&'a wgpu::Buffer>,
+}
+
+impl<'a> From<MeshletInput<'a>> for MeshletLodInput<'a> {
+    /// Preserves only the shape.
+    fn from(mesh: MeshletInput<'a>) -> Self {
+        Self {
+            mesh,
+            attributes: None,
+            locks: None,
+        }
     }
 }
 
@@ -105,10 +133,15 @@ impl Runtime {
     pub fn build_meshlet_lod(
         &self,
         queue: &wgpu::Queue,
-        source: MeshletInput<'_>,
+        source: MeshletLodInput<'_>,
         triangles: u32,
         options: MeshletLodOptions,
     ) -> Result<MeshletLod, MeshletLodError> {
+        let MeshletLodInput {
+            mesh,
+            attributes,
+            locks,
+        } = source;
         if !options.valid() {
             return Err(SetupError::InvalidMeshletOptions.into());
         }
@@ -116,15 +149,31 @@ impl Runtime {
         let limits = device.limits();
         let index_bytes = 12 * u64::from(triangles);
         super::require("indices", index_bytes, storage_limit(&limits))?;
-        let positions = Input::bound("positions", source.positions, source.positions.size());
-        let indices = Input::bound("indices", source.indices, index_bytes.max(4));
-        Input::check(&[positions, indices], None, &limits)?;
+        let positions = Input::bound("positions", mesh.positions, mesh.positions.size());
+        let indices = Input::bound("indices", mesh.indices, index_bytes.max(4));
 
-        let vertices = (source.positions.size() / 16) as u32;
+        // Check all inputs before any work starts.
+        let vertices = (mesh.positions.size() / 16) as u32;
+        let attributes = attributes.filter(|attributes| !attributes.weights.is_empty());
+        let mut inputs = vec![positions, indices];
+        if let Some(attributes) = attributes {
+            attributes.check()?;
+            let words = attributes.weights.len() as u64 * u64::from(vertices);
+            let values = attributes.values;
+            inputs.push(Input::bound("vertex attributes", values, 4 * words));
+        }
+        if let Some(locks) = locks {
+            let bytes = 4 * u64::from(vertices);
+            inputs.push(Input::bound("vertex locks", locks, bytes));
+        }
+        Input::check(&inputs, None, &limits)?;
+        let no_locks = storage(device, "vertex locks", 4);
         let mut build = Build {
             runtime: self,
             queue,
-            positions: source.positions,
+            positions: mesh.positions,
+            attributes,
+            locks: locks.unwrap_or(&no_locks),
             vertices,
             options,
             meshlets: Vec::new(),
@@ -193,10 +242,30 @@ struct Candidate {
     entries: u32,
 }
 
+// What simplifying a group achieved, in triangles.
+struct Attempt {
+    before: u32,
+    left: u32,
+    error: f32,
+}
+
+impl Attempt {
+    // Did enough triangles go to replace the group?
+    fn small(&self) -> bool {
+        f64::from(self.left) <= MOST_KEPT * f64::from(self.before)
+    }
+
+    fn share(&self) -> f32 {
+        self.left as f32 / self.before as f32
+    }
+}
+
 struct Build<'a> {
     runtime: &'a Runtime,
     queue: &'a wgpu::Queue,
     positions: &'a wgpu::Buffer,
+    attributes: Option<VertexAttributes<'a>>,
+    locks: &'a wgpu::Buffer,
     vertices: u32,
     options: MeshletLodOptions,
     // All meshlets so far. Their lists are in `lists` and `packed`.
@@ -428,28 +497,54 @@ impl Build<'_> {
 
         // Lock the positions between groups, and collect the triangles of each.
         let tags = storage(self.device(), "vertex tags", 8 * u64::from(self.vertices));
-        let lock = self
-            .runtime
-            .lock_groups(&pass, entries, places, &tags, DEFAULT_LANES)?;
+        let lock =
+            self.runtime
+                .lock_groups(&pass, entries, places, self.locks, &tags, DEFAULT_LANES)?;
         let triangles: u32 = candidates.iter().map(|group| group.triangles).sum();
         super::require("level indices", 12 * u64::from(triangles), limit)?;
         let indices = storage(self.device(), "level indices", 12 * u64::from(triangles));
-        let mut pieces: Vec<PieceRow> = Vec::with_capacity(pending.len());
-        for group in &candidates {
+        let everyone: Vec<_> = candidates.iter().collect();
+        let gather = self.gather_triangles(&everyone, &indices)?;
+        let mut encoder = self.encoder();
+        lock.encode(&mut encoder);
+        gather.encode(&mut encoder);
+        self.submit(encoder)?;
+        let mut kept = self.simplify(&everyone, &tags, &indices, false)?;
+
+        // Try again where too much is left, now with permissive edits. The first
+        // attempt overwrote the triangles, so collect them again.
+        let stuck: Vec<usize> = (0..kept.len()).filter(|&g| !kept[g].small()).collect();
+        if self.options.permissive && !stuck.is_empty() {
+            let again: Vec<_> = stuck.iter().map(|&g| &candidates[g]).collect();
+            let gather = self.gather_triangles(&again, &indices)?;
+            let mut encoder = self.encoder();
+            gather.encode(&mut encoder);
+            self.submit(encoder)?;
+            for (g, second) in stuck
+                .into_iter()
+                .zip(self.simplify(&again, &tags, &indices, true)?)
+            {
+                kept[g] = second;
+            }
+        }
+        self.replace(candidates, &kept, level, &indices)
+    }
+
+    // Copies the triangles of each group to its place in the index list of the level.
+    fn gather_triangles(
+        &self,
+        groups: &[&Candidate],
+        indices: &wgpu::Buffer,
+    ) -> Result<super::DevicePass, SetupError> {
+        let mut pieces: Vec<PieceRow> = Vec::new();
+        for group in groups {
             let mut first = group.first;
             for &m in &group.members {
                 pieces.push(self.piece(m, NONE, first));
                 first += self.meshlets[m as usize].triangle_count;
             }
         }
-        let gather = self.gather(&pieces, &self.unused(), &indices)?;
-        let mut encoder = self.encoder();
-        lock.encode(&mut encoder);
-        gather.encode(&mut encoder);
-        self.submit(encoder)?;
-
-        let reports = self.simplify(&candidates, &tags, &indices)?;
-        self.replace(candidates, &reports, level, &indices)
+        self.gather(&pieces, &self.unused(), indices)
     }
 
     // Splits a level into groups, ordered by their first meshlet. `roots` names one
@@ -495,10 +590,11 @@ impl Build<'_> {
 
     fn simplify(
         &self,
-        groups: &[Candidate],
+        groups: &[&Candidate],
         tags: &wgpu::Buffer,
         indices: &wgpu::Buffer,
-    ) -> Result<Vec<SimplificationReport>, MeshletLodError> {
+        permissive: bool,
+    ) -> Result<Vec<Attempt>, MeshletLodError> {
         let jobs: Vec<_> = groups
             .iter()
             .map(|group| SimplificationJob {
@@ -507,18 +603,21 @@ impl Build<'_> {
                 vertices: group.entries,
                 goal: group.triangles / 2,
                 max_error: f32::INFINITY,
+                permissive,
             })
             .collect();
         let source = SimplificationInput {
             positions: self.positions,
             tags,
             indices,
+            attributes: self.attributes,
         };
+        let attributes = self.attributes.map_or(0, |a| a.weights.len() as u32);
         let weights = jobs.iter().map(|job| Weight {
-            bytes: 4 * job_words(job).0,
+            bytes: 4 * job_words(job, attributes).0,
             workgroups: 1,
         });
-        let mut reports = Vec::with_capacity(jobs.len());
+        let mut attempts = Vec::with_capacity(jobs.len());
         for batch in batches(weights, &self.device().limits()) {
             let pass = self
                 .runtime
@@ -527,12 +626,29 @@ impl Build<'_> {
             pass.encode(&mut encoder);
             let bytes = (batch.len() * SimplificationReport::BYTES) as u64;
             let [rows] = self.read(encoder, [(pass.reports(), bytes)])?;
-            for row in rows.chunks(SimplificationReport::BYTES) {
-                let report = SimplificationReport::from_bytes(row);
-                reports.push(report.filter(|r| r.usable()).ok_or_else(unfinished)?);
+            for (row, group) in rows.chunks(SimplificationReport::BYTES).zip(&groups[batch]) {
+                let report = SimplificationReport::from_bytes(row).ok_or_else(unfinished)?;
+                // The indices and positions are known to be good, but not the attributes.
+                if report.stop == SimplificationStop::BadInput {
+                    return Err(MeshletLodError::BadInput);
+                }
+                if !report.usable() {
+                    return Err(unfinished());
+                }
+                // A group that would vanish stays as it is. A part of it would leave
+                // a hole.
+                let left = match report.triangles {
+                    0 => group.triangles,
+                    left => left,
+                };
+                attempts.push(Attempt {
+                    before: group.triangles,
+                    left,
+                    error: report.error,
+                });
             }
         }
-        Ok(reports)
+        Ok(attempts)
     }
 
     // Builds meshlets from the groups that became small enough. The meshlets of
@@ -540,31 +656,20 @@ impl Build<'_> {
     fn replace(
         &mut self,
         groups: Vec<Candidate>,
-        reports: &[SimplificationReport],
+        attempts: &[Attempt],
         level: u32,
         indices: &wgpu::Buffer,
     ) -> Result<Option<Vec<u32>>, MeshletLodError> {
-        // A group that would vanish stays as it is. A part of it would leave a hole.
-        let kept: Vec<u32> = reports
+        let total: u32 = attempts.iter().map(|attempt| attempt.before).sum();
+        let removed: u32 = attempts
             .iter()
-            .zip(&groups)
-            .map(|(report, group)| match report.triangles {
-                0 => group.triangles,
-                left => left,
-            })
-            .collect();
-        let small = |g: usize| f64::from(kept[g]) <= MOST_KEPT * f64::from(groups[g].triangles);
-        let share = |g: usize| kept[g] as f32 / groups[g].triangles as f32;
-        let total: u32 = groups.iter().map(|group| group.triangles).sum();
-        let removed: u32 = (0..groups.len())
-            .filter(|&g| small(g))
-            .map(|g| groups[g].triangles - kept[g])
+            .filter(|attempt| attempt.small())
+            .map(|attempt| attempt.before - attempt.left)
             .sum();
         if f64::from(removed) < LEAST_REMOVED * f64::from(total) {
-            let shares: Vec<_> = (0..groups.len()).map(share).collect();
             let last = groups.into_iter().map(|group| group.members);
             self.end(
-                last.zip(shares).collect(),
+                last.zip(attempts.iter().map(Attempt::share)).collect(),
                 level,
                 MeshletGroupStatus::Stalled,
             );
@@ -574,16 +679,19 @@ impl Build<'_> {
         // Record the groups, then build all their new meshlets together.
         let (mut chunks, mut sources) = (Vec::new(), Vec::new());
         let mut replaced = vec![false; groups.len()];
-        for (g, group) in groups.iter().enumerate().filter(|&(g, _)| small(g)) {
-            replaced[g] = true;
-            cut_into_chunks(group.first, kept[g], &mut chunks);
+        for ((group, attempt), replaced) in groups.iter().zip(attempts).zip(&mut replaced) {
+            if !attempt.small() {
+                continue;
+            }
+            *replaced = true;
+            cut_into_chunks(group.first, attempt.left, &mut chunks);
             sources.resize(chunks.len(), self.drafts.len() as u32);
             let earlier = group.members.iter().map(|&m| self.error_of(m));
             self.drafts.push(Draft {
                 sphere: self.sphere_around(&group.members),
-                error: reports[g].error.max(raise(earlier.fold(0., f32::max))),
+                error: attempt.error.max(raise(earlier.fold(0., f32::max))),
                 level,
-                kept: share(g),
+                kept: attempt.share(),
                 status: MeshletGroupStatus::Simplified,
                 members: group.members.clone(),
             });
@@ -820,14 +928,41 @@ mod tests {
         try_build_with(gpu, mesh, MeshletLodOptions::default())
     }
 
+    // Without permissive edits.
+    fn strict() -> MeshletLodOptions {
+        MeshletLodOptions {
+            permissive: false,
+            ..Default::default()
+        }
+    }
+
     fn try_build_with(
         gpu: &Gpu,
-        (points, list): &Mesh,
+        mesh: &Mesh,
         options: MeshletLodOptions,
     ) -> Result<Lod, MeshletLodError> {
-        let source = MeshletInput {
-            positions: &upload(gpu, points),
-            indices: &upload(gpu, list),
+        try_build_from(gpu, mesh, None, None, options)
+    }
+
+    fn try_build_from(
+        gpu: &Gpu,
+        (points, list): &Mesh,
+        normals: Option<&[[f32; 3]]>,
+        locks: Option<&[u32]>,
+        options: MeshletLodOptions,
+    ) -> Result<Lod, MeshletLodError> {
+        let normals = normals.map(|normals| upload(gpu, normals));
+        let locks = locks.map(|locks| upload(gpu, locks));
+        let source = MeshletLodInput {
+            mesh: MeshletInput {
+                positions: &upload(gpu, points),
+                indices: &upload(gpu, list),
+            },
+            attributes: normals.as_ref().map(|values| VertexAttributes {
+                values,
+                weights: &[0.5; 3],
+            }),
+            locks: locks.as_ref(),
         };
         let count = list.len() as u32;
         let lod = Runtime::new(&gpu.0).build_meshlet_lod(&gpu.1, source, count, options)?;
@@ -1105,20 +1240,176 @@ mod tests {
         assert!(split(&[]).is_empty());
     }
 
-    // In one half of this torus every triangle has its own vertices, so no vertex
-    // there may move. Its groups wait beside the others, level after level.
-    #[test]
-    #[ignore = "requires a GPU adapter"]
-    fn stalled_groups_fit_the_simplified_ones_beside_them() {
-        let gpu = device();
+    // A torus where every triangle of one half has its own vertices.
+    fn half_loose_torus() -> Mesh {
         let (mut points, mut list) = torus();
         let half = list.len() / 2;
         for corner in list[..half].as_flattened_mut() {
             points.push(points[*corner as usize]);
             *corner = points.len() as u32 - 1;
         }
-        let mesh = (points, list);
-        let lod = try_build(&gpu, &mesh).unwrap();
+        (points, list)
+    }
+
+    // A closed cube with waves in its surface. Each side has its own vertices and
+    // a normal, so three seams meet at every corner.
+    fn hard_cube() -> (Mesh, Vec<[f32; 3]>) {
+        const SIDE: u32 = 32;
+        let (mut points, mut list, mut normals) = (Vec::new(), Vec::new(), Vec::new());
+        for face in 0..6 {
+            let (axis, sign) = (face / 2, [-1f32, 1.][face % 2]);
+            let base = points.len() as u32;
+            for y in 0..=SIDE {
+                for x in 0..=SIDE {
+                    let mut p = [0.; 4];
+                    p[axis] = sign;
+                    p[(axis + 1) % 3] = 2. * x as f32 / SIDE as f32 - 1.;
+                    p[(axis + 2) % 3] = 2. * y as f32 / SIDE as f32 - 1.;
+                    // The waves depend only on the position, so the sides still meet.
+                    let wave = 1. + 0.03 * (7. * p[0] + 5. * p[1]).sin() * (6. * p[2]).cos();
+                    points.push(p.map(|x| x * wave));
+                    let mut normal = [0.; 3];
+                    normal[axis] = sign;
+                    normals.push(normal);
+                }
+            }
+            for y in 0..SIDE {
+                for x in 0..SIDE {
+                    let [a, b] = [0, 1].map(|dy| base + (y + dy) * (SIDE + 1) + x);
+                    let two = [[a, a + 1, b + 1], [a, b + 1, b]];
+                    list.extend(two.map(|[p, q, r]| if sign > 0. { [p, q, r] } else { [p, r, q] }));
+                }
+            }
+        }
+        ((points, list), normals)
+    }
+
+    // The sides of the cube share positions but no vertices, and three seams meet at
+    // each corner. Its sides must not come apart, with or without normals.
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn hard_edges_and_normals_leave_no_cracks() {
+        let gpu = device();
+        let (mesh, normals) = hard_cube();
+        assert_eq!(open_edges(&mesh.0, &mesh.1), 0);
+        for (normals, options) in [
+            (Some(&normals[..]), MeshletLodOptions::default()),
+            (Some(&normals[..]), strict()),
+            (None, MeshletLodOptions::default()),
+        ] {
+            let lod = try_build_from(&gpu, &mesh, normals, None, options).unwrap();
+            let coarsest = lod.cut(|group| group.error.into(), 1e30).len();
+            println!(
+                "permissive {}, normals {}: {coarsest} triangles left at level {}",
+                options.permissive,
+                normals.is_some(),
+                lod.hierarchy.groups.last().unwrap().level
+            );
+            assert!(coarsest <= 128, "{coarsest} triangles left");
+            assert_no_cracks(&mesh.0, &lod);
+        }
+    }
+
+    // The largest error of each level from `statistics torus20k` of the reference tool.
+    const NORMAL_ERRORS: [f32; 8] = [0.0131, 0.0155, 0.0213, 0.0348, 0.0611, 0.111, 0.189, 0.277];
+
+    // From the fourth level on, these errors are far above those without normals.
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn normals_raise_the_error_as_in_the_reference() {
+        let gpu = device();
+        let mesh = torus();
+        let normals = smooth_normals(&mesh);
+        let lod = try_build_from(&gpu, &mesh, Some(&normals), None, strict()).unwrap();
+        assert_no_cracks(&mesh.0, &lod);
+        for (level, error) in (0..).zip(NORMAL_ERRORS) {
+            let groups = lod.hierarchy.groups.iter().filter(|g| g.level == level);
+            let worst = groups.map(|g| g.error).fold(0., f32::max);
+            println!("level {level}: error {worst:.4}, reference {error}");
+            assert!(worst >= 0.75 * error && worst <= 1.25 * error);
+        }
+    }
+
+    // Area-weighted, as in the reference meshes.
+    fn smooth_normals((points, list): &Mesh) -> Vec<[f32; 3]> {
+        let mut normals = vec![[0f32; 3]; points.len()];
+        for v in list {
+            let [a, b, c] = v.map(|v| points[v as usize]);
+            let [u, w] = [b, c].map(|p| [0, 1, 2].map(|k| p[k] - a[k]));
+            let n = [0, 1, 2].map(|k| {
+                let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+                u[i] * w[j] - u[j] * w[i]
+            });
+            for &v in v {
+                for k in 0..3 {
+                    normals[v as usize][k] += n[k];
+                }
+            }
+        }
+        normals
+            .iter()
+            .map(|n| {
+                let length = n.iter().map(|x| x * x).sum::<f32>().sqrt();
+                n.map(|x| x / length)
+            })
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn permissive_edits_simplify_loose_triangles_without_cracks() {
+        let gpu = device();
+        let mesh = half_loose_torus();
+        let coarsest = |lod: &Lod| lod.cut(|group| group.error.into(), 1e30).len();
+        let strict = try_build_with(&gpu, &mesh, strict()).unwrap();
+        let free = try_build(&gpu, &mesh).unwrap();
+        println!(
+            "{} and {} triangles left",
+            coarsest(&strict),
+            coarsest(&free)
+        );
+        // Half of the 20,736 triangles cannot go without breaking seams.
+        assert!(coarsest(&strict) > 10_000);
+        assert!(coarsest(&free) <= 128);
+        assert_no_cracks(&mesh.0, &free);
+
+        // Protecting every vertex is the same as allowing no such edits.
+        let locks = vec![2; mesh.0.len()];
+        let options = MeshletLodOptions::default();
+        let guarded = try_build_from(&gpu, &mesh, None, Some(&locks), options).unwrap();
+        assert!(guarded.hierarchy == strict.hierarchy);
+        assert!(guarded.triangles == strict.triangles);
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn locked_vertices_stay_at_every_level() {
+        let gpu = device();
+        let mesh = torus();
+        let kept: Vec<_> = (0..mesh.0.len()).step_by(500).collect();
+        let mut locks = vec![0; mesh.0.len()];
+        for &v in &kept {
+            locks[v] = 1;
+        }
+        let options = MeshletLodOptions::default();
+        let lod = try_build_from(&gpu, &mesh, None, Some(&locks), options).unwrap();
+        assert!(lod.hierarchy.groups.last().unwrap().level > 3);
+        let coarsest = lod.cut(|group| group.error.into(), 1e30);
+        for v in kept {
+            let used = coarsest.as_flattened().contains(&(v as u32));
+            assert!(used, "vertex {v} is gone");
+        }
+        assert_no_cracks(&mesh.0, &lod);
+    }
+
+    // Without permissive edits, no vertex in the loose half may move. Its groups wait
+    // beside the others, level after level.
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn stalled_groups_fit_the_simplified_ones_beside_them() {
+        let gpu = device();
+        let mesh = half_loose_torus();
+        let lod = try_build_with(&gpu, &mesh, strict()).unwrap();
         let MeshletHierarchy {
             meshlets, groups, ..
         } = &lod.hierarchy;
@@ -1134,7 +1425,8 @@ mod tests {
         assert_no_cracks(&mesh.0, &lod);
     }
 
-    // Triangles that touch only at their corners. No vertex inside may move.
+    // Triangles that touch only at their corners. Without permissive edits, no vertex
+    // inside may move.
     #[test]
     #[ignore = "requires a GPU adapter"]
     fn a_surface_that_cannot_be_simplified_stalls() {
@@ -1148,7 +1440,7 @@ mod tests {
             .map(|corner| [corner, corner + 1, corner + SIDE + 1])
             .collect::<Vec<_>>();
         let mesh = (points, list);
-        let lod = try_build(&gpu, &mesh).unwrap();
+        let lod = try_build_with(&gpu, &mesh, strict()).unwrap();
 
         // The build ends at once, and every group says why.
         assert!(lod.hierarchy.groups.len() > 1);
@@ -1173,7 +1465,8 @@ mod tests {
                 MeshletInput {
                     positions: &upload(&gpu, &points),
                     indices: &upload(&gpu, &list),
-                },
+                }
+                .into(),
                 0,
                 MeshletLodOptions::default(),
             )
@@ -1189,6 +1482,19 @@ mod tests {
         assert!(matches!(bad, Err(MeshletLodError::BadInput)));
         list[9000][1] = 0;
         let mut points = points;
+        let mut normals = vec![[0., 0., 1.]; points.len()];
+        normals[77][2] = f32::NAN;
+        let mesh = (points.clone(), list.clone());
+        let options = MeshletLodOptions::default();
+        let bad = try_build_from(&gpu, &mesh, Some(&normals), None, options);
+        assert!(matches!(bad, Err(MeshletLodError::BadInput)));
+        // One value or lock too few for the vertices.
+        let short = try_build_from(&gpu, &mesh, Some(&normals[1..]), None, options);
+        assert!(matches!(short, Err(MeshletLodError::Setup(_))));
+        let locks = vec![0; points.len() - 1];
+        let short = try_build_from(&gpu, &mesh, None, Some(&locks), options);
+        assert!(matches!(short, Err(MeshletLodError::Setup(_))));
+
         points[77][2] = f32::NAN;
         let bad = try_build(&gpu, &(points, list));
         assert!(matches!(bad, Err(MeshletLodError::BadInput)));

@@ -4,28 +4,64 @@ use super::{
 };
 use crate::workgroup::{SimplificationJob, SimplificationReport};
 
-// One `SimplifyJob` in the shader.
-pub(super) type JobRow = [u32; 8];
+// The shader's `SIMPLIFY_ATTRIBUTES`.
+const MAX_ATTRIBUTES: usize = 16;
+// One `SimplifyJob` in the shader. It ends with the weights.
+pub(super) type JobRow = [u32; 9 + MAX_ATTRIBUTES];
+// The shader's `SIMPLIFY_PERMISSIVE`.
+const PERMISSIVE: u32 = 1;
 // The shader's `MAX_CORNERS`.
 const MAX_INDICES: u64 = 1 << 22;
 // These match `workspace_words` and `workspace_claims` in the shader.
 const STATE_WORDS: u64 = 10;
 const WORDS_PER_CORNER: u64 = 10;
 const WORDS_PER_VERTEX: u64 = 23;
+const WORDS_PER_SHADED_VERTEX: u64 = 11;
+const WORDS_PER_ATTRIBUTE: u64 = 5;
 const CLAIMS_PER_VERTEX: u64 = 2;
 
-/// The triangles to simplify. All three buffers need STORAGE usage.
+/// Values stored at each vertex, such as normals, colors or UV coordinates.
+/// Simplification prefers edits that change them little.
+#[derive(Clone, Copy, Debug)]
+pub struct VertexAttributes<'a> {
+    /// The f32 values of each vertex, one vertex after another. Each has as many as
+    /// there are weights. The buffer needs STORAGE usage.
+    pub values: &'a wgpu::Buffer,
+    /// How much each value matters, at most 16 of them, finite and not negative.
+    /// With a weight of 1, changing the value by 1 over some distance is as bad as
+    /// moving the surface by that distance. A good weight for each part of a normal
+    /// is 0.5. Values times their weights should differ by less than about 100 within
+    /// a surface, because larger differences make the error inaccurate. Values with
+    /// weight 0 are ignored.
+    pub weights: &'a [f32],
+}
+
+impl VertexAttributes<'_> {
+    pub(super) fn check(&self) -> Result<(), SetupError> {
+        let valid = |weight: &f32| weight.is_finite() && *weight >= 0.;
+        if self.weights.len() > MAX_ATTRIBUTES || !self.weights.iter().all(valid) {
+            return Err(SetupError::InvalidAttributeWeights);
+        }
+        Ok(())
+    }
+}
+
+/// The triangles to simplify. All buffers need STORAGE usage.
 #[derive(Clone, Copy, Debug)]
 pub struct SimplificationInput<'a> {
     /// Four f32 per vertex. The fourth is ignored.
     pub positions: &'a wgpu::Buffer,
     /// Two u32 per vertex. The first names the position: give two vertices the
     /// same number exactly when their positions are equal, such as on both
-    /// sides of a UV seam. The second is 1 to keep the vertex in place, or 0.
-    /// A lock also holds the other vertices at that position in the same job.
+    /// sides of a UV seam. The second is 1 to keep the vertex in place, 2 to keep
+    /// permissive jobs from breaking the seams there, 3 for both, or 0. It also
+    /// applies to the other vertices at that position in the same job. A vertex that
+    /// keeps its place can still disappear together with all its triangles.
     pub tags: &'a wgpu::Buffer,
     /// Three u32 per triangle. The simplified indices replace these.
     pub indices: &'a wgpu::Buffer,
+    /// Values to preserve besides the shape, if any.
+    pub attributes: Option<VertexAttributes<'a>>,
 }
 
 /// Prepared simplification jobs. Each [`Self::encode`] starts from the indices
@@ -71,12 +107,29 @@ impl Runtime {
         let indices = source.indices.size() / 4;
         check_ranges(jobs, indices)?;
 
+        // Without attributes, the kernel still needs something to bind.
+        let no_values = super::storage(device, "vertex attributes", 4);
+        let (values, weights) = match source.attributes {
+            Some(attributes) if !attributes.weights.is_empty() => {
+                attributes.check()?;
+                (attributes.values, attributes.weights)
+            }
+            _ => (&no_values, &[][..]),
+        };
+        let attributes = weights.len() as u32;
+        let mut weight_bits = [0; MAX_ATTRIBUTES];
+        for (bits, weight) in weight_bits.iter_mut().zip(weights) {
+            *bits = weight.to_bits();
+        }
+
         // Give each job its own part of the temporary buffers.
         let (mut words, mut claims) = (0u64, 0u64);
         let mut rows: Vec<JobRow> = Vec::with_capacity(jobs.len().max(1));
         for job in jobs {
             let vertices = job.vertices.min(job.index_count);
-            rows.push([
+            let mut row: JobRow = [0; _];
+            let (fields, weights) = row.split_at_mut(9);
+            fields.copy_from_slice(&[
                 job.first_index,
                 job.index_count,
                 vertices,
@@ -84,17 +137,22 @@ impl Runtime {
                 job.max_error.to_bits(),
                 words as u32,
                 claims as u32,
-                0,
+                if job.permissive { PERMISSIVE } else { 0 },
+                attributes,
             ]);
-            let (more_words, more_claims) = job_words(job);
+            weights.copy_from_slice(&weight_bits);
+            rows.push(row);
+            let (more_words, more_claims) = job_words(job, attributes);
             words += more_words;
             claims += more_claims;
         }
         let limit = super::storage_limit(&device.limits());
+        let row_bytes = size_of_val(rows.as_slice()) as u64;
+        super::require("simplification jobs", row_bytes, limit)?;
         super::require("simplification words", 4 * words, limit)?;
         super::require("simplification claims", 4 * claims, limit)?;
         // An empty batch still needs something to bind.
-        rows.resize(rows.len().max(1), [0; 8]);
+        rows.resize(rows.len().max(1), [0; _]);
 
         let table = params(device, rows.as_flattened());
         let words = super::storage(device, "simplification words", 4 * words.max(1));
@@ -113,6 +171,7 @@ impl Runtime {
                 table,
                 Input::bound("positions", source.positions, 16),
                 Input::bound("vertex tags", source.tags, 8),
+                Input::bound("vertex attributes", values, 4),
                 list,
                 words,
                 claims,
@@ -144,11 +203,15 @@ impl Runtime {
 }
 
 /// The temporary words and atomic words that a job needs.
-pub(super) fn job_words(job: &SimplificationJob) -> (u64, u64) {
+pub(super) fn job_words(job: &SimplificationJob, attributes: u32) -> (u64, u64) {
     let vertices = u64::from(job.vertices.min(job.index_count));
     let corners = u64::from(job.index_count);
+    let shading = match attributes {
+        0 => 0,
+        some => WORDS_PER_SHADED_VERTEX + WORDS_PER_ATTRIBUTE * u64::from(some),
+    };
     (
-        STATE_WORDS + WORDS_PER_CORNER * corners + WORDS_PER_VERTEX * vertices,
+        STATE_WORDS + WORDS_PER_CORNER * corners + (WORDS_PER_VERTEX + shading) * vertices,
         CLAIMS_PER_VERTEX * vertices,
     )
 }
@@ -248,24 +311,36 @@ fn every_lane_count_gives_the_same_bits() {
     list.extend(list.clone().iter().map(|v| v + vertices));
     let points = buffer(bytemuck::cast_slice(&points));
     let tags = buffer(bytemuck::cast_slice(&tags));
-    let jobs = [0, corners].map(|first_index| SimplificationJob {
-        first_index,
-        index_count: corners,
-        vertices,
-        goal: corners / 12,
-        max_error: f32::INFINITY,
-    });
+    let jobs = |permissive| {
+        [0, corners].map(|first_index| SimplificationJob {
+            first_index,
+            index_count: corners,
+            vertices,
+            goal: corners / 12,
+            max_error: f32::INFINITY,
+            permissive,
+        })
+    };
+    // Two values per vertex, one of which changes abruptly.
+    let values: Vec<_> = (0..2 * vertices)
+        .map(|v| [(v * 29 % 13) as f32 * 0.1, f32::from(v % 7 > 3)])
+        .collect();
+    let values = buffer(bytemuck::cast_slice(&values));
 
     let runtime = Runtime::new(&device);
-    let run = |lanes| {
+    let run = |lanes, shaded: bool, permissive: bool| {
         let indices = buffer(bytemuck::cast_slice(&list));
         let source = SimplificationInput {
             positions: &points,
             tags: &tags,
             indices: &indices,
+            attributes: shaded.then_some(VertexAttributes {
+                values: &values,
+                weights: &[0.5, 0.25],
+            }),
         };
         let pass = runtime
-            .simplify_with_lanes(source, &jobs, 24, lanes)
+            .simplify_with_lanes(source, &jobs(permissive), 24, lanes)
             .unwrap();
         let copy = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -283,17 +358,46 @@ fn every_lane_count_gives_the_same_bits() {
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         bytemuck::cast_slice::<u8, u32>(&copy.get_mapped_range(..).unwrap()).to_vec()
     };
-    let one = run(1);
-    for (job, report) in one[..8].chunks(4).enumerate() {
-        let report = SimplificationReport::from_bytes(bytemuck::cast_slice(report)).unwrap();
-        assert!(
-            report.usable() && report.rounds > 1,
-            "job {job}: {report:?}"
-        );
-        assert!(report.triangles < corners / 6, "job {job}: {report:?}");
+    // Attributes and permission to break the seam each change the result.
+    let mut results = Vec::new();
+    for (shaded, permissive) in [(false, false), (true, false), (true, true)] {
+        let one = run(1, shaded, permissive);
+        for (job, report) in one[..8].chunks(4).enumerate() {
+            let report = SimplificationReport::from_bytes(bytemuck::cast_slice(report)).unwrap();
+            assert!(
+                report.usable() && report.rounds > 1,
+                "job {job}: {report:?}"
+            );
+            assert!(report.triangles < corners / 6, "job {job}: {report:?}");
+        }
+        for lanes in [3, 64, 128, 256] {
+            let other = run(lanes, shaded, permissive);
+            assert!(
+                other == one,
+                "{lanes} lanes, shaded {shaded}, permissive {permissive}"
+            );
+        }
+        results.push(one);
     }
-    for lanes in [3, 64, 128, 256] {
-        assert!(run(lanes) == one, "{lanes} lanes");
+    assert!(results[0] != results[1] && results[1] != results[2]);
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn attribute_weights_are_checked() {
+    let (device, _) = super::testing::device();
+    let values = super::storage(&device, "values", 4);
+    let check = |weights: &[f32]| {
+        VertexAttributes {
+            values: &values,
+            weights,
+        }
+        .check()
+    };
+    assert_eq!(check(&[0., 1., 1e30]), Ok(()));
+    assert_eq!(check(&[1.; 16]), Ok(()));
+    for bad in [&[1.; 17][..], &[-0.5], &[f32::NAN], &[f32::INFINITY]] {
+        assert_eq!(check(bad), Err(SetupError::InvalidAttributeWeights));
     }
 }
 
@@ -305,6 +409,7 @@ fn overlapping_and_overlong_jobs_are_refused() {
         vertices: 4,
         goal: 0,
         max_error: 0.,
+        permissive: false,
     };
     assert_eq!(check_ranges(&[job(6, 6), job(0, 6)], 12), Ok(()));
     assert_eq!(check_ranges(&[job(3, 0), job(0, 6)], 6), Ok(()));

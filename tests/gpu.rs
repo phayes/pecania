@@ -721,11 +721,13 @@ fn simplify_a_flat_square_beside_a_refused_job() {
         vertices: 121,
         goal: 0,
         max_error: 0.1,
+        permissive: false,
     };
     let source = SimplificationInput {
         positions: &points,
         tags: &tags,
         indices: &indices,
+        attributes: None,
     };
     let pass = Runtime::new(&device)
         .simplify(source, &[job(0, 600), job(600, 6)], 32)
@@ -820,6 +822,7 @@ fn simplify_grid(
         positions: &points,
         tags: &tags,
         indices: &indices,
+        attributes: None,
     };
     let job = SimplificationJob {
         first_index: 0,
@@ -827,6 +830,7 @@ fn simplify_grid(
         vertices,
         goal,
         max_error: 10.,
+        permissive: false,
     };
     let pass = Runtime::new(&device)
         .simplify(source, &[job], rounds)

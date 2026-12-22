@@ -34,6 +34,25 @@ public const KIND_SEAM = 2u;
 
 On a line where attributes such as UVs change. Moves along that line.
 
+### `KIND_COMPLEX`
+
+```wesl
+public const KIND_COMPLEX = 3u;
+```
+
+Where attributes change in an irregular way, away from the outer border. Moves
+onto others of its kind, or onto fringe or locked vertices, together with every
+other vertex at its position. This can break seams, so only permissive jobs use
+this kind.
+
+### `KIND_FRINGE`
+
+```wesl
+public const KIND_FRINGE = 4u;
+```
+
+Like [`KIND_COMPLEX`], but on the outer border. Moves only onto its own kind.
+
 ### `KIND_LOCKED`
 
 ```wesl
@@ -51,6 +70,15 @@ public fn kind_can_collapse(removed: u32, kept: u32) -> bool
 ```
 
 Returns whether a vertex of kind `removed` may merge into one of kind `kept`.
+
+### `kind_is_loose`
+
+```wesl
+public fn kind_is_loose(kind: u32) -> bool
+```
+
+Returns whether vertices of this kind move together with every other vertex at
+their position, whichever way their attributes change.
 
 ### `kind_has_opposite`
 
@@ -79,3 +107,21 @@ public fn classify_place(words: EditWords, w: Workspace, place: u32) -> u32
 
 Returns the kind of the vertex at `place`, from the open edges stored for
 each wedge. Ignores locks requested by the caller.
+
+### `loose_kind`
+
+```wesl
+public fn loose_kind(words: EditWords, w: Workspace, place: u32) -> u32
+```
+
+Returns the kind that a seam or locked vertex gets in a permissive job.
+
+### `loose_target`
+
+```wesl
+public fn loose_target(words: EditWords, w: Workspace, wedge: u32, kept: u32) -> u32
+```
+
+Returns where a vertex of a loose kind goes when its position merges into that
+of wedge `kept`. If the two are joined by an edge with a triangle on one side
+only, it follows that edge, so that the attributes on its side continue.

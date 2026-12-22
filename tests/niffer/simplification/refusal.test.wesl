@@ -3,7 +3,8 @@
 import workgroup::context::WorkgroupContext;
 import pecania::simplification::simplify::{
     SimplifyJob, SimplifyReport, simplify_words, simplify_claims, begin_simplify, advance_simplify,
-    finish_simplify, SIMPLIFY_REACHED, SIMPLIFY_CONSTRAINED, SIMPLIFY_BAD_INPUT, SIMPLIFY_RESOURCE,
+    finish_simplify, SIMPLIFY_ATTRIBUTES, SIMPLIFY_REACHED, SIMPLIFY_CONSTRAINED, SIMPLIFY_BAD_INPUT,
+    SIMPLIFY_RESOURCE,
 };
 
 @group(1) @binding(0) var<storage,read_write> points_out: array<vec4f>;
@@ -16,13 +17,15 @@ import pecania::simplification::simplify::{
 @group(1) @binding(7) var<storage,read_write> words: array<u32>;
 @group(1) @binding(8) var<storage,read_write> claims: array<atomic<u32>>;
 @group(1) @binding(9) var<storage,read_write> reports: array<SimplifyReport>;
+@group(1) @binding(10) var<storage,read> values: array<f32>;
 
-const JOBS = 13u;
+const NO_WEIGHTS = array<f32, SIMPLIFY_ATTRIBUTES>();
+const JOBS = 16u;
 const SQUARE = array(0u, 1u, 2u, 0u, 2u, 3u);
 
 fn expected(job: u32) -> u32 {
     if job == 0u { return SIMPLIFY_CONSTRAINED; }
-    if job <= 6u { return SIMPLIFY_BAD_INPUT; }
+    if job <= 6u || job >= 14u { return SIMPLIFY_BAD_INPUT; }
     if job == 12u { return SIMPLIFY_REACHED; }
     return SIMPLIFY_RESOURCE;
 }
@@ -44,21 +47,31 @@ fn prepare(ctx: WorkgroupContext) {
     points_out[4] = vec4f(0, bitcast<f32>(not_a_number), 0, 1);
     points_out[5] = vec4f(0, 2147483648.0, 0, 1);
     for (var v = 0u; v < 6u; v++) { tags_out[v] = vec2u(v, 0u); }
-    let room = simplify_words(6u, 4u);
+    let need = simplify_words(6u, 4u, 0u);
+    let room = simplify_words(6u, 4u, 2u);
     for (var j = 0u; j < JOBS; j++) {
         for (var c = 0u; c < 6u; c++) { indices[6u * j + c] = corner(j, c); }
-        var job = SimplifyJob(6u * j, 6u, 4u, 0u, 0.1, room * j, simplify_claims(4u) * j, 0u);
+        var job = SimplifyJob(6u * j, 6u, 4u, 0u, 0.1, room * j, simplify_claims(4u) * j, 0u, 0u, NO_WEIGHTS);
         if j == 4u { job.corners = 5u; }
         if j == 5u { job.max_error = -1.0; }
         if j == 6u { job.max_error = bitcast<f32>(0x7fc00000u + j - 6u); }
         if j == 7u { job.vertices = 3u; }
-        if j == 8u { job.words = arrayLength(&words) - room + 1u; }
+        if j == 8u { job.words = arrayLength(&words) - need + 1u; }
         if j == 9u { job.claims = arrayLength(&claims) - simplify_claims(4u) + 1u; }
         if j == 10u { job.first = arrayLength(&indices) - 5u; }
         if j == 11u { job.vertices = 7u; }
         if j == 12u { job.corners = 0u; job.vertices = 0u; }
+        if j == 13u { job.attributes = SIMPLIFY_ATTRIBUTES + 1u; }
+        // Job 14 has a weight that is not a number. Job 15 needs eight values, one
+        // more than there are.
+        if j >= 14u { job.attributes = j - 13u; }
+        if j == 14u { job.weights[0] = bitcast<f32>(0x7fc00000u + j - 14u); }
         jobs_out[j] = job;
     }
+}
+
+fn begin(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    begin_simplify(&jobs, &points, &tags, &values, &indices, &words, &claims, &reports, group.x, ctx);
 }
 
 // Vertex 6 is out of range for job 3.
@@ -66,18 +79,19 @@ fn prepare(ctx: WorkgroupContext) {
 @buffer_view(points, points_out)
 @buffer(tags_out, 12u, 0u)
 @buffer_view(tags, tags_out)
-@buffer(jobs_out, 104u, 0u)
+@buffer(jobs_out, 400u, 0u)
 @buffer_view(jobs, jobs_out)
-@buffer(indices, 78u, 0u)
-@buffer(words, 2106u, 0xdeadbeefu)
-@buffer(claims, 104u, 0xdeadbeefu)
-@buffer(reports, 52u, 0u)
+@buffer(values, 7u, 0u)
+@buffer(indices, 96u, 0u)
+@buffer(words, 3936u, 0xdeadbeefu)
+@buffer(claims, 128u, 0xdeadbeefu)
+@buffer(reports, 64u, 0u)
 @setup(prepare)
-@dispatch(13, 1, 1)
+@setup(begin, 16, 1, 1)
+@dispatch(16, 1, 1)
 @expects(vec4u(0u))
 fn test_each_mistake_is_refused_without_changes(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) -> vec4u {
     let j = group.x;
-    begin_simplify(&jobs, &points, &tags, &indices, &words, &claims, &reports, j, ctx);
     advance_simplify(&jobs, &words, &claims, &reports, j, 4u, ctx);
     finish_simplify(&jobs, &indices, &words, &reports, j, ctx);
     let r = reports[j];

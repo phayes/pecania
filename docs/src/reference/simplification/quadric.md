@@ -93,6 +93,15 @@ Returns a quadric that keeps edge `ab` of triangle `abc` in place. It adds
 the plane through the edge at right angles to the triangle to the plane of
 the triangle. Use a large `weight` on the outer border of a surface.
 
+### `quadric_sum`
+
+```wesl
+public fn quadric_sum(q: Quadric, point: vec3f) -> f32
+```
+
+Returns the weighted sum of squared distances from `point` to the planes in `q`.
+Rounding can make it slightly negative.
+
 ### `quadric_error`
 
 ```wesl

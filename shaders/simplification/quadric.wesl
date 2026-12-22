@@ -83,15 +83,21 @@ public fn edge_quadric(a: vec3f, b: vec3f, c: vec3f, weight: f32) -> Quadric {
     return quadric_add(upright, flat);
 }
 
-/// Returns the average squared distance from `point` to the planes in `q`.
-/// Returns zero for a quadric without weight.
-public fn quadric_error(q: Quadric, point: vec3f) -> f32 {
+/// Returns the weighted sum of squared distances from `point` to the planes in `q`.
+/// Rounding can make it slightly negative.
+public fn quadric_sum(q: Quadric, point: vec3f) -> f32 {
     let mixed = vec3f(
         q.products.x * point.y,
         q.products.z * point.z,
         q.products.y * point.x,
     );
     let slope = (q.linear + mixed) * 2.0 + q.squares * point;
-    let sum = q.constant + slope.x * point.x + slope.y * point.y + slope.z * point.z;
+    return q.constant + slope.x * point.x + slope.y * point.y + slope.z * point.z;
+}
+
+/// Returns the average squared distance from `point` to the planes in `q`.
+/// Returns zero for a quadric without weight.
+public fn quadric_error(q: Quadric, point: vec3f) -> f32 {
+    let sum = quadric_sum(q, point);
     return select(abs(sum) / select(q.weight, 1.0, q.weight == 0.0), 0.0, q.weight == 0.0);
 }

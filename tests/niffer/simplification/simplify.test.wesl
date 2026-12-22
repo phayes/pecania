@@ -3,7 +3,8 @@
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import pecania::simplification::simplify::{
     SimplifyJob, SimplifyReport, simplify_words, simplify_claims, begin_simplify, advance_simplify,
-    finish_simplify, VERTEX_LOCKED, SIMPLIFY_REACHED, SIMPLIFY_CONSTRAINED, SIMPLIFY_BUDGET,
+    finish_simplify, VERTEX_LOCKED, VERTEX_PROTECTED, SIMPLIFY_PERMISSIVE, SIMPLIFY_ATTRIBUTES, SIMPLIFY_REACHED,
+    SIMPLIFY_CONSTRAINED, SIMPLIFY_BUDGET,
 };
 import pecania::simplification::internal::workspace::{workspace_at, next_corner};
 import nibe_gpu::collectives::reduce::{reduce_sum_u32, reduce_or_u32, reduce_max_f32};
@@ -20,7 +21,9 @@ struct Case {
     deviation: vec2f,
     area: vec2f,
     border: vec2f,
-    unused: vec2u,
+    // Numbers per vertex, and 1 for a permissive job.
+    attributes: u32,
+    permissive: u32,
 }
 
 @group(1) @binding(0) var<storage,read> cases: array<Case>;
@@ -39,6 +42,11 @@ struct Case {
 @group(1) @binding(13) var<storage,read_write> claims: array<atomic<u32>>;
 @group(1) @binding(14) var<storage,read_write> reports: array<SimplifyReport>;
 @group(1) @binding(15) var<storage,read> lines: array<u32>;
+// The normal and the UV coordinates of every vertex. `values` holds only the ones
+// that a case uses.
+@group(1) @binding(16) var<storage,read> attributes: array<f32>;
+@group(1) @binding(17) var<storage,read_write> values_out: array<f32>;
+@group(1) @binding(18) var<storage,read> values: array<f32>;
 
 fn coordinate(v: u32) -> vec3f {
     return vec3f(coordinates[3u*v],coordinates[3u*v+1u],coordinates[3u*v+2u]);
@@ -59,12 +67,32 @@ fn prepare(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     }
     if ctx.index != 0u { return; }
     var base = 0u;
-    for (var c = 0u; c < group.x; c++) { base += simplify_words(cases[c].corners,cases[c].vertices); }
-    jobs_out[group.x] = SimplifyJob(row.corner,row.corners,row.vertices,row.goal/3u,1e9,base,simplify_claims(row.first),0u);
+    for (var c = 0u; c < group.x; c++) {
+        base += simplify_words(cases[c].corners,cases[c].vertices,cases[c].attributes);
+    }
+    let options = select(0u,SIMPLIFY_PERMISSIVE,row.permissive != 0u);
+    var weights = array<f32,SIMPLIFY_ATTRIBUTES>();
+    weights[0] = 0.5;
+    weights[1] = 0.5;
+    weights[2] = 0.5;
+    weights[3] = 0.25;
+    weights[4] = 0.25;
+    jobs_out[group.x] = SimplifyJob(
+        row.corner,row.corners,row.vertices,row.goal/3u,1e9,base,simplify_claims(row.first),options,row.attributes,weights,
+    );
+}
+
+// Cases with fewer attributes come first, so no two cases use the same values.
+fn shade(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    let row = cases[group.x];
+    for (var i = ctx.index; i < row.vertices; i += WORKGROUP_SIZE) {
+        let v = row.first + i;
+        for (var k = 0u; k < row.attributes; k++) { values_out[row.attributes*v+k] = attributes[5u*v+k]; }
+    }
 }
 
 fn begin(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
-    begin_simplify(&jobs,&points,&tags,&indices,&words,&claims,&reports,group.x,ctx);
+    begin_simplify(&jobs,&points,&tags,&values,&indices,&words,&claims,&reports,group.x,ctx);
 }
 
 fn advance(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
@@ -81,26 +109,30 @@ fn finish(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
 @buffer(coordinates,fixture(simplify.points))
 @buffer(corners,fixture(simplify.corners))
 @buffer(locks,fixture(simplify.locks))
+@buffer(attributes,fixture(simplify.attributes))
+@buffer(values_out,46170u,0u)
+@buffer_view(values,values_out)
 @buffer(kinds,fixture(simplify.kinds))
 @buffer(lines,fixture(simplify.lines))
-@buffer(points_out,24000u,0u)
+@buffer(points_out,36936u,0u)
 @buffer_view(points,points_out)
-@buffer(tags_out,12000u,0u)
+@buffer(tags_out,18468u,0u)
 @buffer_view(tags,tags_out)
-@buffer(jobs_out,176u,0u)
+@buffer(jobs_out,900u,0u)
 @buffer_view(jobs,jobs_out)
-@buffer(indices,30000u,0u)
-@buffer(words,500000u,0xdeadbeefu)
-@buffer(claims,12000u,0xdeadbeefu)
-@buffer(reports,88u,0u)
-@setup(prepare,22,1,1)
-@setup(begin,22,1,1)
-@dispatch(22,1,1)
+@buffer(indices,46965u,0u)
+@buffer(words,780312u,0xdeadbeefu)
+@buffer(claims,18468u,0xdeadbeefu)
+@buffer(reports,144u,0u)
+@setup(prepare,36,1,1)
+@setup(shade,36,1,1)
+@setup(begin,36,1,1)
+@dispatch(36,1,1)
 @expects(vec3u(0u))
 fn test_kinds_and_lines_match(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) -> vec3u {
     let row = cases[group.x];
     let job = jobs[group.x];
-    let w = workspace_at(job.words,job.claims,job.corners,job.vertices);
+    let w = workspace_at(job.words,job.claims,job.corners,job.vertices,job.attributes);
     let wedges = words[w.state+1u];
     var bad = vec3u();
     for (var i = ctx.index; i < wedges; i += WORKGROUP_SIZE) {
@@ -120,6 +152,49 @@ fn test_kinds_and_lines_match(ctx: WorkgroupContext, @builtin(workgroup_id) grou
     return bad;
 }
 
+fn protect(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
+    let row = cases[group.x];
+    for (var i = ctx.index; i < row.vertices; i += WORKGROUP_SIZE) { tags_out[row.first+i].y |= VERTEX_PROTECTED; }
+}
+
+// Cases 29 to 32 are permissive copies of the meshes in cases 4, 7, 8 and 9.
+// With every vertex protected, they must get the kinds of those cases.
+@buffer(cases,fixture(simplify.cases))
+@buffer(coordinates,fixture(simplify.points))
+@buffer(corners,fixture(simplify.corners))
+@buffer(locks,fixture(simplify.locks))
+@buffer(attributes,fixture(simplify.attributes))
+@buffer(values_out,46170u,0u)
+@buffer_view(values,values_out)
+@buffer(kinds,fixture(simplify.kinds))
+@buffer(points_out,36936u,0u)
+@buffer_view(points,points_out)
+@buffer(tags_out,18468u,0u)
+@buffer_view(tags,tags_out)
+@buffer(jobs_out,900u,0u)
+@buffer_view(jobs,jobs_out)
+@buffer(indices,46965u,0u)
+@buffer(words,780312u,0xdeadbeefu)
+@buffer(claims,18468u,0xdeadbeefu)
+@buffer(reports,144u,0u)
+@setup(prepare,36,1,1)
+@setup(protect,36,1,1)
+@setup(begin,36,1,1)
+@dispatch(4,1,1)
+@expects(vec2u(0u))
+fn test_protected_vertices_keep_their_kind(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) -> vec2u {
+    let plain = cases[select(group.x+6u,4u,group.x == 0u)];
+    let job = jobs[29u+group.x];
+    let w = workspace_at(job.words,job.claims,job.corners,job.vertices,job.attributes);
+    let wedges = words[w.state+1u];
+    var bad = 0u;
+    for (var i = ctx.index; i < wedges; i += WORKGROUP_SIZE) {
+        let v = words[w.source+i] - cases[29u+group.x].first;
+        bad += u32(words[w.kind+words[w.place+i]] != kinds[plain.first+v]);
+    }
+    return vec2u(bad,u32(wedges != plain.vertices));
+}
+
 fn tighten(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     if ctx.index == 0u { jobs_out[group.x].max_error = 0.02; }
 }
@@ -129,22 +204,26 @@ fn tighten(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
 @buffer(coordinates,fixture(simplify.points))
 @buffer(corners,fixture(simplify.corners))
 @buffer(locks,fixture(simplify.locks))
-@buffer(points_out,24000u,0u)
+@buffer(attributes,fixture(simplify.attributes))
+@buffer(values_out,46170u,0u)
+@buffer_view(values,values_out)
+@buffer(points_out,36936u,0u)
 @buffer_view(points,points_out)
-@buffer(tags_out,12000u,0u)
+@buffer(tags_out,18468u,0u)
 @buffer_view(tags,tags_out)
-@buffer(jobs_out,176u,0u)
+@buffer(jobs_out,900u,0u)
 @buffer_view(jobs,jobs_out)
-@buffer(indices,30000u,0u)
-@buffer(words,500000u,0xdeadbeefu)
-@buffer(claims,12000u,0xdeadbeefu)
-@buffer(reports,88u,0u)
-@setup(prepare,22,1,1)
-@setup(tighten,22,1,1)
-@setup(begin,22,1,1)
-@setup(advance,22,1,1)
-@setup(advance,22,1,1)
-@setup(finish,22,1,1)
+@buffer(indices,46965u,0u)
+@buffer(words,780312u,0xdeadbeefu)
+@buffer(claims,18468u,0xdeadbeefu)
+@buffer(reports,144u,0u)
+@setup(prepare,36,1,1)
+@setup(shade,36,1,1)
+@setup(tighten,36,1,1)
+@setup(begin,36,1,1)
+@setup(advance,36,1,1)
+@setup(advance,36,1,1)
+@setup(finish,36,1,1)
 @dispatch(4,1,1)
 @expects(true)
 fn test_error_limit_stops_early(@builtin(workgroup_id) group: vec3u) -> bool {
@@ -163,20 +242,24 @@ fn advance_once(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
 @buffer(coordinates,fixture(simplify.points))
 @buffer(corners,fixture(simplify.corners))
 @buffer(locks,fixture(simplify.locks))
-@buffer(points_out,24000u,0u)
+@buffer(attributes,fixture(simplify.attributes))
+@buffer(values_out,46170u,0u)
+@buffer_view(values,values_out)
+@buffer(points_out,36936u,0u)
 @buffer_view(points,points_out)
-@buffer(tags_out,12000u,0u)
+@buffer(tags_out,18468u,0u)
 @buffer_view(tags,tags_out)
-@buffer(jobs_out,176u,0u)
+@buffer(jobs_out,900u,0u)
 @buffer_view(jobs,jobs_out)
-@buffer(indices,30000u,0u)
-@buffer(words,500000u,0xdeadbeefu)
-@buffer(claims,12000u,0xdeadbeefu)
-@buffer(reports,88u,0u)
-@setup(prepare,22,1,1)
-@setup(begin,22,1,1)
-@setup(advance_once,22,1,1)
-@setup(finish,22,1,1)
+@buffer(indices,46965u,0u)
+@buffer(words,780312u,0xdeadbeefu)
+@buffer(claims,18468u,0xdeadbeefu)
+@buffer(reports,144u,0u)
+@setup(prepare,36,1,1)
+@setup(shade,36,1,1)
+@setup(begin,36,1,1)
+@setup(advance_once,36,1,1)
+@setup(finish,36,1,1)
 @expects(true)
 fn test_running_out_of_rounds_is_reported(ctx: WorkgroupContext) -> bool {
     let row = cases[1];
@@ -196,25 +279,31 @@ fn test_running_out_of_rounds_is_reported(ctx: WorkgroupContext) -> bool {
 @buffer(coordinates,fixture(simplify.points))
 @buffer(corners,fixture(simplify.corners))
 @buffer(locks,fixture(simplify.locks))
-@buffer(points_out,24000u,0u)
+@buffer(attributes,fixture(simplify.attributes))
+@buffer(values_out,46170u,0u)
+@buffer_view(values,values_out)
+@buffer(points_out,36936u,0u)
 @buffer_view(points,points_out)
-@buffer(tags_out,12000u,0u)
+@buffer(tags_out,18468u,0u)
 @buffer_view(tags,tags_out)
-@buffer(jobs_out,176u,0u)
+@buffer(jobs_out,900u,0u)
 @buffer_view(jobs,jobs_out)
-@buffer(indices,30000u,0u)
-@buffer(words,500000u,0xdeadbeefu)
-@buffer(claims,12000u,0xdeadbeefu)
-@buffer(reports,88u,0u)
-@setup(prepare,22,1,1)
-@setup(begin,22,1,1)
-@setup(advance_once,22,1,1)
-@dispatch(22,1,1)
+@buffer(indices,46965u,0u)
+@buffer(words,780312u,0xdeadbeefu)
+@buffer(claims,18468u,0xdeadbeefu)
+@buffer(reports,144u,0u)
+@setup(prepare,36,1,1)
+@setup(shade,36,1,1)
+@setup(begin,36,1,1)
+@setup(advance_once,36,1,1)
+@dispatch(36,1,1)
 @expects(vec2<bool>(true))
 fn test_both_sides_of_a_seam_move_together(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) -> vec2<bool> {
     let job = jobs[group.x];
-    let w = workspace_at(job.words,job.claims,job.corners,job.vertices);
-    let wedges = words[w.state+1u];
+    let w = workspace_at(job.words,job.claims,job.corners,job.vertices,job.attributes);
+    // A round without any edit leaves the table of moves unwritten.
+    let edited = 3u*reports[group.x].triangles < job.corners;
+    let wedges = select(0u,words[w.state+1u],edited);
     var apart = 0u;
     var moved = 0u;
     for (var v = ctx.index; v+1u < wedges; v += WORKGROUP_SIZE) {
@@ -237,20 +326,24 @@ fn earlier_error(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
 @buffer(coordinates,fixture(simplify.points))
 @buffer(corners,fixture(simplify.corners))
 @buffer(locks,fixture(simplify.locks))
-@buffer(points_out,24000u,0u)
+@buffer(attributes,fixture(simplify.attributes))
+@buffer(values_out,46170u,0u)
+@buffer_view(values,values_out)
+@buffer(points_out,36936u,0u)
 @buffer_view(points,points_out)
-@buffer(tags_out,12000u,0u)
+@buffer(tags_out,18468u,0u)
 @buffer_view(tags,tags_out)
-@buffer(jobs_out,176u,0u)
+@buffer(jobs_out,900u,0u)
 @buffer_view(jobs,jobs_out)
-@buffer(indices,30000u,0u)
-@buffer(words,500000u,0xdeadbeefu)
-@buffer(claims,12000u,0xdeadbeefu)
-@buffer(reports,88u,0u)
-@setup(prepare,22,1,1)
-@setup(begin,22,1,1)
-@setup(earlier_error,22,1,1)
-@setup(advance_once,22,1,1)
+@buffer(indices,46965u,0u)
+@buffer(words,780312u,0xdeadbeefu)
+@buffer(claims,18468u,0xdeadbeefu)
+@buffer(reports,144u,0u)
+@setup(prepare,36,1,1)
+@setup(shade,36,1,1)
+@setup(begin,36,1,1)
+@setup(earlier_error,36,1,1)
+@setup(advance_once,36,1,1)
 @dispatch(8,1,1)
 @expects(true)
 fn test_the_error_includes_earlier_dispatches(@builtin(workgroup_id) group: vec3u) -> bool {
@@ -324,22 +417,26 @@ fn within(value: f32, range: vec2f) -> bool {
 @buffer(coordinates,fixture(simplify.points))
 @buffer(corners,fixture(simplify.corners))
 @buffer(locks,fixture(simplify.locks))
-@buffer(points_out,24000u,0u)
+@buffer(attributes,fixture(simplify.attributes))
+@buffer(values_out,46170u,0u)
+@buffer_view(values,values_out)
+@buffer(points_out,36936u,0u)
 @buffer_view(points,points_out)
-@buffer(tags_out,12000u,0u)
+@buffer(tags_out,18468u,0u)
 @buffer_view(tags,tags_out)
-@buffer(jobs_out,176u,0u)
+@buffer(jobs_out,900u,0u)
 @buffer_view(jobs,jobs_out)
-@buffer(indices,30000u,0u)
-@buffer(words,500000u,0xdeadbeefu)
-@buffer(claims,12000u,0xdeadbeefu)
-@buffer(reports,88u,0u)
-@setup(prepare,22,1,1)
-@setup(begin,22,1,1)
-@setup(advance,22,1,1)
-@setup(advance,22,1,1)
-@setup(finish,22,1,1)
-@dispatch(22,1,1)
+@buffer(indices,46965u,0u)
+@buffer(words,780312u,0xdeadbeefu)
+@buffer(claims,18468u,0xdeadbeefu)
+@buffer(reports,144u,0u)
+@setup(prepare,36,1,1)
+@setup(shade,36,1,1)
+@setup(begin,36,1,1)
+@setup(advance,36,1,1)
+@setup(advance,36,1,1)
+@setup(finish,36,1,1)
+@dispatch(36,1,1)
 @expects(vec4f(0.0))
 fn test_result_is_as_good_as_meshoptimizer(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) -> vec4f {
     let row = cases[group.x];
@@ -358,7 +455,8 @@ fn test_result_is_as_good_as_meshoptimizer(ctx: WorkgroupContext, @builtin(workg
         var v: array<u32,3>;
         for (var k = 0u; k < 3u; k++) { v[k] = indices[row.corner+3u*f+k] - row.first; }
         if max(v[0],max(v[1],v[2])) >= row.vertices { fault |= BAD_TRIANGLE; continue; }
-        if v[0]/island != v[1]/island || v[1]/island != v[2]/island { fault |= CROSSED_SEAM; }
+        let crossed = v[0]/island != v[1]/island || v[1]/island != v[2]/island;
+        if crossed && row.permissive == 0u { fault |= CROSSED_SEAM; }
         let a = coordinate(row.first+v[0]);
         let b = coordinate(row.first+v[1]);
         let c = coordinate(row.first+v[2]);
