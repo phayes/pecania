@@ -1,12 +1,21 @@
 //! Read-only diagnostic checks on arbitrary indexed triangles. One group per
 //! slot. Incidence is by vertex ID. A descriptor never authorizes solid use.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
+import nibe_gpu::bits::float::ordered::{decode_ordered_f32,encode_ordered_f32};
+import nibe_gpu::collectives::broadcast::broadcast_u32;
+import nibe_gpu::geom::box::{Box_3d_f32,box_empty_3d_f32};
+import nibe_gpu::spatial::morton::morton_code_3d;
 import package::boolean::construction::{Reports,mesh_ready};
-import package::mesh::layout::INVALID;
+import package::mesh::layout::{EditWords,INVALID};
 import package::geom::triangle_frame::{point_supported,triangle_frame};
 import package::geom::contact::{face_axis,grid_coordinates,face_units,triangle_contact,ADJACENT,DISJOINT,UNRESOLVED};
 import package::geom::source::{SourceTriangle,HIT};
-import package::spatial::internal::orientation::{turn,crosses_probe};
+import package::spatial::box_tree::{
+    BoxTree,box_tree_words,box_tree_plan,box_tree_set_key,box_tree_sort,box_tree_item,box_tree_set_box,
+    box_tree_box,box_tree_join,box_tree_search,box_tree_search_after,box_tree_step,
+};
+import package::spatial::internal::orientation::{axis_box,turn,crosses_probe};
+import package::spatial::prepared::triangle_bounds;
 
 public const MANIFOLD = 1u;
 public const CLOSED = 2u;
@@ -71,6 +80,9 @@ struct State {
     ratio: atomic<u32>,
     first: array<atomic<u32>,7>,
     counts: array<atomic<u32>,7>,
+    // Corners of the box around all supported faces, as ordered integers.
+    low: array<atomic<u32>,3>,
+    high: array<atomic<u32>,3>,
 }
 var<workgroup> state: State;
 
@@ -229,48 +241,101 @@ fn inspect_face(t:Indices,p:Points,s:Slot,i:u32,flags:u32) {
     }
 }
 
-fn contacts(t:Indices,p:Points,s:Slot,i:u32,budget:ptr<function,vec2u>) {
+fn supported(a:SourceTriangle) -> bool {
+    return point_supported(a.a) && point_supported(a.b) && point_supported(a.c);
+}
+
+// Collective. Sort the faces along a Morton curve and build a tree over their
+// boxes. An unsupported face gets an empty box, so no search finds it.
+fn face_tree(t:Indices,p:Points,s:Slot,words:EditWords,plan:BoxTree,ctx:WorkgroupContext) -> BoxTree {
+    for(var i=ctx.index;i<s.faces;i+=WORKGROUP_SIZE) {
+        let a=face(p,s,ids(t,s,i));
+        if !supported(a) { continue; }
+        let box=triangle_bounds(a);
+        for(var k=0u;k<3u;k++) {
+            atomicMin(&state.low[k],encode_ordered_f32(box.low[k]));
+            atomicMax(&state.high[k],encode_ordered_f32(box.high[k]));
+        }
+    }
+    workgroupBarrier();
+
+    // Without a supported face these corners are not numbers, but then no face
+    // reads them.
+    var low:vec3f;
+    var high:vec3f;
+    for(var k=0u;k<3u;k++) {
+        low[k]=decode_ordered_f32(atomicLoad(&state.low[k]));
+        high[k]=decode_ordered_f32(atomicLoad(&state.high[k]));
+    }
+    for(var i=ctx.index;i<s.faces;i+=WORKGROUP_SIZE) {
+        let a=face(p,s,ids(t,s,i));
+        var key=INVALID;
+        if supported(a) {
+            let box=triangle_bounds(a);
+            key=morton_code_3d(0.5*box.low+0.5*box.high,low,high);
+        }
+        box_tree_set_key(words,plan,i,key);
+    }
+    storageBarrier();
+
+    let tree=box_tree_sort(words,plan,ctx);
+    for(var place=ctx.index;place<s.faces;place+=WORKGROUP_SIZE) {
+        let a=face(p,s,ids(t,s,box_tree_item(words,tree,place)));
+        var box=box_empty_3d_f32();
+        if supported(a) { box=triangle_bounds(a); }
+        box_tree_set_box(words,tree,place,box);
+    }
+    storageBarrier();
+    box_tree_join(words,tree,ctx);
+    return tree;
+}
+
+// Test the face at this place against the faces at later places. Over all
+// places this covers each pair once.
+fn contacts(t:Indices,p:Points,s:Slot,words:EditWords,tree:BoxTree,place:u32,budget:ptr<function,vec2u>) {
+    let i=box_tree_item(words,tree,place);
     let u=ids(t,s,i);
     let a=face(p,s,u);
-    if !point_supported(a.a) || !point_supported(a.b) || !point_supported(a.c) { return; }
-    let lo=min(a.a,min(a.b,a.c));
-    let hi=max(a.a,max(a.b,a.c));
-    for(var j=i+1u;j<s.faces;j++) {
+    if !supported(a) { return; }
+    let box=box_tree_box(words,tree,place);
+    var search=box_tree_search_after(tree,place);
+    while !search.done {
         if (*budget).x==0u { uncertain(SELF_INTERSECTION,WORK_LIMIT); return; }
         (*budget).x--;
-        let v=ids(t,s,j);
-        let b=face(p,s,v);
-        if !point_supported(b.a) || !point_supported(b.b) || !point_supported(b.c) { continue; }
-        if any(hi<min(b.a,min(b.b,b.c))) || any(lo>max(b.a,max(b.b,b.c))) { continue; }
+        let found=box_tree_step(words,tree,&search,box);
+        if found==INVALID { continue; }
         if (*budget).y==0u { uncertain(SELF_INTERSECTION,WORK_LIMIT); return; }
         (*budget).y--;
-        let relation=triangle_contact(a,b,u,v,true);
+        let j=box_tree_item(words,tree,found);
+        let v=ids(t,s,j);
+        let relation=triangle_contact(a,face(p,s,v),u,v,true);
         if relation==UNRESOLVED { uncertain(SELF_INTERSECTION,UNSUPPORTED); }
         else if relation!=DISJOINT && relation!=ADJACENT {
-            // i < j, both below 65536. Reduce the two witness IDs together.
-            fail(SELF_INTERSECTION,(i<<16u)|j);
+            // Both are below 65536. Reduce the two witness IDs together, lower first.
+            fail(SELF_INTERSECTION,(min(i,j)<<16u)|max(i,j));
         }
     }
 }
 
 // Same symbolic ray and parity rule as prepared solids, over raw corners.
-fn direction(t:Indices,p:Points,s:Slot,i:u32,budget:ptr<function,vec2u>) {
+fn direction(t:Indices,p:Points,s:Slot,words:EditWords,tree:BoxTree,i:u32,budget:ptr<function,vec2u>) {
     let a=face(p,s,ids(t,s,i));
     let g=grid_coordinates(a,face_units(a));
     let axis=face_axis(g.p[0],g.p[1],g.p[2]);
     if !g.ok || axis==3u { uncertain(ORIENTATION,UNSUPPORTED); return; }
     var parity=0u;
-    var hi=a.a;
-    hi[axis]=1073741824.;
-    for(var j=0u;j<s.faces;j++) {
-        if j==i { continue; }
+    let ray=axis_box(a.a,axis);
+    var search=box_tree_search(tree);
+    while !search.done {
         if (*budget).x==0u { uncertain(ORIENTATION,WORK_LIMIT); return; }
         (*budget).x--;
-        let b=face(p,s,ids(t,s,j));
-        if any(hi<min(b.a,min(b.b,b.c))) || any(a.a>max(b.a,max(b.b,b.c))) { continue; }
+        let found=box_tree_step(words,tree,&search,ray);
+        if found==INVALID { continue; }
+        let j=box_tree_item(words,tree,found);
+        if j==i { continue; }
         if (*budget).y==0u { uncertain(ORIENTATION,WORK_LIMIT); return; }
         (*budget).y--;
-        let above=crosses_probe(a,b,axis);
+        let above=crosses_probe(a,face(p,s,ids(t,s,j)),axis);
         if above<0i { uncertain(ORIENTATION,UNSUPPORTED); return; }
         parity^=u32(above);
     }
@@ -281,8 +346,19 @@ fn fits(slot:u32,stride:u32,length:u32) -> bool {
     return stride!=0u && slot<length/stride;
 }
 
+/// Checks the mesh in `slot` and returns its report.
+///
+/// `lists` needs `vertex_stride + 3 * face_stride` words per slot for
+/// `MANIFOLD`, `CLOSED`, `WINDING` or `ORIENTATION`. `words` needs
+/// `box_tree_words(face_stride)` words per slot for `SELF_INTERSECTION` or
+/// `ORIENTATION`. Other checks leave them unused. A buffer that is too small
+/// makes every requested check unresolved with `UNAVAILABLE`.
+///
+/// Collective: call it from every lane in uniform control flow. It needs no
+/// scratch words. The two buffers can hold anything before the call.
 public fn validate(slot:u32,options:CheckOptions,counts:ptr<storage,array<vec2u>,read>,
-                   p:Points,t:Indices,source:Reports,lists:Lists,ctx:WorkgroupContext)->MeshCheckReport {
+                   p:Points,t:Indices,source:Reports,lists:Lists,words:EditWords,
+                   ctx:WorkgroupContext)->MeshCheckReport {
     var out:MeshCheckReport;
     out.requested=options.flags;
     out.slot=slot;
@@ -293,9 +369,16 @@ public fn validate(slot:u32,options:CheckOptions,counts:ptr<storage,array<vec2u>
     let orient=(options.flags & ORIENTATION)!=0u;
     let flags=options.flags | select(0u,REQUIRED,orient);
     let topology=(flags & TOPOLOGY)!=0u;
+    let pairs=(flags & SELF_INTERSECTION)!=0u;
     var ready=slot<arrayLength(counts) && vc<=196608u && fc<=65536u &&
         fits(slot,vc,arrayLength(p)) && fits(slot,3u*fc,arrayLength(t)) &&
         (!topology || fits(slot,stride,arrayLength(lists))) && options.flags<=ALL;
+    // The size is only meaningful for a supported face stride.
+    var room=0u;
+    if ready && pairs {
+        room=box_tree_words(fc);
+        ready=fits(slot,room,arrayLength(words));
+    }
     if ready {
         let n=(*counts)[slot];
         out.vertices=n.x;
@@ -320,6 +403,10 @@ public fn validate(slot:u32,options:CheckOptions,counts:ptr<storage,array<vec2u>
         for(var i=0u;i<7u;i++) {
             atomicStore(&state.first[i],INVALID);
             atomicStore(&state.counts[i],0u);
+        }
+        for(var i=0u;i<3u;i++) {
+            atomicStore(&state.low[i],INVALID);
+            atomicStore(&state.high[i],0u);
         }
     }
     workgroupBarrier();
@@ -364,9 +451,12 @@ public fn validate(slot:u32,options:CheckOptions,counts:ptr<storage,array<vec2u>
     workgroupBarrier();
     // A flat or unsupported face makes coverage incomplete. Still find
     // definite contacts elsewhere. The narrow test checks both grids.
-    if safe && (flags & SELF_INTERSECTION)!=0u {
+    let searched=broadcast_u32(select(0u,s.faces,safe && pairs),0u,ctx);
+    var tree:BoxTree;
+    if searched!=0u {
+        tree=face_tree(t,p,s,words,box_tree_plan(slot*room,searched),ctx);
         var budget=vec2u(262144u,8192u);
-        for(var i=ctx.index;i<s.faces;i+=WORKGROUP_SIZE) { contacts(t,p,s,i,&budget); }
+        for(var i=ctx.index;i<searched;i+=WORKGROUP_SIZE) { contacts(t,p,s,words,tree,i,&budget); }
     }
     workgroupBarrier();
     if safe && orient && s.faces>0u {
@@ -374,7 +464,7 @@ public fn validate(slot:u32,options:CheckOptions,counts:ptr<storage,array<vec2u>
             uncertain(ORIENTATION,PREREQUISITE);
         } else {
             var budget=vec2u(262144u,8192u);
-            for(var i=ctx.index;i<s.faces;i+=WORKGROUP_SIZE) { direction(t,p,s,i,&budget); }
+            for(var i=ctx.index;i<s.faces;i+=WORKGROUP_SIZE) { direction(t,p,s,words,tree,i,&budget); }
         }
     }
     workgroupBarrier();

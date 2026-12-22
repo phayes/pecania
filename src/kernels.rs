@@ -59,7 +59,7 @@ kernels! {
     PublishIndexed => mesh::publish_indexed [mesh_read_only] publish_indexed, [R, R, R, R, R, R, O], row!(VertexReport), scratch(0, 0);
     XorCaptures => boolean::xor_captures [] prepared_xor_captures, [O], row!(PreparedReport), scratch(0, 0);
     XorChecks => boolean::xor_checks [] prepared_xor_checks, [O], row!(SolidReport), scratch(0, 0);
-    MeshChecks => boolean::mesh_checks [] mesh_checks, [R, R, R, R, R, W, O], row!(MeshCheckReport), scratch(80, 0);
+    MeshChecks => boolean::mesh_checks [] mesh_checks, [R, R, R, R, R, W, W, O], row!(MeshCheckReport), scratch(128, 0);
     Index => boolean::index [] prepared_index, [R, R, R, W, W, W, W, O], row!(BooleanReport), scratch(0, 1);
     IndexWide => boolean::index.wide [wide_split] prepared_index, [R, R, R, W, W, W, W, O], row!(BooleanReport), scratch(0, 1);
     Match => boolean::seam_match [] prepared_match, [R, R, R, R, R, R, W, O], row!(SeamReport), scratch(16, 1);

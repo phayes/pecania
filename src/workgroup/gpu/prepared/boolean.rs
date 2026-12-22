@@ -260,9 +260,9 @@ impl PreparedPair {
 }
 
 impl IndexedMesh<BooleanSource> {
-    /// Scratch bytes for corner lists across all slots, excluding reports.
+    /// Scratch bytes for these checks across all slots, excluding reports.
     pub fn validation_scratch_bytes(&self, checks: Checks) -> u64 {
-        self.list_bytes(checks, 3 * self.cap)
+        self.scratch_bytes(checks, 3 * self.cap)
     }
     /// Inspect this result without changing it or granting a certificate.
     /// Refused Boolean jobs (including either half of an incomplete XOR)

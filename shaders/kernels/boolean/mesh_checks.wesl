@@ -10,11 +10,12 @@ import package::boolean::checks::{CheckOptions,MeshCheckReport,validate};
 @group(0) @binding(3) var<storage,read> prior: array<BooleanReport>;
 @group(0) @binding(4) var<storage,read> options: CheckOptions;
 @group(0) @binding(5) var<storage,read_write> lists: array<atomic<u32>>;
-@group(0) @binding(6) var<storage,read_write> reports: array<MeshCheckReport>;
+@group(0) @binding(6) var<storage,read_write> tree: array<u32>;
+@group(0) @binding(7) var<storage,read_write> reports: array<MeshCheckReport>;
 
 @compute @workgroup_size(WORKGROUP_SIZE)
 fn mesh_checks(ctx:WorkgroupContext,@builtin(workgroup_id) group:vec3u) {
     let m=group.x;
-    let result=validate(m,options,&sizes,&points,&indices,&prior,&lists,ctx);
+    let result=validate(m,options,&sizes,&points,&indices,&prior,&lists,&tree,ctx);
     if ctx.index==0u && m<arrayLength(&reports) { reports[m]=result; }
 }

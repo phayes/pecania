@@ -97,6 +97,23 @@ impl Runtime {
     }
 }
 
+// Matches box_tree_words in spatial::box_tree: four words per face to sort them,
+// and six per box in a tree with four children per node.
+fn box_tree_words(faces: u32) -> u32 {
+    let levels = std::iter::successors(Some(faces), |&n| (n > 1).then(|| n.div_ceil(4)));
+    4 * faces + 6 * levels.sum::<u32>()
+}
+
+#[test]
+fn tree_storage_counts_every_level() {
+    // One face, one full parent, one face over, and the largest slot.
+    let sizes = [1, 4, 5, 65_536].map(box_tree_words);
+    assert_eq!(
+        sizes,
+        [10, 16 + 6 * 5, 20 + 6 * (5 + 2 + 1), 262_144 + 6 * 87_381]
+    );
+}
+
 pub(super) fn generation() -> u32 {
     use std::sync::atomic::{AtomicU32, Ordering};
     // An opaque correlation tag, never a proof of identity or validity.
@@ -105,9 +122,9 @@ pub(super) fn generation() -> u32 {
 }
 
 impl IndexedMesh<Imported> {
-    /// Scratch bytes for corner lists across all slots, excluding reports.
+    /// Scratch bytes for these checks across all slots, excluding reports.
     pub fn validation_scratch_bytes(&self, checks: Checks) -> u64 {
-        self.list_bytes(checks, self.source.vertices)
+        self.scratch_bytes(checks, self.source.vertices)
     }
     pub fn validate(&self, checks: Checks) -> Result<ReportPass<MeshCheckReport>, SetupError> {
         self.diagnose(checks, self.source.vertices, None)
@@ -119,7 +136,17 @@ impl<S> IndexedMesh<S> {
     pub fn generation(&self) -> u32 {
         self.generation
     }
-    pub(super) fn list_bytes(&self, checks: Checks, vertices: u32) -> u64 {
+    pub(super) fn scratch_bytes(&self, checks: Checks, vertices: u32) -> u64 {
+        self.list_bytes(checks, vertices) + self.tree_bytes(checks)
+    }
+    fn tree_bytes(&self, checks: Checks) -> u64 {
+        if checks.intersects(Checks::SELF_INTERSECTION | Checks::ORIENTATION) {
+            4 * u64::from(self.count.max(1)) * u64::from(box_tree_words(self.cap))
+        } else {
+            4
+        }
+    }
+    fn list_bytes(&self, checks: Checks, vertices: u32) -> u64 {
         let topology = checks
             .intersects(Checks::MANIFOLD | Checks::CLOSED | Checks::WINDING | Checks::ORIENTATION);
         if topology {
@@ -144,7 +171,6 @@ impl<S> IndexedMesh<S> {
                 self.generation,
             ],
         );
-        let bytes = self.list_bytes(checks, vertices);
         self.defaults
             .pipeline(Kernel::MeshChecks, DEFAULT_LANES)?
             .bind_rows(
@@ -168,7 +194,12 @@ impl<S> IndexedMesh<S> {
                     Input {
                         name: "corner lists",
                         buffer: None,
-                        bytes,
+                        bytes: self.list_bytes(checks, vertices),
+                    },
+                    Input {
+                        name: "face tree",
+                        buffer: None,
+                        bytes: self.tree_bytes(checks),
                     },
                 ],
                 None,
