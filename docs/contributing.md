@@ -212,7 +212,8 @@ import table above.
 Report which checks ran, which could not, and the GPU adapter and backend. No
 CI job runs these suites. If a correct test fails because of a compiler or
 driver bug, keep the test and report the bug. Don't work around it or loosen the
-test.
+test. See [known driver issues](known_issues.md) for exceptions the maintainer
+has approved.
 
 ## Reuse code with its provenance intact
 

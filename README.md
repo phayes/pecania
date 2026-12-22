@@ -35,7 +35,7 @@ Every lane participates in the collective. One lane writes the report. Check `su
 
 Register `pecania`, `nibe_gpu` and `workgroup` with the same resolver. The checkout's [wesl.toml](wesl.toml) points to sibling Nibe and workgroup projects. The [Cargo registration example](docs/host.md) uses the versions resolved by Cargo and works without the GPU bindings.
 
-The shaders pass storage pointers to functions. Use the [pinned wgpu and Naga fork](Cargo.toml) or a compatible compiler. Initialize workgroup memory, specialize a single shared lane count and configure [strict arithmetic on Metal](docs/numerical_contract.md).
+The shaders pass storage pointers to functions. Use the [pinned wgpu and Naga fork](Cargo.toml) or a compatible compiler. Initialize workgroup memory, specialize a single shared lane count and configure [strict arithmetic on Metal](docs/numerical_contract.md). If you use an NVIDIA GPU, review the [known driver issues](docs/known_issues.md).
 
 | Task | Starting points |
 | --- | --- |

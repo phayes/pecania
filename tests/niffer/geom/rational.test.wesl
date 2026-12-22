@@ -2,7 +2,9 @@ import pecania::geom::rational::{RationalPoint, projected_turn};
 import nibe_gpu::math::integer::wide::I128;
 import workgroup::context::WORKGROUP_SIZE;
 
-// Each case has 49 words: three points of four 128-bit numbers, then the expected turns.
+// Each 49-word case starts with three points of 16 words each. Each point stores
+// x, y, z and a shared denominator as 128-bit integers, lowest word first.
+// The last word packs each expected turn plus 1 into two bits per axis.
 @group(1) @binding(0) var<storage, read> triples: array<u32>;
 
 fn number(i: u32) -> I128 {
@@ -13,8 +15,9 @@ fn point(i: u32) -> RationalPoint {
     return RationalPoint(array(number(i),number(i+4u),number(i+8u)),number(i+12u));
 }
 
-// Exact answers for coordinates of up to 126 bits, points on one line, and points moved off
-// the line by changing one number by 1.
+// Check all three projections against exact integer results. Cases include 126-bit
+// numerators and triples on a line. Changing one number by 1 can produce a
+// left or right turn. A mismatch returns the case number, starting at 1.
 @buffer(triples, fixture(turns.triples))
 @dispatch(8,1,1)
 @expects(0u)

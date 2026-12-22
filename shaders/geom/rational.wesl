@@ -258,7 +258,8 @@ fn carry(c: bool) -> U128 {
 }
 
 fn minor(a: RationalPoint, b: RationalPoint, i: u32, j: u32) -> Product {
-    // A loop keeps one copy of the long multiplication in the compiled shader.
+    // Swap the axes for the second product, then subtract it from the first.
+    // The loop lets both products share the compiled multiplication code.
     var products: array<Product,2>;
     for (var k = 0u; k < 2u; k++) {
         let first = select(i,j,k == 1u);
@@ -303,7 +304,9 @@ fn sum(a: I384, b: I384) -> I384 {
 public fn projected_turn(a: RationalPoint, b: RationalPoint, c: RationalPoint, axis: u32) -> i32 {
     let i = (axis+1u)%3u;
     let j = (axis+2u)%3u;
-    // Add the terms of ab, bc and ca, each times the third point's denominator.
+    // For each pair (a,b), (b,c) and (c,a), multiply its minor by the
+    // remaining point's denominator. This gives all three terms a common
+    // denominator, so the sign of their sum tells us which way we turn.
     let points = array(a,b,c);
     var r: I384;
     for (var k = 0u; k < 3u; k++) {

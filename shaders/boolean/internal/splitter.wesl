@@ -308,9 +308,10 @@ public fn store_original(side:u32,t:SourceTriangle,f:FaceFeatures,
     (*output)[row].reserved = 0u;
 }
 
-// The key of an original corner: its ID in the half for its own mesh, 0 for the first and
-// 1 for the second, and INVALID in the other half. Build the whole pair at once. NVIDIA's
-// Vulkan driver 621.47 can store to the wrong half when an index picks it inside a loop.
+// An original corner's key holds its vertex ID in slot 0 for the first mesh
+// or slot 1 for the second. The other slot is INVALID.
+// Build the whole key so the loop can store it at once. NVIDIA's Vulkan driver
+// 621.47 can write the ID to the wrong slot when the loop indexes it by side.
 public fn side_key(side: u32, id: u32) -> vec2u {
     return select(vec2u(id,INVALID),vec2u(INVALID,id),side == 1u);
 }

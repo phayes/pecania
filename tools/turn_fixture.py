@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Write tests/fixtures/turns.json, the exact answers for `projected_turn`.
+"""Generate test cases for `projected_turn` using Python's exact integer arithmetic.
 
-Run it from the repository root. The output is the same on every run.
+Run `python3 tools/turn_fixture.py` from the repository root to rebuild
+`tests/fixtures/turns.json`. A fixed random seed makes the cases repeatable.
 """
 
 import json
@@ -16,7 +17,11 @@ def sign(value):
 
 
 def turn(points, axis):
-    """Sign of the determinant of the rows (x_i, x_j, denominator)."""
+    """Return 1 for a left turn, -1 for a right turn or 0 for points on a line.
+
+    Drop the given axis and read the other two in cyclic order (yz, zx or xy).
+    The determinant gives the turn without dividing by the denominators.
+    """
     i, j = (axis + 1) % 3, (axis + 2) % 3
     a, b, c = points
     return sign(
@@ -34,14 +39,15 @@ def random_point(rng, bits, denominator_bits):
 def cases():
     rng = random.Random(7)
 
-    # Random points of many sizes.
+    # Vary the bit widths of the coordinate numerators and denominators.
     sizes = [(4, 1), (31, 1), (32, 33), (63, 40), (64, 64), (96, 65), (125, 94), (126, 95), (126, 1)]
     for bits, denominator_bits in sizes:
         for _ in range(24):
             yield [random_point(rng, bits, denominator_bits) for _ in range(3)]
 
-    # A weighted sum of two points lies on their line, so every turn is zero. Changing one
-    # number by 1 then leaves the answer to the lowest bits.
+    # Combine the numerators and denominators with the same positive weights
+    # so c lies between a and b. All three projections give zero. Then change
+    # one numerator or the denominator by 1 to catch turns lost to rounding.
     for bits, denominator_bits, weight_bits in [(3, 1, 2), (30, 20, 10), (60, 40, 30), (90, 60, 30), (62, 30, 62)]:
         for _ in range(12):
             a, b = (random_point(rng, bits, denominator_bits) for _ in range(2))
@@ -55,21 +61,24 @@ def cases():
                 rng.shuffle(points)
                 yield points
 
-    # The largest allowed numbers.
+    # Try all eight sign combinations for the first point at the maximum
+    # numerator magnitude and denominator.
     top, d = (1 << COORDINATE_BITS) - 1, (1 << DENOMINATOR_BITS) - 1
     for bits in range(8):
         x, y, z = (top if bits >> k & 1 else -top for k in range(3))
         yield [[x, y, z, d], [y, -z, x, d], [-z, x, -y, d]]
 
-    # Carries between the 128-bit parts of a term, which random points do not reach.
+    # Force carries between 128-bit parts of a term that the random cases miss.
     big = 1 << 96
     yield [[big, 1, 0, 1], [1, big, 0, 1], [2 * big, 0, 0, (1 << 64) + 1]]
     d = 8 * ((1 << 64) + 1)
     yield [[big, 1, 0, d], [1, big, 0, d], [big, 1, 0, d]]
-    # The second carry inside one multiplication.
+    # Trigger the second carry check in the shader's product function.
     u, v = 1 << 64, (1 << 65) - 1
     yield [[1, 0, 0, 1], [0, -1, 0, 1], [u, -v, 0, u + v]]
-    # Answers whose only nonzero bits are in the middle or the highest part.
+    # In the xy projection, the only set bit is in the middle 128 bits of the
+    # first determinant and the top 128 bits of the second. Checking just the
+    # lowest 128 bits would miss both turns.
     yield [[1 << 100, 0, 0, 1], [0, 1 << 40, 0, 1], [0, 0, 0, 1]]
     yield [[1 << 120, 0, 0, 1], [0, 1 << 120, 0, 1], [0, 0, 0, 1 << 20]]
 
