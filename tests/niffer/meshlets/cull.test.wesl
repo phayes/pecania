@@ -136,9 +136,9 @@ fn test_a_squashed_instance_keeps_errors_in_order() -> vec2u {
     return vec2u(u32(outer >= inner), u32(inner >= 0.7));
 }
 
-// The far plane lies about 32,704 mesh units away. The first sphere is in front of it.
-// The second lies just beyond it, where rounding the combined matrix still lets the GPU
-// draw points. Only the third is far enough beyond the plane to skip.
+// The far plane is about 32,704 mesh units from the camera (32,769 / 1.002).
+// Keep the first sphere inside the view and the second just beyond the plane, where
+// rounding the drawing matrix can still make points visible. Skip the third sphere.
 @buffer(places, 112u, 0u)
 @buffer(groups_out, 36u, 0u)
 @setup(prepare)
@@ -171,7 +171,8 @@ fn small_box(center: vec3f, half: f32) -> MeshletBounds {
     return MeshletBounds(vec4f(center, 2.0 * half), vec4f(0.0, 0.0, 0.0, 1.0), center - half, center + half);
 }
 
-// Clip z and w each combine view z and 1 with the two given factors.
+// For a point at view-space coordinate v along z, clip z is z.x * v + z.y and
+// clip w is w.x * v + w.y. Dividing clip z by clip w gives the depth.
 fn depth_projection(z: vec2f, w: vec2f) -> mat4x4f {
     return mat4x4f(
         1.0, 0.0, 0.0, 0.0,
@@ -181,10 +182,10 @@ fn depth_projection(z: vec2f, w: vec2f) -> mat4x4f {
     );
 }
 
-// Each view must keep a box that the GPU can draw only because the matrix rounds, and
-// skip a box that is clearly outside. The first two instances sit near far planes 32,769
-// and 1000 units away. The third box is at the near plane of an orthographic view with
-// reversed depth.
+// In each pair, rounding can bring the first box into view. The second is far
+// enough outside to skip. The first two pairs test translated instances near far
+// planes about 32,769 and 1,000 units away. The last pair tests the near plane of
+// an orthographic camera with reversed depth.
 @expects(vec3u(1u))
 fn test_planes_allow_for_rounding_wherever_the_instance_is() -> vec3u {
     let image = vec2f(1000.0);
@@ -204,9 +205,9 @@ fn test_planes_allow_for_rounding_wherever_the_instance_is() -> vec3u {
     );
 }
 
-// Without a far plane, nothing is too far away. Objects behind the camera are still
-// outside the view. The second pair checks that the missing plane, which is plane 5 with
-// standard depth and plane 4 with reversed depth, holds a plain positive number.
+// Both views should keep the distant box and reject the box behind the camera.
+// The missing far plane is plane 5 for standard depth and plane 4 for reversed
+// depth. A zero normal and a positive offset below 1e6 let every point pass.
 @expects(vec4u(1u))
 fn test_infinite_views_have_no_far_plane() -> vec4u {
     let standard = depth_projection(vec2f(-1.0, -0.5), vec2f(-1.0, 0.0));
@@ -224,9 +225,9 @@ fn test_infinite_views_have_no_far_plane() -> vec4u {
     return kept;
 }
 
-// Scaling a whole projection by 2^-35 leaves the image unchanged. With this small
-// instance, products of the matrix entries are too small for a 32-bit float. The camera
-// is 2^27 units away in the mesh.
+// Scaling the projection by 2^-35 leaves the image unchanged. With the instance
+// scaled by 2^-16, multiplying three unscaled row entries can round to zero.
+// The camera should still be 2,048 / 2^-16 = 2^27 mesh units along positive z.
 @expects(1u)
 fn test_a_tiny_projection_keeps_the_camera_in_place() -> u32 {
     let s = 1.52587890625e-5;
@@ -241,9 +242,9 @@ fn test_a_tiny_projection_keeps_the_camera_in_place() -> u32 {
     return u32(all(abs(eye - vec4f(0.0, 0.0, 134217728.0, 1.0)) < vec4f(64.0, 64.0, 64.0, 0.5)));
 }
 
-// The meshlet faces away from the camera. It is skipped when the instance stretches one
-// direction 6 times as much as another. At 12 times, rounding could give the wrong
-// answer, so it is kept. The first pair is a perspective view.
+// Both cameras see the back of the meshlet. At a 6 to 1 stretch, skip it. At
+// 12 to 1, rounding makes the facing test unreliable, so keep it. The first pair
+// uses perspective and the second uses an orthographic projection.
 @expects(vec4u(0u, 1u, 0u, 1u))
 fn test_very_uneven_instances_keep_meshlets_facing_away() -> vec4u {
     let perspective = depth_projection(vec2f(0.0, 0.1), vec2f(-1.0, 0.0));
@@ -260,9 +261,9 @@ fn test_very_uneven_instances_keep_meshlets_facing_away() -> vec4u {
     return kept;
 }
 
-// This projection turns the view by 45 degrees, as for a headset with angled screens. A
-// unit at distance one still covers 500 pixels across straight ahead and 250 pixels
-// down. The error of 0.1 units is 10 units away.
+// Turning the view by 45 degrees leaves the scale straight ahead unchanged.
+// At distance 1, a unit spans 500 pixels across or 250 down. Use the larger
+// scale, so an error of 0.1 units at distance 10 spans 500 * 0.1 / 10 = 5 pixels.
 @expects(1u)
 fn test_a_turned_projection_keeps_the_scale() -> u32 {
     let h = 0.70710678;
@@ -276,9 +277,9 @@ fn test_a_turned_projection_keeps_the_scale() -> u32 {
     return near(view_error(view, vec4f(-10.0 * h, 0.0, -10.0 * h, 0.0), 0.1), 5.0);
 }
 
-// The sheared instance cancels the slant of the depth, so the whole triangle in this flat
-// box has depth 0.999994. Rounding tilts the near plane slightly. Thousands of units from
-// the mesh origin, that puts the box outside.
+// The instance shear cancels the projection's tilt, so every point in the flat box
+// has depth about 0.999994, just inside the near plane. Rounding can tilt the plane
+// enough to exclude the box thousands of units from the mesh origin. Keep it.
 @expects(1u)
 fn test_planes_allow_for_rounding_far_from_the_mesh_origin() -> u32 {
     let place = mat4x4f(
@@ -300,8 +301,8 @@ fn test_planes_allow_for_rounding_far_from_the_mesh_origin() -> u32 {
     return u32(in_view(meshlet_view(place, projection, vec2f(1000.0), 1.0, 1.0), bounds));
 }
 
-// One unit spans 2^33 pixels across and 2^31 down. The fourth powers of these numbers are
-// too large for a 32-bit float.
+// One unit spans 2^33 pixels across or 2^31 down. The larger scale should win
+// even though raising 2^33 to the fourth power would overflow a 32-bit float.
 @expects(1u)
 fn test_a_huge_zoom_keeps_the_scale() -> u32 {
     let projection = mat4x4f(

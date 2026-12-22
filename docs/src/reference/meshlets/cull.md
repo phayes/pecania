@@ -72,28 +72,30 @@ public fn meshlet_view(
 
 Returns the view for one mesh instance and a perspective or orthographic camera.
 
-`view_from_mesh` must be invertible. It may translate, rotate, mirror, scale or
-shear the mesh. Limit scaling in either direction to about a factor of a million and
-translation to about 2^30 units. If one direction stretches more than 8 times as much
-as another, the view may select extra detail and [`sees_meshlet`] keeps meshlets that
-face away. Don't stretch one direction more than about 1000 times as much as another.
+Use the same matrices to build the view and draw the mesh. In the shader, compute
+`clip_from_view * view_from_mesh` first, then multiply each vertex by that matrix.
+The visibility tests allow for rounding in that order.
 
-The tests are reliable while 32-bit floats can place the mesh to well within a pixel.
-Mesh coordinates have about seven digits, so avoid zooming in on small details far from
-the mesh origin. In large worlds, compute the transform relative to the camera.
+`view_from_mesh` must be invertible. It can move, rotate, mirror, scale or shear the
+mesh. Limit translation to about 2^30 units and enlargement or reduction to a factor
+of about a million. Keep the ratio of the largest stretch to the smallest below
+about 1,000. Above 8, the view may select extra detail and [`sees_meshlet`] skips
+the check for triangles facing away.
 
-Draw with the product `clip_from_view * view_from_mesh`, computed in a shader from
-these same matrices. The tests allow for its rounding.
+For reliable results, rounding should move the mesh by much less than a pixel.
+A 32-bit float stores about seven significant digits. Keep fine details near the
+mesh origin if you plan to zoom in. In large worlds, compute `view_from_mesh`
+relative to the camera.
 
-`clip_from_view` projects to depths between 0 and 1 in either direction. It may be
-off-center, rolled, mirrored or oblique. Orthographic cameras must look along
+`clip_from_view` maps depth to the range 0 to 1 in either direction. The projection
+may be off-center, rolled, mirrored or oblique. Orthographic cameras must look along
 negative z in view space.
 
-With standard depth, rounding can make meshlets just beyond a distant far plane
-visible, so the view keeps them. For an instance at the far plane, that adds about 6%
-to the viewing distance if the far plane is 10,000 times as distant as the near plane,
-and about 60% at 100,000 times. More distant instances add more. Reversed depth avoids
-this problem.
+With standard depth, rounding can let the GPU draw meshlets beyond the far plane.
+The view keeps those meshlets. For an instance at the far plane, the test extends
+the viewing distance by about 6% when the far plane is 10,000 times as far from the
+camera as the near plane, and by about 60% at a ratio of 100,000. The margin grows
+for instances farther away. Use reversed depth to avoid this loss of precision.
 
 Pass the image size in pixels as `image` and the distance to the near plane as
 `near` (at least `1e-6`). Choose a pixel error budget of `0 <= threshold < 1e30`.
@@ -141,10 +143,10 @@ each surface region passes. Meshlets without a group always pass.
 public fn sees_meshlet(view: MeshletView, bounds: MeshletBounds) -> bool
 ```
 
-Returns false when you can skip the meshlet because it is outside the view or all its
-triangles face away. A meshlet can still pass if it is just outside the view, if its
-triangles face in many directions or if the instance is stretched very unevenly (see
-[`meshlet_view`]).
+Returns false when the test can rule out the meshlet because it lies outside the view
+or all its triangles face away. A true result means it might be visible. The test
+can keep meshlets just outside the view or with triangles facing many directions.
+With very uneven scaling, it checks only the view boundaries (see [`meshlet_view`]).
 
 Front faces must wind counterclockwise in mesh space. Use [`in_view`] instead for
 clockwise front faces or when drawing both sides.
@@ -195,9 +197,10 @@ meshlet.
 For a previous frame, use the instance's matrix from that frame. A hidden meshlet
 may now be visible. Retest it against the current frame's depth before skipping it.
 
-The result assumes that every pixel gets the depth of the mesh as it was built. Don't
-use this test if you move vertices outside `bounds`, write depth in the fragment
-shader, apply a depth bias towards the camera or turn off depth clipping.
+This test uses `bounds` to predict where the meshlet can appear and how close it
+can be to the camera. It can hide visible pixels if those predictions are wrong.
+Don't use it if you move vertices outside `bounds`, write depth in the fragment
+shader, bias depth toward the camera or disable depth clipping.
 
 `depth_step` accounts for the spacing between stored depth values. Use 0 for
 `depth32float`, `1.0 / 65535.0` for `depth16unorm` and `1.0 / 16777215.0` for
