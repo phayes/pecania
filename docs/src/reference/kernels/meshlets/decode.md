@@ -4,8 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/meshlets/decode.wesl)
 
-Restore the vertex lists and triangles of encoded meshlets. Dispatch one
-workgroup per `WORKGROUP_SIZE` meshlets.
+Restore one meshlet per lane. Dispatch one workgroup per `WORKGROUP_SIZE` meshlets
+and bind one report word per meshlet.
 
 ## Entry points
 

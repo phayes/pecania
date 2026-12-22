@@ -4,8 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/meshlets/layout.wesl)
 
-How meshlets are stored. A meshlet is a small piece of a surface with its own
-short vertex list. Its triangles refer to that list with 8-bit numbers.
+A meshlet is a small piece of a surface. Each triangle indexes the meshlet's own
+vertex list. Each entry in that list indexes the original mesh.
 
 ## Constants
 
@@ -15,7 +15,7 @@ short vertex list. Its triangles refer to that list with 8-bit numbers.
 public const MESHLET_MAX_VERTICES = 256u;
 ```
 
-Most vertices in one meshlet.
+Maximum number of vertex entries per meshlet.
 
 ### `MESHLET_MAX_TRIANGLES`
 
@@ -23,7 +23,7 @@ Most vertices in one meshlet.
 public const MESHLET_MAX_TRIANGLES = 256u;
 ```
 
-Most triangles in one meshlet.
+Maximum number of triangles per meshlet.
 
 ## Structs
 
@@ -40,19 +40,22 @@ public struct Meshlet {
 }
 ```
 
-One meshlet.
+Ranges in the vertex and triangle buffers and links to groups at two levels of
+detail.
 
-- `first_vertex` First entry of its vertex list. Each entry is a vertex number in the mesh.
+- `first_vertex` Index of the first vertex entry, in u32 words.
 
 - `vertex_count` Length of its vertex list.
 
-- `first_triangle` First of its packed triangles.
+- `first_triangle` Index of the first packed triangle, in u32 words.
 
 - `triangle_count` Number of triangles.
 
-- `group` The group it is simplified with, or all ones for none.
+- `group` Group that simplifies this meshlet together with its neighbors, or `0xffffffffu`
+  for none.
 
-- `source` The group of finer meshlets it was made from, or all ones for none.
+- `source` Finer group that produced this meshlet, or `0xffffffffu` for an original
+  meshlet.
 
 ## Functions
 
@@ -62,5 +65,5 @@ One meshlet.
 public fn unpack_triangle(packed: u32) -> vec3u
 ```
 
-Returns the three corners of a packed triangle, as positions in the vertex
-list of its meshlet.
+Returns three indices into the meshlet's vertex list, starting with the low byte.
+For example, `0x00020100u` gives indices 0, 1 and 2.

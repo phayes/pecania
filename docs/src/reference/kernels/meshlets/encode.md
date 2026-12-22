@@ -4,8 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/meshlets/encode.wesl)
 
-Write the encoded bytes of each meshlet to the place that the `measure` kernel
-found for it. Dispatch one workgroup per 64 meshlets.
+Write each compressed meshlet at the word offset assigned by `measure`. Dispatch one
+workgroup per 64 meshlets.
 
 ## Entry points
 

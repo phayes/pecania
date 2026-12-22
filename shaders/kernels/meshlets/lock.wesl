@@ -1,7 +1,7 @@
-//! Lock every position that more than one group uses, so that simplifying each
-//! group on its own opens no gaps. Then add the locks that the caller asked for.
-//! Dispatch one workgroup per 1,024 positions, entries or vertices. Run phases 0 to 3
-//! in order for each new set of groups.
+//! Lock positions shared by groups so the simplified surfaces still meet. For each new
+//! grouping, clear locks (phase 0), mark shared positions (1), apply caller locks (2)
+//! and write vertex tags (3). Dispatch one workgroup per 1,024 positions in phase 0,
+//! entries in phase 1 and vertices in phases 2 and 3.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::meshlets::partition::{link_owner, link_starts};
 import package::simplification::simplify::{VERTEX_LOCKED, VERTEX_PROTECTED};
@@ -15,18 +15,18 @@ struct Step {
 
 @group(0) @binding(0) var<uniform> step: Step;
 @group(0) @binding(1) var<storage,read> links: array<u32>;
-// The number of the position of each vertex in the mesh.
+// Position ID for each mesh vertex.
 @group(0) @binding(2) var<storage,read> positions: array<u32>;
-// Per slot of the sorted list, one vertex list entry.
+// Vertex list entries sorted by position ID.
 @group(0) @binding(3) var<storage,read> order: array<u32>;
-// Per vertex list entry, the number of its position.
+// Position ID for each vertex list entry.
 @group(0) @binding(4) var<storage,read> keys: array<u32>;
-// Per meshlet, a number that its whole group shares.
+// Representative meshlet index for each meshlet's group.
 @group(0) @binding(5) var<storage,read> groups: array<u32>;
 @group(0) @binding(6) var<storage,read_write> locks: array<atomic<u32>>;
-// Per vertex, the number of its position and its locks.
+// Position ID and combined lock flags for each vertex.
 @group(0) @binding(7) var<storage,read_write> tags: array<vec2u>;
-// Per vertex, the locks that hold at every level. Vertices past the end have none.
+// Locks requested at every level. Vertices beyond this buffer have no caller locks.
 @group(0) @binding(8) var<storage,read> kept: array<u32>;
 
 const TILE = 1024u;
@@ -41,14 +41,14 @@ fn meshlets_lock(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         if step.phase == CLEAR {
             atomicStore(&locks[i], 0u);
         } else if step.phase == SHARED {
-            // Neighbors in a run cover every pair of groups that meet there.
+            // A change of group anywhere in this run is enough to lock the position.
             if link_starts(&links, i) { continue; }
             if groups[link_owner(&links, i)] != groups[link_owner(&links, i - 1u)] {
                 atomicStore(&locks[keys[order[i]]], VERTEX_LOCKED);
             }
         } else if step.phase == KEPT {
-            // Share the lock with the whole position, because the triangles that use
-            // this vertex may be gone at a later level.
+            // Apply the lock to every vertex at this position. Later levels may lose
+            // the triangles that used the originally locked vertex.
             if i >= arrayLength(&kept) { return; }
             atomicOr(&locks[positions[i]], kept[i] & (VERTEX_LOCKED | VERTEX_PROTECTED));
         } else {

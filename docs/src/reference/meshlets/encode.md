@@ -4,16 +4,13 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/meshlets/encode.wesl)
 
-Compress the vertex list and the triangles of a meshlet, usually to less than
-half their size. Use it to store or stream meshlets. See
-[`decode_meshlet`](package::meshlets::decode::decode_meshlet) for the way back.
+Compress a meshlet's vertex list and triangles for storage or streaming. Compression
+works best when neighboring triangles share edges and vertex numbers increase in
+small steps.
 
-The format works best when consecutive triangles share edges and vertex numbers
-rise in small steps. The meshlet builder in this package orders triangles that
-way.
-
-One lane encodes one meshlet. Call [`encoded_bytes`] first to learn how much
-room it needs, then [`encode_meshlet`].
+Assign one meshlet per lane. Measure it with [`encoded_bytes`] before calling
+[`encode_meshlet`]. Restore it with
+[`decode_meshlet`](package::meshlets::decode::decode_meshlet).
 
 ## Functions
 
@@ -43,7 +40,9 @@ public fn encode_meshlet(
 ) -> u32
 ```
 
-Encodes a meshlet into `stream`, starting at `first_word`, and returns its size
-in bytes. Unused bytes of the last word become zero. The caller must reserve
-[`encoded_bytes`], rounded up to whole words, and check the meshlet as described
-there. The first byte is the lowest one of the first word.
+Writes one meshlet starting at `stream[first_word]` and returns the exact byte
+count. The first byte occupies the low eight bits. Unused bytes in the final word
+are zero.
+
+Meet the input limits of [`encoded_bytes`]. For a result of `n` bytes, reserve `(n +
+3u) / 4u` words for this lane. Keep all byte offsets within 32 bits.

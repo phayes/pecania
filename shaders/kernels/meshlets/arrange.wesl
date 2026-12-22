@@ -1,7 +1,7 @@
-//! Order the triangles of a mesh so that ones close in space are close in the
-//! list. Phases 0 to 2 compute a sort key per triangle. After a sort by key, phase
-//! 3 writes the triangles in the new order. Dispatch one workgroup for phase 1,
-//! and one per 1,024 triangles for the others.
+//! Put nearby triangles together before splitting the mesh into chunks. Run phases 0
+//! through 2 to compute sort keys, sort by key, then run phase 3 to write the reordered
+//! triangles. Dispatch one workgroup for phase 1 and one per 1,024 triangles for each
+//! other phase.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::reduce::reduce_min_max_vec3f;
 import nibe_gpu::spatial::morton::morton_code_3d;
@@ -21,7 +21,7 @@ struct Extent {
 @group(0) @binding(0) var<uniform> step: Step;
 @group(0) @binding(1) var<storage,read> points: array<vec4f>;
 @group(0) @binding(2) var<storage,read> indices: array<u32>;
-// The box around the triangle centers of each tile, then the box around all.
+// One bounding box per tile of triangle centers, followed by the overall box.
 @group(0) @binding(3) var<storage,read_write> extents: array<Extent>;
 @group(0) @binding(4) var<storage,read_write> keys: array<u32>;
 @group(0) @binding(5) var<storage,read> order: array<u32>;
@@ -34,7 +34,7 @@ const KEYS = 2u;
 const GATHER = 3u;
 const LARGEST = 3.4028234e38;
 
-// Invalid corners count as the origin. The build reports them later.
+// Use the origin for invalid indices here. The build checks them later.
 fn corner(c: u32) -> vec3f {
     let v = indices[c];
     if v >= arrayLength(&points) { return vec3f(); }

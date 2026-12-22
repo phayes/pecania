@@ -4,19 +4,16 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/meshlets/partition.wesl)
 
-Collect meshlets that lie side by side into groups. Simplifying a group as one
-surface can remove the edges between its meshlets, so a good group has long
-shared edges inside and a short border around it.
+Group nearby meshlets for simplification. The simplifier can remove edges inside a
+group while keeping its outer border fixed. Favor groups with many shared positions
+and short outer borders.
 
-One workgroup handles one window, which is a run of up to [`WINDOW_MESHLETS`]
-meshlets in a list. Groups never cross from one window to another, so put
-meshlets that lie close together in the same window.
+Each workgroup handles one window of up to [`WINDOW_MESHLETS`] consecutive meshlets.
+Groups cannot cross windows, so place neighbors in the same window.
 
-### Find shared positions first
-
-[`group_meshlets`] needs to know which meshlets meet at each position. Give
-every entry of the vertex lists the number of its position, sort the entries
-by that number with a stable sort, and store the result with [`write_link`].
+Before calling [`group_meshlets`], assign a position ID to every vertex list entry.
+Stably sort the entry indices by position ID and record each sorted slot with
+[`write_link`].
 
 ## Constants
 
@@ -26,7 +23,7 @@ by that number with a stable sort, and store the result with [`write_link`].
 public const WINDOW_MESHLETS = 512u;
 ```
 
-Most meshlets in one window.
+Maximum number of meshlets in a window.
 
 ## Structs
 
@@ -48,8 +45,8 @@ One run of meshlets to group.
 
 - `meshlets` Number of meshlets, at most [`WINDOW_MESHLETS`].
 
-- `goal` A group with this many meshlets stops growing. From 1 to 512. A group can end
-  up a third larger than this, and smaller where nothing fits.
+- `goal` Target group size, from 1 to 512. A group can contain up to `goal + goal / 3u`
+  meshlets. It can also stay smaller if no merge fits.
 
 - `words` First ordinary word reserved for this window. See [`window_words`].
 
@@ -63,7 +60,8 @@ One run of meshlets to group.
 public fn window_words(meshlets: u32) -> u32
 ```
 
-Returns the ordinary words that a window needs. They need no initial value.
+Returns the number of ordinary storage words to reserve for a window. No
+initialization is needed.
 
 ### `write_link`
 
@@ -78,10 +76,10 @@ public fn write_link(
 )
 ```
 
-Records entry `slot` of the sorted list. `entry` is the vertex list entry in
-that slot and `owner` is its meshlet, below 2^31. `first` says whether it is
-the first slot with its position. `links` needs two words per entry. Lanes may
-call this independently for different slots.
+Records the original vertex list index `entry` at sorted `slot`. Pass its meshlet
+index (below 2^31) as `owner`. Set `first` only for the first slot of each position.
+Bind exactly two words per entry in `links`. Lanes may write distinct entries and
+slots independently.
 
 ### `link_owner`
 
@@ -114,17 +112,17 @@ public fn group_meshlets(
 ) -> bool
 ```
 
-Splits one window into groups. For each of its meshlets, writes the number of
-one meshlet of the same group to `groups`, the same for the whole group.
-Returns whether it succeeded. On failure it writes nothing to `groups`.
+Groups the meshlets in one window. Writes the same representative meshlet index to
+`groups` for every member of a group. Returns false and leaves `groups` unchanged
+for invalid window sizes or goals, insufficient table or workspace capacity, or a
+recorded scratch shortage.
 
-`bounds` has one row per meshlet, of which only the sphere is used. `links`
-must hold exactly two words per vertex list entry, as [`write_link`] stores
-them. The vertex lists of `meshlets` must lie within those entries, and every
-owner must be a meshlet number. The reserved words of two windows must not
-overlap. These rules are not checked.
+Supply one bounding sphere per meshlet in `bounds`. Bind exactly two `links` words
+per vertex list entry as recorded by [`write_link`]. All vertex lists must fit those
+entries and every owner must be a valid meshlet index. Give each window separate
+output and workspace ranges. The function does not validate these conditions.
 
-Every lane calls this together, in uniform control flow, with the same job. It
-finishes its own storage writes before it returns.
-Fails if a buffer is too small, the window has too many meshlets or the goal is
-out of range, or if fewer than two scratch words per lane are free.
+Every lane must call in uniform control flow with the same job. Reserve two free
+scratch words per lane. Order earlier storage writes before calling. The function
+synchronizes workgroup scratch and uses storage barriers, including after writing
+the result.

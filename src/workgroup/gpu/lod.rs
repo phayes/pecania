@@ -1,5 +1,8 @@
-//! Builds a level-of-detail hierarchy. Each level groups meshlets, simplifies every
-//! group to about half its triangles, and builds new meshlets from the result.
+//! Build levels of detail by grouping meshlets, aiming to halve each group's triangle count and
+//! splitting the simplified surfaces into new meshlets.
+
+// Provenance: follows clodBuild in meshoptimizer's demo/clusterlod.h, MIT. See
+// THIRD_PARTY_NOTICES.
 use super::groups::{Level, Places};
 use super::meshlets::{ChunkPass, chunk_words, cut_into_chunks};
 use super::simplify::job_words;
@@ -18,32 +21,30 @@ use std::fmt;
 use std::ops::Range;
 use wgpu::util::DeviceExt;
 
-// A group that keeps more of its triangles than this is stalled.
+// Retry or carry forward groups that keep more than this fraction of their triangles.
 const MOST_KEPT: f64 = 0.85;
-// The build ends when a whole level loses less than this share of its triangles. Each
-// level tries the stalled groups again, so a lower share costs time. A higher one
-// ends too soon where a small part can still be simplified.
+// Stop if accepted replacements remove less than this fraction of the level. A lower cutoff
+// retries more groups. A higher one can miss progress in small regions.
 const LEAST_REMOVED: f64 = 0.01;
-// Halving a group usually takes fewer than ten rounds.
+// Round budget for each attempt to halve a group.
 const ROUNDS: u32 = 24;
-// The lengths of the first window of the levels, in turn. Groups cannot cross the
-// borders between windows, so the borders must not stay in one place.
+// Cycle the first window length across levels so neighboring meshlets separated by a window
+// boundary can join a group later.
 const LEADS: [u32; 4] = [512, 256, 384, 128];
 const PIECES_PER_TILE: u32 = 64;
 const NONE: u32 = u32::MAX;
 
-/// Why a hierarchy could not be built, or meshlets could not be compressed.
+/// Failure while building a hierarchy or compressing meshlet lists.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum MeshletError {
-    /// The buffers or options cannot be used, or the mesh is too large for the
-    /// device.
+    /// Invalid options or buffers, or a workload beyond the device limits.
     Setup(SetupError),
-    /// An index is out of range, or a position or weighted attribute is not finite
-    /// or exceeds 2³⁰ in magnitude. When compressing, a meshlet is too large or lies
-    /// outside its buffers.
+    /// A build found an invalid index or a nonfinite position component or weighted attribute,
+    /// or a magnitude above 2³⁰. For compression, a list exceeds 256 entries or extends beyond
+    /// its buffer.
     BadInput,
-    /// The GPU did not finish its work, for example because the device was lost.
+    /// GPU submission, readback or output validation failed.
     Device(String),
 }
 
@@ -72,25 +73,24 @@ impl From<SetupError> for MeshletError {
     }
 }
 
-/// The mesh to build a hierarchy from, and what to preserve. The buffers must all be
-/// different, need STORAGE usage and stay unchanged.
+/// Source mesh and optional data to preserve. Use distinct buffers with `STORAGE` usage and
+/// keep them unchanged throughout the build.
 #[derive(Clone, Copy, Debug)]
 pub struct MeshletLodInput<'a> {
     /// The vertices and triangles.
     pub mesh: MeshletInput<'a>,
-    /// Values to preserve besides the shape, if any. Without normals here, coarse
-    /// levels can look right in outline and still be shaded wrongly. A mesh that fits
-    /// in one meshlet is not simplified, so its values are not checked.
+    /// Optional attributes, such as normals, to preserve shading at coarser levels. A single
+    /// meshlet needs no simplification, so its attribute values go unchecked.
     pub attributes: Option<VertexAttributes<'a>>,
-    /// One u32 per vertex, if some must keep their place: 1 to never move the vertex,
-    /// 2 to keep permissive edits from breaking the seams there, 3 for both, or 0. It
-    /// also applies to other vertices at the same position. A locked vertex can still
-    /// disappear with all its triangles, such as when a small loose piece collapses.
+    /// Optional flags, one u32 per vertex. Use 0 for no restriction, 1 to fix the position, 2
+    /// to preserve seams during permissive retries or 3 for both. Flags apply to all vertices
+    /// at the same position across levels. A fixed vertex may disappear if all its triangles
+    /// collapse.
     pub locks: Option<&'a wgpu::Buffer>,
 }
 
 impl<'a> From<MeshletInput<'a>> for MeshletLodInput<'a> {
-    /// Preserves only the shape.
+    /// Builds from geometry alone, with no attributes or caller locks.
     fn from(mesh: MeshletInput<'a>) -> Self {
         Self {
             mesh,
@@ -100,13 +100,13 @@ impl<'a> From<MeshletInput<'a>> for MeshletLodInput<'a> {
     }
 }
 
-/// A finished hierarchy, in CPU memory and in storage buffers with COPY_SRC usage.
+/// Completed hierarchy with CPU tables and GPU storage buffers that support `COPY_SRC`.
 #[derive(Debug)]
 pub struct MeshletLod {
-    /// The tables, and the rule for choosing what to draw.
+    /// CPU tables and guidance for selecting meshlets to draw.
     pub hierarchy: MeshletHierarchy,
-    /// The same meshlets as in `hierarchy`. This and the next three buffers hold
-    /// one unused row of zeros if their table is empty.
+    /// Meshlet rows in the same order as `hierarchy`. Empty meshlet, bounds, group and node
+    /// tables each have one unused zero row on the GPU.
     pub meshlets: wgpu::Buffer,
     /// One [`MeshletBounds`] per meshlet.
     pub bounds: wgpu::Buffer,
@@ -114,23 +114,21 @@ pub struct MeshletLod {
     pub groups: wgpu::Buffer,
     /// One [`MeshletNode`](crate::workgroup::MeshletNode) per node.
     pub nodes: wgpu::Buffer,
-    /// The vertex lists of all meshlets. Each u32 is a vertex number in the mesh.
+    /// Vertex lists across all levels. Each u32 indexes the original mesh.
     pub vertices: wgpu::Buffer,
     /// One u32 per triangle, as [`Meshlet::first_triangle`] describes.
     pub triangles: wgpu::Buffer,
 }
 
 impl Runtime {
-    /// Builds a hierarchy of meshlets, from the original triangles to a few coarse
-    /// ones. Every level uses the original vertices. The first `triangles`
-    /// triangles of the index list are used.
+    /// Builds levels of detail from the first `triangles` triangles of the index list. Each
+    /// level reuses the original vertices. Positions shared across groups stay fixed while
+    /// those groups simplify independently. Groups that cannot simplify enough may remain in
+    /// the coarsest representation.
     ///
-    /// Vertices at the same position stay together, so surfaces that touch there
-    /// do not come apart.
-    ///
-    /// This submits work to `queue` many times and waits for the results, so call
-    /// it where blocking is acceptable. It does not work in a browser. The queue
-    /// must belong to the device of this runtime.
+    /// Use the queue belonging to this runtime's device. The build submits work repeatedly and
+    /// waits for intermediate results. Run it during asset preparation where blocking is
+    /// acceptable. Browser use is unsupported.
     pub fn build_meshlet_lod(
         &self,
         queue: &wgpu::Queue,
@@ -153,7 +151,7 @@ impl Runtime {
         let positions = Input::bound("positions", mesh.positions, mesh.positions.size());
         let indices = Input::bound("indices", mesh.indices, index_bytes.max(4));
 
-        // Check all inputs before any work starts.
+        // Check buffer sizes and weights before submitting work. The shaders check the data.
         let vertices = (mesh.positions.size() / 16) as u32;
         let attributes = attributes.filter(|attributes| !attributes.weights.is_empty());
         let mut inputs = vec![positions, indices];
@@ -190,7 +188,7 @@ impl Runtime {
     }
 }
 
-// A GPU list that grows as levels are added.
+// GPU list that grows as the build appends levels.
 struct List {
     label: &'static str,
     buffer: wgpu::Buffer,
@@ -230,20 +228,20 @@ impl List {
     }
 }
 
-// One row of the shader's `Piece`.
+// Match the six words of `Piece` in the gather shader.
 type PieceRow = [u32; 6];
 
 // A group of one level while it is being simplified.
 struct Candidate {
     members: Vec<u32>,
-    // Where its triangles are in the index list of the level.
+    // First triangle in the level's index list.
     first: u32,
     triangles: u32,
     // Sum of the lengths of the vertex lists.
     entries: u32,
 }
 
-// What simplifying a group achieved, in triangles.
+// Triangle counts and estimated error for one simplification attempt.
 struct Attempt {
     before: u32,
     left: u32,
@@ -251,7 +249,7 @@ struct Attempt {
 }
 
 impl Attempt {
-    // Did enough triangles go to replace the group?
+    // Has the group lost enough triangles to use its replacement?
     fn small(&self) -> bool {
         f64::from(self.left) <= MOST_KEPT * f64::from(self.before)
     }
@@ -272,7 +270,7 @@ struct Build<'a> {
     // All meshlets so far. Their lists are in `lists` and `packed`.
     meshlets: Vec<Meshlet>,
     bounds: Vec<MeshletBounds>,
-    // The groups that were simplified, then the last ones.
+    // Completed groups in build order, ending with the groups that have no replacement.
     drafts: Vec<Draft>,
     lists: List,
     packed: List,
@@ -288,8 +286,7 @@ impl Build<'_> {
     }
 
     fn run(&mut self, source: [Input<'_>; 2], triangles: u32) -> Result<(), MeshletError> {
-        // Number the positions, and put the triangles in an order that keeps close
-        // ones together.
+        // Assign shared position IDs and sort nearby triangles together.
         let weld = self
             .runtime
             .weld(self.positions, self.vertices, WeldBy::Position)?;
@@ -340,7 +337,7 @@ impl Build<'_> {
         Ok(())
     }
 
-    // Makes the last groups.
+    // Record terminal groups with the no-replacement error.
     fn end(&mut self, groups: Vec<(Vec<u32>, f32)>, level: u32, status: MeshletGroupStatus) {
         for (members, kept) in groups {
             self.drafts.push(Draft {
@@ -354,8 +351,8 @@ impl Build<'_> {
         }
     }
 
-    // Builds the meshlets of chunks of an index list, and returns their numbers per
-    // chunk. `sources` holds the group that each chunk was made from.
+    // Builds meshlets and returns their index ranges in chunk order. Each entry of `sources`
+    // identifies the finer group that produced the corresponding chunk.
     fn add_meshlets(
         &mut self,
         indices: &wgpu::Buffer,
@@ -363,7 +360,7 @@ impl Build<'_> {
         sources: &[u32],
     ) -> Result<Vec<Range<u32>>, MeshletError> {
         let options = self.options.meshlets;
-        // One step has a workgroup per chunk, and another one per 64 meshlets.
+        // Budget for one workgroup per chunk and one per 64 meshlets in the finish pass.
         let weights = chunks.iter().map(|&[_, triangles]| {
             let bounds = size_of::<MeshletBounds>() as u64;
             let rows = u64::from(options.most_meshlets(triangles));
@@ -410,7 +407,7 @@ impl Build<'_> {
             MeshletStatus::Resource => return Err(unfinished()),
         }
 
-        // The rows of each chunk follow those of the one before.
+        // Append each chunk's rows immediately after the previous chunk's rows.
         let rows: Vec<Meshlet> = bytemuck::pod_collect_to_vec(&rows);
         let bounds: Vec<MeshletBounds> = bytemuck::pod_collect_to_vec(&bounds);
         let mut next = 0;
@@ -441,8 +438,8 @@ impl Build<'_> {
         Ok(())
     }
 
-    // Simplifies the pending meshlets and returns those of the next level, or `None`
-    // after the last one.
+    // Returns the next level's meshlet indices, or `None` when too few triangles could be
+    // removed.
     fn add_level(
         &mut self,
         pending: &[u32],
@@ -496,7 +493,7 @@ impl Build<'_> {
         let [roots] = self.read(encoder, [(pass.groups(), 4 * rows.len() as u64)])?;
         let candidates = self.candidates(pending, &bytemuck::pod_collect_to_vec(&roots))?;
 
-        // Lock the positions between groups, and collect the triangles of each.
+        // Lock shared positions and expand each group's triangles into mesh vertex indices.
         let tags = storage(self.device(), "vertex tags", 8 * u64::from(self.vertices));
         let lock =
             self.runtime
@@ -512,8 +509,8 @@ impl Build<'_> {
         self.submit(encoder)?;
         let mut kept = self.simplify(&everyone, &tags, &indices, false)?;
 
-        // Try again where too much is left, now with permissive edits. The first
-        // attempt overwrote the triangles, so collect them again.
+        // Restore the original indices for groups that missed the reduction target before
+        // retrying with relaxed seam rules.
         let stuck: Vec<usize> = (0..kept.len()).filter(|&g| !kept[g].small()).collect();
         if self.options.permissive && !stuck.is_empty() {
             let again: Vec<_> = stuck.iter().map(|&g| &candidates[g]).collect();
@@ -548,14 +545,13 @@ impl Build<'_> {
         self.gather(&pieces, &self.unused(), indices)
     }
 
-    // Splits a level into groups, ordered by their first meshlet. `roots` names one
-    // meshlet of the same group for each.
+    // Collect meshlets by representative index, ordering groups by their first member.
     fn candidates(&self, pending: &[u32], roots: &[u32]) -> Result<Vec<Candidate>, MeshletError> {
         let mut places = BTreeMap::new();
         let mut candidates: Vec<Candidate> = Vec::new();
         for (&m, &root) in pending.iter().zip(roots) {
-            // Output that was never written names meshlet 0 everywhere. That group
-            // would be too large, unless the level fits in one group.
+            // Each representative must name itself. The size check below also catches all-zero
+            // output when the level cannot fit in one group.
             if roots.get(root as usize) != Some(&root) {
                 return Err(unfinished());
             }
@@ -625,15 +621,15 @@ impl Build<'_> {
             let [rows] = self.read(encoder, [(pass.reports(), bytes)])?;
             for (row, group) in rows.chunks(SimplificationReport::BYTES).zip(&groups[batch]) {
                 let report = SimplificationReport::from_bytes(row).ok_or_else(unfinished)?;
-                // The indices and positions are known to be good, but not the attributes.
+                // Earlier passes checked positions and indices. Attribute values are first
+                // checked here.
                 if report.stop == SimplificationStop::BadInput {
                     return Err(MeshletError::BadInput);
                 }
                 if !report.usable() {
                     return Err(unfinished());
                 }
-                // A group that would vanish stays as it is. A part of it would leave
-                // a hole.
+                // Treat a complete collapse as no reduction so the whole group stays visible.
                 let left = match report.triangles {
                     0 => group.triangles,
                     left => left,
@@ -648,8 +644,8 @@ impl Build<'_> {
         Ok(attempts)
     }
 
-    // Builds meshlets from the groups that became small enough. The meshlets of
-    // stalled groups stay for the next level, where they have other neighbors.
+    // Rebuild meshlets for groups that shrank enough. Carry the others forward unchanged so
+    // they can try again with new neighbors.
     fn replace(
         &mut self,
         groups: Vec<Candidate>,
@@ -717,7 +713,7 @@ impl Build<'_> {
         Ok(Some(next))
     }
 
-    // The error of the surface that a meshlet belongs to.
+    // Return the source group's replacement error, or zero for original triangles.
     fn error_of(&self, m: u32) -> f32 {
         match self.meshlets[m as usize].source {
             NONE => 0.,
@@ -794,7 +790,7 @@ impl Build<'_> {
         wait::submit(self.queue, encoder).map_err(MeshletError::Device)
     }
 
-    // Submits the commands, waits, and returns the first bytes of each buffer.
+    // Submit and wait for the requested byte prefix of each buffer.
     fn read<const N: usize>(
         &self,
         encoder: wgpu::CommandEncoder,
@@ -808,7 +804,7 @@ impl Build<'_> {
         if let Err(fault) = hierarchy.validate() {
             return Err(MeshletError::Device(format!("bad output, {fault:?}")));
         }
-        // Give back the room that was not needed.
+        // Copy the used portion of each growing list into a final buffer.
         let mut encoder = self.encoder();
         let [vertices, triangles] = [&self.lists, &self.packed].map(|list| {
             let bytes = 4 * u64::from(list.used);
@@ -836,17 +832,17 @@ fn unfinished() -> MeshletError {
     MeshletError::Device("incomplete output".into())
 }
 
-// What one item adds to a pass.
+// Resource budget for one item in a batch.
 #[derive(Clone, Copy)]
 struct Weight {
-    // Size in the largest buffer.
+    // Bytes contributed to the largest buffer.
     bytes: u64,
-    // At least the workgroups in each dispatch.
+    // Upper bound on workgroups contributed to any one dispatch.
     workgroups: u64,
 }
 
-// Splits items into runs that a device can handle in one pass each. An item that is
-// too heavy gets its own run.
+// Split consecutive items at device limits. Leave an oversized item in a batch of its own so
+// pass setup can report the limit it exceeds.
 fn batches(weights: impl Iterator<Item = Weight>, limits: &wgpu::Limits) -> Vec<Range<usize>> {
     let most_bytes = storage_limit(limits);
     let most_workgroups = u64::from(limits.max_compute_workgroups_per_dimension);
@@ -959,7 +955,7 @@ mod tests {
                 .collect()
         }
 
-        // The meshlets to draw, where `seen` gives the visible error of a group.
+        // Select meshlets using the projected error supplied by `seen`.
         fn drawn(&self, seen: impl Fn(&MeshletGroup) -> f64, threshold: f64) -> Vec<&Meshlet> {
             let groups = &self.hierarchy.groups;
             let drawn = |meshlet: &&Meshlet| {
@@ -969,7 +965,7 @@ mod tests {
             self.hierarchy.meshlets.iter().filter(drawn).collect()
         }
 
-        // The same for a camera, but found by walking down the tree.
+        // Select meshlets for a camera by walking the tree.
         fn reached(&self, eye: [f32; 3], threshold: f64) -> Vec<&Meshlet> {
             let MeshletHierarchy { groups, nodes, .. } = &self.hierarchy;
             let hidden = |sphere, error| f64::from(seen_error(sphere, error, eye)) <= threshold;
@@ -1018,8 +1014,8 @@ mod tests {
         [p[0], p[1], p[2]].map(f32::to_bits)
     }
 
-    // Edges between positions that are used in only one direction, or more often in
-    // one direction than in the other. A closed surface has none.
+    // Find edges whose two directions occur different numbers of times. A consistently oriented
+    // closed surface has none.
     fn open_edges(points: &[[f32; 4]], triangles: &[[u32; 3]]) -> usize {
         let mut sides: HashMap<_, i32> = HashMap::new();
         for v in triangles {
@@ -1035,8 +1031,8 @@ mod tests {
         sides.values().filter(|&&count| count != 0).count()
     }
 
-    // Checks cuts at the same error everywhere, just below and at each error that
-    // occurs, and cuts for several cameras. All must be closed surfaces.
+    // Check that the selected surface stays closed just below and at each error threshold and
+    // from several camera positions.
     fn assert_no_cracks(points: &[[f32; 4]], lod: &Lod) {
         let groups = &lod.hierarchy.groups;
         let mut errors: Vec<f64> = groups.iter().map(|g| g.error.into()).collect();
@@ -1157,8 +1153,8 @@ mod tests {
         assert!(a.triangles == b.triangles);
     }
 
-    // Two sides of one triangle in separate meshlets. Simplifying would remove both,
-    // and leaving only one of them would open the surface.
+    // Put opposite faces of one triangle in different meshlets. Removing both would erase the
+    // surface. Keeping just one would leave it open.
     #[test]
     #[ignore = "requires a GPU adapter"]
     fn a_surface_that_would_vanish_stays_whole() {
@@ -1240,8 +1236,8 @@ mod tests {
         ((points, list), normals)
     }
 
-    // The sides of the cube share positions but no vertices, and three seams meet at
-    // each corner. Its sides must not come apart, with or without normals.
+    // The cube faces share positions but use separate vertex indices. Check that all three
+    // seams at each corner remain joined with and without normals.
     #[test]
     #[ignore = "requires a GPU adapter"]
     fn hard_edges_and_normals_leave_no_cracks() {
@@ -1329,7 +1325,7 @@ mod tests {
         assert!(coarsest(&free) <= 128);
         assert_no_cracks(&mesh.0, &free);
 
-        // Protecting every vertex is the same as allowing no such edits.
+        // Protecting every vertex should give the same result as disabling permissive retries.
         let locks = vec![2; mesh.0.len()];
         let options = MeshletLodOptions::default();
         let guarded = try_build_from(&gpu, &mesh, None, Some(&locks), options).unwrap();
@@ -1358,8 +1354,8 @@ mod tests {
         assert_no_cracks(&mesh.0, &lod);
     }
 
-    // Without permissive edits, no vertex in the loose half may move. Its groups wait
-    // beside the others, level after level.
+    // Without permissive edits the disconnected half stays fixed. Its meshlets must remain
+    // available as other groups simplify.
     #[test]
     #[ignore = "requires a GPU adapter"]
     fn stalled_groups_fit_the_simplified_ones_beside_them() {
@@ -1398,14 +1394,14 @@ mod tests {
         let mesh = (points, list);
         let lod = try_build_with(&gpu, &mesh, strict()).unwrap();
 
-        // The build ends at once, and every group says why.
+        // The first level stalls. Each group must report that outcome.
         assert!(lod.hierarchy.groups.len() > 1);
         for group in &lod.hierarchy.groups {
             assert_eq!(group.level, 0);
             assert_eq!(group.status(), MeshletGroupStatus::Stalled);
             assert!(group.kept > 0.85 && group.kept <= 1., "{}", group.kept);
         }
-        // All of it is drawn, however large the allowed error.
+        // Even the largest tested error budget must draw every stalled meshlet.
         let coarsest = lod.cut(|group| group.error.into(), 1e30);
         assert!(sorted_faces(&mesh.0, &coarsest) == sorted_faces(&mesh.0, &mesh.1));
     }
@@ -1444,7 +1440,7 @@ mod tests {
         let options = MeshletLodOptions::default();
         let bad = try_build_from(&gpu, &mesh, Some(&normals), None, options);
         assert!(matches!(bad, Err(MeshletError::BadInput)));
-        // One value or lock too few for the vertices.
+        // Supply one fewer attribute value or lock than the vertex count requires.
         let short = try_build_from(&gpu, &mesh, Some(&normals[1..]), None, options);
         assert!(matches!(short, Err(MeshletError::Setup(_))));
         let locks = vec![0; points.len() - 1];

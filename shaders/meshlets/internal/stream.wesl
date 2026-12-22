@@ -1,11 +1,12 @@
-//! Sizes of the parts of an encoded meshlet, which the encoder and decoder share.
+//! Byte layout shared by the meshlet encoder and decoder.
 //!
-//! The bytes hold the vertex steps, the corners that cannot be predicted, a gap, two
-//! control bits per vertex and four bits per triangle. The gap makes the part after
-//! the corners at least 16 bytes long. The last two parts have a fixed size, so a
-//! decoder finds them from the end.
+//! Vertex steps come first, followed by any triangle corners the decoder cannot
+//! predict. Padding brings the remaining data to at least 16 bytes. The decoder works
+//! back from the end using two control bits per vertex and four code bits per triangle,
+//! rounding each section up to a whole byte.
 
-/// Returns the size of the gap, the control bits and the triangle codes, in bytes.
+/// Returns the combined size of the padding, vertex controls and triangle codes in
+/// bytes.
 public fn tail_bytes(vertices: u32, triangles: u32) -> u32 {
     return max(control_bytes(vertices) + code_bytes(triangles), 16u);
 }

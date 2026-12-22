@@ -9,8 +9,8 @@ use std::{
 };
 
 /// Default linear workgroup size for mesh operations. Publication uses one
-/// lane. Self-contact, solid orientation and Boolean split verification
-/// can specialize to 128 or 256 lanes.
+/// lane. Self-contact, solid orientation, Boolean split verification,
+/// simplification and meshlet building can use 128 or 256 lanes.
 pub const DEFAULT_LANES: u32 = 64;
 
 type PipelineCell = Arc<OnceLock<Result<Pipeline, SetupError>>>;
@@ -37,6 +37,21 @@ impl Defaults {
             .clone();
         cell.get_or_init(|| Pipeline::new(&self.device, op, lanes))
             .clone()
+    }
+    /// Returns the most lanes, 256, 128 or [`DEFAULT_LANES`], that do not exceed `wanted` and
+    /// let every kernel fit the device limits.
+    pub(super) fn lanes_up_to(&self, wanted: u32, kernels: &[Kernel]) -> u32 {
+        let limits = self.device.limits();
+        let supported = |lanes: u32| {
+            lanes <= wanted
+                && kernels
+                    .iter()
+                    .all(|&kernel| Pipeline::check_limits(kernel, &limits, lanes).is_ok())
+        };
+        [256, 128]
+            .into_iter()
+            .find(|&lanes| supported(lanes))
+            .unwrap_or(DEFAULT_LANES)
     }
     pub(super) fn builder(&self) -> Result<super::TriangleBuilder, SetupError> {
         self.pipeline(Kernel::Build, DEFAULT_LANES)
@@ -196,4 +211,31 @@ impl GpuBatch {
         GridLegalizer(defaults.pipeline(Kernel::Legalize(config.pass_limit), config.lanes)?)
             .for_batch(self, attributes)
     }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn wide_workgroups_respect_the_device_limits() {
+    let kernels = [Kernel::SimplifyStart, Kernel::SimplifyAdvance];
+    let lanes = |limits| {
+        let runtime = Runtime::new(&super::testing::device_with(limits).0);
+        [256, 128, 64].map(|wanted| runtime.0.lanes_up_to(wanted, &kernels))
+    };
+    assert_eq!(lanes(wgpu::Limits::default()), [256, 128, 64]);
+    let narrow = wgpu::Limits {
+        max_compute_invocations_per_workgroup: 128,
+        ..Default::default()
+    };
+    assert_eq!(lanes(narrow), [128, 128, 64]);
+    let short = wgpu::Limits {
+        max_compute_workgroup_size_x: 100,
+        ..Default::default()
+    };
+    assert_eq!(lanes(short), [64; 3]);
+    // The start kernel needs four words of workgroup memory per lane.
+    let small = wgpu::Limits {
+        max_compute_workgroup_storage_size: 4 * 4 * 200,
+        ..Default::default()
+    };
+    assert_eq!(lanes(small), [128, 128, 64]);
 }

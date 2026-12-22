@@ -138,12 +138,12 @@ pub enum SetupError {
     /// A relaxation tolerance must be finite and nonnegative.
     InvalidTolerance,
     InvalidEffort,
-    /// Two simplification jobs cover some of the same indices.
+    /// Two simplification jobs would write to overlapping ranges of the index buffer.
     OverlappingJobs,
-    /// There are more than 16 attribute weights, or one is negative or not finite.
+    /// Supply at most 16 attribute weights. Each must be finite and nonnegative.
     InvalidAttributeWeights,
-    /// A field of [`MeshletOptions`](super::MeshletOptions) or
-    /// [`MeshletLodOptions`](super::MeshletLodOptions) is outside its range.
+    /// A value in [`MeshletOptions`](super::MeshletOptions) or
+    /// [`MeshletLodOptions`](super::MeshletLodOptions) falls outside its supported range.
     InvalidMeshletOptions,
     /// A remeshing length must be in [2⁻³⁰, 2³⁰].
     InvalidTargetLength,

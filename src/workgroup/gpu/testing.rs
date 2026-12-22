@@ -1,4 +1,4 @@
-//! Meshes, buffers and measurements that the meshlet tests share.
+//! Shared GPU test fixtures and measurements for meshlet builds.
 use super::{MeshletInput, Runtime};
 use crate::workgroup::{Meshlet, MeshletBounds, MeshletOptions, MeshletReport};
 use std::collections::HashMap;
@@ -91,7 +91,7 @@ pub fn build(
     lanes: impl Into<Option<u32>>,
 ) -> Built {
     let options = MeshletOptions::default();
-    // A binding cannot be empty, even when no triangles are used.
+    // Bind one entry even for an empty triangle list.
     let unused = [[u32::MAX; 3]];
     let bound = if list.is_empty() { &unused } else { list };
     let source = MeshletInput {
@@ -126,7 +126,7 @@ pub fn build(
     built
 }
 
-/// The mesh `torus20k` in tools/meshopt_reference/meshes.h.
+/// Reproduces `torus20k` from `tools/meshopt_reference/meshes.h`.
 pub fn torus() -> (Vec<[f32; 4]>, Vec<[u32; 3]>) {
     const AROUND: u32 = 144;
     const ACROSS: u32 = 72;
@@ -148,7 +148,8 @@ pub fn torus() -> (Vec<[f32; 4]>, Vec<[u32; 3]>) {
     (points, list)
 }
 
-/// The same torus with a seam, where two different vertices are at each position.
+/// Duplicates one ring of the torus so vertices on opposite sides of the seam have distinct
+/// indices and identical positions.
 pub fn seamed_torus() -> (Vec<[f32; 4]>, Vec<[u32; 3]>) {
     const RING: u32 = 72;
     let (mut points, mut list) = torus();
@@ -170,8 +171,8 @@ pub fn distance(a: [f32; 4], b: [f32; 4]) -> f64 {
         .sqrt()
 }
 
-/// Total length of the edges between two pieces of a surface. Each triangle comes
-/// with the number of its piece.
+/// Returns the total length of edges shared by different pieces, counting each edge once. Pair
+/// each triangle with its piece index.
 pub fn border(points: &[[f32; 4]], triangles: impl Iterator<Item = ([u32; 3], usize)>) -> f64 {
     let mut sides: HashMap<[u32; 2], (usize, bool)> = HashMap::new();
     for (v, piece) in triangles {

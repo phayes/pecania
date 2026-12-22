@@ -45,6 +45,7 @@ The shaders pass storage pointers to functions. Use the [pinned wgpu and Naga fo
 | Walk incident elements | [Queries](shaders/mesh/query.wesl), [boundaries](examples/shaders/workgroup_boundaries.wesl), [components](examples/shaders/workgroup_components.wesl) |
 | Change connectivity | [Flips](examples/shaders/workgroup.wesl), [split and retry](examples/shaders/split.wesl), [contraction](examples/shaders/contract.wesl), [legalization](examples/shaders/workgroup_legalize.wesl) |
 | Process a surface | [Smoothing](examples/shaders/workgroup_smooth.wesl), [curvature](examples/shaders/workgroup_curvature.wesl), [simplification](docs/surface_simplification.md), [remeshing](examples/shaders/workgroup_remeshing.wesl) |
+| Prepare large meshes for drawing | [Meshlets and levels of detail](docs/meshlets.md), [choosing what to draw](shaders/meshlets/select.wesl), [compression](docs/meshlets.md#compress-meshlets) |
 | Query or combine solids | [Prepared geometry](examples/shaders/workgroup_prepared.wesl), [Booleans](docs/mesh_booleans.md), [fused dispatch](docs/boolean_dispatch.md), [field extraction and dual contouring](docs/field_extraction.md), [large grids](docs/field_extraction.md#device-wide-extraction) |
 
 ### Find a module
@@ -59,7 +60,7 @@ Modules are grouped by subject. Import `summarize_mesh` from `pecania::mesh::sum
 | [`geom`](shaders/geom) | Triangle measurements, exact contact and intersection tests, projection and lattices |
 | [`surface`](shaders/surface) | Curvature, smoothing, relaxation and projection onto a captured surface |
 | [`simplification`](shaders/simplification) | Simplification and its error quadrics |
-| [`meshlets`](shaders/meshlets) | Splitting a surface into small pieces that are culled and drawn as units |
+| [`meshlets`](shaders/meshlets) | Splitting a surface into small pieces that are drawn as units, with levels of detail and compression |
 | [`remeshing`](shaders/remeshing) | Uniform remeshing with trial edits |
 | [`spatial`](shaders/spatial) | Prepared geometry, nearest, ray and box queries, signed distance and solid checks |
 | [`field`](shaders/field) | Sampled fields, contouring, dual contouring and field composition |

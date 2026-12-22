@@ -1,6 +1,6 @@
-//! Collect the meshlets of one level into groups, one workgroup per window of 512
-//! meshlets. The output holds one meshlet number per meshlet, the same for all
-//! meshlets of a group. A window that fails leaves its part of the output alone.
+//! Group meshlets within one level. Dispatch one workgroup per window of up to 512
+//! meshlets. Members of a group receive the same representative meshlet index. A failed
+//! window leaves its output unchanged.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::meshlets::bounds::MeshletBounds;
 import package::meshlets::layout::Meshlet;
@@ -8,10 +8,10 @@ import package::meshlets::partition::{WindowJob, WINDOW_MESHLETS, group_meshlets
 
 struct Step {
     meshlets: u32,
-    // A group with this many meshlets stops growing.
+    // Target number of meshlets per group. A merge can exceed this target.
     goal: u32,
-    // The length of the first window, from 1 to `WINDOW_MESHLETS`. Changing it from
-    // level to level moves the borders between windows.
+    // First window size, from 1 to `WINDOW_MESHLETS`. Vary it between levels so window
+    // boundaries move.
     lead: u32,
     padding: u32,
 }

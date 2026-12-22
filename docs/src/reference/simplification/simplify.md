@@ -4,30 +4,26 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/simplification/simplify.wesl)
 
-Reduce the triangle count of an indexed surface while keeping its shape.
-The result uses a subset of the input vertices, so positions, normals and
-other vertex data stay where they are. Only the index list changes.
+Reduce triangle count by merging vertices along edges. Only the index list changes.
+All surviving indices refer to the original vertex data. Supply attributes such as
+normals to preserve shading as well as shape.
 
-One workgroup handles one job. The input does not need to be a clean mesh.
-Open borders, seams, repeated triangles and edges shared by many triangles
-are all accepted. Where the surface is too irregular to edit, its vertices
-stay in place, unless the job has the option [`SIMPLIFY_PERMISSIVE`].
-
-Give a job attributes, such as normals, to also keep the shading. Without them,
-only the shape counts, and shading can change a lot where the shape hardly does.
+Each workgroup handles one job. Open borders, seams, repeated triangles and edges
+shared by many triangles are accepted. Irregular positions normally stay fixed.
+[`SIMPLIFY_PERMISSIVE`] relaxes that rule. Merges can bring separate parts together
+at a vertex or edge, so check the result if you need a manifold surface.
 
 ### Run a job
 
-1. Fill in a [`SimplifyJob`]. Reserve [`simplify_words`] ordinary words and
-   [`simplify_claims`] atomic words. They need no initial value.
-2. Call [`begin_simplify`] once.
-3. Call [`advance_simplify`] until the job stops. A stopped job ignores
-   further calls, so record as many dispatches as the largest job may need.
-4. Call [`finish_simplify`] once to write the new indices.
+1. Prepare a [`SimplifyJob`] with disjoint index and workspace ranges.
+2. Reserve [`simplify_words`] ordinary words and [`simplify_claims`] atomic words.
+3. Call [`begin_simplify`] once. Neither workspace needs initialization.
+4. Call [`advance_simplify`] up to your round budget. Stopped jobs skip later calls.
+5. Call [`finish_simplify`] once and check the report before using the indices.
 
-Every lane calls each function together, in uniform control flow. Each
-function finishes its own storage writes before it returns. Use ordered
-dispatches, or make the calls one after another in the same workgroup.
+Every lane must call each stage in uniform control flow. Order earlier storage
+writes before starting. Use ordered dispatches or consecutive calls in the same
+workgroup. Each stage synchronizes its own storage writes.
 
 ## Constants
 
@@ -37,7 +33,7 @@ dispatches, or make the calls one after another in the same workgroup.
 public const SIMPLIFY_ACTIVE = 1u;
 ```
 
-The job can still make progress. Only seen before [`finish_simplify`].
+The job is still running. Only seen before [`finish_simplify`].
 
 ### `SIMPLIFY_REACHED`
 
@@ -69,9 +65,9 @@ Ran out of rounds above the goal. The result is still usable.
 public const SIMPLIFY_BAD_INPUT = 5u;
 ```
 
-Refused an index out of range, a position or weighted attribute that is not
-finite or exceeds 2^30 in magnitude, a missing attribute, a negative error limit,
-or an incomplete triangle.
+The job has an incomplete triangle, a negative error limit, an invalid vertex index
+or missing vertex data. Position components and weighted attributes must be finite
+and at most 2^30 in magnitude.
 
 ### `SIMPLIFY_RESOURCE`
 
@@ -79,9 +75,9 @@ or an incomplete triangle.
 public const SIMPLIFY_RESOURCE = 6u;
 ```
 
-Refused because the job has more than 2^22 indices or too many attributes per
-vertex, `vertices` is lower than the number it uses or higher than `corners`, or a
-buffer was too small.
+The job exceeds 2^22 indices or the attribute limit, its vertex bound is too small
+or exceeds `corners`, its storage ranges do not fit, or the workgroup recorded a
+scratch shortage.
 
 ### `VERTEX_LOCKED`
 
@@ -89,9 +85,8 @@ buffer was too small.
 public const VERTEX_LOCKED = 1u;
 ```
 
-In the second word of a vertex tag, keeps that vertex in place. It can still
-disappear together with every triangle that uses it, for example when a small
-separate piece collapses.
+Tag flag that holds a position fixed. The vertex can still disappear if all
+triangles using it collapse.
 
 ### `VERTEX_PROTECTED`
 
@@ -99,8 +94,8 @@ separate piece collapses.
 public const VERTEX_PROTECTED = 2u;
 ```
 
-In the second word of a vertex tag, keeps a permissive job from breaking the
-seams at its position. Other jobs never break seams.
+Tag flag that preserves seams at this position even in permissive jobs. The vertex
+can still move along the seam.
 
 ### `SIMPLIFY_PERMISSIVE`
 
@@ -108,8 +103,8 @@ seams at its position. Other jobs never break seams.
 public const SIMPLIFY_PERMISSIVE = 1u;
 ```
 
-In the options of a job, also simplifies where the surface is irregular or
-several seams meet. Attributes can jump or stretch there, but no gaps open.
+Allows merges at irregular positions and seam junctions. Vertices at the same
+position move together, but UVs or other attributes can jump or stretch.
 
 ### `SIMPLIFY_ATTRIBUTES`
 
@@ -117,7 +112,7 @@ several seams meet. Attributes can jump or stretch there, but no gaps open.
 public const SIMPLIFY_ATTRIBUTES = 16u;
 ```
 
-Most attributes per vertex.
+Maximum number of scalar attribute values per vertex.
 
 ## Structs
 
@@ -138,18 +133,19 @@ public struct SimplifyJob {
 }
 ```
 
-One surface to simplify.
+One range of the index list to simplify.
 
 - `first` First entry of this job in the index list.
 
 - `corners` Number of indices, three per triangle. At most 2^22.
 
-- `vertices` Upper bound on the number of different vertices the job uses. At most
-  `corners`.
+- `vertices` Upper bound on distinct vertex indices used by this job. Must be at most
+  `corners`. A tighter bound saves workspace.
 
 - `goal` Stop at this many triangles or fewer.
 
-- `max_error` Largest allowed error, as a distance in the units of the positions.
+- `max_error` Maximum estimated error in position units. Use a nonnegative value. The shader
+  caps the limit at 1e15 before scaling.
 
 - `words` First ordinary word reserved for this job.
 
@@ -157,12 +153,11 @@ One surface to simplify.
 
 - `options` Zero, or [`SIMPLIFY_PERMISSIVE`].
 
-- `attributes` How many attributes each vertex has, at most [`SIMPLIFY_ATTRIBUTES`]. With
-  zero, only the shape counts.
+- `attributes` Number of f32 components per vertex, up to [`SIMPLIFY_ATTRIBUTES`]. Zero
+  considers only geometry.
 
-- `weights` How much each attribute matters. With a weight of 1, changing the attribute
-  by 1 over some distance is as bad as moving the surface by that distance. A
-  good weight for each part of a normal is 0.5.
+- `weights` One weight per component. At weight 1, a change of 1 across a distance costs as
+  much as moving the surface that distance. Try 0.5 per normal component.
 
 ### `SimplifyReport`
 
@@ -179,10 +174,11 @@ The outcome of one job.
 
 - `status` One of the `SIMPLIFY_` constants. Zero means the job never ran.
 
-- `triangles` Triangles left. Their indices start at the first entry of the job.
+- `triangles` Remaining triangle count. After [`finish_simplify`], read three indices per
+  triangle starting at the job's first index.
 
-- `error` Largest error of any edit, as a distance in the units of the positions.
-  Includes the error of the attributes.
+- `error` Largest estimated merge error in position units, including changes in weighted
+  attributes.
 
 - `rounds` Rounds used.
 
@@ -194,8 +190,8 @@ The outcome of one job.
 public fn simplify_words(corners: u32, vertices: u32, attributes: u32) -> u32
 ```
 
-Returns the ordinary words a job needs for its `corners`, `vertices` and
-`attributes`.
+Returns the number of ordinary storage words for a job with these index, vertex and
+attribute counts.
 
 ### `simplify_claims`
 
@@ -203,7 +199,7 @@ Returns the ordinary words a job needs for its `corners`, `vertices` and
 public fn simplify_claims(vertices: u32) -> u32
 ```
 
-Returns the atomic words a job needs for its `vertices`.
+Returns the number of atomic storage words to reserve for the job's vertex bound.
 
 ### `begin_simplify`
 
@@ -222,26 +218,27 @@ public fn begin_simplify(
 )
 ```
 
-Starts job `m`. Each vertex has one row in `points`, whose fourth component
-is ignored, and one in `tags`. The first word of a tag names the position:
-give two vertices the same number exactly when their positions are equal.
-The second word is a sum of [`VERTEX_LOCKED`] and [`VERTEX_PROTECTED`], or zero.
-Each of them also applies to every other vertex at that position in the same job.
-Another job does not see it unless one of its own vertices has it.
+Validates job `m` and prepares its workspace without changing `indices`. Provide a
+job and report row at `m`. Missing rows skip the call. Refusals report
+[`SIMPLIFY_BAD_INPUT`] or [`SIMPLIFY_RESOURCE`] and later stages skip the job.
 
-`values` holds the attributes of all vertices, those of one vertex after each
-other. It is not used by a job without attributes. Vertices at one position can
-have different attributes. A value with weight zero is ignored. Values times
-their weights should differ by less than about 100 within a job, because larger
-differences make the attribute error inaccurate.
+Supply one `vec4f` position per vertex. Only `xyz` is read. In `tags`, give vertices
+the same first word exactly when their positions match. Use zero or a combination of
+[`VERTEX_LOCKED`] and [`VERTEX_PROTECTED`] in the second word. Flags apply to all
+vertices at that position used by this job. Lock shared borders in both jobs.
 
-Positions are scaled to the size of the job, so shapes about a million times
-smaller than the whole surface are not resolved well. If a triangle is thinner than
-about a four-millionth of that size, its corners only move where it disappears.
+Pack `values` by vertex without padding. Vertices at one position can have different
+values. Jobs with no attributes ignore this buffer. Zero weights ignore individual
+components. Keep the range of each weighted component below about 100 within a job
+to limit rounding error.
 
-Reads `indices` and leaves them unchanged. A refused job reports
-`SIMPLIFY_BAD_INPUT` or `SIMPLIFY_RESOURCE`, and later calls ignore it.
-Needs four free scratch words per lane.
+Positions are scaled to the job's extent. Features a million times smaller can lose
+precision. Triangles thinner than about one four-millionth of that extent can move
+only when the edit removes them.
+
+Every lane must call in uniform control flow for the same job. Reserve four free
+scratch words per lane. Order earlier storage writes before calling. The function
+synchronizes scratch and ends its writes with a storage barrier.
 
 ### `advance_simplify`
 
@@ -257,9 +254,13 @@ public fn advance_simplify(
 )
 ```
 
-Runs up to `rounds` rounds of job `m`. Does nothing if the job has stopped
-or was refused. Pass the same buffers as to [`begin_simplify`]. `rounds`
-must be the same on every lane. Needs one free scratch word per lane.
+Runs up to `rounds` more rounds for job `m`. Stopped and refused jobs stay
+unchanged. Reuse the job, workspace, claims and reports from [`begin_simplify`].
+
+Every lane must call in uniform control flow with the same job and round count.
+Reserve one free scratch word per lane. A scratch shortage reports
+[`SIMPLIFY_RESOURCE`]. The function synchronizes scratch and finishes writes with a
+storage barrier. No extra barrier is needed between stages in one workgroup.
 
 ### `finish_simplify`
 
@@ -274,7 +275,10 @@ public fn finish_simplify(
 )
 ```
 
-Ends job `m` and writes its triangles to the start of its index range, using
-the original vertex numbers. The rest of the range is left as it was. A job
-that is still active is reported as `SIMPLIFY_BUDGET`. A refused job leaves
-`indices` unchanged. Uses no scratch.
+Writes the remaining triangles at the start of job `m`'s index range using original
+vertex indices. Leaves the rest of the range unchanged. An active job becomes
+[`SIMPLIFY_BUDGET`]. Refused jobs leave all indices unchanged.
+
+Every lane must call in uniform control flow for the same job. Uses no scratch. No
+extra barrier is needed after the preceding stage in the same workgroup. A storage
+barrier completes the writes before return.

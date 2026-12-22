@@ -1,28 +1,27 @@
-//! Jobs and results for [`super::gpu::Runtime::simplify`].
+//! Input ranges and per-job reports for [`super::gpu::Runtime::simplify`].
 use super::report::decode_words;
 
-/// One surface to simplify, given as a range of an index list.
+/// One range of the index buffer to simplify in place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SimplificationJob {
-    /// First entry of this surface in the index list.
+    /// Offset of the first index, measured in u32 entries.
     pub first_index: u32,
     /// Number of indices, three per triangle. At most 2²².
     pub index_count: u32,
-    /// Upper bound on the number of different vertices the surface uses. A
-    /// smaller bound saves memory. A bound that is too low refuses the job.
+    /// Upper bound on distinct vertex indices in this job. A tighter bound saves memory. The
+    /// shader refuses the job if the bound is too low.
     pub vertices: u32,
-    /// Stop at this many triangles or fewer.
+    /// Target triangle count. A merge can remove several triangles and finish below the target.
     pub goal: u32,
-    /// Largest allowed error, as a distance in the units of the positions. Use
-    /// infinity for no limit.
+    /// Maximum estimated error in position units, including attribute changes. Use a
+    /// nonnegative value. The shader caps even positive infinity at 1e15 before scaling.
     pub max_error: f32,
-    /// Also simplify where several seams meet or the surface is irregular, which
-    /// other jobs leave alone. Attributes such as UV coordinates can jump or stretch
-    /// there, but no gaps open.
+    /// Allow merges at seam junctions and irregular positions. Vertices at a shared position
+    /// move together, but UVs and other attributes can jump or stretch.
     pub permissive: bool,
 }
 
-/// Why a job stopped. The first three leave a usable result.
+/// Why simplification ended. Check [`SimplificationReport::usable`] before reading indices.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SimplificationStop {
@@ -36,8 +35,7 @@ pub enum SimplificationStop {
     /// exceeded 2³⁰ in magnitude, an attribute was missing, the error limit was
     /// negative, or a triangle was incomplete. The indices are unchanged.
     BadInput,
-    /// The surface uses more vertices than the job allows. The indices are
-    /// unchanged.
+    /// The vertex bound or workspace was insufficient. The indices remain unchanged.
     Resource,
 }
 
@@ -46,11 +44,10 @@ pub enum SimplificationStop {
 pub struct SimplificationReport {
     /// Why the job stopped.
     pub stop: SimplificationStop,
-    /// Triangles left, zero for a refused job. Their indices start at the
-    /// job's first index. The rest of its range is left over from the input.
+    /// Remaining triangles, or zero for a refusal. Read `3 * triangles` indices from the
+    /// job's first index for a usable result. Later entries still hold input data.
     pub triangles: u32,
-    /// Estimated distance between the old and new surface, in the units of the
-    /// positions. It is larger where attributes changed.
+    /// Largest estimated merge error in position units, including weighted attribute changes.
     pub error: f32,
     /// Rounds used.
     pub rounds: u32,
@@ -60,7 +57,7 @@ impl SimplificationReport {
     /// Size of one report in the output buffer.
     pub const BYTES: usize = 16;
 
-    /// Returns whether the indices hold a simplified surface.
+    /// Returns true for a usable result, even if the job stopped above its target.
     pub fn usable(self) -> bool {
         use SimplificationStop::*;
         matches!(self.stop, Reached | Constrained | Budget)

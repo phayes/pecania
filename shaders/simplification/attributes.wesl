@@ -1,25 +1,24 @@
-//! Measure how much moving a vertex changes the values stored at the vertices of a
-//! surface, such as its normals or colors. A simplifier can add this error to the
-//! distance error of a [`Quadric`], so that it keeps shading as well as shape.
+//! Estimate how much a vertex merge changes shading. For example, treat the three
+//! components of a normal as three attributes. Each triangle predicts an attribute's
+//! value at a point by interpolating its corner values. The error is the squared
+//! difference from the proposed value, weighted by triangle area.
 //!
-//! For one attribute, a triangle gives a linear function of position. Its error
-//! at a vertex is the squared difference between that function and the value of the
-//! vertex, times the area of the triangle. Sum the [`gradient_quadric`] of every
-//! triangle and attribute, and keep the sum of the weighted gradients of each
-//! attribute. [`attribute_error`] then gives the total for all triangles at once.
+//! Sum [`gradient_quadric`] across triangles and attributes. Also keep the sum of
+//! area-weighted gradients for each attribute. These sums let [`attribute_error`]
+//! measure a proposed change without revisiting the triangles.
 
 // Provenance: ported from quadricFromAttributes and quadricError in
 // meshoptimizer's src/simplifier.cpp, MIT. See THIRD_PARTY_NOTICES.
 import package::simplification::quadric::{Quadric, plane_quadric};
 
-/// Returns the linear function that has the given values at the corners of
-/// triangle `abc` and does not change along its normal. Evaluate it at a point as
-/// `dot(result.xyz, point) + result.w`. A triangle without area gives a constant
-/// function with the value of corner `a`.
+/// Returns the coefficients for interpolating one attribute on triangle `abc`. Pass the
+/// three corner values in order. Evaluate with `dot(result.xyz, point) + result.w`.
+/// Moving along the normal leaves the value unchanged. A zero-area triangle gives the
+/// constant value at `a`.
 public fn attribute_gradient(a: vec3f, b: vec3f, c: vec3f, values: vec3f) -> vec4f {
     let u = b - a;
     let v = c - a;
-    // meshoptimizer uses dot products here, which lose thin triangles to rounding.
+    // A cross product avoids subtracting nearly equal dot products for thin triangles.
     let normal = cross(u, v);
     let size = dot(normal, normal);
     let rise = cross(v, normal) * (values.y - values.x) + cross(normal, u) * (values.z - values.x);
@@ -34,17 +33,17 @@ public fn gradient_quadric(gradient: vec4f, weight: f32) -> Quadric {
     return plane_quadric(gradient.xyz, gradient.w, weight);
 }
 
-/// Returns what one attribute adds to the
-/// [`quadric_sum`](package::simplification::quadric::quadric_sum) of its quadrics
-/// when a vertex with this `value` stands at `point`. `gradients` is the sum of the
-/// gradients times their weights, and `weight` the sum of the weights.
+/// Returns the correction to
+/// [`quadric_sum`](package::simplification::quadric::quadric_sum) for one proposed
+/// attribute `value` at `point`. Pass the sum of weighted gradients for that attribute
+/// and the sum of the triangle weights.
 public fn attribute_term(gradients: vec4f, weight: f32, point: vec3f, value: f32) -> f32 {
     return value * (value * weight - 2.0 * (dot(gradients.xyz, point) + gradients.w));
 }
 
-/// Returns the attribute error from the total of the quadric sum and every
-/// [`attribute_term`]. It is an area, so it can be added to a squared distance. It
-/// never exceeds `weight`, so a sharp change in color cannot outweigh the shape.
+/// Returns the magnitude of the combined error, capped at `weight`. Pass the quadric
+/// sum plus one [`attribute_term`] per attribute. With area weights the result has
+/// units of squared distance.
 public fn attribute_error(total: f32, weight: f32) -> f32 {
     return min(abs(total), weight);
 }

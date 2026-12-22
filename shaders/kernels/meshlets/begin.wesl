@@ -1,4 +1,5 @@
-//! Check and prepare the chunks of a meshlet build, one workgroup per chunk.
+//! Validate each chunk and initialize its build state. Dispatch one workgroup per
+//! chunk.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::meshlets::build::{ChunkJob, ChunkReport, begin_chunk};
 

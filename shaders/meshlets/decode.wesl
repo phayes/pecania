@@ -1,9 +1,6 @@
-//! Restore meshlets that were compressed with
-//! [`encode_meshlet`](package::meshlets::encode::encode_meshlet). Damaged input is
-//! safe: it never causes a read or write out of range. It is often reported, but
-//! not always.
-//!
-//! One lane decodes one meshlet.
+//! Restore one meshlet per lane from
+//! [`encode_meshlet`](package::meshlets::encode::encode_meshlet). Damaged input cannot
+//! cause out-of-bounds access, but some damage goes undetected.
 
 // Provenance: ported from meshopt_decodeMeshlet in meshoptimizer's
 // src/meshletcodec.cpp and demo/meshletdec.slang, MIT. See THIRD_PARTY_NOTICES.
@@ -11,11 +8,11 @@ import package::mesh::layout::EditWords;
 import package::meshlets::internal::stream::{code_bytes, control_bytes, tail_bytes};
 import package::meshlets::layout::{MESHLET_MAX_TRIANGLES, MESHLET_MAX_VERTICES};
 
-/// Where one encoded meshlet is, and its size once decoded.
+/// Location in the compressed stream and list sizes needed for decoding.
 public struct EncodedMeshlet {
-    /// First word of its bytes.
+    /// Index of the first u32 word in the stream.
     first_word: u32,
-    /// Its exact size in bytes.
+    /// Exact byte count, excluding unused bytes in the last word.
     bytes: u32,
     /// Length of its vertex list.
     vertex_count: u32,
@@ -23,27 +20,27 @@ public struct EncodedMeshlet {
     triangle_count: u32,
 }
 
-// The part of a meshlet's bytes whose length varies.
+// Cursor over the variable-length vertex steps and triangle corners.
 struct Reader {
     // Its first byte.
     begin: u32,
-    // The next byte and the end, counted from `begin`. Damaged data can move `at`
-    // past the end, and counting from the start of the buffer could then overflow.
+    // Count from `begin` so that reading past the payload on damaged input cannot
+    // overflow the cursor.
     at: u32,
     end: u32,
 }
 
-/// Decodes one meshlet. Writes its vertex list from `first_vertex` and its packed
-/// triangles from `first_triangle`. Each triangle has the same corners and winding as
-/// before, but may start at another corner.
+/// Writes the vertex list at `first_vertex` and packed triangles at `first_triangle`,
+/// both in u32 words. Give each lane separate output ranges. Triangles keep their
+/// winding but may start at a different corner.
 ///
-/// Returns false if the counts are too large, a range does not fit in its buffer, or
-/// the contents do not add up to the given length. Rejecting the counts or a range
-/// writes nothing. Otherwise the output of a failed call is garbage.
+/// Returns false without writing if either count exceeds 256, a range falls outside its
+/// buffer, the input extends beyond the first 2^32 bytes, or the fixed sections do not
+/// fit. Later checks can fail after writing. Discard both lists on any failure.
 ///
-/// A result of true does not prove that the data is intact, not even that `bytes` is
-/// right. Before trusting data from outside, compare a checksum of your own, or check
-/// that the vertex numbers and corners are in range.
+/// A true result cannot confirm the byte count or detect all damage. For untrusted
+/// input, verify a checksum or check the decoded vertex numbers and local indices
+/// before using them.
 public fn decode_meshlet(
     encoded: EncodedMeshlet, stream: ptr<storage, array<u32>, read>,
     vertices: EditWords, first_vertex: u32, triangles: EditWords, first_triangle: u32,
@@ -111,8 +108,8 @@ fn byte_at(stream: ptr<storage, array<u32>, read>, at: u32) -> u32 {
     return ((*stream)[at / 4u] >> (8u * (at % 4u))) & 255u;
 }
 
-// The next `count` bytes, the first one lowest. Bytes past the end are zero, but
-// still count, so that the lengths no longer agree.
+// Read up to four bytes, low byte first. Count missing bytes as zeros so the final
+// length check catches the overrun.
 fn take(stream: ptr<storage, array<u32>, read>, reader: ptr<function, Reader>, count: u32) -> u32 {
     var value = 0u;
     for (var k = 0u; k < count; k++) {

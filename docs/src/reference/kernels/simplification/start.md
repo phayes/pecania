@@ -4,7 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/simplification/start.wesl)
 
-Check and prepare simplification jobs, one workgroup per job.
+Validate the inputs and initialize simplification state. Dispatch one workgroup per
+job.
 
 ## Entry points
 

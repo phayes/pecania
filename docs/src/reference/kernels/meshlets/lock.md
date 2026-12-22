@@ -4,10 +4,10 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/meshlets/lock.wesl)
 
-Lock every position that more than one group uses, so that simplifying each
-group on its own opens no gaps. Then add the locks that the caller asked for.
-Dispatch one workgroup per 1,024 positions, entries or vertices. Run phases 0 to 3
-in order for each new set of groups.
+Lock positions shared by groups so the simplified surfaces still meet. For each new
+grouping, clear locks (phase 0), mark shared positions (1), apply caller locks (2)
+and write vertex tags (3). Dispatch one workgroup per 1,024 positions in phase 0,
+entries in phase 1 and vertices in phases 2 and 3.
 
 ## Entry points
 

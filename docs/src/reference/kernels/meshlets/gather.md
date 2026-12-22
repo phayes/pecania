@@ -4,9 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/meshlets/gather.wesl)
 
-Collect chosen meshlets into new lists. Each piece copies the vertex list of one
-meshlet, or its triangles as vertex numbers of the mesh, three per triangle. Each
-workgroup handles 64 pieces.
+Gather selected meshlets into new lists. Each piece can copy a vertex list, expand
+local triangle corners into three mesh indices per triangle, or do both. Dispatch
+one workgroup per 64 pieces.
 
 ## Entry points
 

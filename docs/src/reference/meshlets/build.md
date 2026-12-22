@@ -4,25 +4,20 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/meshlets/build.wesl)
 
-Group nearby triangles into meshlets. A meshlet is a small piece of a surface
-with its own short vertex list, so a renderer can cull and draw it as a unit.
-
-One workgroup builds the meshlets of one chunk, which is a run of up to
-[`CHUNK_TRIANGLES`] triangles in an index list. Meshlets never cross from one
-chunk to another, so put triangles that lie close together in the same chunk.
+Split nearby triangles into meshlets that a renderer can draw or skip as a unit.
+Each workgroup handles one chunk of up to [`CHUNK_TRIANGLES`] consecutive triangles.
+Meshlets cannot cross chunk boundaries, so put nearby triangles in the same chunk.
 
 ### Build a chunk
 
-1. Fill in a [`ChunkJob`] and reserve [`chunk_words`] words for it. They need
-   no initial value.
-2. Call [`begin_chunk`] once.
-3. Call [`advance_chunk`] until every triangle is placed. A chunk needs one
-   step per triangle. A finished chunk ignores further calls.
-4. Call [`copy_chunk`] once to write the meshlets to their final place.
+1. Prepare a [`ChunkJob`] and reserve [`chunk_words`] uninitialized words.
+2. Call [`begin_chunk`] once and check the report for refusal.
+3. Call [`advance_chunk`] for one step per triangle, in as many calls as needed.
+4. Once the report says [`CHUNK_DONE`], call [`copy_chunk`] to write the output.
 
-Every lane calls each function together, in uniform control flow. Each
-function finishes its own storage writes before it returns. Use ordered
-dispatches, or make the calls one after another in the same workgroup.
+Every lane must call each stage in uniform control flow. Order earlier storage
+writes before the first call. Use ordered dispatches or consecutive calls in the
+same workgroup. Each stage synchronizes its own storage writes before returning.
 
 ## Constants
 
@@ -32,7 +27,7 @@ dispatches, or make the calls one after another in the same workgroup.
 public const CHUNK_TRIANGLES = 4096u;
 ```
 
-Most triangles in one chunk.
+Maximum number of triangles per chunk.
 
 ### `CHUNK_ACTIVE`
 
@@ -56,8 +51,8 @@ Every triangle has a meshlet.
 public const CHUNK_BAD_INPUT = 3u;
 ```
 
-Refused an index out of range, a position that is not finite or exceeds 2^30
-in magnitude, or a limit outside its range.
+An index was out of range, a position component was nonfinite or exceeded 2^30 in
+magnitude, or a meshlet option was invalid.
 
 ### `CHUNK_RESOURCE`
 
@@ -65,8 +60,8 @@ in magnitude, or a limit outside its range.
 public const CHUNK_RESOURCE = 4u;
 ```
 
-Refused because the chunk has more than [`CHUNK_TRIANGLES`] triangles, or a
-buffer or the scratch space was too small.
+The chunk exceeded [`CHUNK_TRIANGLES`], its indices or workspace did not fit, or the
+workgroup recorded a scratch shortage.
 
 ## Structs
 
@@ -87,22 +82,23 @@ public struct ChunkJob {
 
 One run of triangles to split into meshlets.
 
-- `first` First entry of the chunk in the index list.
+- `first` Offset into the index list, in u32 indices.
 
 - `triangles` Number of triangles, at most [`CHUNK_TRIANGLES`].
 
-- `max_vertices` Most vertices in a meshlet, from 3 to 256.
+- `max_vertices` Vertex limit per meshlet, from 3 to 256.
 
-- `max_triangles` Most triangles in a meshlet, from 1 to 256.
+- `max_triangles` Triangle limit per meshlet, from 1 to 256.
 
-- `min_triangles` A meshlet with this many triangles may end early instead of continuing
-  with a distant piece of the surface. From 1 to `max_triangles`.
+- `min_triangles` Minimum triangle count for a distance-based split, from 1 to `max_triangles`.
+  The vertex limit can still close a smaller meshlet.
 
-- `split_distance` How distant such a piece must be, as a multiple of the expected radius of
-  a meshlet. Finite and not negative. Zero never ends a meshlet early.
+- `split_distance` Distance at which to start a new meshlet when no triangle shares a vertex.
+  Measured in estimated meshlet radii. Use a finite nonnegative value. Zero
+  disables distance-based splits.
 
-- `words` First word reserved for this chunk. The words of two chunks must not
-  overlap. This is not checked.
+- `words` First reserved storage word. Give each chunk a disjoint range. Overlap is
+  unchecked.
 
 - `padding` Ignored.
 
@@ -123,7 +119,8 @@ The progress or result of one chunk.
 
 - `meshlets` Number of meshlets. Zero until the chunk is done.
 
-- `vertices` Total length of the vertex lists. Zero until the chunk is done.
+- `vertices` Total vertex list entries, counting shared vertices once per list. Zero until
+  completion.
 
 - `triangles` Triangles placed so far.
 
@@ -144,7 +141,7 @@ limits in their valid range.
 public fn chunk_words(job: ChunkJob) -> u32
 ```
 
-Returns the words that a chunk needs.
+Returns the number of temporary u32 storage words to reserve for this chunk.
 
 ### `begin_chunk`
 
@@ -160,10 +157,14 @@ public fn begin_chunk(
 )
 ```
 
-Starts chunk `c`. Reads the chunk's part of `indices`, which holds three
-vertex numbers per triangle, and the first three components of each vertex in
-`points`. A refused chunk reports the reason, and later calls ignore it.
-Needs four free scratch words per lane.
+Validates and initializes chunk `c`. Supply three mesh indices per triangle and one
+`vec4f` per vertex. Only `xyz` is read. Provide a job and report row at `c`. A
+missing row skips the call. Empty chunks finish immediately. Later stages skip
+chunks refused with [`CHUNK_BAD_INPUT`] or [`CHUNK_RESOURCE`].
+
+Every lane must call in uniform control flow with the same chunk. Reserve four free
+scratch words per lane. Order earlier storage writes before calling. The function
+synchronizes workgroup scratch and ends its writes with a storage barrier.
 
 ### `advance_chunk`
 
@@ -178,9 +179,12 @@ public fn advance_chunk(
 )
 ```
 
-Places up to `steps` more triangles of chunk `c`. Does nothing if the chunk is
-done or was refused. Pass the same buffers as to [`begin_chunk`]. `steps` must
-be the same on every lane. Uses no scratch.
+Places up to `steps` more triangles in chunk `c`. Completed and refused chunks stay
+unchanged. Reuse the jobs, workspace and reports from [`begin_chunk`].
+
+Every lane must call in uniform control flow with the same chunk and step count.
+Uses no scratch. Workgroup barriers coordinate choices and storage barriers finish
+the writes. No extra barrier is needed between stages in the same workgroup.
 
 ### `copy_chunk`
 
@@ -198,8 +202,12 @@ public fn copy_chunk(
 )
 ```
 
-Copies the finished meshlets of chunk `c` to their final place. `first` holds
-the number of meshlets, vertices and triangles that come before this chunk.
-Writes one row per meshlet, one mesh vertex number per entry of a vertex list,
-and one word per triangle. Does nothing unless the chunk is done and the
-output has room. Two chunks must not write to the same place. Uses no scratch.
+Copies completed chunk `c` into the output buffers. Pass the preceding counts of
+meshlet rows, vertex entries and packed triangles as `first.xyz`, respectively. Each
+vertex entry holds one mesh index and each triangle occupies one word. Give chunks
+disjoint output ranges. Nothing is written unless the chunk is done and all three
+ranges fit.
+
+Every lane must call in uniform control flow with the same arguments. Uses no
+scratch. Order any externally written offsets before calling. A storage barrier
+completes the output writes before return.

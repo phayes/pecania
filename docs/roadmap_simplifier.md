@@ -1,5 +1,9 @@
 # Phase 4.5. Simplifier parity
 
+**Status:** done in another way. [Surface simplification](surface_simplification.md) is
+now a port of meshoptimizer's simplifier, which works on index lists instead of the
+mesh structure that this plan assumes. The plan is kept for its notes and sources.
+
 Extend [surface simplification](surface_simplification.md) to collapse
 along borders and seams, include weighted attributes in the cost and
 report absolute error. Use [input cleanup](roadmap_general_input.md)

@@ -1,12 +1,10 @@
-//! A batch of simplification jobs, one workgroup per job and round.
-use super::{
-    DEFAULT_LANES, Input, Kernel, ReportPass, ReportReadback, Runtime, SetupError, input, params,
-};
+//! Simplify independent index ranges in parallel, with one workgroup per job in each round.
+use super::{Input, Kernel, ReportPass, ReportReadback, Runtime, SetupError, input, params};
 use crate::workgroup::{SimplificationJob, SimplificationReport};
 
 // The shader's `SIMPLIFY_ATTRIBUTES`.
 const MAX_ATTRIBUTES: usize = 16;
-// One `SimplifyJob` in the shader. It ends with the weights.
+// Match the shader's `SimplifyJob` layout, with all weights after the nine fixed fields.
 pub(super) type JobRow = [u32; 9 + MAX_ATTRIBUTES];
 // The shader's `SIMPLIFY_PERMISSIVE`.
 const PERMISSIVE: u32 = 1;
@@ -20,19 +18,17 @@ const WORDS_PER_SHADED_VERTEX: u64 = 11;
 const WORDS_PER_ATTRIBUTE: u64 = 5;
 const CLAIMS_PER_VERTEX: u64 = 2;
 
-/// Values stored at each vertex, such as normals, colors or UV coordinates.
-/// Simplification prefers edits that change them little.
+/// Vertex data to preserve during simplification. For example, provide normals to reduce
+/// shading changes on coarse surfaces.
 #[derive(Clone, Copy, Debug)]
 pub struct VertexAttributes<'a> {
-    /// The f32 values of each vertex, one vertex after another. Each has as many as
-    /// there are weights. The buffer needs STORAGE usage.
+    /// Pack `weights.len()` consecutive f32 values per vertex in a `STORAGE` buffer. For
+    /// normals, store x, y and z without padding.
     pub values: &'a wgpu::Buffer,
-    /// How much each value matters, at most 16 of them, finite and not negative.
-    /// With a weight of 1, changing the value by 1 over some distance is as bad as
-    /// moving the surface by that distance. A good weight for each part of a normal
-    /// is 0.5. Values times their weights should differ by less than about 100 within
-    /// a surface, because larger differences make the error inaccurate. Values with
-    /// weight 0 are ignored.
+    /// Up to 16 finite, nonnegative weights, one per component. Zero ignores that component. At
+    /// weight 1, changing a value by 1 across a distance costs as much as moving the surface
+    /// that distance. Try `&[0.5, 0.5, 0.5]` for normals. Keep the range of each weighted
+    /// component below about 100 within a surface to limit rounding error.
     pub weights: &'a [f32],
 }
 
@@ -46,26 +42,28 @@ impl VertexAttributes<'_> {
     }
 }
 
-/// The triangles to simplify. All buffers need STORAGE usage.
+/// Input buffers for a batch of jobs. All need `STORAGE` usage.
 #[derive(Clone, Copy, Debug)]
 pub struct SimplificationInput<'a> {
     /// Four f32 per vertex. The fourth is ignored.
     pub positions: &'a wgpu::Buffer,
-    /// Two u32 per vertex. The first names the position: give two vertices the
-    /// same number exactly when their positions are equal, such as on both
-    /// sides of a UV seam. The second is 1 to keep the vertex in place, 2 to keep
-    /// permissive jobs from breaking the seams there, 3 for both, or 0. It also
-    /// applies to the other vertices at that position in the same job. A vertex that
-    /// keeps its place can still disappear together with all its triangles.
+    /// Two u32 words per vertex. Give vertices the same first word exactly when they share a
+    /// position, including across UV seams.
+    ///
+    /// Use the second word to hold a position fixed (1), protect its seams during permissive
+    /// edits (2), do both (3), or apply neither rule (0). Flags apply to all vertices at that
+    /// position used by the same job. A fixed vertex can still disappear if all its triangles
+    /// collapse.
     pub tags: &'a wgpu::Buffer,
-    /// Three u32 per triangle. The simplified indices replace these.
+    /// Three u32 vertex indices per triangle. Each job writes its result at the start of its
+    /// range.
     pub indices: &'a wgpu::Buffer,
     /// Values to preserve besides the shape, if any.
     pub attributes: Option<VertexAttributes<'a>>,
 }
 
-/// Prepared simplification jobs. Each [`Self::encode`] starts from the indices
-/// that are in the buffer at that time, so restore them before running again.
+/// Prepared jobs that simplify the index buffer in place. Restore the original indices before
+/// repeating the same pass with [`Self::encode`].
 #[derive(Debug)]
 #[must_use = "encode the pass to simplify the indices"]
 pub struct SimplificationPass {
@@ -76,24 +74,29 @@ pub struct SimplificationPass {
 }
 
 impl Runtime {
-    /// Prepares jobs that reduce triangle counts by merging vertices along
-    /// edges. The result uses a subset of the original vertices, so only the
-    /// index list changes.
+    /// Prepares a batch of jobs that reduce triangle counts by merging vertices along edges.
+    /// Only the index buffer changes. Each round can merge many vertices. Jobs that finish
+    /// before `max_rounds` skip the remaining rounds.
     ///
-    /// A round removes many vertices at once. Halving a surface usually takes
-    /// fewer than ten rounds. A job that finishes early does nothing in the
-    /// rounds that remain.
-    ///
-    /// Jobs may share vertices, but not indices. Lock every vertex along a
-    /// border between two jobs, on both sides, so that the results still fit
-    /// together.
+    /// Give jobs disjoint index ranges. Jobs can reference the same vertices. Lock every vertex
+    /// on both sides of a shared border so the results still fit together. Check
+    /// [`SimplificationReport::usable`] for each job before reading its output.
     pub fn simplify(
         &self,
         source: SimplificationInput<'_>,
         jobs: &[SimplificationJob],
         max_rounds: u32,
     ) -> Result<SimplificationPass, SetupError> {
-        self.simplify_with_lanes(source, jobs, max_rounds, DEFAULT_LANES)
+        // Use more lanes per job for small batches. The cutoffs were measured on an M1 Max with
+        // about 2,000 triangles per job.
+        let wide = if jobs.len() <= 16 { 256 } else { 128 };
+        let kernels = [
+            Kernel::SimplifyStart,
+            Kernel::SimplifyAdvance,
+            Kernel::SimplifyFinish,
+        ];
+        let lanes = self.0.lanes_up_to(wide, &kernels);
+        self.simplify_with_lanes(source, jobs, max_rounds, lanes)
     }
 
     fn simplify_with_lanes(
@@ -107,7 +110,7 @@ impl Runtime {
         let indices = source.indices.size() / 4;
         check_ranges(jobs, indices)?;
 
-        // Without attributes, the kernel still needs something to bind.
+        // Bind a placeholder when the shader has no attributes to read.
         let no_values = super::storage(device, "vertex attributes", 4);
         let (values, weights) = match source.attributes {
             Some(attributes) if !attributes.weights.is_empty() => {
@@ -151,7 +154,7 @@ impl Runtime {
         super::require("simplification jobs", row_bytes, limit)?;
         super::require("simplification words", 4 * words, limit)?;
         super::require("simplification claims", 4 * claims, limit)?;
-        // An empty batch still needs something to bind.
+        // The job table must have a binding even for an empty batch.
         rows.resize(rows.len().max(1), [0; _]);
 
         let table = params(device, rows.as_flattened());
@@ -202,7 +205,7 @@ impl Runtime {
     }
 }
 
-/// The temporary words and atomic words that a job needs.
+/// Returns the ordinary and atomic storage word counts for one job.
 pub(super) fn job_words(job: &SimplificationJob, attributes: u32) -> (u64, u64) {
     let vertices = u64::from(job.vertices.min(job.index_count));
     let corners = u64::from(job.index_count);
@@ -244,7 +247,8 @@ fn check_ranges(jobs: &[SimplificationJob], indices: u64) -> Result<(), SetupErr
 }
 
 impl SimplificationPass {
-    /// Records every round. The indices are complete once the commands finish.
+    /// Records setup, the requested rounds and the final write. Read indices only after
+    /// execution.
     pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
         self.start.encode(encoder);
         for _ in 0..self.rounds {
@@ -264,8 +268,8 @@ impl SimplificationPass {
     }
 }
 
-// A bumpy sheet with a seam down the middle, once free and once with one side
-// locked. Rounding must not depend on how the work is split between lanes.
+// Simplify the same seam with and without a lock on one side. Changing the lane count must
+// preserve rounding in each case.
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn every_lane_count_gives_the_same_bits() {
@@ -413,7 +417,7 @@ fn overlapping_and_overlong_jobs_are_refused() {
     };
     assert_eq!(check_ranges(&[job(6, 6), job(0, 6)], 12), Ok(()));
     assert_eq!(check_ranges(&[job(3, 0), job(0, 6)], 6), Ok(()));
-    // The most that fits is 2^22 indices.
+    // Check the per-job limit of 2^22 indices.
     assert_eq!(check_ranges(&[job(0, 4_194_304)], 5_000_000), Ok(()));
     assert_eq!(
         check_ranges(&[job(0, 4_194_305)], 5_000_000),

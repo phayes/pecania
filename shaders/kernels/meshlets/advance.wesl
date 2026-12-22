@@ -1,5 +1,5 @@
-//! Place up to 256 more triangles of each chunk in meshlets, one workgroup per
-//! chunk. Finished chunks do nothing.
+//! Assign up to 256 more triangles to meshlets. Dispatch one workgroup per chunk.
+//! Completed and refused chunks stay unchanged.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::meshlets::build::{ChunkJob, ChunkReport, advance_chunk};
 

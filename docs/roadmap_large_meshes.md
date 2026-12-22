@@ -1,5 +1,9 @@
 # Phase 4.2. Large meshes
 
+**Status:** open for operations other than simplification. The
+[level-of-detail build](meshlets.md#build-levels-of-detail) already simplifies a large
+mesh in groups with locked borders that change from level to level.
+
 Process a million-triangle mesh in flat buffers shared by all workgroups.
 Build editable topology only for patches with locked borders. Give each
 patch one writer and move borders between rounds. Extend the [device pass](host.md#order-rows-across-workgroups)
@@ -39,10 +43,10 @@ shared edges for extreme fans.
 
 Run an existing single-workgroup operation over a mesh too large for one workgroup.
 
-1. **Partition.** Use the [4.1 driver](roadmap_graph_partitioning.md#plan) to keep each patch within the [simplifier limits](surface_simplification.md) of 65,536 vertices and 21,845 faces.
+1. **Partition.** Use the [4.1 driver](roadmap_graph_partitioning.md#plan) to keep each patch within the limits of the operation.
 2. **Find borders.** Write a row of position and patch for every corner, sort and remove duplicates. A position that appears with more than one patch is a border. This is the rule in Bevy's [`lock_group_borders`](https://github.com/bevyengine/bevy/blob/5c485c424a0834de2a701c85af364ec72367bb22/crates/bevy_pbr/src/meshlet/from_mesh.rs#L491).
 3. **Copy out.** Compact each patch's faces, weld its vertices to local indices and write one packed mesh input per patch, with border vertices pinned and a map from local to global indices.
-4. **Edit.** Build the patch meshes as a batch and simplify their interiors.
+4. **Edit.** Build the patch meshes as a batch and edit their interiors.
 5. **Merge.** Count the surviving faces per patch, scan and emit them with global indices. An operation that creates vertices also allocates their global indices from a scan.
 6. **Repeat.** Partition again from different seeds or with the old borders weighted to fall inside parts. Vertices locked in one round are free in the next.
 

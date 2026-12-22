@@ -4,7 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/simplification/advance.wesl)
 
-Run one simplification round, one workgroup per job. Finished jobs do nothing.
+Run one more round for each active job. Dispatch one workgroup per job.
 
 ## Entry points
 

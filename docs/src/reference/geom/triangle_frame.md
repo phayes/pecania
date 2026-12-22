@@ -54,6 +54,7 @@ distinguish reliably. Scales may differ between the two frames.
 public fn preserves_orientation(old: vec3f, proposed: vec3f, b: vec3f, c: vec3f) -> bool
 ```
 
-Returns whether triangle `old, b, c` keeps facing the same way when its
-first corner moves to `proposed`. Returns false for a turn of 90 degrees or
-more, for a thin or flat triangle, and for unsupported coordinates.
+Returns true if moving the first corner of triangle `(old, b, c)` to `proposed`
+keeps the turn below 90 degrees with room for rounding error. Returns false for
+uncertain, thin or flat triangles and for nonfinite coordinates or magnitudes above
+2^30.

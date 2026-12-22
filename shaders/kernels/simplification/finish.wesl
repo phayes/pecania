@@ -1,4 +1,5 @@
-//! Write the simplified indices, one workgroup per job.
+//! Write each job's simplified indices back to its input range. Dispatch one workgroup
+//! per job.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::simplification::simplify::{SimplifyJob, SimplifyReport, finish_simplify};
 

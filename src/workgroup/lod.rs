@@ -1,23 +1,24 @@
-//! Settings and tables for [`super::gpu::Runtime::build_meshlet_lod`].
+//! Build settings and drawing tables for [`super::gpu::Runtime::build_meshlet_lod`].
 use super::{Meshlet, MeshletBounds, MeshletOptions};
 
-/// How to build a level-of-detail hierarchy.
+/// Controls meshlet size, group size and how simplification treats seams.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeshletLodOptions {
-    /// The size of the meshlets at every level.
+    /// Meshlet limits used at every level.
     pub meshlets: MeshletOptions,
-    /// About how many meshlets to simplify together, from 2 to 64. A group can end
-    /// up a third larger. Larger groups simplify better, but a renderer switches
-    /// detail for a whole group at once.
+    /// Target number of meshlets per group, from 2 to 64. Merging can raise this by up to one
+    /// third. Larger groups leave more room to simplify, but the renderer switches detail for a
+    /// whole group at once.
     pub group_size: u32,
-    /// Where a group cannot be simplified otherwise, allow edits that break seams.
-    /// Attributes such as UV coordinates can jump or stretch there, but no gaps open.
-    /// Turn this off, or protect some of the vertices, if that would show.
+    /// Retry groups that lose too few triangles, allowing the retry to break seams. UVs can
+    /// jump or stretch even though the surface stays joined. Disable retries or protect
+    /// individual seams where this would be visible.
     pub permissive: bool,
 }
 
 impl Default for MeshletLodOptions {
-    /// Default meshlets in groups of about 16, with permissive edits where needed.
+    /// Uses default meshlet limits, targets 16 meshlets per group and allows permissive
+    /// retries.
     fn default() -> Self {
         Self {
             meshlets: MeshletOptions::default(),
@@ -32,55 +33,52 @@ impl MeshletLodOptions {
         self.meshlets.valid() && (2..=64).contains(&self.group_size)
     }
 
-    /// The most meshlets in one group.
+    /// Returns the group size limit including the allowance for merging.
     pub(super) fn most_in_group(&self) -> u32 {
         self.group_size + self.group_size / 3
     }
 }
 
-/// What became of a group.
+/// Whether a group has a coarser replacement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MeshletGroupStatus {
     /// Coarser meshlets can replace the group.
     Simplified,
-    /// The group has no coarser version, because simplifying it or its whole level
-    /// removed too few triangles. [`MeshletGroup::kept`] tells which. Where the
-    /// surface must get much coarser, consider another representation.
+    /// No replacement. Either the group or the level lost too few triangles. Inspect
+    /// [`MeshletGroup::kept`] to see how much the last attempt retained. These meshlets remain
+    /// available even at the coarsest detail.
     Stalled,
-    /// The last meshlet of the hierarchy.
+    /// The build ended with a single remaining meshlet in this group.
     Root,
 }
 
-/// Meshlets that are replaced together by coarser ones, as stored in the output
-/// buffer.
+/// A contiguous range of meshlets that switch to a coarser representation together.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "workgroup-gpu", derive(bytemuck::Pod, bytemuck::Zeroable))]
 pub struct MeshletGroup {
-    /// Center of a sphere, then its radius. It encloses the meshlets of the group
-    /// and the spheres of all finer groups they were made from.
+    /// Sphere center and radius in position units. Encloses this group's original meshlets and
+    /// the source spheres of its coarser meshlets.
     pub sphere: [f32; 4],
-    /// Estimated distance between the original surface and the meshlets that
-    /// replace this group. It is larger where attributes changed, and `f32::MAX` if
-    /// nothing replaces the group.
+    /// Estimated replacement error in position units, including weighted attribute changes. A
+    /// value of `f32::MAX` means the group has no replacement.
     pub error: f32,
-    /// First of its meshlets, which follow each other.
+    /// Index of the first meshlet in this group's contiguous range.
     pub first_meshlet: u32,
-    /// Number of its meshlets.
+    /// Number of meshlets in this group.
     pub meshlet_count: u32,
-    /// The step of the build that made this group, counting from 0. It is always
-    /// higher than that of the groups its meshlets were made from.
+    /// Zero-based build level. Each source group belongs to an earlier level.
     pub level: u32,
-    /// Share of its triangles that simplifying kept, from 0 to 1. For a stalled
-    /// group, what the last attempt would have kept.
+    /// Fraction of triangles retained, from 0 to 1. For a stalled group this describes the last
+    /// attempt. An attempt that removed the whole group counts as keeping it all.
     pub kept: f32,
     status: u32,
     padding: [u32; 2],
 }
 
 impl MeshletGroup {
-    /// Returns what became of the group.
+    /// Returns the group's replacement status.
     pub fn status(&self) -> MeshletGroupStatus {
         match self.status {
             0 => MeshletGroupStatus::Simplified,
@@ -90,77 +88,77 @@ impl MeshletGroup {
     }
 }
 
-/// One node of a tree over the groups, as stored in the output buffer. A renderer
-/// can skip a node when its error, seen from the camera, is small enough: every
-/// group below it is then finer than needed.
+/// A node in the tree used to find visible levels of detail. Skip the entire subtree when the
+/// node's projected error is at most the pixel threshold.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "workgroup-gpu", derive(bytemuck::Pod, bytemuck::Zeroable))]
 pub struct MeshletNode {
-    /// Encloses the spheres of all groups below.
+    /// Sphere enclosing the groups below this node, with center first and radius last.
     pub sphere: [f32; 4],
-    /// Slightly more than the largest error of those groups, or the error of the
-    /// group of a leaf.
+    /// Upper bound on the error below this node. A leaf copies its group's error.
     pub error: f32,
     /// First child node. Zero for a leaf.
     pub first_child: u32,
     /// Number of children, at most 8. Zero for a leaf.
     pub child_count: u32,
-    /// The group of a leaf, or `u32::MAX`.
+    /// Group index for a leaf, or `u32::MAX` for an internal node.
     pub group: u32,
 }
 
-/// The tables of a hierarchy. Meshlets refer to vertex lists and triangles that
-/// are stored separately.
+/// CPU tables for choosing what to draw. Vertex lists and packed triangles live in separate
+/// buffers.
 ///
-/// Draw a meshlet when the error of its [`Meshlet::source`] is small enough to
-/// accept, or it has no source, and the error of its [`Meshlet::group`] is not.
-/// Measure each error against the sphere of the same group. All meshlets of a group
-/// then agree, and the drawn meshlets fit together without gaps.
+/// Project each group's error using its own sphere and the same camera throughout the view.
+/// Draw a meshlet when its [`Meshlet::source`] meets the pixel threshold and its
+/// [`Meshlet::group`] exceeds it. Treat a missing source as zero error. Use one threshold for
+/// every meshlet so the selected pieces fit together.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MeshletHierarchy {
     /// The meshlets of all levels, ordered by group.
     pub meshlets: Vec<Meshlet>,
-    /// One row per meshlet.
+    /// Bounds in meshlet order.
     pub bounds: Vec<MeshletBounds>,
-    /// The finest groups come first.
+    /// Groups in build order, finest first.
     pub groups: Vec<MeshletGroup>,
     /// The tree. Node 0 is the root. Empty if there are no meshlets.
     pub nodes: Vec<MeshletNode>,
 }
 
-/// The first broken rule that [`MeshletHierarchy::validate`] found. Each number is
-/// that of the group, meshlet or node at fault.
+/// First problem found by [`MeshletHierarchy::validate`]. Each index identifies the affected
+/// meshlet, group or node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum HierarchyFault {
-    /// Meshlets and bounds differ in number, or there are groups without a tree.
+    /// Meshlet and bounds counts differ, or only one of the group and node tables is empty.
     Tables,
-    /// A group's meshlets do not start where the previous group's end.
+    /// A group's range is empty, out of bounds or breaks the continuous coverage of the meshlet
+    /// table.
     Range(u32),
-    /// A meshlet is empty, has too many triangles or vertices, names the wrong
-    /// group, or has invalid bounds. Or its lists overlap those of another meshlet
-    /// or leave a gap.
+    /// Invalid meshlet counts, group index or bounding sphere, or a gap or overlap in the
+    /// vertex or triangle lists.
     Meshlet(u32),
-    /// A meshlet was made from a group that does not exist, that nothing replaces,
-    /// or that is not finer.
+    /// A meshlet's source group is missing, has no replacement or belongs to the same or a
+    /// later level.
     Source(u32),
-    /// A group's error is invalid, or not slightly larger than that of each group it
-    /// was made from. Without a margin, rounding in a shader could reverse them.
+    /// Invalid group error or insufficient margin above a source error. The margin keeps
+    /// rounding from reversing their order in a shader.
     Error(u32),
-    /// A group's sphere is invalid, or does not enclose something with a small
-    /// margin.
+    /// A group sphere is invalid or lacks the required margin around an original meshlet or
+    /// source sphere.
     Sphere(u32),
     /// No meshlet replaces a simplified group.
     Unreplaced(u32),
-    /// A node has bad children, or a sphere or error that is too small.
+    /// A node has invalid children, bounds or error, or a leaf disagrees with its group.
     Node(u32),
     /// The tree does not reach this group exactly once.
     Unreached(u32),
 }
 
 impl MeshletHierarchy {
-    /// Checks the rules that drawing depends on.
+    /// Checks table sizes, list ranges, group links, bounding spheres, error ordering and tree
+    /// structure. Returns the first fault. The separate vertex and triangle buffers are outside
+    /// this check.
     pub fn validate(&self) -> Result<(), HierarchyFault> {
         use HierarchyFault::*;
         if self.meshlets.len() != self.bounds.len()
@@ -261,7 +259,8 @@ impl MeshletHierarchy {
                 *parent += 1;
             }
         }
-        // With one parent each, every node hangs below the root.
+        // With parents preceding children, a single parent per nonroot node guarantees
+        // reachability.
         for (n, &count) in (0..).zip(&parents) {
             if count != u32::from(n != 0) {
                 return Err(Node(n));
@@ -274,27 +273,22 @@ impl MeshletHierarchy {
     }
 }
 
-// How much larger than necessary each error and sphere is made, as a share of its
-// size. A shader computes the error seen from a camera in f32. For a camera near a
-// sphere, a larger radius makes up for its rounding. For one far away, where the
-// radius hardly matters, a larger error does. The margin covers more than ten units
-// in the last place in each step.
+// Expand radii and errors to keep projected errors ordered after f32 rounding. Extra radius
+// matters most near the sphere. Extra error protects distant views.
 const MARGIN: f64 = 1. / 65536.;
 
-/// Returns an error for something that replaces a surface with this error.
+/// Applies the relative error margin for the next coarser level.
 pub(super) fn raise(error: f32) -> f32 {
     ((f64::from(error) * (1. + MARGIN)) as f32).min(f32::MAX)
 }
 
-// Whether error `a` is larger than `b` by at least half the margin. The largest
-// value stands for no limit.
+// Check for half the build margin, allowing for tiny values and the no-replacement sentinel.
 fn exceeds(a: f32, b: f32) -> bool {
     let room = f64::from(a) - f64::from(b) + f64::from(f32::MIN_POSITIVE);
     a == f32::MAX || (a >= b && room >= f64::from(b) * MARGIN / 2.)
 }
 
-// Whether sphere `a` encloses sphere `b` with at least half the margin. In f64 the
-// test is almost exact.
+// Test containment in f64 with at least half the build margin.
 fn encloses(a: [f32; 4], b: [f32; 4]) -> bool {
     distance(a, b) + f64::from(b[3]) <= f64::from(a[3]) * (1. - MARGIN / 2.)
 }
@@ -303,8 +297,7 @@ fn is_sphere(sphere: [f32; 4]) -> bool {
     sphere.iter().all(|x| x.is_finite()) && sphere[3] >= 0.
 }
 
-// The first range, given by its start and length, that does not continue where the
-// one before it in memory ends.
+// Find the first gap or overlap after sorting ranges by starting offset.
 fn first_misplaced(ranges: impl Iterator<Item = (u32, u32)>) -> Option<u32> {
     let mut sorted: Vec<_> = ranges.zip(0u32..).collect();
     sorted.sort_unstable();
@@ -323,8 +316,8 @@ fn distance(a: [f32; 4], b: [f32; 4]) -> f64 {
     (squared(0) + squared(1) + squared(2)).sqrt()
 }
 
-/// Returns a small sphere around the given ones, of which there is at least one, with
-/// the margin that [`MeshletHierarchy::validate`] expects.
+/// Returns a sphere enclosing a nonempty slice of spheres with the margin required by
+/// [`MeshletHierarchy::validate`].
 pub(super) fn enclose(spheres: &[[f32; 4]]) -> [f32; 4] {
     // Start with the two spheres that reach furthest apart along one axis.
     let reach = |s: &[f32; 4], axis: usize, side: f32| side * s[axis] + s[3];
@@ -370,7 +363,7 @@ pub(super) fn enclose(spheres: &[[f32; 4]]) -> [f32; 4] {
     center
 }
 
-/// A group before its place in the final tables is known.
+/// Group data before the final table order is known.
 #[derive(Clone, Debug)]
 pub(super) struct Draft {
     pub sphere: [f32; 4],
@@ -382,8 +375,8 @@ pub(super) struct Draft {
     pub members: Vec<u32>,
 }
 
-/// Orders the meshlets by group and builds the tree. `source` of each meshlet must
-/// already be set, and every meshlet must be in one group.
+/// Orders meshlets by group and builds the tree. Set each meshlet's `source` first and assign
+/// every meshlet to exactly one group.
 pub(super) fn assemble(
     meshlets: &[Meshlet],
     bounds: &[MeshletBounds],
@@ -413,9 +406,8 @@ pub(super) fn assemble(
     result
 }
 
-// Groups of one level become the leaves of a subtree. A few nodes at the top join
-// the subtrees. Coarse groups have large errors, so keeping levels apart lets a
-// renderer skip whole levels.
+// Build a subtree per level before joining their roots. Keeping coarse groups separate lets a
+// renderer skip whole finer levels.
 fn tree(groups: &[MeshletGroup]) -> Vec<MeshletNode> {
     let mut nodes: Vec<MeshletNode> = Vec::new();
     let mut tops = Vec::new();
@@ -454,8 +446,8 @@ fn tree(groups: &[MeshletGroup]) -> Vec<MeshletNode> {
     nodes
 }
 
-// Joins nodes in runs of eight until one is left. That one is returned, and the
-// others are added to `nodes`.
+// Join up to eight consecutive nodes at a time. Return the final root and append its
+// descendants to `nodes`.
 fn join(mut row: Vec<MeshletNode>, nodes: &mut Vec<MeshletNode>) -> MeshletNode {
     while row.len() > 1 {
         let first = nodes.len();
@@ -545,7 +537,7 @@ mod tests {
         }
     }
 
-    // Twenty groups of two meshlets in a row, which one stalled group replaces.
+    // Twenty adjacent pairs of meshlets with a single stalled group at the next level.
     fn sample() -> MeshletHierarchy {
         use MeshletGroupStatus::*;
         let mut meshlets = Vec::new();
@@ -588,7 +580,7 @@ mod tests {
         assert_eq!(sample.groups[3].first_meshlet, 6);
         assert_eq!(sample.bounds[6].sphere[0], 7.);
         assert_eq!(sample.groups[20].status(), MeshletGroupStatus::Stalled);
-        // 20 leaves need 3 parents and a top. The last group is a leaf and a top.
+        // The 20 leaves need three parents and a root. The last group forms a one-node subtree.
         assert_eq!(sample.nodes.len(), 20 + 3 + 1 + 1 + 1);
         assert_eq!(sample.nodes[0].error, f32::MAX);
         assert_eq!(MeshletHierarchy::default().validate(), Ok(()));
@@ -647,7 +639,7 @@ mod tests {
         assert_eq!(copy.validate(), Err(Node(first as u32)));
     }
 
-    // A group between two levels: its error is wrong only because of its source.
+    // Only comparison with the source group reveals the incorrect intermediate error.
     #[test]
     fn an_error_may_not_fall_from_level_to_level() {
         let mut sample = sample();
@@ -692,8 +684,8 @@ mod tests {
         error / (squared.sqrt() - sphere[3]).max(near) * 540.
     }
 
-    // The spheres touch on the inside, so both errors are equal but for rounding.
-    // Without the margin, some cameras see the coarser one as smaller.
+    // Internally tangent spheres give nearly equal projected errors. Without a margin, rounding
+    // can make the coarser level look more accurate.
     #[test]
     fn rounding_never_makes_a_coarser_error_look_smaller() {
         let mut close = 0;

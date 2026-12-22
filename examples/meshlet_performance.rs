@@ -1,10 +1,9 @@
-//! Times the meshlet builder, first for one level and then for all levels of detail
-//! with normals. The meshes are generated, so it needs no files. For meshoptimizer's
-//! time on the same torus, run the `time` and `time-levels` commands of
-//! tools/meshopt_reference. Close other programs first.
+//! Measure a single meshlet build or a full level-of-detail hierarchy with normals. All meshes
+//! are generated locally. Pass a substring of the measurement name as one argument. For
+//! example, `"torus1m levels"` selects the large torus hierarchy.
 //!
-//! To run only some of the measurements, pass a part of their names, such as
-//! `"torus1m levels"`.
+//! For comparison, run `time` and `time-levels` in `tools/meshopt_reference` on the same torus.
+//! Close other programs to reduce timing noise.
 #[allow(dead_code)]
 #[path = "support/buffers.rs"]
 mod buffers;
@@ -24,7 +23,7 @@ struct Mesh {
     triangles: Vec<[u32; 3]>,
 }
 
-// The torus of tools/meshopt_reference/meshes.h.
+// Match the torus in `tools/meshopt_reference/meshes.h`.
 fn torus(name: &'static str, around: u32, across: u32) -> Mesh {
     let (mut points, mut triangles) = (Vec::new(), Vec::new());
     for i in 0..around {
@@ -48,7 +47,7 @@ fn torus(name: &'static str, around: u32, across: u32) -> Mesh {
     }
 }
 
-// Discs far apart, each with all its triangles around one vertex.
+// Separate discs with all triangles in each disc sharing a center vertex.
 fn fans(name: &'static str, discs: u32, sides: u32) -> Mesh {
     let (mut points, mut triangles) = (Vec::new(), Vec::new());
     for d in 0..discs {
@@ -85,7 +84,7 @@ fn measure(device: &wgpu::Device, queue: &wgpu::Queue, mesh: &Mesh) {
         .build_meshlets(source, count, MeshletOptions::default())
         .unwrap();
 
-    // Time from submitting the commands until the GPU has finished them.
+    // Exclude command recording. Time submission through GPU completion.
     let mut times: Vec<Duration> = (0..WARMUPS + RUNS)
         .map(|_| {
             let mut encoder = device.create_command_encoder(&Default::default());
@@ -100,7 +99,7 @@ fn measure(device: &wgpu::Device, queue: &wgpu::Queue, mesh: &Mesh) {
         .collect();
     times.sort_unstable();
 
-    // A build that failed would look fast, so check the last one.
+    // Check the final report so a refused build cannot pass as a fast result.
     let mut copy = pass.prepare_readback().unwrap();
     let mut encoder = device.create_command_encoder(&Default::default());
     copy.encode(&mut encoder).unwrap();
@@ -120,7 +119,7 @@ fn measure(device: &wgpu::Device, queue: &wgpu::Queue, mesh: &Mesh) {
     );
 }
 
-// The average normal of the triangles at each vertex, weighted by their areas.
+// Weight the incident triangle normals by area before averaging.
 fn normals(mesh: &Mesh) -> Vec<[f32; 3]> {
     let mut sums = vec![[0f32; 3]; mesh.points.len()];
     for corners in &mesh.triangles {
@@ -163,8 +162,8 @@ fn measure_levels(device: &wgpu::Device, queue: &wgpu::Queue, mesh: &Mesh) {
     let count = mesh.triangles.len() as u32;
     let runtime = Runtime::new(device);
 
-    // The whole call, which includes making buffers and waiting between levels. The
-    // first run also compiles the pipelines.
+    // Include buffer allocation and waits between levels. Discard the first run, which also
+    // compiles pipelines.
     let mut times = Vec::new();
     let mut found = (0, 0);
     for run in 0..6 {

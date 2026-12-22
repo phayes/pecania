@@ -1,8 +1,7 @@
-//! Submitting commands and waiting for what they produce. Only for operations that
-//! are documented to block.
+//! Submission and readback helpers for operations that allow blocking.
 use std::fmt::Display;
 
-/// Submits the commands without waiting. The error is a message for the user.
+/// Submits without waiting and returns the submission index or an error message.
 pub(super) fn submit(
     queue: &wgpu::Queue,
     encoder: wgpu::CommandEncoder,
@@ -11,8 +10,8 @@ pub(super) fn submit(
     submission.ok_or_else(|| "submission failed".into())
 }
 
-/// Submits the commands, waits, and returns the first bytes of each buffer. The
-/// byte counts must be multiples of four. The error is a message for the user.
+/// Copies the requested prefix of each buffer, submits the commands and waits for the copies.
+/// Pass byte counts divisible by four. Returns contents in input order or an error message.
 pub(super) fn read<const N: usize>(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -37,8 +36,8 @@ pub(super) fn read<const N: usize>(
             _ = sender.send(result);
         });
     }
-    // If another thread polls the device, it may run the callbacks a little later.
-    // Without this sender, waiting for them cannot last forever.
+    // Another thread may run the callbacks after polling completes here. Drop our sender so the
+    // receiver detects disconnection if the callbacks drop theirs without sending.
     drop(sender);
     let failed = |error: &dyn Display| error.to_string();
     device

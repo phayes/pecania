@@ -1,5 +1,5 @@
-//! Put the triangles of each meshlet in their final order and compute its bounds.
-//! Each lane takes one meshlet.
+//! Reorder each meshlet's vertices and triangles in place and compute its bounds.
+//! Assign one lane per meshlet. A failed build skips this pass.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::meshlets::build::{ChunkReport, CHUNK_DONE};
 import package::meshlets::bounds::{MeshletBounds, meshlet_bounds};

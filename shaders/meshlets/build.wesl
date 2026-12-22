@@ -1,22 +1,17 @@
-//! Group nearby triangles into meshlets. A meshlet is a small piece of a surface
-//! with its own short vertex list, so a renderer can cull and draw it as a unit.
-//!
-//! One workgroup builds the meshlets of one chunk, which is a run of up to
-//! [`CHUNK_TRIANGLES`] triangles in an index list. Meshlets never cross from one
-//! chunk to another, so put triangles that lie close together in the same chunk.
+//! Split nearby triangles into meshlets that a renderer can draw or skip as a unit.
+//! Each workgroup handles one chunk of up to [`CHUNK_TRIANGLES`] consecutive triangles.
+//! Meshlets cannot cross chunk boundaries, so put nearby triangles in the same chunk.
 //!
 //! ### Build a chunk
 //!
-//! 1. Fill in a [`ChunkJob`] and reserve [`chunk_words`] words for it. They need
-//!    no initial value.
-//! 2. Call [`begin_chunk`] once.
-//! 3. Call [`advance_chunk`] until every triangle is placed. A chunk needs one
-//!    step per triangle. A finished chunk ignores further calls.
-//! 4. Call [`copy_chunk`] once to write the meshlets to their final place.
+//! 1. Prepare a [`ChunkJob`] and reserve [`chunk_words`] uninitialized words.
+//! 2. Call [`begin_chunk`] once and check the report for refusal.
+//! 3. Call [`advance_chunk`] for one step per triangle, in as many calls as needed.
+//! 4. Once the report says [`CHUNK_DONE`], call [`copy_chunk`] to write the output.
 //!
-//! Every lane calls each function together, in uniform control flow. Each
-//! function finishes its own storage writes before it returns. Use ordered
-//! dispatches, or make the calls one after another in the same workgroup.
+//! Every lane must call each stage in uniform control flow. Order earlier storage
+//! writes before the first call. Use ordered dispatches or consecutive calls in the
+//! same workgroup. Each stage synchronizes its own storage writes before returning.
 
 // Provenance: ported from meshopt_buildMeshletsFlex in meshoptimizer's
 // src/clusterizer.cpp, MIT. See THIRD_PARTY_NOTICES.
@@ -38,27 +33,28 @@ import nibe_gpu::collectives::broadcast::{broadcast_u32, broadcast_vec4u};
 import nibe_gpu::collectives::reduce::{reduce_or_u32, reduce_min_max_vec3f};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 
-/// Most triangles in one chunk.
+/// Maximum number of triangles per chunk.
 public const CHUNK_TRIANGLES = 4096u;
 
 /// One run of triangles to split into meshlets.
 public struct ChunkJob {
-    /// First entry of the chunk in the index list.
+    /// Offset into the index list, in u32 indices.
     first: u32,
     /// Number of triangles, at most [`CHUNK_TRIANGLES`].
     triangles: u32,
-    /// Most vertices in a meshlet, from 3 to 256.
+    /// Vertex limit per meshlet, from 3 to 256.
     max_vertices: u32,
-    /// Most triangles in a meshlet, from 1 to 256.
+    /// Triangle limit per meshlet, from 1 to 256.
     max_triangles: u32,
-    /// A meshlet with this many triangles may end early instead of continuing
-    /// with a distant piece of the surface. From 1 to `max_triangles`.
+    /// Minimum triangle count for a distance-based split, from 1 to `max_triangles`.
+    /// The vertex limit can still close a smaller meshlet.
     min_triangles: u32,
-    /// How distant such a piece must be, as a multiple of the expected radius of
-    /// a meshlet. Finite and not negative. Zero never ends a meshlet early.
+    /// Distance at which to start a new meshlet when no triangle shares a vertex.
+    /// Measured in estimated meshlet radii. Use a finite nonnegative value. Zero
+    /// disables distance-based splits.
     split_distance: f32,
-    /// First word reserved for this chunk. The words of two chunks must not
-    /// overlap. This is not checked.
+    /// First reserved storage word. Give each chunk a disjoint range. Overlap is
+    /// unchecked.
     words: u32,
     /// Ignored.
     padding: u32,
@@ -70,7 +66,8 @@ public struct ChunkReport {
     status: u32,
     /// Number of meshlets. Zero until the chunk is done.
     meshlets: u32,
-    /// Total length of the vertex lists. Zero until the chunk is done.
+    /// Total vertex list entries, counting shared vertices once per list. Zero until
+    /// completion.
     vertices: u32,
     /// Triangles placed so far.
     triangles: u32,
@@ -80,11 +77,11 @@ public struct ChunkReport {
 public const CHUNK_ACTIVE = 1u;
 /// Every triangle has a meshlet.
 public const CHUNK_DONE = 2u;
-/// Refused an index out of range, a position that is not finite or exceeds 2^30
-/// in magnitude, or a limit outside its range.
+/// An index was out of range, a position component was nonfinite or exceeded 2^30 in
+/// magnitude, or a meshlet option was invalid.
 public const CHUNK_BAD_INPUT = 3u;
-/// Refused because the chunk has more than [`CHUNK_TRIANGLES`] triangles, or a
-/// buffer or the scratch space was too small.
+/// The chunk exceeded [`CHUNK_TRIANGLES`], its indices or workspace did not fit, or the
+/// workgroup recorded a scratch shortage.
 public const CHUNK_RESOURCE = 4u;
 
 alias Points = ptr<storage, array<vec4f>, read>;
@@ -95,16 +92,15 @@ const STATE_WORDS = 16u;
 const ROW_WORDS = 4u;
 const WORDS_PER_TRIANGLE = 29u;
 
-// All lanes share the scan of a vertex with more unplaced corners than this.
-// Up to it, one lane scans all the corners of a vertex.
+// Above this many unplaced corners at a vertex, split the search across lanes.
 const WIDE_FAN = 64u;
 
 // Marks for a vertex that is not in the current meshlet.
 const SEEN = 0xfffffffeu;
 const UNSEEN = 0xffffffffu;
 
-// A closed meshlet can lack room for one more triangle, so it has at least
-// `max_vertices - 2` vertices, or it reached one of the triangle limits.
+// Except for the final meshlet, closing requires a triangle limit or at least
+// `max_vertices - 2` vertices. Each triangle contributes at most three vertices.
 fn fewest_triangles(job: ChunkJob) -> u32 {
     return max(1u, min(min(job.min_triangles, job.max_triangles), job.max_vertices / 3u));
 }
@@ -116,7 +112,7 @@ public fn chunk_meshlet_bound(job: ChunkJob) -> u32 {
     return (job.triangles + least - 1u) / least;
 }
 
-/// Returns the words that a chunk needs.
+/// Returns the number of temporary u32 storage words to reserve for this chunk.
 public fn chunk_words(job: ChunkJob) -> u32 {
     return STATE_WORDS + WORDS_PER_TRIANGLE * job.triangles + ROW_WORDS * chunk_meshlet_bound(job);
 }
@@ -128,8 +124,8 @@ struct Tables {
     corner: u32,
     // Corners grouped by vertex. Those of placed triangles are taken out.
     fan: u32,
-    // Per vertex: its first corner in `fan`, how many are left, its number in the
-    // current meshlet or a mark, and its number in the mesh.
+    // Per vertex, store the start and remaining count in `fan`, the local index or
+    // marker, and the original mesh index.
     fan_first: u32,
     live: u32,
     slot: u32,
@@ -138,9 +134,8 @@ struct Tables {
     center: u32,
     // Per corner: where it is in `fan`, or `INVALID` once its triangle is placed.
     position: u32,
-    // The vertices of the current meshlet that had a wide fan when they joined.
-    // Each has more than `WIDE_FAN` corners of its own, so there are fewer of
-    // them than triangles.
+    // Vertices with more than `WIDE_FAN` corners when added to this meshlet. Their
+    // corner sets are disjoint, so fewer than one entry per triangle suffices.
     wide: u32,
     // The finished vertex lists, triangles and meshlets.
     list: u32,
@@ -222,10 +217,14 @@ fn limits_valid(job: ChunkJob) -> bool {
         && job.max_triangles <= MESHLET_MAX_TRIANGLES;
 }
 
-/// Starts chunk `c`. Reads the chunk's part of `indices`, which holds three
-/// vertex numbers per triangle, and the first three components of each vertex in
-/// `points`. A refused chunk reports the reason, and later calls ignore it.
-/// Needs four free scratch words per lane.
+/// Validates and initializes chunk `c`. Supply three mesh indices per triangle and one
+/// `vec4f` per vertex. Only `xyz` is read. Provide a job and report row at `c`. A
+/// missing row skips the call. Empty chunks finish immediately. Later stages skip
+/// chunks refused with [`CHUNK_BAD_INPUT`] or [`CHUNK_RESOURCE`].
+///
+/// Every lane must call in uniform control flow with the same chunk. Reserve four free
+/// scratch words per lane. Order earlier storage writes before calling. The function
+/// synchronizes workgroup scratch and ends its writes with a storage barrier.
 public fn begin_chunk(
     jobs: Jobs, points: Points, indices: EditWords, words: EditWords, reports: Reports,
     c: u32, ctx: WorkgroupContext,
@@ -281,8 +280,8 @@ public fn begin_chunk(
     }
     number_vertices(indices, words, t, job.first, corners, ctx);
 
-    // Compute the areas together, but let one lane add them, so that rounding is the
-    // same for every lane count. The space for packed triangles is still free.
+    // Reuse the packed triangle buffer for areas. Sum in triangle order on lane zero to
+    // keep rounding independent of the lane count.
     for (var f = ctx.index; f < triangles; f += WORKGROUP_SIZE) {
         let corner = job.first + 3u * f;
         let a = (*points)[(*indices)[corner]].xyz;
@@ -354,9 +353,12 @@ fn starts_vertex(indices: EditWords, words: EditWords, t: Tables, first: u32, s:
     return (*indices)[first + (*words)[t.fan + s - 1u]] != (*indices)[first + (*words)[t.fan + s]];
 }
 
-/// Places up to `steps` more triangles of chunk `c`. Does nothing if the chunk is
-/// done or was refused. Pass the same buffers as to [`begin_chunk`]. `steps` must
-/// be the same on every lane. Uses no scratch.
+/// Places up to `steps` more triangles in chunk `c`. Completed and refused chunks stay
+/// unchanged. Reuse the jobs, workspace and reports from [`begin_chunk`].
+///
+/// Every lane must call in uniform control flow with the same chunk and step count.
+/// Uses no scratch. Workgroup barriers coordinate choices and storage barriers finish
+/// the writes. No extra barrier is needed between stages in the same workgroup.
 public fn advance_chunk(
     jobs: Jobs, words: EditWords, reports: Reports, c: u32, steps: u32, ctx: WorkgroupContext,
 ) {
@@ -372,8 +374,7 @@ public fn advance_chunk(
         let inside = g.placed - g.first_triangle;
         let middle = g.sum / f32(max(inside, 1u));
 
-        // Prefer a triangle that touches the meshlet. Usually it fits, and then one
-        // lane places it at once, because each wait for all lanes takes time.
+        // Try a neighbor first. Lane zero can place it immediately if it fits.
         compete(neighbor(words, t, g, middle, ctx));
         storageBarrier();
         if ctx.index == 0u {
@@ -394,7 +395,7 @@ public fn advance_chunk(
             continue;
         }
 
-        // Otherwise prefer the closest one.
+        // If no triangle touches the meshlet, search by distance.
         var pick = taken.pick;
         var distant = false;
         if pick.triangle == INVALID {
@@ -404,7 +405,7 @@ public fn advance_chunk(
                 && sqrt(bitcast<f32>(near.key)) > g.radius * job.split_distance;
         }
         if distant || g.vertices + pick.fresh > shape.y || inside >= shape.z {
-            // Continue from a better place. That triangle may still fit.
+            // Try another starting triangle before closing this meshlet.
             let seed = next_seed(words, t, shape.x, g.origin, ctx);
             pick = describe(words, t, select(seed, pick.triangle, seed == INVALID), ctx);
             if distant || g.vertices + pick.fresh > shape.y || inside >= shape.z {
@@ -413,11 +414,11 @@ public fn advance_chunk(
                     g.placed, g.meshlets + 1u, g.first_vertex + g.vertices, g.placed, 0u, 0u,
                     vec3f(), g.origin, g.radius,
                 );
-                // All its vertices are new again.
+                // Recount vertices against the empty meshlet.
                 pick = describe(words, t, pick.triangle, ctx);
             }
         }
-        // Other lanes may have just read what this overwrites.
+        // Wait for all lanes to finish reading the tables before placement.
         storageBarrier();
         if ctx.index == 0u { place(words, t, g, pick); }
         storageBarrier();
@@ -463,16 +464,14 @@ fn better(best: Choice, key: u32, f: u32) -> Choice {
     return best;
 }
 
-// The best choice of all lanes. Keys and triangles are stored with every bit
-// flipped, so that zero stands for `INVALID` and the largest value wins. Both are
-// zero between two competitions.
+// Invert keys and triangle indices so atomic maximum selects the smallest value. Zero
+// then represents `INVALID` between rounds.
 var<workgroup> top_key: atomic<u32>;
 var<workgroup> top_triangle: atomic<u32>;
 var<workgroup> elected: Choice;
 
-// Collective. Finds the lowest key, and the lowest triangle with that key. One lane
-// must call `winner` before the next competition. Two atomic variables need fewer
-// waits than a reduction that combines pairs of lanes.
+// Collective. Select the lowest key, breaking ties by triangle index. One lane must
+// call `winner` to clear both atomics before the next round.
 fn compete(mine: Choice) {
     atomicMax(&top_key, ~mine.key);
     workgroupBarrier();
@@ -521,11 +520,10 @@ fn scan_fan(
     if begin >= live { return best; }
     let first = t.fan + (*words)[t.fan_first + v];
 
-    // Each step needs the result of the one before, and waiting for storage takes
-    // most of the time. Taking four triangles through the steps together waits
-    // about a quarter as often.
+    // Process four triangles together to overlap dependent storage reads.
     for (var i = begin; i < live; i += 4u * stride) {
-        // Past the end, take the last triangle again. That changes nothing.
+        // Repeat the final triangle to fill an incomplete batch without changing the
+        // best choice.
         let f = four(words, first + min(vec4u(i) + vec4u(0u, 1u, 2u, 3u) * stride, vec4u(live - 1u))) / 3u;
         let corner = t.corner + 3u * f;
         let a = four(words, corner);
@@ -560,9 +558,8 @@ fn is_placed(words: EditWords, t: Tables, f: u32) -> bool {
     return (*words)[t.position + 3u * f] == INVALID;
 }
 
-// Lower is better. Triangles that add no vertices come first. Next come those
-// that would be expensive to leave behind, because few others use their vertices.
-// Takes four triangles at once. Each argument holds one table entry of one corner.
+// Lower scores win. Prefer triangles that reuse all vertices, then those with few
+// remaining neighbors. Each argument holds data for one corner across four triangles.
 fn priority(live_a: vec4u, live_b: vec4u, live_c: vec4u, slot_a: vec4u, slot_b: vec4u, slot_c: vec4u) -> vec4u {
     let seen = vec4u(SEEN);
     let fresh = vec4u(slot_a >= seen) + vec4u(slot_b >= seen) + vec4u(slot_c >= seen);
@@ -585,10 +582,9 @@ fn closest(words: EditWords, t: Tables, triangles: u32, point: vec3f, ctx: Workg
     return elect(best, ctx);
 }
 
-// Collective. Where to continue when the best neighbor does not fit: beside the
-// placed triangles, where the fewest unplaced ones remain, then closest to the
-// origin. Starting there leaves fewer small gaps to fill later. Counts of 254 or
-// more are treated as equal.
+// Collective. Choose a new starting triangle along the placed region. Prefer fewer
+// remaining neighbors, then shorter distance to the origin. Counts of 254 and above
+// tie.
 fn next_seed(words: EditWords, t: Tables, triangles: u32, origin: vec3f, ctx: WorkgroupContext) -> u32 {
     var best = Choice(INVALID, INVALID);
     for (var f = ctx.index; f < triangles; f += WORKGROUP_SIZE) {
@@ -641,7 +637,7 @@ fn look_at(words: EditWords, t: Tables, f: u32) -> Pick {
 
 // Collective. Records the meshlet and frees its vertices for the next one.
 fn close_meshlet(words: EditWords, t: Tables, g: Growth, ctx: WorkgroupContext) {
-    // Other lanes may have just read what this overwrites.
+    // Finish outstanding reads before changing the vertex marks.
     storageBarrier();
     for (var i = ctx.index; i < g.vertices; i += WORKGROUP_SIZE) {
         (*words)[t.slot + (*words)[t.list + g.first_vertex + i]] = SEEN;
@@ -688,11 +684,15 @@ fn place(words: EditWords, t: Tables, g: Growth, pick: Pick) {
     (*words)[t.packed + g.placed] = packed;
 }
 
-/// Copies the finished meshlets of chunk `c` to their final place. `first` holds
-/// the number of meshlets, vertices and triangles that come before this chunk.
-/// Writes one row per meshlet, one mesh vertex number per entry of a vertex list,
-/// and one word per triangle. Does nothing unless the chunk is done and the
-/// output has room. Two chunks must not write to the same place. Uses no scratch.
+/// Copies completed chunk `c` into the output buffers. Pass the preceding counts of
+/// meshlet rows, vertex entries and packed triangles as `first.xyz`, respectively. Each
+/// vertex entry holds one mesh index and each triangle occupies one word. Give chunks
+/// disjoint output ranges. Nothing is written unless the chunk is done and all three
+/// ranges fit.
+///
+/// Every lane must call in uniform control flow with the same arguments. Uses no
+/// scratch. Order any externally written offsets before calling. A storage barrier
+/// completes the output writes before return.
 public fn copy_chunk(
     jobs: Jobs, words: EditWords, reports: Reports, c: u32, first: vec3u,
     meshlets: ptr<storage, array<Meshlet>, read_write>, vertices: EditWords, triangles: EditWords,

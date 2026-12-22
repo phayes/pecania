@@ -1,6 +1,5 @@
-//! Reorder the triangles and vertices of a meshlet so that neighbors sit close
-//! together. Hardware can draw the result faster, and it compresses better. The
-//! surface stays the same.
+//! Reorder a meshlet in place to improve vertex reuse and compression without changing
+//! the surface.
 
 // Provenance: ported from meshopt_optimizeMeshletLevel in meshoptimizer's
 // src/meshletutils.cpp at level 1, MIT. See THIRD_PARTY_NOTICES. The order must
@@ -11,17 +10,16 @@ import package::meshlets::layout::{Meshlet, unpack_triangle, MESHLET_MAX_VERTICE
 // A vertex counts as recent for this many triangles after its last use.
 const RECENT = 3u;
 
-/// Reorders one meshlet in place. A triangle may start at a different corner, but
-/// keeps its winding. Every triangle must refer to entries of the vertex list, and
-/// every entry must be used. A meshlet with more than 256 triangles or vertices is
-/// left as it is. Lanes may call this independently, each for a different meshlet.
+/// Reorders both lists of one meshlet. Triangles retain their winding but may start at
+/// another corner. Each triangle must use valid local indices and every vertex entry
+/// must appear in a triangle. If either count exceeds 256, both lists stay unchanged.
+/// Lanes may work independently on disjoint lists.
 public fn optimize_meshlet(vertices: EditWords, triangles: EditWords, meshlet: Meshlet) {
     if meshlet.triangle_count > MESHLET_MAX_TRIANGLES || meshlet.vertex_count > MESHLET_MAX_VERTICES { return; }
-    // Small arrays matter here, because each lane has its own copy in slow memory.
+    // Each lane needs its own arrays, so keep them small.
     var faces: array<u32, MESHLET_MAX_TRIANGLES>;
-    // When each vertex was last used, in the low 16 bits, and how many triangles
-    // still need it, in the high ones. The original keeps both in 8 bits, and
-    // wraps around.
+    // Bits 0..7 hold the last use and bits 16..23 hold the remaining corner count.
+    // Both wrap at 256 to match meshoptimizer's ordering.
     var state: array<u32, MESHLET_MAX_VERTICES>;
     let count = meshlet.triangle_count;
     for (var f = 0u; f < count; f++) {
@@ -30,7 +28,8 @@ public fn optimize_meshlet(vertices: EditWords, triangles: EditWords, meshlet: M
         for (var k = 0u; k < 3u; k++) { state[v[k]] = (state[v[k]] + 0x10000u) & 0xff00ffu; }
     }
 
-    // Pick each next triangle, and move the ones before it back by one.
+    // Move the chosen triangle to the front of the remaining range, preserving the
+    // order of the others.
     var now = 128u;
     for (var i = 0u; i < count; i++) {
         var next = i;
@@ -58,8 +57,8 @@ public fn optimize_meshlet(vertices: EditWords, triangles: EditWords, meshlet: M
         for (var k = 0u; k < 3u; k++) { state[v[k]] = ((state[v[k]] - 0x10000u) & 0xff0000u) | now; }
     }
 
-    // Rotate triangles so that new vertices follow each other, and so that the
-    // edge shared with a later triangle is one that a strip can reuse.
+    // Rotate corners to keep new vertices consecutive and expose an edge for a later
+    // triangle to reuse.
     for (var v = 0u; v < MESHLET_MAX_VERTICES; v++) { state[v] = 0u; }
     for (var i = 0u; i < count; i++) {
         let v = unpack_triangle(faces[i]);

@@ -1,5 +1,9 @@
 # Phase 4.6. Meshlets in the Bevy Meshlet Format
 
+**Status:** the [hierarchy](meshlets.md) is done, with its own tables and
+meshoptimizer's compression. Writing the Bevy Meshlet Format was dropped. The plan is
+kept for its description of that format.
+
 Build a meshlet hierarchy on the GPU and write a version 3 asset that
 Bevy can load. This final step of [Phase 4](../ROADMAP.md#phase-4-large-render-meshes-and-meshlets)
 combines the partitioner, patch editor, vertex maps and simplifier.

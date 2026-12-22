@@ -1,8 +1,6 @@
-//! Temporary storage for one simplification job.
-//!
-//! A *wedge* is one input vertex used by the job. A *place* is one position.
-//! Several wedges share a place where normals or UVs change across an edge.
-//! Wedges are numbered so those of one place are consecutive.
+//! Temporary tables for one simplification job. A *wedge* represents one input vertex
+//! used by the job. A *place* represents a position. At a UV seam, for example, two
+//! wedges can occupy one place. Wedges at the same place have consecutive indices.
 import package::mesh::layout::{ClaimWords, EditWords};
 import package::simplification::quadric::{Quadric, QUADRIC_WORDS};
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
@@ -11,8 +9,8 @@ import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 
 public const STATE_WORDS = 8u;
 
-// First word of each table. Tables indexed by corner hold `corners` rows and
-// the others `vertices` rows, plus one end marker for the two offset tables.
+// Starting word of each table. Corner tables have `corners` rows. Other data tables
+// have `vertices` rows. Each offset table needs one extra end marker.
 public struct Workspace {
     corners: u32,
     vertices: u32,
@@ -27,7 +25,7 @@ public struct Workspace {
     ends: u32,
     // Per edit: how many triangles it removes.
     gain: u32,
-    // Per rank: what became of the edit.
+    // Decision for each edit in cost order.
     fate: u32,
     // Per wedge.
     source: u32,
@@ -42,7 +40,8 @@ public struct Workspace {
     mark: u32,
     point: u32,
     quadric: u32,
-    // Per wedge: a quadric, four gradient words per attribute, then the values.
+    // Each wedge stores a quadric, four words per attribute gradient and one value per
+    // attribute.
     shading: u32,
     attributes: u32,
     // Two claim words per vertex, in the atomic buffer.
@@ -52,8 +51,8 @@ public struct Workspace {
 const CORNER_WORDS = 10u;
 const VERTEX_WORDS = 9u + 3u + QUADRIC_WORDS;
 
-/// Words one job needs. Keep `corners` and `vertices` at most 2^22, and `attributes`
-/// at most 16.
+/// Returns the ordinary storage words for one job. Keep `corners` and `vertices` at
+/// most 2^22 and `attributes` at most 16.
 public fn workspace_words(corners: u32, vertices: u32, attributes: u32) -> u32 {
     return STATE_WORDS + CORNER_WORDS * corners + (VERTEX_WORDS + shading_words(attributes)) * vertices + 2u;
 }
@@ -134,8 +133,8 @@ public fn set_place_quadric(words: EditWords, w: Workspace, place: u32, q: Quadr
     store_quadric(words, w.quadric + QUADRIC_WORDS * place, q);
 }
 
-/// Rows `begin` to `end - 1` belong to one lane. Consecutive lanes hold
-/// consecutive rows, so a scan over lanes follows row order.
+/// A lane owns rows from `begin` up to but excluding `end`. Consecutive blocks keep
+/// scans in row order.
 public struct Block {
     begin: u32,
     end: u32,
@@ -147,9 +146,12 @@ public fn lane_block(count: u32, ctx: WorkgroupContext) -> Block {
     return Block(begin, min(count, begin + width));
 }
 
-/// Collective. Groups the corners of the current triangles by place. Afterwards
-/// `fan[fan_first[p]]` up to `fan[fan_first[p + 1] - 1]` are the corners at `p`,
-/// in no particular order.
+/// Groups corners by position in no particular order. For position `p`, read `fan` from
+/// `fan_first[p]` up to but excluding `fan_first[p + 1]`.
+///
+/// Every lane must call in uniform control flow with one free scratch word per lane.
+/// Order earlier writes before calling. The scan synchronizes scratch and storage
+/// barriers separate phases and complete the writes.
 public fn rebuild_fans(words: EditWords, claims: ClaimWords, w: Workspace, corners: u32, places: u32, ctx: WorkgroupContext) {
     for (var p = ctx.index; p < places; p += WORKGROUP_SIZE) {
         atomicStore(&(*claims)[w.claims + p], 0u);
@@ -184,9 +186,12 @@ public fn rebuild_fans(words: EditWords, claims: ClaimWords, w: Workspace, corne
     storageBarrier();
 }
 
-/// Collective. Drops triangles whose corners no longer lie at three distinct
-/// places, keeping the others in order. Returns the remaining corner count.
-/// Overwrites the fans.
+/// Removes triangles with fewer than three distinct positions and returns the remaining
+/// corner count. Preserves triangle order and overwrites the fans.
+///
+/// Every lane must call in uniform control flow with one free scratch word per lane.
+/// Order earlier writes before calling. The scan synchronizes scratch and storage
+/// barriers separate the copies and complete the writes.
 public fn drop_collapsed(words: EditWords, w: Workspace, corners: u32, ctx: WorkgroupContext) -> u32 {
     let block = lane_block(corners / 3u, ctx);
     var count = 0u;

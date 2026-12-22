@@ -4,9 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/meshlets/group.wesl)
 
-Collect the meshlets of one level into groups, one workgroup per window of 512
-meshlets. The output holds one meshlet number per meshlet, the same for all
-meshlets of a group. A window that fails leaves its part of the output alone.
+Group meshlets within one level. Dispatch one workgroup per window of up to 512
+meshlets. Members of a group receive the same representative meshlet index. A failed
+window leaves its output unchanged.
 
 ## Entry points
 

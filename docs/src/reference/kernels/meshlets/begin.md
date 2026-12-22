@@ -4,7 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/meshlets/begin.wesl)
 
-Check and prepare the chunks of a meshlet build, one workgroup per chunk.
+Validate each chunk and initialize its build state. Dispatch one workgroup per
+chunk.
 
 ## Entry points
 

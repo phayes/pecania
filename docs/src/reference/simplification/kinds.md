@@ -4,9 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/simplification/kinds.wesl)
 
-Decide where each vertex may move during simplification. A vertex on the
-outer border must stay on the border, for example, and one on a UV seam must
-stay on the seam.
+Decide which edges a vertex can follow when it merges into a neighbor. A position
+can have several vertices, called wedges, with different attributes. For example,
+each side of a UV seam can use a different texture coordinate at the same position.
 
 ## Constants
 
@@ -16,7 +16,7 @@ stay on the seam.
 public const KIND_MANIFOLD = 0u;
 ```
 
-Surrounded by triangles that share all attributes. May move anywhere.
+Interior vertex with no open edges. May merge into any neighboring kind.
 
 ### `KIND_BORDER`
 
@@ -24,7 +24,7 @@ Surrounded by triangles that share all attributes. May move anywhere.
 public const KIND_BORDER = 1u;
 ```
 
-On the outer border of the surface. Moves along the border.
+Vertex on an open border. May move along that border.
 
 ### `KIND_SEAM`
 
@@ -32,7 +32,7 @@ On the outer border of the surface. Moves along the border.
 public const KIND_SEAM = 2u;
 ```
 
-On a line where attributes such as UVs change. Moves along that line.
+Vertex on a seam. Both sides move together along the seam.
 
 ### `KIND_COMPLEX`
 
@@ -40,10 +40,8 @@ On a line where attributes such as UVs change. Moves along that line.
 public const KIND_COMPLEX = 3u;
 ```
 
-Where attributes change in an irregular way, away from the outer border. Moves
-onto others of its kind, or onto fringe or locked vertices, together with every
-other vertex at its position. This can break seams, so only permissive jobs use
-this kind.
+Interior position where a permissive job can break seams. All vertices at this
+position move together onto a complex, fringe or locked position.
 
 ### `KIND_FRINGE`
 
@@ -69,7 +67,8 @@ Must not move.
 public fn kind_can_collapse(removed: u32, kept: u32) -> bool
 ```
 
-Returns whether a vertex of kind `removed` may merge into one of kind `kept`.
+Returns whether the two kinds allow `removed` to merge into `kept`. The edge and
+triangle checks still apply.
 
 ### `kind_is_loose`
 
@@ -77,8 +76,8 @@ Returns whether a vertex of kind `removed` may merge into one of kind `kept`.
 public fn kind_is_loose(kind: u32) -> bool
 ```
 
-Returns whether vertices of this kind move together with every other vertex at
-their position, whichever way their attributes change.
+Returns true for complex and fringe vertices, which can move together at one
+position even if the merge breaks a seam.
 
 ### `kind_has_opposite`
 
@@ -86,8 +85,8 @@ their position, whichever way their attributes change.
 public fn kind_has_opposite(a: u32, b: u32) -> bool
 ```
 
-Returns whether an edge between vertices of these kinds always has a
-triangle on both sides, so each direction of the edge appears once.
+Returns whether the simplifier can skip one direction of this edge because it
+expects the reverse direction too.
 
 ### `open_edges`
 
@@ -95,9 +94,9 @@ triangle on both sides, so each direction of the edge appears once.
 public fn open_edges(words: EditWords, w: Workspace, wedge: u32) -> vec2u
 ```
 
-Finds the edges at `wedge` with a triangle on one side only. Returns where
-the outgoing one ends, then where the incoming one starts. Each is `INVALID`
-if there is none and `wedge` itself if there are several.
+Returns the outgoing neighbor in `x` and incoming neighbor in `y` for edges with no
+reverse edge. Each component is `INVALID` for no such edge or `wedge` for multiple
+candidates. A triangle repeating this wedge gives `wedge` in both components.
 
 ### `classify_place`
 
@@ -105,8 +104,8 @@ if there is none and `wedge` itself if there are several.
 public fn classify_place(words: EditWords, w: Workspace, place: u32) -> u32
 ```
 
-Returns the kind of the vertex at `place`, from the open edges stored for
-each wedge. Ignores locks requested by the caller.
+Classifies a position using the open edges of all its wedges. Caller locks are
+applied separately.
 
 ### `loose_kind`
 
@@ -114,7 +113,8 @@ each wedge. Ignores locks requested by the caller.
 public fn loose_kind(words: EditWords, w: Workspace, place: u32) -> u32
 ```
 
-Returns the kind that a seam or locked vertex gets in a permissive job.
+Returns the permissive classification for a seam or irregular position before
+explicit locks are applied.
 
 ### `loose_target`
 
@@ -122,6 +122,6 @@ Returns the kind that a seam or locked vertex gets in a permissive job.
 public fn loose_target(words: EditWords, w: Workspace, wedge: u32, kept: u32) -> u32
 ```
 
-Returns where a vertex of a loose kind goes when its position merges into that
-of wedge `kept`. If the two are joined by an edge with a triangle on one side
-only, it follows that edge, so that the attributes on its side continue.
+Returns the target wedge for a permissive merge. Prefer an outgoing or incoming open
+edge to the target position so attributes stay on the same side of a seam. Otherwise
+return `kept`.

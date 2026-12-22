@@ -1,6 +1,6 @@
-//! Find how large each meshlet gets when encoded, and where its bytes go. Every
-//! meshlet starts at a whole word. Run phases 0, 1 and 2 in order. Dispatch phases 0
-//! and 2 with one workgroup per 256 meshlets, and phase 1 with a single one.
+//! Measure each compressed meshlet and assign a word-aligned offset. Dispatch phase 0
+//! once per 256 meshlets, phase 1 with a single workgroup, then phase 2 with one
+//! workgroup per 256 meshlets.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::meshlets::decode::EncodedMeshlet;
 import package::meshlets::encode::encoded_bytes;
@@ -17,8 +17,8 @@ struct Step {
 @group(0) @binding(2) var<storage,read> vertices: array<u32>;
 @group(0) @binding(3) var<storage,read> triangles: array<u32>;
 @group(0) @binding(4) var<storage,read_write> table: array<EncodedMeshlet>;
-// Per 256 meshlets, their words, and then the words before them. The next word is
-// the total. The last one is a status.
+// One word per tile of 256 meshlets. Phase 1 replaces each tile's size with its
+// starting word offset. The last two words hold the total word count and status.
 @group(0) @binding(5) var<storage,read_write> sums: array<u32>;
 
 const TILE = 256u;
@@ -45,7 +45,7 @@ fn meshlets_measure(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) 
         }
         storageBarrier();
     }
-    // The sums are short, so one lane is enough.
+    // Lane zero sums the tile sizes and computes offsets.
     if ctx.index != 0u { return; }
     if step.phase == MEASURE {
         var words = 0u;

@@ -1,9 +1,9 @@
-//! Collects the meshlets of one level into groups and locks the positions that
-//! groups share, so that each group can be simplified on its own.
+//! Group nearby meshlets at one level and lock shared positions so the groups can be simplified
+//! independently without leaving gaps.
 use super::{DevicePass, Kernel, Runtime, SetupError, input, require, storage, storage_limit};
 use nibe_gpu::plan::Dispatch;
 
-// These match the shaders.
+// Match the window sizes and workspace layout in the partition, link and lock shaders.
 const WINDOW_MESHLETS: u32 = 512;
 const WINDOW_WORDS_PER_MESHLET: u64 = 8;
 const MESHLETS_PER_TILE: u32 = 64;
@@ -20,17 +20,17 @@ pub(super) struct Level<'a> {
     pub entries: u32,
 }
 
-/// The positions of a mesh.
+/// Map mesh vertices to shared positions.
 #[derive(Debug)]
 pub(super) struct Places<'a> {
-    /// The number of the position of each vertex.
+    /// One position ID per vertex. Vertices on opposite sides of a seam can share an ID.
     pub numbers: &'a wgpu::Buffer,
     pub vertices: u32,
     /// Number of different positions.
     pub count: u32,
 }
 
-/// Finds groups. The steps must run in order.
+/// Ordered passes that identify shared positions and group the meshlets.
 #[derive(Debug)]
 pub(super) struct GroupPass {
     steps: [DevicePass; 4],
@@ -47,15 +47,16 @@ impl GroupPass {
         }
     }
 
-    /// Per meshlet, the number of one meshlet of the same group.
+    /// Returns one representative meshlet index per meshlet. Members of a group share the same
+    /// index.
     pub fn groups(&self) -> &wgpu::Buffer {
         &self.groups
     }
 }
 
 impl Runtime {
-    /// Prepares groups of about `goal` meshlets. `lead` is the length of the first
-    /// window, from 1 to 512.
+    /// Targets `goal` meshlets per group. Set the first window length `lead` from 1 to 512 to
+    /// shift window boundaries between levels.
     pub(super) fn group_meshlets(
         &self,
         level: Level<'_>,
@@ -124,10 +125,10 @@ impl Runtime {
         })
     }
 
-    /// Prepares an update of `tags`, which holds two words per vertex as
-    /// [`SimplificationInput::tags`](super::SimplificationInput::tags) describes.
-    /// Every position used by several groups is locked. `locks` holds more locks, one
-    /// word per vertex, and can end early. They apply to the position of the vertex.
+    /// Prepares the two-word vertex tags described by
+    /// [`SimplificationInput::tags`](super::SimplificationInput::tags). Locks positions shared
+    /// by multiple groups and applies the caller's flags to every vertex at the same position.
+    /// Supply one `locks` word per vertex. Missing trailing words count as zero.
     pub(super) fn lock_groups(
         &self,
         pass: &GroupPass,
@@ -162,8 +163,8 @@ impl Runtime {
         )
     }
 
-    /// Prepares dispatches of a kernel that takes four parameter words. Each step
-    /// has its own words and number of workgroups. Steps without any are left out.
+    /// Prepares ordered dispatches with four parameter words and a workgroup count per step.
+    /// Skips steps with zero workgroups.
     pub(super) fn phases<const N: usize>(
         &self,
         kernel: Kernel,
@@ -200,8 +201,7 @@ mod tests {
     use std::collections::{HashMap, HashSet};
 
     const GOAL: u32 = 16;
-    // The locks of the first vertices: keep in place, protect its seams, both, and
-    // a bit that means nothing.
+    // Exercise a position lock, seam protection, both flags together and an unknown bit.
     const KEPT: [u32; 5] = [0, 1, 2, 3, 4];
 
     struct Grouped {
@@ -249,7 +249,7 @@ mod tests {
             .unwrap();
         let mut encoder = gpu.0.create_command_encoder(&Default::default());
         pass.encode(&mut encoder);
-        // First lock as if every meshlet were a group. Those locks must not stay.
+        // First lock every meshlet boundary. Regrouping must clear obsolete locks.
         let alone = upload(gpu, &(0..level.meshlet_count).collect::<Vec<_>>());
         encoder.copy_buffer_to_buffer(&alone, 0, pass.groups(), 0, alone.size());
         lock.encode(&mut encoder);
@@ -310,7 +310,7 @@ mod tests {
             let mut shared = 0;
             for (v, tag) in found.tags.iter().enumerate() {
                 let locked = u32::from(users[numbers[v] as usize].len() > 1);
-                // Position i is that of vertex i and, on the seam, of a second one.
+                // Position i belongs to vertex i and, along the seam, to one additional vertex.
                 let kept = [0, 1, 2, 3, 0].get(numbers[v] as usize).unwrap_or(&0);
                 assert_eq!(*tag, [numbers[v], locked | kept], "vertex {v}");
                 shared += locked;
@@ -326,7 +326,8 @@ mod tests {
         let (points, list) = torus();
         let built = build(&gpu, &points, &list, DEFAULT_LANES);
         let one = group(&gpu, &points, &built, 70, 1);
-        // A window that failed would leave zeros, so its roots would be missing.
+        // An unwritten window contains only zeros, so it would lack the expected group
+        // representatives.
         let groups = &one.groups;
         assert!(
             groups[70..]

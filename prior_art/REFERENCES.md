@@ -27,9 +27,10 @@ sources below. Each plan lists what it takes from them:
 [the simplifier](../docs/roadmap_simplifier.md#prior-art) and
 [meshlets](../docs/roadmap_meshlets.md#prior-art).
 
-Bevy, meshoptimizer and Manifold are approved for direct ports. Bevy's
-builder hands meshlet building and simplification to meshoptimizer, so a
-stage-by-stage port follows both.
+Bevy, meshoptimizer and Manifold are approved for direct ports.
+[Simplification](../docs/surface_simplification.md) and [meshlets](../docs/meshlets.md)
+are ports of meshoptimizer's `simplifier.cpp`, `clusterizer.cpp`, `meshletutils.cpp`,
+`partition.cpp`, `meshletcodec.cpp` and `clusterlod.h`. Each ported file names its source.
 
 Pecania is BSD-2-Clause today and is moving to MIT or Apache-2.0, the
 licences Bevy and Nibe use. Ported code keeps the notices its licence

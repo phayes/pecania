@@ -1,6 +1,6 @@
-//! Collect chosen meshlets into new lists. Each piece copies the vertex list of one
-//! meshlet, or its triangles as vertex numbers of the mesh, three per triangle. Each
-//! workgroup handles 64 pieces.
+//! Gather selected meshlets into new lists. Each piece can copy a vertex list, expand
+//! local triangle corners into three mesh indices per triangle, or do both. Dispatch
+//! one workgroup per 64 pieces.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::mesh::layout::INVALID;
 import package::meshlets::layout::unpack_triangle;
@@ -16,7 +16,8 @@ struct Piece {
     vertex_count: u32,
     first_triangle: u32,
     triangle_count: u32,
-    // Where the vertex list and the triangles go, or `INVALID` to skip them.
+    // Destination offsets in vertex entries and triangles. Set either to `INVALID` to
+    // skip that copy.
     to_vertex: u32,
     to_triangle: u32,
 }

@@ -1,23 +1,22 @@
-//! Volumes around a meshlet, for skipping meshlets that cannot be seen. The
-//! sphere and box enclose its triangles. The normal cone describes which way they
-//! face, so a meshlet that faces away from the camera can be skipped whole.
+//! Test whether a meshlet can be skipped before drawing it. The box and sphere enclose
+//! the meshlet. The cone bounds the directions of its triangle normals so you can
+//! reject back faces a whole meshlet at a time.
 
 // Provenance: ported from meshopt_computeMeshletBounds in meshoptimizer's
 // src/meshletutils.cpp, MIT. See THIRD_PARTY_NOTICES.
 import package::mesh::layout::EditWords;
 import package::meshlets::layout::{Meshlet, unpack_triangle};
 
-/// Where a meshlet is and which way it faces.
+/// Spatial bounds and facing directions for one meshlet.
 public struct MeshletBounds {
-    /// Center of a sphere around the meshlet, then its radius.
+    /// Sphere center in `xyz` and radius in `w`.
     sphere: vec4f,
-    /// Middle direction of the triangle normals, then the cutoff that
-    /// [`faces_away`] uses. A cutoff of 1 means that the triangles face too many
-    /// ways for the test to help. The direction is then zero.
+    /// Cone axis in `xyz` and cutoff for [`faces_away`] in `w`. A zero axis and cutoff
+    /// of 1 disable back-face rejection.
     cone: vec4f,
-    /// Lowest corner of a box around the meshlet.
+    /// Componentwise minimum of the vertex positions.
     low: vec3f,
-    /// Highest corner of that box.
+    /// Componentwise maximum of the vertex positions.
     high: vec3f,
 }
 
@@ -33,10 +32,10 @@ const CROSS_ERROR = 2e-6;
 // differences below about 1e-38 to zero. Above it, `CROSS_ERROR` covers that.
 const SMALLEST_EDGE = 1e-30;
 
-/// Returns the bounds of one meshlet with at least one triangle. Every vertex
-/// number must be in range, and every position at most 2^30 in magnitude. The box
-/// may treat coordinates smaller than about 1e-38 as zero. Lanes may call this
-/// independently, each for a different meshlet.
+/// Returns a sphere, box and normal cone for one meshlet. Supply at least one triangle,
+/// valid list ranges and valid local and mesh vertex indices. Position components must
+/// be finite and at most 2^30 in magnitude. The box may round magnitudes below about
+/// 1e-38 to zero. Lanes can process different meshlets independently.
 public fn meshlet_bounds(
     points: ptr<storage, array<vec4f>, read>, vertices: EditWords, triangles: EditWords, meshlet: Meshlet,
 ) -> MeshletBounds {
@@ -66,11 +65,12 @@ public fn meshlet_bounds(
     return MeshletBounds(vec4f(sphere.xyz, radius), normal_cone(points, vertices, triangles, meshlet), low, high);
 }
 
-/// Returns whether every triangle of the meshlet faces away from a camera at
-/// `eye`. The front of a triangle is the side from which its corners run
-/// counterclockwise. A camera that sees no back faces can skip the meshlet. The
-/// answer is false whenever rounding makes the direction of a triangle uncertain,
-/// and for a camera more than about 1e30 away.
+/// Returns true if a renderer that culls back faces can skip this meshlet. Pass the
+/// camera position in the same space as the bounds. Front faces have counterclockwise
+/// winding as seen from the camera.
+///
+/// Returns false for uncertain directions or if any component of the offset from the
+/// sphere center exceeds 1e30 in magnitude.
 public fn faces_away(bounds: MeshletBounds, eye: vec3f) -> bool {
     let d = bounds.sphere.xyz - eye;
     // Dividing by a much larger number may give zero.
@@ -115,9 +115,8 @@ fn normal_cone(
     return vec4f(axis, min(sqrt(max(1.0 - least * least, 0.0)) + CUTOFF_MARGIN, 1.0));
 }
 
-// The normal, then how far rounding may have moved it. More than 1 means that the
-// direction is unknown. All zero for a triangle that repeats a position, which is
-// never visible.
+// Unit normal and estimated rounding error. An error above 1 means the direction is
+// unknown. A repeated position gives a zero vector because the triangle has no area.
 fn unit_normal(
     points: ptr<storage, array<vec4f>, read>, vertices: EditWords, triangles: EditWords, meshlet: Meshlet, f: u32,
 ) -> vec4f {
@@ -135,8 +134,8 @@ fn unit_normal(
     return vec4f(n / size, CROSS_ERROR / size);
 }
 
-// Compares bits, because `==` may treat two different tiny numbers as equal. Zero
-// still equals negative zero.
+// Compare bits to distinguish tiny coordinates that may flush to zero. Treat positive
+// and negative zero as equal.
 fn same_position(a: vec3f, b: vec3f) -> bool {
     let x = bitcast<vec3u>(a);
     let y = bitcast<vec3u>(b);
@@ -183,7 +182,7 @@ fn widen_extremes(ends: ptr<function, Extremes>, p: vec3f) {
     }
 }
 
-// The sphere across the longest of the first `count` extremes.
+// Start with the sphere spanning the longest of the first `count` pairs.
 fn first_sphere(ends: ptr<function, Extremes>, count: u32) -> vec4f {
     var best = vec4f((*ends).low[0].xyz, 0.0);
     for (var i = 0u; i < count; i++) {

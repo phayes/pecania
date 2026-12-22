@@ -4,8 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/meshlets/total.wesl)
 
-Find where the meshlets of each chunk go in the final buffers. Dispatch one
-workgroup. If any chunk was refused, the whole build is refused.
+Compute output offsets and the build report in one workgroup. If any chunk is
+incomplete or refused, report the first failure and zero all totals.
 
 ## Entry points
 

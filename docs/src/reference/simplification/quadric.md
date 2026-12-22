@@ -4,12 +4,12 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/simplification/quadric.wesl)
 
-Measure how far a point lies from a set of planes. A simplifier keeps one
-[`Quadric`] per vertex, built from the triangles around it. When two
-vertices merge, adding their quadrics keeps the history of both.
+Estimate how far a proposed vertex lies from the original surface. Each triangle
+contributes a plane. A [`Quadric`] stores the sum of weighted squared distances to
+those planes. Add two vertices' quadrics when merging them to retain both sets of
+constraints.
 
-Scale positions into a unit box first. A distance in that box can then be
-compared between meshes and keeps its precision in `f32`.
+Scale positions into a unit box before computing errors to limit rounding in `f32`.
 
 ## Constants
 
@@ -39,9 +39,9 @@ A weighted sum of squared distances to planes.
 
 - `squares` Coefficients of x², y² and z².
 
-- `products` Coefficients of xy, xz and yz.
+- `products` Half the coefficients of xy, xz and yz.
 
-- `linear` Coefficients of x, y and z.
+- `linear` Half the coefficients of x, y and z.
 
 - `constant` The constant term.
 
@@ -63,8 +63,8 @@ Returns the sum of two quadrics.
 public fn plane_quadric(normal: vec3f, offset: f32, weight: f32) -> Quadric
 ```
 
-Returns the quadric of the plane `dot(normal, p) + offset = 0`.
-`normal` must have unit length, or be zero for a quadric without distance.
+Returns the weighted square of `dot(normal, p) + offset`. Use a unit normal for
+squared distance to a plane. A zero normal gives a constant contribution.
 
 ### `point_quadric`
 
@@ -80,8 +80,8 @@ Returns the quadric of squared distance to one point.
 public fn triangle_quadric(a: vec3f, b: vec3f, c: vec3f, weight: f32) -> Quadric
 ```
 
-Returns the plane of triangle `abc`, weighted by the square root of twice
-its area times `weight`. A triangle without area gives a zero quadric.
+Returns the triangle plane's quadric with weight `sqrt(2 * area) * weight`. A
+triangle with zero area contributes a zero quadric.
 
 ### `edge_quadric`
 
@@ -89,9 +89,9 @@ its area times `weight`. A triangle without area gives a zero quadric.
 public fn edge_quadric(a: vec3f, b: vec3f, c: vec3f, weight: f32) -> Quadric
 ```
 
-Returns a quadric that keeps edge `ab` of triangle `abc` in place. It adds
-the plane through the edge at right angles to the triangle to the plane of
-the triangle. Use a large `weight` on the outer border of a surface.
+Penalizes movement away from edge `ab` of triangle `abc`. Combines the triangle
+plane and a perpendicular plane through the edge. Only the latter contributes to the
+stored weight. Use a large `weight` to preserve an open border.
 
 ### `quadric_sum`
 
@@ -108,5 +108,5 @@ Rounding can make it slightly negative.
 public fn quadric_error(q: Quadric, point: vec3f) -> f32
 ```
 
-Returns the average squared distance from `point` to the planes in `q`.
-Returns zero for a quadric without weight.
+Returns the absolute value of [`quadric_sum`] divided by the stored weight, or zero
+if the weight is zero.

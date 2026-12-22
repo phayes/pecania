@@ -4,9 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/meshlets/measure.wesl)
 
-Find how large each meshlet gets when encoded, and where its bytes go. Every
-meshlet starts at a whole word. Run phases 0, 1 and 2 in order. Dispatch phases 0
-and 2 with one workgroup per 256 meshlets, and phase 1 with a single one.
+Measure each compressed meshlet and assign a word-aligned offset. Dispatch phase 0
+once per 256 meshlets, phase 1 with a single workgroup, then phase 2 with one
+workgroup per 256 meshlets.
 
 ## Entry points
 

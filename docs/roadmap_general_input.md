@@ -1,5 +1,9 @@
 # Phase 4.3. General triangle input
 
+**Status:** open for operations that need a clean manifold, such as smoothing and
+remeshing. [Simplification](surface_simplification.md) and [meshlets](meshlets.md)
+accept irregular input as it is.
+
 Convert indexed render geometry into oriented manifold pieces for
 [Phase 4](../ROADMAP.md#phase-4-large-render-meshes-and-meshlets).
 Use the [adjacency rows](roadmap_large_meshes.md#adjacency) to cut irregular

@@ -1,5 +1,9 @@
 # Phase 4.4. Attributes on corners
 
+**Status:** open for edits that create vertices. [Simplification](surface_simplification.md#preserve-normals-and-other-attributes)
+only moves corners to existing vertices, so it keeps attributes in the vertex buffer
+and needs none of the buffers below.
+
 Store normals and UVs per face corner so [simplification](roadmap_simplifier.md)
 and [meshlet export](roadmap_meshlets.md) can preserve hard edges and
 texture seams. Map the caller's [attribute rows](calling.md#attributes-and-constraints)
@@ -30,7 +34,6 @@ An edge is a **seam** when the two faces on it use different wedges at either en
    - Refuse the collapse when some wedge at the removed vertex has no wedge to adopt.
 4. **Flip and split.** A flip is allowed only on an edge that is not a seam, where every corner keeps its vertex's wedge. A split adds one wedge on a plain edge and two on a seam, with interpolated values. This is the one edit that grows the wedge buffer.
 5. **Export.** For each cluster, sort the rows of cluster, position and wedge over its corners, remove repeats and scan. The scan gives each render vertex its local index, and a gather fills the vertex buffer. The count of unique rows is the number that must stay within a meshlet's limit of 256 vertices.
-6. **Replace the simplifier's face rows.** Three wedge indices per face take the place of three UV pairs. Update the [simplifier](surface_simplification.md) and its callers together.
 
 ## Checks
 

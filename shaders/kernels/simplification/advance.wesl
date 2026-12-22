@@ -1,4 +1,4 @@
-//! Run one simplification round, one workgroup per job. Finished jobs do nothing.
+//! Run one more round for each active job. Dispatch one workgroup per job.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::simplification::simplify::{SimplifyJob, SimplifyReport, advance_simplify};
 

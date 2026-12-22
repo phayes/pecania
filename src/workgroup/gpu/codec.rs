@@ -5,35 +5,35 @@ use super::{
 };
 use crate::workgroup::{DecodeStatus, EncodedMeshlet, Meshlet};
 
-// The numbers of meshlets that one workgroup of `measure` and `encode` handles.
+// Meshlets per workgroup. Keep these counts in sync with the measure and encode kernels.
 const MEASURE_TILE: u32 = 256;
 const ENCODE_TILE: u32 = 64;
-// The status of `measure`.
+// Status codes shared with the measure kernel.
 const MEASURED: u32 = 1;
 const BAD_INPUT: u32 = 2;
 const TOO_LARGE: u32 = 3;
 
-/// Meshlets and their lists, as [`Runtime::build_meshlets`] or
-/// [`Runtime::build_meshlet_lod`] makes them. All buffers need STORAGE usage and must
-/// be different. Even for no meshlets, bind room for one row in each.
+/// Meshlet buffers produced by [`Runtime::build_meshlets`] or [`Runtime::build_meshlet_lod`].
+/// Use three distinct buffers with `STORAGE` usage. Each must hold at least one entry even when
+/// the meshlet count is zero.
 #[derive(Clone, Copy, Debug)]
 pub struct MeshletLists<'a> {
     /// One [`Meshlet`] per meshlet.
     pub meshlets: &'a wgpu::Buffer,
-    /// The vertex lists, one u32 per entry.
+    /// One u32 index into the original mesh per vertex entry.
     pub vertices: &'a wgpu::Buffer,
-    /// One u32 per triangle.
+    /// One u32 per triangle, with three local indices packed into the low three bytes.
     pub triangles: &'a wgpu::Buffer,
 }
 
-/// Compressed vertex lists and triangles. To store them, copy both buffers, which
-/// have COPY_SRC usage. To load them again, fill two buffers with STORAGE usage.
-/// Decoding also needs the [`Meshlet`] rows, so store those too.
+/// Compressed vertex lists and triangles. Save both buffers (each supports `COPY_SRC`) and the
+/// original [`Meshlet`] rows. To reload, put the table and stream in buffers with `STORAGE`
+/// usage and supply the rows as the decoder's target layout.
 #[derive(Clone, Debug)]
 pub struct EncodedMeshlets {
     /// One [`EncodedMeshlet`] per meshlet, in the original order.
     pub table: wgpu::Buffer,
-    /// The bytes of all meshlets. Each one starts at a whole word.
+    /// Compressed bytes. Each meshlet starts on a u32 boundary.
     pub stream: wgpu::Buffer,
 }
 
@@ -41,18 +41,16 @@ pub struct EncodedMeshlets {
 pub type MeshletDecodePass = ReportPass<DecodeStatus>;
 
 impl Runtime {
-    /// Compresses the vertex lists and triangles of the first `count` meshlets,
-    /// usually to less than half their size. Positions, bounds and the [`Meshlet`]
-    /// rows are not included.
+    /// Compresses the vertex lists and triangles of the first `count` meshlets. Save positions,
+    /// bounds and [`Meshlet`] rows separately.
     ///
-    /// This submits work to `queue` twice and waits for the first part, so call it
-    /// where blocking is acceptable. It does not work in a browser. The queue must
-    /// belong to the device of this runtime. Submit the commands that fill the source
-    /// buffers first, and do not change those buffers from another thread until this
-    /// returns.
+    /// Use this runtime's queue. Submit the commands that fill the input buffers first and keep
+    /// those buffers unchanged until the call returns. For nonempty input this submits work
+    /// twice and blocks for the first submission. Browser use is unsupported.
     ///
-    /// At default limits, one call can compress about 4 million meshlets. Fails with [`MeshletError::BadInput`] if
-    /// a meshlet has more than 256 vertices or triangles, or lies outside its buffers.
+    /// Default dispatch limits allow about four million meshlets per call, subject to buffer
+    /// limits. Returns [`MeshletError::BadInput`] if either list exceeds 256 entries or extends
+    /// beyond its buffer.
     pub fn encode_meshlets(
         &self,
         queue: &wgpu::Queue,
@@ -76,7 +74,7 @@ impl Runtime {
         let rows = u64::from(count.max(1));
         let table_bytes = rows * size_of::<EncodedMeshlet>() as u64;
         require("encoded meshlets", table_bytes, limit)?;
-        // Refuse what the second part cannot dispatch before running the first.
+        // Check the larger dispatch before submitting any work.
         let most_groups = device.limits().max_compute_workgroups_per_dimension;
         let groups = count.div_ceil(ENCODE_TILE);
         require("dispatch groups", groups.into(), most_groups.into())?;
@@ -86,7 +84,7 @@ impl Runtime {
             return Ok(EncodedMeshlets { table, stream });
         }
 
-        // Find the size of each meshlet, and from that where each one starts.
+        // Measure the lists and assign each meshlet a word offset in the stream.
         let tiles = count.div_ceil(MEASURE_TILE);
         let sums = storage(device, "encoded sizes", 4 * u64::from(tiles + 2));
         let [meshlets, vertices, triangles] = inputs;
@@ -113,7 +111,7 @@ impl Runtime {
         match status {
             MEASURED => require("meshlet bytes", 4 * u64::from(words), limit)?,
             BAD_INPUT => return Err(MeshletError::BadInput),
-            // The total does not fit in a word. This is the least it can be.
+            // Report a lower bound when the stream exceeds the 32-bit byte address range.
             TOO_LARGE => require("meshlet bytes", 1 << 32, limit)?,
             _ => return Err(MeshletError::Device("the sizes are missing".into())),
         }
@@ -137,15 +135,14 @@ impl Runtime {
         Ok(EncodedMeshlets { table, stream })
     }
 
-    /// Prepares to restore the first `count` meshlets. The `meshlets` of `target` say
-    /// where the lists of each meshlet go, and are only read. Those places must not
-    /// overlap. Its other two buffers are overwritten.
+    /// Prepares to decode the first `count` meshlets. The pass reads `target.meshlets` to
+    /// locate the output lists. Their counts must match the encoded table. Give each meshlet
+    /// disjoint ranges in the vertex and triangle buffers.
     ///
-    /// Triangles keep their corners and winding, but may start at another corner.
-    ///
-    /// Damaged data is safe to decode, and is often reported. Some damage is not
-    /// noticed, so for data that you do not trust, compare a checksum of your own, or
-    /// check that vertex numbers and corners are in range.
+    /// Check each [`DecodeStatus`] before using the lists. A triangle may start at a different
+    /// corner but keeps its winding. The decoder bounds its accesses even on damaged input.
+    /// Some damage goes undetected, so verify a checksum or check vertex numbers and local
+    /// indices before using untrusted data.
     pub fn decode_meshlets(
         &self,
         source: &EncodedMeshlets,
@@ -316,8 +313,7 @@ mod tests {
             .unwrap();
         let mut rows: Vec<EncodedMeshlet> =
             bytemuck::pod_collect_to_vec(&words(&gpu, &encoded.table));
-        // Wrong lengths, a place outside the stream, and counts that do not agree
-        // with the meshlet. Some wrong lengths go unnoticed, but not these two.
+        // Exercise two detectable length errors, an out-of-range offset and mismatched counts.
         rows[1].bytes += 1;
         rows[3].bytes -= 1;
         rows[5].first_word = u32::MAX;
@@ -378,7 +374,7 @@ mod tests {
     fn meshlets_outside_their_buffers_are_not_encoded() {
         let gpu = testing::device();
         let runtime = Runtime::new(&gpu.0);
-        // One more of each than a meshlet can have.
+        // Exceed both meshlet limits by one.
         let numbers: Vec<u32> = (7..7 + 257).collect();
         let (vertices, triangles) = (
             testing::upload(&gpu, &numbers),
@@ -400,7 +396,7 @@ mod tests {
             group: 0,
             source: 0,
         };
-        // Meshlets may share lists. The smallest one takes 17 bytes.
+        // Input lists may overlap. Even the smallest meshlet in this test needs 17 bytes.
         let encoded = encode(&[good, good], 2).unwrap();
         assert_eq!(encoded.stream.size(), 40);
         assert_eq!(encode(&[good], 0).unwrap().stream.size(), 4);

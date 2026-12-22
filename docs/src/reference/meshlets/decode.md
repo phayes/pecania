@@ -4,12 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/meshlets/decode.wesl)
 
-Restore meshlets that were compressed with
-[`encode_meshlet`](package::meshlets::encode::encode_meshlet). Damaged input is
-safe: it never causes a read or write out of range. It is often reported, but
-not always.
-
-One lane decodes one meshlet.
+Restore one meshlet per lane from
+[`encode_meshlet`](package::meshlets::encode::encode_meshlet). Damaged input cannot
+cause out-of-bounds access, but some damage goes undetected.
 
 ## Structs
 
@@ -24,11 +21,11 @@ public struct EncodedMeshlet {
 }
 ```
 
-Where one encoded meshlet is, and its size once decoded.
+Location in the compressed stream and list sizes needed for decoding.
 
-- `first_word` First word of its bytes.
+- `first_word` Index of the first u32 word in the stream.
 
-- `bytes` Its exact size in bytes.
+- `bytes` Exact byte count, excluding unused bytes in the last word.
 
 - `vertex_count` Length of its vertex list.
 
@@ -49,14 +46,14 @@ public fn decode_meshlet(
 ) -> bool
 ```
 
-Decodes one meshlet. Writes its vertex list from `first_vertex` and its packed
-triangles from `first_triangle`. Each triangle has the same corners and winding as
-before, but may start at another corner.
+Writes the vertex list at `first_vertex` and packed triangles at `first_triangle`,
+both in u32 words. Give each lane separate output ranges. Triangles keep their
+winding but may start at a different corner.
 
-Returns false if the counts are too large, a range does not fit in its buffer, or
-the contents do not add up to the given length. Rejecting the counts or a range
-writes nothing. Otherwise the output of a failed call is garbage.
+Returns false without writing if either count exceeds 256, a range falls outside its
+buffer, the input extends beyond the first 2^32 bytes, or the fixed sections do not
+fit. Later checks can fail after writing. Discard both lists on any failure.
 
-A result of true does not prove that the data is intact, not even that `bytes` is
-right. Before trusting data from outside, compare a checksum of your own, or check
-that the vertex numbers and corners are in range.
+A true result cannot confirm the byte count or detect all damage. For untrusted
+input, verify a checksum or check the decoded vertex numbers and local indices
+before using them.

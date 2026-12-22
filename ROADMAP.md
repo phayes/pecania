@@ -49,22 +49,23 @@ remaining limit and stop there.
 
 ## Phase 4. Large render meshes and meshlets
 
-Turn indexed render meshes of up to a few million triangles into assets
-that Bevy's virtual geometry renderer can load. Follow the [builder stages](docs/roadmap_meshlets.md#following-bevys-builder)
-in WESL. Keep allocation, dispatch and file output in the Rust bindings.
+Pecania can split a mesh of a million triangles into [meshlets](docs/meshlets.md),
+build all levels of detail without cracks, and compress the result. The
+[simplifier](docs/surface_simplification.md) behind it works on index lists, so
+irregular input needs no cleanup and attributes stay with their vertices. Its output
+is a set of plain tables. Writing Bevy's file format is not planned.
 
 | Step | Work remaining | Acceptance check |
 |---|---|---|
-| 4.1 [Partition mesh graphs](docs/roadmap_graph_partitioning.md) | Connect spatial partitioning and capped refinement to mesh-specific weights and size limits. | Respect every cap at all lane counts and compare cut weight and fill with METIS. |
-| 4.2 [Process large meshes](docs/roadmap_large_meshes.md) | Weld across workgroups, build adjacency and graphs, then edit patches with locked borders. | Simplify and merge a million-triangle mesh without cracks. A later round can simplify former borders. |
-| 4.3 [Handle general triangle input](docs/roadmap_general_input.md) | Separate irregular geometry into oriented manifold pieces and retain source maps. | Pass the strict validator on pinches, irregular edges and duplicate, degenerate or misoriented faces. |
-| 4.4 [Carry corner attributes](docs/roadmap_attributes.md) | Keep positions, topological vertices and render vertices distinct through edits. | Round-trip each corner value bit for bit and keep both sides of a seam matched during collapse. |
-| 4.5 [Match the reference simplifier](docs/roadmap_simplifier.md) | Allow border and seam collapses, weight attributes and report absolute error. | Halve locked groups wherever meshoptimizer does, at a comparable reported error. |
-| 4.6 [Build and export meshlets](docs/roadmap_meshlets.md) | Assemble levels, bounds, errors and the tree. Choose an LZ4 encoder and write version 3 of the Bevy Meshlet Format. | Verify the hierarchy, then load and render the asset in Bevy. |
+| Faster small meshes | Spend less time on the coarse levels, where a few groups leave most of the GPU idle. | Beat the recorded time for a [20,000-triangle mesh](docs/meshlets.md#speed), without slowing down the larger one. |
+| 4.1 [Partition mesh graphs](docs/roadmap_graph_partitioning.md) | Connect spatial partitioning and capped refinement to patches of a large mesh. Meshlets have their own partitioner. | Respect every cap at all lane counts and compare cut weight and fill with METIS. |
+| 4.2 [Process large meshes](docs/roadmap_large_meshes.md) | Weld across workgroups and build adjacency, then smooth, remesh or otherwise edit patches with locked borders. | Edit and merge a million-triangle mesh without cracks. A later round can change former borders. |
+| 4.3 [Handle general triangle input](docs/roadmap_general_input.md) | For operations that need clean topology, separate irregular geometry into oriented manifold pieces and retain source maps. | Pass the strict validator on pinches, irregular edges and duplicate, degenerate or misoriented faces. |
+| 4.4 [Carry corner attributes](docs/roadmap_attributes.md) | For edits that create vertices, keep positions, topological vertices and render vertices distinct. | Round-trip each corner value bit for bit. |
 
-Start with welding and graph construction in 4.2. Use those graphs to test
-the 4.1 driver, then use the driver to build patches. Steps 4.3 and 4.4
-supply the topology and attributes for 4.5. Use all five in 4.6.
+The plans for [the simplifier](docs/roadmap_simplifier.md) and
+[meshlets](docs/roadmap_meshlets.md) are finished or replaced. They remain for their
+notes on other work.
 Follow the [source and porting guidance](prior_art/REFERENCES.md#large-render-meshes-and-meshlets)
 when adapting the reference algorithms.
 

@@ -1,56 +1,47 @@
-//! Choose which meshlets of a level-of-detail hierarchy to draw. The hierarchy
-//! stores how far each simplified group may be from the original surface. A
-//! renderer draws the coarsest version whose error is too small to see.
+//! Choose the coarsest meshlets that meet a pixel error budget. Each group's error
+//! estimates how far its replacement lies from the original surface.
 //!
-//! Every meshlet can be tested on its own. Meshlets that are replaced together see
-//! the same error and sphere, so they agree, and the drawn surface has no gaps.
+//! 1. Compute [`view_scale`] once for the view.
+//! 2. Compute [`seen_error`] for the meshlet's group and its finer source group.
+//! 3. Pass the source error first to [`draws`], or [`NO_ERROR`] for original meshlets.
 //!
-//! ### Choose meshlets
-//!
-//! 1. Compute a [`view_scale`] once per view.
-//! 2. For the group that a meshlet belongs to, and for the finer group it was made
-//!    from, compute the [`seen_error`].
-//! 3. Draw the meshlet if [`draws`] returns true for these errors.
-//!
-//! To avoid testing every meshlet, walk the tree of the hierarchy from the root and
-//! skip each node whose own [`seen_error`] is at most the threshold. No meshlet of
-//! the groups below it can be drawn.
+//! Test meshlets in any order. Use the same camera and threshold throughout the view
+//! so a group and its replacement agree on when to switch. To skip whole branches,
+//! start at the root and skip any node whose [`seen_error`] is at most the threshold.
 
-/// The error of a meshlet that was not simplified. Use it with [`draws`] when a
-/// meshlet has no finer group.
+/// Pass this as `finer` to [`draws`] when the meshlet has no source group.
 public const NO_ERROR = 0.0;
 
 const NOT_REPLACED = 1e30;
 
-/// Returns the number of pixels that a length of 1 covers at a distance of 1, for
-/// a perspective view. `height` is the height of the image in pixels and
-/// `half_angle_tangent` the tangent of half the vertical field of view, both
-/// positive.
+/// Returns pixels per unit at a distance of one unit in a perspective view. Pass the
+/// image height in pixels and the tangent of half the vertical field of view. Both must
+/// be positive.
 public fn view_scale(height: f32, half_angle_tangent: f32) -> f32 {
     return height / (2.0 * half_angle_tangent);
 }
 
-/// Returns about how many pixels an error covers in a perspective view. `sphere`
-/// holds the center and radius of the group or node that has the error, in the same
-/// space as `eye`. `near` is the distance to the near plane and must be positive.
+/// Estimates a group or node's error in pixels. Use [`view_scale`] for `scale`. Give
+/// the sphere's center (`xyz`), radius (`w`) and camera position `eye` in the same
+/// space. Pass a positive distance to the near plane.
 ///
-/// The error counts as if it were at the closest point of the sphere, in the middle
-/// of the image. Towards the corners of a wide view it can cover more pixels.
+/// The estimate uses the closest point on the sphere, clamped to the near plane. It
+/// assumes the center of the image. Error may cover more pixels near the corners of a
+/// wide view.
 ///
-/// As long as every call uses the same `eye`, `near` and `scale`, a coarser group
-/// never has a smaller seen error than the group it replaces. The result for a group
-/// that nothing replaces is 1e30, so keep thresholds below that.
+/// With the same `eye`, `near` and `scale`, a coarser group's error stays at least as
+/// large as its source's. Groups with no replacement return `1e30` at any distance.
 public fn seen_error(sphere: vec4f, error: f32, eye: vec3f, near: f32, scale: f32) -> f32 {
-    // Distance must not make this group look acceptable.
+    // Keep the last available level visible even at great distances.
     if error >= NOT_REPLACED { return NOT_REPLACED; }
     let closest = distance(sphere.xyz, eye) - sphere.w;
     return min(error / max(closest, near) * scale, NOT_REPLACED);
 }
 
-/// Returns whether to draw a meshlet. `finer` is the seen error of the group it was
-/// made from, or [`NO_ERROR`]. `own` is the seen error of the group it belongs to.
-/// `threshold` is the largest acceptable error in pixels, and must be the same for
-/// all meshlets of a view.
+/// Returns true when the finer group's replacement meets the pixel budget but the
+/// current group's replacement exceeds it. Pass the source group's projected error (or
+/// [`NO_ERROR`]) as `finer` and the current group's as `own`. Use one nonnegative
+/// `threshold` below `1e30` for the whole view.
 public fn draws(finer: f32, own: f32, threshold: f32) -> bool {
     return finer <= threshold && own > threshold;
 }

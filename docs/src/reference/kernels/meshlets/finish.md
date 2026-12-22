@@ -4,8 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/meshlets/finish.wesl)
 
-Put the triangles of each meshlet in their final order and compute its bounds.
-Each lane takes one meshlet.
+Reorder each meshlet's vertices and triangles in place and compute its bounds.
+Assign one lane per meshlet. A failed build skips this pass.
 
 ## Entry points
 

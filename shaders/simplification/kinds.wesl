@@ -1,6 +1,6 @@
-//! Decide where each vertex may move during simplification. A vertex on the
-//! outer border must stay on the border, for example, and one on a UV seam must
-//! stay on the seam.
+//! Decide which edges a vertex can follow when it merges into a neighbor. A position
+//! can have several vertices, called wedges, with different attributes. For example,
+//! each side of a UV seam can use a different texture coordinate at the same position.
 
 // Provenance: ported from meshoptimizer's src/simplifier.cpp, MIT.
 // See THIRD_PARTY_NOTICES.
@@ -9,23 +9,22 @@ import package::simplification::internal::workspace::{
     Workspace, next_corner, previous_corner, place_of, corner_place,
 };
 
-/// Surrounded by triangles that share all attributes. May move anywhere.
+/// Interior vertex with no open edges. May merge into any neighboring kind.
 public const KIND_MANIFOLD = 0u;
-/// On the outer border of the surface. Moves along the border.
+/// Vertex on an open border. May move along that border.
 public const KIND_BORDER = 1u;
-/// On a line where attributes such as UVs change. Moves along that line.
+/// Vertex on a seam. Both sides move together along the seam.
 public const KIND_SEAM = 2u;
-/// Where attributes change in an irregular way, away from the outer border. Moves
-/// onto others of its kind, or onto fringe or locked vertices, together with every
-/// other vertex at its position. This can break seams, so only permissive jobs use
-/// this kind.
+/// Interior position where a permissive job can break seams. All vertices at this
+/// position move together onto a complex, fringe or locked position.
 public const KIND_COMPLEX = 3u;
 /// Like [`KIND_COMPLEX`], but on the outer border. Moves only onto its own kind.
 public const KIND_FRINGE = 4u;
 /// Must not move.
 public const KIND_LOCKED = 5u;
 
-/// Returns whether a vertex of kind `removed` may merge into one of kind `kept`.
+/// Returns whether the two kinds allow `removed` to merge into `kept`. The edge and
+/// triangle checks still apply.
 public fn kind_can_collapse(removed: u32, kept: u32) -> bool {
     switch removed {
         case KIND_MANIFOLD: { return true; }
@@ -37,14 +36,14 @@ public fn kind_can_collapse(removed: u32, kept: u32) -> bool {
     }
 }
 
-/// Returns whether vertices of this kind move together with every other vertex at
-/// their position, whichever way their attributes change.
+/// Returns true for complex and fringe vertices, which can move together at one
+/// position even if the merge breaks a seam.
 public fn kind_is_loose(kind: u32) -> bool {
     return kind == KIND_COMPLEX || kind == KIND_FRINGE;
 }
 
-/// Returns whether an edge between vertices of these kinds always has a
-/// triangle on both sides, so each direction of the edge appears once.
+/// Returns whether the simplifier can skip one direction of this edge because it
+/// expects the reverse direction too.
 public fn kind_has_opposite(a: u32, b: u32) -> bool {
     if a == KIND_MANIFOLD || b == KIND_MANIFOLD { return true; }
     return (a == KIND_SEAM && !kind_is_loose(b)) || (b == KIND_SEAM && !kind_is_loose(a));
@@ -61,9 +60,9 @@ fn has_edge(words: EditWords, w: Workspace, a: u32, b: u32) -> bool {
     return false;
 }
 
-/// Finds the edges at `wedge` with a triangle on one side only. Returns where
-/// the outgoing one ends, then where the incoming one starts. Each is `INVALID`
-/// if there is none and `wedge` itself if there are several.
+/// Returns the outgoing neighbor in `x` and incoming neighbor in `y` for edges with no
+/// reverse edge. Each component is `INVALID` for no such edge or `wedge` for multiple
+/// candidates. A triangle repeating this wedge gives `wedge` in both components.
 public fn open_edges(words: EditWords, w: Workspace, wedge: u32) -> vec2u {
     var open = vec2u(INVALID);
     let p = place_of(words, w, wedge);
@@ -90,8 +89,8 @@ fn same_place(words: EditWords, w: Workspace, a: u32, b: u32) -> bool {
     return place_of(words, w, a) == place_of(words, w, b);
 }
 
-/// Returns the kind of the vertex at `place`, from the open edges stored for
-/// each wedge. Ignores locks requested by the caller.
+/// Classifies a position using the open edges of all its wedges. Caller locks are
+/// applied separately.
 public fn classify_place(words: EditWords, w: Workspace, place: u32) -> u32 {
     let a = (*words)[w.wedge_first + place];
     let count = (*words)[w.wedge_first + place + 1u] - a;
@@ -116,7 +115,8 @@ public fn classify_place(words: EditWords, w: Workspace, place: u32) -> u32 {
     return select(KIND_LOCKED, KIND_SEAM, seam);
 }
 
-/// Returns the kind that a seam or locked vertex gets in a permissive job.
+/// Returns the permissive classification for a seam or irregular position before
+/// explicit locks are applied.
 public fn loose_kind(words: EditWords, w: Workspace, place: u32) -> u32 {
     let end = (*words)[w.fan_first + place + 1u];
     for (var s = (*words)[w.fan_first + place]; s < end; s++) {
@@ -135,9 +135,9 @@ fn places_joined(words: EditWords, w: Workspace, a: u32, b: u32) -> bool {
     return false;
 }
 
-/// Returns where a vertex of a loose kind goes when its position merges into that
-/// of wedge `kept`. If the two are joined by an edge with a triangle on one side
-/// only, it follows that edge, so that the attributes on its side continue.
+/// Returns the target wedge for a permissive merge. Prefer an outgoing or incoming open
+/// edge to the target position so attributes stay on the same side of a seam. Otherwise
+/// return `kept`.
 public fn loose_target(words: EditWords, w: Workspace, wedge: u32, kept: u32) -> u32 {
     let to = place_of(words, w, kept);
     let out = (*words)[w.next + wedge];

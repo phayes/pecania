@@ -4,9 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/meshlets/bounds.wesl)
 
-Volumes around a meshlet, for skipping meshlets that cannot be seen. The
-sphere and box enclose its triangles. The normal cone describes which way they
-face, so a meshlet that faces away from the camera can be skipped whole.
+Test whether a meshlet can be skipped before drawing it. The box and sphere enclose
+the meshlet. The cone bounds the directions of its triangle normals so you can
+reject back faces a whole meshlet at a time.
 
 ## Structs
 
@@ -21,17 +21,16 @@ public struct MeshletBounds {
 }
 ```
 
-Where a meshlet is and which way it faces.
+Spatial bounds and facing directions for one meshlet.
 
-- `sphere` Center of a sphere around the meshlet, then its radius.
+- `sphere` Sphere center in `xyz` and radius in `w`.
 
-- `cone` Middle direction of the triangle normals, then the cutoff that
-  [`faces_away`] uses. A cutoff of 1 means that the triangles face too many
-  ways for the test to help. The direction is then zero.
+- `cone` Cone axis in `xyz` and cutoff for [`faces_away`] in `w`. A zero axis and cutoff
+  of 1 disable back-face rejection.
 
-- `low` Lowest corner of a box around the meshlet.
+- `low` Componentwise minimum of the vertex positions.
 
-- `high` Highest corner of that box.
+- `high` Componentwise maximum of the vertex positions.
 
 ## Functions
 
@@ -46,10 +45,10 @@ public fn meshlet_bounds(
 ) -> MeshletBounds
 ```
 
-Returns the bounds of one meshlet with at least one triangle. Every vertex
-number must be in range, and every position at most 2^30 in magnitude. The box
-may treat coordinates smaller than about 1e-38 as zero. Lanes may call this
-independently, each for a different meshlet.
+Returns a sphere, box and normal cone for one meshlet. Supply at least one triangle,
+valid list ranges and valid local and mesh vertex indices. Position components must
+be finite and at most 2^30 in magnitude. The box may round magnitudes below about
+1e-38 to zero. Lanes can process different meshlets independently.
 
 ### `faces_away`
 
@@ -57,8 +56,9 @@ independently, each for a different meshlet.
 public fn faces_away(bounds: MeshletBounds, eye: vec3f) -> bool
 ```
 
-Returns whether every triangle of the meshlet faces away from a camera at
-`eye`. The front of a triangle is the side from which its corners run
-counterclockwise. A camera that sees no back faces can skip the meshlet. The
-answer is false whenever rounding makes the direction of a triangle uncertain,
-and for a camera more than about 1e30 away.
+Returns true if a renderer that culls back faces can skip this meshlet. Pass the
+camera position in the same space as the bounds. Front faces have counterclockwise
+winding as seen from the camera.
+
+Returns false for uncertain directions or if any component of the offset from the
+sphere center exceeds 1e30 in magnitude.

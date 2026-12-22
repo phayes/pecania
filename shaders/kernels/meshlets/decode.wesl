@@ -1,16 +1,16 @@
-//! Restore the vertex lists and triangles of encoded meshlets. Dispatch one
-//! workgroup per `WORKGROUP_SIZE` meshlets.
+//! Restore one meshlet per lane. Dispatch one workgroup per `WORKGROUP_SIZE` meshlets
+//! and bind one report word per meshlet.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::meshlets::decode::{EncodedMeshlet, decode_meshlet};
 import package::meshlets::layout::Meshlet;
 
 @group(0) @binding(0) var<storage,read> table: array<EncodedMeshlet>;
 @group(0) @binding(1) var<storage,read> stream: array<u32>;
-// Says where the lists of each meshlet go, and how long they must be.
+// Each row supplies the output offsets and expected counts for both lists.
 @group(0) @binding(2) var<storage,read> meshlets: array<Meshlet>;
 @group(0) @binding(3) var<storage,read_write> vertices: array<u32>;
 @group(0) @binding(4) var<storage,read_write> triangles: array<u32>;
-// Per meshlet, 1 if it was decoded or 2 if its data is damaged.
+// A value of 1 means both lists were written. Discard both lists on 2.
 @group(0) @binding(5) var<storage,read_write> reports: array<u32>;
 
 @compute @workgroup_size(WORKGROUP_SIZE)

@@ -1,5 +1,9 @@
 # Phase 4.1. Partitioning mesh graphs under a size cap
 
+**Status:** open for patches of large meshes. [Meshlets](meshlets.md) are built and
+grouped in another way, with ports of meshoptimizer's greedy methods that run in one
+workgroup per part of the mesh.
+
 Build a deterministic partitioner for [Phase 4](../ROADMAP.md#phase-4-large-render-meshes-and-meshlets).
 Minimise the weight of edges crossing between parts while keeping every
 part within its size limits. Use the same driver for three mesh problems.

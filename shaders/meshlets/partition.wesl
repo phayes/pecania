@@ -1,16 +1,13 @@
-//! Collect meshlets that lie side by side into groups. Simplifying a group as one
-//! surface can remove the edges between its meshlets, so a good group has long
-//! shared edges inside and a short border around it.
+//! Group nearby meshlets for simplification. The simplifier can remove edges inside a
+//! group while keeping its outer border fixed. Favor groups with many shared positions
+//! and short outer borders.
 //!
-//! One workgroup handles one window, which is a run of up to [`WINDOW_MESHLETS`]
-//! meshlets in a list. Groups never cross from one window to another, so put
-//! meshlets that lie close together in the same window.
+//! Each workgroup handles one window of up to [`WINDOW_MESHLETS`] consecutive meshlets.
+//! Groups cannot cross windows, so place neighbors in the same window.
 //!
-//! ### Find shared positions first
-//!
-//! [`group_meshlets`] needs to know which meshlets meet at each position. Give
-//! every entry of the vertex lists the number of its position, sort the entries
-//! by that number with a stable sort, and store the result with [`write_link`].
+//! Before calling [`group_meshlets`], assign a position ID to every vertex list entry.
+//! Stably sort the entry indices by position ID and record each sorted slot with
+//! [`write_link`].
 
 // Provenance: ported from meshopt_partitionClusters in meshoptimizer's
 // src/partition.cpp, MIT. See THIRD_PARTY_NOTICES.
@@ -35,7 +32,7 @@ import nibe_gpu::collectives::broadcast::{broadcast_u32, broadcast_vec4u};
 import nibe_gpu::collectives::reduce::reduce_argmin_u32;
 import nibe_gpu::geom::sphere::sphere_merge;
 
-/// Most meshlets in one window.
+/// Maximum number of meshlets in a window.
 public const WINDOW_MESHLETS = 512u;
 
 /// One run of meshlets to group.
@@ -44,8 +41,8 @@ public struct WindowJob {
     first: u32,
     /// Number of meshlets, at most [`WINDOW_MESHLETS`].
     meshlets: u32,
-    /// A group with this many meshlets stops growing. From 1 to 512. A group can end
-    /// up a third larger than this, and smaller where nothing fits.
+    /// Target group size, from 1 to 512. A group can contain up to `goal + goal / 3u`
+    /// meshlets. It can also stay smaller if no merge fits.
     goal: u32,
     /// First ordinary word reserved for this window. See [`window_words`].
     words: u32,
@@ -58,15 +55,16 @@ const WORDS_PER_MESHLET = 8u;
 const REACH = 16u;
 const FIRST_IN_RUN = 0x80000000u;
 
-/// Returns the ordinary words that a window needs. They need no initial value.
+/// Returns the number of ordinary storage words to reserve for a window. No
+/// initialization is needed.
 public fn window_words(meshlets: u32) -> u32 {
     return WORDS_PER_MESHLET * meshlets;
 }
 
-/// Records entry `slot` of the sorted list. `entry` is the vertex list entry in
-/// that slot and `owner` is its meshlet, below 2^31. `first` says whether it is
-/// the first slot with its position. `links` needs two words per entry. Lanes may
-/// call this independently for different slots.
+/// Records the original vertex list index `entry` at sorted `slot`. Pass its meshlet
+/// index (below 2^31) as `owner`. Set `first` only for the first slot of each position.
+/// Bind exactly two words per entry in `links`. Lanes may write distinct entries and
+/// slots independently.
 public fn write_link(links: EditWords, entries: u32, slot: u32, entry: u32, owner: u32, first: bool) {
     (*links)[entry] = slot;
     (*links)[entries + slot] = owner | select(0u, FIRST_IN_RUN, first);
@@ -82,8 +80,8 @@ public fn link_starts(links: ptr<storage, array<u32>, read>, slot: u32) -> bool 
     return ((*links)[arrayLength(links) / 2u + slot] & FIRST_IN_RUN) != 0u;
 }
 
-// First word of each table, with one entry per meshlet of the window. A group is
-// known by one of its members, its root. `size` is zero for the others.
+// Table offsets, each with one row per meshlet in the window. One member represents its
+// group as the root. Only roots have nonzero size.
 struct Tables {
     // The root of a group that can still grow or be merged, or `INVALID`.
     root: u32,
@@ -109,20 +107,20 @@ fn set_sphere(words: EditWords, t: Tables, m: u32, sphere: vec4f) {
     for (var k = 0u; k < 4u; k++) { (*words)[t.sphere + 4u * m + k] = bitcast<u32>(sphere[k]); }
 }
 
-/// Splits one window into groups. For each of its meshlets, writes the number of
-/// one meshlet of the same group to `groups`, the same for the whole group.
-/// Returns whether it succeeded. On failure it writes nothing to `groups`.
+/// Groups the meshlets in one window. Writes the same representative meshlet index to
+/// `groups` for every member of a group. Returns false and leaves `groups` unchanged
+/// for invalid window sizes or goals, insufficient table or workspace capacity, or a
+/// recorded scratch shortage.
 ///
-/// `bounds` has one row per meshlet, of which only the sphere is used. `links`
-/// must hold exactly two words per vertex list entry, as [`write_link`] stores
-/// them. The vertex lists of `meshlets` must lie within those entries, and every
-/// owner must be a meshlet number. The reserved words of two windows must not
-/// overlap. These rules are not checked.
+/// Supply one bounding sphere per meshlet in `bounds`. Bind exactly two `links` words
+/// per vertex list entry as recorded by [`write_link`]. All vertex lists must fit those
+/// entries and every owner must be a valid meshlet index. Give each window separate
+/// output and workspace ranges. The function does not validate these conditions.
 ///
-/// Every lane calls this together, in uniform control flow, with the same job. It
-/// finishes its own storage writes before it returns.
-/// Fails if a buffer is too small, the window has too many meshlets or the goal is
-/// out of range, or if fewer than two scratch words per lane are free.
+/// Every lane must call in uniform control flow with the same job. Reserve two free
+/// scratch words per lane. Order earlier storage writes before calling. The function
+/// synchronizes workgroup scratch and uses storage barriers, including after writing
+/// the result.
 public fn group_meshlets(
     job: WindowJob, meshlets: ptr<storage, array<Meshlet>, read>, bounds: ptr<storage, array<MeshletBounds>, read>,
     links: ptr<storage, array<u32>, read>, words: EditWords, tally: ClaimWords, groups: EditWords,
@@ -147,7 +145,7 @@ public fn group_meshlets(
     }
     storageBarrier();
 
-    // Every step merges two groups or closes one, so this many are enough.
+    // Each step either closes a group or reduces the group count by one.
     let count = broadcast_u32(n, 0u, ctx);
     let limit = broadcast_u32(job.goal, 0u, ctx);
     let most = limit + limit / 3u;
@@ -194,8 +192,8 @@ fn smallest_group(words: EditWords, t: Tables, n: u32, ctx: WorkgroupContext) ->
     return reduce_argmin_u32(best.x, best.y, ctx).index;
 }
 
-// Collective. The neighbor of group `id` that fits and has the best score, or
-// `INVALID`. Leaves the number of shared positions of each group in `tally`.
+// Collective. Choose the best neighbor that fits, or `INVALID` if none fits. Leave
+// shared position counts in `tally`.
 fn best_neighbor(
     job: WindowJob, meshlets: ptr<storage, array<Meshlet>, read>, links: ptr<storage, array<u32>, read>,
     words: EditWords, tally: ClaimWords, t: Tables, id: u32, most: u32, ctx: WorkgroupContext,
@@ -298,8 +296,8 @@ fn append(words: EditWords, t: Tables, a: u32, b: u32) {
     set_sphere(words, t, a, sphere_merge(x.xyz, x.w, y.xyz, y.w));
 }
 
-// Collective. Adds each group below the goal to a nearby group with room, whether
-// or not they touch. Small separate pieces of a surface need this.
+// Collective. Try to merge undersized groups into nearby groups with room. This also
+// handles disconnected pieces.
 fn merge_leftovers(words: EditWords, t: Tables, n: u32, goal: u32, most: u32, ctx: WorkgroupContext) {
     for (var id = 0u; id < n; id++) {
         let size = broadcast_u32((*words)[t.size + id], 0u, ctx);

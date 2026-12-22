@@ -1,16 +1,15 @@
-//! Rows and results of [`super::gpu::Runtime::encode_meshlets`] and
+//! Table entries and per-meshlet results for [`super::gpu::Runtime::encode_meshlets`] and
 //! [`super::gpu::Runtime::decode_meshlets`].
 use super::report::decode_words;
 
-/// Where one encoded meshlet is, and its size once decoded. This is a row of the
-/// table that comes with the encoded bytes.
+/// One row of the compressed meshlet table. Use the counts to size the decoded lists.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "workgroup-gpu", derive(bytemuck::Pod, bytemuck::Zeroable))]
 pub struct EncodedMeshlet {
-    /// First u32 word of its bytes.
+    /// Index of the first u32 word in the compressed stream.
     pub first_word: u32,
-    /// Its exact size in bytes. The last word can have up to three more.
+    /// Exact byte count, excluding up to three unused bytes in the last word.
     pub bytes: u32,
     /// Length of its vertex list.
     pub vertex_count: u32,
@@ -22,11 +21,9 @@ pub struct EncodedMeshlet {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DecodeStatus {
-    /// Its vertex list and triangles are written. This does not prove that the data
-    /// was intact, because some damage goes unnoticed.
+    /// Both lists were written. Some damage can pass the decoder's checks.
     Decoded,
-    /// Its row or its bytes are damaged, or a list does not fit in its buffer. Do
-    /// not use its vertex list and triangles.
+    /// The decoder rejected the table entry, stream or output ranges. Discard both lists.
     Damaged,
 }
 
@@ -34,8 +31,8 @@ impl DecodeStatus {
     /// Size of one status in the output buffer.
     pub const BYTES: usize = 4;
 
-    /// Decodes one little-endian status. Returns `None` for one that was never
-    /// written.
+    /// Reads one little-endian status. Returns `None` for an unwritten or unknown status or a
+    /// slice of the wrong length.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         match decode_words(bytes)? {
             [1] => Some(Self::Decoded),

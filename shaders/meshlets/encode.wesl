@@ -1,13 +1,10 @@
-//! Compress the vertex list and the triangles of a meshlet, usually to less than
-//! half their size. Use it to store or stream meshlets. See
-//! [`decode_meshlet`](package::meshlets::decode::decode_meshlet) for the way back.
+//! Compress a meshlet's vertex list and triangles for storage or streaming. Compression
+//! works best when neighboring triangles share edges and vertex numbers increase in
+//! small steps.
 //!
-//! The format works best when consecutive triangles share edges and vertex numbers
-//! rise in small steps. The meshlet builder in this package orders triangles that
-//! way.
-//!
-//! One lane encodes one meshlet. Call [`encoded_bytes`] first to learn how much
-//! room it needs, then [`encode_meshlet`].
+//! Assign one meshlet per lane. Measure it with [`encoded_bytes`] before calling
+//! [`encode_meshlet`]. Restore it with
+//! [`decode_meshlet`](package::meshlets::decode::decode_meshlet).
 
 // Provenance: ported from meshopt_encodeMeshlet in meshoptimizer's
 // src/meshletcodec.cpp, MIT. See THIRD_PARTY_NOTICES. The bytes are identical.
@@ -33,10 +30,12 @@ public fn encoded_bytes(meshlet: Meshlet, vertices: Words, triangles: Words) -> 
     return bytes + tail_bytes(meshlet.vertex_count, meshlet.triangle_count);
 }
 
-/// Encodes a meshlet into `stream`, starting at `first_word`, and returns its size
-/// in bytes. Unused bytes of the last word become zero. The caller must reserve
-/// [`encoded_bytes`], rounded up to whole words, and check the meshlet as described
-/// there. The first byte is the lowest one of the first word.
+/// Writes one meshlet starting at `stream[first_word]` and returns the exact byte
+/// count. The first byte occupies the low eight bits. Unused bytes in the final word
+/// are zero.
+///
+/// Meet the input limits of [`encoded_bytes`]. For a result of `n` bytes, reserve `(n +
+/// 3u) / 4u` words for this lane. Keep all byte offsets within 32 bits.
 public fn encode_meshlet(
     meshlet: Meshlet, vertices: Words, triangles: Words, stream: EditWords, first_word: u32,
 ) -> u32 {
@@ -88,8 +87,8 @@ fn put(stream: EditWords, writer: ptr<function, Writer>, bytes: u32, count: u32)
     }
 }
 
-// How far four vertex numbers are from one more than the number before them. The
-// lowest bit is the sign. Missing vertices give zero.
+// Predict each vertex number as the previous number plus one, starting at zero. Store
+// the difference with the sign in the low bit. Pad incomplete blocks with zeros.
 fn vertex_steps(meshlet: Meshlet, vertices: Words, first: u32) -> vec4u {
     var steps = vec4u();
     var last = 4294967295u;
@@ -103,9 +102,9 @@ fn vertex_steps(meshlet: Meshlet, vertices: Words, first: u32) -> vec4u {
     return steps;
 }
 
-// The bytes each step takes. Three is the most for one of them alone, so a larger
-// step gives all of them four. Four steps of three bytes also become four, because
-// their control byte already has that meaning.
+// Each step normally uses zero to three bytes. A control byte of 0xff means four bytes
+// for every step. Use it if any step needs four bytes or if four three-byte sizes would
+// produce that same control byte.
 fn step_bytes(steps: vec4u) -> vec4u {
     let sizes = vec4u(steps > vec4u(0u)) + vec4u(steps > vec4u(255u)) + vec4u(steps > vec4u(65535u));
     let wide = any(steps > vec4u(16777215u)) || all(sizes == vec4u(3u));
@@ -124,7 +123,7 @@ struct Coder {
     // The last three triangles, the newest first, with rotated corners.
     recent: array<u32, 3>,
     known: u32,
-    // The lowest corner number that has not been used.
+    // Next local index the decoder can infer without reading a byte.
     next: u32,
 }
 
@@ -169,8 +168,8 @@ fn encode_triangle(coder: ptr<function, Coder>, packed: u32) -> TriangleCode {
     return result;
 }
 
-// The newest of the six recent edges that this triangle also has, and the corner
-// where that edge starts. The edge number is 6 if there is none.
+// Return the first matching edge and its starting corner, searching the most recent
+// triangle first. Edge 6 means no match.
 fn shared_edge(coder: ptr<function, Coder>, corners: vec3u) -> vec2u {
     for (var t = 0u; t < (*coder).known; t++) {
         let recent = unpack_triangle((*coder).recent[t]);

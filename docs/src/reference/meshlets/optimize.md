@@ -4,9 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/meshlets/optimize.wesl)
 
-Reorder the triangles and vertices of a meshlet so that neighbors sit close
-together. Hardware can draw the result faster, and it compresses better. The
-surface stays the same.
+Reorder a meshlet in place to improve vertex reuse and compression without changing
+the surface.
 
 ## Functions
 
@@ -16,7 +15,7 @@ surface stays the same.
 public fn optimize_meshlet(vertices: EditWords, triangles: EditWords, meshlet: Meshlet)
 ```
 
-Reorders one meshlet in place. A triangle may start at a different corner, but
-keeps its winding. Every triangle must refer to entries of the vertex list, and
-every entry must be used. A meshlet with more than 256 triangles or vertices is
-left as it is. Lanes may call this independently, each for a different meshlet.
+Reorders both lists of one meshlet. Triangles retain their winding but may start at
+another corner. Each triangle must use valid local indices and every vertex entry
+must appear in a triangle. If either count exceeds 256, both lists stay unchanged.
+Lanes may work independently on disjoint lists.

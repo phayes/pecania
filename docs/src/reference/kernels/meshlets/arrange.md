@@ -4,10 +4,10 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/meshlets/arrange.wesl)
 
-Order the triangles of a mesh so that ones close in space are close in the
-list. Phases 0 to 2 compute a sort key per triangle. After a sort by key, phase
-3 writes the triangles in the new order. Dispatch one workgroup for phase 1,
-and one per 1,024 triangles for the others.
+Put nearby triangles together before splitting the mesh into chunks. Run phases 0
+through 2 to compute sort keys, sort by key, then run phase 3 to write the reordered
+triangles. Dispatch one workgroup for phase 1 and one per 1,024 triangles for each
+other phase.
 
 ## Entry points
 

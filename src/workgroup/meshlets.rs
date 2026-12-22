@@ -1,24 +1,25 @@
-//! Settings and results for [`super::gpu::Runtime::build_meshlets`].
+//! Build limits, output layout and report for [`super::gpu::Runtime::build_meshlets`].
 use super::report::decode_words;
 
-/// How large meshlets may be, and when one may end early.
+/// Limits on meshlet size and when to split distant pieces of a surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeshletOptions {
-    /// Most vertices in a meshlet, from 3 to 256.
+    /// Maximum vertex entries per meshlet, from 3 to 256.
     pub max_vertices: u32,
-    /// Most triangles in a meshlet, from 1 to 256.
+    /// Maximum triangles per meshlet, from 1 to 256.
     pub max_triangles: u32,
-    /// A meshlet with this many triangles may end instead of continuing with a
-    /// distant piece of the surface. From 1 to `max_triangles`. A larger value
-    /// makes fewer meshlets, but some cover a wider area.
+    /// Earliest triangle count for a distance-based split, from 1 to `max_triangles`. A higher
+    /// value can produce fewer, wider meshlets. The vertex limit can still close a smaller
+    /// meshlet.
     pub min_triangles: u32,
-    /// How distant such a piece must be, as a multiple of the usual radius of a
-    /// meshlet. Finite and not negative. Zero never ends a meshlet early.
+    /// Start a new meshlet beyond this many estimated meshlet radii when no triangle shares a
+    /// vertex. Use a finite, nonnegative value. Zero disables distance-based splits.
     pub split_distance: f32,
 }
 
 impl Default for MeshletOptions {
-    /// Up to 128 vertices and 128 triangles.
+    /// Allows 128 vertices and 128 triangles. Distance-based splits start at 42 triangles with
+    /// a threshold of two estimated meshlet radii.
     fn default() -> Self {
         Self {
             max_vertices: 128,
@@ -38,50 +39,53 @@ impl MeshletOptions {
             && self.split_distance.is_finite()
     }
 
-    /// The most meshlets that a run of triangles can produce. A meshlet only ends
-    /// once it is nearly full, or has `min_triangles`.
+    /// Returns an upper bound on meshlet count for one chunk. Even with no shared vertices,
+    /// each triangle consumes at most three vertex slots.
     pub(super) fn most_meshlets(&self, triangles: u32) -> u32 {
         let fewest = self.min_triangles.min(self.max_vertices / 3).max(1);
         triangles.div_ceil(fewest)
     }
 }
 
-/// One meshlet, as stored in the output buffer.
+/// One meshlet's list ranges and links to groups in the level-of-detail hierarchy.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "workgroup-gpu", derive(bytemuck::Pod, bytemuck::Zeroable))]
 pub struct Meshlet {
-    /// First entry of its vertex list. Each entry is a vertex number in the mesh.
+    /// Offset in u32 entries into the vertex buffer of meshlet lists. Each entry indexes the
+    /// original mesh.
     pub first_vertex: u32,
     /// Length of its vertex list.
     pub vertex_count: u32,
-    /// First of its packed triangles. Each is one word that holds three positions
-    /// in the vertex list, 8 bits each, lowest first.
+    /// Offset in u32 words into the packed triangle buffer. Read the low three bytes of each
+    /// word in order as indices into this meshlet's vertex list. For example, `0x00020100` uses
+    /// entries 0, 1 and 2.
     pub first_triangle: u32,
     /// Number of triangles.
     pub triangle_count: u32,
-    /// The group it is simplified with, or `u32::MAX` for none.
+    /// Index of the group that simplifies this meshlet with its neighbors, or `u32::MAX` for
+    /// none.
     pub group: u32,
-    /// The group of finer meshlets it was made from, or `u32::MAX` for none.
+    /// Index of the finer group that produced this meshlet, or `u32::MAX` for an original
+    /// meshlet.
     pub source: u32,
 }
 
-/// Where a meshlet is and which way it faces, as stored in the output buffer.
+/// Bounds for rejecting meshlets outside the view or facing away from the camera.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "workgroup-gpu", derive(bytemuck::Pod, bytemuck::Zeroable))]
 pub struct MeshletBounds {
     /// Center of a sphere around the meshlet, then its radius.
     pub sphere: [f32; 4],
-    /// Middle direction of the triangle normals, then a cutoff. With `d` the
-    /// vector from the camera to the sphere's center, the whole meshlet faces away
-    /// when `dot(d, direction) > cutoff * length(d) + radius`. A cutoff of 1 means
-    /// that the test never helps. If `d` can be shorter than about 1e-19, compute
-    /// its length in f64, because the squares are too small for f32.
+    /// Cone axis in the first three components and cutoff in the fourth. Let `d` point from the
+    /// camera to the sphere center. With counterclockwise front faces, skip the meshlet when
+    /// `dot(d, axis) > cutoff * length(d) + radius`. A cutoff of 1 disables this test. Compute
+    /// the length in f64 if it can be below about 1e-19, since squaring can underflow in f32.
     pub cone: [f32; 4],
-    /// Lowest corner of a box around the meshlet. The fourth value is unused.
+    /// Componentwise minimum of the vertex positions. The fourth value is unused.
     pub low: [f32; 4],
-    /// Highest corner of that box. The fourth value is unused.
+    /// Componentwise maximum of the vertex positions. The fourth value is unused.
     pub high: [f32; 4],
 }
 
@@ -91,10 +95,10 @@ pub struct MeshletBounds {
 pub enum MeshletStatus {
     /// Every triangle is in a meshlet.
     Built,
-    /// An index was out of range, or a position was not finite or exceeded 2³⁰ in
+    /// An index was out of range or a position component was nonfinite or exceeded 2³⁰ in
     /// magnitude.
     BadInput,
-    /// A buffer was too small.
+    /// The build lacked space in a buffer or workgroup scratch.
     Resource,
 }
 
@@ -105,7 +109,7 @@ pub struct MeshletReport {
     pub status: MeshletStatus,
     /// Number of meshlets.
     pub meshlets: u32,
-    /// Total length of the vertex lists.
+    /// Total vertex list entries. A vertex shared by two meshlets counts twice.
     pub vertices: u32,
     /// Number of triangles.
     pub triangles: u32,
@@ -181,7 +185,7 @@ fn meshlet_options_check_their_ranges() {
         ..good
     };
     assert!(largest.valid());
-    // Few vertices can fill a meshlet before it has `min_triangles`.
+    // A low vertex limit can close a meshlet before it reaches `min_triangles`.
     assert_eq!(largest.most_meshlets(86), 2);
     for bad in [
         MeshletOptions {
@@ -215,7 +219,7 @@ fn meshlet_options_check_their_ranges() {
     ] {
         assert!(!bad.valid(), "{bad:?}");
     }
-    // 128 / 3 vertices allow 42 triangles without a shared vertex.
+    // With 128 slots, 42 triangles fit even if each uses three new vertices.
     assert_eq!(good.most_meshlets(85), 3);
     assert_eq!(good.most_meshlets(0), 0);
 }

@@ -4,7 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/simplification/finish.wesl)
 
-Write the simplified indices, one workgroup per job.
+Write each job's simplified indices back to its input range. Dispatch one workgroup
+per job.
 
 ## Entry points
 

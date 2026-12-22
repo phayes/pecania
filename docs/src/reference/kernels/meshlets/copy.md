@@ -4,7 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/meshlets/copy.wesl)
 
-Copy the meshlets of each chunk to the final buffers, one workgroup per chunk.
+Copy completed chunks into the output ranges assigned by the total pass. Dispatch
+one workgroup per chunk.
 
 ## Entry points
 

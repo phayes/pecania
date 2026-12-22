@@ -1,27 +1,23 @@
-//! Reduce the triangle count of an indexed surface while keeping its shape.
-//! The result uses a subset of the input vertices, so positions, normals and
-//! other vertex data stay where they are. Only the index list changes.
+//! Reduce triangle count by merging vertices along edges. Only the index list changes.
+//! All surviving indices refer to the original vertex data. Supply attributes such as
+//! normals to preserve shading as well as shape.
 //!
-//! One workgroup handles one job. The input does not need to be a clean mesh.
-//! Open borders, seams, repeated triangles and edges shared by many triangles
-//! are all accepted. Where the surface is too irregular to edit, its vertices
-//! stay in place, unless the job has the option [`SIMPLIFY_PERMISSIVE`].
-//!
-//! Give a job attributes, such as normals, to also keep the shading. Without them,
-//! only the shape counts, and shading can change a lot where the shape hardly does.
+//! Each workgroup handles one job. Open borders, seams, repeated triangles and edges
+//! shared by many triangles are accepted. Irregular positions normally stay fixed.
+//! [`SIMPLIFY_PERMISSIVE`] relaxes that rule. Merges can bring separate parts together
+//! at a vertex or edge, so check the result if you need a manifold surface.
 //!
 //! ### Run a job
 //!
-//! 1. Fill in a [`SimplifyJob`]. Reserve [`simplify_words`] ordinary words and
-//!    [`simplify_claims`] atomic words. They need no initial value.
-//! 2. Call [`begin_simplify`] once.
-//! 3. Call [`advance_simplify`] until the job stops. A stopped job ignores
-//!    further calls, so record as many dispatches as the largest job may need.
-//! 4. Call [`finish_simplify`] once to write the new indices.
+//! 1. Prepare a [`SimplifyJob`] with disjoint index and workspace ranges.
+//! 2. Reserve [`simplify_words`] ordinary words and [`simplify_claims`] atomic words.
+//! 3. Call [`begin_simplify`] once. Neither workspace needs initialization.
+//! 4. Call [`advance_simplify`] up to your round budget. Stopped jobs skip later calls.
+//! 5. Call [`finish_simplify`] once and check the report before using the indices.
 //!
-//! Every lane calls each function together, in uniform control flow. Each
-//! function finishes its own storage writes before it returns. Use ordered
-//! dispatches, or make the calls one after another in the same workgroup.
+//! Every lane must call each stage in uniform control flow. Order earlier storage
+//! writes before starting. Use ordered dispatches or consecutive calls in the same
+//! workgroup. Each stage synchronizes its own storage writes.
 
 // Provenance: ported from meshoptimizer's src/simplifier.cpp, MIT.
 // See THIRD_PARTY_NOTICES.
@@ -63,18 +59,19 @@ import nibe_gpu::collectives::reduce::{
 };
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 
-/// One surface to simplify.
+/// One range of the index list to simplify.
 public struct SimplifyJob {
     /// First entry of this job in the index list.
     first: u32,
     /// Number of indices, three per triangle. At most 2^22.
     corners: u32,
-    /// Upper bound on the number of different vertices the job uses. At most
-    /// `corners`.
+    /// Upper bound on distinct vertex indices used by this job. Must be at most
+    /// `corners`. A tighter bound saves workspace.
     vertices: u32,
     /// Stop at this many triangles or fewer.
     goal: u32,
-    /// Largest allowed error, as a distance in the units of the positions.
+    /// Maximum estimated error in position units. Use a nonnegative value. The shader
+    /// caps the limit at 1e15 before scaling.
     max_error: f32,
     /// First ordinary word reserved for this job.
     words: u32,
@@ -82,12 +79,11 @@ public struct SimplifyJob {
     claims: u32,
     /// Zero, or [`SIMPLIFY_PERMISSIVE`].
     options: u32,
-    /// How many attributes each vertex has, at most [`SIMPLIFY_ATTRIBUTES`]. With
-    /// zero, only the shape counts.
+    /// Number of f32 components per vertex, up to [`SIMPLIFY_ATTRIBUTES`]. Zero
+    /// considers only geometry.
     attributes: u32,
-    /// How much each attribute matters. With a weight of 1, changing the attribute
-    /// by 1 over some distance is as bad as moving the surface by that distance. A
-    /// good weight for each part of a normal is 0.5.
+    /// One weight per component. At weight 1, a change of 1 across a distance costs as
+    /// much as moving the surface that distance. Try 0.5 per normal component.
     weights: array<f32, SIMPLIFY_ATTRIBUTES>,
 }
 
@@ -95,16 +91,17 @@ public struct SimplifyJob {
 public struct SimplifyReport {
     /// One of the `SIMPLIFY_` constants. Zero means the job never ran.
     status: u32,
-    /// Triangles left. Their indices start at the first entry of the job.
+    /// Remaining triangle count. After [`finish_simplify`], read three indices per
+    /// triangle starting at the job's first index.
     triangles: u32,
-    /// Largest error of any edit, as a distance in the units of the positions.
-    /// Includes the error of the attributes.
+    /// Largest estimated merge error in position units, including changes in weighted
+    /// attributes.
     error: f32,
     /// Rounds used.
     rounds: u32,
 }
 
-/// The job can still make progress. Only seen before [`finish_simplify`].
+/// The job is still running. Only seen before [`finish_simplify`].
 public const SIMPLIFY_ACTIVE = 1u;
 /// Met the triangle goal.
 public const SIMPLIFY_REACHED = 2u;
@@ -112,44 +109,42 @@ public const SIMPLIFY_REACHED = 2u;
 public const SIMPLIFY_CONSTRAINED = 3u;
 /// Ran out of rounds above the goal. The result is still usable.
 public const SIMPLIFY_BUDGET = 4u;
-/// Refused an index out of range, a position or weighted attribute that is not
-/// finite or exceeds 2^30 in magnitude, a missing attribute, a negative error limit,
-/// or an incomplete triangle.
+/// The job has an incomplete triangle, a negative error limit, an invalid vertex index
+/// or missing vertex data. Position components and weighted attributes must be finite
+/// and at most 2^30 in magnitude.
 public const SIMPLIFY_BAD_INPUT = 5u;
-/// Refused because the job has more than 2^22 indices or too many attributes per
-/// vertex, `vertices` is lower than the number it uses or higher than `corners`, or a
-/// buffer was too small.
+/// The job exceeds 2^22 indices or the attribute limit, its vertex bound is too small
+/// or exceeds `corners`, its storage ranges do not fit, or the workgroup recorded a
+/// scratch shortage.
 public const SIMPLIFY_RESOURCE = 6u;
 
-/// In the second word of a vertex tag, keeps that vertex in place. It can still
-/// disappear together with every triangle that uses it, for example when a small
-/// separate piece collapses.
+/// Tag flag that holds a position fixed. The vertex can still disappear if all
+/// triangles using it collapse.
 public const VERTEX_LOCKED = 1u;
-/// In the second word of a vertex tag, keeps a permissive job from breaking the
-/// seams at its position. Other jobs never break seams.
+/// Tag flag that preserves seams at this position even in permissive jobs. The vertex
+/// can still move along the seam.
 public const VERTEX_PROTECTED = 2u;
 
-/// In the options of a job, also simplifies where the surface is irregular or
-/// several seams meet. Attributes can jump or stretch there, but no gaps open.
+/// Allows merges at irregular positions and seam junctions. Vertices at the same
+/// position move together, but UVs or other attributes can jump or stretch.
 public const SIMPLIFY_PERMISSIVE = 1u;
-/// Most attributes per vertex.
+/// Maximum number of scalar attribute values per vertex.
 public const SIMPLIFY_ATTRIBUTES = 16u;
 
 const MAX_CORNERS = 4194304u;
 const BORDER_WEIGHT = 10.0;
 // Applied from both sides of the seam.
 const SEAM_WEIGHT = 0.5;
-// Large enough to guide edits on flat areas, too small to affect the error.
+// Give flat regions a small preference for shorter moves.
 const POINT_WEIGHT = 1e-7;
 const MAX_ATTRIBUTE = 1073741824.0;
 // The rounding error of a triangle's height, 2^-22 of the size of the surface.
 const THINNEST = 0.0000002384185791015625;
 const MAX_COST = 1e30;
-// A smaller surface cannot be scaled to unit size, so none of it moves.
+// Lock all positions when the job's extent is at or below this scale.
 const MIN_EXTENT = 1e-30;
-// Most surfaces need fewer than ten steps. A large regular grid can need
-// hundreds, because edits of equal cost wait for each other in long chains. One
-// lane finishes what is left after this many.
+// Chains of equal-cost edits can delay each other on a regular grid. After this many
+// parallel steps, one lane settles the remaining edits in order.
 const MAX_STEPS = 64u;
 
 // What became of an edit in this round.
@@ -166,13 +161,13 @@ alias Tags = ptr<storage, array<vec2u>, read>;
 alias Jobs = ptr<storage, array<SimplifyJob>, read>;
 alias Reports = ptr<storage, array<SimplifyReport>, read_write>;
 
-/// Returns the ordinary words a job needs for its `corners`, `vertices` and
-/// `attributes`.
+/// Returns the number of ordinary storage words for a job with these index, vertex and
+/// attribute counts.
 public fn simplify_words(corners: u32, vertices: u32, attributes: u32) -> u32 {
     return workspace_words(corners, vertices, attributes);
 }
 
-/// Returns the atomic words a job needs for its `vertices`.
+/// Returns the number of atomic storage words to reserve for the job's vertex bound.
 public fn simplify_claims(vertices: u32) -> u32 {
     return workspace_claims(vertices);
 }
@@ -200,26 +195,27 @@ fn range_fits(first: u32, count: u32, length: u32) -> bool {
     return first <= length && count <= length - first;
 }
 
-/// Starts job `m`. Each vertex has one row in `points`, whose fourth component
-/// is ignored, and one in `tags`. The first word of a tag names the position:
-/// give two vertices the same number exactly when their positions are equal.
-/// The second word is a sum of [`VERTEX_LOCKED`] and [`VERTEX_PROTECTED`], or zero.
-/// Each of them also applies to every other vertex at that position in the same job.
-/// Another job does not see it unless one of its own vertices has it.
+/// Validates job `m` and prepares its workspace without changing `indices`. Provide a
+/// job and report row at `m`. Missing rows skip the call. Refusals report
+/// [`SIMPLIFY_BAD_INPUT`] or [`SIMPLIFY_RESOURCE`] and later stages skip the job.
 ///
-/// `values` holds the attributes of all vertices, those of one vertex after each
-/// other. It is not used by a job without attributes. Vertices at one position can
-/// have different attributes. A value with weight zero is ignored. Values times
-/// their weights should differ by less than about 100 within a job, because larger
-/// differences make the attribute error inaccurate.
+/// Supply one `vec4f` position per vertex. Only `xyz` is read. In `tags`, give vertices
+/// the same first word exactly when their positions match. Use zero or a combination of
+/// [`VERTEX_LOCKED`] and [`VERTEX_PROTECTED`] in the second word. Flags apply to all
+/// vertices at that position used by this job. Lock shared borders in both jobs.
 ///
-/// Positions are scaled to the size of the job, so shapes about a million times
-/// smaller than the whole surface are not resolved well. If a triangle is thinner than
-/// about a four-millionth of that size, its corners only move where it disappears.
+/// Pack `values` by vertex without padding. Vertices at one position can have different
+/// values. Jobs with no attributes ignore this buffer. Zero weights ignore individual
+/// components. Keep the range of each weighted component below about 100 within a job
+/// to limit rounding error.
 ///
-/// Reads `indices` and leaves them unchanged. A refused job reports
-/// `SIMPLIFY_BAD_INPUT` or `SIMPLIFY_RESOURCE`, and later calls ignore it.
-/// Needs four free scratch words per lane.
+/// Positions are scaled to the job's extent. Features a million times smaller can lose
+/// precision. Triangles thinner than about one four-millionth of that extent can move
+/// only when the edit removes them.
+///
+/// Every lane must call in uniform control flow for the same job. Reserve four free
+/// scratch words per lane. Order earlier storage writes before calling. The function
+/// synchronizes scratch and ends its writes with a storage barrier.
 public fn begin_simplify(
     jobs: Jobs, points: Points, tags: Tags, values: Values, indices: EditWords, words: EditWords,
     claims: ClaimWords, reports: Reports, m: u32, ctx: WorkgroupContext,
@@ -291,7 +287,7 @@ public fn begin_simplify(
     storageBarrier();
     begin_shading(values, words, w, job, sizes.x, attributes, ctx);
 
-    // The fans are in a fixed order until this call.
+    // Accumulate errors before compaction overwrites the ordered corner lists.
     let kept = drop_collapsed(words, w, corners, ctx);
     if ctx.index == 0u {
         (*words)[w.state] = kept;
@@ -411,7 +407,7 @@ fn attributes_supported(values: Values, job: SimplifyJob, vertex: u32) -> bool {
     return true;
 }
 
-// A weight of zero also hides a value that is not a number.
+// A zero weight suppresses even a NaN attribute.
 fn weighted_value(values: Values, job: SimplifyJob, vertex: u32, k: u32) -> f32 {
     let weight = job.weights[k];
     return select((*values)[job.attributes * vertex + k] * weight, 0.0, weight == 0.0);
@@ -423,8 +419,8 @@ fn begin_shading(
     ctx: WorkgroupContext,
 ) {
     if attributes == 0u { return; }
-    // Only differences matter. Large values would lose them to rounding, so count from
-    // the values of the first vertex.
+    // Subtract the first vertex's values to keep small differences between large values
+    // representable.
     let base = (*words)[w.source];
     for (var v = ctx.index; v < wedges; v += WORKGROUP_SIZE) {
         let source = (*words)[w.source + v];
@@ -455,7 +451,7 @@ fn sum_gradients(words: EditWords, w: Workspace, wedge: u32) {
             let a = corner_point(words, w, f);
             let b = corner_point(words, w, f + 1u);
             let d = corner_point(words, w, f + 2u);
-            // The gradient of such a triangle is noise, and could be infinite.
+            // Skip unstable gradients on nearly flat triangles.
             if is_thin(a, b, d) { continue; }
             let area = 0.5 * length(cross(b - a, d - a));
             let corners = vec3f(
@@ -520,9 +516,13 @@ fn guide_weight(words: EditWords, w: Workspace, corner: u32) -> f32 {
     return select(BORDER_WEIGHT, SEAM_WEIGHT, ka == KIND_SEAM || kb == KIND_SEAM);
 }
 
-/// Runs up to `rounds` rounds of job `m`. Does nothing if the job has stopped
-/// or was refused. Pass the same buffers as to [`begin_simplify`]. `rounds`
-/// must be the same on every lane. Needs one free scratch word per lane.
+/// Runs up to `rounds` more rounds for job `m`. Stopped and refused jobs stay
+/// unchanged. Reuse the job, workspace, claims and reports from [`begin_simplify`].
+///
+/// Every lane must call in uniform control flow with the same job and round count.
+/// Reserve one free scratch word per lane. A scratch shortage reports
+/// [`SIMPLIFY_RESOURCE`]. The function synchronizes scratch and finishes writes with a
+/// storage barrier. No extra barrier is needed between stages in one workgroup.
 public fn advance_simplify(
     jobs: Jobs, words: EditWords, claims: ClaimWords, reports: Reports,
     m: u32, rounds: u32, ctx: WorkgroupContext,
@@ -532,7 +532,7 @@ public fn advance_simplify(
     let begun = broadcast_vec4u(vec4u(report.status, report.triangles, bitcast<u32>(report.error), report.rounds), 0u, ctx);
     if begun.x != SIMPLIFY_ACTIVE { return; }
 
-    // Later scans choose where to write, so make sure that they can run.
+    // Check scratch capacity before using scan results as write offsets.
     _ = reduce_sum_u32(0u, ctx);
     if scratch_max_missing(ctx) != 0u {
         refuse(reports, m, SIMPLIFY_RESOURCE, ctx);
@@ -581,7 +581,7 @@ fn simplify_round(
 ) -> Round {
     rebuild_fans(words, claims, w, corners, state.places, ctx);
 
-    // List the edges that may collapse, then price them.
+    // List possible edge merges, then compute their costs.
     let block = lane_block(corners, ctx);
     var count = 0u;
     for (var c = block.begin; c < block.end; c++) { count += u32(edge_choice(words, w, c) != NEITHER); }
@@ -722,8 +722,8 @@ fn is_thin(a: vec3f, b: vec3f, c: vec3f) -> bool {
     return length(cross(b - a, c - a)) <= THINNEST * longest;
 }
 
-// Does a triangle on edge `ab` turn by more than about 75 degrees? Also true if it is
-// thin before or after, because it could then end up with its back to the outside.
+// Reject turns over about 75 degrees. Also reject triangles too thin to establish their
+// orientation before or after the move.
 fn flips(a: vec3f, b: vec3f, old: vec3f, moved: vec3f) -> bool {
     let before = cross(b - a, old - a);
     let after = cross(b - a, moved - a);
@@ -739,10 +739,9 @@ fn edit_places(words: EditWords, w: Workspace, item: u32) -> vec2u {
     );
 }
 
-// Takes the edits that a walk in order of cost would take, skipping each one
-// that conflicts with an edit already taken. Two edits conflict if they remove
-// neighbors, or if one keeps a vertex that the other keeps or removes. An open
-// edit is safe to take once no cheaper open edit conflicts with it.
+// Match a walk in cost order. Edits conflict when they remove neighboring vertices or
+// share an endpoint. An edit can proceed as soon as no cheaper unresolved edit
+// conflicts with it.
 fn settle_edits(
     words: EditWords, claims: ClaimWords, w: Workspace, order: EditOrder,
     edits: u32, places: u32, ctx: WorkgroupContext,
@@ -838,9 +837,9 @@ fn rank_cost(words: EditWords, w: Workspace, order: EditOrder, rank: u32) -> f32
     return bitcast<f32>(~(*words)[w.keys + 2u * edit_item(words, order, rank)]);
 }
 
-// Keeps the cheapest taken edits until `excess` triangles are gone. Stops
-// sooner where the cost climbs well above what this round should need, because
-// later rounds may offer cheaper edits. Returns the largest cost it keeps.
+// Keep accepted edits in cost order until they remove `excess` triangles. Stop early at
+// a steep rise in cost to leave room for cheaper edits in later rounds. Return the
+// largest retained cost.
 fn accept_edits(
     words: EditWords, w: Workspace, order: EditOrder, edits: u32, excess: u32, worst: f32,
     ctx: WorkgroupContext,
@@ -940,10 +939,13 @@ fn moved_link(words: EditWords, w: Workspace, table: u32, wedge: u32) -> u32 {
     return (*words)[w.moved + further];
 }
 
-/// Ends job `m` and writes its triangles to the start of its index range, using
-/// the original vertex numbers. The rest of the range is left as it was. A job
-/// that is still active is reported as `SIMPLIFY_BUDGET`. A refused job leaves
-/// `indices` unchanged. Uses no scratch.
+/// Writes the remaining triangles at the start of job `m`'s index range using original
+/// vertex indices. Leaves the rest of the range unchanged. An active job becomes
+/// [`SIMPLIFY_BUDGET`]. Refused jobs leave all indices unchanged.
+///
+/// Every lane must call in uniform control flow for the same job. Uses no scratch. No
+/// extra barrier is needed after the preceding stage in the same workgroup. A storage
+/// barrier completes the writes before return.
 public fn finish_simplify(
     jobs: Jobs, indices: EditWords, words: EditWords, reports: Reports, m: u32, ctx: WorkgroupContext,
 ) {

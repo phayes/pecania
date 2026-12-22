@@ -1,7 +1,7 @@
-//! Find which meshlets meet at each position. Phase 0 gives every entry of the
-//! vertex lists the number of its position. Sort the entries by that number with a
-//! stable sort, then run phase 1 to store the result for the grouping. Dispatch one
-//! workgroup per 64 meshlets for phase 0 and one per 1,024 entries for phase 1.
+//! Find meshlets that share positions. In phase 0 dispatch one workgroup per 64
+//! meshlets to assign a position ID to each vertex list entry. Stably sort the entry
+//! indices by that ID. In phase 1 dispatch one workgroup per 1,024 entries to record
+//! the links used for grouping.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::meshlets::layout::Meshlet;
 import package::meshlets::partition::write_link;
@@ -17,9 +17,9 @@ struct Step {
 @group(0) @binding(0) var<uniform> step: Step;
 @group(0) @binding(1) var<storage,read> meshlets: array<Meshlet>;
 @group(0) @binding(2) var<storage,read> vertices: array<u32>;
-// The number of the position of each vertex in the mesh.
+// Position ID for each vertex in the mesh.
 @group(0) @binding(3) var<storage,read> positions: array<u32>;
-// Per entry: the number of its position, and its meshlet.
+// Position ID and owning meshlet for each vertex list entry.
 @group(0) @binding(4) var<storage,read_write> keys: array<u32>;
 @group(0) @binding(5) var<storage,read_write> owners: array<u32>;
 @group(0) @binding(6) var<storage,read> order: array<u32>;

@@ -1,5 +1,5 @@
-//! Write the encoded bytes of each meshlet to the place that the `measure` kernel
-//! found for it. Dispatch one workgroup per 64 meshlets.
+//! Write each compressed meshlet at the word offset assigned by `measure`. Dispatch one
+//! workgroup per 64 meshlets.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::meshlets::decode::EncodedMeshlet;
 import package::meshlets::encode::encode_meshlet;
@@ -7,7 +7,7 @@ import package::meshlets::layout::Meshlet;
 
 struct Step {
     meshlets: u32,
-    // Three separate words, because a vector would start at the next 16 bytes.
+    // Keep the padding scalar. A vec3u would start at the next 16-byte boundary.
     padding_a: u32,
     padding_b: u32,
     padding_c: u32,

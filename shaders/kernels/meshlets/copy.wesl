@@ -1,4 +1,5 @@
-//! Copy the meshlets of each chunk to the final buffers, one workgroup per chunk.
+//! Copy completed chunks into the output ranges assigned by the total pass. Dispatch
+//! one workgroup per chunk.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::meshlets::build::{ChunkJob, ChunkReport, copy_chunk};
 import package::meshlets::layout::Meshlet;
