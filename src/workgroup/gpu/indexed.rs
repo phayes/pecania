@@ -118,8 +118,8 @@ fn tree_storage_counts_every_level() {
     );
 }
 
-// The shader compares every pair of faces in meshes of up to 768 faces. For
-// more than six such meshes, 64 lanes are faster than the usual 128.
+// Use 64 lanes per mesh for batches of seven or more when the capacity
+// guarantees that every mesh fits the shader's direct box scan.
 fn check_width(faces: u32, meshes: u32) -> u32 {
     if faces <= 768 && meshes > 6 {
         DEFAULT_LANES

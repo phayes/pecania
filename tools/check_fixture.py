@@ -192,10 +192,9 @@ def meshes(rng):
     # Test contact over part of a face, then contact at a single corner.
     yield join(cube((0, 0, 0), 10), cube((10, 4, 3), 5)), True
     yield join(cube((0, 0, 0), 10), cube((10, 10, 10), 5)), True
-    # Meshes of up to 768 faces are checked without a search tree, unless the
-    # shader runs on so few lanes that this one's 600 faces are too many.
+    # One lane needs a tree for these 600 faces. Two or more can scan directly.
     yield bumpy_sphere(16, 20), True
-    # These are large enough to use the tree at any lane count.
+    # This sphere's 780 faces exceed the 768-face limit for direct scans.
     sphere = bumpy_sphere(16, 26)
     yield shuffled(rng, sphere), True
     points, faces = join(sphere, cube((-300, -200, -100), 700))
@@ -229,9 +228,10 @@ def main():
     for mesh, closed in meshes(rng):
         cases.append((mesh, answer(rng, mesh, closed)))
 
-    # Keep the known collisions even when other faces cannot be checked.
-    # Add out-of-range and NaN coordinates to the 800 random faces, and a
-    # zero-area face to two cubes. The last two cases have no confirmed collision.
+    # Invalid faces must not hide known intersections. Add two faces with
+    # out-of-range or NaN coordinates to the 800 random faces, then add a
+    # zero-area face to the intersecting cubes. The final two cases have
+    # no confirmed intersection, so the check remains unresolved.
     (points, faces), known = cases[12]
     n = len(points)
     far = (points + [(2.0**31, 0, 0), (float("nan"), 1, 1), (3, 3, 3)], faces + [(n, 0, 1), (n + 1, 2, 3)])

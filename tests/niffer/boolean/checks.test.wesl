@@ -23,10 +23,11 @@ fn check(slot: u32, flags: u32, ctx: WorkgroupContext) -> MeshCheckReport {
     return validate(slot,CheckOptions(flags,VERTICES,FACES,0u,9u),&sizes,&points,&corners,&prior,&lists,&words,ctx);
 }
 
-// Each slot needs 2,904 words for corner lists and 9,988 for the tree.
-// Sorting 832 faces takes 3,328 words. The 1,110 boxes take another 6,660.
-// Slots 8, 9, 12 and 15 have more than 768 faces, so they use the tree.
-// Slot 7 has 600 and needs the tree only when run on a single lane.
+// Reserve 2,904 words for corner lists and 9,988 for the tree in every slot,
+// even for direct scans. The tree needs 3,328 words to sort 832 faces and
+// 6,660 words to store 1,110 boxes.
+// Slots 8, 9, 12 and 15 always use the tree. Slot 7 checks the same 600 faces
+// with a tree on one lane and a direct scan on two or more lanes.
 @buffer(sizes,fixture(checks.sizes))
 @buffer(points,fixture(checks.points))
 @buffer(corners,fixture(checks.corners))
@@ -52,8 +53,8 @@ fn test_contacts_and_facing_match_exact_answers(ctx: WorkgroupContext, @builtin(
     return vec4u();
 }
 
-// Slot 8 falls one word short of the required tree storage. Orientation
-// needs the tree, but a separate call can still check connectivity.
+// Leave slot 8 one word short of tree storage. The orientation check must
+// report UNAVAILABLE. A separate connectivity check should still pass.
 @buffer(sizes,fixture(checks.sizes))
 @buffer(points,fixture(checks.points))
 @buffer(corners,fixture(checks.corners))
@@ -73,8 +74,8 @@ fn test_short_tree_storage_leaves_only_its_checks_unresolved(ctx: WorkgroupConte
         u32(fits.failed == SELF_INTERSECTION && fits.issues == 0u),
         u32(short.unresolved == ORIENTATION && short.issues == UNAVAILABLE),
         u32(passed(topology,MANIFOLD | CLOSED | WINDING)),
-        // A refused call must leave the first key and first box untouched.
-        // The box data starts after four sort words per live face (780 faces).
+        // The refused check must preserve the first sort key and first box.
+        // The boxes follow four sorting words for each of slot 8's 780 faces.
         u32(words[79904] == 0xdeadbeefu && words[79904u+4u*780u] == 0xdeadbeefu),
     );
 }

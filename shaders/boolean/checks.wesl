@@ -72,10 +72,10 @@ public fn passed(r: MeshCheckReport, flags: u32) -> bool {
 // Running out leaves the check unresolved unless a failure is already known.
 const BOX_TESTS = 262144u;
 const EXACT_TESTS = 16384u;
-// Up to this many faces, testing every box is faster than building a tree.
+// Maximum face count for comparing face bounding boxes directly.
 const DIRECT_FACES = 768u;
-// Whether to build one. A group with only one or two lanes also needs it for
-// smaller meshes, because testing every box could exceed each lane's limit.
+// Use a search tree above that limit or when a direct scan could exceed
+// the box test limit for a single lane.
 fn wants_tree(faces:u32) -> bool {
     let per_lane=(faces+WORKGROUP_SIZE-1u)/WORKGROUP_SIZE;
     return faces>DIRECT_FACES || per_lane*faces>BOX_TESTS;
@@ -310,8 +310,8 @@ fn face_tree(t:Indices,p:Points,s:Slot,words:EditWords,plan:BoxTree,ctx:Workgrou
     return tree;
 }
 
-// Uses up one test of a lane's allowance, for boxes (kind 0) or triangles
-// (kind 1). Returns false and reports WORK_LIMIT if none is left.
+// Count one box test (0) or triangle test (1) for this lane.
+// If the lane has no tests of that kind left, report WORK_LIMIT and return false.
 fn spend(budget:ptr<function,vec2u>,kind:u32,flag:u32) -> bool {
     if (*budget)[kind]==0u { uncertain(flag,WORK_LIMIT); return false; }
     (*budget)[kind]--;
@@ -322,15 +322,14 @@ fn contact(a:SourceTriangle,b:SourceTriangle,u:vec3u,v:vec3u,i:u32,j:u32) {
     let relation=triangle_contact(a,b,u,v,true);
     if relation==UNRESOLVED { uncertain(SELF_INTERSECTION,UNSUPPORTED); }
     else if relation!=DISJOINT && relation!=ADJACENT {
-        // Each face ID fits in 16 bits. Pack the smaller ID first so the
-        // minimum selects the same pair regardless of search order.
+        // Put the smaller face ID in the high 16 bits so the lowest pair
+        // wins regardless of which intersection we find first.
         fail(SELF_INTERSECTION,(min(i,j)<<16u)|max(i,j));
     }
 }
 
-// Check only later boxes that overlap this one so each candidate pair
-// gets one triangle test. An empty tree means every later face is tested
-// in turn, and a face's place is its ID.
+// Check this face against later faces only, so each pair counts once.
+// Triangles can touch only if their bounding boxes overlap.
 fn contacts(t:Indices,p:Points,s:Slot,words:EditWords,tree:BoxTree,place:u32,budget:ptr<function,vec2u>) {
     var i=place;
     if tree.count!=0u { i=box_tree_item(words,tree,place); }
@@ -339,7 +338,7 @@ fn contacts(t:Indices,p:Points,s:Slot,words:EditWords,tree:BoxTree,place:u32,bud
     if !supported(a) { return; }
     let box=triangle_bounds(a);
 
-    // Small meshes.
+    // Without a tree, faces are already in ID order.
     if tree.count==0u {
         for(var j=i+1u;j<s.faces;j++) {
             if !spend(budget,0u,SELF_INTERSECTION) { return; }
@@ -352,7 +351,7 @@ fn contacts(t:Indices,p:Points,s:Slot,words:EditWords,tree:BoxTree,place:u32,bud
         return;
     }
 
-    // Large meshes.
+    // Search later positions in the tree, where face IDs may be out of order.
     var search=box_tree_search_after(tree,place);
     while !search.done {
         if !spend(budget,0u,SELF_INTERSECTION) { return; }
@@ -374,7 +373,7 @@ fn direction(t:Indices,p:Points,s:Slot,words:EditWords,tree:BoxTree,i:u32,budget
     var parity=0u;
     let ray=axis_box(a.a,axis);
     if tree.count==0u {
-        // Small meshes. Every face is supported once the required checks pass.
+        // Earlier checks confirmed that we can test every face against the ray.
         for(var j=0u;j<s.faces;j++) {
             if j==i { continue; }
             if !spend(budget,0u,ORIENTATION) { return; }
@@ -386,7 +385,7 @@ fn direction(t:Indices,p:Points,s:Slot,words:EditWords,tree:BoxTree,i:u32,budget
             parity^=u32(above);
         }
     } else {
-        // Large meshes.
+        // Skip whole groups of faces whose boxes miss the ray.
         var search=box_tree_search(tree);
         while !search.done {
             if !spend(budget,0u,ORIENTATION) { return; }
