@@ -1,5 +1,5 @@
-// Builds small chunks with unusual limits, and chunks that must be refused. Each
-// workgroup takes one job. Most use two strips of 20 triangles, far apart.
+// Each workgroup tests one set of meshlet limits or invalid inputs. Most jobs
+// use two widely separated strips of 20 triangles each.
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::{SCRATCH_SIZE, scratch_acquire, scratch_release};
 import pecania::meshlets::build::{
@@ -25,14 +25,15 @@ const ROOM = 2000u;
 fn job_at(j: u32) -> ChunkJob {
     var job = ChunkJob(0u, 40u, 64u, 64u, 20u, 2.0, ROOM * j, 0u);
     switch j {
-        // One meshlet per strip, or a single one for both.
+        // Disabling distance splits or requiring more than 20 triangles keeps
+        // both strips together.
         case 1u: { job.split_distance = 0.0; }
         case 2u: { job.min_triangles = 21u; }
-        // One triangle per meshlet, and the fewest vertices.
+        // A one-triangle limit or a three-vertex limit isolates each triangle.
         case 3u: { job.max_triangles = 1u; job.min_triangles = 1u; }
         case 4u: { job.max_vertices = 3u; job.min_triangles = 1u; }
         case 5u: { job.triangles = 0u; }
-        // Mistakes in the limits.
+        // Jobs 6 through 12 each violate a size or distance limit.
         case 6u: { job.max_vertices = 2u; }
         case 7u: { job.max_vertices = 257u; }
         case 8u: { job.max_triangles = 257u; }
@@ -40,20 +41,23 @@ fn job_at(j: u32) -> ChunkJob {
         case 10u: { job.min_triangles = 65u; }
         case 11u: { job.split_distance = -1.0; }
         case 12u: { job.split_distance = bitcast<f32>(0x7f800000u + j - 12u); }
-        // A vertex that is out of range, not a number, or too large.
+        // Test an invalid vertex index, a NaN coordinate and an oversized
+        // coordinate.
         case 13u: { job.triangles = 41u; }
         case 14u: { job.first = 123u; job.triangles = 1u; }
         case 15u: { job.first = 126u; job.triangles = 1u; }
-        // Not enough room, or too many triangles.
+        // The index buffer or scratch space is too short, or the chunk exceeds
+        // its triangle limit.
         case 16u: { job.first = arrayLength(&indices) - 119u; }
         case 17u: { job.words = arrayLength(&words) - chunk_words(job) + 1u; }
         case 18u: { job.triangles = CHUNK_TRIANGLES + 1u; }
-        // The largest limits.
+        // A meshlet can hold up to 256 vertices and 256 triangles.
         case 19u: { job.max_vertices = 256u; job.max_triangles = 256u; job.min_triangles = 256u; }
         case 20u: { job = ChunkJob(129u, 4u, 4u, 4u, 1u, 0.0, ROOM * j, 0u); }
         case 21u: { job = ChunkJob(141u, 2u, 6u, 2u, 1u, 2.0, ROOM * j, 0u); }
-        // The strips are 100 apart. With triangles of area 0.5, the usual radius
-        // of 64 triangles is sqrt(32) / 2, so these limits are about 91 and 110.
+        // Each triangle has area 0.5, so the reference radius for 64 triangles
+        // is sqrt(32) / 2. Multipliers of 32 and 39 give distances of about 91
+        // and 110, on opposite sides of the 100-unit gap.
         case 22u: { job.split_distance = 32.0; }
         case 23u: { job.split_distance = 39.0; }
         default: { }
@@ -62,18 +66,19 @@ fn job_at(j: u32) -> ChunkJob {
 }
 
 fn expected(j: u32) -> vec4u {
-    // Each strip has 22 vertices.
+    // The two strips use 22 distinct vertices each, for 44 in total.
     switch j {
         case 0u, 22u: { return vec4u(CHUNK_DONE, 2u, 44u, 40u); }
         case 1u, 2u, 19u, 23u: { return vec4u(CHUNK_DONE, 1u, 44u, 40u); }
-        // One triangle per meshlet needs three vertices each.
+        // Storing three vertices separately for each of 40 triangles takes 120
+        // entries.
         case 3u, 4u: { return vec4u(CHUNK_DONE, 40u, 120u, 40u); }
         case 5u: { return vec4u(CHUNK_DONE, 0u, 0u, 0u); }
         case 16u, 17u, 18u: { return vec4u(CHUNK_RESOURCE, 0u, 0u, 0u); }
-        // After the first triangle, the closest neighbor adds two vertices and
-        // does not fit. The next choice adds one and does.
+        // Only one vertex slot remains after the first triangle. The nearest
+        // neighbor needs two slots, but the next candidate fits.
         case 20u: { return vec4u(CHUNK_DONE, 3u, 10u, 4u); }
-        // Two triangles without area still count as distant from each other.
+        // The two triangles have zero area but are far enough apart to split.
         case 21u: { return vec4u(CHUNK_DONE, 2u, 2u, 2u); }
         default: { return vec4u(CHUNK_BAD_INPUT, 0u, 0u, 0u); }
     }
@@ -84,7 +89,7 @@ fn prepare(ctx: WorkgroupContext) {
     for (var v = 0u; v < 44u; v++) {
         points_out[v] = vec4f(f32(v % 22u / 2u), f32(v % 2u), f32(v / 22u) * 100.0, 0.0);
     }
-    // Tint refuses a constant that is not a number.
+    // Construct NaN at runtime because Tint rejects NaN constants.
     var not_a_number = 0x7fc00000u;
     points_out[44] = vec4f(0, bitcast<f32>(not_a_number), 0, 1);
     points_out[45] = vec4f(0, 2147483648.0, 0, 1);
@@ -150,7 +155,7 @@ fn test_a_build_can_continue_in_a_later_dispatch(@builtin(workgroup_id) group: v
 fn test_limits_and_refusals(@builtin(workgroup_id) group: vec3u) -> vec4u {
     let r = reports[group.x];
     let found = vec4u(r.status, r.meshlets, r.vertices, r.triangles);
-    // Mark a mismatch, so that a report of zeros cannot pass.
+    // Record mismatches explicitly so an unwritten, all-zero report fails.
     return select(found + vec4u(1000u, 0u, 0u, 0u), vec4u(), all(found == expected(group.x)));
 }
 
@@ -158,8 +163,8 @@ fn advance_half(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     advance_chunk(&jobs, &words, &reports, 22u + group.x, 20u, ctx);
 }
 
-// The second dispatch starts at the gap between the strips, so whether to split
-// there depends on the radius that the first one saved.
+// The second dispatch begins at the gap between strips. It needs the radius
+// saved by the first dispatch to decide whether to split there.
 @buffer(points_out, 216u, 0u)
 @buffer_view(points, points_out)
 @buffer(jobs_out, 192u, 0u)
@@ -177,8 +182,8 @@ fn test_the_usual_radius_is_kept_between_dispatches() -> vec2u {
     return vec2u(reports[22].meshlets, reports[23].meshlets);
 }
 
-// Job 13 has an index that is out of range. Without scratch the check cannot
-// finish, so the job must stop before it uses that index.
+// Job 13 contains an out-of-range index. Without scratch space to validate it,
+// the job must stop before reading the referenced vertex.
 @buffer(points_out, 216u, 0u)
 @buffer_view(points, points_out)
 @buffer(jobs_out, 192u, 0u)
@@ -196,8 +201,9 @@ fn test_no_scratch_is_reported(ctx: WorkgroupContext) -> vec3u {
     return vec3u(u32(reports[13].status == CHUNK_RESOURCE), words[base + ctx.index], words[base + 500u + ctx.index]);
 }
 
-// The output has just enough room for the first job when it starts at the
-// beginning of every list. Each workgroup moves one of the starts.
+// The first job fits exactly when all output lists start at zero. Each
+// workgroup shifts one list to test that its capacity check includes the
+// offset.
 fn copy(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let first = vec3u(vec3u(group.x) == vec3u(0u, 1u, 2u));
     copy_chunk(&jobs, &words, &reports, 0u, first, &meshlets, &vertices, &triangles, ctx);
@@ -226,7 +232,7 @@ fn test_a_result_that_does_not_fit_is_not_copied(ctx: WorkgroupContext) -> vec4u
 
 @expects(vec4u(1, 128, 255, 4))
 fn test_packed_triangle_and_meshlet_bound() -> vec4u {
-    // Ten triangles can already use 30 vertices.
+    // Ten triangles with no shared corners need 30 vertex entries.
     let job = ChunkJob(0u, 40u, 30u, 64u, 42u, 2.0, 0u, 0u);
     return vec4u(unpack_triangle(0xabff8001u), chunk_meshlet_bound(job));
 }

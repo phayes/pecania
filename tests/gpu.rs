@@ -681,8 +681,8 @@ fn weld_compares_full_keys_and_refuses_probe_exhaustion() {
     assert!(data[8..].iter().copied().eq(0..64));
 }
 
-// A flat 10 by 10 square needs only two triangles. The second job has an index
-// out of range and must stay as it was.
+// Two triangles can cover the entire 10 by 10 grid using just its four corners.
+// An out-of-range index in the second job should leave that job's data intact.
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn simplify_a_flat_square_beside_a_refused_job() {
@@ -751,14 +751,16 @@ fn simplify_a_flat_square_beside_a_refused_job() {
     assert_eq!(data[600..], bad);
 }
 
-// Every edit inside a flat grid costs the same, so the edits wait for each other
-// in chains of more than a hundred. One round must still remove many triangles.
+// Equal costs inside the flat grid make more than 100 edits depend on one
+// another in sequence. Even with these long chains, the first round should
+// remove thousands of triangles.
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn simplify_a_large_flat_grid_in_few_rounds() {
     use pecania::workgroup::SimplificationStop;
 
-    // The grid starts with 131,072 triangles.
+    // Each of the 256 × 256 cells contributes two triangles, for 131,072 in
+    // all.
     let (stop, triangles) = simplify_grid(256, 256, |_| 0., 65_536, 1);
     assert_eq!(stop, SimplificationStop::Budget);
     assert!(triangles < 110_000, "{triangles} triangles left");
@@ -767,20 +769,20 @@ fn simplify_a_large_flat_grid_in_few_rounds() {
     assert!(triangles <= 65_536, "{triangles} triangles left");
 }
 
-// The folds of this strip get taller along its length, so each edit costs more than
-// the one before it, and almost all edits wait in a single chain. One round must
-// settle the whole chain, not only its start.
+// Each successive fold is taller and costs more to simplify. Almost every edit
+// depends on the previous one, so a single round needs to resolve the full
+// sequence to make enough progress.
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn simplify_a_folded_strip_in_one_round() {
     let fold = |x: u32| (0.1 + 0.001 * x as f32) * if x.is_multiple_of(2) { 1. } else { -1. };
-    // The strip starts with 1,024 triangles.
+    // The 512 cells contain 1,024 triangles before simplification.
     let (_, triangles) = simplify_grid(512, 1, fold, 1, 1);
     assert!(triangles < 800, "{triangles} triangles left");
 }
 
-// Simplifies a grid whose height at each x is `lift(x)`. Returns why the job
-// stopped and how many triangles are left.
+// Sets the grid height to `lift(x)` in each column and simplifies the grid.
+// Returns the stopping reason and the remaining triangle count.
 fn simplify_grid(
     width: u32,
     height: u32,

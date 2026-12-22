@@ -10,7 +10,7 @@ small steps.
 
 Assign one meshlet per lane. Measure it with [`encoded_bytes`] before calling
 [`encode_meshlet`]. Restore it with
-[`decode_meshlet`](package::meshlets::decode::decode_meshlet).
+`decode_meshlet` from `meshlets::decode`.
 
 ## Functions
 

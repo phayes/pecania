@@ -4,7 +4,7 @@
 //!
 //! Assign one meshlet per lane. Measure it with [`encoded_bytes`] before calling
 //! [`encode_meshlet`]. Restore it with
-//! [`decode_meshlet`](package::meshlets::decode::decode_meshlet).
+//! `decode_meshlet` from `meshlets::decode`.
 
 // Provenance: ported from meshopt_encodeMeshlet in meshoptimizer's
 // src/meshletcodec.cpp, MIT. See THIRD_PARTY_NOTICES. The bytes are identical.

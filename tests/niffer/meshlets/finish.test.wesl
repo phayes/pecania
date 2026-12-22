@@ -1,5 +1,5 @@
-// Orders and measures meshlets that meshoptimizer built, and compares the result
-// with what it does. The fixture README describes the packing.
+// Checks triangle order and bounds against meshoptimizer's results for the same
+// meshlets. See tests/fixtures/README.md for the data layout.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import pecania::meshlets::bounds::{MeshletBounds, meshlet_bounds, faces_away};
 import pecania::meshlets::layout::{Meshlet, unpack_triangle};
@@ -28,7 +28,8 @@ fn load(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     for (var i = ctx.index; i < row.w; i += WORKGROUP_SIZE) { triangles[row.z+i] = before_triangles[row.z+i]; }
 }
 
-// The bounds can depend on the order, and meshoptimizer measured last.
+// Triangle order can affect the bounds, so measure after reordering as
+// meshoptimizer does.
 fn load_ordered(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     let row = rows[group.x];
     for (var i = ctx.index; i < row.y; i += WORKGROUP_SIZE) { vertices[row.x+i] = after_vertices[row.x+i]; }
@@ -41,7 +42,7 @@ fn load_points(ctx: WorkgroupContext) {
     }
 }
 
-// One lane takes the meshlet.
+// A single lane processes this meshlet.
 fn optimize(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     if ctx.index == 0u { optimize_meshlet(&vertices,&triangles,meshlet(group.x)); }
 }
@@ -96,7 +97,8 @@ fn test_bounds_match_meshoptimizer(ctx: WorkgroupContext, @builtin(workgroup_id)
     let cone = expected[group.x][1];
     var fault = 0u;
 
-    // The sphere and box hold every vertex, and the box touches one on each side.
+    // Both bounds must enclose all vertices. Each face of the box must touch at
+    // least one vertex.
     var touching = array<vec3<bool>,2>();
     for (var i = 0u; i < m.vertex_count; i++) {
         let p = corner(m,i);
@@ -107,14 +109,14 @@ fn test_bounds_match_meshoptimizer(ctx: WorkgroupContext, @builtin(workgroup_id)
     if !all(touching[0]) || !all(touching[1]) { fault |= NOT_TIGHT; }
     if b.sphere.w > 1.01*sphere.w { fault |= LARGE; }
 
-    // meshoptimizer also gives a zero direction and a cutoff of 1 for a cone that
-    // is too wide. Wide cones on symmetric surfaces have several equally good
-    // directions, so only compare the direction of the others.
+    // A cutoff of 1 and a zero direction mark a cone too wide to rule out
+    // visibility. Symmetric surfaces can have several equally valid directions
+    // for wide cones, so compare directions only for narrower cones.
     if cone.w < 0.95 && distance(b.cone.xyz,cone.xyz) > 0.01 { fault |= WRONG_AXIS; }
     if abs(b.cone.w-cone.w) > 0.01 { fault |= WRONG_CUTOFF; }
 
-    // Look from many places. A meshlet must not be hidden while a camera sees the
-    // front of any triangle.
+    // Keep the meshlet visible from every camera that sees the front of even
+    // one triangle.
     var hidden = 0u;
     for (var e = 0u; e < 128u; e++) {
         let turn = 2.3999632*f32(e);
@@ -135,35 +137,36 @@ fn test_bounds_match_meshoptimizer(ctx: WorkgroupContext, @builtin(workgroup_id)
     return vec3f(f32(fault),b.sphere.w/sphere.w,b.cone.w-cone.w);
 }
 
-// Small meshlets that rounding could spoil. Each has its vertices and triangles
-// at the start of the lists.
+// These meshlets stress rounding near the limits of floating-point precision.
+// Each starts at offset zero in both lists.
 fn load_small(@builtin(workgroup_id) group: vec3u, ctx: WorkgroupContext) {
     if ctx.index != 0u { return; }
     let tiny = 8.271806125530277e-25;
     let thin = 1.4901161193847656e-8;
     let steps = array(
-        // Squares of these lengths are too small for a float.
+        // Squaring these lengths underflows in single precision.
         vec3f(0,0,0), vec3f(tiny,0,0), vec3f(0,tiny,0), vec3f(tiny,tiny,0),
-        // Rounding hides that the first triangle faces down. The second faces up.
+        // The triangles face down and up respectively. Rounding can hide the
+        // first triangle's orientation.
         vec3f(1,1,0), vec3f(0,0,0), vec3f(0,thin,0), vec3f(1,0,0),
-        // Rounding turns the normal of this sliver by about 70 degrees.
+        // Rounding can rotate this thin triangle's normal by about 70 degrees.
         vec3f(0,0,0), vec3f(1,0.9998779296875,0), vec3f(0.9998779296875,0.999755859375,3.725290298461914e-9), vec3f(0,0,0),
-        // Rounding could turn the normal of this one by a few degrees.
+        // This wider triangle's normal can still shift by a few degrees.
         vec3f(0,0,0), vec3f(1,0,0), vec3f(0.5,1e-5,0),
-        // The differences in z are so small that a GPU may round them to zero,
-        // which turns the normal by 35 degrees.
+        // A GPU may round the tiny differences in z to zero, rotating the
+        // normal by 35 degrees.
         vec3f(3e-38,3e-38,3e-38), vec3f(5e-38,3e-38,4e-38), vec3f(3e-38,5e-38,4e-38),
-        // Two triangles that face +z and +x, at the scale of the first square.
+        // At the tiny square's scale, one triangle faces +z and the other +x.
         vec3f(0,0,0), vec3f(tiny,0,0), vec3f(0,tiny,0), vec3f(0,0,tiny),
-        // The first triangle faces up. The second one faces down, and its second
-        // corner is replaced below.
+        // The triangles face up and down respectively. The setup below replaces
+        // the second corner of the downward-facing triangle.
         vec3f(0,0,0), vec3f(1,0,0), vec3f(0,1,0), vec3f(0,0,0), vec3f(0,0,0), vec3f(0,-1,0),
     );
     for (var i = 0u; i < 28u; i++) {
         points_out[i] = vec4f(steps[i],0.0);
         vertices[i] = i;
     }
-    // 2^-130, which a GPU may treat as equal to zero.
+    // The GPU may round this value (2^-130) to zero.
     points_out[26].x = bitcast<f32>(0x00080000u + ctx.index);
     triangles[0] = 0x020100u;
     triangles[1] = 0x010203u;
@@ -185,7 +188,8 @@ fn load_small(@builtin(workgroup_id) group: vec3u, ctx: WorkgroupContext) {
 @expects(vec4<bool>(true))
 fn test_rounding_cannot_hide_a_small_meshlet(ctx: WorkgroupContext) -> vec4<bool> {
     let tiny = meshlet_bounds(&points,&vertices,&triangles,Meshlet(0u,4u,0u,2u,0u,0u));
-    // Scale by 2^80, which is exact, before measuring.
+    // Multiplying by 2^80 preserves the values exactly at a larger scale for
+    // measurement.
     let scale = 1.2089258196146292e24;
     var inside = tiny.sphere.w*scale < 0.8;
     for (var i = 0u; i < 4u; i++) {
@@ -195,13 +199,14 @@ fn test_rounding_cannot_hide_a_small_meshlet(ctx: WorkgroupContext) -> vec4<bool
     let sliver = meshlet_bounds(&points,&vertices,&triangles,Meshlet(8u,3u,4u,1u,0u,0u));
     let thin = meshlet_bounds(&points,&vertices,&triangles,Meshlet(12u,3u,4u,1u,0u,0u));
     let smallest = meshlet_bounds(&points,&vertices,&triangles,Meshlet(15u,3u,5u,1u,0u,0u));
-    // A flat square of ordinary shape is still hidden from behind when it is tiny.
+    // A camera behind the flat square should still see no front faces at this
+    // scale.
     let behind = faces_away(tiny,vec3f(0,0,-10)) && !faces_away(tiny,vec3f(0,0,10));
-    // This camera sees the front of the triangle that faces +x. The square of its
-    // distance is too small for a float.
+    // This camera faces the front of the +x triangle even though the squared
+    // distance underflows in single precision.
     let pair = meshlet_bounds(&points,&vertices,&triangles,Meshlet(18u,4u,6u,2u,0u,0u));
     let near = pair.cone.w < 0.9 && !faces_away(pair,vec3f(2,0,-6)/scale);
-    // This camera sees the front of the triangle with two almost equal corners.
+    // The triangle with two nearly coincident corners faces this camera.
     let needle = meshlet_bounds(&points,&vertices,&triangles,Meshlet(22u,6u,8u,2u,0u,0u));
     let kept = !faces_away(needle,vec3f(0,0,-100));
     return vec4<bool>(

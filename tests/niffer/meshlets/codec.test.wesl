@@ -1,5 +1,6 @@
-// Compares encoded meshlets with the bytes that meshoptimizer writes, and decodes
-// them again. The fixture README describes the packing. One lane takes one meshlet.
+// Each lane encodes one meshlet and checks its bytes against meshoptimizer's
+// output. The decoder also reads the reference bytes directly. See
+// tests/fixtures/README.md for the layout.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import pecania::meshlets::layout::{Meshlet, unpack_triangle};
@@ -37,8 +38,8 @@ fn encode(ctx: WorkgroupContext) {
     }
 }
 
-// The number of meshlets, how many of them report a wrong size, and how many words
-// of the stream are wrong.
+// Report the total meshlet count, the number with incorrect sizes and the
+// number of mismatched words in the encoded data.
 @buffer(rows, fixture(codec.rows))
 @buffer(vertices, fixture(codec.vertices))
 @buffer(triangles, fixture(codec.triangles))
@@ -59,7 +60,8 @@ fn test_encoded_bytes_match_meshoptimizer(ctx: WorkgroupContext) -> vec3u {
     return vec3u(arrayLength(&rows), reduce_sum_u32(wrong.x, ctx), reduce_sum_u32(wrong.y, ctx));
 }
 
-// Reads meshoptimizer's bytes, so a mistake that the encoder shares still shows.
+// Using meshoptimizer's bytes exposes errors that a matching encoder bug could
+// hide.
 fn decode(ctx: WorkgroupContext) {
     for (var m = ctx.index; m < arrayLength(&rows); m += WORKGROUP_SIZE) {
         let ok = decode_meshlet(encoded_at(m), &expected, &lists, rows[m][0], &packed, rows[m][2]);
@@ -86,8 +88,9 @@ fn test_decoding_restores_the_meshlets(ctx: WorkgroupContext) -> vec3u {
     return vec3u(reduce_sum_u32(wrong.x, ctx), reduce_sum_u32(wrong.y, ctx), reduce_sum_u32(wrong.z, ctx));
 }
 
-// One triangle with vertices 5, 6 and 7 in 17 bytes, starting at word 1: the first
-// step, a gap of 14, the control byte and the triangle code. The rest is ones.
+// Starting at word 1, vertices 5, 6 and 7 form one triangle in 17 bytes. The
+// first vertex step takes one byte, followed by 14 padding bytes, a control
+// byte and a triangle code. Unused bits after the stream are set to one.
 fn fill_small(ctx: WorkgroupContext) {
     if ctx.index != 0u { return; }
     small_out[0] = 4294967295u;
@@ -96,13 +99,14 @@ fn fill_small(ctx: WorkgroupContext) {
     small_out[3] = 0u;
     small_out[4] = 1u << 24u;
     small_out[5] = 4294967052u;
-    // The same bytes, but with something in the unused half of the last one.
+    // Corrupt the copy by setting a bit in the unused half of the final byte.
     for (var i = 1u; i < 5u; i++) { small_out[i + 5u] = small_out[i]; }
     small_out[10] = 28u;
 }
 
-// Zeros are valid for every count: steps without bytes, and triangles that repeat an
-// edge. Only the counts can be wrong here.
+// An all-zero stream encodes vertex steps with no extra bytes and triangles
+// that reuse an edge. This isolates the count limits of 256 vertices and 256
+// triangles.
 @buffer(small_out, 40u, 0u)
 @buffer_view(small, small_out)
 @buffer(lists, 300u, 99u)
@@ -122,7 +126,8 @@ fn try_small(encoded: EncodedMeshlet, first_vertex: u32, first_triangle: u32) ->
     return u32(decode_meshlet(encoded, &small, &lists, first_vertex, &packed, first_triangle));
 }
 
-// The correct description comes last, to show that the others do no damage.
+// Decode a valid meshlet last to check that earlier failures leave the decoder
+// usable.
 @buffer(small_out, 11u, 0u)
 @buffer_view(small, small_out)
 @buffer(lists, 4u, 99u)
@@ -133,7 +138,7 @@ fn try_small(encoded: EncodedMeshlet, first_vertex: u32, first_triangle: u32) ->
 fn test_a_wrong_description_is_refused(ctx: WorkgroupContext) -> vec4u {
     if ctx.index != 0u { return vec4u(0u, 1u, 0u, 0u); }
     var accepted = 0u;
-    // Counts and ranges that cannot be right write nothing.
+    // Invalid sizes and buffer ranges must leave the output untouched.
     accepted |= try_small(EncodedMeshlet(7u, 17u, 3u, 1u), 0u, 0u);
     accepted |= try_small(EncodedMeshlet(4294967295u, 17u, 3u, 1u), 0u, 0u) << 1u;
     accepted |= try_small(EncodedMeshlet(1u, 4294967295u, 3u, 1u), 0u, 0u) << 2u;
@@ -141,9 +146,10 @@ fn test_a_wrong_description_is_refused(ctx: WorkgroupContext) -> vec4u {
     accepted |= try_small(EncodedMeshlet(1u, 17u, 3u, 1u), 2u, 0u) << 4u;
     accepted |= try_small(EncodedMeshlet(1u, 17u, 3u, 1u), 0u, 1u) << 5u;
     let written = u32(lists[0] != 99u || lists[2] != 99u || packed[0] != 99u);
-    // One byte too few or too many, then the unused half byte.
+    // Reject lengths of 16 and 18 bytes and a nonzero padding bit in the
+    // 17-byte copy.
     accepted |= try_small(EncodedMeshlet(1u, 16u, 3u, 1u), 0u, 0u) << 6u;
-    // This one asked for a corner after the end, which reads as zero.
+    // The missing corner in the 16-byte stream should read as zero.
     let beyond = packed[0] >> 16u;
     accepted |= try_small(EncodedMeshlet(1u, 18u, 3u, 1u), 0u, 0u) << 7u;
     accepted |= try_small(EncodedMeshlet(6u, 17u, 3u, 1u), 0u, 0u) << 8u;

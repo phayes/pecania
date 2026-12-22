@@ -33,10 +33,9 @@ public fn gradient_quadric(gradient: vec4f, weight: f32) -> Quadric {
     return plane_quadric(gradient.xyz, gradient.w, weight);
 }
 
-/// Returns the correction to
-/// [`quadric_sum`](package::simplification::quadric::quadric_sum) for one proposed
-/// attribute `value` at `point`. Pass the sum of weighted gradients for that attribute
-/// and the sum of the triangle weights.
+/// Returns the correction to `quadric_sum` from `simplification::quadric` for one
+/// proposed attribute `value` at `point`. Pass the sum of weighted gradients for that
+/// attribute and the sum of the triangle weights.
 public fn attribute_term(gradients: vec4f, weight: f32, point: vec3f, value: f32) -> f32 {
     return value * (value * weight - 2.0 * (dot(gradients.xyz, point) + gradients.w));
 }

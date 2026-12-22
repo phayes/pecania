@@ -1,5 +1,5 @@
-// Gives one square to many jobs, most of them with one mistake. Each workgroup
-// takes one job.
+// Each workgroup starts with the same square. Most jobs introduce a single
+// fault to check which inputs the simplifier rejects.
 import workgroup::context::WorkgroupContext;
 import pecania::simplification::simplify::{
     SimplifyJob, SimplifyReport, simplify_words, simplify_claims, begin_simplify, advance_simplify,
@@ -30,7 +30,8 @@ fn expected(job: u32) -> u32 {
     return SIMPLIFY_RESOURCE;
 }
 
-// The last index of the square, changed for the jobs with a bad vertex.
+// Jobs 1–3 replace the final corner with a vertex that has an invalid
+// coordinate or index.
 fn corner(job: u32, c: u32) -> u32 {
     if c == 5u && job >= 1u && job <= 3u { return 3u + job; }
     return SQUARE[c];
@@ -42,7 +43,7 @@ fn prepare(ctx: WorkgroupContext) {
     points_out[1] = vec4f(1, 0, 0, 1);
     points_out[2] = vec4f(1, 1, 0, 1);
     points_out[3] = vec4f(0, 1, 0, 1);
-    // Tint refuses a constant that is not a number.
+    // Build NaN at runtime because Tint rejects NaN constants.
     var not_a_number = 0x7fc00000u;
     points_out[4] = vec4f(0, bitcast<f32>(not_a_number), 0, 1);
     points_out[5] = vec4f(0, 2147483648.0, 0, 1);
@@ -62,8 +63,8 @@ fn prepare(ctx: WorkgroupContext) {
         if j == 11u { job.vertices = 7u; }
         if j == 12u { job.corners = 0u; job.vertices = 0u; }
         if j == 13u { job.attributes = SIMPLIFY_ATTRIBUTES + 1u; }
-        // Job 14 has a weight that is not a number. Job 15 needs eight values, one
-        // more than there are.
+        // Job 14 uses a NaN weight. Job 15 needs two values for each of four
+        // vertices, but the buffer holds only seven.
         if j >= 14u { job.attributes = j - 13u; }
         if j == 14u { job.weights[0] = bitcast<f32>(0x7fc00000u + j - 14u); }
         jobs_out[j] = job;
@@ -74,7 +75,7 @@ fn begin(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     begin_simplify(&jobs, &points, &tags, &values, &indices, &words, &claims, &reports, group.x, ctx);
 }
 
-// Vertex 6 is out of range for job 3.
+// Job 3 references vertex 6 in a buffer indexed from 0 to 5.
 @buffer(points_out, 24u, 0u)
 @buffer_view(points, points_out)
 @buffer(tags_out, 12u, 0u)

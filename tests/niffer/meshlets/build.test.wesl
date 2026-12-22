@@ -1,5 +1,5 @@
-// Splits meshoptimizer's test surfaces into meshlets. Each workgroup takes one
-// surface as one chunk. The fixture README describes the packing.
+// Each workgroup divides one test surface into small batches of triangles
+// called meshlets. See tests/fixtures/README.md for the input layout.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import pecania::meshlets::build::{
     ChunkJob, ChunkReport, chunk_words, chunk_meshlet_bound, begin_chunk, advance_chunk, copy_chunk, CHUNK_DONE,
@@ -49,7 +49,7 @@ fn advance(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     advance_chunk(&jobs,&words,&reports,group.x,400u,ctx);
 }
 
-// Leave room for the most that every earlier chunk could need.
+// Reserve enough space for earlier chunks even if each uses its full allowance.
 fn first_meshlet(c: u32) -> u32 {
     var total = 0u;
     for (var i = 0u; i < c; i++) { total += chunk_meshlet_bound(job(i)); }
@@ -67,7 +67,7 @@ const BAD_LIST = 4u;
 const LOST = 8u;
 const TOO_MANY = 16u;
 
-// Level 0 of the reference tool's `geometry` command.
+// The reference tool's `geometry` command supplies the finest level (level 0).
 fn reference_meshlets(c: u32) -> u32 {
     return array(2u,5u,6u,8u,4u,5u,1u,2u,1u,2u,1u)[c];
 }
@@ -102,10 +102,10 @@ fn test_every_triangle_is_in_one_valid_meshlet(ctx: WorkgroupContext, @builtin(w
     var next = vec2u(row[2],row[2]/3u);
     for (var m = 0u; m < r.meshlets; m++) {
         let meshlet = meshlets[base+m];
-        // Meshlets follow each other without gaps.
+        // Each meshlet starts where the previous one ends.
         if any(vec2u(meshlet.first_vertex,meshlet.first_triangle) != next) { fault |= BAD_LIST; }
         next += vec2u(meshlet.vertex_count,meshlet.triangle_count);
-        // No meshlet has a group yet.
+        // Group assignment happens after construction.
         if meshlet.group != 0xffffffffu || meshlet.source != 0xffffffffu { fault |= BAD_LIST; }
         if meshlet.triangle_count == 0u || meshlet.triangle_count > 128u || meshlet.vertex_count > 128u { fault |= BAD_SIZE; }
         for (var i = ctx.index; i < meshlet.vertex_count; i += WORKGROUP_SIZE) {
@@ -115,7 +115,8 @@ fn test_every_triangle_is_in_one_valid_meshlet(ctx: WorkgroupContext, @builtin(w
     }
     if next.y*3u != row[2]+row[3] { fault |= BAD_LIST; }
 
-    // As many copies of each input triangle come out as went in.
+    // Each triangle must appear as often as it did in the input, including
+    // duplicates.
     for (var f = ctx.index; 3u*f < row[3]; f += WORKGROUP_SIZE) {
         let at = row[2] + 3u*f;
         let wanted = vec3u(indices[at],indices[at+1u],indices[at+2u]);

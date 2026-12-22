@@ -1,9 +1,10 @@
-// The rule that decides which meshlets of a hierarchy to draw.
+// Checks which level of detail to draw for a given error limit in pixels.
 import pecania::meshlets::select::{NO_ERROR, draws, seen_error, view_scale};
 
 @group(1) @binding(0) var<storage,read_write> spheres: array<vec4f>;
 
-// An image 1,080 pixels high with a field of view of 90 degrees.
+// At a 90-degree vertical field of view, one unit at distance one spans half
+// the image height, or 540 pixels.
 @expects(540.0)
 fn test_view_scale_is_the_size_in_pixels_at_distance_one() -> f32 {
     return view_scale(1080.0, 1.0);
@@ -15,9 +16,9 @@ fn prepare(@builtin(local_invocation_index) lane: u32) {
 
 fn near(a: f32, b: f32) -> u32 { return u32(abs(a - b) <= 1e-4 * b); }
 
-// The center is 14 away from the first camera, so the closest point is 12 away. An
-// error of 0.24 then covers 0.02 of the scale. The other camera is inside the
-// sphere, where only the distance to the near plane counts.
+// The nearest point is 14 - 2 = 12 units away, so the error spans 0.24 × 540 /
+// 12 = 10.8 pixels. Inside the sphere the near plane sets the distance to 0.1,
+// giving 1,296 pixels.
 @buffer(spheres, 4u, 0u)
 @setup(prepare)
 @expects(vec3u(1u))
@@ -29,8 +30,9 @@ fn test_an_error_is_seen_at_the_closest_point_of_its_sphere() -> vec3u {
     );
 }
 
-// The largest error stays above any threshold from far away, and stays finite from
-// inside the sphere, where dividing it by a small distance would overflow.
+// The last group's maximum error must exceed even the distant camera's
+// threshold. Inside the sphere the result should saturate at 1e30 to avoid
+// overflow.
 @buffer(spheres, 4u, 0u)
 @setup(prepare)
 @expects(vec3u(1u))
@@ -40,8 +42,8 @@ fn test_the_last_group_is_always_too_coarse() -> vec3u {
     return vec3u(u32(draws(NO_ERROR, far, 1.0)), u32(draws(1.0, far, 1e24)), u32(close == 1e30));
 }
 
-// Exactly one of two versions is drawn at every threshold, also when it equals the
-// error of the group.
+// A limit of 0.5 exactly matches the group error and selects the coarse version
+// (2). Smaller limits select only the fine version (1).
 @expects(vec4u(2u, 1u, 2u, 1u))
 fn test_one_version_is_drawn_at_every_threshold() -> vec4u {
     let thresholds = vec4f(0.5, 0.25, 0.75, 0.0);

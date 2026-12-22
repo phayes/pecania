@@ -1,4 +1,5 @@
-// Very small surfaces, and small details in a large one.
+// Checks that simplification preserves tiny surfaces and fine details beside
+// larger triangles.
 import workgroup::context::WorkgroupContext;
 import pecania::simplification::simplify::{
     SimplifyJob, SimplifyReport, begin_simplify, advance_simplify, finish_simplify, VERTEX_LOCKED,
@@ -23,8 +24,8 @@ fn begin(ctx: WorkgroupContext) {
     begin_simplify(&jobs, &points, &tags, &values, &indices, &words, &claims, &reports, 0u, ctx);
 }
 
-// The number of triangles left once no edit is allowed, or 100 for another end.
-// Call it after `begin`.
+// After `begin`, return the triangle count if no legal edit remains. Return 100
+// to flag any other stopping reason.
 fn triangles_left(ctx: WorkgroupContext) -> u32 {
     advance_simplify(&jobs, &words, &claims, &reports, 0u, 4u, ctx);
     finish_simplify(&jobs, &indices, &words, &reports, 0u, ctx);
@@ -32,8 +33,8 @@ fn triangles_left(ctx: WorkgroupContext) -> u32 {
     return select(100u, r.triangles, r.status == SIMPLIFY_CONSTRAINED);
 }
 
-// Its own scale must not make a surface vanish. Removing any vertex of a square
-// loses area, so nothing may go without an error.
+// Removing any corner reduces the square's area. A zero error limit should
+// therefore preserve both triangles at every scale.
 fn square(size: f32) {
     let corners = array(vec4f(0, 0, 0, 1), vec4f(1, 0, 0, 1), vec4f(1, 1, 0, 1), vec4f(0, 1, 0, 1));
     let list = array(0u, 1u, 2u, 0u, 2u, 3u);
@@ -89,8 +90,8 @@ fn test_a_surface_too_small_to_scale_stays(ctx: WorkgroupContext) -> u32 {
     return triangles_left(ctx);
 }
 
-// A square, and a triangle whose vertices 0 and 4 share a position. It has no
-// area, so it must be gone before the first round.
+// Vertices 0 and 4 coincide, so the extra triangle has zero area. Only the
+// square's two triangles should enter the first round.
 fn joined(ctx: WorkgroupContext) {
     if ctx.index != 0u { return; }
     square(1.0);
@@ -120,9 +121,9 @@ fn test_a_triangle_between_copies_of_a_vertex_is_dropped() -> u32 {
     return reports[0].triangles;
 }
 
-// Vertex 0 can move to vertex 1 or 3. The first turns the other triangle over, and
-// the second is for the caller to choose. The two triangles are about a
-// hundred-thousandth of the size of the third one, which nothing can move.
+// Only vertex 0 can move. Moving it to vertex 1 flips the other triangle. The
+// caller places vertex 3 to test the alternative. The pair uses a scale of
+// 1/131072 relative to the fixed third triangle.
 fn small_pair(third: vec3f) {
     let e = 1.0 / 131072.0;
     points_out[0] = vec4f(0, e, 0, 1);
@@ -138,17 +139,20 @@ fn small_pair(third: vec3f) {
     jobs_out[0] = SimplifyJob(0u, 9u, 7u, 0u, 1e9, 0u, 0u, 0u, 0u, NO_WEIGHTS);
 }
 
-// The remaining triangle would turn by 83 degrees, past the limit of about 75.
+// Reject the move because it rotates the surviving triangle by 83 degrees,
+// beyond the roughly 75-degree limit.
 fn detail(ctx: WorkgroupContext) {
     if ctx.index == 0u { small_pair(vec3f(0, 1.0 / 128.0, 1.0 / 16.0)); }
 }
 
-// The remaining triangle would lie flat, but be thinner than rounding can resolve.
+// At a relative height of 1/128 the surviving triangle stays flat but is too
+// thin to distinguish reliably from zero area.
 fn sliver(ctx: WorkgroupContext) {
     if ctx.index == 0u { small_pair(vec3f(0, 1.0 / 128.0, 0)); }
 }
 
-// The same with a triangle that is thick enough to keep.
+// Raising the relative height to 1/16 makes the flat triangle thick enough to
+// keep.
 fn slat(ctx: WorkgroupContext) {
     if ctx.index == 0u { small_pair(vec3f(0, 1.0 / 16.0, 0)); }
 }

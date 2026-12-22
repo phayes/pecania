@@ -8,9 +8,10 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
-/// Default linear workgroup size for mesh operations. Publication uses one
-/// lane. Self-contact, solid orientation, Boolean split verification,
-/// simplification and meshlet building can use 128 or 256 lanes.
+/// Most mesh operations use 64 lanes per workgroup. Publication uses one lane.
+/// Devices that support larger workgroups can use 128 or 256 lanes for
+/// self-contact checks, solid orientation, Boolean split verification,
+/// simplification and meshlet construction.
 pub const DEFAULT_LANES: u32 = 64;
 
 type PipelineCell = Arc<OnceLock<Result<Pipeline, SetupError>>>;
@@ -38,8 +39,9 @@ impl Defaults {
         cell.get_or_init(|| Pipeline::new(&self.device, op, lanes))
             .clone()
     }
-    /// Returns the most lanes, 256, 128 or [`DEFAULT_LANES`], that do not exceed `wanted` and
-    /// let every kernel fit the device limits.
+    /// Tries 256 lanes, then 128. Returns the first size at or below `wanted`
+    /// that fits the device limits for every kernel. Falls back to
+    /// [`DEFAULT_LANES`] without checking that size.
     pub(super) fn lanes_up_to(&self, wanted: u32, kernels: &[Kernel]) -> u32 {
         let limits = self.device.limits();
         let supported = |lanes: u32| {
@@ -232,7 +234,8 @@ fn wide_workgroups_respect_the_device_limits() {
         ..Default::default()
     };
     assert_eq!(lanes(short), [64; 3]);
-    // The start kernel needs four words of workgroup memory per lane.
+    // SimplifyStart uses four 4-byte words per lane. Space for 200 lanes rules
+    // out 256 but allows 128.
     let small = wgpu::Limits {
         max_compute_workgroup_storage_size: 4 * 4 * 200,
         ..Default::default()

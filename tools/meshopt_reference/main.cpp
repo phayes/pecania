@@ -1,5 +1,5 @@
-// Records what meshoptimizer produces, for comparison with Pecania's port.
-// See README.md in this folder for how to build and run it.
+// Generates meshoptimizer results for comparison with Pecania. See README.md in
+// this directory for build and usage instructions.
 #include "meshes.h"
 
 #include "meshoptimizer.h"
@@ -19,7 +19,8 @@ namespace
 
 const float kNormalWeights[3] = {0.5f, 0.5f, 0.5f};
 
-// The hierarchy settings Pecania uses. Permissive mode only retries a stuck group.
+// Match Pecania's hierarchy settings. Retry a group in permissive mode only
+// when simplification stalls.
 clodConfig configuration()
 {
 	clodConfig config = clodDefaultConfig(128);
@@ -127,8 +128,8 @@ double totalArea(const Mesh& mesh, const std::vector<unsigned int>& tri)
 	return total;
 }
 
-// Largest distance from a vertex of the original surface to the simplified one.
-// Unlike the error meshoptimizer reports, this is a measured distance.
+// Measures the greatest distance from any original vertex to the simplified
+// surface. This gives an independent check on meshoptimizer's error estimate.
 double deviation(const Mesh& mesh, const std::vector<unsigned int>& tri)
 {
 	double worst = 0;
@@ -142,8 +143,8 @@ double deviation(const Mesh& mesh, const std::vector<unsigned int>& tri)
 	return worst;
 }
 
-// Total length of edges that separate two meshlets or end the surface. Each
-// counts once. Repeated triangles and triangles without area are left out.
+// Adds the lengths of meshlet boundaries and open surface edges, counting each
+// edge once. Duplicate and zero-area triangles do not contribute.
 double borderLength(const Mesh& mesh, const std::vector<const Cluster*>& clusters)
 {
 	std::vector<unsigned int> remap(mesh.vertices.size());
@@ -228,7 +229,8 @@ void statistics(const std::string& name, bool attributes)
 		    borderLength(mesh, surfaces), final, error);
 	}
 
-	// Count the triangles drawn when the same error is allowed everywhere.
+	// Apply one error limit across the whole surface and count the triangles
+	// selected for drawing.
 	for (float threshold : {0.0001f, 0.0003f, 0.001f, 0.003f, 0.01f, 0.03f, 0.1f})
 	{
 		size_t drawn = 0;
@@ -263,7 +265,7 @@ void writeFixture(const std::string& path, const std::vector<std::pair<const cha
 		fail("Cannot write " + path);
 }
 
-// Different orders of the same triangles tried for each fixture case.
+// Number of triangle orders to test for each input mesh.
 const int kOrders = 100;
 
 struct Range
@@ -277,16 +279,18 @@ struct Range
 	}
 };
 
-// How much meshoptimizer's results vary when only the triangle order changes.
+// Records the range of each measurement across different triangle orders.
 struct Spread
 {
 	Range corners, error, deviation, area, border;
 };
 
-// The weights of the normal and the UV coordinates.
+// The first three weights apply to the normal and the last two to the texture
+// coordinates.
 const float kWeights[5] = {0.5f, 0.5f, 0.5f, 0.25f, 0.25f};
 
-// Counts the first `attributes` numbers after the position of each vertex as attributes.
+// Use the first `attributes` components after each vertex position, starting
+// with the normal.
 Spread simplifySpread(const Mesh& mesh, const std::vector<unsigned char>& locked, size_t target, size_t attributes, unsigned int options)
 {
 	Spread result;
@@ -295,8 +299,8 @@ Spread simplifySpread(const Mesh& mesh, const std::vector<unsigned char>& locked
 	unsigned int seed = 1;
 	for (int run = 0; run < kOrders; ++run)
 	{
-		// The first run keeps the original order. A fixed generator makes the
-		// others the same with every standard library.
+		// Keep the original order for the first run. A fixed sequence of random
+		// numbers makes later shuffles reproducible across standard libraries.
 		for (size_t i = faces - 1; run > 0 && i > 0; --i)
 		{
 			seed ^= seed << 13;
@@ -319,8 +323,9 @@ Spread simplifySpread(const Mesh& mesh, const std::vector<unsigned char>& locked
 	return result;
 }
 
-// Moves each coordinate by up to `amount` times the largest coordinate. The mesh must
-// not have two vertices at one position.
+// Perturbs each coordinate by at most `amount` times the largest absolute
+// coordinate. Use only meshes with distinct vertex positions so the offsets
+// cannot pull a seam apart.
 Mesh nudge(Mesh mesh, float amount, unsigned int seed)
 {
 	float largest = 0;
@@ -338,13 +343,13 @@ Mesh nudge(Mesh mesh, float amount, unsigned int seed)
 	return mesh;
 }
 
-// Simplification results. The README describes the packing.
+// Writes the simplification results in the format described in README.md.
 void simplifyFixture(const std::string& folder)
 {
 	std::vector<unsigned int> cases, points, corners, locks, kinds, lines, attributes;
 	std::vector<std::string> names;
-	// Positions with x above `lock_above` must not move. Only the last vertex at
-	// each position carries the lock, so it has to spread to the others.
+	// For x greater than `lock_above`, lock only the last vertex at each
+	// position. All other vertices at that position must stay fixed too.
 	auto add = [&](const std::string& name, float ratio, float lock_above, size_t count = 0, unsigned int options = 0)
 	{
 		Mesh mesh = loadMesh(name);
@@ -360,30 +365,33 @@ void simplifyFixture(const std::string& folder)
 
 		size_t target = size_t(mesh.indices.size() / 3 * ratio) * 3;
 		Spread spread = simplifySpread(mesh, locked, target, count, options);
-		// The same holds for curved meshes with attributes, so move their vertices
-		// a little instead.
+		// On curved surfaces with attributes, shuffling triangles alone reveals
+		// little variation. Small changes in position give a wider sample of
+		// distances to the simplified surface.
 		if (count && (name == "hills" || name == "sphere"))
 			for (unsigned int i = 1; i < 22; ++i)
 			{
 				Mesh nudged = nudge(mesh, 1e-4f, i);
 				spread.deviation.add(simplifySpread(nudged, locked, target, count, options).deviation.most);
 			}
-		// Keeping more of the original surface than meshoptimizer does is no fault.
+		// Include the original area and border length in the accepted ranges so
+		// a result can preserve more of the surface than meshoptimizer does.
 		if (count || options)
 		{
 			Cluster whole = {-1, mesh.indices, 0};
 			spread.area.add(totalArea(mesh, mesh.indices));
 			spread.border.add(borderLength(mesh, {&whole}));
 		}
-		// Few edges of the slit cost the same, so the triangle order hardly
-		// matters. Shifting its waves shows how far one vertex can stray.
+		// Few edges on the slit have equal costs, so shuffling rarely changes
+		// the result. Shift the waves to sample how far an original vertex can
+		// end up from the simplified surface.
 		if (name == "slit")
 			for (int i = 1; i < 22; ++i)
 				spread.deviation.add(simplifySpread(slit(12, 0.29f * i), locked, target, count, options).deviation.most);
 
-		// With no work to do, the debug option returns each corner's vertex kind.
-		// Its top bit is set where the edge that leaves the corner is part of a
-		// border or seam.
+		// Request the original triangle count so debug output describes each
+		// input corner's vertex classification. The high bit marks an outgoing
+		// border or seam edge.
 		std::vector<unsigned int> tagged(mesh.indices.size());
 		size_t same = meshopt_simplifyWithAttributes(tagged.data(), mesh.indices.data(), mesh.indices.size(), mesh.vertices[0].position, n, sizeof(Vertex),
 		    nullptr, 0, nullptr, 0, locked.data(), mesh.indices.size(), FLT_MAX, 1 << 30 | options, nullptr);
@@ -450,12 +458,12 @@ void simplifyFixture(const std::string& folder)
 	}
 }
 
-// Meshlets before and after meshoptimizer puts their triangles in order, with
-// their bounds. The README describes the packing.
+// Saves each meshlet before and after triangle reordering, along with its
+// bounds. See README.md for the file layout.
 void meshletFixture(const std::string& folder)
 {
 	std::vector<unsigned int> rows, points, vertices, triangles, ordered_vertices, ordered_triangles, bounds;
-	// The last one has more than 128 triangles in a meshlet.
+	// The second hills build includes a meshlet with more than 128 triangles.
 	const std::pair<const char*, size_t> builds[] = {{"hills", 128}, {"torus", 128}, {"cube", 128}, {"cylinder", 128}, {"strip", 128}, {"hills", 256}};
 	for (const auto& [name, limit] : builds)
 	{
@@ -500,8 +508,8 @@ void meshletFixture(const std::string& folder)
 	printf("%zu meshlets, %zu points, %zu list entries, %zu triangles\n", rows.size() / 4, points.size() / 3, vertices.size(), triangles.size());
 }
 
-// Meshlets with the bytes that meshoptimizer compresses them to. The README
-// describes the packing.
+// Saves each meshlet alongside the bytes meshoptimizer produces when
+// compressing it. See README.md for the file layout.
 void codecFixture(const std::string& folder)
 {
 	std::vector<unsigned int> rows, vertices, triangles, stream;
@@ -522,7 +530,8 @@ void codecFixture(const std::string& folder)
 			stream.push_back(bytes[i] | bytes[i + 1] << 8 | bytes[i + 2] << 16 | unsigned(bytes[i + 3]) << 24);
 	};
 
-	// Real meshlets, in the order that compresses well.
+	// Reorder meshlets from test surfaces for better compression before
+	// encoding them.
 	for (const char* name : {"hills", "torus", "cube", "strip"})
 	{
 		Mesh mesh = loadMesh(name);
@@ -540,7 +549,8 @@ void codecFixture(const std::string& folder)
 		}
 	}
 
-	// One triangle, one with equal corners, and every size of step up and down.
+	// Cover a single triangle, repeated corners and increases and decreases
+	// across every encoded step size.
 	add({7, 8, 9}, {0, 1, 2});
 	add({0, 1, 2, 3}, {0, 0, 0, 3, 3, 3, 0, 1, 0});
 	std::vector<unsigned int> steps = {0x80000000u};
@@ -550,7 +560,8 @@ void codecFixture(const std::string& folder)
 	add(steps, {0, 1, 2, 2, 1, 3});
 	add(std::vector<unsigned int>(steps.begin(), steps.begin() + 17), {4, 2, 0});
 
-	// The largest meshlets, from no order at all to triangles that share edges.
+	// Fill meshlets to capacity. Drawing corners from smaller sets of vertices
+	// makes shared edges more common.
 	unsigned int seed = 1;
 	auto random = [&]() { return (seed = seed * 1664525u + 1013904223u) >> 8; };
 	for (unsigned int range : {256u, 12u, 5u})
@@ -564,16 +575,17 @@ void codecFixture(const std::string& folder)
 		add(list, local);
 	}
 
-	// A fan that starts over at a used vertex, the only case with one stored corner.
+	// Restart the fan at a previously used vertex to exercise the only encoding
+	// that stores just one corner.
 	add({4, 5, 6, 7, 8}, {0, 1, 2, 0, 3, 4});
 	writeFixture(folder + "/codec.json", {{"rows", rows}, {"vertices", vertices}, {"triangles", triangles}, {"stream", stream}});
 	printf("%zu encoded meshlets, %zu list entries, %zu triangles, %zu words\n", rows.size() / 6, vertices.size(), triangles.size(), stream.size());
 }
 
-} // namespace
+} // end of anonymous namespace
 
-// Times one level of meshlets on one thread, with the work that Pecania's builder
-// does: build, order the triangles of each meshlet, and compute its bounds.
+// Measures single-threaded construction of one level, including triangle
+// reordering and bounds calculation for each meshlet.
 void timeMeshlets(const std::string& name)
 {
 	Mesh mesh = loadMesh(name);
@@ -607,7 +619,8 @@ void timeMeshlets(const std::string& name)
 	    mesh.indices.size() / 3, count, build[build.size() / 2], finish[finish.size() / 2]);
 }
 
-// Times all levels of detail with normals on one thread, including the tree.
+// Measures the time one thread takes to build the full hierarchy of detail
+// levels using vertex normals.
 void timeLevels(const std::string& name)
 {
 	Mesh mesh = loadMesh(name);
@@ -631,7 +644,8 @@ void timeLevels(const std::string& name)
 		meshlets = levels = 0;
 		clodBuild(configuration(), input, [&](clodGroup group, const clodCluster* clusters, size_t count)
 		    {
-			// Pecania stores vertex lists and short triangles too.
+			// Include the same conversion to vertex lists and byte-sized local
+			// indices that Pecania performs.
 			std::vector<unsigned int> list(256);
 			std::vector<unsigned char> local(3 * 256);
 			for (size_t i = 0; i < count; ++i)

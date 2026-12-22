@@ -1,10 +1,10 @@
-// Groups ten meshlets with goal 4. Even ones among the first eight share ten
-// positions, and so do the odd ones, so each family must become one group. A single
-// position links the two families. In space, the first four lie close together and so
-// do the next four, so grouping by distance alone would mix the families. The last
-// two meshlets touch nothing and must join a nearby group with room, even though one
-// of them is a single point. Three more meshlets lie before the window. They touch a
-// family, but must be left alone.
+// The target is four meshlets per group. Among the first eight in the window,
+// the even meshlets share ten positions and the odd ones share another ten.
+// Only one position connects the two sets. Grouping by distance would mix them
+// because the first four lie close together, as do the next four. The two
+// isolated meshlets, including one with zero radius, should join nearby groups
+// with room. The three meshlets before the window share positions with one set
+// but must keep their original group assignments.
 import workgroup::context::WorkgroupContext;
 import pecania::meshlets::bounds::MeshletBounds;
 import pecania::meshlets::layout::Meshlet;
@@ -24,19 +24,19 @@ import pecania::meshlets::partition::{
 
 const BEFORE = 3u;
 const COUNT = 13u;
-// Every meshlet has this many vertices. The last two are at one position.
+// Each meshlet's last two vertex entries share a position.
 const LIST = 16u;
 const ENTRIES = 208u;
 const POSITIONS = 300u;
 
-// The position of one vertex list entry.
+// Returns the position index for entry `i` of meshlet `m`.
 fn place(m: u32, i: u32) -> u32 {
     let own = 40u + 16u * m + min(i, LIST - 2u);
     if m < BEFORE { return select(own, 10u + i, i < 10u); }
     let k = m - BEFORE;
     if k >= 8u { return own; }
     if i < 10u { return 10u * (k % 2u) + i; }
-    // Meshlets 0 and 1 of the window share this one.
+    // Position 39 is the only link between window meshlets 0 and 1.
     if i == 10u && k < 2u { return 39u; }
     return own;
 }
@@ -45,7 +45,8 @@ fn prepare(ctx: WorkgroupContext) {
     if ctx.index != 0u { return; }
     for (var m = 0u; m < COUNT; m++) {
         meshlets_out[m] = Meshlet(LIST * m, LIST, 0u, 0u, 0u, 0u);
-        // The even family reaches from x = -3 to 23, and the odd one from 3 to 29.
+        // Including the radii, the even meshlets span x = -3 to 23 and the odd
+        // ones span x = 3 to 29.
         let k = max(m, BEFORE) - BEFORE;
         var sphere = vec4f(20.0 * f32(k / 4u) + 6.0 * f32(k % 2u), 0.0, 0.0, 3.0);
         if k == 8u { sphere = vec4f(29.0, 0.0, 0.0, 1.0); }
@@ -64,7 +65,7 @@ fn prepare(ctx: WorkgroupContext) {
     }
 }
 
-// Which meshlets of the window are in the same group as `m`, one bit each.
+// Set one bit per meshlet in the window that shares a group with `m`.
 fn together(m: u32) -> u32 {
     var mask = 0u;
     for (var k = 0u; k < COUNT - BEFORE; k++) {
@@ -90,7 +91,7 @@ fn test_meshlets_with_long_common_edges_are_grouped(ctx: WorkgroupContext) -> ve
     return vec4u(u32(done), together(0u), together(1u), groups[ctx.index % BEFORE]);
 }
 
-// Everything has room for one meshlet more than a window may have.
+// The buffers fit an extra meshlet so only the window length exceeds its limit.
 @buffer(meshlets_out, 3078u, 0u)
 @buffer_view(meshlets, meshlets_out)
 @buffer(bounds_out, 8208u, 0u)
@@ -107,7 +108,8 @@ fn test_a_window_that_is_too_long_is_refused(ctx: WorkgroupContext) -> vec2u {
     return vec2u(u32(done), groups[ctx.index]);
 }
 
-// The first two jobs have a bad goal. The others need one word too many.
+// The first two jobs request invalid group sizes. The others overrun the
+// meshlet, scratch or tally buffer by one entry.
 @buffer(meshlets_out, 78u, 0u)
 @buffer_view(meshlets, meshlets_out)
 @buffer(bounds_out, 208u, 0u)
@@ -139,7 +141,8 @@ fn test_a_bad_window_is_refused(ctx: WorkgroupContext, @builtin(workgroup_id) gr
 @setup(prepare)
 @expects(vec4u(1u, 1u, 0u, 11u))
 fn test_a_link_names_the_meshlet_of_its_slot() -> vec4u {
-    // Position 0 has the first entry of meshlets 3, 5, 7 and 9, in slots 0 to 3.
+    // Meshlets 3, 5, 7 and 9 all start at position 0. Their links occupy slots
+    // 0 through 3 in that order.
     let first = links[16u * 3u];
     let second = links[16u * 5u];
     return vec4u(

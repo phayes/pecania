@@ -1,4 +1,5 @@
-// Small test surfaces with known features, plus readers and writers for larger ones.
+// Builds test surfaces with known features and handles mesh files for larger
+// inputs.
 #pragma once
 
 #include <algorithm>
@@ -33,7 +34,8 @@ inline void fail(const std::string& message)
 	exit(1);
 }
 
-// Area-weighted normals. Vertices with equal positions stay independent.
+// Larger triangles contribute more to each vertex normal. Vertices at the same
+// position keep separate normals.
 inline void smoothNormals(Mesh& mesh)
 {
 	for (Vertex& v : mesh.vertices)
@@ -67,7 +69,8 @@ inline void quad(Mesh& mesh, unsigned a, unsigned b, unsigned c, unsigned d)
 		mesh.indices.push_back(i);
 }
 
-// An open square of n by n quads.
+// Builds an open square grid of n by n cells. Set `height` to zero for a flat
+// surface.
 inline Mesh grid(int n, float height)
 {
 	Mesh mesh;
@@ -87,7 +90,8 @@ inline Mesh grid(int n, float height)
 	return mesh;
 }
 
-// A closed surface with one vertex per position.
+// Each point on the sphere has a single vertex, so the surface closes without a
+// seam.
 inline Mesh sphere(int around, int down)
 {
 	Mesh mesh;
@@ -117,7 +121,8 @@ inline Mesh sphere(int around, int down)
 	return mesh;
 }
 
-// A closed surface with one hole. Ripples give large versions uneven detail.
+// Builds a closed ring with a hole through the center. Ripples vary the amount
+// of detail around the ring.
 inline Mesh torus(int around, int across, float ripple)
 {
 	Mesh mesh;
@@ -138,7 +143,8 @@ inline Mesh torus(int around, int across, float ripple)
 	return mesh;
 }
 
-// Each face has its own vertices, normals and UVs, so all 12 cube edges are seams.
+// Each cube face has separate vertices, normals and texture coordinates. This
+// creates a seam along all 12 edges.
 inline Mesh hardCube(int n)
 {
 	Mesh mesh;
@@ -172,7 +178,8 @@ inline Mesh hardCube(int n)
 	return mesh;
 }
 
-// An open tube. One line of vertices is doubled where the UVs wrap.
+// The tube has open ends. Duplicate vertices along one line let the texture
+// coordinates wrap from one end of their range to the other.
 inline Mesh cylinder(int around, int tall)
 {
 	Mesh mesh;
@@ -191,8 +198,8 @@ inline Mesh cylinder(int around, int tall)
 	return mesh;
 }
 
-// Columns one quad wide, each with its own vertices. The lines between columns
-// are seams, and neighboring seams or borders are a single edge apart.
+// Each column owns its vertices and is one cell wide. This leaves just one edge
+// between adjacent seams or between a seam and the outer border.
 inline Mesh panels(int columns, int tall)
 {
 	Mesh mesh;
@@ -209,8 +216,8 @@ inline Mesh panels(int columns, int tall)
 	return mesh;
 }
 
-// A wavy sheet with a seam that starts at one border and ends in the middle. Both
-// sides of the seam share the vertex where it ends. `phase` shifts the waves.
+// A seam runs from the edge of a wavy sheet to its middle, where both sides
+// share a single vertex. Adjust `phase` to shift the waves.
 inline Mesh slit(int size, float phase = 0.f)
 {
 	Mesh mesh;
@@ -218,7 +225,8 @@ inline Mesh slit(int size, float phase = 0.f)
 	for (int y = 0; y <= size; ++y)
 		for (int x = 0; x <= size; ++x)
 			mesh.vertices.push_back({{float(x), float(y), 0.3f * sinf(0.7f * x + phase) * cosf(0.5f * y + 1.7f * phase)}, {}, {float(x) / size, float(y) / size}});
-	// The right side gets its own copy of the vertices along the seam.
+	// Give the right side separate vertices along the seam up to the shared
+	// tip.
 	unsigned copies = unsigned(mesh.vertices.size());
 	for (int y = 0; y < middle; ++y)
 		mesh.vertices.push_back(mesh.vertices[y * (size + 1) + middle]);
@@ -234,7 +242,8 @@ inline Mesh slit(int size, float phase = 0.f)
 	return mesh;
 }
 
-// Two triangle fans that share only their center vertex.
+// Two sets of triangles radiate from a common center and share no other
+// vertices.
 inline Mesh pinch()
 {
 	Mesh mesh;
@@ -254,7 +263,7 @@ inline Mesh pinch()
 	return mesh;
 }
 
-// Three strips that meet along one line, like the pages of a book.
+// Three strips share a row of edges, like pages meeting at a book's spine.
 inline Mesh book(int n)
 {
 	Mesh mesh;
@@ -276,7 +285,8 @@ inline Mesh book(int n)
 	return mesh;
 }
 
-// A grid with a repeated face, a repeated corner and a zero-area face.
+// Adds three cases to a flat grid. One triangle duplicates a face, one repeats
+// a corner and one has three distinct corners on a straight line.
 inline Mesh degenerate()
 {
 	Mesh mesh = grid(6, 0);
@@ -315,7 +325,8 @@ inline Mesh readOff(const std::string& path)
 	return mesh;
 }
 
-// Little-endian words: vertex count, index count, eight floats per vertex, then indices.
+// Writes the vertex and index counts, eight floats per vertex and then the
+// indices as native 32-bit words. The file format assumes a little-endian host.
 inline void writeRaw(const Mesh& mesh, const std::string& path)
 {
 	std::ofstream out(path, std::ios::binary);

@@ -1,5 +1,5 @@
-// A roof with a seam along its ridge. Only the middle of the ridge may move, and
-// the cheapest place for it is an end of the ridge. Each workgroup takes one job.
+// Each workgroup simplifies a roof whose two sides meet at a seam. Only the
+// ridge midpoint can move. Moving it to either end of the ridge costs least.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import pecania::simplification::simplify::{
@@ -25,13 +25,14 @@ import pecania::simplification::internal::workspace::workspace_at;
 
 const VERTICES = 12u;
 const CORNERS = 24u;
-// The left side has vertices 0 to 5 and the right side 6 to 11. Vertices 3 to 5 and
-// 6 to 8 are at the same positions, along the ridge.
+// The left side uses vertices 0–5 and the right uses 6–11. Along the ridge,
+// vertices 3–5 coincide with 6–8, so vertices 4 and 7 share the midpoint.
 const LEFT_MIDDLE = 4u;
 const RIGHT_MIDDLE = 7u;
 
-// Jobs 0 and 3 have no attributes. In job 3, one vertex at the middle is protected.
-// Jobs 1 and 2 have an attribute that rises by 1 there, from 0 and from 4096.
+// Jobs 0 and 3 omit attributes. Job 3 protects one copy of the midpoint. Jobs 1
+// and 2 raise the midpoint attribute by 1 above a baseline of 0 and 4096
+// respectively.
 fn prepare(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     if ctx.index != 0u { return; }
     let g = group.x;
@@ -53,7 +54,8 @@ fn prepare(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
         values_out[first + v] = select(0.0, 4096.0, g == 2u) + f32(middle);
     }
     var weights = array<f32, SIMPLIFY_ATTRIBUTES>();
-    // With a large weight, a place off the ridge would be cheaper.
+    // Keep the weight small so moving off the ridge costs more than moving
+    // along it.
     weights[0] = 0.125;
     jobs_out[g] = SimplifyJob(
         CORNERS * g, CORNERS, VERTICES, 0u, 1e9, simplify_words(CORNERS, VERTICES, 1u) * g,
@@ -70,8 +72,9 @@ fn run(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
     finish_simplify(&jobs, &indices, &words, &reports, group.x, ctx);
 }
 
-// The faults of each job: a wrong outcome, triangles that join the two sides, and a
-// wrong kind for the middle.
+// Removing the midpoint drops one triangle per side, leaving six. Check the
+// result, count triangles crossing the seam and verify the midpoint's
+// classification.
 @buffer(points_out, 192u, 0u)
 @buffer_view(points, points_out)
 @buffer(tags_out, 96u, 0u)
@@ -112,8 +115,8 @@ fn test_each_side_of_a_broken_seam_keeps_its_own_vertices(
     return vec3u(outcome, reduce_sum_u32(joined, ctx), reduce_sum_u32(wrong_kind, ctx));
 }
 
-// Without attributes nothing changes along a straight ridge. With one, the error is
-// the same wherever its values start.
+// Moving along the straight ridge adds no geometric error. Adding 4096 to every
+// attribute value leaves the differences and their error unchanged.
 @buffer(points_out, 192u, 0u)
 @buffer_view(points, points_out)
 @buffer(tags_out, 96u, 0u)

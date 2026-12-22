@@ -1,4 +1,5 @@
-// Checks attribute errors on triangles that are easy to work out by hand.
+// Checks how much error a change to a vertex attribute adds during
+// simplification.
 import pecania::simplification::quadric::quadric_sum;
 import pecania::simplification::attributes::{
     attribute_error, attribute_gradient, attribute_term, gradient_quadric,
@@ -6,9 +7,9 @@ import pecania::simplification::attributes::{
 
 const TOLERANCE = 0.00001;
 
-// A triangle with legs of length 2, so its area is 2. The values follow
-// 1 + 3 x - 2 y, so a vertex with exactly that value has no error anywhere in space.
-// Another value counts its squared difference times the area.
+// The two legs have length 2, so the area is 2. The attribute follows 1 + 3x -
+// 2y regardless of z. At (4, 1, 9) the expected value is 11. Using 11.5 instead
+// adds an error of 2 × 0.5² = 0.5.
 @expects(vec4<bool>(true))
 fn test_attribute_error_is_the_squared_difference_times_the_area() -> vec4<bool> {
     let g = attribute_gradient(vec3f(0, 0, 5), vec3f(2, 0, 5), vec3f(0, 2, 5), vec3f(1, 7, -3));
@@ -21,7 +22,8 @@ fn test_attribute_error_is_the_squared_difference_times_the_area() -> vec4<bool>
     );
 }
 
-// A slanted triangle, where the gradient must lie in its plane.
+// The gradient lies in the triangle's plane, so its dot product with the normal
+// (1, 1, 1) must be zero.
 @expects(vec2<bool>(true))
 fn test_a_gradient_matches_the_corners_and_ignores_the_normal() -> vec2<bool> {
     let g = attribute_gradient(vec3f(1, 0, 0), vec3f(0, 1, 0), vec3f(0, 0, 1), vec3f(2, -1, 5));
@@ -31,8 +33,8 @@ fn test_a_gradient_matches_the_corners_and_ignores_the_normal() -> vec2<bool> {
     );
 }
 
-// The triangle is 8192 times as long as it is high. The value rises by 1 over its
-// height, whichever corner comes first.
+// The attribute rises by 1 over a height of 1/8192. The slope along y must be
+// 8192 for every starting corner.
 @expects(vec3<bool>(true))
 fn test_a_thin_triangle_keeps_its_gradient() -> vec3<bool> {
     let a = vec3f(0, 0, 0);

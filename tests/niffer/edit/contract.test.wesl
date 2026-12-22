@@ -1,4 +1,4 @@
-// Removes the center of a fan of four triangles and checks the rows that remain.
+// Checks how collapsing the center of four triangles changes the mesh tables.
 import workgroup::context::WorkgroupContext;
 import pecania::mesh::layout::{mesh_desc, INVALID, face_vertices};
 import pecania::topology::validate::{
@@ -22,8 +22,8 @@ fn fan(lane: u32) {
     if lane == 0u { build_mesh(&mesh,&tris,4u,5u); }
 }
 
-// The square 1, 2, 3, 4 is left with two triangles that both use vertex 1.
-// Vertex 4 moves into row 0, which the center left empty.
+// Collapsing the center onto vertex 1 leaves two triangles sharing that corner
+// of the square (1, 2, 3, 4). Vertex 4 fills the center's vacant row 0.
 fn collapsed(ctx: WorkgroupContext) -> u32 {
     let valid = validate_mesh_with_rules(&mesh,0u,&claims,&check,ValidationRules(false),ctx);
     let d = mesh_desc(&mesh,0u);
@@ -77,7 +77,8 @@ fn test_single_edit_removes_the_center_of_a_fan(ctx: WorkgroupContext) -> u32 {
     return collapsed(ctx);
 }
 
-// One word short of the 3V + 3E + 2F the maps need.
+// The maps need three words per vertex and edge plus two per face. This buffer
+// falls one word short.
 @buffer(mesh,89u,0xffffffffu)
 @buffer(tris,array(0u,1u,2u,0u,2u,3u,0u,3u,4u,0u,4u,1u))
 @buffer(scratch,46u,7u)

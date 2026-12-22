@@ -1,7 +1,7 @@
-// Builds meshlets where 100 triangles meet at one vertex and share nothing else.
-// Their centers lie on a line, at 1, 2, 3 and so on. Growing from one end must take
-// them in that order. Ten loose triangles lie closer than most of them, but share
-// no vertex, so they must come last.
+// A hundred triangles share one vertex at the origin and no other vertices.
+// Their centers lie at x = 1 through 100. Starting at x = 1, the builder should
+// visit them in order before any of the ten disconnected triangles, even when
+// those are closer.
 import workgroup::context::WorkgroupContext;
 import pecania::meshlets::build::{
     ChunkJob, ChunkReport, begin_chunk, advance_chunk, copy_chunk, CHUNK_DONE,
@@ -34,10 +34,11 @@ fn prepare(ctx: WorkgroupContext) {
         points_out[1u + 2u * PETALS + i] = vec4f(5.0 + f32(i / 3u), 0.5, 0.1 * f32(i % 3u), 0.0);
     }
 
-    // List the loose triangles first, and the others out of order.
+    // Put disconnected triangles first and shuffle the connected ones so input
+    // order cannot produce the expected result.
     for (var i = 0u; i < 3u * LOOSE; i++) { indices[i] = 1u + 2u * PETALS + i; }
     for (var f = 0u; f < PETALS; f++) {
-        // The first one listed must be the sixth one taken.
+        // The first connected triangle in the input ranks sixth by distance.
         let p = (f * 37u + 5u) % PETALS;
         let at = 3u * (LOOSE + f);
         indices[at] = 0u;
@@ -49,7 +50,7 @@ fn prepare(ctx: WorkgroupContext) {
 
 fn begin(ctx: WorkgroupContext) { begin_chunk(&jobs, &points, &indices, &words, &reports, 0u, ctx); }
 
-// The list of wide vertices must survive from one dispatch to the next.
+// The next dispatch must remember which vertices have many incident triangles.
 fn advance(ctx: WorkgroupContext) { advance_chunk(&jobs, &words, &reports, 0u, 20u, ctx); }
 
 fn copy(ctx: WorkgroupContext) {
@@ -88,9 +89,9 @@ fn test_a_wide_fan_is_scanned_completely(ctx: WorkgroupContext) -> vec4u {
     return vec4u(r.meshlets, meshlets[0].triangle_count, meshlets[0].vertex_count, out_of_order);
 }
 
-// Two vertices at the origin, each with 100 triangles that reach out to x = 1, 2, 3
-// and so on. Triangle 0 joins the two. Each x then has one triangle of each
-// vertex, equally far away, so the one listed first must be taken first.
+// Triangle 0 connects two distinct vertices at the origin. Each has 100 more
+// triangles with tips at x = 1 through 100. At each x the two candidates are
+// equally far away, so input order should break the tie.
 fn prepare_pair(ctx: WorkgroupContext) {
     if ctx.index != 0u { return; }
     points_out[0] = vec4f();
@@ -102,7 +103,7 @@ fn prepare_pair(ctx: WorkgroupContext) {
         let x = (i * 37u + 5u) % PETALS;
         let tip = 2u + 2u * x + i / PETALS;
         points_out[tip] = vec4f(f32(x + 1u), 0.0, 0.0, 0.0);
-        // The vertex that comes first alternates with x.
+        // Alternate which vertex wins the tie at each x.
         indices[3u * i + 3u] = (i / PETALS) ^ (x & 1u);
         indices[3u * i + 4u] = tip;
         indices[3u * i + 5u] = tip;
@@ -134,7 +135,8 @@ fn advance_far(ctx: WorkgroupContext) { advance_chunk(&jobs, &words, &reports, 0
 fn test_two_wide_fans_are_scanned_together(ctx: WorkgroupContext) -> vec4u {
     let r = reports[0];
     if r.status != CHUNK_DONE { return vec4u(); }
-    // The last triangle of a vertex may be taken early, so leave out the end.
+    // Exclude the tail because the builder may prioritize the last triangle
+    // attached to a vertex.
     var out_of_order = 0u;
     for (var i = 0u; i < 180u; i++) {
         let v = unpack_triangle(triangles[i + 1u]);
