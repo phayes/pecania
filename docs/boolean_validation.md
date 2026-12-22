@@ -21,7 +21,7 @@ stage, including final certification.
   readback or estimate of the live count is needed.
 - [Output checks](mesh_validation.md) on indexed meshes follow the same rule
   with their own slot count and face capacity. Seven or more slots with
-  room for at most 768 faces each use 64 lanes instead of 128.
+  room for at most 768 faces each always use 64 lanes.
 - Respect the device limits on group size in X, invocations and
   workgroup memory. Fall back to a smaller width as needed. Setup fails
   if even 64 cannot run. Cache each stage and width separately on the
@@ -32,6 +32,7 @@ stage, including final certification.
 
 Budgets still apply **per lane**. Changing the width redistributes whole
 faces and can change which meshes finish under a tight limit. Exhaustion
-still refuses the mesh and discards partial counts. A successful check
+still refuses the mesh and discards partial counts. Output checks differ:
+their report keeps any defects already found. A successful check
 covers every live face. See [contact limits](triangle_contact.md#check-a-whole-capture)
 and [orientation limits](solid_queries.md).

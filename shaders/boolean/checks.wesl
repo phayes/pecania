@@ -74,6 +74,12 @@ const BOX_TESTS = 262144u;
 const EXACT_TESTS = 16384u;
 // Up to this many faces, testing every box is faster than building a tree.
 const DIRECT_FACES = 768u;
+// Whether to build one. A group with only one or two lanes also needs it for
+// smaller meshes, because testing every box could exceed each lane's limit.
+fn wants_tree(faces:u32) -> bool {
+    let per_lane=(faces+WORKGROUP_SIZE-1u)/WORKGROUP_SIZE;
+    return faces>DIRECT_FACES || per_lane*faces>BOX_TESTS;
+}
 
 alias Points = ptr<storage,array<vec4f>,read>;
 alias Indices = ptr<storage,array<u32>,read>;
@@ -516,7 +522,7 @@ public fn validate(slot:u32,options:CheckOptions,counts:ptr<storage,array<vec2u>
     // definite contacts elsewhere. The narrow test checks both grids.
     let searched=broadcast_u32(select(0u,s.faces,safe && pairs),0u,ctx);
     var tree:BoxTree;
-    if searched>DIRECT_FACES { tree=face_tree(t,p,s,words,box_tree_plan(slot*room,searched),ctx); }
+    if wants_tree(searched) { tree=face_tree(t,p,s,words,box_tree_plan(slot*room,searched),ctx); }
     if searched!=0u {
         var budget=vec2u(BOX_TESTS,EXACT_TESTS);
         for(var i=ctx.index;i<searched;i+=WORKGROUP_SIZE) { contacts(t,p,s,words,tree,i,&budget); }

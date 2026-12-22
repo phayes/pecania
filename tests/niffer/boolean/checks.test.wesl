@@ -26,6 +26,7 @@ fn check(slot: u32, flags: u32, ctx: WorkgroupContext) -> MeshCheckReport {
 // Each slot needs 2,904 words for corner lists and 9,988 for the tree.
 // Sorting 832 faces takes 3,328 words. The 1,110 boxes take another 6,660.
 // Slots 8, 9, 12 and 15 have more than 768 faces, so they use the tree.
+// Slot 7 has 600 and needs the tree only when run on a single lane.
 @buffer(sizes,fixture(checks.sizes))
 @buffer(points,fixture(checks.points))
 @buffer(corners,fixture(checks.corners))

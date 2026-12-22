@@ -192,8 +192,10 @@ def meshes(rng):
     # Test contact over part of a face, then contact at a single corner.
     yield join(cube((0, 0, 0), 10), cube((10, 4, 3), 5)), True
     yield join(cube((0, 0, 0), 10), cube((10, 10, 10), 5)), True
-    yield bumpy_sphere(12, 18), True
-    # The check searches a tree only in meshes of more than 768 faces.
+    # Meshes of up to 768 faces are checked without a search tree, unless the
+    # shader runs on so few lanes that this one's 600 faces are too many.
+    yield bumpy_sphere(16, 20), True
+    # These are large enough to use the tree at any lane count.
     sphere = bumpy_sphere(16, 26)
     yield shuffled(rng, sphere), True
     points, faces = join(sphere, cube((-300, -200, -100), 700))
