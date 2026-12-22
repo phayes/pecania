@@ -3,7 +3,7 @@
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::bits::float::ordered::{decode_ordered_f32,encode_ordered_f32};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
-import nibe_gpu::geom::box::{Box_3d_f32,box_empty_3d_f32};
+import nibe_gpu::geom::box::{Box_3d_f32,box_empty_3d_f32,box_overlaps_3d_f32};
 import nibe_gpu::spatial::morton::morton_code_3d;
 import package::boolean::construction::{Reports,mesh_ready};
 import package::mesh::layout::{EditWords,INVALID};
@@ -11,8 +11,8 @@ import package::geom::triangle_frame::{point_supported,triangle_frame};
 import package::geom::contact::{face_axis,grid_coordinates,face_units,triangle_contact,ADJACENT,DISJOINT,UNRESOLVED};
 import package::geom::source::{SourceTriangle,HIT};
 import package::spatial::box_tree::{
-    BoxTree,box_tree_words,box_tree_plan,box_tree_set_key,box_tree_sort,box_tree_item,box_tree_set_box,
-    box_tree_box,box_tree_join,box_tree_search,box_tree_search_after,box_tree_step,
+    BoxSearch,BoxTree,box_tree_words,box_tree_plan,box_tree_set_key,box_tree_sort,box_tree_item,box_tree_set_box,
+    box_tree_join,box_tree_search,box_tree_search_after,box_tree_step,
 };
 import package::spatial::internal::orientation::{axis_box,turn,crosses_probe};
 import package::spatial::prepared::triangle_bounds;
@@ -72,6 +72,8 @@ public fn passed(r: MeshCheckReport, flags: u32) -> bool {
 // Running out leaves the check unresolved unless a failure is already known.
 const BOX_TESTS = 262144u;
 const EXACT_TESTS = 16384u;
+// Up to this many faces, testing every box is faster than building a tree.
+const DIRECT_FACES = 512u;
 
 alias Points = ptr<storage,array<vec4f>,read>;
 alias Indices = ptr<storage,array<u32>,read>;
@@ -302,23 +304,61 @@ fn face_tree(t:Indices,p:Points,s:Slot,words:EditWords,plan:BoxTree,ctx:Workgrou
     return tree;
 }
 
+// Looks for faces whose boxes overlap a region. With an empty tree it tests
+// every face in turn, and a face's place is its ID.
+struct FaceSearch {
+    boxes: BoxSearch,
+    next: u32,
+    done: bool,
+}
+fn face_at(words:EditWords,tree:BoxTree,place:u32) -> u32 {
+    if tree.count==0u { return place; }
+    return box_tree_item(words,tree,place);
+}
+// Search all faces. The mesh must have at least one.
+fn search_faces(tree:BoxTree) -> FaceSearch {
+    return FaceSearch(box_tree_search(tree),0u,false);
+}
+// Search only the places after this one.
+fn search_faces_after(s:Slot,tree:BoxTree,place:u32) -> FaceSearch {
+    if tree.count==0u { return FaceSearch(BoxSearch(),place+1u,place+1u>=s.faces); }
+    let boxes=box_tree_search_after(tree,place);
+    return FaceSearch(boxes,0u,boxes.done);
+}
+// Test one box. Return the ID of the face found, or INVALID for none.
+fn next_face(t:Indices,p:Points,s:Slot,words:EditWords,tree:BoxTree,
+             search:ptr<function,FaceSearch>,region:Box_3d_f32) -> u32 {
+    if tree.count==0u {
+        let j=(*search).next;
+        (*search).next=j+1u;
+        (*search).done=j+1u>=s.faces;
+        let a=face(p,s,ids(t,s,j));
+        return select(INVALID,j,supported(a) && box_overlaps_3d_f32(triangle_bounds(a),region));
+    }
+    var boxes=(*search).boxes;
+    let found=box_tree_step(words,tree,&boxes,region);
+    (*search).boxes=boxes;
+    (*search).done=boxes.done;
+    if found==INVALID { return INVALID; }
+    return box_tree_item(words,tree,found);
+}
+
 // Check only later boxes that overlap this one so each candidate pair
 // gets one triangle test. Report WORK_LIMIT if either allowance runs out.
 fn contacts(t:Indices,p:Points,s:Slot,words:EditWords,tree:BoxTree,place:u32,budget:ptr<function,vec2u>) {
-    let i=box_tree_item(words,tree,place);
+    let i=face_at(words,tree,place);
     let u=ids(t,s,i);
     let a=face(p,s,u);
     if !supported(a) { return; }
-    let box=box_tree_box(words,tree,place);
-    var search=box_tree_search_after(tree,place);
+    let box=triangle_bounds(a);
+    var search=search_faces_after(s,tree,place);
     while !search.done {
         if (*budget).x==0u { uncertain(SELF_INTERSECTION,WORK_LIMIT); return; }
         (*budget).x--;
-        let found=box_tree_step(words,tree,&search,box);
-        if found==INVALID { continue; }
+        let j=next_face(t,p,s,words,tree,&search,box);
+        if j==INVALID { continue; }
         if (*budget).y==0u { uncertain(SELF_INTERSECTION,WORK_LIMIT); return; }
         (*budget).y--;
-        let j=box_tree_item(words,tree,found);
         let v=ids(t,s,j);
         let relation=triangle_contact(a,face(p,s,v),u,v,true);
         if relation==UNRESOLVED { uncertain(SELF_INTERSECTION,UNSUPPORTED); }
@@ -338,14 +378,12 @@ fn direction(t:Indices,p:Points,s:Slot,words:EditWords,tree:BoxTree,i:u32,budget
     if !g.ok || axis==3u { uncertain(ORIENTATION,UNSUPPORTED); return; }
     var parity=0u;
     let ray=axis_box(a.a,axis);
-    var search=box_tree_search(tree);
+    var search=search_faces(tree);
     while !search.done {
         if (*budget).x==0u { uncertain(ORIENTATION,WORK_LIMIT); return; }
         (*budget).x--;
-        let found=box_tree_step(words,tree,&search,ray);
-        if found==INVALID { continue; }
-        let j=box_tree_item(words,tree,found);
-        if j==i { continue; }
+        let j=next_face(t,p,s,words,tree,&search,ray);
+        if j==INVALID || j==i { continue; }
         if (*budget).y==0u { uncertain(ORIENTATION,WORK_LIMIT); return; }
         (*budget).y--;
         let above=crosses_probe(a,face(p,s,ids(t,s,j)),axis);
@@ -474,8 +512,8 @@ public fn validate(slot:u32,options:CheckOptions,counts:ptr<storage,array<vec2u>
     // definite contacts elsewhere. The narrow test checks both grids.
     let searched=broadcast_u32(select(0u,s.faces,safe && pairs),0u,ctx);
     var tree:BoxTree;
+    if searched>DIRECT_FACES { tree=face_tree(t,p,s,words,box_tree_plan(slot*room,searched),ctx); }
     if searched!=0u {
-        tree=face_tree(t,p,s,words,box_tree_plan(slot*room,searched),ctx);
         var budget=vec2u(BOX_TESTS,EXACT_TESTS);
         for(var i=ctx.index;i<searched;i+=WORKGROUP_SIZE) { contacts(t,p,s,words,tree,i,&budget); }
     }

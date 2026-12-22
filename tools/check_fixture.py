@@ -15,7 +15,7 @@ import random
 import struct
 
 VERTICES = 384
-FACES = 448
+FACES = 576
 SELF_INTERSECTION = 8
 ORIENTATION = 32
 UNSUPPORTED = 4
@@ -192,14 +192,15 @@ def meshes(rng):
     # Test contact over part of a face, then contact at a single corner.
     yield join(cube((0, 0, 0), 10), cube((10, 4, 3), 5)), True
     yield join(cube((0, 0, 0), 10), cube((10, 10, 10), 5)), True
-    sphere = bumpy_sphere(12, 18)
-    yield sphere, True
+    yield bumpy_sphere(12, 18), True
+    # The check searches a tree only in meshes of more than 512 faces.
+    sphere = bumpy_sphere(16, 18)
     yield shuffled(rng, sphere), True
     points, faces = join(sphere, cube((-300, -200, -100), 700))
     yield shuffled(rng, (points, faces)), True
     yield soup(rng, 120, 60, 12), False
     yield soup(rng, 120, 400, 60), False
-    yield soup(rng, 300, 90, 9, pool=200), False
+    yield soup(rng, 560, 110, 9, pool=370), False
     yield ([(0, 0, 0), (4, 0, 0), (0, 4, 0)], [(0, 1, 2)]), False
     yield ([], []), False
 
@@ -226,13 +227,15 @@ def main():
     for mesh, closed in meshes(rng):
         cases.append((mesh, answer(rng, mesh, closed)))
 
-    # Keep the known cube collisions even when other faces cannot be checked.
-    # Add out-of-range and NaN coordinates in one case and a zero-area face
-    # in the next. The last two cases have no confirmed collision.
+    # Keep the known collisions even when other faces cannot be checked.
+    # Add out-of-range and NaN coordinates to the 560 random faces, and a
+    # zero-area face to two cubes. The last two cases have no confirmed collision.
+    (points, faces), known = cases[12]
+    n = len(points)
+    far = (points + [(2.0**31, 0, 0), (float("nan"), 1, 1), (3, 3, 3)], faces + [(n, 0, 1), (n + 1, 2, 3)])
+    cases.append((far, known[:3] + [UNSUPPORTED] + known[4:]))
     base = join(cube((0, 0, 0), 10), cube((7, 6, 5), 10))
     known = answer(rng, base, False)
-    far = (base[0] + [(2.0**31, 0, 0), (float("nan"), 1, 1), (3, 3, 3)], base[1] + [(16, 0, 1), (17, 2, 3)])
-    cases.append((far, known[:3] + [UNSUPPORTED] + known[4:]))
     flat = (base[0] + [(100, 0, 0), (101, 1, 1), (102, 2, 2)], base[1] + [(16, 17, 18)])
     cases.append((flat, known[:3] + [PREREQUISITE] + known[4:]))
     lone = ([(0, 0, 0), (4, 0, 0), (0, 4, 0), (float("nan"), 0, 0)], [(0, 1, 2), (0, 1, 3)])

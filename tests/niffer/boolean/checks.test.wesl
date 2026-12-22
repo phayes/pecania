@@ -17,27 +17,28 @@ import pecania::spatial::box_tree::box_tree_words;
 @group(1) @binding(6) var<storage,read_write> words: array<u32>;
 
 const VERTICES = 384u;
-const FACES = 448u;
+const FACES = 576u;
 
 fn check(slot: u32, flags: u32, ctx: WorkgroupContext) -> MeshCheckReport {
     return validate(slot,CheckOptions(flags,VERTICES,FACES,0u,9u),&sizes,&points,&corners,&prior,&lists,&words,ctx);
 }
 
-// Each slot needs 1,728 words for corner lists and 5,380 for the tree.
-// Sorting 448 faces takes 1,792 words. The 598 boxes take another 3,588.
+// Each slot needs 2,112 words for corner lists and 6,918 for the tree.
+// Sorting 576 faces takes 2,304 words. The 769 boxes take another 4,614.
+// Slots 8, 9, 12 and 15 have more than 512 faces, so they use the tree.
 @buffer(sizes,fixture(checks.sizes))
 @buffer(points,fixture(checks.points))
 @buffer(corners,fixture(checks.corners))
 @buffer(expected,fixture(checks.expected))
 @buffer(prior,16u,0u)
-@buffer(lists,32832u,0xdeadbeefu)
-@buffer(words,102220u,0xdeadbeefu)
+@buffer(lists,40128u,0xdeadbeefu)
+@buffer(words,131442u,0xdeadbeefu)
 @dispatch(19,1,1)
 @expects(vec4u(0u))
 fn test_contacts_and_facing_match_exact_answers(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) -> vec4u {
     let row = expected[group.x];
     let r = check(group.x,row[0],ctx);
-    if box_tree_words(FACES) != 5380u { return vec4u(99u); }
+    if box_tree_words(FACES) != 6918u { return vec4u(99u); }
     if r.requested != row[0] || r.failed != row[1] || r.unresolved != row[2] || r.issues != row[3] {
         return vec4u(group.x+1u,r.failed,r.unresolved,r.issues);
     }
@@ -50,29 +51,29 @@ fn test_contacts_and_facing_match_exact_answers(ctx: WorkgroupContext, @builtin(
     return vec4u();
 }
 
-// Slot 7 falls one word short of the required tree storage. Orientation
+// Slot 8 falls one word short of the required tree storage. Orientation
 // needs the tree, but a separate call can still check connectivity.
 @buffer(sizes,fixture(checks.sizes))
 @buffer(points,fixture(checks.points))
 @buffer(corners,fixture(checks.corners))
 @buffer(expected,fixture(checks.expected))
 @buffer(prior,16u,0u)
-@buffer(lists,31104u,0xdeadbeefu)
-@buffer(words,43039u,0xdeadbeefu)
+@buffer(lists,40128u,0xdeadbeefu)
+@buffer(words,62261u,0xdeadbeefu)
 @expects(vec4u(1u))
 fn test_short_tree_storage_leaves_only_its_checks_unresolved(ctx: WorkgroupContext) -> vec4u {
     let fits = check(6u,SELF_INTERSECTION,ctx);
     storageBarrier();
-    let short = check(7u,ORIENTATION,ctx);
+    let short = check(8u,ORIENTATION,ctx);
     storageBarrier();
-    let topology = check(7u,MANIFOLD | CLOSED | WINDING,ctx);
+    let topology = check(8u,MANIFOLD | CLOSED | WINDING,ctx);
     storageBarrier();
     return vec4u(
         u32(fits.failed == SELF_INTERSECTION && fits.issues == 0u),
         u32(short.unresolved == ORIENTATION && short.issues == UNAVAILABLE),
         u32(passed(topology,MANIFOLD | CLOSED | WINDING)),
         // A refused call must leave the first key and first box untouched.
-        // The box data starts after four sort words per live face (396 faces).
-        u32(words[37660] == 0xdeadbeefu && words[37660u+4u*396u] == 0xdeadbeefu),
+        // The box data starts after four sort words per live face (540 faces).
+        u32(words[55344] == 0xdeadbeefu && words[55344u+4u*540u] == 0xdeadbeefu),
     );
 }
