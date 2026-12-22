@@ -74,7 +74,8 @@ public struct MeshletGroup {
     level: u32,
     kept: f32,
     status: u32,
-    padding: vec2u
+    area_left: f32,
+    padding: u32
 }
 ```
 
@@ -96,6 +97,12 @@ bytes in the group table.
 
 - `status` 0 means the group has a replacement. 1 means the group or its entire level could
   not be simplified enough. 2 marks the last remaining meshlet.
+
+- `area_left` Fraction of the original surface area that the group's replacement retains.
+  If there is no replacement, this measures the group's own meshlets. A low
+  value can mean that small parts disappeared or a rough surface flattened.
+  The group average can hide local losses. The fraction can exceed 1 and is
+  1 if the original area was zero.
 
 - `padding` Unused.
 

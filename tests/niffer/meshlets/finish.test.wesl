@@ -180,6 +180,40 @@ fn load_small(@builtin(workgroup_id) group: vec3u, ctx: WorkgroupContext) {
     triangles[9] = 0x050403u;
 }
 
+fn load_thin(ctx: WorkgroupContext) {
+    if ctx.index != 0u { return; }
+    let corners = array(
+        vec3f(0,0,0), vec3f(4096,12288,0), vec3f(12288,36864,0),
+        vec3f(0,0,0), vec3f(3,0,0), vec3f(0,0,4),
+        vec3f(0,0,0), vec3f(1048576,0,0), vec3f(0,0,9.5367431640625e-7),
+    );
+    for (var i = 0u; i < 9u; i++) {
+        points_out[i] = vec4f(corners[i],0.0);
+        vertices[i] = i;
+    }
+    for (var f = 0u; f < 3u; f++) { triangles[f] = 0x020100u + f * 0x030303u; }
+}
+
+// The first triangle lies on a line and must contribute exactly zero. The other
+// two are right triangles. Legs of 3 and 4 give area 6, and legs of 2^20 and
+// 2^-20 give area 0.5. Allow 1e-5 for rounding in the areas and their sum.
+@buffer(points_out,36u,0u)
+@buffer_view(points,points_out)
+@buffer(vertices,9u,0u)
+@buffer(triangles,3u,0u)
+@setup(load_thin)
+@expects(vec4<bool>(true))
+fn test_area_survives_thin_triangles() -> vec4<bool> {
+    var areas = vec3f();
+    for (var f = 0u; f < 3u; f++) {
+        areas[f] = meshlet_bounds(&points,&vertices,&triangles,Meshlet(0u,9u,f,1u,0u,0u)).area;
+    }
+    let all_three = meshlet_bounds(&points,&vertices,&triangles,Meshlet(0u,9u,0u,3u,0u,0u)).area;
+    return vec4<bool>(
+        areas.x == 0.0, abs(areas.y-6.0) < 1e-5, abs(areas.z-0.5) < 1e-5, abs(all_three-6.5) < 1e-5,
+    );
+}
+
 @buffer(points_out,112u,0u)
 @buffer_view(points,points_out)
 @buffer(vertices,28u,0u)

@@ -177,6 +177,7 @@ impl Runtime {
             options,
             meshlets: Vec::new(),
             bounds: Vec::new(),
+            origins: Vec::new(),
             drafts: Vec::new(),
             lists: List::new(device, "meshlet vertices", 3 * u64::from(triangles)),
             packed: List::new(device, "meshlet triangles", 2 * u64::from(triangles)),
@@ -270,6 +271,9 @@ struct Build<'a> {
     // All meshlets so far. Their lists are in `lists` and `packed`.
     meshlets: Vec<Meshlet>,
     bounds: Vec<MeshletBounds>,
+    // Each meshlet's share of the input mesh's area, in square mesh units.
+    // This stays tied to the original surface even as simplification removes area.
+    origins: Vec<f64>,
     // Completed groups in build order, ending with the groups that have no replacement.
     drafts: Vec<Draft>,
     lists: List,
@@ -324,6 +328,7 @@ impl Build<'_> {
             .into_iter()
             .flatten()
             .collect();
+        self.origins = self.bounds.iter().map(|b| b.area.into()).collect();
         for level in 0.. {
             if pending.len() == 1 {
                 self.end(vec![(pending, 1.)], level, MeshletGroupStatus::Root);
@@ -345,9 +350,37 @@ impl Build<'_> {
                 error: f32::MAX,
                 level,
                 kept,
+                area_left: share_of(self.area_of(&members), self.origin_of(&members)),
                 status,
                 members,
             });
+        }
+    }
+
+    fn area_of(&self, members: &[u32]) -> f64 {
+        let areas = members.iter().map(|&m| self.bounds[m as usize].area);
+        areas.map(f64::from).sum()
+    }
+
+    fn origin_of(&self, members: &[u32]) -> f64 {
+        members.iter().map(|&m| self.origins[m as usize]).sum()
+    }
+
+    // Record the fraction of the original area retained by the replacement. Divide
+    // the original area among the new meshlets in proportion to their areas, or
+    // equally if their total area is zero. `made` must start at `origins.len()`.
+    fn pass_on_area(&mut self, source: u32, made: Range<u32>) {
+        debug_assert_eq!(self.origins.len(), made.start as usize);
+        let origin = self.origin_of(&self.drafts[source as usize].members);
+        let made: Vec<u32> = made.collect();
+        let area = self.area_of(&made);
+        self.drafts[source as usize].area_left = share_of(area, origin);
+        for &m in &made {
+            let part = match area {
+                0. => 1. / made.len() as f64,
+                _ => f64::from(self.bounds[m as usize].area) / area,
+            };
+            self.origins.push(origin * part);
         }
     }
 
@@ -685,6 +718,8 @@ impl Build<'_> {
                 error: attempt.error.max(raise(earlier.fold(0., f32::max))),
                 level,
                 kept: attempt.share(),
+                // pass_on_area fills this in once all replacement meshlets are built.
+                area_left: 0.,
                 status: MeshletGroupStatus::Simplified,
                 members: group.members.clone(),
             });
@@ -705,10 +740,12 @@ impl Build<'_> {
             let Some((range, source)) = added.next() else {
                 return Err(unfinished());
             };
-            next.extend(range);
+            let mut made = range;
             while let Some((range, _)) = added.next_if(|(_, other)| *other == source) {
-                next.extend(range);
+                made.end = range.end;
             }
+            self.pass_on_area(source, made.clone());
+            next.extend(made);
         }
         Ok(Some(next))
     }
@@ -825,6 +862,14 @@ impl Build<'_> {
             hierarchy,
         })
     }
+}
+
+// Return 1 for zero original area because there was no area to lose.
+fn share_of(area: f64, origin: f64) -> f32 {
+    if origin == 0. {
+        return 1.;
+    }
+    (area / origin) as f32
 }
 
 // The GPU left an output unwritten or inconsistent.
@@ -1173,6 +1218,122 @@ mod tests {
         }
     }
 
+    fn area(points: &[[f32; 4]], triangles: &[[u32; 3]]) -> f64 {
+        let areas = triangles.iter().map(|corners| {
+            let [a, b, c] = corners.map(|v| points[v as usize].map(f64::from));
+            let [u, v] = [b, c].map(|p| [0, 1, 2].map(|k| p[k] - a[k]));
+            let normal = [(1, 2), (2, 0), (0, 1)].map(|(i, j)| u[i] * v[j] - u[j] * v[i]);
+            normal.iter().map(|x| x * x).sum::<f64>().sqrt() / 2.
+        });
+        areas.sum()
+    }
+
+    // A 40 by 40 grid of separate leaves. Each leaf bends along the middle and
+    // consists of eight triangles.
+    fn leaves() -> Mesh {
+        let (mut points, mut list) = (Vec::new(), Vec::new());
+        for leaf in 0..1600 {
+            let (x, y) = ((leaf % 40) as f32, (leaf / 40) as f32);
+            let base = points.len() as u32;
+            for i in 0..9 {
+                let (u, v) = ((i % 3) as f32 / 4., (i / 3) as f32 / 4.);
+                points.push([x + u, y + v, (u - 0.25).abs() + 0.3 * v * v, 0.]);
+            }
+            for i in [0, 1, 3, 4].map(|i| base + i) {
+                list.extend([[i, i + 1, i + 4], [i, i + 4, i + 3]]);
+            }
+        }
+        (points, list)
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn groups_tell_how_much_surface_is_left() {
+        let gpu = device();
+        let large = MeshletLodOptions {
+            group_size: 64,
+            ..Default::default()
+        };
+        let mut left = Vec::new();
+        for (mesh, options) in [
+            (leaves(), MeshletLodOptions::default()),
+            (torus(), MeshletLodOptions::default()),
+            (torus(), large),
+            (half_loose_torus(), strict()),
+        ] {
+            let lod = try_build_with(&gpu, &mesh, options).unwrap();
+            let MeshletHierarchy {
+                meshlets,
+                bounds,
+                groups,
+                ..
+            } = &lod.hierarchy;
+            let areas: Vec<_> = meshlets
+                .iter()
+                .map(|m| area(&mesh.0, &lod.corners(m)))
+                .collect();
+            for (bounds, area) in bounds.iter().zip(&areas) {
+                assert!((f64::from(bounds.area) - area).abs() < 1e-5 * area);
+            }
+
+            // Reconstruct each group's original area from the triangles. Groups appear
+            // in build order, so each source assigns its share of the original area to
+            // its replacement meshlets before the next group uses them.
+            let mut origins = areas.clone();
+            for (g, group) in (0..).zip(groups) {
+                let first = group.first_meshlet as usize;
+                let own = first..first + group.meshlet_count as usize;
+                let origin: f64 = origins[own.clone()].iter().sum();
+                let made: Vec<_> = (0..areas.len())
+                    .filter(|&m| meshlets[m].source == g)
+                    .collect();
+                let after: f64 = match group.status() {
+                    MeshletGroupStatus::Simplified => made.iter().map(|&m| areas[m]).sum(),
+                    _ => areas[own].iter().sum(),
+                };
+                let share = after / origin;
+                let found = f64::from(group.area_left);
+                assert!((found - share).abs() < 1e-4, "{share}, {group:?}");
+                for m in made {
+                    origins[m] = areas[m] / share;
+                }
+            }
+
+            // Groups with no replacement must together account for the full input area.
+            let whole = area(&mesh.0, &mesh.1);
+            let ends = |m: &usize| groups[meshlets[*m].group as usize].error == f32::MAX;
+            let total: f64 = (0..areas.len()).filter(ends).map(|m| origins[m]).sum();
+            assert!((total - whole).abs() < 1e-4 * whole, "{total} of {whole}");
+            let coarsest = lod.cut(|group| group.error.into(), 1e30);
+            let share = area(&mesh.0, &coarsest) / whole;
+            println!("{} triangles keep {share:.3} of the area", coarsest.len());
+            left.push(share);
+
+            // Check that the test covers a replacement spanning multiple chunks.
+            // Each chunk holds at most 4096 triangles.
+            if options.group_size == 64 {
+                let triangles = |g| -> u32 {
+                    let made = meshlets.iter().filter(|m| m.source == g);
+                    made.map(|m| m.triangle_count).sum()
+                };
+                assert!((0..groups.len() as u32).any(|g| triangles(g) > 4096));
+            }
+        }
+        // At the coarsest level, the leaves retain less than 20% of their original
+        // area and the torus retains more than 80% with the default settings.
+        assert!(left[0] < 0.2 && left[1] > 0.8, "{left:?}");
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn a_surface_without_area_has_lost_none() {
+        let gpu = device();
+        let points = (0..600).map(|i| [i as f32, 0., 0., 0.]).collect();
+        let list = (0..598).map(|i| [i, i + 1, i + 2]).collect();
+        let lod = try_build(&gpu, &(points, list)).unwrap();
+        assert!(lod.hierarchy.groups.iter().all(|g| g.area_left == 1.));
+    }
+
     #[test]
     fn batches_respect_both_limits() {
         let limits = wgpu::Limits {
@@ -1400,6 +1561,7 @@ mod tests {
             assert_eq!(group.level, 0);
             assert_eq!(group.status(), MeshletGroupStatus::Stalled);
             assert!(group.kept > 0.85 && group.kept <= 1., "{}", group.kept);
+            assert_eq!(group.area_left, 1.);
         }
         // Even the largest tested error budget must draw every stalled meshlet.
         let coarsest = lod.cut(|group| group.error.into(), 1e30);

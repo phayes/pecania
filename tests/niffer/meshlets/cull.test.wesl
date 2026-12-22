@@ -40,9 +40,9 @@ fn prepare(@builtin(local_invocation_index) lane: u32) {
     // Three levels of detail share a sphere at the origin. The coarsest has no
     // replacement.
     let sphere = vec4f(0.0, 0.0, 0.0, 5.0);
-    groups_out[0] = MeshletGroup(sphere, 0.1, 0u, 1u, 0u, 0.5, 0u, vec2u());
-    groups_out[1] = MeshletGroup(sphere, 0.2, 1u, 1u, 1u, 0.5, 0u, vec2u());
-    groups_out[2] = MeshletGroup(sphere, 3.4028234e38, 2u, 1u, 2u, 1.0, 2u, vec2u());
+    groups_out[0] = MeshletGroup(sphere, 0.1, 0u, 1u, 0u, 0.5, 0u, 1.0, 0u);
+    groups_out[1] = MeshletGroup(sphere, 0.2, 1u, 1u, 1u, 0.5, 0u, 1.0, 0u);
+    groups_out[2] = MeshletGroup(sphere, 3.4028234e38, 2u, 1u, 2u, 1.0, 2u, 1.0, 0u);
 }
 
 // At distance one, a unit spans 400 pixels in either direction. The image extends 1.25
@@ -168,7 +168,7 @@ fn moved_by(offset: vec3f) -> mat4x4f {
 }
 
 fn small_box(center: vec3f, half: f32) -> MeshletBounds {
-    return MeshletBounds(vec4f(center, 2.0 * half), vec4f(0.0, 0.0, 0.0, 1.0), center - half, center + half);
+    return MeshletBounds(vec4f(center, 2.0 * half), vec4f(0.0, 0.0, 0.0, 1.0), center - half, 0.0, center + half);
 }
 
 // For a point at view-space coordinate v along z, clip z is z.x * v + z.y and
@@ -296,7 +296,8 @@ fn test_planes_allow_for_rounding_far_from_the_mesh_origin() -> u32 {
     );
     let z = -1.00006103515625;
     let bounds = MeshletBounds(
-        vec4f(4096.0, 0.0, z, 2050.0), vec4f(0.0, 0.0, 0.0, 1.0), vec3f(2048.0, -0.5, z), vec3f(6144.0, 0.5, z),
+        vec4f(4096.0, 0.0, z, 2050.0), vec4f(0.0, 0.0, 0.0, 1.0),
+        vec3f(2048.0, -0.5, z), 0.0, vec3f(6144.0, 0.5, z),
     );
     return u32(in_view(meshlet_view(place, projection, vec2f(1000.0), 1.0, 1.0), bounds));
 }
@@ -334,7 +335,7 @@ fn test_large_offsets_that_cancel_keep_the_right_side() -> u32 {
     let view = meshlet_view(view_from_mesh, clip_from_view, vec2f(1000.0), 0.1, 1.0);
     let flat = MeshletBounds(
         vec4f(0.8125, 0.0, -1.5, 0.05), vec4f(-1.0, 0.0, 0.0, 0.0),
-        vec3f(0.8125, -0.05, -1.55), vec3f(0.8125, 0.05, -1.45),
+        vec3f(0.8125, -0.05, -1.55), 0.0, vec3f(0.8125, 0.05, -1.45),
     );
     return u32(sees_meshlet(view, flat));
 }
@@ -480,7 +481,7 @@ fn test_a_node_is_skipped_when_fine_or_out_of_view() -> vec4u {
 }
 
 fn facing(axis: vec3f) -> MeshletBounds {
-    return MeshletBounds(vec4f(0.0, 0.0, 0.0, 1.0), vec4f(axis, 0.5), vec3f(-0.5), vec3f(0.5));
+    return MeshletBounds(vec4f(0.0, 0.0, 0.0, 1.0), vec4f(axis, 0.5), vec3f(-0.5), 0.0, vec3f(0.5));
 }
 
 // Each pair tests the same meshlet from behind and then from the front. Mirroring
@@ -522,8 +523,8 @@ fn test_a_meshlet_needs_its_box_and_sphere_in_view() -> vec4u {
     let cone = vec4f(0.0, 0.0, 0.0, 1.0);
     return vec4u(
         u32(in_view(view, facing(vec3f(1.0, 0.0, 0.0)))),
-        u32(in_view(view, MeshletBounds(vec4f(0.0, 10.5, 0.0, 1.0), cone, vec3f(-0.5, 9.5, -0.5), vec3f(0.5, 11.5, 0.5)))),
-        u32(in_view(view, MeshletBounds(vec4f(0.0, 12.0, 0.0, 4.0), cone, vec3f(-0.1, 11.0, -0.1), vec3f(0.1, 13.0, 0.1)))),
-        u32(in_view(view, MeshletBounds(vec4f(0.0, 12.0, 0.0, 0.5), cone, vec3f(-9.0, 9.0, -9.0), vec3f(9.0, 15.0, 9.0)))),
+        u32(in_view(view, MeshletBounds(vec4f(0.0, 10.5, 0.0, 1.0), cone, vec3f(-0.5, 9.5, -0.5), 0.0, vec3f(0.5, 11.5, 0.5)))),
+        u32(in_view(view, MeshletBounds(vec4f(0.0, 12.0, 0.0, 4.0), cone, vec3f(-0.1, 11.0, -0.1), 0.0, vec3f(0.1, 13.0, 0.1)))),
+        u32(in_view(view, MeshletBounds(vec4f(0.0, 12.0, 0.0, 0.5), cone, vec3f(-9.0, 9.0, -9.0), 0.0, vec3f(9.0, 15.0, 9.0)))),
     );
 }

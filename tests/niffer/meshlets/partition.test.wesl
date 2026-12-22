@@ -51,7 +51,7 @@ fn prepare(ctx: WorkgroupContext) {
         var sphere = vec4f(20.0 * f32(k / 4u) + 6.0 * f32(k % 2u), 0.0, 0.0, 3.0);
         if k == 8u { sphere = vec4f(29.0, 0.0, 0.0, 1.0); }
         if k == 9u { sphere = vec4f(60.0, 0.0, 0.0, 0.0); }
-        bounds_out[m] = MeshletBounds(sphere, vec4f(), vec3f(), vec3f());
+        bounds_out[m] = MeshletBounds(sphere, vec4f(), vec3f(), 0.0, vec3f());
     }
     var slot = 0u;
     for (var p = 0u; p < POSITIONS; p++) {

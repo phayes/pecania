@@ -32,7 +32,7 @@ and no new vertices are made.
 | Meshlets | One [`Meshlet`](../src/workgroup/meshlets.rs) per meshlet: where its two lists start, and how long they are |
 | Vertices | The vertex lists. Each u32 is a vertex number in the mesh. |
 | Triangles | One u32 per triangle, with three 8-bit positions in the vertex list of the meshlet, lowest first |
-| Bounds | One [`MeshletBounds`](../src/workgroup/meshlets.rs) per meshlet: a sphere, a box and a cone for skipping it |
+| Bounds | One [`MeshletBounds`](../src/workgroup/meshlets.rs) per meshlet: a sphere, a box and a cone for skipping it, and its surface area |
 
 [Draw them](#draw-them) shows how to find the vertices of a triangle in a shader.
 
@@ -93,7 +93,7 @@ The result has the same tables on the CPU, in `lod.hierarchy`, and in storage bu
 | Table | Contents |
 | --- | --- |
 | Meshlets and bounds | All levels in one list, ordered by group |
-| Groups | Meshlets that are replaced together, with a sphere and an error |
+| Groups | Meshlets that are replaced together, with a sphere, an error and the share of the surface that is left |
 | Nodes | A tree over the groups, for finding the ones to draw quickly |
 
 Coarse levels can have a few small folds, where two triangles lie back to back.
@@ -117,12 +117,34 @@ some of the vertices.
 from breaking, 3 does both and 0 does nothing. Lock the border of a mesh, for example,
 if another mesh has to fit against it at every level.
 
-### When parts of a surface stop simplifying
+### When to switch to another representation
 
-Some surfaces cannot get much coarser, such as many small loose pieces. Their groups
-end as [`Stalled`](../src/workgroup/lod.rs), and their meshlets stay in the coarsest
-version. If a surface has to be far away, look for these groups and consider another
-representation for them, such as voxels.
+Meshlets work best for connected surfaces. Two values on each
+[group](../src/workgroup/lod.rs) can help you decide when to switch the whole mesh
+to another representation, such as voxels.
+
+- **`area_left`** tells you how much of the original surface area the replacement
+  keeps. It compares the replacement with the part of the input mesh the group
+  represents. If there is no replacement, it measures the group's own meshlets.
+- **`status()`** returns `Stalled` if the group or its level could not remove enough
+  triangles. The group's meshlets stay in the coarsest version.
+
+A tree crown can lose thousands of small, separate leaves as the mesh gets coarser.
+Removing a whole leaf adds little error, so the crown can look bare even when the
+error is low. As the leaves disappear, `area_left` drops towards 0. A smooth,
+connected surface usually keeps most of its area. A rough surface can lose area
+as it flattens.
+
+For example, to switch before any group loses more than 20% of its original area,
+look for groups with `area_left` below 0.8. Switch as soon as any of their
+replacements meets your error limit. With a perspective camera, the distance to
+each group matters. Switch if `view_error(view, group.sphere, group.error)` is at
+or below your limit in pixels for any of those groups. If no group falls below
+0.8, you never need to switch under this rule.
+
+Switch the whole mesh at once. Keeping individual groups at a finer level can leave
+holes or draw the same surface twice at coarser levels. The group average can also
+hide a small bare patch in an otherwise dense surface.
 
 ## Choose what to draw
 

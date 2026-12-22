@@ -7,7 +7,7 @@
 import package::mesh::layout::EditWords;
 import package::meshlets::layout::{Meshlet, unpack_triangle};
 
-/// Spatial bounds and facing directions for one meshlet.
+/// A meshlet's surface area and bounds for deciding whether to skip drawing it.
 public struct MeshletBounds {
     /// Sphere center in `xyz` and radius in `w`.
     sphere: vec4f,
@@ -16,6 +16,9 @@ public struct MeshletBounds {
     cone: vec4f,
     /// Componentwise minimum of the vertex positions.
     low: vec3f,
+    /// Sum of the triangle areas in square mesh units. The GPU may round areas
+    /// below about `1e-38` to zero.
+    area: f32,
     /// Componentwise maximum of the vertex positions.
     high: vec3f,
 }
@@ -32,10 +35,11 @@ const CROSS_ERROR = 2e-6;
 // differences below about 1e-38 to zero. Above it, `CROSS_ERROR` covers that.
 const SMALLEST_EDGE = 1e-30;
 
-/// Returns a sphere, box and normal cone for one meshlet. Supply at least one triangle,
-/// valid list ranges and valid local and mesh vertex indices. Position components must
-/// be finite and at most 2^30 in magnitude. The box may round magnitudes below about
-/// 1e-38 to zero. Lanes can process different meshlets independently.
+/// Returns a meshlet's bounding sphere, box, cone of face normals and surface area.
+/// Supply at least one triangle, valid list ranges and valid vertex indices in both
+/// the meshlet and the mesh. Position components must be finite and at most 2^30
+/// in magnitude. The box may round magnitudes below about 1e-38 to zero. Each lane
+/// can process a different meshlet.
 public fn meshlet_bounds(
     points: ptr<storage, array<vec4f>, read>, vertices: EditWords, triangles: EditWords, meshlet: Meshlet,
 ) -> MeshletBounds {
@@ -62,7 +66,28 @@ public fn meshlet_bounds(
     }
     let size = max(max(abs(low.x), abs(high.x)), max(max(abs(low.y), abs(high.y)), max(abs(low.z), abs(high.z))));
     radius += RADIUS_MARGIN * radius + 5e-7 * size + SMALLEST_RADIUS;
-    return MeshletBounds(vec4f(sphere.xyz, radius), normal_cone(points, vertices, triangles, meshlet), low, high);
+    let cone = normal_cone(points, vertices, triangles, meshlet);
+    return MeshletBounds(vec4f(sphere.xyz, radius), cone, low, surface_area(points, vertices, triangles, meshlet), high);
+}
+
+fn surface_area(
+    points: ptr<storage, array<vec4f>, read>, vertices: EditWords, triangles: EditWords, meshlet: Meshlet,
+) -> f32 {
+    var total = 0.0;
+    for (var f = 0u; f < meshlet.triangle_count; f++) {
+        let v = unpack_triangle((*triangles)[meshlet.first_triangle + f]);
+        let a = (*points)[(*vertices)[meshlet.first_vertex + v.x]].xyz;
+        let b = (*points)[(*vertices)[meshlet.first_vertex + v.y]].xyz - a;
+        let c = (*points)[(*vertices)[meshlet.first_vertex + v.z]].xyz - a;
+        let longest = max(largest(b), largest(c));
+        if longest < SMALLEST_EDGE { continue; }
+        // Scale both edges so the largest component has magnitude in [1, 2).
+        // A power of two avoids extra rounding that can make points on a line
+        // look like a thin triangle with nonzero area.
+        let scale = bitcast<f32>(bitcast<u32>(longest) & 0x7f800000u);
+        total += 0.5 * scale * (scale * scaled_length(cross(b / scale, c / scale)));
+    }
+    return total;
 }
 
 /// Returns true if a renderer that culls back faces can skip this meshlet. Pass the

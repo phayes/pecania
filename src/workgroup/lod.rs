@@ -74,7 +74,19 @@ pub struct MeshletGroup {
     /// attempt. An attempt that removed the whole group counts as keeping it all.
     pub kept: f32,
     status: u32,
-    padding: [u32; 2],
+    /// Fraction of the original surface area that the group's replacement retains.
+    /// For example, 0.8 means the replacement has 80% of the area this group represents
+    /// in the input mesh. This includes losses at earlier levels. If the group has no
+    /// replacement, the fraction measures its own meshlets.
+    ///
+    /// A low value can mean that small parts such as leaves disappeared or that a rough
+    /// surface flattened. Use it to decide when to switch the whole mesh to another
+    /// representation, such as voxels. The group average can hide losses in a small patch.
+    ///
+    /// The fraction can exceed 1 if simplification increases the area. If the original
+    /// area was zero, the fraction is 1.
+    pub area_left: f32,
+    padding: u32,
 }
 
 impl MeshletGroup {
@@ -370,6 +382,7 @@ pub(super) struct Draft {
     pub error: f32,
     pub level: u32,
     pub kept: f32,
+    pub area_left: f32,
     pub status: MeshletGroupStatus,
     /// Meshlet numbers in the order that they were built.
     pub members: Vec<u32>,
@@ -392,7 +405,8 @@ pub(super) fn assemble(
             level: draft.level,
             kept: draft.kept,
             status: draft.status as u32,
-            padding: [0; 2],
+            area_left: draft.area_left,
+            padding: 0,
         });
         for &m in &draft.members {
             result.meshlets.push(Meshlet {
@@ -532,7 +546,8 @@ mod tests {
         MeshletBounds {
             sphere: [x, 0., 0., 1.],
             cone: [0.; 4],
-            low: [0.; 4],
+            low: [0.; 3],
+            area: 0.,
             high: [0.; 4],
         }
     }
@@ -553,6 +568,7 @@ mod tests {
                 error: 0.1 + g as f32,
                 level: 0,
                 kept: 0.5,
+                area_left: 1.,
                 status: Simplified,
                 members: vec![2 * g as u32 + 1, 2 * g as u32],
             });
@@ -567,6 +583,7 @@ mod tests {
             error: f32::MAX,
             level: 1,
             kept: 0.9,
+            area_left: 1.,
             status: Stalled,
             members: (40..60).collect(),
         });
@@ -648,6 +665,7 @@ mod tests {
             error: 30.,
             level: 1,
             kept: 0.5,
+            area_left: 1.,
             status: MeshletGroupStatus::Simplified,
             members: vec![0],
         };

@@ -45,8 +45,14 @@ public struct MeshletGroup {
     /// 0 means the group has a replacement. 1 means the group or its entire level could
     /// not be simplified enough. 2 marks the last remaining meshlet.
     status: u32,
+    /// Fraction of the original surface area that the group's replacement retains.
+    /// If there is no replacement, this measures the group's own meshlets. A low
+    /// value can mean that small parts disappeared or a rough surface flattened.
+    /// The group average can hide local losses. The fraction can exceed 1 and is
+    /// 1 if the original area was zero.
+    area_left: f32,
     /// Unused.
-    padding: vec2u,
+    padding: u32,
 }
 
 /// A 32-byte entry in the tree used to find groups. Start at node 0 and follow children

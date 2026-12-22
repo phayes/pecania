@@ -12,7 +12,7 @@ import pecania::meshlets::cull::{hides_meshlet, hides_meshlet_reversed};
 @compute @workgroup_size(1)
 fn test_boxes(@builtin(global_invocation_id) id: vec3u) {
     let corners = boxes[id.x];
-    let bounds = MeshletBounds(vec4f(), vec4f(0.0, 0.0, 0.0, 1.0), corners[0].xyz, corners[1].xyz);
+    let bounds = MeshletBounds(vec4f(), vec4f(0.0, 0.0, 0.0, 1.0), corners[0].xyz, 0.0, corners[1].xyz);
     let same = mat4x4f(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0);
     // Map standard depth z to reversed depth 1 - z.
     let turned = mat4x4f(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 1.0, 1.0);

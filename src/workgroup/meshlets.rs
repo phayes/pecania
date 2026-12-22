@@ -71,7 +71,8 @@ pub struct Meshlet {
     pub source: u32,
 }
 
-/// Bounds for rejecting meshlets outside the view or facing away from the camera.
+/// A meshlet's surface area and bounds. Use the bounds to skip meshlets outside the view
+/// or facing away from the camera.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "workgroup-gpu", derive(bytemuck::Pod, bytemuck::Zeroable))]
@@ -83,8 +84,11 @@ pub struct MeshletBounds {
     /// `dot(d, axis) > cutoff * length(d) + radius`. A cutoff of 1 disables this test. Compute
     /// the length in f64 if it can be below about 1e-19, since squaring can underflow in f32.
     pub cone: [f32; 4],
-    /// Componentwise minimum of the vertex positions. The fourth value is unused.
-    pub low: [f32; 4],
+    /// Smallest x, y and z coordinates among the meshlet's vertices.
+    pub low: [f32; 3],
+    /// Sum of the triangle areas in square mesh units. The GPU may round areas below
+    /// about 1e-38 to zero.
+    pub area: f32,
     /// Componentwise maximum of the vertex positions. The fourth value is unused.
     pub high: [f32; 4],
 }

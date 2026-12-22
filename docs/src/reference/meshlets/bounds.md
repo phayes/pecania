@@ -17,11 +17,12 @@ public struct MeshletBounds {
     sphere: vec4f,
     cone: vec4f,
     low: vec3f,
+    area: f32,
     high: vec3f
 }
 ```
 
-Spatial bounds and facing directions for one meshlet.
+A meshlet's surface area and bounds for deciding whether to skip drawing it.
 
 - `sphere` Sphere center in `xyz` and radius in `w`.
 
@@ -29,6 +30,9 @@ Spatial bounds and facing directions for one meshlet.
   of 1 disable back-face rejection.
 
 - `low` Componentwise minimum of the vertex positions.
+
+- `area` Sum of the triangle areas in square mesh units. The GPU may round areas
+  below about `1e-38` to zero.
 
 - `high` Componentwise maximum of the vertex positions.
 
@@ -45,10 +49,11 @@ public fn meshlet_bounds(
 ) -> MeshletBounds
 ```
 
-Returns a sphere, box and normal cone for one meshlet. Supply at least one triangle,
-valid list ranges and valid local and mesh vertex indices. Position components must
-be finite and at most 2^30 in magnitude. The box may round magnitudes below about
-1e-38 to zero. Lanes can process different meshlets independently.
+Returns a meshlet's bounding sphere, box, cone of face normals and surface area.
+Supply at least one triangle, valid list ranges and valid vertex indices in both
+the meshlet and the mesh. Position components must be finite and at most 2^30
+in magnitude. The box may round magnitudes below about 1e-38 to zero. Each lane
+can process a different meshlet.
 
 ### `faces_away`
 
