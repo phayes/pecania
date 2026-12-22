@@ -2,6 +2,7 @@
 
 # `pecania::spatial`
 
+- [`box_tree`](spatial/box_tree.md)
 - [`morton`](spatial/morton.md)
 - [`prepare`](spatial/prepare.md)
 - [`prepared`](spatial/prepared.md)

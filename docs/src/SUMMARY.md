@@ -214,6 +214,7 @@
   - [quadric](reference/simplification/quadric.md)
   - [simplify](reference/simplification/simplify.md)
 - [spatial](reference/spatial.md)
+  - [box_tree](reference/spatial/box_tree.md)
   - [morton](reference/spatial/morton.md)
   - [prepare](reference/spatial/prepare.md)
   - [prepared](reference/spatial/prepared.md)

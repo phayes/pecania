@@ -92,6 +92,8 @@ public fn box_tree_set_key(words: EditWords, tree: BoxTree, item: u32, key: u32)
 public fn box_tree_sort(words: EditWords, tree: BoxTree, ctx: WorkgroupContext) -> BoxTree {
     var sorted = tree;
     sorted.items = sort_edits(words, sort_keys(words, tree), ctx).items;
+    // The sort skips its own barriers for an empty tree.
+    storageBarrier();
     return sorted;
 }
 
@@ -157,6 +159,8 @@ public fn box_tree_join(words: EditWords, tree: BoxTree, ctx: WorkgroupContext) 
         storageBarrier();
         below = first;
     }
+    // A tree of one item has no level to join.
+    storageBarrier();
 }
 
 /// Starts a search of the whole tree.

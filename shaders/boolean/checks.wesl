@@ -67,6 +67,11 @@ public fn passed(r: MeshCheckReport, flags: u32) -> bool {
         (flags & (r.failed | r.unresolved)) == 0u;
 }
 
+// Limits per lane, separately for contacts and orientation. They bound the time
+// a dispatch can take. A long face can need an exact test against every other.
+const BOX_TESTS = 262144u;
+const EXACT_TESTS = 16384u;
+
 alias Points = ptr<storage,array<vec4f>,read>;
 alias Indices = ptr<storage,array<u32>,read>;
 alias Lists = ptr<storage,array<atomic<u32>>,read_write>;
@@ -259,13 +264,15 @@ fn face_tree(t:Indices,p:Points,s:Slot,words:EditWords,plan:BoxTree,ctx:Workgrou
     }
     workgroupBarrier();
 
-    // Without a supported face these corners are not numbers, but then no face
-    // reads them.
+    // These stay at zero, unread, if no face is supported.
     var low:vec3f;
     var high:vec3f;
     for(var k=0u;k<3u;k++) {
-        low[k]=decode_ordered_f32(atomicLoad(&state.low[k]));
-        high[k]=decode_ordered_f32(atomicLoad(&state.high[k]));
+        let first=atomicLoad(&state.low[k]);
+        let last=atomicLoad(&state.high[k]);
+        if first>last { continue; }
+        low[k]=decode_ordered_f32(first);
+        high[k]=decode_ordered_f32(last);
     }
     for(var i=ctx.index;i<s.faces;i+=WORKGROUP_SIZE) {
         let a=face(p,s,ids(t,s,i));
@@ -355,7 +362,9 @@ fn fits(slot:u32,stride:u32,length:u32) -> bool {
 /// makes every requested check unresolved with `UNAVAILABLE`.
 ///
 /// Collective: call it from every lane in uniform control flow. It needs no
-/// scratch words. The two buffers can hold anything before the call.
+/// scratch words and finishes with a `workgroupBarrier()`. The two buffers can
+/// hold anything before the call. Add a `storageBarrier()` before using them
+/// again in the same dispatch.
 public fn validate(slot:u32,options:CheckOptions,counts:ptr<storage,array<vec2u>,read>,
                    p:Points,t:Indices,source:Reports,lists:Lists,words:EditWords,
                    ctx:WorkgroupContext)->MeshCheckReport {
@@ -455,7 +464,7 @@ public fn validate(slot:u32,options:CheckOptions,counts:ptr<storage,array<vec2u>
     var tree:BoxTree;
     if searched!=0u {
         tree=face_tree(t,p,s,words,box_tree_plan(slot*room,searched),ctx);
-        var budget=vec2u(262144u,8192u);
+        var budget=vec2u(BOX_TESTS,EXACT_TESTS);
         for(var i=ctx.index;i<searched;i+=WORKGROUP_SIZE) { contacts(t,p,s,words,tree,i,&budget); }
     }
     workgroupBarrier();
@@ -463,7 +472,7 @@ public fn validate(slot:u32,options:CheckOptions,counts:ptr<storage,array<vec2u>
         if ((atomicLoad(&state.failed)|atomicLoad(&state.unknown)) & REQUIRED)!=0u {
             uncertain(ORIENTATION,PREREQUISITE);
         } else {
-            var budget=vec2u(262144u,8192u);
+            var budget=vec2u(BOX_TESTS,EXACT_TESTS);
             for(var i=ctx.index;i<s.faces;i+=WORKGROUP_SIZE) { direction(t,p,s,words,tree,i,&budget); }
         }
     }
@@ -486,5 +495,7 @@ public fn validate(slot:u32,options:CheckOptions,counts:ptr<storage,array<vec2u>
         out.other_face=out.witnesses[3]&65535u;
         out.witnesses[3]>>=16u;
     }
+    // Every lane must finish reading the state before another call resets it.
+    workgroupBarrier();
     return out;
 }

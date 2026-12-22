@@ -230,6 +230,8 @@ def main():
     cases.append((flat, known[:3] + [PREREQUISITE] + known[4:]))
     lone = ([(0, 0, 0), (4, 0, 0), (0, 4, 0), (float("nan"), 0, 0)], [(0, 1, 2), (0, 1, 3)])
     cases.append((lone, [SELF_INTERSECTION, 0, SELF_INTERSECTION, UNSUPPORTED, NONE, NONE, 0, NONE, 0]))
+    unusable = ([(float("inf"), 0, 0), (4, 0, 0), (0, 4, 0), (0, 0, float("-inf"))], [(0, 1, 2), (1, 2, 3)])
+    cases.append((unusable, cases[-1][1]))
 
     sizes, points, corners, expected = [], [], [], []
     for (p, f), words in cases:

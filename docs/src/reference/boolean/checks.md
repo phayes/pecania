@@ -153,6 +153,18 @@ public fn validate(
     t: ptr<storage, array<u32>, read>,
     source: Reports,
     lists: ptr<storage, array<atomic<u32>>, read_write>,
+    words: EditWords,
     ctx: WorkgroupContext,
 ) -> MeshCheckReport
 ```
+
+Checks the mesh in `slot` and returns its report.
+
+`lists` needs `vertex_stride + 3 * face_stride` words per slot for
+`MANIFOLD`, `CLOSED`, `WINDING` or `ORIENTATION`. `words` needs
+`box_tree_words(face_stride)` words per slot for `SELF_INTERSECTION` or
+`ORIENTATION`. Other checks leave them unused. A buffer that is too small
+makes every requested check unresolved with `UNAVAILABLE`.
+
+Collective: call it from every lane in uniform control flow. It needs no
+scratch words. The two buffers can hold anything before the call.

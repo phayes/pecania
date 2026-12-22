@@ -24,5 +24,6 @@ fn mesh_checks(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u)
 @group(0) @binding(3) var<storage, read> prior: array<BooleanReport>;
 @group(0) @binding(4) var<storage, read> options: CheckOptions;
 @group(0) @binding(5) var<storage, read_write> lists: array<atomic<u32>>;
-@group(0) @binding(6) var<storage, read_write> reports: array<MeshCheckReport>;
+@group(0) @binding(6) var<storage, read_write> tree: array<u32>;
+@group(0) @binding(7) var<storage, read_write> reports: array<MeshCheckReport>;
 ```

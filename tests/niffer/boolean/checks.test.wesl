@@ -1,4 +1,4 @@
-// Check 18 small meshes whose exact answers come from tools/check_fixture.py.
+// Check 19 small meshes whose exact answers come from tools/check_fixture.py.
 // They include cavities, solids that touch, colliding surfaces, a shuffled copy,
 // and triangles that are flat, out of range or not a number.
 import workgroup::context::WorkgroupContext;
@@ -30,9 +30,9 @@ fn check(slot: u32, flags: u32, ctx: WorkgroupContext) -> MeshCheckReport {
 @buffer(corners,fixture(checks.corners))
 @buffer(expected,fixture(checks.expected))
 @buffer(prior,16u,0u)
-@buffer(lists,31104u,0xdeadbeefu)
-@buffer(words,96840u,0xdeadbeefu)
-@dispatch(18,1,1)
+@buffer(lists,32832u,0xdeadbeefu)
+@buffer(words,102220u,0xdeadbeefu)
+@dispatch(19,1,1)
 @expects(vec4u(0u))
 fn test_contacts_and_facing_match_exact_answers(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) -> vec4u {
     let row = expected[group.x];
@@ -62,12 +62,17 @@ fn test_contacts_and_facing_match_exact_answers(ctx: WorkgroupContext, @builtin(
 @expects(vec4u(1u))
 fn test_short_tree_storage_leaves_only_its_checks_unresolved(ctx: WorkgroupContext) -> vec4u {
     let fits = check(6u,SELF_INTERSECTION,ctx);
+    storageBarrier();
     let short = check(7u,ORIENTATION,ctx);
+    storageBarrier();
     let topology = check(7u,MANIFOLD | CLOSED | WINDING,ctx);
+    storageBarrier();
     return vec4u(
         u32(fits.failed == SELF_INTERSECTION && fits.issues == 0u),
         u32(short.unresolved == ORIENTATION && short.issues == UNAVAILABLE),
         u32(passed(topology,MANIFOLD | CLOSED | WINDING)),
-        u32(words[43038] == 0xdeadbeefu),
+        // The first sort key and the first box of the eighth mesh's tree, which
+        // has 396 faces.
+        u32(words[37660] == 0xdeadbeefu && words[37660u+4u*396u] == 0xdeadbeefu),
     );
 }

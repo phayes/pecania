@@ -661,30 +661,101 @@ fn output_check_finds_one_collision_in_a_full_size_shuffled_mesh() {
             usage: Usage::STORAGE,
         })
     };
-    let positions = buffer(bytemuck::cast_slice(&points.repeat(2)));
-    let indices = buffer(bytemuck::cast_slice(&slot.repeat(2)));
-    // The first slot leaves out the pyramid and the vertices it uses.
-    let counts = buffer(bytemuck::cast_slice(&[live, pierced]));
+    let runtime = Runtime::new(&device);
+
+    // A batch of more than six meshes runs on fewer lanes, so each does more work.
+    for slots in [2, 7] {
+        let positions = buffer(bytemuck::cast_slice(&points.repeat(slots)));
+        let indices = buffer(bytemuck::cast_slice(&slot.repeat(slots)));
+        // Only the last slot counts the pyramid and the vertices it uses.
+        let mut sizes = vec![live; slots];
+        sizes[slots - 1] = pierced;
+        let counts = buffer(bytemuck::cast_slice(&sizes));
+        let mesh = runtime
+            .indexed_mesh(&positions, &indices, &counts, slots as u32, capacity, FACES)
+            .unwrap();
+        let pass = mesh.validate(Checks::ALL).unwrap();
+        let mut encoder = device.create_command_encoder(&Default::default());
+        pass.encode(&mut encoder);
+        let words = buffers::finish(&device, &queue, encoder, &[pass.reports()]).unwrap();
+        let rows: Vec<_> = bytemuck::cast_slice::<_, u8>(&words)
+            .chunks_exact(MeshCheckReport::BYTES)
+            .map(|row| MeshCheckReport::from_bytes(row).unwrap())
+            .collect();
+
+        assert_eq!(rows.len(), slots);
+        for row in &rows[..slots - 1] {
+            assert_eq!(row.passed(), Checks::ALL, "{row:?}");
+        }
+        let hit = &rows[slots - 1];
+        assert_eq!(hit.failed, Checks::SELF_INTERSECTION, "{hit:?}");
+        assert_eq!(hit.result(Checks::ORIENTATION), CheckResult::Unresolved);
+        assert_eq!(hit.issues, MeshCheckReport::PREREQUISITE);
+        // An exact comparison of every pair of faces finds nine collisions.
+        assert_eq!(hit.violations(Checks::SELF_INTERSECTION), Some(9));
+        assert_eq!(hit.witness(Checks::SELF_INTERSECTION), Some(0));
+        assert_eq!(hit.other_face, Some(live[1]));
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn output_check_finishes_when_two_long_faces_overlap_thousands_of_boxes() {
+    use pecania::workgroup::{Checks, MeshCheckReport, gpu::Runtime};
+    const FACES: usize = 4_353;
+    let (device, queue) = buffers::device().unwrap();
+
+    // Each long face's box covers the whole row of small triangles, but touches none.
+    let row = |i: usize| {
+        let x = 2. * i as f32;
+        [[x, 10., 0., 0.], [x + 1., 10., 0., 0.], [x, 11., 0., 0.]]
+    };
+    let long = |y: f32| {
+        [
+            [0., 100. + y, 0., 0.],
+            [10_000., y, 0., 0.],
+            [10_000., 1. + y, 0., 0.],
+        ]
+    };
+    let mut triangles: Vec<_> = (0..FACES - 3).map(row).collect();
+    // 256 places apart, so one lane checks both long faces at any supported width.
+    triangles.insert(4_095, long(0.));
+    triangles.insert(4_351, long(2.));
+    // A far triangle stretches the bounds, so all the other faces sort as equals.
+    // It ends at 2^30, the largest coordinate the check accepts.
+    let far = (1u32 << 30) as f32;
+    triangles.push([
+        [far - 128., far - 128., 0., 0.],
+        [far, far - 128., 0., 0.],
+        [far - 128., far, 0., 0.],
+    ]);
+    assert_eq!(triangles.len(), FACES);
+
+    let points = triangles.concat();
+    let faces: Vec<_> = (0..FACES as u32)
+        .map(|i| [3 * i, 3 * i + 1, 3 * i + 2])
+        .collect();
+    let buffer = |data: &[u8]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: data,
+            usage: Usage::STORAGE,
+        })
+    };
+    let sizes = [points.len() as u32, FACES as u32];
+    let positions = buffer(bytemuck::cast_slice(&points));
+    let indices = buffer(bytemuck::cast_slice(&faces));
+    let counts = buffer(bytemuck::cast_slice(&sizes));
     let runtime = Runtime::new(&device);
     let mesh = runtime
-        .indexed_mesh(&positions, &indices, &counts, 2, capacity, FACES)
+        .indexed_mesh(&positions, &indices, &counts, 1, sizes[0], sizes[1])
         .unwrap();
-    let pass = mesh.validate(Checks::ALL).unwrap();
+    let pass = mesh.validate(Checks::SELF_INTERSECTION).unwrap();
     let mut encoder = device.create_command_encoder(&Default::default());
     pass.encode(&mut encoder);
     let words = buffers::finish(&device, &queue, encoder, &[pass.reports()]).unwrap();
-    let rows: Vec<_> = bytemuck::cast_slice::<_, u8>(&words)
-        .chunks_exact(MeshCheckReport::BYTES)
-        .map(|row| MeshCheckReport::from_bytes(row).unwrap())
-        .collect();
-
-    assert_eq!(rows[0].passed(), Checks::ALL, "{:?}", rows[0]);
-    let hit = &rows[1];
-    assert_eq!(hit.failed, Checks::SELF_INTERSECTION, "{hit:?}");
-    assert_eq!(hit.result(Checks::ORIENTATION), CheckResult::Unresolved);
-    // Every collision is between the ring and one of the last four faces.
-    assert!(hit.witness(Checks::SELF_INTERSECTION).unwrap() < live[1]);
-    assert!(hit.other_face.unwrap() >= live[1]);
+    let report = MeshCheckReport::from_bytes(bytemuck::cast_slice(&words)).unwrap();
+    assert_eq!(report.passed(), Checks::SELF_INTERSECTION, "{report:?}");
 }
 
 #[test]
