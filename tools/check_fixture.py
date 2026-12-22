@@ -14,8 +14,8 @@ import json
 import random
 import struct
 
-VERTICES = 384
-FACES = 576
+VERTICES = 408
+FACES = 832
 SELF_INTERSECTION = 8
 ORIENTATION = 32
 UNSUPPORTED = 4
@@ -193,14 +193,14 @@ def meshes(rng):
     yield join(cube((0, 0, 0), 10), cube((10, 4, 3), 5)), True
     yield join(cube((0, 0, 0), 10), cube((10, 10, 10), 5)), True
     yield bumpy_sphere(12, 18), True
-    # The check searches a tree only in meshes of more than 512 faces.
-    sphere = bumpy_sphere(16, 18)
+    # The check searches a tree only in meshes of more than 768 faces.
+    sphere = bumpy_sphere(16, 26)
     yield shuffled(rng, sphere), True
     points, faces = join(sphere, cube((-300, -200, -100), 700))
     yield shuffled(rng, (points, faces)), True
     yield soup(rng, 120, 60, 12), False
     yield soup(rng, 120, 400, 60), False
-    yield soup(rng, 560, 110, 9, pool=370), False
+    yield soup(rng, 800, 120, 9, pool=400), False
     yield ([(0, 0, 0), (4, 0, 0), (0, 4, 0)], [(0, 1, 2)]), False
     yield ([], []), False
 
@@ -228,7 +228,7 @@ def main():
         cases.append((mesh, answer(rng, mesh, closed)))
 
     # Keep the known collisions even when other faces cannot be checked.
-    # Add out-of-range and NaN coordinates to the 560 random faces, and a
+    # Add out-of-range and NaN coordinates to the 800 random faces, and a
     # zero-area face to two cubes. The last two cases have no confirmed collision.
     (points, faces), known = cases[12]
     n = len(points)

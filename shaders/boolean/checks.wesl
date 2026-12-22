@@ -11,7 +11,7 @@ import package::geom::triangle_frame::{point_supported,triangle_frame};
 import package::geom::contact::{face_axis,grid_coordinates,face_units,triangle_contact,ADJACENT,DISJOINT,UNRESOLVED};
 import package::geom::source::{SourceTriangle,HIT};
 import package::spatial::box_tree::{
-    BoxSearch,BoxTree,box_tree_words,box_tree_plan,box_tree_set_key,box_tree_sort,box_tree_item,box_tree_set_box,
+    BoxTree,box_tree_words,box_tree_plan,box_tree_set_key,box_tree_sort,box_tree_item,box_tree_set_box,
     box_tree_join,box_tree_search,box_tree_search_after,box_tree_step,
 };
 import package::spatial::internal::orientation::{axis_box,turn,crosses_probe};
@@ -73,7 +73,7 @@ public fn passed(r: MeshCheckReport, flags: u32) -> bool {
 const BOX_TESTS = 262144u;
 const EXACT_TESTS = 16384u;
 // Up to this many faces, testing every box is faster than building a tree.
-const DIRECT_FACES = 512u;
+const DIRECT_FACES = 768u;
 
 alias Points = ptr<storage,array<vec4f>,read>;
 alias Indices = ptr<storage,array<u32>,read>;
@@ -304,69 +304,58 @@ fn face_tree(t:Indices,p:Points,s:Slot,words:EditWords,plan:BoxTree,ctx:Workgrou
     return tree;
 }
 
-// Looks for faces whose boxes overlap a region. With an empty tree it tests
-// every face in turn, and a face's place is its ID.
-struct FaceSearch {
-    boxes: BoxSearch,
-    next: u32,
-    done: bool,
+// Uses up one test of a lane's allowance, for boxes (kind 0) or triangles
+// (kind 1). Returns false and reports WORK_LIMIT if none is left.
+fn spend(budget:ptr<function,vec2u>,kind:u32,flag:u32) -> bool {
+    if (*budget)[kind]==0u { uncertain(flag,WORK_LIMIT); return false; }
+    (*budget)[kind]--;
+    return true;
 }
-fn face_at(words:EditWords,tree:BoxTree,place:u32) -> u32 {
-    if tree.count==0u { return place; }
-    return box_tree_item(words,tree,place);
-}
-// Search all faces. The mesh must have at least one.
-fn search_faces(tree:BoxTree) -> FaceSearch {
-    return FaceSearch(box_tree_search(tree),0u,false);
-}
-// Search only the places after this one.
-fn search_faces_after(s:Slot,tree:BoxTree,place:u32) -> FaceSearch {
-    if tree.count==0u { return FaceSearch(BoxSearch(),place+1u,place+1u>=s.faces); }
-    let boxes=box_tree_search_after(tree,place);
-    return FaceSearch(boxes,0u,boxes.done);
-}
-// Test one box. Return the ID of the face found, or INVALID for none.
-fn next_face(t:Indices,p:Points,s:Slot,words:EditWords,tree:BoxTree,
-             search:ptr<function,FaceSearch>,region:Box_3d_f32) -> u32 {
-    if tree.count==0u {
-        let j=(*search).next;
-        (*search).next=j+1u;
-        (*search).done=j+1u>=s.faces;
-        let a=face(p,s,ids(t,s,j));
-        return select(INVALID,j,supported(a) && box_overlaps_3d_f32(triangle_bounds(a),region));
+
+fn contact(a:SourceTriangle,b:SourceTriangle,u:vec3u,v:vec3u,i:u32,j:u32) {
+    let relation=triangle_contact(a,b,u,v,true);
+    if relation==UNRESOLVED { uncertain(SELF_INTERSECTION,UNSUPPORTED); }
+    else if relation!=DISJOINT && relation!=ADJACENT {
+        // Each face ID fits in 16 bits. Pack the smaller ID first so the
+        // minimum selects the same pair regardless of search order.
+        fail(SELF_INTERSECTION,(min(i,j)<<16u)|max(i,j));
     }
-    var boxes=(*search).boxes;
-    let found=box_tree_step(words,tree,&boxes,region);
-    (*search).boxes=boxes;
-    (*search).done=boxes.done;
-    if found==INVALID { return INVALID; }
-    return box_tree_item(words,tree,found);
 }
 
 // Check only later boxes that overlap this one so each candidate pair
-// gets one triangle test. Report WORK_LIMIT if either allowance runs out.
+// gets one triangle test. An empty tree means every later face is tested
+// in turn, and a face's place is its ID.
 fn contacts(t:Indices,p:Points,s:Slot,words:EditWords,tree:BoxTree,place:u32,budget:ptr<function,vec2u>) {
-    let i=face_at(words,tree,place);
+    var i=place;
+    if tree.count!=0u { i=box_tree_item(words,tree,place); }
     let u=ids(t,s,i);
     let a=face(p,s,u);
     if !supported(a) { return; }
     let box=triangle_bounds(a);
-    var search=search_faces_after(s,tree,place);
-    while !search.done {
-        if (*budget).x==0u { uncertain(SELF_INTERSECTION,WORK_LIMIT); return; }
-        (*budget).x--;
-        let j=next_face(t,p,s,words,tree,&search,box);
-        if j==INVALID { continue; }
-        if (*budget).y==0u { uncertain(SELF_INTERSECTION,WORK_LIMIT); return; }
-        (*budget).y--;
-        let v=ids(t,s,j);
-        let relation=triangle_contact(a,face(p,s,v),u,v,true);
-        if relation==UNRESOLVED { uncertain(SELF_INTERSECTION,UNSUPPORTED); }
-        else if relation!=DISJOINT && relation!=ADJACENT {
-            // Each face ID fits in 16 bits. Pack the smaller ID first so the
-            // minimum selects the same pair regardless of search order.
-            fail(SELF_INTERSECTION,(min(i,j)<<16u)|max(i,j));
+
+    // Small meshes.
+    if tree.count==0u {
+        for(var j=i+1u;j<s.faces;j++) {
+            if !spend(budget,0u,SELF_INTERSECTION) { return; }
+            let v=ids(t,s,j);
+            let b=face(p,s,v);
+            if !supported(b) || !box_overlaps_3d_f32(triangle_bounds(b),box) { continue; }
+            if !spend(budget,1u,SELF_INTERSECTION) { return; }
+            contact(a,b,u,v,i,j);
         }
+        return;
+    }
+
+    // Large meshes.
+    var search=box_tree_search_after(tree,place);
+    while !search.done {
+        if !spend(budget,0u,SELF_INTERSECTION) { return; }
+        let found=box_tree_step(words,tree,&search,box);
+        if found==INVALID { continue; }
+        if !spend(budget,1u,SELF_INTERSECTION) { return; }
+        let j=box_tree_item(words,tree,found);
+        let v=ids(t,s,j);
+        contact(a,face(p,s,v),u,v,i,j);
     }
 }
 
@@ -378,17 +367,32 @@ fn direction(t:Indices,p:Points,s:Slot,words:EditWords,tree:BoxTree,i:u32,budget
     if !g.ok || axis==3u { uncertain(ORIENTATION,UNSUPPORTED); return; }
     var parity=0u;
     let ray=axis_box(a.a,axis);
-    var search=search_faces(tree);
-    while !search.done {
-        if (*budget).x==0u { uncertain(ORIENTATION,WORK_LIMIT); return; }
-        (*budget).x--;
-        let j=next_face(t,p,s,words,tree,&search,ray);
-        if j==INVALID || j==i { continue; }
-        if (*budget).y==0u { uncertain(ORIENTATION,WORK_LIMIT); return; }
-        (*budget).y--;
-        let above=crosses_probe(a,face(p,s,ids(t,s,j)),axis);
-        if above<0i { uncertain(ORIENTATION,UNSUPPORTED); return; }
-        parity^=u32(above);
+    if tree.count==0u {
+        // Small meshes. Every face is supported once the required checks pass.
+        for(var j=0u;j<s.faces;j++) {
+            if j==i { continue; }
+            if !spend(budget,0u,ORIENTATION) { return; }
+            let b=face(p,s,ids(t,s,j));
+            if !box_overlaps_3d_f32(triangle_bounds(b),ray) { continue; }
+            if !spend(budget,1u,ORIENTATION) { return; }
+            let above=crosses_probe(a,b,axis);
+            if above<0i { uncertain(ORIENTATION,UNSUPPORTED); return; }
+            parity^=u32(above);
+        }
+    } else {
+        // Large meshes.
+        var search=box_tree_search(tree);
+        while !search.done {
+            if !spend(budget,0u,ORIENTATION) { return; }
+            let found=box_tree_step(words,tree,&search,ray);
+            if found==INVALID { continue; }
+            let j=box_tree_item(words,tree,found);
+            if j==i { continue; }
+            if !spend(budget,1u,ORIENTATION) { return; }
+            let above=crosses_probe(a,face(p,s,ids(t,s,j)),axis);
+            if above<0i { uncertain(ORIENTATION,UNSUPPORTED); return; }
+            parity^=u32(above);
+        }
     }
     if (turn(g,axis)>0i)!=(parity==0u) { fail(ORIENTATION,i); }
 }

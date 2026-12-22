@@ -93,8 +93,9 @@ Each buffer that a mask doesn't need is a four-byte placeholder. Inspect
 `mesh.validation_scratch_bytes(mask)` before allocating a pass. Topology
 alone skips all geometry tests.
 
-Contact and orientation share one [tree of face boxes](../shaders/spatial/box_tree.wesl).
-The faces are sorted by position first, so the order of the index buffer
+A mesh with at most 768 faces compares the boxes of every pair of faces.
+In a larger mesh, contact and orientation share one
+[tree of face boxes](../shaders/spatial/box_tree.wesl). The faces are sorted by position first, so the order of the index buffer
 has little effect on the cost. The tree finds the faces whose boxes overlap,
 and only those get an exact test. The largest batch is limited by the size
 of one storage binding. With the default 128 MiB, about 680 slots of 4,096
@@ -102,7 +103,8 @@ faces fit, or 42 slots of 65,536 faces. Split larger batches.
 
 The Rust runtime uses 64, 128 or 256 lanes, following the
 [validation policy](boolean_validation.md) for the number of slots and
-their face capacity.
+their face capacity. The one exception is a batch of seven or more slots
+with room for at most 768 faces each, which uses 64.
 
 Each lane has 262,144 incidence comparisons and a separate
 262,144 fan walk steps. Contact and orientation each

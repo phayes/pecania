@@ -1,6 +1,7 @@
 //! Independent checks over the indexed buffers, before connectivity exists.
 use super::{
-    Input, Kernel, ReportPass, SetupError, input, params, prepared::validation_width, require,
+    DEFAULT_LANES, Input, Kernel, ReportPass, SetupError, input, params,
+    prepared::validation_width, require,
 };
 use crate::workgroup::{
     BooleanReport, Checks, MeshCheckReport,
@@ -117,6 +118,22 @@ fn tree_storage_counts_every_level() {
     );
 }
 
+// The shader compares every pair of faces in meshes of up to 768 faces. For
+// more than six such meshes, 64 lanes are faster than the usual 128.
+fn check_width(faces: u32, meshes: u32) -> u32 {
+    if faces <= 768 && meshes > 6 {
+        DEFAULT_LANES
+    } else {
+        validation_width(faces, meshes as usize)
+    }
+}
+
+#[test]
+fn batches_of_small_meshes_use_fewer_lanes() {
+    let widths = [(768, 6), (768, 7), (769, 7), (20, 1)].map(|(f, n)| check_width(f, n));
+    assert_eq!(widths, [256, 64, 128, 64]);
+}
+
 pub(super) fn generation() -> u32 {
     use std::sync::atomic::{AtomicU32, Ordering};
     // An opaque correlation tag, never a proof of identity or validity.
@@ -175,7 +192,7 @@ impl<S> IndexedMesh<S> {
                 self.generation,
             ],
         );
-        let lanes = validation_width(self.cap, self.count as usize);
+        let lanes = check_width(self.cap, self.count);
         Kernel::MeshChecks
             .validation_kernel(&self.defaults, lanes)?
             .bind_rows(
