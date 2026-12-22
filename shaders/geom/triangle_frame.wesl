@@ -65,3 +65,12 @@ public fn orientation_agrees(a: TriangleFrame, b: TriangleFrame) -> bool {
     let margin = ea * length(b.area) + eb * length(a.area) + ea * eb;
     return dot(a.area,b.area) > margin;
 }
+
+/// Returns whether triangle `old, b, c` keeps facing the same way when its
+/// first corner moves to `proposed`. Returns false for a turn of 90 degrees or
+/// more, for a thin or flat triangle, and for unsupported coordinates.
+public fn preserves_orientation(old: vec3f, proposed: vec3f, b: vec3f, c: vec3f) -> bool {
+    if !point_supported(old) || !point_supported(proposed)
+        || !point_supported(b) || !point_supported(c) { return false; }
+    return orientation_agrees(triangle_frame(old, b, c), triangle_frame(proposed, b, c));
+}

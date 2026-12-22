@@ -1,0 +1,207 @@
+//! Temporary storage for one simplification job.
+//!
+//! A *wedge* is one input vertex used by the job. A *place* is one position.
+//! Several wedges share a place where normals or UVs change across an edge.
+//! Wedges are numbered so those of one place are consecutive.
+import package::mesh::layout::{ClaimWords, EditWords};
+import package::simplification::quadric::{Quadric, QUADRIC_WORDS};
+import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
+import nibe_gpu::collectives::broadcast::broadcast_u32;
+import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
+
+public const STATE_WORDS = 8u;
+
+// First word of each table. Tables indexed by corner hold `corners` rows and
+// the others `vertices` rows, plus one end marker for the two offset tables.
+public struct Workspace {
+    corners: u32,
+    vertices: u32,
+    state: u32,
+    // Per corner: its wedge.
+    tri: u32,
+    // Corners grouped by place. Free between rounds.
+    fan: u32,
+    // Four words per corner for sort_edits.
+    keys: u32,
+    // Two words per edit: the wedge to remove, then the wedge to keep.
+    ends: u32,
+    // Per edit: how many triangles it removes.
+    gain: u32,
+    // Per rank: what became of the edit.
+    fate: u32,
+    // Per wedge.
+    source: u32,
+    place: u32,
+    next: u32,
+    previous: u32,
+    moved: u32,
+    // Per place.
+    fan_first: u32,
+    wedge_first: u32,
+    kind: u32,
+    mark: u32,
+    point: u32,
+    quadric: u32,
+    // Two claim words per vertex, in the atomic buffer.
+    claims: u32,
+}
+
+const CORNER_WORDS = 10u;
+const VERTEX_WORDS = 9u + 3u + QUADRIC_WORDS;
+
+/// Words one job needs. Keep `corners` and `vertices` below 2^24.
+public fn workspace_words(corners: u32, vertices: u32) -> u32 {
+    return STATE_WORDS + CORNER_WORDS * corners + VERTEX_WORDS * vertices + 2u;
+}
+
+public fn workspace_claims(vertices: u32) -> u32 {
+    return 2u * vertices;
+}
+
+public fn workspace_at(base: u32, claims: u32, corners: u32, vertices: u32) -> Workspace {
+    let tri = base + STATE_WORDS;
+    let source = tri + CORNER_WORDS * corners;
+    let fan_first = source + 5u * vertices;
+    let wedge_first = fan_first + vertices + 1u;
+    let kind = wedge_first + vertices + 1u;
+    return Workspace(
+        corners, vertices, base,
+        tri, tri + corners, tri + 2u * corners, tri + 6u * corners, tri + 8u * corners, tri + 9u * corners,
+        source, source + vertices, source + 2u * vertices, source + 3u * vertices, source + 4u * vertices,
+        fan_first, wedge_first, kind, kind + vertices, kind + 2u * vertices, kind + 5u * vertices,
+        claims,
+    );
+}
+
+public fn next_corner(c: u32) -> u32 {
+    return select(c + 1u, c - 2u, c % 3u == 2u);
+}
+
+public fn previous_corner(c: u32) -> u32 {
+    return select(c - 1u, c + 2u, c % 3u == 0u);
+}
+
+public fn place_of(words: EditWords, w: Workspace, wedge: u32) -> u32 {
+    return (*words)[w.place + wedge];
+}
+
+public fn corner_place(words: EditWords, w: Workspace, corner: u32) -> u32 {
+    return (*words)[w.place + (*words)[w.tri + corner]];
+}
+
+public fn point_at(words: EditWords, w: Workspace, place: u32) -> vec3f {
+    let at = w.point + 3u * place;
+    return bitcast<vec3f>(vec3u((*words)[at], (*words)[at + 1u], (*words)[at + 2u]));
+}
+
+public fn set_point(words: EditWords, w: Workspace, place: u32, point: vec3f) {
+    let at = w.point + 3u * place;
+    let bits = bitcast<vec3u>(point);
+    for (var k = 0u; k < 3u; k++) { (*words)[at + k] = bits[k]; }
+}
+
+public fn load_quadric(words: EditWords, at: u32) -> Quadric {
+    var v: array<f32, 11>;
+    for (var k = 0u; k < QUADRIC_WORDS; k++) { v[k] = bitcast<f32>((*words)[at + k]); }
+    return Quadric(vec3f(v[0], v[1], v[2]), vec3f(v[3], v[4], v[5]), vec3f(v[6], v[7], v[8]), v[9], v[10]);
+}
+
+public fn store_quadric(words: EditWords, at: u32, q: Quadric) {
+    let v = array<f32, 11>(
+        q.squares.x, q.squares.y, q.squares.z,
+        q.products.x, q.products.y, q.products.z,
+        q.linear.x, q.linear.y, q.linear.z,
+        q.constant, q.weight,
+    );
+    for (var k = 0u; k < QUADRIC_WORDS; k++) { (*words)[at + k] = bitcast<u32>(v[k]); }
+}
+
+public fn place_quadric(words: EditWords, w: Workspace, place: u32) -> Quadric {
+    return load_quadric(words, w.quadric + QUADRIC_WORDS * place);
+}
+
+public fn set_place_quadric(words: EditWords, w: Workspace, place: u32, q: Quadric) {
+    store_quadric(words, w.quadric + QUADRIC_WORDS * place, q);
+}
+
+/// Rows `begin` to `end - 1` belong to one lane. Consecutive lanes hold
+/// consecutive rows, so a scan over lanes follows row order.
+public struct Block {
+    begin: u32,
+    end: u32,
+}
+
+public fn lane_block(count: u32, ctx: WorkgroupContext) -> Block {
+    let width = count / WORKGROUP_SIZE + u32(count % WORKGROUP_SIZE != 0u);
+    let begin = min(count, ctx.index * width);
+    return Block(begin, min(count, begin + width));
+}
+
+/// Collective. Groups the corners of the current triangles by place. Afterwards
+/// `fan[fan_first[p]]` up to `fan[fan_first[p + 1] - 1]` are the corners at `p`,
+/// in no particular order.
+public fn rebuild_fans(words: EditWords, claims: ClaimWords, w: Workspace, corners: u32, places: u32, ctx: WorkgroupContext) {
+    for (var p = ctx.index; p < places; p += WORKGROUP_SIZE) {
+        atomicStore(&(*claims)[w.claims + p], 0u);
+    }
+    storageBarrier();
+    for (var c = ctx.index; c < corners; c += WORKGROUP_SIZE) {
+        atomicAdd(&(*claims)[w.claims + corner_place(words, w, c)], 1u);
+    }
+    storageBarrier();
+
+    // Turn the counts into the first row of each place.
+    let block = lane_block(places, ctx);
+    var count = 0u;
+    for (var p = block.begin; p < block.end; p++) {
+        count += atomicLoad(&(*claims)[w.claims + p]);
+    }
+    let scan = inclusive_scan_sum_total(count, ctx);
+    var first = scan.through - count;
+    for (var p = block.begin; p < block.end; p++) {
+        let size = atomicLoad(&(*claims)[w.claims + p]);
+        (*words)[w.fan_first + p] = first;
+        atomicStore(&(*claims)[w.claims + p], first);
+        first += size;
+    }
+    if ctx.index == 0u { (*words)[w.fan_first + places] = corners; }
+    storageBarrier();
+
+    for (var c = ctx.index; c < corners; c += WORKGROUP_SIZE) {
+        let slot = atomicAdd(&(*claims)[w.claims + corner_place(words, w, c)], 1u);
+        (*words)[w.fan + slot] = c;
+    }
+    storageBarrier();
+}
+
+/// Collective. Drops triangles whose corners no longer lie at three distinct
+/// places, keeping the others in order. Returns the remaining corner count.
+/// Overwrites the fans.
+public fn drop_collapsed(words: EditWords, w: Workspace, corners: u32, ctx: WorkgroupContext) -> u32 {
+    let block = lane_block(corners / 3u, ctx);
+    var count = 0u;
+    for (var f = block.begin; f < block.end; f++) { count += u32(is_open(words, w, f)); }
+    let scan = inclusive_scan_sum_total(count, ctx);
+    var to = scan.through - count;
+    for (var f = block.begin; f < block.end; f++) {
+        if !is_open(words, w, f) { continue; }
+        for (var k = 0u; k < 3u; k++) {
+            (*words)[w.fan + 3u * to + k] = (*words)[w.tri + 3u * f + k];
+        }
+        to++;
+    }
+    storageBarrier();
+    let kept = 3u * broadcast_u32(scan.total, 0u, ctx);
+    for (var c = ctx.index; c < kept; c += WORKGROUP_SIZE) {
+        (*words)[w.tri + c] = (*words)[w.fan + c];
+    }
+    storageBarrier();
+    return kept;
+}
+
+fn is_open(words: EditWords, w: Workspace, face: u32) -> bool {
+    let a = corner_place(words, w, 3u * face);
+    let b = corner_place(words, w, 3u * face + 1u);
+    let c = corner_place(words, w, 3u * face + 2u);
+    return a != b && b != c && c != a;
+}

@@ -4,266 +4,225 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/simplification/simplify.wesl)
 
-Fixed-endpoint simplification of a strictly validated triangle surface.
-One workgroup per mesh. Each collective is a separate ordered dispatch.
-The caller owns all storage and must check that mesh ranges, workspace
-ranges and attribute ranges are disjoint across meshes. Never interleave
-other writes with a run. See [surface simplification](https://github.com/phayes/pecania/blob/master/docs/surface_simplification.md).
+Reduce the triangle count of an indexed surface while keeping its shape.
+The result uses a subset of the input vertices, so positions, normals and
+other vertex data stay where they are. Only the index list changes.
+
+One workgroup handles one job. The input does not need to be a clean mesh.
+Open borders, seams, repeated triangles and edges shared by many triangles
+are all accepted. Where the surface is too irregular to edit, its vertices
+stay in place.
+
+### Run a job
+
+1. Fill in a [`SimplifyJob`]. Reserve [`simplify_words`] ordinary words and
+   [`simplify_claims`] atomic words. They need no initial value.
+2. Call [`begin_simplify`] once.
+3. Call [`advance_simplify`] until the job stops. A stopped job ignores
+   further calls, so record as many dispatches as the largest job may need.
+4. Call [`finish_simplify`] once to write the new indices.
+
+Every lane calls each function together, in uniform control flow. Each
+function finishes its own storage writes before it returns. Use ordered
+dispatches, or make the calls one after another in the same workgroup.
 
 ## Constants
 
-### `ACTIVE`
+### `SIMPLIFY_ACTIVE`
 
 ```wesl
-public const ACTIVE = 1u;
+public const SIMPLIFY_ACTIVE = 1u;
 ```
 
-### `REACHED`
+The job can still make progress. Only seen before [`finish_simplify`].
+
+### `SIMPLIFY_REACHED`
 
 ```wesl
-public const REACHED = 2u;
+public const SIMPLIFY_REACHED = 2u;
 ```
 
-### `CONSTRAINED`
+Met the triangle goal.
+
+### `SIMPLIFY_CONSTRAINED`
 
 ```wesl
-public const CONSTRAINED = 3u;
+public const SIMPLIFY_CONSTRAINED = 3u;
 ```
 
-### `BUDGET`
+Stopped above the goal because no allowed edit remained.
+
+### `SIMPLIFY_BUDGET`
 
 ```wesl
-public const BUDGET = 4u;
+public const SIMPLIFY_BUDGET = 4u;
 ```
 
-### `BAD_INPUT`
+Ran out of rounds above the goal. The result is still usable.
+
+### `SIMPLIFY_BAD_INPUT`
 
 ```wesl
-public const BAD_INPUT = 5u;
+public const SIMPLIFY_BAD_INPUT = 5u;
 ```
 
-### `RESOURCE`
+Refused an index out of range, a position that is not finite or exceeds 2^30
+in magnitude, a negative error limit, or an incomplete triangle.
+
+### `SIMPLIFY_RESOURCE`
 
 ```wesl
-public const RESOURCE = 6u;
+public const SIMPLIFY_RESOURCE = 6u;
 ```
 
-### `STALE`
+Refused because the job has more than 2^22 indices, `vertices` is lower than the
+number it uses or higher than `corners`, or a buffer was too small.
+
+### `VERTEX_LOCKED`
 
 ```wesl
-public const STALE = 7u;
+public const VERTEX_LOCKED = 1u;
 ```
 
-### `EXHAUSTED`
-
-```wesl
-public const EXHAUSTED = 8u;
-```
-
-### `PINNED`
-
-```wesl
-public const PINNED = 1u;
-```
-
-### `SEAM`
-
-```wesl
-public const SEAM = 2u;
-```
+In the second word of a vertex tag, keeps that vertex in place.
 
 ## Structs
 
-### `Face`
+### `SimplifyJob`
 
 ```wesl
-public struct Face {
-    uv: array<vec2f, 3>,
-    material: u32,
-    original: u32
-}
-```
-
-Store one per face slot. UVs are in triangle corner order. The
-application chooses the original face tag. Each survivor keeps its tag.
-
-### `Vertex`
-
-```wesl
-public struct Vertex {
-    q: Cluster,
-    original: u32,
-    flags: u32,
-    uv: vec2f
-}
-```
-
-One row per vertex slot. original is the source mesh-local vertex ID.
-
-### `Job`
-
-```wesl
-public struct Job {
+public struct SimplifyJob {
+    first: u32,
+    corners: u32,
+    vertices: u32,
     goal: u32,
-    limit: u32,
-    weight: f32,
-    revision: u32,
-    status: u32,
-    steps: u32,
-    faces: u32,
-    cap: u32,
-    base: u32,
-    offered: u32,
-    won: u32,
-    words: u32
+    max_error: f32,
+    words: u32,
+    claims: u32,
+    padding: u32
 }
 ```
 
-Construct a fresh request per run. status, revision, steps, faces,
-offered and won are updated in place. Steps count accepted edits.
+One surface to simplify.
 
-### `SimplificationReport`
+- `first` First entry of this job in the index list.
+
+- `corners` Number of indices, three per triangle. At most 2^22.
+
+- `vertices` Upper bound on the number of different vertices the job uses. At most
+  `corners`.
+
+- `goal` Stop at this many triangles or fewer.
+
+- `max_error` Largest allowed error, as a distance in the units of the positions.
+
+- `words` First ordinary word reserved for this job.
+
+- `claims` First atomic word reserved for this job.
+
+- `padding` Ignored.
+
+### `SimplifyReport`
 
 ```wesl
-public struct SimplificationReport {
-    stop: u32,
-    faces: u32,
-    edits: u32,
-    positions: VertexReport
+public struct SimplifyReport {
+    status: u32,
+    triangles: u32,
+    error: f32,
+    rounds: u32
 }
 ```
 
-Terminal slot published by the Rust pass. Use jobs directly for
-custom schedules that manage their own position publication.
+The outcome of one job.
+
+- `status` One of the `SIMPLIFY_` constants. Zero means the job never ran.
+
+- `triangles` Triangles left. Their indices start at the first entry of the job.
+
+- `error` Largest distance error of any edit, in the units of the positions.
+
+- `rounds` Rounds used.
 
 ## Functions
 
-### `simplification`
+### `simplify_words`
 
 ```wesl
-public fn simplification(goal: u32, limit: u32, weight: f32, revision: u32) -> Job
+public fn simplify_words(corners: u32, vertices: u32) -> u32
 ```
 
-The face target is an upper bound. The edit limit also bounds the
-number of dispatches needed after initialization, including a final
-unsuccessful search. Give a fresh request the current topology revision.
-An active job at revision INVALID stops with STALE before any new edit.
+Returns the ordinary words a job needs for its `corners` and `vertices`.
 
-### `simplification_words`
+### `simplify_claims`
 
 ```wesl
-public fn simplification_words(d: MeshDesc) -> u32
+public fn simplify_claims(vertices: u32) -> u32
 ```
 
-Temporary words needed for concurrent rounds on an eligible initial
-mesh. Use disjoint ranges per mesh. INVALID means unsupported counts.
+Returns the atomic words a job needs for its `vertices`.
 
-### `concurrent`
-
-```wesl
-public fn concurrent(job: Job, base: u32, words: u32, cap: u32) -> Job
-```
-
-Configure concurrent rounds. A positive cap limits edits per round.
-INVALID admits all compatible winners within the job's two budgets.
-
-### `simplified`
+### `begin_simplify`
 
 ```wesl
-public fn simplified(job: Job) -> bool
-```
-
-### `simplification_matches`
-
-```wesl
-public fn simplification_matches(
-    d: MeshDesc,
-    p: VertexReport,
-    r: SimplificationReport,
-) -> bool
-```
-
-Check the live output descriptor and position stamp for this mesh.
-
-### `start_simplification`
-
-```wesl
-public fn start_simplification(
-    mesh: MeshWords,
+public fn begin_simplify(
+    jobs: ptr<storage, array<SimplifyJob>, read>,
     points: ptr<storage, array<vec4f>, read>,
-    pins: ptr<storage, array<u32>, read>,
-    faces: ptr<storage, array<Face>, read_write>,
-    vertices: ptr<storage, array<Vertex>, read_write>,
-    jobs: ptr<storage, array<Job>, read_write>,
-    validation: ValidationReport,
-    history_rows: u32,
-    m: u32,
-    ctx: WorkgroupContext,
-)
-```
-
-Consume a fresh request from jobs[m] and the current strict validation
-result for the same mesh. Supply positions with a scalar in w, one u32
-pin per vertex, and one material and three UVs per face. Nonzero pins
-prevent removal. Faces and vertices must be the same buffers in all
-rounds. history_rows is the bound length in vec4u, one per vertex slot.
-
-### `simplification_allowed`
-
-```wesl
-public fn simplification_allowed(
-    mesh: MeshWords,
-    vertices: ptr<storage, array<Vertex>, read_write>,
-    d: MeshDesc,
-    q: CollapseOffer,
-) -> bool
-```
-
-Per lane on an initialized live snapshot. Check a topologically allowed
-direction against pins, seams and all surviving triangles of the fan.
-
-### `simplify_one`
-
-```wesl
-@if(!mesh_read_only)
-public fn simplify_one(
-    mesh: MeshWords,
+    tags: ptr<storage, array<vec2u>, read>,
+    indices: EditWords,
+    words: EditWords,
     claims: ClaimWords,
-    faces: ptr<storage, array<Face>, read_write>,
-    vertices: ptr<storage, array<Vertex>, read_write>,
-    jobs: ptr<storage, array<Job>, read_write>,
-    history: ptr<storage, array<vec4u>, read_write>,
+    reports: ptr<storage, array<SimplifyReport>, read_write>,
     m: u32,
     ctx: WorkgroupContext,
 )
 ```
 
-Select the cheapest admissible directed collapse and commit at most one.
-Call after start_simplification, with no intervening writes.
-history[vertex_base + i] records original removed ID, retained ID,
-cost bits and published revision. Inactive jobs do nothing.
+Starts job `m`. Each vertex has one row in `points`, whose fourth component
+is ignored, and one in `tags`. The first word of a tag names the position:
+give two vertices the same number exactly when their positions are equal.
+The second word is zero or [`VERTEX_LOCKED`]. A lock on one vertex holds every
+vertex at that position in the same job. Another job does not see it unless
+one of its own vertices has the lock.
 
-### `simplify_batch`
+Positions are scaled to the size of the job, so shapes about a million times
+smaller than the whole surface are not resolved well.
+
+Reads `indices` and leaves them unchanged. A refused job reports
+`SIMPLIFY_BAD_INPUT` or `SIMPLIFY_RESOURCE`, and later calls ignore it.
+Needs four free scratch words per lane.
+
+### `advance_simplify`
 
 ```wesl
-@if(!mesh_read_only)
-public fn simplify_batch(
-    mesh: MeshWords,
+public fn advance_simplify(
+    jobs: ptr<storage, array<SimplifyJob>, read>,
+    words: EditWords,
     claims: ClaimWords,
-    faces: ptr<storage, array<Face>, read_write>,
-    vertices: ptr<storage, array<Vertex>, read_write>,
-    jobs: ptr<storage, array<Job>, read_write>,
-    history: ptr<storage, array<vec4u>, read_write>,
-    scratch: EditWords,
+    reports: ptr<storage, array<SimplifyReport>, read_write>,
+    m: u32,
+    rounds: u32,
+    ctx: WorkgroupContext,
+)
+```
+
+Runs up to `rounds` rounds of job `m`. Does nothing if the job has stopped
+or was refused. Pass the same buffers as to [`begin_simplify`]. `rounds`
+must be the same on every lane. Needs one free scratch word per lane.
+
+### `finish_simplify`
+
+```wesl
+public fn finish_simplify(
+    jobs: ptr<storage, array<SimplifyJob>, read>,
+    indices: EditWords,
+    words: EditWords,
+    reports: ptr<storage, array<SimplifyReport>, read_write>,
     m: u32,
     ctx: WorkgroupContext,
 )
 ```
 
-Select concurrent edits using the range and cap given to concurrent().
-In each 3V + 8E + 2F range, the first 4E words hold sort keys and
-permutations, the next E directions then ranks, and the remaining
-3V + 3E + 2F the existing batch compaction maps.
-Call after start_simplification, with no intervening writes.
-history[vertex_base + i] records original removed ID, retained ID,
-cost bits and published revision. Inactive jobs do nothing.
+Ends job `m` and writes its triangles to the start of its index range, using
+the original vertex numbers. The rest of the range is left as it was. A job
+that is still active is reported as `SIMPLIFY_BUDGET`. A refused job leaves
+`indices` unchanged. Uses no scratch.

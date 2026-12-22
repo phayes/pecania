@@ -16,7 +16,7 @@ One fixture comes from meshoptimizer instead. Rebuild it with the [reference too
 
 | File | Coverage and packing |
 | --- | --- |
-| simplify.json | 20 simplifications without attributes. Cases 0 to 10 halve every small test mesh, 11 to 15 halve one with part of it locked, and 16 to 19 aim for no triangles. |
+| simplify.json | 22 simplifications without attributes. Cases 0 to 10 halve a small test mesh, 11 to 15 halve one with part of it locked, and 16 to 19 aim for no triangles. Cases 20 and 21 keep a half and a tenth of a sheet with a seam that ends in its middle. |
 
 Its arrays are:
 
@@ -32,7 +32,7 @@ Its arrays are:
 meshoptimizer's result depends on the order of the triangles, so the tool simplifies each case with its triangles in 100 different orders. The four pairs in `cases` give the smallest and largest value over those runs:
 
 1. The error that meshoptimizer reports. It is an estimate from its cost function, not a measured distance. Flat surfaces report a small error even though nothing moved.
-2. The largest measured distance from an original vertex to the simplified surface.
+2. The largest measured distance from an original vertex to the simplified surface. For cases 20 and 21 this range also covers 21 copies of the sheet with its waves shifted, because the triangle order alone hardly changes the result there.
 3. The total area.
 4. The total length of the open edges, counted by position. Repeated triangles and triangles without area do not count.
 

@@ -372,12 +372,12 @@ fn workgroup_limits_match_specialized_linked_shaders() {
                     ],
                     Kernel::Cleanup | Kernel::CleanupWide => &[(6, CLEANUP_ROW_BYTES)],
                     Kernel::Repack => &[(1, CLEANUP_ROW_BYTES), (6, DONOR_BYTES)],
-                    Kernel::SimplifyPrepare => &[(5, 24)],
-                    Kernel::SimplifyStart => &[
-                        (3, crate::workgroup::SimplificationFace::BYTES as u64),
-                        (4, simplify::VERTEX_BYTES),
-                        (6, 16),
-                    ],
+                    Kernel::SimplifyStart => {
+                        &[(0, size_of::<simplify::JobRow>() as u64), (1, 16), (2, 8)]
+                    }
+                    Kernel::SimplifyAdvance | Kernel::SimplifyFinish => {
+                        &[(0, size_of::<simplify::JobRow>() as u64)]
+                    }
                     _ => &[],
                 };
                 for &(binding, bytes) in expected {

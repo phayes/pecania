@@ -9,7 +9,9 @@ import package::mesh::layout::{
     vertex_rows_fit, edge_rows_fit,
 };
 import package::mesh::positions::{Positions, Locks};
-import package::geom::triangle_frame::{TriangleFrame, triangle_frame, point_supported, orientation_agrees};
+import package::geom::triangle_frame::{
+    TriangleFrame, triangle_frame, point_supported, orientation_agrees, preserves_orientation,
+};
 import package::mesh::query::{
     face_corners, vertex_is_boundary, vertex_fan_begin, vertex_fan_next,
     VERTEX_FAN_WALKING, VERTEX_FAN_DONE,
@@ -17,7 +19,6 @@ import package::mesh::query::{
 import package::edit::split::split_offer;
 import package::edit::collapse::{CollapseOffer, collapse_offer, COLLAPSE_ALLOWED};
 import package::edit::policy::collapse_wedge;
-import package::simplification::endpoint::preserves_orientation;
 import package::mesh::quad::{quad_of, edge_joined, JOIN_NO};
 
 public const SELECTED = 1u;

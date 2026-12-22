@@ -681,6 +681,143 @@ fn weld_compares_full_keys_and_refuses_probe_exhaustion() {
     assert!(data[8..].iter().copied().eq(0..64));
 }
 
+// A flat 10 by 10 square needs only two triangles. The second job has an index
+// out of range and must stay as it was.
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn simplify_a_flat_square_beside_a_refused_job() {
+    use pecania::workgroup::{
+        SimplificationJob, SimplificationReport, SimplificationStop,
+        gpu::{Runtime, SimplificationInput},
+    };
+    let (device, queue) = buffers::device().unwrap();
+    let buffer = |contents: &[u8]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            usage: Usage::STORAGE | Usage::COPY_SRC,
+            contents,
+        })
+    };
+    let points: Vec<_> = (0..121)
+        .map(|v| [(v % 11) as f32, (v / 11) as f32, 2., 9.])
+        .collect();
+    let tags: Vec<_> = (0..121u32).map(|v| [v, 0]).collect();
+    let mut list: Vec<u32> = (0..100)
+        .flat_map(|cell| {
+            let v = cell / 10 * 11 + cell % 10;
+            [v, v + 1, v + 12, v, v + 12, v + 11]
+        })
+        .collect();
+    let bad = [0, 1, 12, 0, 121, 11];
+    list.extend(bad);
+    let (points, tags) = (
+        buffer(bytemuck::cast_slice(&points)),
+        buffer(bytemuck::cast_slice(&tags)),
+    );
+    let indices = buffer(bytemuck::cast_slice(&list));
+    let job = |first_index, index_count| SimplificationJob {
+        first_index,
+        index_count,
+        vertices: 121,
+        goal: 0,
+        max_error: 0.1,
+    };
+    let source = SimplificationInput {
+        positions: &points,
+        tags: &tags,
+        indices: &indices,
+    };
+    let pass = Runtime::new(&device)
+        .simplify(source, &[job(0, 600), job(600, 6)], 32)
+        .unwrap();
+    let mut copy = pass.prepare_readback().unwrap();
+    let mut encoder = device.create_command_encoder(&Default::default());
+    pass.encode(&mut encoder);
+    copy.encode(&mut encoder).unwrap();
+    let data = buffers::finish(&device, &queue, encoder, &[&indices]).unwrap();
+    let reports: Vec<SimplificationReport> = copy.try_readback().unwrap().unwrap();
+
+    assert_eq!(
+        (reports[0].stop, reports[0].triangles),
+        (SimplificationStop::Constrained, 2)
+    );
+    let mut corners = data[..6].to_vec();
+    corners.sort_unstable();
+    corners.dedup();
+    assert_eq!(corners, [0, 10, 110, 120]);
+    assert_eq!(reports[1].stop, SimplificationStop::BadInput);
+    assert_eq!(data[600..], bad);
+}
+
+// Every edit inside a flat grid costs the same, so the edits wait for each other
+// in chains of more than a hundred. One round must still remove many triangles.
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn simplify_a_large_flat_grid_in_few_rounds() {
+    use pecania::workgroup::{
+        SimplificationJob, SimplificationReport, SimplificationStop,
+        gpu::{Runtime, SimplificationInput},
+    };
+    const SIDE: u32 = 256;
+    const ROW: u32 = SIDE + 1;
+    let (device, queue) = buffers::device().unwrap();
+    let buffer = |contents: &[u8]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            usage: Usage::STORAGE | Usage::COPY_SRC,
+            contents,
+        })
+    };
+    let points: Vec<_> = (0..ROW * ROW)
+        .map(|v| [(v % ROW) as f32, (v / ROW) as f32, 0., 0.])
+        .collect();
+    let tags: Vec<_> = (0..ROW * ROW).map(|v| [v, 0]).collect();
+    let list: Vec<u32> = (0..SIDE * SIDE)
+        .flat_map(|cell| {
+            let v = cell / SIDE * ROW + cell % SIDE;
+            [v, v + 1, v + ROW + 1, v, v + ROW + 1, v + ROW]
+        })
+        .collect();
+    let (points, tags) = (
+        buffer(bytemuck::cast_slice(&points)),
+        buffer(bytemuck::cast_slice(&tags)),
+    );
+
+    let simplify = |rounds| {
+        let indices = buffer(bytemuck::cast_slice(&list));
+        let source = SimplificationInput {
+            positions: &points,
+            tags: &tags,
+            indices: &indices,
+        };
+        let job = SimplificationJob {
+            first_index: 0,
+            index_count: list.len() as u32,
+            vertices: ROW * ROW,
+            goal: SIDE * SIDE,
+            max_error: 0.1,
+        };
+        let pass = Runtime::new(&device)
+            .simplify(source, &[job], rounds)
+            .unwrap();
+        let mut copy = pass.prepare_readback().unwrap();
+        let mut encoder = device.create_command_encoder(&Default::default());
+        pass.encode(&mut encoder);
+        copy.encode(&mut encoder).unwrap();
+        buffers::finish(&device, &queue, encoder, &[&indices]).unwrap();
+        let reports: Vec<SimplificationReport> = copy.try_readback().unwrap().unwrap();
+        (reports[0].stop, reports[0].triangles)
+    };
+
+    // The grid starts with 131,072 triangles.
+    let (stop, triangles) = simplify(1);
+    assert_eq!(stop, SimplificationStop::Budget);
+    assert!(triangles < 110_000, "{triangles} triangles left");
+    let (stop, triangles) = simplify(4);
+    assert_eq!(stop, SimplificationStop::Reached);
+    assert!(triangles <= SIDE * SIDE, "{triangles} triangles left");
+}
+
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn weld_repeated_lattice_keys() {

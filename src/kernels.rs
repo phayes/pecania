@@ -109,11 +109,9 @@ kernels! {
     OneSubgroups => boolean::one_shot.subgroups [ONE_SHOT, DEFERRED_SPLIT, optional_weights, subgroups] prepared_one, [R, R, R, R, R, R, W, W, W, W, W, W, W, W, W, W, W, W, R, O], row!(BooleanReport), one_shot(352);
     OneWideSubgroups => boolean::one_shot.wide_subgroups [ONE_SHOT, DEFERRED_SPLIT, optional_weights, wide_split, subgroups] prepared_one, [R, R, R, R, R, R, W, W, W, W, W, W, W, W, W, W, W, W, R, O], row!(BooleanReport), one_shot(352);
 
-    SimplifyPrepare => simplification::prepare [mesh_read_only] prepare, [R, R, R, R, W, R, O], row!(simplify::Job), scratch(0, 0);
-    SimplifyStart => simplification::start [] initialize, [W, R, R, W, W, R, W, O], row!(simplify::Job), scratch(16, 1);
-    SimplifyOne => simplification::one [] advance, [W, W, W, W, W, O], row!(simplify::Job), scratch(16, 1);
-    SimplifyBatch => simplification::batch [] advance, [W, W, W, W, W, W, O], row!(simplify::Job), scratch(16, 1);
-    SimplifyFinish => simplification::finish [mesh_read_only] finish, [R, R, R, W, W, W, O], row!(SimplificationReport), scratch(0, 0);
+    SimplifyStart => simplification::start [] simplify_start, [R, R, R, W, W, W, O], row!(SimplificationReport), scratch(16, 4);
+    SimplifyAdvance => simplification::advance [] simplify_advance, [R, W, W, O], row!(SimplificationReport), scratch(16, 1);
+    SimplifyFinish => simplification::finish [] simplify_finish, [R, W, W, O], row!(SimplificationReport), scratch(16, 0);
 
     RemeshStart => remeshing::start [] remesh_start, [W, W, R, R, R, R, O], words::<15>(), scratch(0, 0);
     RemeshSeed => remeshing::seed [mesh_read_only] remesh_seed, [R, R, W, W, O], words::<15>(), scratch(0, 0);

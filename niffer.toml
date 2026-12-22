@@ -42,7 +42,6 @@ modules = [
     "package::workgroup_projection",
     "package::workgroup_relax",
     "package::workgroup_remeshing",
-    "package::workgroup_simplification",
     "package::workgroup_smooth",
 ]
 [compile.variants.features]
@@ -98,6 +97,7 @@ cells = "tests/fixtures/cells.json"
 contact = "tests/fixtures/contact.json"
 cuts = "tests/fixtures/cuts.json"
 projection = "tests/fixtures/projection.json"
+simplify = "tests/fixtures/simplify.json"
 
 [packages]
 examples = "examples/shaders"

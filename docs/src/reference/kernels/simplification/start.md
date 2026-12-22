@@ -4,27 +4,25 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/simplification/start.wesl)
 
-Immediately after the topology copy and strict validation. The revision
-is independent of the source. No connectivity changes before the start.
+Check and prepare simplification jobs, one workgroup per job.
 
 ## Entry points
 
-### `initialize`
+### `simplify_start`
 
 ```wesl
 @compute @workgroup_size(WORKGROUP_SIZE)
-fn initialize(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u)
+fn simplify_start(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u)
 ```
 
 ## Bindings
 
 ```wesl
-@group(0) @binding(0) var<storage, read_write> mesh: array<u32>;
+@group(0) @binding(0) var<storage, read> jobs: array<SimplifyJob>;
 @group(0) @binding(1) var<storage, read> points: array<vec4f>;
-@group(0) @binding(2) var<storage, read> pins: array<u32>;
-@group(0) @binding(3) var<storage, read_write> faces: array<Face>;
-@group(0) @binding(4) var<storage, read_write> vertices: array<Vertex>;
-@group(0) @binding(5) var<storage, read> checks: array<ValidationReport>;
-@group(0) @binding(6) var<storage, read_write> history: array<vec4u>;
-@group(0) @binding(7) var<storage, read_write> jobs: array<Job>;
+@group(0) @binding(2) var<storage, read> tags: array<vec2u>;
+@group(0) @binding(3) var<storage, read_write> indices: array<u32>;
+@group(0) @binding(4) var<storage, read_write> words: array<u32>;
+@group(0) @binding(5) var<storage, read_write> claims: array<atomic<u32>>;
+@group(0) @binding(6) var<storage, read_write> reports: array<SimplifyReport>;
 ```

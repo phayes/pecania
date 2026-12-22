@@ -1,126 +1,179 @@
-//! Bounded, restartable simplification from a published position field.
+//! A batch of simplification jobs, one workgroup per job and round.
 use super::{
-    DEFAULT_LANES, GpuBatch, Input, Kernel, Positions, ReportPass, ReportReadback, SetupError,
-    SimplificationReport, ValidationPass, binding, bytes, groups, params, require, storage,
-    storage_limit,
+    DEFAULT_LANES, Input, Kernel, ReportPass, ReportReadback, Runtime, SetupError, input, params,
 };
-use crate::workgroup::{SimplificationFace, ValidationRules, simplify::MAX_SAMPLES};
-use std::sync::Arc;
+use crate::workgroup::{SimplificationJob, SimplificationReport};
 
-pub(super) const JOB_WORDS: usize = 12;
-pub(super) const VERTEX_BYTES: u64 = 96;
+// One `SimplifyJob` in the shader.
+pub(super) type JobRow = [u32; 8];
+// The shader's `MAX_CORNERS`.
+const MAX_INDICES: u64 = 1 << 22;
+// These match `workspace_words` and `workspace_claims` in the shader.
+const STATE_WORDS: u64 = 10;
+const WORDS_PER_CORNER: u64 = 10;
+const WORDS_PER_VERTEX: u64 = 23;
+const CLAIMS_PER_VERTEX: u64 = 2;
 
-#[derive(Debug, Clone, Copy)]
-enum Targets<'a> {
-    Uniform(u32),
-    Each(&'a [u32]),
-}
-
-/// Simplify to a face count per mesh, subject to hard constraints and
-/// a maximum number of contractions. Keeps the cheaper legal endpoint.
-/// The default selects the global minimum within each mesh every round.
+/// The triangles to simplify. All three buffers need STORAGE usage.
 #[derive(Clone, Copy, Debug)]
-pub struct Simplification<'a> {
-    targets: Targets<'a>,
-    limit: u16,
-    weight: f32,
-    pins: Option<&'a wgpu::Buffer>,
-    faces: Option<&'a wgpu::Buffer>,
-    concurrent: bool,
+pub struct SimplificationInput<'a> {
+    /// Four f32 per vertex. The fourth is ignored.
+    pub positions: &'a wgpu::Buffer,
+    /// Two u32 per vertex. The first names the position: give two vertices the
+    /// same number exactly when their positions are equal, such as on both
+    /// sides of a UV seam. The second is 1 to keep the vertex in place, or 0.
+    /// A lock also holds the other vertices at that position in the same job.
+    pub tags: &'a wgpu::Buffer,
+    /// Three u32 per triangle. The simplified indices replace these.
+    pub indices: &'a wgpu::Buffer,
 }
 
-impl<'a> Simplification<'a> {
-    /// The same upper bound for every mesh. Each edit removes two faces.
-    /// A zero edit budget still checks and copies valid inputs.
-    pub fn to_faces(target: u32, max_edits: u16) -> Self {
-        Self {
-            targets: Targets::Uniform(target),
-            limit: max_edits,
-            weight: 0.,
-            pins: None,
-            faces: None,
-            concurrent: false,
-        }
-    }
-
-    /// One upper bound per mesh in batch order, with a common edit limit.
-    pub fn per_mesh(targets: &'a [u32], max_edits: u16) -> Self {
-        Self {
-            targets: Targets::Each(targets),
-            ..Self::to_faces(0, max_edits)
-        }
-    }
-
-    /// Keep vertices with nonzero u32 marks fixed. Supply one word per
-    /// vertex slot, including padding. Pin both ends to preserve an edge.
-    pub fn lock(mut self, pins: &'a wgpu::Buffer) -> Self {
-        self.pins = Some(pins);
-        self
-    }
-
-    /// Add this weight times the sum of squared scalar errors to the
-    /// geometric cost. Scalars occupy position.w. Default zero, maximum
-    /// 2^20. All four input components must be finite with magnitude ≤ 2^30.
-    pub fn scalar_weight(mut self, weight: f32) -> Self {
-        self.weight = weight;
-        self
-    }
-
-    /// Supply one [SimplificationFace] per input face slot. Boundaries
-    /// between materials and discontinuous UVs lock both endpoints against
-    /// any collapse. Without this buffer all materials and UVs are zero
-    /// and tags start at the mesh-local input face IDs.
-    pub fn faces(mut self, faces: &'a wgpu::Buffer) -> Self {
-        self.faces = Some(faces);
-        self
-    }
-
-    /// Accept compatible winners in the same workgroup round. This needs
-    /// additional storage, changes edit order and can increase surface
-    /// error. Check the result at the required face count.
-    pub fn concurrent(mut self) -> Self {
-        self.concurrent = true;
-        self
-    }
-}
-
-/// A reusable simplifier with its own output topology and fields.
-/// The source topology, positions, pins and faces stay unchanged. The
-/// source and output use shared scratch in queue order. Every encoding
-/// replaces the previous result, including any later edits made to it.
+/// Prepared simplification jobs. Each [`Self::encode`] starts from the indices
+/// that are in the buffer at that time, so restore them before running again.
 #[derive(Debug)]
-#[must_use = "call encode to simplify the source batch"]
+#[must_use = "encode the pass to simplify the indices"]
 pub struct SimplificationPass {
-    prepare: ReportPass<Job>,
-    validate: ValidationPass,
-    start: ReportPass<Job>,
-    advance: ReportPass<Job>,
+    start: ReportPass<SimplificationReport>,
+    advance: ReportPass<SimplificationReport>,
     finish: ReportPass<SimplificationReport>,
     rounds: u32,
-    source: wgpu::Buffer,
-    _points: Arc<wgpu::Buffer>,
-    output: GpuBatch,
-    positions: Positions,
-    origins: wgpu::Buffer,
-    faces: wgpu::Buffer,
-    history: wgpu::Buffer,
 }
 
-// Only the final report can be decoded by an application.
-#[derive(Debug)]
-pub(super) struct Job;
-impl Job {
-    pub(super) const BYTES: usize = JOB_WORDS * 4;
+impl Runtime {
+    /// Prepares jobs that reduce triangle counts by merging vertices along
+    /// edges. The result uses a subset of the original vertices, so only the
+    /// index list changes.
+    ///
+    /// A round removes many vertices at once. Halving a surface usually takes
+    /// fewer than ten rounds. A job that finishes early does nothing in the
+    /// rounds that remain.
+    ///
+    /// Jobs may share vertices, but not indices. Lock every vertex along a
+    /// border between two jobs, on both sides, so that the results still fit
+    /// together.
+    pub fn simplify(
+        &self,
+        source: SimplificationInput<'_>,
+        jobs: &[SimplificationJob],
+        max_rounds: u32,
+    ) -> Result<SimplificationPass, SetupError> {
+        self.simplify_with_lanes(source, jobs, max_rounds, DEFAULT_LANES)
+    }
+
+    fn simplify_with_lanes(
+        &self,
+        source: SimplificationInput<'_>,
+        jobs: &[SimplificationJob],
+        max_rounds: u32,
+        lanes: u32,
+    ) -> Result<SimplificationPass, SetupError> {
+        let device = &self.0.device;
+        let indices = source.indices.size() / 4;
+        check_ranges(jobs, indices)?;
+
+        // Give each job its own part of the temporary buffers.
+        let (mut words, mut claims) = (0u64, 0u64);
+        let mut rows: Vec<JobRow> = Vec::with_capacity(jobs.len().max(1));
+        for job in jobs {
+            let vertices = job.vertices.min(job.index_count);
+            rows.push([
+                job.first_index,
+                job.index_count,
+                vertices,
+                job.goal,
+                job.max_error.to_bits(),
+                words as u32,
+                claims as u32,
+                0,
+            ]);
+            words += STATE_WORDS
+                + WORDS_PER_CORNER * u64::from(job.index_count)
+                + WORDS_PER_VERTEX * u64::from(vertices);
+            claims += CLAIMS_PER_VERTEX * u64::from(vertices);
+        }
+        let limit = super::storage_limit(&device.limits());
+        super::require("simplification words", 4 * words, limit)?;
+        super::require("simplification claims", 4 * claims, limit)?;
+        // An empty batch still needs something to bind.
+        rows.resize(rows.len().max(1), [0; 8]);
+
+        let table = params(device, rows.as_flattened());
+        let words = super::storage(device, "simplification words", 4 * words.max(1));
+        let claims = super::storage(device, "simplification claims", 4 * claims.max(1));
+        let count = jobs.len() as u32;
+        let groups = u64::from(count);
+        let kernel = |stage| self.0.pipeline(stage, lanes);
+        let table = input("simplification jobs", &table);
+        let list = Input::bound("indices", source.indices, 4);
+        let words = input("simplification words", &words);
+        let claims = input("simplification claims", &claims);
+        let start = kernel(Kernel::SimplifyStart)?.bind_rows(
+            count,
+            groups,
+            [
+                table,
+                Input::bound("positions", source.positions, 16),
+                Input::bound("vertex tags", source.tags, 8),
+                list,
+                words,
+                claims,
+            ],
+            None,
+            None,
+        )?;
+        let advance = kernel(Kernel::SimplifyAdvance)?.bind_rows(
+            count,
+            groups,
+            [table, words, claims],
+            Some(start.reports()),
+            None,
+        )?;
+        let finish = kernel(Kernel::SimplifyFinish)?.bind_rows(
+            count,
+            groups,
+            [table, list, words],
+            Some(start.reports()),
+            None,
+        )?;
+        Ok(SimplificationPass {
+            start,
+            advance,
+            finish,
+            rounds: max_rounds,
+        })
+    }
+}
+
+fn check_ranges(jobs: &[SimplificationJob], indices: u64) -> Result<(), SetupError> {
+    for job in jobs {
+        super::require("indices per job", job.index_count.into(), MAX_INDICES)?;
+    }
+    let mut ranges: Vec<_> = jobs
+        .iter()
+        .filter(|job| job.index_count != 0)
+        .map(|job| {
+            let first = u64::from(job.first_index);
+            (first, first + u64::from(job.index_count))
+        })
+        .collect();
+    ranges.sort_unstable();
+    if ranges.windows(2).any(|pair| pair[1].0 < pair[0].1) {
+        return Err(SetupError::OverlappingJobs);
+    }
+    let needed = ranges.last().map_or(0, |range| range.1);
+    if needed > indices {
+        return Err(SetupError::TooShort {
+            resource: "indices",
+            needed: 4 * needed,
+            available: 4 * indices,
+        });
+    }
+    Ok(())
 }
 
 impl SimplificationPass {
-    /// Restart from current source data. No allocation of GPU buffers,
-    /// submission, CPU decisions between rounds or intermediate readback.
+    /// Records every round. The indices are complete once the commands finish.
     pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
-        // Even a batch with no meshes needs its packed header copied.
-        self.prepare.encode(encoder);
-        encoder.copy_buffer_to_buffer(&self.source, 0, self.output.mesh(), 0, self.source.size());
-        self.validate.encode(encoder);
         self.start.encode(encoder);
         for _ in 0..self.rounds {
             self.advance.encode(encoder);
@@ -128,288 +181,144 @@ impl SimplificationPass {
         self.finish.encode(encoder);
     }
 
-    /// Distinct topology with the source allocation layout. Read live
-    /// counts on the GPU. Use only meshes whose report is usable.
-    pub fn output(&self) -> &GpuBatch {
-        &self.output
-    }
-
-    /// Published output field, ready for [GpuBatch::vertex_normals] or
-    /// another position consumer. Failed meshes have invalid position slots.
-    pub fn positions(&self) -> &Positions {
-        &self.positions
-    }
-
-    /// One u32 per vertex slot. Each live slot gives that survivor's
-    /// mesh-local vertex ID at the start of this execution.
-    pub fn vertex_origins(&self) -> &wgpu::Buffer {
-        &self.origins
-    }
-
-    /// One [SimplificationFace] per face slot in output order.
-    pub fn faces(&self) -> &wgpu::Buffer {
-        &self.faces
-    }
-
-    /// Read the first [SimplificationReport::edits] vec4u rows at the
-    /// vertex base. Each gives removed and retained input vertex IDs,
-    /// cost bits and the round's topology revision.
-    pub fn history(&self) -> &wgpu::Buffer {
-        &self.history
-    }
-
-    /// One [SimplificationReport] per mesh in batch order.
+    /// One [`SimplificationReport`] per job, in the order of the jobs.
     pub fn reports(&self) -> &wgpu::Buffer {
-        self.finish.reports()
+        self.start.reports()
     }
 
-    /// Schedule an optional copy of the terminal reports.
+    /// Prepares a copy of the reports. Encode the copy after this pass.
     pub fn prepare_readback(&self) -> Result<ReportReadback<SimplificationReport>, SetupError> {
         self.finish.prepare_readback()
     }
 }
 
-struct Plan {
-    requests: Vec<[u32; 6]>,
-    rounds: u32,
-    temporary: u64,
-}
-
-impl Simplification<'_> {
-    fn plan(self, layout: &super::BatchLayout, limit: u64) -> Result<Plan, SetupError> {
-        if !(0.0..=1_048_576.).contains(&self.weight) {
-            return Err(SetupError::InvalidScalarWeight);
-        }
-        let count = layout.meshes().len();
-        if let Targets::Each(targets) = self.targets
-            && targets.len() != count
-        {
-            return Err(SetupError::TargetCount {
-                expected: count,
-                supplied: targets.len(),
-            });
-        }
-        let mut requests = vec![[0; 6]; count.max(1)];
-        let mut total = 0u64;
-        let mut rounds = 0;
-        for (m, d) in layout.meshes().iter().enumerate() {
-            let goal = match self.targets {
-                Targets::Uniform(target) => target,
-                Targets::Each(targets) => targets[m],
-            };
-            // Plan for changes in live counts between executions. Oversized
-            // live meshes fail initialization before accessing these ranges.
-            let faces = d.face_capacity.min(MAX_SAMPLES / 3);
-            let words = if self.concurrent {
-                3 * d.vertex_capacity.min(MAX_SAMPLES)
-                    + 8 * d.edge_capacity.min(MAX_SAMPLES)
-                    + 2 * faces
-            } else {
-                0
-            };
-            let base = total;
-            total += u64::from(words);
-            require("simplification workspace", (total * 4).max(4), limit)?;
-            // Each active round removes at least two faces or stops.
-            let edits = u32::from(self.limit);
-            rounds = rounds.max(edits.min(faces.saturating_sub(goal).div_ceil(2)));
-            requests[m] = [
-                goal,
-                edits,
-                self.weight.to_bits(),
-                base as u32,
-                words,
-                u32::from(self.faces.is_some()),
-            ];
-        }
-        Ok(Plan {
-            requests,
-            rounds,
-            temporary: (total * 4).max(4),
+// A bumpy sheet with a seam down the middle, once free and once with one side
+// locked. Rounding must not depend on how the work is split between lanes.
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn every_lane_count_gives_the_same_bits() {
+    use wgpu::{BufferUsages as Usage, util::DeviceExt};
+    const SIDE: u32 = 24;
+    let adapter = pollster::block_on(
+        wgpu::Instance::default().request_adapter(&wgpu::RequestAdapterOptions::default()),
+    )
+    .unwrap();
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+    let buffer = |contents: &[u8]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            usage: Usage::STORAGE | Usage::COPY_SRC,
+            contents,
         })
-    }
-}
+    };
 
-impl GpuBatch {
-    /// Simplify each validated surface into a distinct output batch.
-    /// Encode [Positions::mark_written] after providing external source
-    /// positions. Supply attributes for the current topology on every run.
-    /// Use disjoint buffers and keep the checked allocation layout fixed.
-    ///
-    /// The pass enforces strict simplicial validation and supports up to
-    /// 65,536 live vertices and 21,845 live faces per mesh. The fixed
-    /// endpoint rule keeps boundary vertices, pins and material/UV seams.
-    /// It filters flat, thin and locally reversed triangles. It provides
-    /// no global self-intersection or distance guarantee.
-    ///
-    /// Allocate once. Each execution copies the topology, validates,
-    /// initializes, runs bounded rounds and publishes the output. Finished
-    /// meshes skip extra rounds. Keep the edit limit modest.
-    pub fn simplify(
-        &self,
-        source: &Positions,
-        rule: Simplification<'_>,
-    ) -> Result<SimplificationPass, SetupError> {
-        source.check(self)?;
-        let defaults = &self.scratch.defaults;
-        let device = &defaults.device;
-        let limits = device.limits();
-        let max = storage_limit(&limits);
-        let layout = self.layout();
-        let n = u64::from(groups(layout, &limits)?.max(1));
-        let rows = layout.sizes().rows;
-        let pins = bytes(rows.vertices);
-        let faces_bytes = bytes(rows.faces) * (SimplificationFace::BYTES as u64 / 4);
-        let state_bytes = u64::from(rows.vertices.max(1)) * VERTEX_BYTES;
-        for (label, needed) in [
-            ("simplification faces", faces_bytes),
-            ("simplification vertices", state_bytes),
-            ("simplification jobs", n * JOB_WORDS as u64 * 4),
-        ] {
-            require(label, needed, max)?;
-        }
-        if rule.pins.is_some() && rule.pins == rule.faces {
-            return Err(SetupError::AliasedBuffers);
-        }
-        for (label, buffer, size) in [
-            ("simplification pins", rule.pins, pins),
-            ("simplification faces", rule.faces, faces_bytes),
-        ] {
-            if let Some(buffer) = buffer {
-                if [
-                    self.mesh(),
-                    self.edits(),
-                    self.claims(),
-                    source.values(),
-                    source.reports(),
-                ]
-                .contains(&buffer)
-                {
-                    return Err(SetupError::AliasedBuffers);
+    // Both halves have their own vertices along the seam.
+    let half = SIDE / 2 + 1;
+    let (mut points, mut tags, mut list) = (Vec::new(), Vec::new(), Vec::new());
+    for side in 0..2 {
+        for y in 0..=SIDE {
+            for x in 0..half {
+                let column = side * (half - 1) + x;
+                let height = ((column * 37 + y * 53 + column * y * 11) % 17) as f32 * 0.05;
+                points.push([column as f32, y as f32, height, 0.]);
+                tags.push([y * (SIDE + 1) + column, 0]);
+                if x + 1 < half && y < SIDE {
+                    let v = (side * (SIDE + 1) + y) * half + x;
+                    list.extend([v, v + 1, v + half + 1, v, v + half + 1, v + half]);
                 }
-                binding(label, buffer, size, &limits)?;
             }
         }
-        let plan = rule.plan(layout, max)?;
-        let kernel = |stage| defaults.pipeline(stage, DEFAULT_LANES);
-        let prepare = kernel(Kernel::SimplifyPrepare)?;
-        let start = kernel(Kernel::SimplifyStart)?;
-        let advance = kernel(if rule.concurrent {
-            Kernel::SimplifyBatch
-        } else {
-            Kernel::SimplifyOne
-        })?;
-        let finish = kernel(Kernel::SimplifyFinish)?;
-        let strict = defaults.validator(ValidationRules::simplicial())?;
-
-        let output = self.scratch.attach(
-            layout.clone(),
-            storage(device, "simplified topology", self.mesh().size()),
-        );
-        let positions =
-            output.positions(&storage(device, "simplified points", self.vertex_bytes()))?;
-        let origins = storage(device, "vertex origins", pins);
-        let faces = storage(device, "simplified faces", faces_bytes);
-        let state = storage(device, "simplification vertices", state_bytes);
-        let history = storage(device, "collapse history", self.vertex_bytes());
-        let requests = params(device, plan.requests.as_flattened());
-        let validate = strict.for_batch(&output)?;
-
-        let face_rows = Input::bound("faces", &faces, faces_bytes);
-        let vertex_rows = Input::bound("vertices", &state, state_bytes);
-        let log = Input::bound("history", &history, self.vertex_bytes());
-        let topology = output.topology();
-        let prepare = prepare.bind_reports(
-            layout,
-            [
-                self.topology(),
-                topology,
-                Input::bound("source reports", source.reports(), source.reports().size()),
-                Input {
-                    name: "source faces",
-                    buffer: rule.faces,
-                    bytes: if rule.faces.is_some() {
-                        faces_bytes
-                    } else {
-                        SimplificationFace::BYTES as u64
-                    },
-                },
-                face_rows,
-                Input::bound("requests", &requests, requests.size()),
-            ],
-            None,
-        )?;
-        let jobs = prepare.reports();
-        let start = start.bind_reports(
-            layout,
-            [
-                topology,
-                Input::bound("points", source.values(), self.vertex_bytes()),
-                Input {
-                    name: "pins",
-                    buffer: rule.pins,
-                    bytes: pins,
-                },
-                face_rows,
-                vertex_rows,
-                Input::bound("validation", validate.reports(), validate.reports().size()),
-                log,
-            ],
-            Some(jobs),
-        )?;
-        let claims = Input::bound(
-            "claims",
-            self.claims(),
-            bytes(layout.validation_claim_words()),
-        );
-        let advance = if rule.concurrent {
-            let workspace = Input {
-                name: "simplification workspace",
-                buffer: None,
-                bytes: plan.temporary,
-            };
-            advance.bind_reports(
-                layout,
-                [topology, claims, face_rows, vertex_rows, log, workspace],
-                Some(jobs),
-            )?
-        } else {
-            advance.bind_reports(
-                layout,
-                [topology, claims, face_rows, vertex_rows, log],
-                Some(jobs),
-            )?
-        };
-        let finish = finish.bind_reports(
-            layout,
-            [
-                topology,
-                vertex_rows,
-                Input::bound("jobs", jobs, jobs.size()),
-                Input::bound("output positions", positions.values(), self.vertex_bytes()),
-                Input::bound("origins", &origins, pins),
-                Input::bound(
-                    "position reports",
-                    positions.reports(),
-                    positions.reports().size(),
-                ),
-            ],
-            None,
-        )?;
-        Ok(SimplificationPass {
-            prepare,
-            validate,
-            start,
-            advance,
-            finish,
-            rounds: plan.rounds,
-            source: self.mesh().clone(),
-            _points: source.values.clone(),
-            output,
-            positions,
-            origins,
-            faces,
-            history,
-        })
     }
+    let (vertices, corners) = (points.len() as u32, list.len() as u32);
+    let locked = tags
+        .iter()
+        .map(|&[id, _]| [id, u32::from(id % (SIDE + 1) > 18)]);
+    let tags: Vec<_> = tags.iter().copied().chain(locked).collect();
+    points.extend_from_within(..);
+    list.extend(list.clone().iter().map(|v| v + vertices));
+    let points = buffer(bytemuck::cast_slice(&points));
+    let tags = buffer(bytemuck::cast_slice(&tags));
+    let jobs = [0, corners].map(|first_index| SimplificationJob {
+        first_index,
+        index_count: corners,
+        vertices,
+        goal: corners / 12,
+        max_error: f32::INFINITY,
+    });
+
+    let runtime = Runtime::new(&device);
+    let run = |lanes| {
+        let indices = buffer(bytemuck::cast_slice(&list));
+        let source = SimplificationInput {
+            positions: &points,
+            tags: &tags,
+            indices: &indices,
+        };
+        let pass = runtime
+            .simplify_with_lanes(source, &jobs, 24, lanes)
+            .unwrap();
+        let copy = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: indices.size() + pass.reports().size(),
+            usage: Usage::COPY_DST | Usage::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        pass.encode(&mut encoder);
+        encoder.copy_buffer_to_buffer(pass.reports(), 0, &copy, 0, pass.reports().size());
+        let after = pass.reports().size();
+        encoder.copy_buffer_to_buffer(&indices, 0, &copy, after, indices.size());
+        queue.submit([encoder.finish()]).unwrap();
+        copy.map_async(wgpu::MapMode::Read, .., |result| result.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        bytemuck::cast_slice::<u8, u32>(&copy.get_mapped_range(..).unwrap()).to_vec()
+    };
+    let one = run(1);
+    for (job, report) in one[..8].chunks(4).enumerate() {
+        let report = SimplificationReport::from_bytes(bytemuck::cast_slice(report)).unwrap();
+        assert!(
+            report.usable() && report.rounds > 1,
+            "job {job}: {report:?}"
+        );
+        assert!(report.triangles < corners / 6, "job {job}: {report:?}");
+    }
+    for lanes in [3, 64, 128, 256] {
+        assert!(run(lanes) == one, "{lanes} lanes");
+    }
+}
+
+#[test]
+fn overlapping_and_overlong_jobs_are_refused() {
+    let job = |first_index, index_count| SimplificationJob {
+        first_index,
+        index_count,
+        vertices: 4,
+        goal: 0,
+        max_error: 0.,
+    };
+    assert_eq!(check_ranges(&[job(6, 6), job(0, 6)], 12), Ok(()));
+    assert_eq!(check_ranges(&[job(3, 0), job(0, 6)], 6), Ok(()));
+    // The most that fits is 2^22 indices.
+    assert_eq!(check_ranges(&[job(0, 4_194_304)], 5_000_000), Ok(()));
+    assert_eq!(
+        check_ranges(&[job(0, 4_194_305)], 5_000_000),
+        Err(SetupError::Limit {
+            resource: "indices per job",
+            needed: 4_194_305,
+            limit: 4_194_304,
+        })
+    );
+    assert_eq!(
+        check_ranges(&[job(3, 6), job(0, 6)], 12),
+        Err(SetupError::OverlappingJobs)
+    );
+    assert_eq!(
+        check_ranges(&[job(6, 9)], 12),
+        Err(SetupError::TooShort {
+            resource: "indices",
+            needed: 60,
+            available: 48
+        })
+    );
 }

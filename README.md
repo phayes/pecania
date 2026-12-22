@@ -44,7 +44,7 @@ The shaders pass storage pointers to functions. Use the [pinned wgpu and Naga fo
 | Sample a projected mesh | [Integer lattice coverage, single-writer ownership, normalized weights, scalar interpolation and gradients](shaders/geom/lattice.wesl), [split-square examples](tests/niffer/geom/lattice.test.wesl) |
 | Walk incident elements | [Queries](shaders/mesh/query.wesl), [boundaries](examples/shaders/workgroup_boundaries.wesl), [components](examples/shaders/workgroup_components.wesl) |
 | Change connectivity | [Flips](examples/shaders/workgroup.wesl), [split and retry](examples/shaders/split.wesl), [contraction](examples/shaders/contract.wesl), [legalization](examples/shaders/workgroup_legalize.wesl) |
-| Process a surface | [Smoothing](examples/shaders/workgroup_smooth.wesl), [curvature](examples/shaders/workgroup_curvature.wesl), [simplification](examples/shaders/workgroup_simplification.wesl), [remeshing](examples/shaders/workgroup_remeshing.wesl) |
+| Process a surface | [Smoothing](examples/shaders/workgroup_smooth.wesl), [curvature](examples/shaders/workgroup_curvature.wesl), [simplification](docs/surface_simplification.md), [remeshing](examples/shaders/workgroup_remeshing.wesl) |
 | Query or combine solids | [Prepared geometry](examples/shaders/workgroup_prepared.wesl), [Booleans](docs/mesh_booleans.md), [fused dispatch](docs/boolean_dispatch.md), [field extraction and dual contouring](docs/field_extraction.md), [large grids](docs/field_extraction.md#device-wide-extraction) |
 
 ### Find a module

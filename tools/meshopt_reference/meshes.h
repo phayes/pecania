@@ -209,6 +209,31 @@ inline Mesh panels(int columns, int tall)
 	return mesh;
 }
 
+// A wavy sheet with a seam that starts at one border and ends in the middle. Both
+// sides of the seam share the vertex where it ends. `phase` shifts the waves.
+inline Mesh slit(int size, float phase = 0.f)
+{
+	Mesh mesh;
+	int middle = size / 2;
+	for (int y = 0; y <= size; ++y)
+		for (int x = 0; x <= size; ++x)
+			mesh.vertices.push_back({{float(x), float(y), 0.3f * sinf(0.7f * x + phase) * cosf(0.5f * y + 1.7f * phase)}, {}, {float(x) / size, float(y) / size}});
+	// The right side gets its own copy of the vertices along the seam.
+	unsigned copies = unsigned(mesh.vertices.size());
+	for (int y = 0; y < middle; ++y)
+		mesh.vertices.push_back(mesh.vertices[y * (size + 1) + middle]);
+	auto at = [&](int x, int y, bool right) -> unsigned
+	{ return right && x == middle && y < middle ? copies + y : y * (size + 1) + x; };
+	for (int y = 0; y < size; ++y)
+		for (int x = 0; x < size; ++x)
+		{
+			bool right = x >= middle;
+			quad(mesh, at(x, y, right), at(x + 1, y, right), at(x + 1, y + 1, right), at(x, y + 1, right));
+		}
+	smoothNormals(mesh);
+	return mesh;
+}
+
 // Two triangle fans that share only their center vertex.
 inline Mesh pinch()
 {
@@ -313,6 +338,7 @@ inline const std::map<std::string, std::function<Mesh()>>& builtins()
 	    {"cylinder", [] { return cylinder(24, 12); }},
 	    {"strip", [] { return panels(1, 24); }},
 	    {"panels", [] { return panels(4, 24); }},
+	    {"slit", [] { return slit(12); }},
 	    {"pinch", [] { return pinch(); }},
 	    {"book", [] { return book(5); }},
 	    {"degenerate", [] { return degenerate(); }},

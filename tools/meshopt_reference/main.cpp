@@ -328,6 +328,11 @@ void simplifyFixture(const std::string& folder)
 
 		size_t target = size_t(mesh.indices.size() / 3 * ratio) * 3;
 		Spread spread = simplifySpread(mesh, locked, target);
+		// Few edges of the slit cost the same, so the triangle order hardly
+		// matters. Shifting its waves shows how far one vertex can stray.
+		if (name == "slit")
+			for (int i = 1; i < 22; ++i)
+				spread.deviation.add(simplifySpread(slit(12, 0.29f * i), locked, target).deviation.most);
 
 		// With no work to do, the debug option returns each corner's vertex kind.
 		// Its top bit is set where the edge that leaves the corner is part of a
@@ -371,6 +376,8 @@ void simplifyFixture(const std::string& folder)
 	add("cylinder", 0.5f, 0.6f);
 	for (const char* name : {"flat", "sphere", "cube", "panels"})
 		add(name, 0.f, FLT_MAX);
+	add("slit", 0.5f, FLT_MAX);
+	add("slit", 0.1f, FLT_MAX);
 	writeFixture(folder + "/simplify.json", {{"cases", cases}, {"points", points}, {"corners", corners}, {"locks", locks}, {"kinds", kinds}, {"lines", lines}});
 
 	printf("case  mesh        triangles  target  reached  error                 deviation             area                  border\n");

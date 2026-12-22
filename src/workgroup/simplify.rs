@@ -1,197 +1,114 @@
-use super::VertexReport;
+//! Jobs and results for [`super::gpu::Runtime::simplify`].
+use super::report::decode_words;
 
-pub(super) const MAX_SAMPLES: u32 = 65_536;
-
-/// Material and UVs for one triangle, in the same order as its corners.
-/// The simplifier retains the tag of each surviving face.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct SimplificationFace {
-    /// Finite texture coordinates. A discontinuity at either end
-    /// protects both endpoints of the edge.
-    pub uv: [[f32; 2]; 3],
-    /// Distinct material IDs protect their shared edge.
-    pub material: u32,
-    /// Application tag, typically the original mesh-local face ID.
-    pub original: u32,
+/// One surface to simplify, given as a range of an index list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SimplificationJob {
+    /// First entry of this surface in the index list.
+    pub first_index: u32,
+    /// Number of indices, three per triangle. At most 2²².
+    pub index_count: u32,
+    /// Upper bound on the number of different vertices the surface uses. A
+    /// smaller bound saves memory. A bound that is too low refuses the job.
+    pub vertices: u32,
+    /// Stop at this many triangles or fewer.
+    pub goal: u32,
+    /// Largest allowed error, as a distance in the units of the positions. Use
+    /// infinity for no limit.
+    pub max_error: f32,
 }
 
-impl SimplificationFace {
-    /// Storage stride of a WESL `simplify::Face`.
-    pub const BYTES: usize = 32;
-
-    /// Pack the face for upload in one array of eight words per slot.
-    pub fn to_words(self) -> [u32; 8] {
-        let [[a, b], [c, d], [e, f]] = self.uv;
-        [
-            a.to_bits(),
-            b.to_bits(),
-            c.to_bits(),
-            d.to_bits(),
-            e.to_bits(),
-            f.to_bits(),
-            self.material,
-            self.original,
-        ]
-    }
-
-    /// Decode one exact little-endian row, rejecting nonfinite UVs.
-    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        Self::from_words(&super::report::decode_words::<8>(bytes)?)
-    }
-
-    /// Decode a row of eight words in shader order.
-    pub fn from_words(words: &[u32]) -> Option<Self> {
-        let &[a, b, c, d, e, f, material, original] = words else {
-            return None;
-        };
-        let coords = [a, b, c, d, e, f].map(f32::from_bits);
-        let [a, b, c, d, e, f] = coords;
-        coords.iter().all(|x| x.is_finite()).then_some(Self {
-            uv: [[a, b], [c, d], [e, f]],
-            material,
-            original,
-        })
-    }
-}
-
-/// Why one mesh stopped simplifying. The first three outcomes have
-/// usable geometry. Discard all output rows for a failed mesh.
+/// Why a job stopped. The first three leave a usable result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SimplificationStop {
-    /// The live face count is at or below the target.
+    /// Met the triangle goal.
     Reached,
-    /// No allowed contraction remained.
+    /// Stopped above the goal because no allowed edit remained.
     Constrained,
-    /// Used the edit allowance before meeting the target.
+    /// Ran out of rounds above the goal.
     Budget,
-    /// Invalid connectivity, geometry or attributes.
+    /// An index was out of range, a position was not finite or exceeded 2³⁰ in
+    /// magnitude, the error limit was negative, or a triangle was incomplete.
+    /// The indices are unchanged.
     BadInput,
-    /// The live counts exceed the bounds or a workspace is too small.
+    /// The surface uses more vertices than the job allows. The indices are
+    /// unchanged.
     Resource,
-    /// Source positions are unpublished or stale, or the current rows
-    /// have moved outside their original bindings.
-    Stale,
-    /// The output revision or position generation is exhausted.
-    Exhausted,
 }
 
-/// One terminal result for a mesh in a simplification pass.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The outcome of one job.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SimplificationReport {
-    /// Reason for stopping.
+    /// Why the job stopped.
     pub stop: SimplificationStop,
-    /// Face count when work stopped. Diagnostic only on failure.
-    pub faces: u32,
-    /// Accepted contractions, including prior rounds on a later failure.
-    pub edits: u32,
-    /// Output position stamp or reason the output cannot be consumed.
-    pub positions: VertexReport,
+    /// Triangles left, zero for a refused job. Their indices start at the
+    /// job's first index. The rest of its range is left over from the input.
+    pub triangles: u32,
+    /// Estimated distance between the old and new surface, in the units of the
+    /// positions.
+    pub error: f32,
+    /// Rounds used.
+    pub rounds: u32,
 }
 
 impl SimplificationReport {
-    /// Words per mesh in the final report buffer.
-    pub const WORDS: usize = 3 + VertexReport::WORDS;
-    /// Size of one report slot.
-    pub const BYTES: usize = Self::WORDS * 4;
+    /// Size of one report in the output buffer.
+    pub const BYTES: usize = 16;
 
-    /// True for a completed result, including a constraint or budget stop.
+    /// Returns whether the indices hold a simplified surface.
     pub fn usable(self) -> bool {
-        matches!(
-            self.stop,
-            SimplificationStop::Reached
-                | SimplificationStop::Constrained
-                | SimplificationStop::Budget
-        )
+        use SimplificationStop::*;
+        matches!(self.stop, Reached | Constrained | Budget)
     }
 
-    /// Compare with the latest position slot for this output mesh.
-    /// Also check the live topology revision after external edits.
-    pub fn matches(self, positions: VertexReport) -> bool {
-        self.usable()
-            && matches!(positions, VertexReport::Positions(_))
-            && self.positions == positions
-    }
-
-    /// Decode an exact little-endian slot.
+    /// Decodes one little-endian report. Returns `None` for a report that was
+    /// never written or is inconsistent.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        Self::from_words(&super::report::decode_words::<{ Self::WORDS }>(bytes)?)
-    }
-
-    /// Unwritten slots and inconsistent stop and publication codes return None.
-    pub fn from_words(words: &[u32]) -> Option<Self> {
-        let &[reason, faces, edits, ref tail @ ..] = words else {
-            return None;
-        };
-        let positions = VertexReport::from_words(tail)?;
-        if let VertexReport::Positions(stamp) = positions {
-            let edits = u64::from(edits);
-            if u64::from(faces) + 2 * edits > u64::from(MAX_SAMPLES / 3)
-                || u64::from(stamp.vertices) + edits > u64::from(MAX_SAMPLES)
-            {
-                return None;
-            }
-        }
-        use SimplificationStop as Stop;
-        let stop = match (reason, positions) {
-            (2, VertexReport::Positions(_)) => Stop::Reached,
-            (3, VertexReport::Positions(_)) => Stop::Constrained,
-            (4, VertexReport::Positions(_)) => Stop::Budget,
-            (5, VertexReport::Refused) => Stop::BadInput,
-            (6, VertexReport::Refused) => Stop::Resource,
-            (7, VertexReport::Stale) => Stop::Stale,
-            (8, VertexReport::Refused | VertexReport::Exhausted) => Stop::Exhausted,
+        let [status, triangles, error, rounds] = decode_words(bytes)?;
+        let stop = match status {
+            2 => SimplificationStop::Reached,
+            3 => SimplificationStop::Constrained,
+            4 => SimplificationStop::Budget,
+            5 => SimplificationStop::BadInput,
+            6 => SimplificationStop::Resource,
             _ => return None,
         };
-        Some(Self {
+        let report = Self {
             stop,
-            faces,
-            edits,
-            positions,
-        })
+            triangles,
+            error: f32::from_bits(error),
+            rounds,
+        };
+        let empty = triangles == 0 && report.error == 0. && rounds == 0;
+        (report.error.is_finite() && report.error >= 0. && (report.usable() || empty))
+            .then_some(report)
     }
 }
 
 #[test]
-fn terminal_reports_require_a_matching_publication() {
-    let mut slot = [2, 50, 3, 1, 8, 27, 9, 5, 0];
-    for reason in 0..=9 {
-        slot[0] = reason;
-        let result = SimplificationReport::from_words(&slot);
-        assert_eq!(result.is_some(), (2..=4).contains(&reason));
-        if let Some(r) = result {
-            assert!(r.matches(r.positions));
-            assert_eq!((r.faces, r.edits), (50, 3));
-        }
-    }
-    for (reason, status) in [(5, 3), (6, 3), (7, 4), (8, 3), (8, 7)] {
-        let slot = [reason, 50, 3, status, 0, 0, 9, u32::MAX, 0];
-        let r = SimplificationReport::from_words(&slot).unwrap();
-        assert!(!r.usable() && !r.matches(r.positions));
-    }
-    for (faces, edits, vertices) in [(21_844, 1, 4), (8, 2, 65_535), (4, u32::MAX, 6)] {
-        let bad = [2, faces, edits, 1, 8, vertices, 9, 5, 0];
-        assert_eq!(SimplificationReport::from_words(&bad), None);
-    }
-    assert_eq!(SimplificationReport::from_bytes(&[0; 36]), None);
-    assert_eq!(SimplificationReport::from_bytes(&[0; 32]), None);
-}
-
-#[test]
-fn matching_face_row_order_and_tags() {
-    let mut face = SimplificationFace {
-        uv: [[0., 1.], [2., 3.], [4., 5.]],
-        material: 12,
-        original: 41,
+fn simplification_reports_reject_unwritten_and_inconsistent_rows() {
+    let read = |words: [u32; 4]| {
+        SimplificationReport::from_bytes(words.map(u32::to_le_bytes).as_flattened())
     };
-    let bytes = |value: SimplificationFace| {
-        value
-            .to_words()
-            .map(u32::to_le_bytes)
-            .as_flattened()
-            .to_vec()
-    };
-    assert_eq!(SimplificationFace::from_bytes(&bytes(face)), Some(face));
-    face.uv[0][0] = f32::NAN;
-    assert_eq!(SimplificationFace::from_bytes(&bytes(face)), None);
+    let half = 0.5f32.to_bits();
+    let reached = read([2, 40, half, 3]).unwrap();
+    assert!(reached.usable());
+    assert_eq!(
+        (reached.triangles, reached.error, reached.rounds),
+        (40, 0.5, 3)
+    );
+    let refused = read([5, 0, 0, 0]).unwrap();
+    assert_eq!(refused.stop, SimplificationStop::BadInput);
+    assert!(!refused.usable());
+    for bad in [
+        [0; 4],
+        [1, 40, half, 3],
+        [7, 0, 0, 0],
+        [6, 40, 0, 0],
+        [2, 40, f32::NAN.to_bits(), 3],
+        [2, 40, (-0.5f32).to_bits(), 3],
+    ] {
+        assert!(read(bad).is_none(), "{bad:?}");
+    }
 }

@@ -58,7 +58,7 @@ pub use prepared::{PointJob, PreparedReport, QueryHit, QueryStatus};
 pub use relax::{RelaxationReport, RelaxationStop};
 pub use remeshing::{RemeshingQuality, RemeshingReport, RemeshingStop};
 pub use self_contact::{ContactReport, ContactStatus};
-pub use simplify::{SimplificationFace, SimplificationReport, SimplificationStop};
+pub use simplify::{SimplificationJob, SimplificationReport, SimplificationStop};
 pub use solid::{SolidReport, SolidStatus};
 pub use spatial::{BoxJob, BoxReport, RayHit, RayJob};
 pub use surface::{ProjectedVertex, ProjectionReport, ProjectionStatus, SurfaceReport};

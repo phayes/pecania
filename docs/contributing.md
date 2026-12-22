@@ -46,10 +46,10 @@ Domains must not depend on each other in a cycle. Today they import only these:
 | `surface` | `mesh`, `geom` |
 | `edit` | `mesh`, `geom`, `topology` |
 | `spatial` | `mesh`, `geom`, `topology`, `surface` |
-| `simplification` | `mesh`, `geom`, `topology`, `edit` |
+| `simplification` | `mesh`, `geom`, `edit` |
 | `boolean` | `mesh`, `geom`, `topology`, `spatial` |
 | `field` | `mesh`, `geom`, `spatial`, `boolean` |
-| `remeshing` | `mesh`, `geom`, `topology`, `surface`, `edit`, `simplification` |
+| `remeshing` | `mesh`, `geom`, `topology`, `surface`, `edit` |
 | `patches` | `topology` |
 
 Treat a new dependency between domains as a design decision and mention it in

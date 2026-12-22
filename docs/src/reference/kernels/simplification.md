@@ -2,8 +2,6 @@
 
 # `pecania::kernels::simplification`
 
-- [`batch`](simplification/batch.md)
+- [`advance`](simplification/advance.md)
 - [`finish`](simplification/finish.md)
-- [`one`](simplification/one.md)
-- [`prepare`](simplification/prepare.md)
 - [`start`](simplification/start.md)

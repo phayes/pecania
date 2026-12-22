@@ -30,7 +30,7 @@ a nonempty build with one revision increment. Only `BUILD_OK` authorizes
 use of the new topology. A refusal leaves the previous topology unchanged.
 
 Validate disjoint ranges on the host. Run [`validate_mesh`](../shaders/topology/validate.wesl)
-on external topology. For simplification and other operations that require
+on external topology. For remeshing and other operations that require
 a simplicial surface, use `validate_mesh_with_rules` with `ValidationRules(false)`
 to reject two opposing triangles on the same three vertices. The
 [construction tests](../tests/niffer/mesh/build.test.wesl) show both policies.

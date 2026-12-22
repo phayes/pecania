@@ -53,7 +53,7 @@ mod simplify;
 pub use remesh::{Remeshing, RemeshingPass};
 mod kernel;
 use kernel::{Kernel, Pipeline};
-pub use simplify::{Simplification, SimplificationPass};
+pub use simplify::{SimplificationInput, SimplificationPass};
 mod smooth;
 mod surface;
 pub use growth::{AttributeCopy, Growth, GrowthError};
@@ -128,8 +128,8 @@ pub enum SetupError {
     /// A relaxation tolerance must be finite and nonnegative.
     InvalidTolerance,
     InvalidEffort,
-    /// A simplification weight must be finite and within the shader's range.
-    InvalidScalarWeight,
+    /// Two simplification jobs cover some of the same indices.
+    OverlappingJobs,
     /// A remeshing length must be in [2⁻³⁰, 2³⁰].
     InvalidTargetLength,
     /// A sampled distance threshold must be positive, finite and normal.
@@ -180,7 +180,7 @@ impl fmt::Display for SetupError {
                 f.write_str("prepare with features and an index before checking contacts")
             }
             Self::WrongBatch => f.write_str("position field belongs to another batch"),
-            Self::InvalidScalarWeight => f.write_str("scalar weight must be in [0, 1048576]"),
+            Self::OverlappingJobs => f.write_str("simplification jobs must not share indices"),
             Self::InvalidTargetLength => f.write_str("target length must be in [2^-30, 2^30]"),
             Self::InvalidDistance => f.write_str("sampled distance must be a positive normal f32"),
             Self::TargetCount { expected, supplied } => {
