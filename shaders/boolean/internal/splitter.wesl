@@ -308,6 +308,13 @@ public fn store_original(side:u32,t:SourceTriangle,f:FaceFeatures,
     (*output)[row].reserved = 0u;
 }
 
+// The key of an original corner: its ID in the half for its own mesh, 0 for the first and
+// 1 for the second, and INVALID in the other half. Build the whole pair at once. NVIDIA's
+// Vulkan driver 621.47 can store to the wrong half when an index picks it inside a loop.
+public fn side_key(side: u32, id: u32) -> vec2u {
+    return select(vec2u(id,INVALID),vec2u(INVALID,id),side == 1u);
+}
+
 // Internal to corefinement. All candidates for this face must have
 // their blocks marked by corefine() before using the indexed scan.
 // Use split_face() for an independent call without that index.
@@ -318,8 +325,7 @@ public fn split_blocks(side: u32, face: u32, t: SourceTriangle, f: FaceFeatures,
     var p: Patch;
     p.n = 3u;
     for (var k = 0u; k < 3u; k++) {
-        p.key[k] = vec2u(INVALID);
-        p.key[k][side] = f.vertices[k];
+        p.key[k] = side_key(side,f.vertices[k]);
         p.exact[k] = grid_corner(grid.p[k]);
         p.masks[k] = 1u << k;
     }

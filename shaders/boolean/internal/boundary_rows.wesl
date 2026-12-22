@@ -12,7 +12,7 @@ import package::boolean::cuts::Cuts;
 import package::geom::source::Surface;
 import package::geom::rational::grid_corner;
 import package::boolean::split_face::{FaceSplit,Splits,SPLIT_OK};
-import package::boolean::internal::splitter::{store_original,materialize,turn_grid,orientation,checked_cells};
+import package::boolean::internal::splitter::{store_original,materialize,turn_grid,orientation,checked_cells,side_key};
 
 fn connect(p:ptr<function,Patch>,i:u32,j:u32)->bool {
     if i==j || (*p).selected[i]!=0u {return false;}
@@ -155,8 +155,7 @@ public fn build_row(t:Table,pair:PairReport,faces_a:u32,i:u32,row:u32,op:u32,wei
     var p:Patch;
     p.n=3u;
     for(var j=0u;j<3u;j++){
-        p.key[j]=vec2u(INVALID);
-        p.key[j][side]=f.vertices[j];
+        p.key[j]=side_key(side,f.vertices[j]);
         p.exact[j]=grid_corner(grid.p[j]);
         p.masks[j]=1u<<j;
     }
