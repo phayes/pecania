@@ -313,7 +313,15 @@ fn full_detail_looks_like_the_original_mesh() {
 fn skipping_unseen_meshlets_never_changes_the_image() {
     let world = World::new();
     let places = instances();
-    for camera in [perspective, orthographic, tilted_eye, oblique] {
+    // At most this share of the meshlets of an instance in view may be drawn. The rest face
+    // away. An oblique view shows more of the ring's side.
+    let cameras: [(fn(f32) -> Camera, f32); 4] = [
+        (perspective, 0.75),
+        (orthographic, 0.75),
+        (tilted_eye, 0.75),
+        (oblique, 0.8),
+    ];
+    for (which, (camera, most)) in cameras.into_iter().enumerate() {
         for threshold in [0., 1., 20.] {
             let full = world.draw(camera(threshold).draw_unseen(), &places);
             let fast = world.draw(camera(threshold), &places);
@@ -330,12 +338,14 @@ fn skipping_unseen_meshlets_never_changes_the_image() {
             assert!(shown.len() >= 4, "only {shown:?} are visible");
             assert!(fast.drawn.iter().all(|[i, _]| !OUTSIDE.contains(i)));
 
-            // This instance is in view, so only meshlets that face away are skipped. Half the
-            // surface does, but many meshlets bend around its edge.
+            // This instance is in view. Coarse meshlets bend too much to face away as a whole.
             if threshold == 0. {
                 let count = |image: &Image| image.drawn.iter().filter(|[i, _]| *i == 0).count();
                 let (drawn, all) = (count(&fast), count(&full));
-                assert!(drawn * 6 < all * 5, "{drawn} of {all} meshlets drawn");
+                assert!(
+                    (drawn as f32) < most * all as f32,
+                    "camera {which}: {drawn} of {all} meshlets drawn"
+                );
             }
         }
     }
@@ -346,18 +356,33 @@ fn skipping_unseen_meshlets_never_changes_the_image() {
 fn every_instance_is_closed_and_detail_falls_with_distance() {
     let world = World::new();
     let places = instances();
+
+    // The volume between a triangle and the origin. The sum over a closed surface is the volume
+    // inside it.
+    let (points, indices) = torus();
+    let cone_volume = |corners: [u32; 3]| {
+        let [a, b, c] = corners.map(|v| points[v as usize].map(f64::from));
+        let turned = |i: usize, j: usize| b[i] * c[j] - b[j] * c[i];
+        (a[0] * turned(1, 2) + a[1] * turned(2, 0) + a[2] * turned(0, 1)) / 6.
+    };
+    let whole: f64 = indices
+        .chunks(3)
+        .map(|t| cone_volume([t[0], t[1], t[2]]))
+        .sum();
     for camera in [perspective, orthographic] {
         let mut mixed = 0;
         for threshold in [0.25, 1., 2., 5., 20.] {
             let image = world.draw(camera(threshold).draw_unseen(), &places);
             let mut sides: HashMap<_, i32> = HashMap::new();
             let mut levels = vec![HashSet::new(); places.len()];
+            let mut volumes = vec![0.; places.len()];
             let groups = &world.lod.hierarchy.groups;
             for &[instance, m] in &image.drawn {
                 let meshlet = world.meshlet(m);
                 levels[instance as usize].insert(groups[meshlet.group as usize].level);
                 for t in 0..meshlet.triangle_count {
                     let [a, b, c] = world.corners(m, t);
+                    volumes[instance as usize] += cone_volume([a, b, c]);
                     for (a, b) in [(a, b), (b, c), (c, a)] {
                         let way = if a < b { 1 } else { -1 };
                         *sides.entry((instance, a.min(b), a.max(b))).or_default() += way;
@@ -366,6 +391,16 @@ fn every_instance_is_closed_and_detail_falls_with_distance() {
             }
             let open = sides.values().filter(|&&balance| balance != 0).count();
             assert_eq!(open, 0, "open edges at threshold {threshold}");
+
+            // The coarsest version of the ring has 80 triangles and 77% of the volume. Finer ones
+            // have more, but never more than the original.
+            for (i, &volume) in volumes.iter().enumerate() {
+                let ratio = volume / whole;
+                assert!(
+                    (0.75..1.01).contains(&ratio),
+                    "instance {i}: volume {ratio}"
+                );
+            }
 
             // Drawing a part twice at different levels leaves no open edges. Look for meshlets
             // whose finer versions are drawn too.
