@@ -59,8 +59,9 @@ impl Intersections {
     ///
     /// Where supported, ranked Fast mode with zero tolerance uses a single
     /// dispatch. Each workgroup can retry the full Fast construction using
-    /// the same cuts. Fast mode skips solid checks on both inputs and outputs,
-    /// so even a successfully indexed mesh can describe the wrong region.
+    /// the same cuts. This call adds no solid checks on inputs or outputs.
+    /// As with all Fast results, a successfully indexed mesh can describe
+    /// the wrong region.
     ///
     /// The single dispatch selects the boundary to keep, including holes.
     /// For large cuts, reserve extra rows beyond the combined input face count.
