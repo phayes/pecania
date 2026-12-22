@@ -52,18 +52,26 @@ public struct MeshletView {
 ///
 /// `view_from_mesh` must be invertible. It may translate, rotate, mirror, scale or
 /// shear the mesh. Limit scaling in either direction to about a factor of a million and
-/// translation to about 2^30 units. In large worlds, compute the transform relative to
-/// the camera to preserve precision. If one direction stretches more than 8 times as
-/// much as another, the view may select extra detail.
+/// translation to about 2^30 units. If one direction stretches more than 8 times as much
+/// as another, the view may select extra detail and [`sees_meshlet`] keeps meshlets that
+/// face away. Don't stretch one direction more than about 1000 times as much as another.
+///
+/// The tests are reliable while 32-bit floats can place the mesh to well within a pixel.
+/// Mesh coordinates have about seven digits, so avoid zooming in on small details far from
+/// the mesh origin. In large worlds, compute the transform relative to the camera.
+///
+/// Draw with the product `clip_from_view * view_from_mesh`, computed in a shader from
+/// these same matrices. The tests allow for its rounding.
 ///
 /// `clip_from_view` projects to depths between 0 and 1 in either direction. It may be
 /// off-center, rolled, mirrored or oblique. Orthographic cameras must look along
 /// negative z in view space.
 ///
 /// With standard depth, rounding can make meshlets just beyond a distant far plane
-/// visible, so the view keeps them. If the far plane is more than about 100,000 times
-/// as distant as the near plane, the view skips few meshlets there. Reversed depth
-/// avoids this problem.
+/// visible, so the view keeps them. For an instance at the far plane, that adds about 6%
+/// to the viewing distance if the far plane is 10,000 times as distant as the near plane,
+/// and about 60% at 100,000 times. More distant instances add more. Reversed depth avoids
+/// this problem.
 ///
 /// Pass the image size in pixels as `image` and the distance to the near plane as
 /// `near` (at least `1e-6`). Choose a pixel error budget of `0 <= threshold < 1e30`.
@@ -86,38 +94,50 @@ public fn meshlet_view(
     }
 
     // Use the drawing matrix to locate the camera. The instance transform can cancel a
-    // projection offset, such as the offset for one eye in a headset.
+    // projection offset, such as the offset for one eye in a headset. The size of each row
+    // does not matter, so remove it to avoid very large and very small products.
     let drawn = transpose(clip_from_view * view_from_mesh);
-    let middle = center_of(drawn[0], drawn[1], drawn[3]);
     let rows = transpose(clip_from_view);
+    let perspective = any(rows[3].xyz != vec3f(0.0));
+    var last = vec4f(0.0, 0.0, 0.0, sign(rows[3].w));
+    if perspective { last = drawn[3] / largest(drawn[3].xyz); }
+    let middle = center_of(drawn[0] / largest(drawn[0].xyz), drawn[1] / largest(drawn[1].xyz), last);
     var eye = vec4f();
     var across = rows[0].xyz;
     var down = rows[1].xyz;
     // Dividing by this weight keeps the pixel scale unchanged when the entire
     // projection matrix is scaled.
-    var weight = length(rows[3].xyz);
-    if weight > 0.0 {
+    var weight = abs(rows[3].w);
+    if perspective {
         eye = vec4f(middle.xyz / middle.w, 1.0);
-        // On the viewing axis, motion along z leaves the pixel position unchanged.
-        across.z = 0.0;
-        down.z = 0.0;
+        // Straight ahead, motion along the viewing direction leaves the pixel position
+        // unchanged.
+        weight = length(rows[3].xyz);
+        let ahead = rows[3].xyz / weight;
+        across -= dot(across, ahead) * ahead;
+        down -= dot(down, ahead) * ahead;
     } else {
         let backward = dot(vec3f(view_from_mesh[0].z, view_from_mesh[1].z, view_from_mesh[2].z), middle.xyz) > 0.0;
         eye = vec4f(normalize(select(middle.xyz, -middle.xyz, backward)), 0.0);
-        weight = abs(rows[3].w);
     }
 
     let scale = longest_in_image(0.5 * image.x / weight * across, 0.5 * image.y / weight * down);
-    let frustum = frustum_in_mesh(view_from_mesh, clip_from_view, length(mesh_from_view[3].xyz));
+    let frustum = frustum_in_mesh(view_from_mesh, clip_from_view);
     return MeshletView(frustum, axes, eye, near, scale, stretch, threshold);
 }
 
+fn largest(v: vec3f) -> f32 { return max(abs(v.x), max(abs(v.y), abs(v.z))); }
+
 // Returns the longest image of a unit vector in pixels. This is the largest singular
 // value of the matrix whose rows map offsets to horizontal and vertical pixels.
-fn longest_in_image(x: vec3f, y: vec3f) -> f32 {
+fn longest_in_image(across: vec3f, down: vec3f) -> f32 {
+    // Divide first so that the squares stay within range.
+    let size = max(largest(across), largest(down));
+    let x = across / size;
+    let y = down / size;
     let xx = dot(x, x);
     let yy = dot(y, y);
-    return sqrt(0.5 * (xx + yy) + length(vec2f(0.5 * (xx - yy), dot(x, y))));
+    return size * sqrt(0.5 * (xx + yy) + length(vec2f(0.5 * (xx - yy), dot(x, y))));
 }
 
 // Finds where all viewing rays meet by setting clip x, y and w to zero. For parallel
@@ -131,32 +151,44 @@ fn center_of(x: vec4f, y: vec4f, w: vec4f) -> vec4f {
 }
 
 // Maximum ratio of longest to shortest stretch for which the table margins cover
-// rounding in `axes * (center - eye)`.
+// rounding in `axes * (center - eye)`. Above it, rounding also makes the camera's place too
+// uncertain to tell which way a meshlet faces.
 const MOST_UNEVEN = 8.0;
 
-// Fraction of the relevant distances added to expand the view planes outward. This
-// covers rounding both here and during drawing.
+// Bounds the rounding error of a clip coordinate, both here and during drawing, as a
+// fraction of the numbers that are added up to form it.
 const PLANE_MARGIN = 1e-6;
+
+// Nibe leaves planes with slightly shorter normals than this unnormalized.
+const SHORTEST_NORMAL = 1e-15;
 
 fn linear_part(m: mat4x4f) -> mat3x3f { return mat3x3f(m[0].xyz, m[1].xyz, m[2].xyz); }
 
 // Extract planes in view space before moving them into mesh space. Combining the
-// matrices first loses precision at a distant far plane. `away` measures the distance
-// between the two origins in mesh space.
-fn frustum_in_mesh(view_from_mesh: mat4x4f, clip_from_view: mat4x4f, away: f32) -> Frustum {
+// matrices first loses precision at a distant far plane.
+fn frustum_in_mesh(view_from_mesh: mat4x4f, clip_from_view: mat4x4f) -> Frustum {
     var frustum = frustum_from_matrix(clip_from_view);
     let rows = transpose(clip_from_view);
     for (var i = 0u; i < 6u; i++) {
-        let plane = vec4f(frustum.planes[i].normal, frustum.planes[i].offset) * view_from_mesh;
-        let moved = plane_normalize(Plane(plane.xyz, plane.w));
-
-        // Standard depth puts the far plane at the difference of two nearly equal rows.
-        // Allow extra room for rounding in that subtraction.
-        var loss = 1.0;
-        if i == 5u {
-            loss = max(1.0, (length(rows[3].xyz) + length(rows[2].xyz)) / length(rows[3].xyz - rows[2].xyz));
+        // The plane is the sum or difference of these two rows. It has no direction if it is
+        // infinitely far away, and then everything is inside.
+        let first = select(rows[3], vec4f(0.0), i == 4u);
+        let second = select(rows[i / 2u], -rows[i / 2u], (i & 1u) == 1u);
+        let raw = length(first.xyz + second.xyz);
+        if raw < SHORTEST_NORMAL {
+            frustum.planes[i] = Plane(vec3f(), 1.0);
+            continue;
         }
-        let margin = PLANE_MARGIN * (loss * abs(moved.offset) + away);
+
+        let plane = frustum.planes[i];
+        let turned = vec4f(plane.normal, plane.offset) * view_from_mesh;
+        let moved = plane_normalize(Plane(turned.xyz, turned.w));
+
+        // The GPU compares two clip coordinates that can be much larger than their difference.
+        // Move the plane outward by the rounding error of both, turned into a distance.
+        let reach = abs(plane.offset) + 2.0 * length(view_from_mesh[3].xyz);
+        let sizes = (length(first.xyz) + length(second.xyz)) * reach + abs(first.w) + abs(second.w);
+        let margin = PLANE_MARGIN * sizes / raw / length(turned.xyz);
         frustum.planes[i] = Plane(moved.normal, moved.offset + margin);
     }
     return frustum;
@@ -190,7 +222,9 @@ public fn visits_node(view: MeshletView, node: MeshletNode) -> bool {
     // Allow for pipelines rounding the error differently so this test keeps the branch
     // open if `picks_meshlet` could select a meshlet below it.
     return view_error(view, node.sphere, node.error) * (1.0 + 1.0 / 65536.0) > view.threshold
-        && frustum_overlaps_sphere(view.frustum, node.sphere.xyz, node.sphere.w, frustum_all_planes);
+        && frustum_overlaps_sphere(
+            view.frustum, node.sphere.xyz, node.sphere.w + slack_at(node.sphere), frustum_all_planes,
+        );
 }
 
 /// Returns true if the view selects this meshlet's level of detail. Use the meshlet's
@@ -208,8 +242,10 @@ public fn picks_meshlet(
     return draws(finer, own, view.threshold);
 }
 
-/// Returns false when the meshlet is outside the view or all its triangles face away. A
-/// meshlet just outside the view can still pass.
+/// Returns false when you can skip the meshlet because it is outside the view or all its
+/// triangles face away. A meshlet can still pass if it is just outside the view, if its
+/// triangles face in many directions or if the instance is stretched very unevenly (see
+/// [`meshlet_view`]).
 ///
 /// Front faces must wind counterclockwise in mesh space. Use [`in_view`] instead for
 /// clockwise front faces or when drawing both sides.
@@ -228,11 +264,19 @@ public fn sees_meshlet(view: MeshletView, bounds: MeshletBounds) -> bool {
 /// Meshlets just outside the view can pass. This test clips at the near plane, so avoid
 /// it for shadow casters drawn with depth clipping disabled.
 public fn in_view(view: MeshletView, bounds: MeshletBounds) -> bool {
-    return frustum_overlaps_sphere(view.frustum, bounds.sphere.xyz, bounds.sphere.w, frustum_all_planes)
-        && frustum_overlaps_box(view.frustum, Box_3d_f32(bounds.low, bounds.high), frustum_all_planes);
+    let slack = slack_at(bounds.sphere);
+    return frustum_overlaps_sphere(view.frustum, bounds.sphere.xyz, bounds.sphere.w + slack, frustum_all_planes)
+        && frustum_overlaps_box(view.frustum, Box_3d_f32(bounds.low - slack, bounds.high + slack), frustum_all_planes);
 }
 
+// Bounds the rounding error of a plane distance that grows with the mesh coordinates. The
+// margins of the planes cover the rest.
+fn slack_at(sphere: vec4f) -> f32 { return 2.0 * PLANE_MARGIN * (largest(sphere.xyz) + sphere.w); }
+
 fn turned_away(view: MeshletView, bounds: MeshletBounds) -> bool {
+    // For very uneven instances, every column of `axes` has the length of the shortest
+    // stretch. For others, no column is shorter than that, so this never applies.
+    if view.stretch > MOST_UNEVEN * length(view.axes[0]) { return false; }
     if view.eye.w == 0.0 { return dot(view.eye.xyz, bounds.cone.xyz) > bounds.cone.w; }
     return faces_away(bounds, view.eye.xyz);
 }
@@ -254,6 +298,10 @@ fn turned_away(view: MeshletView, bounds: MeshletBounds) -> bool {
 ///
 /// For a previous frame, use the instance's matrix from that frame. A hidden meshlet
 /// may now be visible. Retest it against the current frame's depth before skipping it.
+///
+/// The result assumes that every pixel gets the depth of the mesh as it was built. Don't
+/// use this test if you move vertices outside `bounds`, write depth in the fragment
+/// shader, apply a depth bias towards the camera or turn off depth clipping.
 ///
 /// `depth_step` accounts for the spacing between stored depth values. Use 0 for
 /// `depth32float`, `1.0 / 65535.0` for `depth16unorm` and `1.0 / 16777215.0` for

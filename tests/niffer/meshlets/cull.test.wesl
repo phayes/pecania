@@ -136,7 +136,7 @@ fn test_a_squashed_instance_keeps_errors_in_order() -> vec2u {
     return vec2u(u32(outer >= inner), u32(inner >= 0.7));
 }
 
-// The far plane lies about 32,705 mesh units away. The first sphere is in front of it.
+// The far plane lies about 32,704 mesh units away. The first sphere is in front of it.
 // The second lies just beyond it, where rounding the combined matrix still lets the GPU
 // draw points. Only the third is far enough beyond the plane to skip.
 @buffer(places, 112u, 0u)
@@ -156,6 +156,161 @@ fn test_a_distant_far_plane_allows_for_rounding() -> vec3u {
         u32(visits_node(view, node(vec4f(0.0, 0.0, -32767.0, 4.0), 1e30))),
         u32(visits_node(view, node(vec4f(0.0, 0.0, -36000.0, 4.0), 1e30))),
     );
+}
+
+fn moved_by(offset: vec3f) -> mat4x4f {
+    return mat4x4f(
+        1.0, 0.0, 0.0, 0.0,
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        offset.x, offset.y, offset.z, 1.0,
+    );
+}
+
+fn small_box(center: vec3f, half: f32) -> MeshletBounds {
+    return MeshletBounds(vec4f(center, 2.0 * half), vec4f(0.0, 0.0, 0.0, 1.0), center - half, center + half);
+}
+
+// Clip z and w each combine view z and 1 with the two given factors.
+fn depth_projection(z: vec2f, w: vec2f) -> mat4x4f {
+    return mat4x4f(
+        1.0, 0.0, 0.0, 0.0,
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, z.x, w.x,
+        0.0, 0.0, z.y, w.y,
+    );
+}
+
+// Each view must keep a box that the GPU can draw only because the matrix rounds, and
+// skip a box that is clearly outside. The first two instances sit near far planes 32,769
+// and 1000 units away. The third box is at the near plane of an orthographic view with
+// reversed depth.
+@expects(vec3u(1u))
+fn test_planes_allow_for_rounding_wherever_the_instance_is() -> vec3u {
+    let image = vec2f(1000.0);
+    let distant = depth_projection(vec2f(-1.000030517578125), vec2f(-1.0, 0.0));
+    let nearer = depth_projection(vec2f(-1.0001, -0.10001), vec2f(-1.0, 0.0));
+    let flat = depth_projection(vec2f(9.5367431640625e-7, 1.00000011920929), vec2f(0.0, 1.0));
+    let first = meshlet_view(moved_by(vec3f(0.0, 0.0, -32735.75)), distant, image, 1.0, 1.0);
+    let second = meshlet_view(moved_by(vec3f(0.0, 0.0, -999.2807)), nearer, image, 0.1, 1.0);
+    let third = meshlet_view(moved_by(vec3f(0.0)), flat, image, 0.125, 1.0);
+    return vec3u(
+        u32(in_view(first, small_box(vec3f(0.0, 0.0, -40.00244), 0.001))
+            && !in_view(first, small_box(vec3f(0.0, 0.0, -20000.0), 1.0))),
+        u32(in_view(second, small_box(vec3f(0.0, 0.0, -1.763158), 0.001))
+            && !in_view(second, small_box(vec3f(0.0, 0.0, -100.0), 1.0))),
+        u32(in_view(third, small_box(vec3f(0.0, 0.0, -0.09375), 0.001))
+            && !in_view(third, small_box(vec3f(0.0, 0.0, 100.0), 1.0))),
+    );
+}
+
+// Without a far plane, nothing is too far away. Objects behind the camera are still
+// outside the view. The second pair checks that the missing plane, which is plane 5 with
+// standard depth and plane 4 with reversed depth, holds a plain positive number.
+@expects(vec4u(1u))
+fn test_infinite_views_have_no_far_plane() -> vec4u {
+    let standard = depth_projection(vec2f(-1.0, -0.5), vec2f(-1.0, 0.0));
+    let reversed = depth_projection(vec2f(0.0, 0.5), vec2f(-1.0, 0.0));
+    var kept = vec4u();
+    for (var i = 0u; i < 2u; i++) {
+        var projection = standard;
+        if i == 1u { projection = reversed; }
+        let view = meshlet_view(moved_by(vec3f(0.0)), projection, vec2f(1000.0), 0.5, 1.0);
+        kept[i] = u32(in_view(view, small_box(vec3f(0.0, 0.0, -1e9), 1.0))
+            && !in_view(view, small_box(vec3f(0.0, 0.0, 5.0), 1.0)));
+        let missing = view.frustum.planes[5u - i];
+        kept[i + 2u] = u32(all(missing.normal == vec3f(0.0)) && missing.offset > 0.0 && missing.offset < 1e6);
+    }
+    return kept;
+}
+
+// Scaling a whole projection by 2^-35 leaves the image unchanged. With this small
+// instance, products of the matrix entries are too small for a 32-bit float. The camera
+// is 2^27 units away in the mesh.
+@expects(1u)
+fn test_a_tiny_projection_keeps_the_camera_in_place() -> u32 {
+    let s = 1.52587890625e-5;
+    let place = mat4x4f(
+        s, 0.0, 0.0, 0.0,
+        0.0, s, 0.0, 0.0,
+        0.0, 0.0, s, 0.0,
+        0.0, 0.0, -2048.0, 1.0,
+    );
+    let projection = depth_projection(vec2f(0.0, 0.5), vec2f(-1.0, 0.0)) * 2.9103830456733704e-11;
+    let eye = meshlet_view(place, projection, vec2f(1000.0), 0.5, 1.0).eye;
+    return u32(all(abs(eye - vec4f(0.0, 0.0, 134217728.0, 1.0)) < vec4f(64.0, 64.0, 64.0, 0.5)));
+}
+
+// The meshlet faces away from the camera. It is skipped when the instance stretches one
+// direction 6 times as much as another. At 12 times, rounding could give the wrong
+// answer, so it is kept. The first pair is a perspective view.
+@expects(vec4u(0u, 1u, 0u, 1u))
+fn test_very_uneven_instances_keep_meshlets_facing_away() -> vec4u {
+    let perspective = depth_projection(vec2f(0.0, 0.1), vec2f(-1.0, 0.0));
+    let orthographic = depth_projection(vec2f(0.0001, 1.0), vec2f(0.0, 1.0));
+    let away = facing(vec3f(0.0, 0.0, -1.0));
+    var kept = vec4u();
+    for (var i = 0u; i < 4u; i++) {
+        var projection = perspective;
+        if i >= 2u { projection = orthographic; }
+        var place = moved_by(vec3f(0.0, 0.0, -20.0));
+        place[1].y = select(6.0, 12.0, (i & 1u) == 1u);
+        kept[i] = u32(sees_meshlet(meshlet_view(place, projection, vec2f(1000.0), 0.1, 1.0), away));
+    }
+    return kept;
+}
+
+// This projection turns the view by 45 degrees, as for a headset with angled screens. A
+// unit at distance one still covers 500 pixels across straight ahead and 250 pixels
+// down. The error of 0.1 units is 10 units away.
+@expects(1u)
+fn test_a_turned_projection_keeps_the_scale() -> u32 {
+    let h = 0.70710678;
+    let turned = mat4x4f(
+        h, 0.0, 0.0, -h,
+        0.0, 1.0, 0.0, 0.0,
+        -h, 0.0, 0.0, -h,
+        0.0, 0.0, 0.1, 0.0,
+    );
+    let view = meshlet_view(moved_by(vec3f(0.0)), turned, vec2f(1000.0, 500.0), 0.1, 1.0);
+    return near(view_error(view, vec4f(-10.0 * h, 0.0, -10.0 * h, 0.0), 0.1), 5.0);
+}
+
+// The sheared instance cancels the slant of the depth, so the whole triangle in this flat
+// box has depth 0.999994. Rounding tilts the near plane slightly. Thousands of units from
+// the mesh origin, that puts the box outside.
+@expects(1u)
+fn test_planes_allow_for_rounding_far_from_the_mesh_origin() -> u32 {
+    let place = mat4x4f(
+        1.0, 0.0, -0.78125, 0.0,
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    );
+    let projection = mat4x4f(
+        0.0001220703125, 0.0, 0.0732421875, 0.0,
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 0.09375, 0.0,
+        0.0, 0.0, 1.09375, 1.0,
+    );
+    let z = -1.00006103515625;
+    let bounds = MeshletBounds(
+        vec4f(4096.0, 0.0, z, 2050.0), vec4f(0.0, 0.0, 0.0, 1.0), vec3f(2048.0, -0.5, z), vec3f(6144.0, 0.5, z),
+    );
+    return u32(in_view(meshlet_view(place, projection, vec2f(1000.0), 1.0, 1.0), bounds));
+}
+
+// One unit spans 2^33 pixels across and 2^31 down. The fourth powers of these numbers are
+// too large for a 32-bit float.
+@expects(1u)
+fn test_a_huge_zoom_keeps_the_scale() -> u32 {
+    let projection = mat4x4f(
+        4194304.0, 0.0, 0.0, 0.0,
+        0.0, 1048576.0, 0.0, 0.0,
+        0.0, 0.0, 0.01, 0.0,
+        0.0, 0.0, 1.0, 1.0,
+    );
+    return near(meshlet_view(moved_by(vec3f(0.0)), projection, vec2f(4096.0), 0.5, 1.0).scale, 8589934592.0);
 }
 
 // The projection shifts the camera by 12 million units. Moving the mesh nearly as far

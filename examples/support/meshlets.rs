@@ -192,6 +192,8 @@ impl Renderer {
         // Reserve space for every meshlet in every instance in case all pass.
         let [width, height] = camera.image.map(|x| x as u32);
         assert!(width > 0 && height > 0 && width.is_multiple_of(64));
+        let longest = self.device.limits().max_texture_dimension_2d;
+        assert!(width.max(height) <= longest, "the image is too large");
         let largest = self.device.limits().max_storage_buffer_binding_size;
         let empty = |stride: u32, count: u32, usage| {
             let size = u64::from(stride) * u64::from(count);

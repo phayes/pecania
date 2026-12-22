@@ -511,11 +511,12 @@ fn only_boxes_behind_the_depth_buffer_are_hidden() {
         ([-0.6, 0.3, -0.1, 0.], [-0.3, 0.6, 0.9, 0.], false, "through the near plane"),
         ([-0.6, 0.3, 0.50001, 0.], [-0.3, 0.6, 0.7, 0.], true, "just behind"),
         ([-0.6, 0.3, 0.50001, step], [-0.3, 0.6, 0.7, 0.], false, "less than a step behind"),
+        ([-0.6, 0.3, 0.500017, step], [-0.3, 0.6, 0.7, 0.], false, "barely a step behind"),
         ([-0.6, 0.3, 0.50003, step], [-0.3, 0.6, 0.7, 0.], true, "more than a step behind"),
     ];
     let boxes: Vec<[[f32; 4]; 2]> = cases.iter().map(|c| [c.0, c.1]).collect();
     let boxes = support::storage(&device, "boxes", &boxes);
-    let hidden = support::storage(&device, "hidden", &[[2u32; 2]; 11]);
+    let hidden = support::storage(&device, "hidden", &[[2u32; 2]; 12]);
 
     let source = support::linked("tests/shaders", "hidden_meshlets");
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
