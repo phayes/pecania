@@ -1,21 +1,22 @@
-//! Find the boxes that overlap a region without testing every box. One
-//! workgroup sorts the boxes and builds the tree in a single dispatch.
+//! Find items whose bounding boxes touch or overlap a region. A bounding box
+//! encloses an item, such as a triangle. The tree groups boxes so a search can
+//! skip whole groups that miss the region.
 //!
-//! The tree works on item numbers and boxes, so the items can be triangles or
-//! anything else with a bounding box. Reserve [`box_tree_words`] words, then:
+//! One workgroup can build the tree in a single dispatch. An item number
+//! identifies the original item. A place is its position after sorting.
 //!
-//! 1. Plan the tree with [`box_tree_plan`] and give every item a key with
-//!    [`box_tree_set_key`]. Items with similar keys should be close together.
-//! 2. Call [`box_tree_sort`]. It gives each item a place in the sorted order.
-//! 3. For every place, look up the item with [`box_tree_item`] and store its
-//!    box with [`box_tree_set_box`].
-//! 4. Call [`box_tree_join`].
+//! 1. Reserve [`box_tree_words`] words and call [`box_tree_plan`].
+//! 2. Call [`box_tree_set_key`] for each item, then `storageBarrier()`.
+//! 3. Call [`box_tree_sort`] and use the returned tree from now on.
+//! 4. At each place, look up the item with [`box_tree_item`] and write its
+//!    box with [`box_tree_set_box`]. Then call `storageBarrier()`.
+//! 5. Call [`box_tree_join`].
 //!
-//! Start a search with [`box_tree_search`] or [`box_tree_search_after`] and
-//! call [`box_tree_step`] until the search is done.
+//! Every lane must call the barriers, sort and join in uniform control flow.
+//! Sort and join each finish with a storage barrier.
 //!
-//! Add a `storageBarrier()` after steps 1 and 3. The two collectives finish
-//! with one.
+//! Start with [`box_tree_search`] or [`box_tree_search_after`]. Keep the tree
+//! unchanged and call [`box_tree_step`] until the search is done.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::broadcast::broadcast_u32;
 import nibe_gpu::geom::box::{Box_3d_f32, box_overlaps_3d_f32, box_union_3d_f32};
@@ -25,37 +26,40 @@ import package::mesh::layout::{EditWords, INVALID};
 const BOX_WORDS = 6u;
 const SORT_WORDS = 4u;
 
-/// The storage plan of one tree. Only [`box_tree_sort`] makes it ready for boxes.
+/// Describes the tree's layout in storage. Call [`box_tree_sort`] before
+/// writing boxes.
 public struct BoxTree {
-    /// Number of items. Zero for an empty tree.
+    /// Item count, or zero for an empty tree.
     count: u32,
-    /// Level of the root. Items are at level zero.
+    /// Root level, counting up from zero at the individual items.
     top: u32,
-    /// First word of the sort scratch.
+    /// Word offset where the sort workspace starts.
     keys: u32,
-    /// First word of the sorted item numbers.
+    /// Word offset of the sorted item numbers, or `INVALID` before sorting.
     items: u32,
-    /// First word of the boxes.
+    /// Word offset of the boxes, starting with the individual items.
     boxes: u32,
 }
 
-/// The position of a search. Copy it to repeat or split a search.
+/// Tracks the next box to test. Copy this value to resume from the same point.
 public struct BoxSearch {
-    /// `true` when no boxes are left to test.
+    /// True once the search has no more boxes to test.
     done: bool,
+    /// Level of the next box. Zero means an individual item.
     level: u32,
-    // Number of the node within its level.
+    /// Index of the next box within its level.
     node: u32,
-    // Number of boxes stored before this level.
+    /// Number of boxes in all lower levels.
     first: u32,
 }
 
-// Four nodes share a parent, so level k has ceil(count / 4^k) nodes.
+// Each parent covers up to four boxes. Count a partial group as one parent.
 fn level_size(count: u32, level: u32) -> u32 {
     return (count + (1u << (2u * level)) - 1u) >> (2u * level);
 }
 
-/// Returns the storage words to reserve for `count` items, at most 65,536.
+/// Returns the number of storage words for sorting and all levels of the tree.
+/// Pass at most 65,536 items. An empty tree needs zero words.
 public fn box_tree_words(count: u32) -> u32 {
     var nodes = count;
     for (var n = count; n > 1u;) {
@@ -65,44 +69,48 @@ public fn box_tree_words(count: u32) -> u32 {
     return SORT_WORDS * count + BOX_WORDS * nodes;
 }
 
-/// Plans a tree of `count` items in the [`box_tree_words`] words from `base`.
-/// Pass at most 65,536 items. The caller must check that the words fit the
-/// binding and that nothing else uses them.
+/// Returns a layout for up to 65,536 items starting at word `base`.
+/// Check that `box_tree_words(count)` words fit in the bound buffer from
+/// `base` and reserve that range exclusively for this tree.
 public fn box_tree_plan(base: u32, count: u32) -> BoxTree {
     var top = 0u;
     while level_size(count, top) > 1u { top++; }
     return BoxTree(count, top, base, INVALID, base + SORT_WORDS * count);
 }
 
+// Use the first four words per item for keys and the two sort buffers.
 fn sort_keys(words: EditWords, tree: BoxTree) -> EditKeys {
     return edit_keys(words, tree.keys, tree.count, true);
 }
 
-/// Sets the sort key of `item`. Set one key for every item. The keys affect
-/// only the speed of a search, never its result. A Morton code is a good key.
+/// Sets the key for an original item number. Write one key for each item
+/// from zero through `tree.count - 1`. Giving nearby items similar keys
+/// can speed up searches. Any keys give the same set of matching items.
 public fn box_tree_set_key(words: EditWords, tree: BoxTree, item: u32, key: u32) {
     set_edit_key(words, sort_keys(words, tree), item, vec2u(key, 0u));
 }
 
-/// Sorts the items by key and returns the tree to use from here on.
+/// Returns the tree with items sorted by decreasing key. Larger item numbers
+/// come first on ties. Use this tree for all subsequent calls.
 ///
-/// Collective: call it from every lane in uniform control flow, with the same
-/// tree. It needs no scratch words and finishes with a `storageBarrier()`.
-/// The caller must add one between the last key and this call.
+/// Every lane must call this collective in uniform control flow with the
+/// same tree. Call `storageBarrier()` after all key writes and before sorting.
+/// The sort needs no extra scratch words and ends with `storageBarrier()`.
 public fn box_tree_sort(words: EditWords, tree: BoxTree, ctx: WorkgroupContext) -> BoxTree {
     var sorted = tree;
     sorted.items = sort_edits(words, sort_keys(words, tree), ctx).items;
-    // The sort skips its own barriers for an empty tree.
+    // Keep the final barrier even when the empty sort returns early.
     storageBarrier();
     return sorted;
 }
 
-/// Returns the item at `place` in the sorted order. Places run from zero to
-/// `tree.count - 1`.
+/// Returns the original item number at sorted position `place`.
+/// Use the tree from [`box_tree_sort`] and a place below `tree.count`.
 public fn box_tree_item(words: EditWords, tree: BoxTree, place: u32) -> u32 {
     return edit_item(words, EditOrder(true, true, tree.count, tree.items, INVALID), place);
 }
 
+// Read the low and high corners from six consecutive storage words.
 fn load_box(words: EditWords, tree: BoxTree, node: u32) -> Box_3d_f32 {
     let i = tree.boxes + BOX_WORDS * node;
     return Box_3d_f32(
@@ -111,6 +119,7 @@ fn load_box(words: EditWords, tree: BoxTree, node: u32) -> Box_3d_f32 {
     );
 }
 
+// Store the float bits so both corners round-trip exactly.
 fn store_box(words: EditWords, tree: BoxTree, node: u32, box: Box_3d_f32) {
     let i = tree.boxes + BOX_WORDS * node;
     let low = bitcast<vec3u>(box.low);
@@ -123,26 +132,27 @@ fn store_box(words: EditWords, tree: BoxTree, node: u32, box: Box_3d_f32) {
     (*words)[i + 5u] = high.z;
 }
 
-/// Stores the box of the item at `place`. Set one for every place before
-/// [`box_tree_join`]. No search finds an item with an empty box, such as
-/// `box_empty_3d_f32()`. The corners must be finite.
+/// Sets the box at a sorted position. Write one box per place before
+/// [`box_tree_join`]. Both corners must be finite. Use an empty box such as
+/// `box_empty_3d_f32()` to exclude an item from searches.
 public fn box_tree_set_box(words: EditWords, tree: BoxTree, place: u32, box: Box_3d_f32) {
     store_box(words, tree, place, box);
 }
 
-/// Returns the box stored for the item at `place`.
+/// Returns the box written by [`box_tree_set_box`] at sorted position `place`.
 public fn box_tree_box(words: EditWords, tree: BoxTree, place: u32) -> Box_3d_f32 {
     return load_box(words, tree, place);
 }
 
-/// Builds the rest of the tree over the stored boxes.
+/// Groups the sorted boxes into a tree ready for searches.
 ///
-/// Collective: call it from every lane in uniform control flow, with the same
-/// tree. It needs no scratch words and finishes with a `storageBarrier()`.
-/// The caller must add one between the last box and this call.
+/// Every lane must call this collective in uniform control flow with the
+/// same tree. Call `storageBarrier()` after all box writes and before joining.
+/// The join needs no extra scratch words. It calls `storageBarrier()` after
+/// each level and once more before returning.
 public fn box_tree_join(words: EditWords, tree: BoxTree, ctx: WorkgroupContext) {
-    // The count read back from the broadcast is provably the same on every lane,
-    // which the barrier in this loop requires.
+    // Broadcast the count so the compiler can verify that every lane reaches
+    // the barrier the same number of times.
     let count = broadcast_u32(tree.count, 0u, ctx);
     var below = 0u;
     for (var level = 1u; level_size(count, level - 1u) > 1u; level++) {
@@ -159,28 +169,29 @@ public fn box_tree_join(words: EditWords, tree: BoxTree, ctx: WorkgroupContext) 
         storageBarrier();
         below = first;
     }
-    // A tree of one item has no level to join.
+    // Empty and single-item trees skip the loop.
     storageBarrier();
 }
 
-/// Starts a search of the whole tree.
+/// Starts a search over all items in the joined tree. An empty tree
+/// returns a search with `done` already true.
 public fn box_tree_search(tree: BoxTree) -> BoxSearch {
     var first = 0u;
     for (var level = 0u; level < tree.top; level++) { first += level_size(tree.count, level); }
     return BoxSearch(tree.count == 0u, tree.top, 0u, first);
 }
 
-/// Starts a search of the places after `place`. If every place searches the
-/// places after it, each pair of overlapping boxes is found exactly once.
-/// `place` must be below `tree.count`.
+/// Starts a search strictly after sorted position `place`, which must be
+/// below `tree.count`. The last place returns a completed search. To find
+/// each overlapping pair once, use each place's box to search later places.
 public fn box_tree_search_after(tree: BoxTree, place: u32) -> BoxSearch {
     var search = BoxSearch(false, 0u, place, 0u);
     skip_node(tree, &search);
     return search;
 }
 
-// Moves past a node and everything below it, to the next node or the next
-// node of a parent. The search therefore ends whatever the words contain.
+// Skip this branch. If there is no next sibling, climb until one exists
+// or the search reaches the root. Only the tree shape controls this walk.
 fn skip_node(tree: BoxTree, search: ptr<function, BoxSearch>) {
     loop {
         if (*search).level >= tree.top { (*search).done = true; return; }
@@ -193,9 +204,12 @@ fn skip_node(tree: BoxTree, search: ptr<function, BoxSearch>) {
     }
 }
 
-/// Tests one box and moves on. Returns the place of an item whose box overlaps
-/// `region`, or `INVALID` if this step found none. Boxes that only touch count
-/// as overlapping. Call it only while `(*search).done` is `false`.
+/// Tests one box and advances the search. Returns the sorted place of a
+/// matching item, or `INVALID` if this step found no item. Touching counts
+/// as overlap.
+///
+/// Keep `region` fixed. Call only while `(*search).done` is false. A step can
+/// return `INVALID` before the end or find an item on the last step.
 public fn box_tree_step(
     words: EditWords, tree: BoxTree, search: ptr<function, BoxSearch>, region: Box_3d_f32,
 ) -> u32 {

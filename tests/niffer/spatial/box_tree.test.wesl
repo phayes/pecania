@@ -1,5 +1,5 @@
-// Compare tree searches with a plain test of every box. The boxes have small
-// whole-number corners, so many only touch, and every seventh box is empty.
+// Check each search against a scan of all boxes. Integer coordinates
+// let boxes meet exactly at their boundaries. Every seventh box is empty.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::reduce::reduce_sum_u32;
 import nibe_gpu::geom::box::{Box_3d_f32, box_empty_3d_f32};
@@ -49,7 +49,7 @@ fn build(count: u32, ctx: WorkgroupContext) -> BoxTree {
     return tree;
 }
 
-// Sizes on both sides of a full node and a new level.
+// Include full levels and the first item that forces a new level.
 const SIZES = array(1u, 2u, 4u, 5u, 16u, 17u, 64u, 65u, 257u, 300u);
 
 @buffer(words, 3700u, 0xdeadbeefu)
@@ -73,7 +73,7 @@ fn test_region_search_finds_each_touching_box_once(ctx: WorkgroupContext) -> u32
             }
             wrong += u32(any(found != expected));
         }
-        // The next size reuses the same words.
+        // Finish all searches before the next tree overwrites this storage.
         storageBarrier();
     }
     return reduce_sum_u32(wrong, ctx);
@@ -109,8 +109,8 @@ fn test_searching_later_places_finds_each_pair_once(ctx: WorkgroupContext) -> u3
     return reduce_sum_u32(wrong, ctx);
 }
 
-// 300 leaves need 75, 19, 5, 2 and 1 parents. The sort takes 1,200 words and
-// 402 boxes take 2,412. Neighboring words must keep their contents.
+// The 300 items and 75 + 19 + 5 + 2 + 1 parent boxes take 2,412 words.
+// Sorting adds 1,200 words. Check both words just outside the 3,612 used.
 @buffer(words, 3616u, 0xdeadbeefu)
 @expects(vec4u(3612u, 0u, 0xdeadbeefu, 0xdeadbeefu))
 fn test_tree_stays_within_its_words(ctx: WorkgroupContext) -> vec4u {
@@ -125,12 +125,12 @@ fn test_empty_tree_has_nothing_to_search(ctx: WorkgroupContext) -> vec2u {
     return vec2u(u32(box_tree_search(tree).done), words[3]);
 }
 
-// Each of the 1,024 positions appears once, far from its neighbors in the list.
+// Multiplying by 389 shuffles all 1,024 positions without repeats.
 fn position(item: u32) -> u32 { return (item * 389u) & 1023u; }
 
-// Unit boxes in a row with gaps, listed out of order. Sorted by position, a small
-// region overlaps at most two nodes per level below the root, so a search tests
-// at most 4 + 4 * 8 + 1 boxes. Testing every box would take over 1,000.
+// After sorting, each query overlaps at most two boxes per level. Count
+// one root, four children and up to eight boxes on each of four deeper
+// levels. That bounds the search at 37 tests for 1,024 items.
 @buffer(words, 12500u, 0xdeadbeefu)
 @expects(0u)
 fn test_sorting_keeps_searches_short(ctx: WorkgroupContext) -> u32 {
@@ -148,7 +148,7 @@ fn test_sorting_keeps_searches_short(ctx: WorkgroupContext) -> u32 {
 
     var wrong = 0u;
     for (var q = ctx.index; q < 128u; q += WORKGROUP_SIZE) {
-        // The box at position p starts at x = 2 * p. This region reaches two of them.
+        // Span the gap between boxes p and p + 1 and half of each box.
         let p = 8u * q + 3u;
         let x = 2.0 * f32(p);
         var tested = 0u;

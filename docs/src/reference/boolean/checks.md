@@ -158,13 +158,21 @@ public fn validate(
 ) -> MeshCheckReport
 ```
 
-Checks the mesh in `slot` and returns its report.
+Returns a report on the mesh in `slot`. Use positive strides
+of at most 196,608 vertices and 65,536 faces. Counts must fit those strides.
 
-`lists` needs `vertex_stride + 3 * face_stride` words per slot for
-`MANIFOLD`, `CLOSED`, `WINDING` or `ORIENTATION`. `words` needs
-`box_tree_words(face_stride)` words per slot for `SELF_INTERSECTION` or
-`ORIENTATION`. Other checks leave them unused. A buffer that is too small
-makes every requested check unresolved with `UNAVAILABLE`.
+Reserve storage per slot according to the checks requested.
 
-Collective: call it from every lane in uniform control flow. It needs no
-scratch words. The two buffers can hold anything before the call.
+- `MANIFOLD`, `CLOSED`, `WINDING` and `ORIENTATION` need
+  `vertex_stride + 3 * face_stride` words in `lists`.
+- `SELF_INTERSECTION` and `ORIENTATION` need `box_tree_words(face_stride)`
+  words in `words`.
+
+Other checks leave these buffers unused. Neither needs initialization.
+If a required buffer is too small, all requested checks are unresolved
+with `UNAVAILABLE`.
+
+Every lane must call this collective in uniform control flow for the same
+slot and options. It needs no extra scratch words and finishes with
+`workgroupBarrier()`. Call `storageBarrier()` before reusing either buffer
+in the same dispatch.

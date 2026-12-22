@@ -67,8 +67,9 @@ public fn passed(r: MeshCheckReport, flags: u32) -> bool {
         (flags & (r.failed | r.unresolved)) == 0u;
 }
 
-// Limits per lane, separately for contacts and orientation. They bound the time
-// a dispatch can take. A long face can need an exact test against every other.
+// Each lane gets separate limits for box visits and exact triangle tests.
+// Contact and orientation checks each start with the full allowance.
+// Running out leaves the check unresolved unless a failure is already known.
 const BOX_TESTS = 262144u;
 const EXACT_TESTS = 16384u;
 
@@ -85,7 +86,8 @@ struct State {
     ratio: atomic<u32>,
     first: array<atomic<u32>,7>,
     counts: array<atomic<u32>,7>,
-    // Corners of the box around all supported faces, as ordered integers.
+    // Bounds of all supported faces. Encoding coordinates in numerical order
+    // lets lanes update each minimum and maximum with integer atomics.
     low: array<atomic<u32>,3>,
     high: array<atomic<u32>,3>,
 }
@@ -250,8 +252,11 @@ fn supported(a:SourceTriangle) -> bool {
     return point_supported(a.a) && point_supported(a.b) && point_supported(a.c);
 }
 
-// Collective. Sort the faces along a Morton curve and build a tree over their
-// boxes. An unsupported face gets an empty box, so no search finds it.
+// Build a searchable tree using box centers to group nearby faces.
+// Empty boxes keep unsupported faces out of the results.
+// All lanes call in uniform control flow with the same plan and
+// box_tree_words(s.faces) reserved words. No extra scratch is needed.
+// The call synchronizes bounds and storage writes and ends with storageBarrier().
 fn face_tree(t:Indices,p:Points,s:Slot,words:EditWords,plan:BoxTree,ctx:WorkgroupContext) -> BoxTree {
     for(var i=ctx.index;i<s.faces;i+=WORKGROUP_SIZE) {
         let a=face(p,s,ids(t,s,i));
@@ -264,7 +269,7 @@ fn face_tree(t:Indices,p:Points,s:Slot,words:EditWords,plan:BoxTree,ctx:Workgrou
     }
     workgroupBarrier();
 
-    // These stay at zero, unread, if no face is supported.
+    // Without supported faces, no key calculation needs these bounds.
     var low:vec3f;
     var high:vec3f;
     for(var k=0u;k<3u;k++) {
@@ -297,8 +302,8 @@ fn face_tree(t:Indices,p:Points,s:Slot,words:EditWords,plan:BoxTree,ctx:Workgrou
     return tree;
 }
 
-// Test the face at this place against the faces at later places. Over all
-// places this covers each pair once.
+// Check only later boxes that overlap this one so each candidate pair
+// gets one triangle test. Report WORK_LIMIT if either allowance runs out.
 fn contacts(t:Indices,p:Points,s:Slot,words:EditWords,tree:BoxTree,place:u32,budget:ptr<function,vec2u>) {
     let i=box_tree_item(words,tree,place);
     let u=ids(t,s,i);
@@ -318,7 +323,8 @@ fn contacts(t:Indices,p:Points,s:Slot,words:EditWords,tree:BoxTree,place:u32,bud
         let relation=triangle_contact(a,face(p,s,v),u,v,true);
         if relation==UNRESOLVED { uncertain(SELF_INTERSECTION,UNSUPPORTED); }
         else if relation!=DISJOINT && relation!=ADJACENT {
-            // Both are below 65536. Reduce the two witness IDs together, lower first.
+            // Each face ID fits in 16 bits. Pack the smaller ID first so the
+            // minimum selects the same pair regardless of search order.
             fail(SELF_INTERSECTION,(min(i,j)<<16u)|max(i,j));
         }
     }
@@ -353,18 +359,24 @@ fn fits(slot:u32,stride:u32,length:u32) -> bool {
     return stride!=0u && slot<length/stride;
 }
 
-/// Checks the mesh in `slot` and returns its report.
+/// Returns a report on the mesh in `slot`. Use positive strides
+/// of at most 196,608 vertices and 65,536 faces. Counts must fit those strides.
 ///
-/// `lists` needs `vertex_stride + 3 * face_stride` words per slot for
-/// `MANIFOLD`, `CLOSED`, `WINDING` or `ORIENTATION`. `words` needs
-/// `box_tree_words(face_stride)` words per slot for `SELF_INTERSECTION` or
-/// `ORIENTATION`. Other checks leave them unused. A buffer that is too small
-/// makes every requested check unresolved with `UNAVAILABLE`.
+/// Reserve storage per slot according to the checks requested.
 ///
-/// Collective: call it from every lane in uniform control flow. It needs no
-/// scratch words and finishes with a `workgroupBarrier()`. The two buffers can
-/// hold anything before the call. Add a `storageBarrier()` before using them
-/// again in the same dispatch.
+/// - `MANIFOLD`, `CLOSED`, `WINDING` and `ORIENTATION` need
+///   `vertex_stride + 3 * face_stride` words in `lists`.
+/// - `SELF_INTERSECTION` and `ORIENTATION` need `box_tree_words(face_stride)`
+///   words in `words`.
+///
+/// Other checks leave these buffers unused. Neither needs initialization.
+/// If a required buffer is too small, all requested checks are unresolved
+/// with `UNAVAILABLE`.
+///
+/// Every lane must call this collective in uniform control flow for the same
+/// slot and options. It needs no extra scratch words and finishes with
+/// `workgroupBarrier()`. Call `storageBarrier()` before reusing either buffer
+/// in the same dispatch.
 public fn validate(slot:u32,options:CheckOptions,counts:ptr<storage,array<vec2u>,read>,
                    p:Points,t:Indices,source:Reports,lists:Lists,words:EditWords,
                    ctx:WorkgroupContext)->MeshCheckReport {
@@ -382,7 +394,7 @@ public fn validate(slot:u32,options:CheckOptions,counts:ptr<storage,array<vec2u>
     var ready=slot<arrayLength(counts) && vc<=196608u && fc<=65536u &&
         fits(slot,vc,arrayLength(p)) && fits(slot,3u*fc,arrayLength(t)) &&
         (!topology || fits(slot,stride,arrayLength(lists))) && options.flags<=ALL;
-    // The size is only meaningful for a supported face stride.
+    // Check the face limit before computing the tree size.
     var room=0u;
     if ready && pairs {
         room=box_tree_words(fc);
@@ -495,7 +507,7 @@ public fn validate(slot:u32,options:CheckOptions,counts:ptr<storage,array<vec2u>
         out.other_face=out.witnesses[3]&65535u;
         out.witnesses[3]>>=16u;
     }
-    // Every lane must finish reading the state before another call resets it.
+    // Wait for all lanes to copy their reports before the next call clears state.
     workgroupBarrier();
     return out;
 }

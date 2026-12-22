@@ -1,6 +1,6 @@
-// Check 19 small meshes whose exact answers come from tools/check_fixture.py.
-// They include cavities, solids that touch, colliding surfaces, a shuffled copy,
-// and triangles that are flat, out of range or not a number.
+// Compare 19 meshes with the answers from tools/check_fixture.py. Cases
+// include cavities, touching and intersecting surfaces, shuffled faces,
+// an empty mesh, zero-area triangles and invalid coordinates.
 import workgroup::context::WorkgroupContext;
 import pecania::boolean::construction::BooleanReport;
 import pecania::boolean::checks::{
@@ -23,8 +23,8 @@ fn check(slot: u32, flags: u32, ctx: WorkgroupContext) -> MeshCheckReport {
     return validate(slot,CheckOptions(flags,VERTICES,FACES,0u,9u),&sizes,&points,&corners,&prior,&lists,&words,ctx);
 }
 
-// Each mesh reserves 1,728 list words. Its tree takes 1,792 words to sort 448
-// faces and 3,588 for 448 + 112 + 28 + 7 + 2 + 1 boxes.
+// Each slot needs 1,728 words for corner lists and 5,380 for the tree.
+// Sorting 448 faces takes 1,792 words. The 598 boxes take another 3,588.
 @buffer(sizes,fixture(checks.sizes))
 @buffer(points,fixture(checks.points))
 @buffer(corners,fixture(checks.corners))
@@ -50,8 +50,8 @@ fn test_contacts_and_facing_match_exact_answers(ctx: WorkgroupContext, @builtin(
     return vec4u();
 }
 
-// The search tree is one word too small for the eighth mesh. Only the checks that
-// need the tree become unavailable.
+// Slot 7 falls one word short of the required tree storage. Orientation
+// needs the tree, but a separate call can still check connectivity.
 @buffer(sizes,fixture(checks.sizes))
 @buffer(points,fixture(checks.points))
 @buffer(corners,fixture(checks.corners))
@@ -71,8 +71,8 @@ fn test_short_tree_storage_leaves_only_its_checks_unresolved(ctx: WorkgroupConte
         u32(fits.failed == SELF_INTERSECTION && fits.issues == 0u),
         u32(short.unresolved == ORIENTATION && short.issues == UNAVAILABLE),
         u32(passed(topology,MANIFOLD | CLOSED | WINDING)),
-        // The first sort key and the first box of the eighth mesh's tree, which
-        // has 396 faces.
+        // A refused call must leave the first key and first box untouched.
+        // The box data starts after four sort words per live face (396 faces).
         u32(words[37660] == 0xdeadbeefu && words[37660u+4u*396u] == 0xdeadbeefu),
     );
 }

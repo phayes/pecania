@@ -4,24 +4,25 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/spatial/box_tree.wesl)
 
-Find the boxes that overlap a region without testing every box. One
-workgroup sorts the boxes and builds the tree in a single dispatch.
+Find items whose bounding boxes touch or overlap a region. A bounding box
+encloses an item, such as a triangle. The tree groups boxes so a search can
+skip whole groups that miss the region.
 
-The tree works on item numbers and boxes, so the items can be triangles or
-anything else with a bounding box. Reserve [`box_tree_words`] words, then:
+One workgroup can build the tree in a single dispatch. An item number
+identifies the original item. A place is its position after sorting.
 
-1. Plan the tree with [`box_tree_plan`] and give every item a key with
-   [`box_tree_set_key`]. Items with similar keys should be close together.
-2. Call [`box_tree_sort`]. It gives each item a place in the sorted order.
-3. For every place, look up the item with [`box_tree_item`] and store its
-   box with [`box_tree_set_box`].
-4. Call [`box_tree_join`].
+1. Reserve [`box_tree_words`] words and call [`box_tree_plan`].
+2. Call [`box_tree_set_key`] for each item, then `storageBarrier()`.
+3. Call [`box_tree_sort`] and use the returned tree from now on.
+4. At each place, look up the item with [`box_tree_item`] and write its
+   box with [`box_tree_set_box`]. Then call `storageBarrier()`.
+5. Call [`box_tree_join`].
 
-Start a search with [`box_tree_search`] or [`box_tree_search_after`] and
-call [`box_tree_step`] until the search is done.
+Every lane must call the barriers, sort and join in uniform control flow.
+Sort and join each finish with a storage barrier.
 
-Add a `storageBarrier()` after steps 1 and 3. The two collectives finish
-with one.
+Start with [`box_tree_search`] or [`box_tree_search_after`]. Keep the tree
+unchanged and call [`box_tree_step`] until the search is done.
 
 ## Structs
 
@@ -37,17 +38,18 @@ public struct BoxTree {
 }
 ```
 
-The storage plan of one tree. Only [`box_tree_sort`] makes it ready for boxes.
+Describes the tree's layout in storage. Call [`box_tree_sort`] before
+writing boxes.
 
-- `count` Number of items. Zero for an empty tree.
+- `count` Item count, or zero for an empty tree.
 
-- `top` Level of the root. Items are at level zero.
+- `top` Root level, counting up from zero at the individual items.
 
-- `keys` First word of the sort scratch.
+- `keys` Word offset where the sort workspace starts.
 
-- `items` First word of the sorted item numbers.
+- `items` Word offset of the sorted item numbers, or `INVALID` before sorting.
 
-- `boxes` First word of the boxes.
+- `boxes` Word offset of the boxes, starting with the individual items.
 
 ### `BoxSearch`
 
@@ -60,9 +62,15 @@ public struct BoxSearch {
 }
 ```
 
-The position of a search. Copy it to repeat or split a search.
+Tracks the next box to test. Copy this value to resume from the same point.
 
-- `done` `true` when no boxes are left to test.
+- `done` True once the search has no more boxes to test.
+
+- `level` Level of the next box. Zero means an individual item.
+
+- `node` Index of the next box within its level.
+
+- `first` Number of boxes in all lower levels.
 
 ## Functions
 
@@ -72,7 +80,8 @@ The position of a search. Copy it to repeat or split a search.
 public fn box_tree_words(count: u32) -> u32
 ```
 
-Returns the storage words to reserve for `count` items, at most 65,536.
+Returns the number of storage words for sorting and all levels of the tree.
+Pass at most 65,536 items. An empty tree needs zero words.
 
 ### `box_tree_plan`
 
@@ -80,9 +89,9 @@ Returns the storage words to reserve for `count` items, at most 65,536.
 public fn box_tree_plan(base: u32, count: u32) -> BoxTree
 ```
 
-Plans a tree of `count` items in the [`box_tree_words`] words from `base`.
-Pass at most 65,536 items. The caller must check that the words fit the
-binding and that nothing else uses them.
+Returns a layout for up to 65,536 items starting at word `base`.
+Check that `box_tree_words(count)` words fit in the bound buffer from
+`base` and reserve that range exclusively for this tree.
 
 ### `box_tree_set_key`
 
@@ -90,8 +99,9 @@ binding and that nothing else uses them.
 public fn box_tree_set_key(words: EditWords, tree: BoxTree, item: u32, key: u32)
 ```
 
-Sets the sort key of `item`. Set one key for every item. The keys affect
-only the speed of a search, never its result. A Morton code is a good key.
+Sets the key for an original item number. Write one key for each item
+from zero through `tree.count - 1`. Giving nearby items similar keys
+can speed up searches. Any keys give the same set of matching items.
 
 ### `box_tree_sort`
 
@@ -103,11 +113,12 @@ public fn box_tree_sort(
 ) -> BoxTree
 ```
 
-Sorts the items by key and returns the tree to use from here on.
+Returns the tree with items sorted by decreasing key. Larger item numbers
+come first on ties. Use this tree for all subsequent calls.
 
-Collective: call it from every lane in uniform control flow, with the same
-tree. It needs no scratch words and finishes with a `storageBarrier()`.
-The caller must add one between the last key and this call.
+Every lane must call this collective in uniform control flow with the
+same tree. Call `storageBarrier()` after all key writes and before sorting.
+The sort needs no extra scratch words and ends with `storageBarrier()`.
 
 ### `box_tree_item`
 
@@ -115,8 +126,8 @@ The caller must add one between the last key and this call.
 public fn box_tree_item(words: EditWords, tree: BoxTree, place: u32) -> u32
 ```
 
-Returns the item at `place` in the sorted order. Places run from zero to
-`tree.count - 1`.
+Returns the original item number at sorted position `place`.
+Use the tree from [`box_tree_sort`] and a place below `tree.count`.
 
 ### `box_tree_set_box`
 
@@ -124,9 +135,9 @@ Returns the item at `place` in the sorted order. Places run from zero to
 public fn box_tree_set_box(words: EditWords, tree: BoxTree, place: u32, box: Box_3d_f32)
 ```
 
-Stores the box of the item at `place`. Set one for every place before
-[`box_tree_join`]. No search finds an item with an empty box, such as
-`box_empty_3d_f32()`. The corners must be finite.
+Sets the box at a sorted position. Write one box per place before
+[`box_tree_join`]. Both corners must be finite. Use an empty box such as
+`box_empty_3d_f32()` to exclude an item from searches.
 
 ### `box_tree_box`
 
@@ -134,7 +145,7 @@ Stores the box of the item at `place`. Set one for every place before
 public fn box_tree_box(words: EditWords, tree: BoxTree, place: u32) -> Box_3d_f32
 ```
 
-Returns the box stored for the item at `place`.
+Returns the box written by [`box_tree_set_box`] at sorted position `place`.
 
 ### `box_tree_join`
 
@@ -142,11 +153,12 @@ Returns the box stored for the item at `place`.
 public fn box_tree_join(words: EditWords, tree: BoxTree, ctx: WorkgroupContext)
 ```
 
-Builds the rest of the tree over the stored boxes.
+Groups the sorted boxes into a tree ready for searches.
 
-Collective: call it from every lane in uniform control flow, with the same
-tree. It needs no scratch words and finishes with a `storageBarrier()`.
-The caller must add one between the last box and this call.
+Every lane must call this collective in uniform control flow with the
+same tree. Call `storageBarrier()` after all box writes and before joining.
+The join needs no extra scratch words. It calls `storageBarrier()` after
+each level and once more before returning.
 
 ### `box_tree_search`
 
@@ -154,7 +166,8 @@ The caller must add one between the last box and this call.
 public fn box_tree_search(tree: BoxTree) -> BoxSearch
 ```
 
-Starts a search of the whole tree.
+Starts a search over all items in the joined tree. An empty tree
+returns a search with `done` already true.
 
 ### `box_tree_search_after`
 
@@ -162,9 +175,9 @@ Starts a search of the whole tree.
 public fn box_tree_search_after(tree: BoxTree, place: u32) -> BoxSearch
 ```
 
-Starts a search of the places after `place`. If every place searches the
-places after it, each pair of overlapping boxes is found exactly once.
-`place` must be below `tree.count`.
+Starts a search strictly after sorted position `place`, which must be
+below `tree.count`. The last place returns a completed search. To find
+each overlapping pair once, use each place's box to search later places.
 
 ### `box_tree_step`
 
@@ -177,6 +190,9 @@ public fn box_tree_step(
 ) -> u32
 ```
 
-Tests one box and moves on. Returns the place of an item whose box overlaps
-`region`, or `INVALID` if this step found none. Boxes that only touch count
-as overlapping. Call it only while `(*search).done` is `false`.
+Tests one box and advances the search. Returns the sorted place of a
+matching item, or `INVALID` if this step found no item. Touching counts
+as overlap.
+
+Keep `region` fixed. Call only while `(*search).done` is false. A step can
+return `INVALID` before the end or find an item on the last step.

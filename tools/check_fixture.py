@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Generate small meshes with known self-intersections and wrongly facing triangles.
+"""Generate 19 test meshes and expected results for intersection and orientation checks.
 
 Run `python3 tools/check_fixture.py` from the repository root to rebuild
-`tests/fixtures/checks.json`. A fixed random seed makes the meshes repeatable.
+`tests/fixtures/checks.json`. A fixed seed makes the random cases repeatable.
 
-The answers come from exact fractions and share no method with the shader. Two
-triangles are clipped against each other to find every point they have in
-common. A ray in a random direction counts the surfaces outside each triangle.
+Compute the answers independently of the shader using exact fractions.
+Clip triangles to find where they meet. Count how many surfaces a ray
+from each face crosses to tell whether the face points out of the solid.
 """
 
 from fractions import Fraction
@@ -41,7 +41,10 @@ def normal(t):
 
 
 def clip(points, distance, keep_plane_only):
-    """Clip a convex polygon to distance <= 0, or to distance == 0."""
+    """Clip a convex polygon to the plane where distance is zero.
+
+    Also keep points with negative distance unless keep_plane_only is set.
+    """
     d = [distance(p) for p in points]
     kept = []
     for i, p in enumerate(points):
@@ -55,7 +58,7 @@ def clip(points, distance, keep_plane_only):
 
 
 def common_points(a, b):
-    """Return corners of the region shared by two triangles, or an empty list."""
+    """Return the corners of the overlap, or an empty list for disjoint triangles."""
     n = normal(a)
     region = clip(list(b), lambda p: dot(n, sub(p, a[0])), True)
     for i in range(3):
@@ -71,7 +74,7 @@ def on_segment(p, a, b):
 
 
 def collides(points, f, g):
-    """Whether two triangles meet anywhere besides the vertices they share."""
+    """Check for contact beyond a vertex or edge shared by index."""
     a, b = [points[v] for v in f], [points[v] for v in g]
     if any(max(p[k] for p in a) < min(p[k] for p in b) or max(p[k] for p in b) < min(p[k] for p in a) for k in range(3)):
         return False
@@ -85,7 +88,11 @@ def collides(points, f, g):
 
 
 def crosses(origin, direction, t):
-    """Return whether a ray crosses a triangle, or None if it meets an edge or lies in its plane."""
+    """Return whether the ray crosses the triangle.
+
+    Return None for a direction parallel to the plane, a hit on an edge,
+    or a hit at the ray origin. The caller can then try another direction.
+    """
     n = normal(t)
     slope = dot(n, direction)
     if slope == 0:
@@ -152,7 +159,7 @@ def shuffled(rng, mesh):
 
 
 def soup(rng, count, span, size, pool=None):
-    """Random triangles. With a pool they share vertices, otherwise none do."""
+    """Generate random triangles that can share vertex IDs only when pool is set."""
     if pool:
         points = [tuple(rng.randrange(span) for _ in range(3)) for _ in range(pool)]
         faces = []
@@ -174,15 +181,15 @@ def soup(rng, count, span, size, pool=None):
 
 
 def meshes(rng):
-    """Yield (mesh, whether it is a closed surface). The checks ask for facing only if so."""
+    """Yield each mesh and a flag requesting orientation checks for closed surfaces."""
     outer = cube((0, 0, 0), 60)
     yield join(cube((0, 0, 0), 10), cube((20, 3, 5), 7)), True
     yield join(outer, cube((20, 20, 20), 9, inward=True)), True
     yield join(outer, cube((20, 20, 20), 9)), True
-    # A solid inside a cavity inside a solid, beside a solid that is inside out.
+    # Check a solid inside a cavity and a separate inside-out cube.
     yield join(outer, cube((10, 10, 10), 40, True), cube((20, 20, 20), 9), cube((90, 0, 0), 9, True)), True
     yield join(cube((0, 0, 0), 10), cube((7, 6, 5), 10)), True
-    # The cubes touch along part of a face, then at one corner.
+    # Test contact over part of a face, then contact at a single corner.
     yield join(cube((0, 0, 0), 10), cube((10, 4, 3), 5)), True
     yield join(cube((0, 0, 0), 10), cube((10, 10, 10), 5)), True
     sphere = bumpy_sphere(12, 18)
@@ -219,9 +226,9 @@ def main():
     for mesh, closed in meshes(rng):
         cases.append((mesh, answer(rng, mesh, closed)))
 
-    # An unusable triangle leaves the check incomplete, but it still reports the
-    # collisions of the other triangles. The first mesh gets one corner that is too
-    # far away and one that is not a number. The second gets a triangle without area.
+    # Keep the known cube collisions even when other faces cannot be checked.
+    # Add out-of-range and NaN coordinates in one case and a zero-area face
+    # in the next. The last two cases have no confirmed collision.
     base = join(cube((0, 0, 0), 10), cube((7, 6, 5), 10))
     known = answer(rng, base, False)
     far = (base[0] + [(2.0**31, 0, 0), (float("nan"), 1, 1), (3, 3, 3)], base[1] + [(16, 0, 1), (17, 2, 3)])

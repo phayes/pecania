@@ -260,7 +260,8 @@ impl PreparedPair {
 }
 
 impl IndexedMesh<BooleanSource> {
-    /// Scratch bytes for these checks across all slots, excluding reports.
+    /// Returns the temporary storage in bytes for `checks` across all slots.
+    /// This includes the corner list and face tree buffers and excludes reports.
     pub fn validation_scratch_bytes(&self, checks: Checks) -> u64 {
         self.scratch_bytes(checks, 3 * self.cap)
     }

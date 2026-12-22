@@ -99,8 +99,8 @@ impl Runtime {
     }
 }
 
-// Matches box_tree_words in spatial::box_tree: four words per face to sort them,
-// and six per box in a tree with four children per node.
+// Match spatial::box_tree by reserving four words per face for sorting
+// and six per box, including every group of up to four child boxes.
 fn box_tree_words(faces: u32) -> u32 {
     let levels = std::iter::successors(Some(faces), |&n| (n > 1).then(|| n.div_ceil(4)));
     4 * faces + 6 * levels.sum::<u32>()
@@ -108,7 +108,8 @@ fn box_tree_words(faces: u32) -> u32 {
 
 #[test]
 fn tree_storage_counts_every_level() {
-    // One face, one full parent, one face over, and the largest slot.
+    // Four faces fit under one parent. A fifth adds another level.
+    // Also check a single face and the maximum slot capacity.
     let sizes = [1, 4, 5, 65_536].map(box_tree_words);
     assert_eq!(
         sizes,
@@ -124,7 +125,8 @@ pub(super) fn generation() -> u32 {
 }
 
 impl IndexedMesh<Imported> {
-    /// Scratch bytes for these checks across all slots, excluding reports.
+    /// Returns the temporary storage in bytes for `checks` across all slots.
+    /// This includes the corner list and face tree buffers and excludes reports.
     pub fn validation_scratch_bytes(&self, checks: Checks) -> u64 {
         self.scratch_bytes(checks, self.source.vertices)
     }

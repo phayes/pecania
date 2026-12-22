@@ -601,8 +601,8 @@ fn dual_contouring_certifies_a_fitted_box() {
     }
 }
 
-// A ring with twice as many triangles as segments * sides. Coordinates are
-// multiples of 1/1024 so that all of them fit the exact tests.
+// Build a ring with 2 * segments * sides triangles. Round coordinates to
+// multiples of 1/1024 so the exact triangle tests can represent them.
 fn ring(segments: u32, sides: u32) -> (Vec<[f32; 4]>, Vec<[u32; 3]>) {
     let turn = |i: u32, n: u32| f64::from(i) / f64::from(n) * std::f64::consts::TAU;
     let mut points = Vec::new();
@@ -629,7 +629,7 @@ fn output_check_finds_one_collision_in_a_full_size_shuffled_mesh() {
     let (device, queue) = buffers::device().unwrap();
     let (mut points, mut faces) = ring(255, 128);
     let live = [points.len() as u32, faces.len() as u32];
-    // A small pyramid that sticks through the outside of the ring, last in the list.
+    // Add a four-face pyramid that pierces the 65,280-face ring.
     let v = live[0];
     points.extend([
         [55., 0.25, 0.25, 0.],
@@ -646,8 +646,8 @@ fn output_check_finds_one_collision_in_a_full_size_shuffled_mesh() {
     let capacity = points.len() as u32;
     let pierced = [capacity, faces.len() as u32];
 
-    // Neighbors in the list are far apart in space. The step has no factor in
-    // common with the ring's face count, so every face is listed once.
+    // Scatter neighboring faces in the input. The step of 40,507 shares no
+    // factor with 65,280, so the shuffle visits each ring face once.
     let n = live[1] as usize;
     let mut order: Vec<_> = (0..n).map(|i| i * 40_507 % n).collect();
     order.extend(n..faces.len());
@@ -663,11 +663,11 @@ fn output_check_finds_one_collision_in_a_full_size_shuffled_mesh() {
     };
     let runtime = Runtime::new(&device);
 
-    // A batch of more than six meshes runs on fewer lanes, so each does more work.
+    // Two slots favor 256 lanes per mesh and seven favor 128, subject to device limits.
     for slots in [2, 7] {
         let positions = buffer(bytemuck::cast_slice(&points.repeat(slots)));
         let indices = buffer(bytemuck::cast_slice(&slot.repeat(slots)));
-        // Only the last slot counts the pyramid and the vertices it uses.
+        // Only the last slot includes the pyramid in its live counts.
         let mut sizes = vec![live; slots];
         sizes[slots - 1] = pierced;
         let counts = buffer(bytemuck::cast_slice(&sizes));
@@ -679,7 +679,9 @@ fn output_check_finds_one_collision_in_a_full_size_shuffled_mesh() {
         pass.encode(&mut encoder);
         let words = buffers::finish(&device, &queue, encoder, &[pass.reports()]).unwrap();
         let rows: Vec<_> = bytemuck::cast_slice::<_, u8>(&words)
-            .chunks_exact(MeshCheckReport::BYTES)
+            .as_chunks::<{ MeshCheckReport::BYTES }>()
+            .0
+            .iter()
             .map(|row| MeshCheckReport::from_bytes(row).unwrap())
             .collect();
 
@@ -691,7 +693,8 @@ fn output_check_finds_one_collision_in_a_full_size_shuffled_mesh() {
         assert_eq!(hit.failed, Checks::SELF_INTERSECTION, "{hit:?}");
         assert_eq!(hit.result(Checks::ORIENTATION), CheckResult::Unresolved);
         assert_eq!(hit.issues, MeshCheckReport::PREREQUISITE);
-        // An exact comparison of every pair of faces finds nine collisions.
+        // An exact scan finds nine intersecting pairs. The first pairs ring
+        // face zero with the first face of the pyramid.
         assert_eq!(hit.violations(Checks::SELF_INTERSECTION), Some(9));
         assert_eq!(hit.witness(Checks::SELF_INTERSECTION), Some(0));
         assert_eq!(hit.other_face, Some(live[1]));
@@ -705,7 +708,8 @@ fn output_check_finishes_when_two_long_faces_overlap_thousands_of_boxes() {
     const FACES: usize = 4_353;
     let (device, queue) = buffers::device().unwrap();
 
-    // Each long face's box covers the whole row of small triangles, but touches none.
+    // Both long triangles miss all 4,350 small triangles even though their
+    // bounding boxes cover the entire row.
     let row = |i: usize| {
         let x = 2. * i as f32;
         [[x, 10., 0., 0.], [x + 1., 10., 0., 0.], [x, 11., 0., 0.]]
@@ -718,11 +722,12 @@ fn output_check_finishes_when_two_long_faces_overlap_thousands_of_boxes() {
         ]
     };
     let mut triangles: Vec<_> = (0..FACES - 3).map(row).collect();
-    // 256 places apart, so one lane checks both long faces at any supported width.
+    // Spacing the two faces 256 places apart assigns both to the same lane
+    // at widths of 64, 128 and 256.
     triangles.insert(4_095, long(0.));
     triangles.insert(4_351, long(2.));
-    // A far triangle stretches the bounds, so all the other faces sort as equals.
-    // It ends at 2^30, the largest coordinate the check accepts.
+    // Stretch the bounds to the largest supported coordinate, 2^30, so
+    // all other box centers receive the same sort key.
     let far = (1u32 << 30) as f32;
     triangles.push([
         [far - 128., far - 128., 0., 0.],
