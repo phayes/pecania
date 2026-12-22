@@ -104,6 +104,8 @@ python3 tools/check.py gpu
 python3 tools/check.py rust
 ```
 
+To add or change a function, follow the [contributor guide](docs/contributing.md).
+
 ## Optional Rust bindings
 
 The default Cargo feature set registers shader sources. Enable `workgroup-gpu` for wgpu buffers, dispatches and readback. The [host guide](docs/host.md) covers GPU construction and migration from CPU uploads.
