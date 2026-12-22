@@ -12,13 +12,25 @@ These are raw u32 words for Niffer. Float values and negative integers retain th
 | cuts.json | flat_cuts.rs and support/cut_reference.rs | 135 sampled intersections covering zero through six vertices, including the narrow-grid regressions. Seven vec4 words per job encode both triangles, units and twice the vertex count plus the coplanar flag. Two vec4 words per hit encode a reduced rational point, rounded coordinates and feature masks. |
 | projection.json | flat_projection.rs and support/closest.rs | 353 sampled single-triangle hits. Each row has nine corner values, the query point, the expected point, squared distance, barycentric weights, scale and tolerance. The reference used f64 before rounding. |
 
-One fixture comes from meshoptimizer instead. Rebuild it with the [reference tool](../../tools/meshopt_reference/README.md), which also defines the meshes.
+Two fixtures come from meshoptimizer instead. Rebuild them with the [reference tool](../../tools/meshopt_reference/README.md), which also defines the meshes.
 
 | File | Coverage and packing |
 | --- | --- |
 | simplify.json | 22 simplifications without attributes. Cases 0 to 10 halve a small test mesh, 11 to 15 halve one with part of it locked, and 16 to 19 aim for no triangles. Cases 20 and 21 keep a half and a tenth of a sheet with a seam that ends in its middle. |
 
-Its arrays are:
+| meshlets.json | 25 meshlets that meshoptimizer builds from five of the test meshes. The first 23 have at most 128 triangles and 128 vertices. The last two have 256 triangles. They are listed before and after it puts their triangles in order. |
+
+The arrays of meshlets.json are:
+
+| Array | Contents |
+| --- | --- |
+| `rows` | Four words per meshlet: first list entry, vertex count, first triangle and triangle count. |
+| `points` | Three f32 words per vertex. |
+| `vertices`, `triangles` | The vertex lists, and one word per triangle with three 8-bit positions in the list, lowest first. |
+| `ordered_vertices`, `ordered_triangles` | The same after `meshopt_optimizeMeshletLevel` at level 1. |
+| `bounds` | Eight f32 words per meshlet: center, radius, cone direction and cone cutoff. |
+
+The arrays of simplify.json are:
 
 | Array | Contents |
 | --- | --- |

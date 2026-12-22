@@ -47,6 +47,7 @@ Domains must not depend on each other in a cycle. Today they import only these:
 | `edit` | `mesh`, `geom`, `topology` |
 | `spatial` | `mesh`, `geom`, `topology`, `surface` |
 | `simplification` | `mesh`, `geom`, `edit` |
+| `meshlets` | `mesh`, `geom`, `edit` |
 | `boolean` | `mesh`, `geom`, `topology`, `spatial` |
 | `field` | `mesh`, `geom`, `spatial`, `boolean` |
 | `remeshing` | `mesh`, `geom`, `topology`, `surface`, `edit` |

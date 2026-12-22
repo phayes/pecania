@@ -754,12 +754,44 @@ fn simplify_a_flat_square_beside_a_refused_job() {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn simplify_a_large_flat_grid_in_few_rounds() {
+    use pecania::workgroup::SimplificationStop;
+
+    // The grid starts with 131,072 triangles.
+    let (stop, triangles) = simplify_grid(256, 256, |_| 0., 65_536, 1);
+    assert_eq!(stop, SimplificationStop::Budget);
+    assert!(triangles < 110_000, "{triangles} triangles left");
+    let (stop, triangles) = simplify_grid(256, 256, |_| 0., 65_536, 4);
+    assert_eq!(stop, SimplificationStop::Reached);
+    assert!(triangles <= 65_536, "{triangles} triangles left");
+}
+
+// The folds of this strip get taller along its length, so each edit costs more than
+// the one before it, and almost all edits wait in a single chain. One round must
+// settle the whole chain, not only its start.
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn simplify_a_folded_strip_in_one_round() {
+    let fold = |x: u32| (0.1 + 0.001 * x as f32) * if x.is_multiple_of(2) { 1. } else { -1. };
+    // The strip starts with 1,024 triangles.
+    let (_, triangles) = simplify_grid(512, 1, fold, 1, 1);
+    assert!(triangles < 800, "{triangles} triangles left");
+}
+
+// Simplifies a grid whose height at each x is `lift(x)`. Returns why the job
+// stopped and how many triangles are left.
+fn simplify_grid(
+    width: u32,
+    height: u32,
+    lift: impl Fn(u32) -> f32,
+    goal: u32,
+    rounds: u32,
+) -> (pecania::workgroup::SimplificationStop, u32) {
     use pecania::workgroup::{
-        SimplificationJob, SimplificationReport, SimplificationStop,
+        SimplificationJob, SimplificationReport,
         gpu::{Runtime, SimplificationInput},
     };
-    const SIDE: u32 = 256;
-    const ROW: u32 = SIDE + 1;
+    let row = width + 1;
+    let vertices = row * (height + 1);
     let (device, queue) = buffers::device().unwrap();
     let buffer = |contents: &[u8]| {
         device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -768,14 +800,14 @@ fn simplify_a_large_flat_grid_in_few_rounds() {
             contents,
         })
     };
-    let points: Vec<_> = (0..ROW * ROW)
-        .map(|v| [(v % ROW) as f32, (v / ROW) as f32, 0., 0.])
+    let points: Vec<_> = (0..vertices)
+        .map(|v| [(v % row) as f32, (v / row) as f32, lift(v % row), 0.])
         .collect();
-    let tags: Vec<_> = (0..ROW * ROW).map(|v| [v, 0]).collect();
-    let list: Vec<u32> = (0..SIDE * SIDE)
+    let tags: Vec<_> = (0..vertices).map(|v| [v, 0]).collect();
+    let list: Vec<u32> = (0..width * height)
         .flat_map(|cell| {
-            let v = cell / SIDE * ROW + cell % SIDE;
-            [v, v + 1, v + ROW + 1, v, v + ROW + 1, v + ROW]
+            let v = cell / width * row + cell % width;
+            [v, v + 1, v + row + 1, v, v + row + 1, v + row]
         })
         .collect();
     let (points, tags) = (
@@ -783,39 +815,30 @@ fn simplify_a_large_flat_grid_in_few_rounds() {
         buffer(bytemuck::cast_slice(&tags)),
     );
 
-    let simplify = |rounds| {
-        let indices = buffer(bytemuck::cast_slice(&list));
-        let source = SimplificationInput {
-            positions: &points,
-            tags: &tags,
-            indices: &indices,
-        };
-        let job = SimplificationJob {
-            first_index: 0,
-            index_count: list.len() as u32,
-            vertices: ROW * ROW,
-            goal: SIDE * SIDE,
-            max_error: 0.1,
-        };
-        let pass = Runtime::new(&device)
-            .simplify(source, &[job], rounds)
-            .unwrap();
-        let mut copy = pass.prepare_readback().unwrap();
-        let mut encoder = device.create_command_encoder(&Default::default());
-        pass.encode(&mut encoder);
-        copy.encode(&mut encoder).unwrap();
-        buffers::finish(&device, &queue, encoder, &[&indices]).unwrap();
-        let reports: Vec<SimplificationReport> = copy.try_readback().unwrap().unwrap();
-        (reports[0].stop, reports[0].triangles)
+    let indices = buffer(bytemuck::cast_slice(&list));
+    let source = SimplificationInput {
+        positions: &points,
+        tags: &tags,
+        indices: &indices,
     };
+    let job = SimplificationJob {
+        first_index: 0,
+        index_count: list.len() as u32,
+        vertices,
+        goal,
+        max_error: 10.,
+    };
+    let pass = Runtime::new(&device)
+        .simplify(source, &[job], rounds)
+        .unwrap();
 
-    // The grid starts with 131,072 triangles.
-    let (stop, triangles) = simplify(1);
-    assert_eq!(stop, SimplificationStop::Budget);
-    assert!(triangles < 110_000, "{triangles} triangles left");
-    let (stop, triangles) = simplify(4);
-    assert_eq!(stop, SimplificationStop::Reached);
-    assert!(triangles <= SIDE * SIDE, "{triangles} triangles left");
+    let mut copy = pass.prepare_readback().unwrap();
+    let mut encoder = device.create_command_encoder(&Default::default());
+    pass.encode(&mut encoder);
+    copy.encode(&mut encoder).unwrap();
+    buffers::finish(&device, &queue, encoder, &[&indices]).unwrap();
+    let reports: Vec<SimplificationReport> = copy.try_readback().unwrap().unwrap();
+    (reports[0].stop, reports[0].triangles)
 }
 
 #[test]

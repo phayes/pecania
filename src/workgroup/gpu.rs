@@ -46,9 +46,11 @@ pub use prepared::{
     CleanupReport, FieldOutput, FieldPass, IndexedPreparation, Intersections, PreparedGeometry,
     PreparedPair, PreparedSolid, Refinement, SeamPair, SeamReport, SeamStatus, SolidPreparation,
 };
+mod meshlets;
 mod readback;
 mod relax;
 mod remesh;
+pub use meshlets::{MeshletInput, MeshletPass};
 mod simplify;
 pub use remesh::{Remeshing, RemeshingPass};
 mod kernel;
@@ -130,6 +132,8 @@ pub enum SetupError {
     InvalidEffort,
     /// Two simplification jobs cover some of the same indices.
     OverlappingJobs,
+    /// A field of [`MeshletOptions`](super::MeshletOptions) is outside its range.
+    InvalidMeshletOptions,
     /// A remeshing length must be in [2⁻³⁰, 2³⁰].
     InvalidTargetLength,
     /// A sampled distance threshold must be positive, finite and normal.
@@ -181,6 +185,7 @@ impl fmt::Display for SetupError {
             }
             Self::WrongBatch => f.write_str("position field belongs to another batch"),
             Self::OverlappingJobs => f.write_str("simplification jobs must not share indices"),
+            Self::InvalidMeshletOptions => f.write_str("meshlet option out of range"),
             Self::InvalidTargetLength => f.write_str("target length must be in [2^-30, 2^30]"),
             Self::InvalidDistance => f.write_str("sampled distance must be a positive normal f32"),
             Self::TargetCount { expected, supplied } => {

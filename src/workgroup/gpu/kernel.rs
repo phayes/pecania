@@ -3,8 +3,8 @@
 use super::*;
 use crate::workgroup::{
     BlendReport, BooleanReport, BoxReport, ClassificationReport, ClosingReport, ContactReport,
-    DistanceHit, FieldReport, MeshCheckReport, PairReport, PreparedReport, QueryHit, RayHit,
-    RefinementReport, RegionReport, SolidReport, WeldReport,
+    DistanceHit, FieldReport, MeshCheckReport, MeshletReport, PairReport, PreparedReport, QueryHit,
+    RayHit, RefinementReport, RegionReport, SolidReport, WeldReport,
 };
 use Access::*;
 use Layout::*;
@@ -378,6 +378,21 @@ fn workgroup_limits_match_specialized_linked_shaders() {
                     Kernel::SimplifyAdvance | Kernel::SimplifyFinish => {
                         &[(0, size_of::<simplify::JobRow>() as u64)]
                     }
+                    Kernel::MeshletsBegin => {
+                        &[(0, size_of::<meshlets::ChunkRow>() as u64), (1, 16)]
+                    }
+                    Kernel::MeshletsAdvance => &[(0, size_of::<meshlets::ChunkRow>() as u64)],
+                    Kernel::MeshletsTotal => &[(0, MeshletReport::BYTES as u64), (1, 16)],
+                    Kernel::MeshletsCopy => &[
+                        (0, size_of::<meshlets::ChunkRow>() as u64),
+                        (2, 16),
+                        (3, size_of::<crate::workgroup::Meshlet>() as u64),
+                    ],
+                    Kernel::MeshletsFinish => &[
+                        (0, size_of::<crate::workgroup::Meshlet>() as u64),
+                        (1, 16),
+                        (4, size_of::<crate::workgroup::MeshletBounds>() as u64),
+                    ],
                     _ => &[],
                 };
                 for &(binding, bytes) in expected {

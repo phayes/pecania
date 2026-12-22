@@ -59,6 +59,7 @@ Modules are grouped by subject. Import `summarize_mesh` from `pecania::mesh::sum
 | [`geom`](shaders/geom) | Triangle measurements, exact contact and intersection tests, projection and lattices |
 | [`surface`](shaders/surface) | Curvature, smoothing, relaxation and projection onto a captured surface |
 | [`simplification`](shaders/simplification) | Simplification and its error quadrics |
+| [`meshlets`](shaders/meshlets) | Splitting a surface into small pieces that are culled and drawn as units |
 | [`remeshing`](shaders/remeshing) | Uniform remeshing with trial edits |
 | [`spatial`](shaders/spatial) | Prepared geometry, nearest, ray and box queries, signed distance and solid checks |
 | [`field`](shaders/field) | Sampled fields, contouring, dual contouring and field composition |

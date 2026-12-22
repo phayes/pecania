@@ -392,6 +392,56 @@ void simplifyFixture(const std::string& folder)
 	}
 }
 
+// Meshlets before and after meshoptimizer puts their triangles in order, with
+// their bounds. The README describes the packing.
+void meshletFixture(const std::string& folder)
+{
+	std::vector<unsigned int> rows, points, vertices, triangles, ordered_vertices, ordered_triangles, bounds;
+	// The last one has more than 128 triangles in a meshlet.
+	const std::pair<const char*, size_t> builds[] = {{"hills", 128}, {"torus", 128}, {"cube", 128}, {"cylinder", 128}, {"strip", 128}, {"hills", 256}};
+	for (const auto& [name, limit] : builds)
+	{
+		Mesh mesh = loadMesh(name);
+		size_t faces = mesh.indices.size() / 3, base = points.size() / 3;
+		std::vector<meshopt_Meshlet> meshlets(meshopt_buildMeshletsBound(mesh.indices.size(), limit, limit / 3));
+		std::vector<unsigned int> list(mesh.indices.size());
+		std::vector<unsigned char> local(mesh.indices.size());
+		meshlets.resize(meshopt_buildMeshletsFlex(meshlets.data(), list.data(), local.data(), mesh.indices.data(), mesh.indices.size(),
+		    mesh.vertices[0].position, mesh.vertices.size(), sizeof(Vertex), limit, limit / 3, limit, 0.f, 2.f));
+		if (faces == 0 || meshlets.empty())
+			fail("Expected meshlets");
+
+		auto append = [&](std::vector<unsigned int>& to_vertices, std::vector<unsigned int>& to_triangles, const meshopt_Meshlet& m)
+		{
+			for (size_t i = 0; i < m.vertex_count; ++i)
+				to_vertices.push_back(unsigned(base + list[m.vertex_offset + i]));
+			for (size_t i = 0; i < m.triangle_count; ++i)
+			{
+				const unsigned char* t = &local[m.triangle_offset + 3 * i];
+				to_triangles.push_back(t[0] | t[1] << 8 | t[2] << 16);
+			}
+		};
+		for (const meshopt_Meshlet& m : meshlets)
+		{
+			for (size_t word : {vertices.size(), size_t(m.vertex_count), triangles.size(), size_t(m.triangle_count)})
+				rows.push_back(unsigned(word));
+			append(vertices, triangles, m);
+			meshopt_optimizeMeshletLevel(&list[m.vertex_offset], m.vertex_count, &local[m.triangle_offset], m.triangle_count, 1);
+			append(ordered_vertices, ordered_triangles, m);
+			meshopt_Bounds b = meshopt_computeMeshletBounds(&list[m.vertex_offset], &local[m.triangle_offset], m.triangle_count,
+			    mesh.vertices[0].position, mesh.vertices.size(), sizeof(Vertex));
+			for (float x : {b.center[0], b.center[1], b.center[2], b.radius, b.cone_axis[0], b.cone_axis[1], b.cone_axis[2], b.cone_cutoff})
+				bounds.push_back(bits(x));
+		}
+		for (const Vertex& v : mesh.vertices)
+			for (float x : v.position)
+				points.push_back(bits(x));
+	}
+	writeFixture(folder + "/meshlets.json", {{"rows", rows}, {"points", points}, {"vertices", vertices}, {"triangles", triangles},
+	                                            {"ordered_vertices", ordered_vertices}, {"ordered_triangles", ordered_triangles}, {"bounds", bounds}});
+	printf("%zu meshlets, %zu points, %zu list entries, %zu triangles\n", rows.size() / 4, points.size() / 3, vertices.size(), triangles.size());
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -406,7 +456,10 @@ int main(int argc, char** argv)
 	else if (command == "export" && argc == 4)
 		writeRaw(loadMesh(argv[2]), argv[3]);
 	else if (command == "fixtures" && argc == 3)
+	{
 		simplifyFixture(argv[2]);
+		meshletFixture(argv[2]);
+	}
 	else
 		fail("usage: reference statistics|geometry <mesh>...\n"
 		     "       reference export <mesh> <file>\n"

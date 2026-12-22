@@ -98,6 +98,7 @@ contact = "tests/fixtures/contact.json"
 cuts = "tests/fixtures/cuts.json"
 projection = "tests/fixtures/projection.json"
 simplify = "tests/fixtures/simplify.json"
+meshlets = "tests/fixtures/meshlets.json"
 
 [packages]
 examples = "examples/shaders"

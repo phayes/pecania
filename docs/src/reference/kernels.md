@@ -6,6 +6,7 @@
 - [`edit`](kernels/edit.md)
 - [`field`](kernels/field.md)
 - [`mesh`](kernels/mesh.md)
+- [`meshlets`](kernels/meshlets.md)
 - [`parallel`](kernels/parallel.md)
 - [`remeshing`](kernels/remeshing.md)
 - [`simplification`](kernels/simplification.md)

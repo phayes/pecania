@@ -113,7 +113,14 @@ kernels! {
     SimplifyAdvance => simplification::advance [] simplify_advance, [R, W, W, O], row!(SimplificationReport), scratch(16, 1);
     SimplifyFinish => simplification::finish [] simplify_finish, [R, W, W, O], row!(SimplificationReport), scratch(16, 0);
 
-    RemeshStart => remeshing::start [] remesh_start, [W, W, R, R, R, R, O], words::<15>(), scratch(0, 0);
+    MeshletsArrange => meshlets::arrange [] meshlets_arrange, [R, R, W, W, R, W], Device(16), scratch(0, 6);
+    MeshletsBegin => meshlets::begin [] meshlets_begin, [R, R, W, W, O], row!(MeshletReport), scratch(16, 6);
+    MeshletsAdvance => meshlets::advance [] meshlets_advance, [R, W, O], row!(MeshletReport), scratch(16, 2);
+    MeshletsTotal => meshlets::total [] meshlets_total, [R, W, O], row!(MeshletReport), scratch(0, 0);
+    MeshletsCopy => meshlets::copy [] meshlets_copy, [R, W, R, W, W, W, O], row!(MeshletReport), scratch(0, 0);
+    MeshletsFinish => meshlets::finish [] meshlets_finish, [R, R, W, W, W, O], row!(MeshletReport), scratch(0, 0);
+
+    RemeshStart =>remeshing::start [] remesh_start, [W, W, R, R, R, R, O], words::<15>(), scratch(0, 0);
     RemeshSeed => remeshing::seed [mesh_read_only] remesh_seed, [R, R, W, W, O], words::<15>(), scratch(0, 0);
     RemeshTags => remeshing::tags [mesh_read_only] remesh_tags, [R, R, R, R, W, W, W, O], words::<15>(), scratch(0, 0);
     RemeshPrepare => remeshing::prepare [mesh_read_only] remesh_prepare, [R, R, R, W, W, R, W, O], words::<14>(), scratch(16, 1);

@@ -72,7 +72,7 @@ pub struct DevicePass {
 }
 
 impl DevicePass {
-    fn prepare<const N: usize>(
+    pub(super) fn prepare<const N: usize>(
         defaults: &Defaults,
         op: Kernel,
         lanes: u32,
