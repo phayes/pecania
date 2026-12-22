@@ -16,6 +16,24 @@ One fixture comes from meshoptimizer instead. Rebuild it with the [reference too
 
 | File | Coverage and packing |
 | --- | --- |
-| simplify.json | 15 simplifications without attributes. Each `cases` row has eight words: first vertex, vertex count, first corner, corner count, target corner count, corner count reached, absolute error as f32 bits and zero. `points` has three f32 words per vertex and `corners` one vertex ID per corner, counted from the first vertex of the case. `locks` is 1 for a vertex that must stay. `kinds` is meshoptimizer's vertex kind: 0 manifold, 1 border, 2 seam, 5 locked and all-ones for a vertex no corner uses. Cases 0 to 8 halve every small test mesh, 9 to 11 halve one with part of it locked, and 12 to 14 aim for no triangles. |
+| simplify.json | 20 simplifications without attributes. Cases 0 to 10 halve every small test mesh, 11 to 15 halve one with part of it locked, and 16 to 19 aim for no triangles. |
+
+Its arrays are:
+
+| Array | Contents |
+| --- | --- |
+| `cases` | 16 words per case: first vertex, vertex count, first corner, corner count, target corner count, largest corner count reached, then four pairs of f32 bits and two zeros. |
+| `points` | Three f32 words per vertex. |
+| `corners` | One vertex ID per corner, counted from the first vertex of the case. |
+| `locks` | 1 for a vertex that must stay. Where several vertices share a position, only the last one has the lock, and the others must stay with it. |
+| `kinds` | meshoptimizer's vertex kind: 0 manifold, 1 border, 2 seam or 5 locked. |
+| `lines` | 1 for a corner whose outgoing edge follows a border or seam. |
+
+meshoptimizer's result depends on the order of the triangles, so the tool simplifies each case with its triangles in 100 different orders. The four pairs in `cases` give the smallest and largest value over those runs:
+
+1. The error that meshoptimizer reports. It is an estimate from its cost function, not a measured distance. Flat surfaces report a small error even though nothing moved.
+2. The largest measured distance from an original vertex to the simplified surface.
+3. The total area.
+4. The total length of the open edges, counted by position. Repeated triangles and triangles without area do not count.
 
 [Exact arithmetic](../niffer/geom/integer_oracles.test.wesl) and [cell decisions](../niffer/field/contours.test.wesl) regenerate the seeded inputs in WESL. The [quadric implementation](../../shaders/simplification/qem.wesl) includes the signed 64-bit bound and compile-time limits. [Contact and cut](../niffer/geom/intersection.test.wesl) and [projection](../niffer/geom/projection.test.wesl) tests read complete records. An integer result other than zero in a corpus test identifies the first failing row for that lane, counting from one.

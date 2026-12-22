@@ -8,8 +8,10 @@
 #include "clusterlod.h"
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cstring>
+#include <set>
 
 namespace
 {
@@ -64,7 +66,83 @@ std::vector<Group> hierarchy(const Mesh& mesh, bool attributes)
 	return groups;
 }
 
-// Total length of edges that separate two meshlets or end the surface. Each counts once.
+struct Point
+{
+	double x, y, z;
+};
+
+Point operator-(Point a, Point b)
+{
+	return {a.x - b.x, a.y - b.y, a.z - b.z};
+}
+
+Point along(Point a, Point d, double t)
+{
+	return {a.x + d.x * t, a.y + d.y * t, a.z + d.z * t};
+}
+
+double dot(Point a, Point b)
+{
+	return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+Point cross(Point a, Point b)
+{
+	return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+
+Point point(const Mesh& mesh, unsigned int v)
+{
+	const float* p = mesh.vertices[v].position;
+	return {p[0], p[1], p[2]};
+}
+
+double segmentDistance(Point p, Point a, Point b)
+{
+	Point d = b - a;
+	double size = dot(d, d);
+	double t = size > 0 ? std::min(1.0, std::max(0.0, dot(p - a, d) / size)) : 0;
+	Point r = p - along(a, d, t);
+	return sqrt(dot(r, r));
+}
+
+double triangleDistance(Point p, Point a, Point b, Point c)
+{
+	double nearest = std::min(segmentDistance(p, a, b), std::min(segmentDistance(p, b, c), segmentDistance(p, c, a)));
+	Point n = cross(b - a, c - a);
+	double size = dot(n, n);
+	bool inside = size > 0 && dot(cross(b - a, p - a), n) >= 0 && dot(cross(c - b, p - b), n) >= 0 && dot(cross(a - c, p - c), n) >= 0;
+	return inside ? fabs(dot(p - a, n)) / sqrt(size) : nearest;
+}
+
+double totalArea(const Mesh& mesh, const std::vector<unsigned int>& tri)
+{
+	double total = 0;
+	for (size_t i = 0; i < tri.size(); i += 3)
+	{
+		Point a = point(mesh, tri[i]), n = cross(point(mesh, tri[i + 1]) - a, point(mesh, tri[i + 2]) - a);
+		total += sqrt(dot(n, n)) / 2;
+	}
+	return total;
+}
+
+// Largest distance from a vertex of the original surface to the simplified one.
+// Unlike the error meshoptimizer reports, this is a measured distance.
+double deviation(const Mesh& mesh, const std::vector<unsigned int>& tri)
+{
+	double worst = 0;
+	for (unsigned int v : mesh.indices)
+	{
+		double nearest = tri.empty() ? 0 : DBL_MAX;
+		for (size_t i = 0; i < tri.size(); i += 3)
+			nearest = std::min(nearest, triangleDistance(point(mesh, v), point(mesh, tri[i]), point(mesh, tri[i + 1]), point(mesh, tri[i + 2])));
+		worst = std::max(worst, nearest);
+	}
+	return worst;
+}
+
+// Total length of edges that separate two meshlets or end the surface. Each
+// counts once. Repeated triangles and triangles without area are left out.
 double borderLength(const Mesh& mesh, const std::vector<const Cluster*>& clusters)
 {
 	std::vector<unsigned int> remap(mesh.vertices.size());
@@ -75,15 +153,19 @@ double borderLength(const Mesh& mesh, const std::vector<const Cluster*>& cluster
 		unsigned int a, b, cluster;
 	};
 	std::vector<Side> sides;
+	std::set<std::array<unsigned int, 3>> seen;
 	for (size_t c = 0; c < clusters.size(); ++c)
 	{
 		const std::vector<unsigned int>& tri = clusters[c]->indices;
 		for (size_t i = 0; i < tri.size(); i += 3)
+		{
+			std::array<unsigned int, 3> face = {remap[tri[i]], remap[tri[i + 1]], remap[tri[i + 2]]};
+			std::rotate(face.begin(), std::min_element(face.begin(), face.end()), face.end());
+			if (totalArea(mesh, {face[0], face[1], face[2]}) == 0 || !seen.insert(face).second)
+				continue;
 			for (int k = 0; k < 3; ++k)
-			{
-				unsigned int a = remap[tri[i + k]], b = remap[tri[i + (k + 1) % 3]];
-				sides.push_back({std::min(a, b), std::max(a, b), unsigned(c)});
-			}
+				sides.push_back({std::min(face[k], face[(k + 1) % 3]), std::max(face[k], face[(k + 1) % 3]), unsigned(c)});
+		}
 	}
 	std::sort(sides.begin(), sides.end(), [](const Side& x, const Side& y)
 	    { return x.a != y.a ? x.a < y.a : (x.b != y.b ? x.b < y.b : x.cluster < y.cluster); });
@@ -173,36 +255,103 @@ void writeFixture(const std::string& path, const std::vector<std::pair<const cha
 		fail("Cannot write " + path);
 }
 
+// Different orders of the same triangles tried for each fixture case.
+const int kOrders = 100;
+
+struct Range
+{
+	double least = DBL_MAX, most = 0;
+
+	void add(double value)
+	{
+		least = std::min(least, value);
+		most = std::max(most, value);
+	}
+};
+
+// How much meshoptimizer's results vary when only the triangle order changes.
+struct Spread
+{
+	Range corners, error, deviation, area, border;
+};
+
+Spread simplifySpread(const Mesh& mesh, const std::vector<unsigned char>& locked, size_t target)
+{
+	Spread result;
+	std::vector<unsigned int> in = mesh.indices;
+	size_t faces = in.size() / 3;
+	unsigned int seed = 1;
+	for (int run = 0; run < kOrders; ++run)
+	{
+		// The first run keeps the original order. A fixed generator makes the
+		// others the same with every standard library.
+		for (size_t i = faces - 1; run > 0 && i > 0; --i)
+		{
+			seed ^= seed << 13;
+			seed ^= seed >> 17;
+			seed ^= seed << 5;
+			std::swap_ranges(&in[3 * i], &in[3 * i] + 3, &in[3 * (seed % (i + 1))]);
+		}
+		std::vector<unsigned int> out(in.size());
+		float error = 0;
+		out.resize(meshopt_simplifyWithAttributes(out.data(), in.data(), in.size(), mesh.vertices[0].position, mesh.vertices.size(), sizeof(Vertex),
+		    nullptr, 0, nullptr, 0, locked.data(), target, FLT_MAX, meshopt_SimplifySparse | meshopt_SimplifyErrorAbsolute, &error));
+		Cluster whole = {-1, out, 0};
+		result.corners.add(double(out.size()));
+		result.error.add(error);
+		result.deviation.add(deviation(mesh, out));
+		result.area.add(totalArea(mesh, out));
+		result.border.add(borderLength(mesh, {&whole}));
+	}
+	return result;
+}
+
 // Simplification results without attributes. The README describes the packing.
 void simplifyFixture(const std::string& folder)
 {
-	std::vector<unsigned int> cases, points, corners, locks, kinds;
-	// Vertices with x above `lock_above` must not move.
-	auto add = [&](const Mesh& mesh, float ratio, float lock_above)
+	std::vector<unsigned int> cases, points, corners, locks, kinds, lines;
+	std::vector<std::string> names;
+	// Positions with x above `lock_above` must not move. Only the last vertex at
+	// each position carries the lock, so it has to spread to the others.
+	auto add = [&](const std::string& name, float ratio, float lock_above)
 	{
+		Mesh mesh = loadMesh(name);
+		names.push_back(name);
 		size_t n = mesh.vertices.size();
+		std::vector<unsigned int> remap(n), last(n);
+		meshopt_generatePositionRemap(remap.data(), mesh.vertices[0].position, n, sizeof(Vertex));
+		for (size_t i = 0; i < n; ++i)
+			last[remap[i]] = unsigned(i);
 		std::vector<unsigned char> locked(n);
 		for (size_t i = 0; i < n; ++i)
-			locked[i] = mesh.vertices[i].position[0] > lock_above ? meshopt_SimplifyVertex_Lock : 0;
+			locked[i] = last[remap[i]] == i && mesh.vertices[i].position[0] > lock_above ? meshopt_SimplifyVertex_Lock : 0;
 
 		size_t target = size_t(mesh.indices.size() / 3 * ratio) * 3;
-		std::vector<unsigned int> out(mesh.indices.size());
-		float error = 0;
-		size_t count = meshopt_simplifyWithAttributes(out.data(), mesh.indices.data(), mesh.indices.size(), mesh.vertices[0].position, n, sizeof(Vertex),
-		    nullptr, 0, nullptr, 0, locked.data(), target, FLT_MAX, meshopt_SimplifySparse | meshopt_SimplifyErrorAbsolute, &error);
+		Spread spread = simplifySpread(mesh, locked, target);
 
 		// With no work to do, the debug option returns each corner's vertex kind.
+		// Its top bit is set where the edge that leaves the corner is part of a
+		// border or seam.
 		std::vector<unsigned int> tagged(mesh.indices.size());
 		size_t same = meshopt_simplifyWithAttributes(tagged.data(), mesh.indices.data(), mesh.indices.size(), mesh.vertices[0].position, n, sizeof(Vertex),
 		    nullptr, 0, nullptr, 0, locked.data(), mesh.indices.size(), FLT_MAX, 1 << 30, nullptr);
 		if (same != mesh.indices.size())
 			fail("Expected no simplification while reading vertex kinds");
 
-		for (unsigned int word : {unsigned(points.size() / 3), unsigned(n), unsigned(corners.size()), unsigned(mesh.indices.size()), unsigned(target), unsigned(count), bits(error), 0u})
+		for (unsigned int word : {unsigned(points.size() / 3), unsigned(n), unsigned(corners.size()), unsigned(mesh.indices.size()), unsigned(target), unsigned(spread.corners.most)})
 			cases.push_back(word);
+		for (const Range& range : {spread.error, spread.deviation, spread.area, spread.border})
+		{
+			cases.push_back(bits(float(range.least)));
+			cases.push_back(bits(float(range.most)));
+		}
+		cases.insert(cases.end(), 2, 0u);
 		std::vector<unsigned int> kind(n, ~0u);
 		for (size_t i = 0; i < tagged.size(); ++i)
+		{
 			kind[mesh.indices[i]] = (tagged[i] >> 28) & 7;
+			lines.push_back(tagged[i] >> 31);
+		}
 		for (size_t i = 0; i < n; ++i)
 		{
 			for (float x : mesh.vertices[i].position)
@@ -213,21 +362,26 @@ void simplifyFixture(const std::string& folder)
 		corners.insert(corners.end(), mesh.indices.begin(), mesh.indices.end());
 	};
 
-	for (const char* name : {"flat", "hills", "sphere", "torus", "cube", "cylinder", "pinch", "book", "degenerate"})
-		add(loadMesh(name), 0.5f, FLT_MAX);
-	add(loadMesh("sphere"), 0.5f, 0.1f);
-	add(loadMesh("torus"), 0.5f, 0.1f);
-	add(loadMesh("hills"), 0.5f, 8.f);
-	for (const char* name : {"flat", "sphere", "cube"})
-		add(loadMesh(name), 0.f, FLT_MAX);
-	writeFixture(folder + "/simplify.json", {{"cases", cases}, {"points", points}, {"corners", corners}, {"locks", locks}, {"kinds", kinds}});
+	for (const char* name : {"flat", "hills", "sphere", "torus", "cube", "cylinder", "strip", "panels", "pinch", "book", "degenerate"})
+		add(name, 0.5f, FLT_MAX);
+	add("sphere", 0.5f, 0.1f);
+	add("torus", 0.5f, 0.1f);
+	add("hills", 0.5f, 8.f);
+	add("cube", 0.5f, 2.5f);
+	add("cylinder", 0.5f, 0.6f);
+	for (const char* name : {"flat", "sphere", "cube", "panels"})
+		add(name, 0.f, FLT_MAX);
+	writeFixture(folder + "/simplify.json", {{"cases", cases}, {"points", points}, {"corners", corners}, {"locks", locks}, {"kinds", kinds}, {"lines", lines}});
 
-	printf("case  triangles  target  reached  error\n");
-	for (size_t i = 0; i < cases.size(); i += 8)
+	printf("case  mesh        triangles  target  reached  error                 deviation             area                  border\n");
+	for (size_t i = 0; i < cases.size(); i += 16)
 	{
-		float error;
-		memcpy(&error, &cases[i + 6], 4);
-		printf("%4zu  %9u  %6u  %7u  %g\n", i / 8, cases[i + 3] / 3, cases[i + 4] / 3, cases[i + 5] / 3, error);
+		float v[8];
+		memcpy(v, &cases[i + 6], sizeof(v));
+		printf("%4zu  %-10s  %9u  %6u  %7u", i / 16, names[i / 16].c_str(), cases[i + 3] / 3, cases[i + 4] / 3, cases[i + 5] / 3);
+		for (int k = 0; k < 8; k += 2)
+			printf("  %-9.4g %-10.4g", v[k], v[k + 1]);
+		printf("\n");
 	}
 }
 

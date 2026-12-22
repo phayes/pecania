@@ -1,6 +1,7 @@
 // Small test surfaces with known features, plus readers and writers for larger ones.
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -190,6 +191,24 @@ inline Mesh cylinder(int around, int tall)
 	return mesh;
 }
 
+// Columns one quad wide, each with its own vertices. The lines between columns
+// are seams, and neighboring seams or borders are a single edge apart.
+inline Mesh panels(int columns, int tall)
+{
+	Mesh mesh;
+	for (int x = 0; x < columns; ++x)
+	{
+		unsigned base = unsigned(mesh.vertices.size());
+		for (int y = 0; y <= tall; ++y)
+			for (int side = 0; side < 2; ++side)
+				mesh.vertices.push_back({{float(x + side), 0.5f * y, 0.2f * sinf(0.9f * y)}, {}, {float(side), float(y) / tall}});
+		for (int y = 0; y < tall; ++y)
+			quad(mesh, base + 2 * y, base + 2 * y + 1, base + 2 * y + 3, base + 2 * y + 2);
+	}
+	smoothNormals(mesh);
+	return mesh;
+}
+
 // Two triangle fans that share only their center vertex.
 inline Mesh pinch()
 {
@@ -253,17 +272,20 @@ inline Mesh readOff(const std::string& path)
 	for (size_t i = 0; i < vertices; ++i)
 	{
 		Vertex v = {};
-		in >> v.position[0] >> v.position[1] >> v.position[2];
+		if (!(in >> v.position[0] >> v.position[1] >> v.position[2]))
+			fail("Expected more vertices in " + path);
 		mesh.vertices.push_back(v);
 	}
 	for (size_t i = 0; i < faces; ++i)
 	{
-		unsigned count, a, b, c;
-		if (!(in >> count >> a >> b >> c) || count != 3)
-			fail("Expected triangles in " + path);
-		for (unsigned k : {a, b, c})
-			mesh.indices.push_back(k);
+		size_t count, a, b, c;
+		if (!(in >> count >> a >> b >> c) || count != 3 || std::max(a, std::max(b, c)) >= vertices)
+			fail("Expected triangles with vertices in range in " + path);
+		for (size_t k : {a, b, c})
+			mesh.indices.push_back(unsigned(k));
 	}
+	if (mesh.indices.empty())
+		fail("Expected at least one triangle in " + path);
 	smoothNormals(mesh);
 	return mesh;
 }
@@ -289,6 +311,8 @@ inline const std::map<std::string, std::function<Mesh()>>& builtins()
 	    {"torus", [] { return torus(32, 16, 0); }},
 	    {"cube", [] { return hardCube(6); }},
 	    {"cylinder", [] { return cylinder(24, 12); }},
+	    {"strip", [] { return panels(1, 24); }},
+	    {"panels", [] { return panels(4, 24); }},
 	    {"pinch", [] { return pinch(); }},
 	    {"book", [] { return book(5); }},
 	    {"degenerate", [] { return degenerate(); }},
