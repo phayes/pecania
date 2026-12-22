@@ -95,11 +95,17 @@ alone skips all geometry tests.
 
 A mesh with at most 768 faces compares the boxes of every pair of faces.
 In a larger mesh, contact and orientation share one
-[tree of face boxes](../shaders/spatial/box_tree.wesl). The faces are sorted by position first, so the order of the index buffer
-has little effect on the cost. The tree finds the faces whose boxes overlap,
-and only those get an exact test. The largest batch is limited by the size
+[tree of face boxes](../shaders/spatial/box_tree.wesl). The tree finds the
+faces whose boxes overlap, and only those get an exact test. The faces are
+sorted by position first, so a mesh with its faces in random order takes only
+a little longer. The largest batch is limited by the size
 of one storage binding. With the default 128 MiB, about 680 slots of 4,096
 faces fit, or 42 slots of 65,536 faces. Split larger batches.
+
+With every check requested on an Apple M1 Max, one 900-face scan took
+7 ms, one 3,840-face ring took 25 ms and one 65,280-face ring took 485 ms.
+A batch of 64 rings of 1,536 faces took 22 ms. These times include
+submitting the work and reading back the reports.
 
 The Rust runtime uses 64, 128 or 256 lanes, following the
 [validation policy](boolean_validation.md) for the number of slots and
