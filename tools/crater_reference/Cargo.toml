@@ -1,0 +1,21 @@
+[package]
+name = "crater_reference"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Keep Crater out of Pecania's own workspace and lock file.
+[workspace]
+
+[dependencies]
+bytemuck = "1"
+crater = { package = "crater-mesh", git = "https://github.com/UverseLabs/crater", rev = "0d1ff8bb104cde9a50d7bc0fb4cfb14b7dd96da3" }
+pecania = { path = "../..", features = ["workgroup-gpu"] }
+pollster = "0.4"
+rayon = "1"
+
+# The settings Crater uses for its own releases.
+[profile.release]
+codegen-units = 1
+lto = "thin"
+panic = "abort"
