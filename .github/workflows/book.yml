@@ -46,10 +46,11 @@ jobs:
             ~/.cargo/registry
           key: book-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('docs/scripts/build_docs.rs') }}
           restore-keys: book-${{ runner.os }}-${{ steps.rust.outputs.version }}-
-      # Debug builds let the tests and the generator share compiled dependencies.
+      # Tests always use a debug build. Using one for the generator too lets
+      # them share compiled dependencies.
       - name: Generate WESL reference
         run: |
-          rust-script --debug --test docs/scripts/build_docs.rs
+          rust-script --test docs/scripts/build_docs.rs
           rust-script --debug docs/scripts/build_docs.rs
       - name: Build book
         run: mdbook build docs
