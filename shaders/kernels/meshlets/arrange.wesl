@@ -1,14 +1,13 @@
 //! Put nearby triangles together before splitting the mesh into chunks. Run phases 0
 //! through 2 to compute sort keys, sort by key, then run phase 3 to write the reordered
-//! triangles. Dispatch one workgroup for phase 1 and one per 1,024 triangles for each
-//! other phase.
+//! triangles. Each phase is a separate pipeline selected by `PHASE`. Dispatch one
+//! workgroup for phase 1 and one per 1,024 triangles for each other phase.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::reduce::reduce_min_max_vec3f;
 import nibe_gpu::spatial::morton::morton_code_3d;
 import package::geom::triangle_frame::point_supported;
 
 struct Step {
-    phase: u32,
     triangles: u32,
     padding: vec2u,
 }
@@ -26,6 +25,9 @@ struct Extent {
 @group(0) @binding(4) var<storage,read_write> keys: array<u32>;
 @group(0) @binding(5) var<storage,read> order: array<u32>;
 @group(0) @binding(6) var<storage,read_write> arranged: array<u32>;
+
+/// Selects the work this pipeline does: `MEASURE`, `MERGE`, `KEYS` or `GATHER`.
+@id(1000) override PHASE: u32 = MEASURE;
 
 const TILE = 1024u;
 const MEASURE = 0u;
@@ -52,8 +54,8 @@ fn meshlets_arrange(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) 
     let first = group.x * TILE;
     let end = min(first + TILE, step.triangles);
 
-    if step.phase == MEASURE || step.phase == MERGE {
-        let merging = step.phase == MERGE;
+    if PHASE == MEASURE || PHASE == MERGE {
+        let merging = PHASE == MERGE;
         var low = vec3f(LARGEST);
         var high = vec3f(-LARGEST);
         for (var i = select(first, 0u, merging) + ctx.index; i < select(end, tiles, merging); i += WORKGROUP_SIZE) {
@@ -71,7 +73,7 @@ fn meshlets_arrange(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) 
         return;
     }
     for (var f = first + ctx.index; f < end; f += WORKGROUP_SIZE) {
-        if step.phase == KEYS {
+        if PHASE == KEYS {
             keys[f] = morton_code_3d(center(f), extents[tiles].low, extents[tiles].high);
         } else {
             for (var k = 0u; k < 3u; k++) { arranged[3u * f + k] = indices[3u * order[f] + k]; }

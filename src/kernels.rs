@@ -118,7 +118,7 @@ kernels! {
     SimplifyAdvance => simplification::advance [] simplify_advance, [R, W, W, O], row!(SimplificationReport), scratch(16, 1);
     SimplifyFinish => simplification::finish [] simplify_finish, [R, W, W, O], row!(SimplificationReport), scratch(16, 0);
 
-    MeshletsArrange => meshlets::arrange [] meshlets_arrange, [R, R, W, W, R, W], Device(16), scratch(0, 6);
+    MeshletsArrange(phase: u32 = 1000) => meshlets::arrange [] meshlets_arrange, [R, R, W, W, R, W], Device(16), scratch(0, 6);
     MeshletsBegin => meshlets::begin [] meshlets_begin, [R, R, W, W, O], row!(MeshletReport), scratch(16, 6);
     MeshletsAdvance => meshlets::advance [] meshlets_advance, [R, W, O], row!(MeshletReport), scratch(112, 0);
     MeshletsTotal => meshlets::total [] meshlets_total, [R, W, O], row!(MeshletReport), scratch(0, 0);
