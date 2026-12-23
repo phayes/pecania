@@ -1,6 +1,15 @@
-//! Evaluate a private topology trial. Keep the post-edit positions
-//! unchanged through every attempt. Never read the output as accepted
-//! until the matching report has status ACCEPTED or STATIONARY.
+//! Even out vertex spacing and check that no triangle collapses or flips over.
+//!
+//! Each attempt projects unpinned vertices back onto the original surface,
+//! even when the step toward their neighbors is zero. Pinned vertices stay
+//! fixed. To check how closely the triangles follow the original surface
+//! between vertices, use `sampled_trial`.
+//!
+//! Use one workgroup per mesh and one scratch word per lane. Keep the
+//! positions from just after the edits unchanged across all attempts.
+//! Write new positions to a separate buffer and use them only if the
+//! evaluation reports `ACCEPTED` or `STATIONARY`.
+//! See [how to run the motion checks](../../docs/uniform_remeshing.md#evaluate-projected-motion-in-wesl).
 import workgroup::context::{WorkgroupContext, WORKGROUP_SIZE};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_max_f32, reduce_max_u32, reduce_sum_u32};

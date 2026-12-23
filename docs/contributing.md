@@ -113,7 +113,8 @@ result, what happens at the edges, and who may call it.
 
 The [reference](src/SUMMARY.md) is generated from these comments:
 
-- `//!` at the top of the file says what the module is for.
+- `//!` at the top of the file says what the module is for. Make the first
+  sentence describe the task it does. The domain's page shows that sentence.
 - `///` above each public declaration and field is for callers. Start with what
   the function returns or changes. Then give the preconditions, edge-case
   results and any refusal statuses.
@@ -127,6 +128,9 @@ A collective must also document:
 - Which barriers it performs, and which the caller must add.
 
 Use short sentences and describe current behavior only.
+
+To introduce a domain in the book, write `docs/overviews/<domain>.md`. See the
+[remeshing overview](overviews/remeshing.md) for an example.
 
 ## Test it
 

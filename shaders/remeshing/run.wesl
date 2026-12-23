@@ -1,10 +1,17 @@
-//! One independent, bounded run per mesh. The trial is destructive.
-//! Copy an accepted snapshot before starting the next trial. Never
-//! expose the private buffers. See [uniform remeshing](../../docs/uniform_remeshing.md).
+//! Adjust edge lengths toward a target you choose for each mesh.
 //!
-//! Each collective below is a separate dispatch, with full capacity
-//! bindings and disjoint mesh ranges. Use the same buffers throughout.
-//! See the `remesh_*` kernels for binding layouts.
+//! Set a round limit for each mesh. Meshes stop independently. Save the
+//! starting mesh and each accepted round to the output buffers before
+//! continuing. Even a rejected round can change the working copy, so read
+//! results only from the output buffers. Check the final report with
+//! `remeshing_matches` before using them.
+//!
+//! Give each mesh one workgroup and exclusive, nonoverlapping buffer ranges.
+//! Reuse the same buffers and bind each at full capacity. Use separate
+//! storage for the input, working copy and output. Run each collective in
+//! its own dispatch with all lanes participating and one scratch word per lane.
+//! Follow the [dispatch order](../../docs/uniform_remeshing.md#drive-the-rounds-in-wesl)
+//! and see the `remesh_*` kernels for binding layouts.
 import workgroup::context::{WorkgroupContext, WORKGROUP_SIZE};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_min_f32, reduce_max_f32, reduce_sum_f32, reduce_sum_u32};

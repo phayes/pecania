@@ -1,6 +1,13 @@
-//! Choose one edit on a validated simplicial mesh. Read one immutable
-//! snapshot per call. Refresh the snapshot and all attributes after each
-//! accepted edit. See [uniform remeshing](../../docs/uniform_remeshing.md).
+//! Find an edge to split, collapse or flip without changing the mesh.
+//!
+//! Use a nonempty triangle mesh that has passed all simplicial validation
+//! checks, including those for duplicate edges and faces. Call `choose_edit`
+//! in every lane of one workgroup with one scratch word per lane.
+//!
+//! Keep the mesh and its attributes unchanged from selection until you
+//! apply the edit. Only `SELECTED` gives you an edge. After an edit, update
+//! the mesh and all its attributes before choosing again.
+//! See [how to select and apply an edit](../../docs/uniform_remeshing.md#select-one-edit-in-wesl).
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_min_u32, reduce_sum_u32};
