@@ -2,10 +2,10 @@
 name = "pecania"
 version = "0.1.0"
 edition = "2024"
-license = "BSD-2-Clause"
+license = "MIT OR Apache-2.0"
 description = "Triangle mesh processing with WESL workgroup kernels and optional wgpu bindings"
 repository = "https://github.com/phayes/pecania"
-include = ["/src/**", "/shaders/**", "/build.rs", "/wesl.toml", "/LICENSE", "/THIRD_PARTY_NOTICES", "/README.md"]
+include = ["/src/**", "/shaders/**", "/build.rs", "/wesl.toml", "/LICENSE-MIT", "/LICENSE-APACHE", "/THIRD_PARTY_NOTICES", "/README.md"]
 
 [features]
 default = []

@@ -26,7 +26,7 @@ def check(root):
             continue
         if not (name.startswith(("src/", "shaders/")) or name in {
             "Cargo.toml", "Cargo.lock", "README.md", "build.rs", "wesl.toml",
-            "LICENSE", "THIRD_PARTY_NOTICES"
+            "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES"
         }):
             raise RuntimeError(f"Unexpected package file {name}")
         path = library / name

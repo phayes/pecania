@@ -76,4 +76,4 @@ Before relying on results, read about [strict arithmetic on Metal](docs/numerica
 
 See the [contributor guide](docs/contributing.md) and [roadmap](ROADMAP.md).
 
-[BSD-2-Clause](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES)
+[MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE) · [Third-party notices](THIRD_PARTY_NOTICES)

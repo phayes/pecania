@@ -32,9 +32,8 @@ Bevy, meshoptimizer and Manifold are approved for direct ports.
 are ports of meshoptimizer's `simplifier.cpp`, `clusterizer.cpp`, `meshletutils.cpp`,
 `partition.cpp`, `meshletcodec.cpp` and `clusterlod.h`. Each ported file names its source.
 
-Pecania is BSD-2-Clause today and is moving to MIT or Apache-2.0, the
-licences Bevy and Nibe use. Ported code keeps the notices its licence
-requires.
+Pecania is offered under MIT or Apache-2.0, the licences Bevy and Nibe use.
+Ported code keeps the notices its licence requires.
 
 | Reference | Revision read | Licence | Status |
 |---|---|---|---|

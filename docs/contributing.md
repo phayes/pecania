@@ -230,7 +230,13 @@ has approved.
 
 ## Reuse code with its provenance intact
 
-Pecania uses the [BSD 2-Clause license](../LICENSE). Before porting an
-implementation, check that its license permits it and add the required notice to
+Pecania is licensed under either the [MIT license](../LICENSE-MIT) or the
+[Apache License, Version 2.0](../LICENSE-APACHE), at the user's option. Unless
+you explicitly state otherwise, any contribution you intentionally submit for
+inclusion in Pecania, as defined in the Apache-2.0 license, is licensed the same
+way, without any additional terms or conditions.
+
+Before porting an implementation, check that its license is compatible with
+offering Pecania under both licenses, and add the required notice to
 [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES). Reading a paper or another
 library for ideas is fine. Copying its code without its notice is not.
