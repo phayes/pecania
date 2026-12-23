@@ -28,8 +28,17 @@ git worktree add -b my-change ../pecania-my-change
 A worktree inside the repository, such as one under `.claude/worktrees/`, fails
 with `no shader directory at .../nibe/shaders`.
 
-Install the tools listed in the README under [building the book](../README.md#build-the-book)
-and [testing shaders](../README.md#test-shaders).
+Install [Niffer](https://github.com/phayes/niffer), which runs the shader tests,
+and the tools that build the book:
+
+```sh
+cargo install --locked --path ../niffer
+cargo install --locked mdbook@0.5.4 rust-script@0.36.0
+```
+
+The [check script](#check-your-change) also needs Python 3.11 or later, and its
+shader suite needs Tint. Its GPU suite includes a test that requires a device
+with 20 storage buffers per shader stage.
 
 ## Choose where the code goes
 
@@ -57,7 +66,9 @@ Treat a new dependency between domains as a design decision and mention it in
 your change. Library modules never import from `kernels`.
 
 Helpers shared by several modules but not meant for callers go in
-`shaders/<domain>/internal/`. The reference leaves that folder out.
+`shaders/<domain>/internal/`. The reference leaves that folder out. Mark these
+helpers `public` too, because WESL 0.6.0 requires it on anything shared between
+modules when another package links Pecania.
 
 ## Reuse before writing
 
@@ -205,6 +216,8 @@ Then regenerate the reference and commit the result. Never edit
 rust-script docs/scripts/build_docs.rs
 mdbook build docs
 ```
+
+Open `target/book/index.html` to read the result, or run `mdbook serve docs`.
 
 When you add or rename a domain, also update the README's module table and the
 import table above.

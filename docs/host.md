@@ -1,6 +1,6 @@
 # Register WESL from Rust
 
-For the [count shader](../README.md#count-one-mesh-per-workgroup), place the application next to this checkout. Add these dependencies to the application's Cargo manifest.
+Place the application next to this checkout and save the [count shader](../README.md#count-one-mesh-per-workgroup) in it as `shaders/count.wesl`. Add these dependencies to the application's Cargo manifest.
 
 ```toml
 [dependencies]

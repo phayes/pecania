@@ -6,7 +6,7 @@
 2. **Reduce single-operation latency.** Target 3.5 ms for one warm Fast subtraction of the prepared teapot from the bunny on the M1 Max, including fresh storage and attribute donors. Focus on [assembling and triangulating the selected rows](docs/boolean_performance.md#where-the-time-goes). Check the [experiment log](docs/failed_experiments.md) before repeating a trial.
 3. **Resolve near-surface errors.** Turn the [near-surface membership failures](docs/boolean_performance.md#correctness-and-limits) into minimal fixtures. Determine which errors come from rounding a stored boundary and which come from selecting the wrong region. Preserve independent checks in Verified and the caller's [motion budget](docs/mesh_booleans.md#choose-construction-work).
 4. **Add [shader regressions](tests/niffer).** Cover seam matching with protected attributes, successive cuts on the same mesh, mixed batches spanning submissions and rollback after a failed multi-patch edit. Check geometry and publication as well as status.
-5. **Test a second GPU backend.** Run the [shader and GPU suites](README.md#test-shaders), including the 1, 3, 64, 128 and 256 lane variants. Record the device, compiler settings and any differences in [arithmetic](docs/numerical_contract.md) or edit results.
+5. **Test a second GPU backend.** Run the [shader and GPU suites](docs/contributing.md#check-your-change), including the 1, 3, 64, 128 and 256 lane variants. Record the device, compiler settings and any differences in [arithmetic](docs/numerical_contract.md) or edit results.
 
 ## Optimize Boolean batches
 
