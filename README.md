@@ -4,9 +4,9 @@
   <img src="misc/logo/pecania.svg" width="320" alt="Pecania logo depicting the Ojiig fisher constellation as a triangular mesh">
 </p>
 
-Pecania is a WESL package for building, querying and editing triangle meshes on the GPU. Import functions into your own shader from the [domain](#find-a-module) that covers your task, or use the [compute entry points](shaders/kernels). The application owns the buffers and decides when to publish results.
+Pecania is a WESL package for building, querying and editing triangle meshes on the GPU. Import functions into your own shader from the [domain](#find-a-module) that covers your task, or use the [compute entry points](https://phayes.github.io/pecania/reference/kernels.html). The application owns the buffers and decides when to publish results.
 
-Browse the [WESL reference](docs/src/SUMMARY.md) or [build the book](#build-the-book) locally.
+Read [the Pecania book](https://phayes.github.io/pecania/) for the full WESL reference, or [build it](#build-the-book) locally.
 
 ## Count one mesh per workgroup
 
@@ -29,7 +29,7 @@ fn count(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u) {
 ```
 <!-- ANCHOR_END: count -->
 
-Every lane participates in the collective. One lane writes the report. Check `summary.status == SUMMARY_READY` before using its counts. The [summary function](shaders/mesh/summary.wesl) checks descriptor bounds. Validate connectivity separately when accepting external data.
+Every lane participates in the collective. One lane writes the report. Check `summary.status == SUMMARY_READY` before using its counts. The [summary function](https://phayes.github.io/pecania/reference/mesh/summary.html#summarize_mesh) checks descriptor bounds. Validate connectivity separately when accepting external data.
 
 ## Use the package
 
@@ -39,13 +39,13 @@ The shaders pass storage pointers to functions. Use the [pinned wgpu and Naga fo
 
 | Task | Starting points |
 | --- | --- |
-| Weld vertices | [Exact positions, seam tags and keys](docs/welding.md), [kernel](shaders/kernels/mesh/weld.wesl) |
-| Build and check topology | [Packed layout](shaders/mesh/layout.wesl), [construction](shaders/mesh/build.wesl), [validation](shaders/topology/validate.wesl), [two-mesh test](tests/niffer/mesh/build.test.wesl) |
-| Sample a projected mesh | [Integer lattice coverage, single-writer ownership, normalized weights, scalar interpolation and gradients](shaders/geom/lattice.wesl), [split-square examples](tests/niffer/geom/lattice.test.wesl) |
-| Walk incident elements | [Queries](shaders/mesh/query.wesl), [boundaries](examples/shaders/workgroup_boundaries.wesl), [components](examples/shaders/workgroup_components.wesl) |
+| Weld vertices | [Exact positions, seam tags and keys](docs/welding.md), [kernel](https://phayes.github.io/pecania/reference/kernels/mesh/weld.html) |
+| Build and check topology | [Packed layout](https://phayes.github.io/pecania/reference/mesh/layout.html), [construction](https://phayes.github.io/pecania/reference/mesh/build.html), [validation](https://phayes.github.io/pecania/reference/topology/validate.html), [two-mesh test](tests/niffer/mesh/build.test.wesl) |
+| Sample a projected mesh | [Integer lattice coverage, single-writer ownership, normalized weights, scalar interpolation and gradients](https://phayes.github.io/pecania/reference/geom/lattice.html), [split-square examples](tests/niffer/geom/lattice.test.wesl) |
+| Walk incident elements | [Queries](https://phayes.github.io/pecania/reference/mesh/query.html), [boundaries](examples/shaders/workgroup_boundaries.wesl), [components](examples/shaders/workgroup_components.wesl) |
 | Change connectivity | [Flips](examples/shaders/workgroup.wesl), [split and retry](examples/shaders/split.wesl), [contraction](examples/shaders/contract.wesl), [legalization](examples/shaders/workgroup_legalize.wesl) |
 | Process a surface | [Smoothing](examples/shaders/workgroup_smooth.wesl), [curvature](examples/shaders/workgroup_curvature.wesl), [simplification](docs/surface_simplification.md), [remeshing](examples/shaders/workgroup_remeshing.wesl) |
-| Prepare large meshes for drawing | [Meshlets and levels of detail](docs/meshlets.md), [choosing what to draw](shaders/meshlets/cull.wesl), [compression](docs/meshlets.md#compress-meshlets) |
+| Prepare large meshes for drawing | [Meshlets and levels of detail](docs/meshlets.md), [choosing what to draw](https://phayes.github.io/pecania/reference/meshlets/cull.html), [compression](docs/meshlets.md#compress-meshlets) |
 | Query or combine solids | [Prepared geometry](examples/shaders/workgroup_prepared.wesl), [Booleans](docs/mesh_booleans.md), [fused dispatch](docs/boolean_dispatch.md), [field extraction and dual contouring](docs/field_extraction.md), [large grids](docs/field_extraction.md#device-wide-extraction) |
 
 ### Find a module
@@ -54,20 +54,20 @@ Modules are grouped by subject. Import `summarize_mesh` from `pecania::mesh::sum
 
 | Domain | Contents |
 | --- | --- |
-| [`mesh`](shaders/mesh) | Packed mesh layout, construction, welding, positions and local queries |
-| [`topology`](shaders/topology) | Validation, boundaries, components, regions and edge and face records |
-| [`edit`](shaders/edit) | Flips, splits, insertion, contraction, legalization and row removal |
-| [`geom`](shaders/geom) | Triangle measurements, exact contact and intersection tests, projection and lattices |
-| [`surface`](shaders/surface) | Curvature, smoothing, relaxation and projection onto a captured surface |
-| [`simplification`](shaders/simplification) | Simplification and its error quadrics |
-| [`meshlets`](shaders/meshlets) | Splitting a surface into small pieces that are drawn as units, with levels of detail and compression |
-| [`remeshing`](shaders/remeshing) | Uniform remeshing with trial edits |
-| [`spatial`](shaders/spatial) | Prepared geometry, nearest, ray and box queries, box trees, signed distance and solid checks |
-| [`field`](shaders/field) | Sampled fields, contouring, dual contouring and field composition |
-| [`boolean`](shaders/boolean) | Mesh Booleans, from candidate pairs to the finished boundary |
-| [`patches`](shaders/patches) | Meshes stored as patches in an arena |
-| [`parallel`](shaders/parallel) | Dispatch grids and prefix sums |
-| [`kernels`](shaders/kernels) | Ready-made compute entry points, grouped by the same domains |
+| [`mesh`](https://phayes.github.io/pecania/reference/mesh.html) | Packed mesh layout, construction, welding, positions and local queries |
+| [`topology`](https://phayes.github.io/pecania/reference/topology.html) | Validation, boundaries, components, regions and edge and face records |
+| [`edit`](https://phayes.github.io/pecania/reference/edit.html) | Flips, splits, insertion, contraction, legalization and row removal |
+| [`geom`](https://phayes.github.io/pecania/reference/geom.html) | Triangle measurements, exact contact and intersection tests, projection and lattices |
+| [`surface`](https://phayes.github.io/pecania/reference/surface.html) | Curvature, smoothing, relaxation and projection onto a captured surface |
+| [`simplification`](https://phayes.github.io/pecania/reference/simplification.html) | Simplification and its error quadrics |
+| [`meshlets`](https://phayes.github.io/pecania/reference/meshlets.html) | Splitting a surface into small pieces that are drawn as units, with levels of detail and compression |
+| [`remeshing`](https://phayes.github.io/pecania/reference/remeshing.html) | Uniform remeshing with trial edits |
+| [`spatial`](https://phayes.github.io/pecania/reference/spatial.html) | Prepared geometry, nearest, ray and box queries, box trees, signed distance and solid checks |
+| [`field`](https://phayes.github.io/pecania/reference/field.html) | Sampled fields, contouring, dual contouring and field composition |
+| [`boolean`](https://phayes.github.io/pecania/reference/boolean.html) | Mesh Booleans, from candidate pairs to the finished boundary |
+| [`patches`](https://phayes.github.io/pecania/reference/patches.html) | Meshes stored as patches in an arena |
+| [`parallel`](https://phayes.github.io/pecania/reference/parallel.html) | Dispatch grids and prefix sums |
+| [`kernels`](https://phayes.github.io/pecania/reference/kernels.html) | Ready-made compute entry points, grouped by the same domains |
 
 During edits, one workgroup owns each mesh. Give it disjoint topology, claim, edit and attribute ranges. Keep local IDs separate from absolute attribute bases. Order dependent dispatches and compare revisions before reusing a derived result. See [calling conventions](docs/calling.md), [workgroup parallelism](docs/workgroup_parallelism.md) and [the roadmap](ROADMAP.md).
 
