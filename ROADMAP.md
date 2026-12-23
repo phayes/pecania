@@ -14,8 +14,8 @@ Follow the [performance plan](docs/roadmap_performance.md). It starts from a com
 with [Crater](https://github.com/UverseLabs/crater), which was up to five times as fast
 at searches and 14 times as fast at large welds.
 
-[Most of that gap is closed](docs/roadmap_performance.md#results-so-far). Next, spread tree
-building and simplification of one large mesh across the whole GPU.
+[Most of that gap is closed](docs/roadmap_performance.md#results-so-far). Next, spread the
+simplification of one large mesh across the whole GPU.
 
 ## Optimize Boolean batches
 

@@ -1,6 +1,6 @@
 # Performance: searches and large meshes
 
-**Status:** steps 1 to 6 are done on Metal and still need a run on the RTX 3050. Step 7 is
+**Status:** steps 1 to 7 are done on Metal and still need a run on the RTX 3050. Step 8 is
 next. Steps are in the order to do them.
 
 [Crater](https://github.com/UverseLabs/crater/tree/0d1ff8bb104cde9a50d7bc0fb4cfb14b7dd96da3)
@@ -9,8 +9,8 @@ work on one large mesh. This plan closes those gaps, using Crater's ideas where 
 and faults of our own that the comparison exposed.
 
 [So far](#results-so-far), rays are 1.4 to 7.8 times as fast as at the start, nearest points
-1.6 to 3.6 times and large welds 15 times. Pecania now matches or beats Crater's GPU code on
-all of these except nearest points on a million triangles.
+1.6 to 3.6 times and large welds 15 times. Preparing 100,000 triangles or more is 7 to 8 times as fast. Pecania now matches or beats Crater's GPU code on
+these searches and welds, except for nearest points on a million triangles.
 
 | Step | Change | Helps | Evidence |
 |---|---|---|---|
@@ -20,7 +20,7 @@ all of these except nearest points on a million triangles.
 | [4](#4-stop-rays-at-the-best-hit) | Skip boxes behind the best hit | Rays | Done, measured on Metal |
 | [5](#5-search-for-the-nearest-point-with-a-stack) | Search for the nearest point with a stack | Nearest point | Done, measured on Metal. Missed its goal for a million triangles |
 | [6](#6-weld-across-workgroups) | Weld with every workgroup | Large welds | Done, measured on Metal |
-| [7](#7-build-large-trees-across-workgroups) | Build one large tree with every workgroup | Preparing large meshes | A million triangles take 547 ms today |
+| [7](#7-build-large-trees-across-workgroups) | Build one large tree with every workgroup | Preparing large meshes | Done, measured on Metal |
 | [8](#8-simplify-one-large-mesh-in-patches) | Simplify one large mesh in patches | Large simplifications | 3 to 17 times slower than Crater today |
 | [9](#9-build-better-trees) | Build better trees | Every search | Simulated |
 | [10](#10-smaller-gains) | Share lanes, shrink results, skip a copy | Small batches, readback | Crater's measurements |
@@ -77,8 +77,8 @@ alternating order. The bunny has 900 triangles, in the order of its file. Search
 | Weld 299,568 vertices | 18.4 | 18.4 | **1.25** | 1.35 |
 | Prepare 1,024 triangles, then cast 1,000 rays | 1.36 | **1.17** | | |
 | Prepare 4,900 triangles | 3.06 | **1.91** | | |
-| Prepare 99,856 triangles | 51.2 | **44.8** | | |
-| Prepare 1,000,000 triangles | 537 | **547** | | |
+| Prepare 99,856 triangles | 51.2 | 45.2 | **7.4** | |
+| Prepare 1,000,000 triangles | 537 | 549 | **65** | |
 | One Boolean, 900 and 1,250 triangles | 4.97 | **4.37** | | 1.58 |
 
 The machine was less strictly idle for the last Boolean figure. Box overlaps have no timing
@@ -232,20 +232,29 @@ Removing duplicate triangles works the same way in Crater. Add it later if
 
 ### 7. Build large trees across workgroups
 
-Preparing a mesh uses one workgroup for each step, so a single workgroup captures a
-million triangles, sorts them and fits their tree. That takes 547 ms, or 45 ms for 99,856
-triangles. Searching the larger mesh 262,144 times takes only 152 ms.
+Preparing a mesh used one workgroup for each step, so a single workgroup sorted a
+million triangles and fitted their tree. That took longer than searching the mesh 262,144
+times, which takes 152 ms.
 
-1. Time each preparation pass at 5,000, 100,000 and 1,000,000 triangles.
-2. Capture triangles and write keys from every workgroup.
-3. Sort with Nibe's [device-wide sort](https://github.com/phayes/nibe/blob/db9e421b/docs/tutorial/sort.md), which the meshlet builder already uses.
-4. Run `bvh_build_plan` and `bvh_refit` with one lane per node. They already allow it.
+**Done on Metal.** Every workgroup now shares the sort, using Nibe's
+[device-wide sort](https://github.com/phayes/nibe/blob/db9e421b/docs/tutorial/sort.md), and the
+two steps that build the tree:
 
-On an RTX 3050, Nibe built a tree of 262,650 triangles in 2.5 ms, after 0.8 ms for boxes and
-sorting. That is the figure to aim for.
+| Triangles | One workgroup | Many workgroups |
+|---:|---:|---:|
+| 10,000 | 3.6 ms | 1.6 to 2.1 ms |
+| 20,000 | 7.4 ms | 2.2 ms |
+| 99,856 | 45 ms | 7.4 ms |
+| 1,000,000 | 549 ms | 65 ms |
 
-**Done when** the tree is identical to the single-workgroup tree, and preparing a
-million triangles takes less time than 262,144 nearest-point queries on it.
+The trees are identical, bit for bit, including after a refit. The sort borrows the node
+buffer, so the build needs no more memory. Rust switches at 8,192 triangles, for a mesh
+with at least an eighth of the batch. Smaller shares already keep the GPU busy.
+
+Still to do:
+
+1. Capture and gather triangles from every workgroup. One workgroup still does this, and it takes most of the 65 ms.
+2. Time batches with a few large meshes, and try a lower limit than 8,192. Neither limit is tuned.
 
 ### 8. Simplify one large mesh in patches
 
@@ -319,7 +328,6 @@ Each one settles a choice in the steps above.
 |---|---|---|
 | Do fewer node reads mean less time? | Time all corpus meshes and the torus, and compare with the simulated reads. On the bunny, reads fell 6.6 times for nearest points but time only 2.7. | Whether the simulation can guide step 9. |
 | Do sorted trees speed up batches of Booleans? | Time 64 Booleans before and after step 3. | How much Boolean work remains worth doing. |
-| Where does preparation time go on large meshes? | Time each pass at 5,000, 100,000 and 1,000,000 triangles. | Whether step 7 is worth doing. |
 | Would rays gain from the nearest-point changes? | Try short walks and lanes that take more rays. Rays vary less in length, so expect less. | More speed for step 4. |
 | Which patch size suits simplification? | Compare time, distance to the original and rounds needed for patches of 1,000, 4,000 and 16,000 triangles. | Patch size and goals in step 8. |
 | What explains any gap that remains? | After step 5, change one thing at a time: node size, result size, triangles per leaf. | What to try in steps 9 and 10. |

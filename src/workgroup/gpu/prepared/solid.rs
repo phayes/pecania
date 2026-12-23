@@ -84,6 +84,7 @@ impl PreparedGeometry {
     pub(super) fn pair_slots(&mut self, guard: ReportPass<crate::workgroup::PreparedReport>) {
         let capture = Arc::get_mut(&mut self.capture).expect("fresh indexed capture");
         capture.paired = true;
+        let guard = super::BuildPass::EveryMesh(guard);
         capture.surface.build.push(guard);
     }
     /// Capture or replace this snapshot, invalidating every earlier

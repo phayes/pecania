@@ -45,6 +45,9 @@ kernels! {
     Sort => spatial::sort [] prepared_sort, [W, W, W, O], row!(PreparedReport), scratch(16, 4);
     Plan => spatial::plan [] prepared_plan, [R, W, O], row!(PreparedReport), scratch(0, 0);
     Fit => spatial::fit [] prepared_fit, [R, R, W, O], row!(PreparedReport), scratch(16, 1);
+    SortDevice => spatial::sort_device [] prepared_sort_device, [W, W, W, W], Device(64), radix_sort(0, 4);
+    PlanDevice => spatial::plan_device [] prepared_plan_device, [R, W, R], Device(16), scratch(0, 0);
+    FitDevice => spatial::fit_device [] prepared_fit_device, [R, R, W, W], Device(16), scratch(0, 0);
     Nearest => spatial::nearest [] prepared_nearest, [R, R, R, R, R, O], row!(QueryHit), scratch(16, 0);
     Raycast => spatial::raycast [] prepared_raycast, [R, R, R, R, R, O], row!(RayHit), scratch(0, 0);
     Overlaps => spatial::overlaps [] prepared_overlaps, [R, R, R, R, R, W, O], row!(BoxReport), scratch(0, 0);
@@ -142,5 +145,5 @@ kernels! {
     RemeshSave => remeshing::save [] remesh_save, [W, W, W, R, W, R, W, O], words::<15>(), scratch(0, 0);
     RemeshFinish => remeshing::finish [mesh_read_only] remesh_finish, [R, R, R, R, W, O], row!(RemeshingReport), scratch(0, 1);
 
-    SortIndices => parallel::device_sort [] sort_indices, [R, W, W], Device(48), radix_sort();
+    SortIndices => parallel::device_sort [] sort_indices, [R, W, W], Device(48), radix_sort(0, 1);
 }

@@ -62,10 +62,10 @@ const fn one_shot(fixed: u64) -> Scratch {
     }
 }
 
-const fn radix_sort() -> Scratch {
+const fn radix_sort(fixed: u64, per_lane: u32) -> Scratch {
     Scratch {
-        fixed: 0,
-        per_lane: 1,
+        fixed,
+        per_lane,
         atomic: |lanes| 16 * lanes.div_ceil(32),
     }
 }

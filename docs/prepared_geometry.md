@@ -262,6 +262,12 @@ that slot as well. Omit `.with_index()` for a scan-only snapshot.
    [refit](#refresh-after-moving-vertices). Build the plan and fit the
    bounds in separate dispatches. One fit dispatch covers every level of
    the tree. Skip empty trees.
+
+   For a large mesh, `sort_surface_step`, `plan_surface_step` and
+   `fit_surface_step` build the same tree with many workgroups. Rust uses
+   them for a mesh with room for at least 8,192 triangles and an eighth of
+   the batch. A million triangles then take 65 ms to prepare on an M1 Max
+   instead of 549.
 4. **Publish.** Check the capture stamp, epoch, output ranges and stage
    statuses. One lane per mesh publishes the descriptor. Set only the
    bits for complete capabilities. A failed recapture cannot authorize

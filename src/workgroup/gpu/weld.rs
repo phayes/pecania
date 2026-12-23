@@ -1,12 +1,13 @@
 use super::{
-    DEFAULT_LANES, DevicePass, Input, Kernel, ReportPass, ReportReadback, SetupError, input,
-    params, storage, storage_limit,
+    DEFAULT_LANES, DevicePass, Input, Kernel, ReportPass, ReportReadback, SetupError,
+    device::{grid, plan_limits},
+    input, params, storage,
 };
 use crate::workgroup::{
     WeldBy, WeldReport,
     gpu::{Runtime, binding},
 };
-use nibe_gpu::plan::{CompactOptions, CompactPlan, Dispatch, Limits};
+use nibe_gpu::plan::{CompactOptions, CompactPlan, Dispatch};
 
 /// Minimum row count for splitting a weld across workgroups.
 const DEVICE_ROWS: u32 = 1024;
@@ -133,65 +134,45 @@ impl Runtime {
     ) -> Result<DevicePass, SetupError> {
         let limits = self.0.device.limits();
         let lanes = self.0.lanes_up_to(256, &[Kernel::WeldDevice]);
-        let max_groups = limits.max_compute_workgroups_per_dimension;
         let options = CompactOptions {
-            limits: Limits {
-                max_lanes: lanes,
-                max_groups_per_dimension: max_groups,
-                max_storage_binding_bytes: storage_limit(&limits),
-            },
+            limits: plan_limits(&limits, lanes),
             ..Default::default()
         };
         let plan = CompactPlan::new(count, lanes, options).map_err(SetupError::Plan)?;
 
-        // Use a second grid dimension when the workgroups exceed the device's x limit.
-        let over = |items: u32| {
-            let groups = items.div_ceil(lanes).max(1);
-            let width = groups.min(max_groups);
-            [width, groups.div_ceil(width), 1]
+        // Match the shader's `WeldStep` layout. The 12 compaction words come
+        // first, followed by the weld action and the rule for matching vertices.
+        let record = |action: u32, step: &Dispatch| {
+            let mut words = [0u32; 16];
+            let bytes = &plan.parameters()[step.parameter_offset as usize..][..48];
+            words[..12].copy_from_slice(&bytemuck::pod_collect_to_vec(bytes));
+            words[12..14].copy_from_slice(&[action, by as u32]);
+            words
         };
+        let over = |items| grid(&limits, lanes, items);
         let last = plan.dispatches().last().expect("compaction has a dispatch");
         let mut steps = vec![
-            (CLEAR, last.parameter_offset, over(2 * count + 1)),
-            (INSERT, last.parameter_offset, over(count)),
-            (OWNERS, last.parameter_offset, over(count)),
+            (record(CLEAR, last), over(2 * count + 1)),
+            (record(INSERT, last), over(count)),
+            (record(OWNERS, last), over(count)),
         ];
         steps.extend(
             plan.dispatches()
                 .iter()
-                .map(|step| (COMPACT, step.parameter_offset, step.workgroups)),
+                .map(|step| (record(COMPACT, step), step.workgroups)),
         );
-        steps.push((FINISH, last.parameter_offset, over(count)));
-
-        // Each `WeldStep` starts with the plan's 48 bytes, then the action and match mode.
-        let record = Kernel::WeldDevice.uniform_bytes().expect("device kernel") as usize;
-        let stride = limits
-            .min_uniform_buffer_offset_alignment
-            .max(record as u32);
-        let mut parameters = vec![0u8; steps.len() * stride as usize];
-        for (bytes, &(action, offset, _)) in parameters.chunks_mut(stride as usize).zip(&steps) {
-            bytes[..48].copy_from_slice(&plan.parameters()[offset as usize..][..48]);
-            bytes[48..56].copy_from_slice(bytemuck::cast_slice(&[action, by as u32]));
-        }
-        let dispatches: Vec<_> = (0..)
-            .zip(&steps)
-            .map(|(i, &(.., workgroups))| Dispatch {
-                workgroups,
-                parameter_offset: i * stride,
-            })
-            .collect();
+        steps.push((record(FINISH, last), over(count)));
 
         let scratch = |name, bytes| Input {
             name,
             buffer: None,
             bytes,
         };
-        DevicePass::prepare(
+        DevicePass::from_records(
             &self.0,
             Kernel::WeldDevice,
             lanes,
-            &parameters,
-            &dispatches,
+            &steps,
             [
                 input("vertices", rows),
                 scratch("weld table", 8 * u64::from(count) + 4),
