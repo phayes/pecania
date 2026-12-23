@@ -4,7 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/boolean/construction.wesl)
 
-Producer reports and publication rules shared by indexed mesh consumers.
+Check whether an indexed Boolean result is ready to use.
 These records are independent of boundary selection and solid validation.
 
 ## Constants

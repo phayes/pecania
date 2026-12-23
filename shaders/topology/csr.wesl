@@ -1,3 +1,4 @@
+//! Find the range and length of a row in a compressed adjacency list.
 //! CSR ranges use half-open entry indices, independent of buffer bindings.
 public struct CsrRow {
     start: u32,

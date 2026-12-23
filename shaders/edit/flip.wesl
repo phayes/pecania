@@ -1,4 +1,5 @@
-//! A single checked pass with an application-defined rule and transfer.
+//! Flip independent edges in one pass with your own rule and attribute
+//! transfer.
 //! One group owns a validated mesh and disjoint attribute, claim and edit
 //! ranges. Check attribute bindings and strides separately. Order earlier
 //! storage writes before entry. No Nibe arena scratch. For custom rankings

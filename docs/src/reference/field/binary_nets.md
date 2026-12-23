@@ -4,9 +4,10 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/field/binary_nets.wesl)
 
-Surface Nets for an eight-bit binary field. Useful for a render proxy
-where a single vertex per mixed cell is intentional. Ambiguous cells
-can join components. Use contours for topology-checked solid extraction.
+Place a Surface Nets vertex from the eight corner bits of a cell. Useful
+for a render proxy where a single vertex per mixed cell is intentional.
+Ambiguous cells can join components. Use contours for topology-checked
+solid extraction.
 
 ## Structs
 

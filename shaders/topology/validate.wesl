@@ -1,3 +1,5 @@
+//! Check mesh connectivity for broken links, invalid vertex fans and duplicate
+//! elements.
 //! Validate one mesh with all lanes of its workgroup. Accepts arbitrary
 //! topology. The host must first establish disjoint ranges across meshes,
 //! including the claim words. No edit scratch or attributes are accessed.

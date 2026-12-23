@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/mesh/build.wesl)
 
+Build vertex, edge and face connectivity from indexed triangles.
 Group x indexes both counts and reports. Each output mesh must be empty.
 
 ## Entry points

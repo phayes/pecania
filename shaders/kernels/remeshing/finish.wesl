@@ -1,3 +1,4 @@
+//! Report the final mesh counts, triangle quality and edge lengths.
 //! One workgroup per mesh. See [uniform remeshing](../../../docs/uniform_remeshing.md) for dispatch order.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::remeshing::run::{Job, RemeshingReport, finish_remeshing, RESOURCE};

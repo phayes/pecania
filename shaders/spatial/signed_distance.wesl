@@ -1,3 +1,4 @@
+//! Measure the distance to a solid’s boundary with a negative sign inside.
 //! One lane per sample. Use the exact crossing test for sign and
 //! nearest-point projection for magnitude. No volume allocation.
 import nibe_gpu::geom::predicates::{orient2d_grid,orient3d_grid};

@@ -1,4 +1,5 @@
-//! Exact arrangement and checked materialization of one source face.
+//! Cut one triangle into pieces and compute the source weights of their
+//! corners.
 import package::boolean::arrangement::{VERTICES,PIECES};
 import package::geom::source::SourceTriangle;
 import package::spatial::prepared::FaceFeatures;

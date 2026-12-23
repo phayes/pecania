@@ -4,8 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/geom/grid.wesl)
 
-Exact local tests on a caller-chosen integer projection. Use one
-consistent grid for the mesh. Nibe's grid predicates require every
+Test orientation, containment and Delaunay legality on an integer grid. Use
+one consistent grid for the mesh. Nibe's grid predicates require every
 coordinate difference to fit a signed 32-bit integer in both directions.
 
 ## Constants

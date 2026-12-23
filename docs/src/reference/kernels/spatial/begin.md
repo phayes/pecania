@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/spatial/begin.wesl)
 
+Start a new surface snapshot and advance its version.
 One workgroup per mesh. See [prepared geometry](https://github.com/phayes/pecania/blob/master/docs/prepared_geometry.md).
 
 ## Entry points

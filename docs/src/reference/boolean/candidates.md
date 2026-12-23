@@ -4,7 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/boolean/candidates.wesl)
 
-Count, scan and publish the exact-box candidates for B in A-lane order.
+Find pairs of faces whose bounding boxes overlap across the two meshes.
+Publish B candidates in A-lane order.
 One linear workgroup per pair. Never apply the self-pair ID filter.
 
 ## Structs

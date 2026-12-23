@@ -1,7 +1,7 @@
-//! One or more contractions in a round. Require a checked descriptor,
-//! simplicial topology, and exclusive ownership through publication.
-//! The caller chooses geometry, checks features and transfers attributes.
-//! Plan and check all resources before making any changes.
+//! Collapse one or more edges and update mesh connectivity. Require a checked
+//! descriptor, simplicial topology, and exclusive ownership through
+//! publication. The caller chooses geometry, checks features and transfers
+//! attributes. Plan and check all resources before making any changes.
 import package::mesh::layout::{
     INVALID, MeshDesc, MeshWords, ClaimWords, edge_vertices, edge_faces, face_edges,
     packed_edge, packed_reversed, pack_face_edge,

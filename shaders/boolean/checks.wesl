@@ -1,5 +1,6 @@
-//! Read-only diagnostic checks on arbitrary indexed triangles. One group per
-//! slot. Incidence is by vertex ID. A descriptor never authorizes solid use.
+//! Check indexed triangles for faults such as open edges and
+//! self-intersections. These checks are read-only. Use one group per slot.
+//! Incidence is by vertex ID. A descriptor never authorizes solid use.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::bits::float::ordered::{decode_ordered_f32,encode_ordered_f32};
 import nibe_gpu::collectives::broadcast::broadcast_u32;

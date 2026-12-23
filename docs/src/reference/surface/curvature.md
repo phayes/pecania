@@ -4,9 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/surface/curvature.wesl)
 
-Cotangent weights, barycentric areas and vertex curvature on validated
-topology. One group per mesh. Supply finite positions with finite
-edge differences and use only rows covered by a matching report.
+Compute cotangent weights, vertex areas and curvature. Use validated
+topology and one group per mesh. Supply finite positions with finite edge
+differences and use only rows covered by a matching report.
 
 ## Constants
 

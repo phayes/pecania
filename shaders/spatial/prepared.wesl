@@ -1,3 +1,4 @@
+//! Find the closest point on a prepared surface.
 //! A descriptor is local to one allocation. Keep each slot together
 //! with its triangle, feature and node buffers. See [prepared geometry](../../docs/prepared_geometry.md).
 import nibe_gpu::spatial::bvh::{Bvh, BvhNode, bvh_node_count, bvh_nearest, bvh_nearest_step, bvh_nearest_accept};

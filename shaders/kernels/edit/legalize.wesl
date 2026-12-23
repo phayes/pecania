@@ -1,4 +1,5 @@
-//! Topology-only constrained Delaunay legalization in an integer projection.
+//! Flip unprotected edges toward a Delaunay triangulation on an integer grid.
+//! Only connectivity changes.
 //! The caller supplies a planar embedding and checks disjoint layout ranges.
 //! One group per mesh. A nonzero edge flag preserves that edge. This pass
 //! has no corner attributes. Use the lower-level functions for chart transfer.

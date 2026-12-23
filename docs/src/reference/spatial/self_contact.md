@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/spatial/self_contact.wesl)
 
+Find contacts between triangles of the same surface.
 Inspect the current immutable snapshot, one linear workgroup per
 mesh. Requires FEATURES and INDEX and one free scratch word per lane.
 

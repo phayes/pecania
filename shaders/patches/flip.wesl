@@ -1,3 +1,4 @@
+//! Compute the changes to a patch’s edges, faces and masks for one edge flip.
 //! An edge flip changes how two triangles connect without moving any
 //! vertices. It replaces their shared edge with the other diagonal of the
 //! four-sided region they form. For triangles `a → b → c` and `b → a → d`,

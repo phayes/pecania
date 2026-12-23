@@ -114,7 +114,9 @@ result, what happens at the edges, and who may call it.
 The [reference](src/SUMMARY.md) is generated from these comments:
 
 - `//!` at the top of the file says what the module is for. Make the first
-  sentence describe the task it does. The domain's page shows that sentence.
+  sentence name the operation and what it returns or changes. The module
+  table shows that sentence on its own. Put dispatch and caller requirements
+  after it. This applies to kernels too.
 - `///` above each public declaration and field is for callers. Start with what
   the function returns or changes. Then give the preconditions, edge-case
   results and any refusal statuses.
@@ -129,8 +131,19 @@ A collective must also document:
 
 Use short sentences and describe current behavior only.
 
-To introduce a domain in the book, write `docs/overviews/<domain>.md`. See the
-[remeshing overview](overviews/remeshing.md) for an example.
+For each shader folder, write `docs/overviews/<folder>.md`, including nested
+folders such as `docs/overviews/kernels/mesh.md`. Start with a title, define
+the subject and give a concrete example of when to use it. Mention size
+limits when they affect the choice. Link relevant terms inline to Wikipedia
+after checking the articles.
+
+Under `## Modules`, list each documented entry once in the order readers
+will need it. Write `- name` for a module and `- name — description` for a
+subfolder. The generator checks the list and turns it into a table.
+Start a new `##` section after the list for usage examples. Keep examples
+short and compile them. Write links relative to the generated page in
+`docs/src/reference/`. See [remeshing](overviews/remeshing.md) and
+[kernels](overviews/kernels.md).
 
 ## Test it
 

@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/remeshing/save.wesl)
 
+Copy the initial or accepted mesh, positions and vertex IDs to the output.
 One workgroup per mesh. See [uniform remeshing](https://github.com/phayes/pecania/blob/master/docs/uniform_remeshing.md) for dispatch order.
 
 ## Entry points

@@ -4,7 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/mesh/positions.wesl)
 
-Position fields, versioned publications and dependent vertex reports.
+Track changes to vertex positions and check whether normals are up to date.
 
 ## Constants
 

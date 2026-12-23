@@ -1,3 +1,4 @@
+//! Build the branching structure of the bounding volume hierarchy.
 //! One workgroup per mesh. See [prepared geometry](../../../docs/prepared_geometry.md).
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::spatial::prepared::PreparedDesc;

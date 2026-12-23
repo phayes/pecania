@@ -4,6 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/topology/inspection.wesl)
 
+Validate connectivity and count mesh elements, components and boundary
+loops.
 Link with `mesh_read_only`. One linear group per mesh.
 
 ## Entry points

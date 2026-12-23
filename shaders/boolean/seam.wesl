@@ -1,3 +1,5 @@
+//! Store proposed seam matches between two meshes and the results of checking
+//! them.
 //! Pair-local workspace. Source vertex v on B starts at `3*faces_a+v`.
 //! Every array shares the same stride of six slots per face capacity.
 //! Corner, vertex and face fields at a given offset have separate owners.

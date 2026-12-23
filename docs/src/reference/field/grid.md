@@ -4,7 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/field/grid.wesl)
 
-Grid layout and value contract. All strides are counts of f32 values.
+Locate grid samples and check their values against the isosurface
+threshold. All strides are counts of f32 values.
 
 ## Constants
 

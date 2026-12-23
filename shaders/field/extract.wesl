@@ -1,6 +1,6 @@
-//! Shared cell routines and the single-workgroup extractor. A crossing along a positive grid
-//! direction belongs to the node at its lower end. Compact by lane,
-//! then emit after all the owners' offsets are visible.
+//! Turn a sampled grid into indexed triangles in one workgroup. A crossing
+//! along a positive grid direction belongs to the node at its lower end.
+//! Compact by lane, then emit after all the owners' offsets are visible.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_min_u32,reduce_sum_u32};

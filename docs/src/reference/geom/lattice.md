@@ -4,7 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/geom/lattice.wesl)
 
-Point samples of a triangle projected onto a local integer lattice.
+Interpolate vertex values and compute gradients on a projected integer
+lattice.
 Set up once per face. No buffers, barriers or mesh traversal.
 
 ## Constants

@@ -1,7 +1,6 @@
-//! One step of a walk around a vertex on the packed flat mesh layout: from
-//! one edge at the vertex, across the face beside it, to the next edge at the
-//! same vertex. The vertex queries in `query` and the existing-edge check in
-//! `quad` build their walks from it. Nothing here declares a binding.
+//! Step from one edge to the next around a vertex.
+//! The vertex queries in `query` and the existing-edge check in `quad` build
+//! their walks from this step. Nothing here declares a binding.
 //!
 //! An edge at a vertex is given as a packed word in the VE format,
 //! `edge << 1 | end`, where the vertex is word `end` of the edge's EV row.

@@ -4,6 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/topology/inspection.wesl)
 
+Validate a mesh and count its elements, boundary loops and connected
+components.
 Inspect one mesh with disjoint topology, claims and vertex ranges.
 Connectivity may be untrusted. All lanes call with the same inputs,
 rules and unchanged context. Supply one workgroup ValidationState,

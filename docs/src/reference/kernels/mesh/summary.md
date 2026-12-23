@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/mesh/summary.wesl)
 
+Count vertices, edges, faces and boundary edges for each mesh.
 Compile with `mesh_read_only` on. Dispatch one workgroup per mesh.
 Check topology separately after import or untrusted writes.
 

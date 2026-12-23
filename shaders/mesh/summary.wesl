@@ -1,5 +1,6 @@
-//! One collective over a live, validated mesh. The caller owns the
-//! bindings and decides where to store the result, if anywhere.
+//! The usual choice for vertex, edge and face counts and the mesh revision.
+//! Use one workgroup per live, validated mesh. The caller owns the bindings
+//! and decides where to store the result, if anywhere.
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;

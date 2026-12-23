@@ -1,5 +1,6 @@
-//! Resolve every reported box candidate. A refusal invalidates this
-//! pair's full range. No crossing or contact result is truncated.
+//! Compute the intersection of each candidate pair of triangles. Resolve every
+//! reported box candidate. A refusal invalidates the pair's full range. No
+//! crossing or contact result is truncated.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32};

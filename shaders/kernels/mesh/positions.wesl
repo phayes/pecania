@@ -1,3 +1,4 @@
+//! Mark newly written positions as current for each mesh.
 //! Link with `mesh_read_only`. Dispatch one linear workgroup per mesh.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::mesh::positions::{VertexReport, mark_written};

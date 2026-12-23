@@ -1,4 +1,4 @@
-//! Synchronous Jacobi relaxation and area-weighted vertex normals.
+//! Smooth vertices in one step or compute area-weighted vertex normals.
 //! One workgroup per validated mesh. Use disjoint vertex allocations,
 //! immutable inputs and distinct outputs. Only read each mesh's live prefix
 //! after its matching report succeeds. All position arithmetic, sums, area

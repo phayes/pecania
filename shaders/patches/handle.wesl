@@ -1,4 +1,5 @@
-//! Mesh-relative patch/local addresses. Migration and slot reuse invalidate them.
+//! Identify vertices, edges and faces by patch and local slot.
+//! Migration and slot reuse invalidate these addresses.
 public struct VertexHandle {
     patch_id: u32,
     local_id: u32,

@@ -1,5 +1,6 @@
-//! Closest points on a bounded, immutable triangle list. Independent lane
-//! queries, no bindings or workgroup state. See [projection](../../docs/projection.md).
+//! Find the closest point on a triangle or a bounded list of triangles.
+//! Independent lane queries, no bindings or workgroup state. See
+//! [projection](../../docs/projection.md).
 import package::geom::source::{HIT, EMPTY, BAD_INPUT, LIMIT, RESOURCE, SourceTriangle, Surface};
 import package::mesh::layout::{INVALID, attribute_rows_fit};
 import package::geom::triangle_frame::point_supported;

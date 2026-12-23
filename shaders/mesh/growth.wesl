@@ -1,4 +1,5 @@
-//! Fixed-cost edits. All IDs and capacities are local to one mesh.
+//! Reserve space for edits that add fixed numbers of vertices, edges and faces.
+//! All IDs and capacities are local to one mesh.
 //! Give every potential edit one stable slot (e.g. its parent face ID).
 //! Resolve conflicts and write 0 or 1 to each slot before reservation.
 //! Afterward the same slots hold admitted ranks, or INVALID. No topology

@@ -4,8 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/edit/batch.wesl)
 
-A batch of edge flips on one mesh, driven by the caller's kernel: every
-lane of one workgroup calls these functions around the caller's own rule.
+Manage a batch of edge flips across multiple passes on one mesh.
+Every lane of one workgroup calls these functions around your own rule.
 
 ```wesl
 var<workgroup> state: FlipState;

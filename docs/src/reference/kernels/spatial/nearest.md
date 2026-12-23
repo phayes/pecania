@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/spatial/nearest.wesl)
 
+Find the closest point on the surface to each query point.
 One lane per point. See [prepared geometry](https://github.com/phayes/pecania/blob/master/docs/prepared_geometry.md).
 
 ## Entry points

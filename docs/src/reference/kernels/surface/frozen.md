@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/surface/frozen.wesl)
 
+Smooth the mesh while holding previously marked features fixed.
 Link with `mesh_read_only`. Dispatch one linear workgroup per mesh.
 
 ## Entry points

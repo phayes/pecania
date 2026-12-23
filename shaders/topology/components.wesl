@@ -1,3 +1,4 @@
+//! Label vertices by connected component and count the components.
 //! One linear workgroup per validated mesh. Labels and temporary words
 //! must be distinct arrays indexed by vertex row. Only live labels with
 //! a current report are defined. Isolated vertices label themselves.

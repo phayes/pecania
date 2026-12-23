@@ -1,4 +1,4 @@
-//! Application attributes and constraints on checked offers.
+//! Check edit constraints and map triangle corners for attribute transfer.
 //! These are value functions. The caller supplies the storage, formats,
 //! seam comparisons and lock bits. Use a checked descriptor, q.ok and
 //! arrays checked for the full capacity at the strides below.

@@ -1,4 +1,4 @@
-//! Boolean boundary selection is local once the pair has been classified.
+//! Decide which triangle pieces to keep and which to reverse for a Boolean result.
 //! All outputs refer to the exact same pair allocation.
 import package::boolean::construction::{UNION, INTERSECTION, DIFFERENCE, REVERSE_DIFFERENCE};
 import package::boolean::classification::{INSIDE,ALIGNED,OPPOSED};

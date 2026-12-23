@@ -1,3 +1,4 @@
+//! Count vertices, edges, faces and boundary edges for each mesh.
 //! Compile with `mesh_read_only` on. Dispatch one workgroup per mesh.
 //! Check topology separately after import or untrusted writes.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};

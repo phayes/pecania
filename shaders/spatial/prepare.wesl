@@ -1,3 +1,4 @@
+//! Capture mesh features and build or refit a hierarchy of bounding boxes.
 //! One linear workgroup per mesh, all lanes. Order these dispatches
 //! around capture_surface. All bound arrays are disjoint. The matching
 //! validated topology must stay fixed through gather_surface.

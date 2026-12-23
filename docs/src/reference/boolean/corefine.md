@@ -4,7 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/boolean/corefine.wesl)
 
-One face split per source triangle. Never write either input.
+Split both meshes along their intersections. Write one face split per
+source triangle. Never write either input.
 
 ## Constants
 

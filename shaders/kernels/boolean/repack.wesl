@@ -1,3 +1,4 @@
+//! Compact surviving triangles and update vertex indices after cleanup.
 //! Compact only after all edits have been agreed. The scratch rows
 //! capture the original inputs, so direct output writes cannot race.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};

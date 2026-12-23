@@ -1,3 +1,4 @@
+//! Find contacts between triangles of the same surface.
 //! Inspect the current immutable snapshot, one linear workgroup per
 //! mesh. Requires FEATURES and INDEX and one free scratch word per lane.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};

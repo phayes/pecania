@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/topology/regions.wesl)
 
+Label face regions separated by marked edges.
 Link with `mesh_read_only`. Dispatch one workgroup per mesh.
 
 ## Entry points

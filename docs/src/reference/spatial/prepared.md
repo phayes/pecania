@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/spatial/prepared.wesl)
 
+Find the closest point on a prepared surface.
 A descriptor is local to one allocation. Keep each slot together
 with its triangle, feature and node buffers. See [prepared geometry](https://github.com/phayes/pecania/blob/master/docs/prepared_geometry.md).
 

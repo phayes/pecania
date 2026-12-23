@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/remeshing/seed.wesl)
 
+Copy the starting positions and assign each vertex its original index.
 One workgroup per mesh. See [uniform remeshing](https://github.com/phayes/pecania/blob/master/docs/uniform_remeshing.md) for dispatch order.
 
 ## Entry points

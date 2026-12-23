@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/surface/normals.wesl)
 
+Compute an area-weighted normal for each vertex.
 Link with `mesh_read_only`. Dispatch one linear workgroup per mesh.
 
 ## Entry points

@@ -1,3 +1,4 @@
+//! Extract one indexed surface from a grid shared across workgroups.
 //! One immutable grid, six ordered dispatches. See [field extraction](../../../docs/field_extraction.md).
 //! All group counts are ceil(nodes/1024) except the two summary passes.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};

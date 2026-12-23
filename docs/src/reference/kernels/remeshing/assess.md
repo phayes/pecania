@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/remeshing/assess.wesl)
 
+Sample both surfaces to measure how far the trial strays from the original.
 One workgroup per mesh. See [uniform remeshing](https://github.com/phayes/pecania/blob/master/docs/uniform_remeshing.md) for dispatch order.
 
 ## Entry points

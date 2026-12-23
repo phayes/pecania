@@ -4,7 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/field/closing.wesl)
 
-Binary closing by one integer lattice ball.
+Fill small gaps in a binary grid by closing with a ball of integer radius.
 
 ## Constants
 

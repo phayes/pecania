@@ -1,4 +1,4 @@
-//! Exclusive prefix sums within a 64-lane workgroup.
+//! Compute an exclusive prefix sum and the total across 64 lanes.
 
 // Private workgroup scratch; no resource bindings or entry points.
 var<workgroup> scan_values: array<u32, 64>;

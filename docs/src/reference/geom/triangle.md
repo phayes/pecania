@@ -4,7 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/geom/triangle.wesl)
 
-Triangle centroids, areas and normals in 3D.
+Compute triangle centroids, areas and normals in 3D.
 
 ## Functions
 

@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/spatial/signed_distance.wesl)
 
+Measure the distance to a solid’s boundary with a negative sign inside.
 One lane per sample. Use the exact crossing test for sign and
 nearest-point projection for magnitude. No volume allocation.
 

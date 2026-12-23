@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/spatial/plan.wesl)
 
+Build the branching structure of the bounding volume hierarchy.
 One workgroup per mesh. See [prepared geometry](https://github.com/phayes/pecania/blob/master/docs/prepared_geometry.md).
 
 ## Entry points

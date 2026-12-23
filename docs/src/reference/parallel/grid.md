@@ -4,8 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/parallel/grid.wesl)
 
-Flat indices for 64-wide workgroups dispatched as a two-dimensional grid,
-which lets one dispatch cover more than 65,535 workgroups.
+Flatten a 2D dispatch of 64-lane workgroups into a single sequence of
+indices. This lets one dispatch cover more than 65,535 workgroups.
 
 ## Functions
 

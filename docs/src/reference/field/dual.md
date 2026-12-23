@@ -4,8 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/field/dual.wesl)
 
-Hermite plane fitting in unit-cell coordinates. The symmetric normal
-matrix is stored by columns. A zero constructor starts an empty fit.
+Fit a dual contouring vertex to planes inside a grid cell. The symmetric
+normal matrix is stored by columns. A zero constructor starts an empty fit.
 
 ## Structs
 

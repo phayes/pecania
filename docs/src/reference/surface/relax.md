@@ -4,10 +4,11 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/surface/relax.wesl)
 
-Bounded Jacobi iteration. One group per mesh, one dispatch per
-collective, with no interleaved edits or external writes. Use distinct
-buffers and keep the same mesh, goal, locks and progress slots throughout.
-See workgroup_smooth for the position field contract.
+Smooth vertex positions over several steps with a fixed or adaptive
+stopping rule. One group per mesh, one dispatch per collective, with no
+interleaved edits or external writes. Use distinct buffers and keep the
+same mesh, goal, locks and progress slots throughout. See workgroup_smooth
+for the position field contract.
 
 ## Constants
 

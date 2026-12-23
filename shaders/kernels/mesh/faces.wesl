@@ -1,3 +1,4 @@
+//! Compute the centroid, area and normal of each triangle.
 //! Compile with `mesh_read_only` on. Requires validated, disjoint meshes,
 //! immutable topology and positions, and whole buffers at offset zero.
 //! Use by_mesh (one workgroup per mesh) or by_job (one group per Job).

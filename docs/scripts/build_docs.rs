@@ -7,9 +7,11 @@
 //!
 //! To introduce a shader folder, create `docs/overviews/<folder>.md`. Start
 //! with a title and write links relative to `docs/src/reference/<folder>.md`,
-//! where the introduction will appear. The script adds a table below it.
-//! Each module's row shows the first sentence of its `//!` comment and links
-//! to its public functions. Make that sentence understandable on its own.
+//! where the introduction will appear. Add `## Modules` and a list in
+//! display order. Write `- name` for a module and `- name — description`
+//! for a subfolder. The script replaces the list with a table using the
+//! first sentence of each module's `//!` comment.
+//! Start an optional section after the table with another level-two heading.
 //!
 //! ```cargo
 //! [package]
@@ -20,7 +22,7 @@
 //! ```
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     error::Error,
     fmt::Write,
     fs,
@@ -45,7 +47,6 @@ struct Module {
     /// The opening sentence of the module's `//!` comment. Only folders
     /// with an overview require this description.
     purpose: String,
-    functions: Vec<String>,
 }
 
 fn main() -> Result<()> {
@@ -154,37 +155,53 @@ fn list(group: &str, entries: &Entries) -> Result<String> {
     Ok(page)
 }
 
-/// Append a table of modules and subfolders to the supplied introduction.
-/// Return an error if any module lacks a description for its row.
+/// Replace the overview's list with a table, checking it against the shader folder.
 fn overview(group: &str, intro: &str, entries: &Entries) -> Result<String> {
+    let file = format!("docs/overviews/{group}.md");
+    let intro = intro.replace("\r\n", "\n");
+    let (intro, order) = intro
+        .split_once("\n## Modules\n")
+        .ok_or_else(|| format!("{file}: add ## Modules and a list of modules"))?;
     let folder = group.rsplit('/').next().unwrap();
-    let path = group.replace('/', "::");
+    let (order, after) = order.split_once("\n## ").unwrap_or((order, ""));
     let mut page = format!(
-        "{HEADER}{}\n\n## Modules\n\nImport these from `pecania::{path}`.\n\n\
+        "{HEADER}{}\n\n## Modules\n\n\
          | Module | What it does |\n| --- | --- |\n",
         intro.trim()
     );
-    for (name, module) in entries {
-        let link = format!("{folder}/{name}.md");
-        write!(page, "| [`{name}`]({link}) |")?;
-        if let Some(module) = module {
-            if module.purpose.is_empty() {
+    let mut remaining: BTreeSet<_> = entries.keys().map(String::as_str).collect();
+    for line in order.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let row = line
+            .strip_prefix("- ")
+            .ok_or_else(|| format!("{file}: expected '- name', found '{line}'"))?;
+        let (name, description) = row.split_once(" — ").unwrap_or((row, ""));
+        let module = entries
+            .get(name)
+            .ok_or_else(|| format!("{file}: unknown module '{name}'"))?;
+        if !remaining.remove(name) {
+            return Err(format!("{file}: duplicate module '{name}'").into());
+        }
+        let purpose = match module {
+            Some(_) if !description.is_empty() => {
+                return Err(format!("{file}: describe '{name}' in its //! comment").into());
+            }
+            Some(module) if module.purpose.is_empty() => {
                 return Err(format!("shaders/{group}/{name}.wesl: add a //! description").into());
             }
-
-            // Keep the description and function links in one table cell.
-            // A line break separates the links from the description.
-            write!(page, " {}", module.purpose.replace('|', "\\|"))?;
-            let functions: Vec<_> = module
-                .functions
-                .iter()
-                .map(|function| format!("[`{function}`]({link}#{function})"))
-                .collect();
-            if !functions.is_empty() {
-                write!(page, "<br>{}", functions.join(", "))?;
+            Some(module) => module.purpose.as_str(),
+            None if description.trim().is_empty() => {
+                return Err(format!("{file}: missing description for subfolder '{name}'").into());
             }
-        }
-        writeln!(page, " |")?;
+            None => description.trim(),
+        };
+        let purpose = purpose.replace('|', r"\|");
+        writeln!(page, "| [`{name}`]({folder}/{name}.md) | {purpose} |")?;
+    }
+    if let Some(name) = remaining.first() {
+        return Err(format!("{file}: missing module '{name}'").into());
+    }
+    if !after.is_empty() {
+        writeln!(page, "\n## {}", after.trim_end())?;
     }
     Ok(page)
 }
@@ -373,7 +390,7 @@ fn expand_local_aliases(unit: &mut TranslationUnit) {
     }
 }
 
-/// Build the reference page and collect the description and function names
+/// Build the reference page and collect the description
 /// for the folder's overview. Leave the page empty if the module exposes
 /// nothing to shader authors or host applications.
 fn render(file: &str, source: &str) -> Result<Module> {
@@ -480,7 +497,6 @@ fn render(file: &str, source: &str) -> Result<Module> {
     Ok(Module {
         page: (out + &body).replace(&up, &github),
         purpose: first_sentence(&intro).replace(&up, &github),
-        functions: functions.0.into_iter().map(|item| item.name).collect(),
     })
 }
 
@@ -561,16 +577,92 @@ public fn read() -> Row {
                       public fn weld() {}\npublic fn count() {}\nfn helper() {}";
         let entries =
             BTreeMap::from([("weld".to_string(), Some(render("mesh/weld.wesl", source)?))]);
-        let page = overview("mesh", "# Mesh\n\nBuild a mesh.\n", &entries)?;
+        let page = overview(
+            "mesh",
+            "# Mesh\n\nBuild a mesh.\n\n## Modules\n\n- weld\n",
+            &entries,
+        )?;
         assert_eq!(
             page.strip_prefix(HEADER),
             Some(
-                "# Mesh\n\nBuild a mesh.\n\n## Modules\n\nImport these from `pecania::mesh`.\n\n\
+                "# Mesh\n\nBuild a mesh.\n\n## Modules\n\n\
                  | Module | What it does |\n| --- | --- |\n\
-                 | [`weld`](mesh/weld.md) | Join vertices that match.<br>\
-                 [`weld`](mesh/weld.md#weld), [`count`](mesh/weld.md#count) |\n"
+                 | [`weld`](mesh/weld.md) | Join vertices that match. |\n"
             )
         );
+        Ok(())
+    }
+
+    #[test]
+    fn overview_keeps_sections_after_the_table() -> Result<()> {
+        let entries = BTreeMap::from([("mesh".to_string(), None)]);
+        let usage = "## Usage\n\n- Step one\n\n```wesl\nfn example() {}\n```\n\n## More\n";
+        let intro = format!("# Kernels\n\n## Modules\n\n- mesh — Build meshes.\n\n{usage}");
+        let page = overview("kernels", &intro, &entries)?;
+        assert!(page.ends_with(&format!(
+            "| [`mesh`](kernels/mesh.md) | Build meshes. |\n\n{usage}"
+        )));
+        let missing = intro.replace("- mesh — Build meshes.", "");
+        assert!(
+            overview("kernels", &missing, &entries)
+                .unwrap_err()
+                .to_string()
+                .contains("missing module 'mesh'")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn subfolders_require_a_description_in_the_parent_overview() -> Result<()> {
+        let entries = BTreeMap::from([("mesh".to_string(), None)]);
+        let intro = "# Kernels\n\n## Modules\n\n- mesh";
+        let error = overview("kernels", intro, &entries).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("missing description for subfolder 'mesh'")
+        );
+        let described = format!("{intro} — Build | query");
+        let page = overview("kernels", &described, &entries)?;
+        assert!(page.contains(r"| [`mesh`](kernels/mesh.md) | Build \| query |"));
+        Ok(())
+    }
+
+    #[test]
+    fn overview_order_covers_each_entry_once() -> Result<()> {
+        let module = || {
+            Some(Module {
+                purpose: "Description.".into(),
+                ..Module::default()
+            })
+        };
+        let entries = BTreeMap::from([
+            ("build".to_string(), module()),
+            ("weld".to_string(), module()),
+        ]);
+        let render_list = |list: &str| {
+            overview(
+                "kernels",
+                &format!("# Kernels\n\n## Modules\n\n{list}"),
+                &entries,
+            )
+        };
+        let page = render_list("- weld\n- build")?;
+        assert!(page.find("kernels/weld.md").unwrap() < page.find("kernels/build.md").unwrap());
+        for (list, problem) in [
+            ("- build", "missing module 'weld'"),
+            ("- build\n- wled", "unknown module 'wled'"),
+            ("- build\n- weld\n- weld", "duplicate module 'weld'"),
+            ("build", "expected '- name'"),
+            ("- build — redundant", "describe 'build' in its //! comment"),
+        ] {
+            let error = render_list(list).unwrap_err().to_string();
+            assert!(
+                error.contains("docs/overviews/kernels.md") && error.contains(problem),
+                "{error}"
+            );
+        }
+        assert!(overview("kernels", "# Kernels", &entries).is_err());
         Ok(())
     }
 
@@ -578,7 +670,7 @@ public fn read() -> Row {
     fn overviews_refuse_modules_without_a_description() -> Result<()> {
         let module = render("mesh/weld.wesl", "public fn weld() {}")?;
         let entries = BTreeMap::from([("weld".to_string(), Some(module))]);
-        let error = overview("mesh", "# Mesh", &entries).unwrap_err();
+        let error = overview("mesh", "# Mesh\n\n## Modules\n- weld", &entries).unwrap_err();
         assert!(error.to_string().contains("shaders/mesh/weld.wesl"));
         Ok(())
     }

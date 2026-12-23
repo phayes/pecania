@@ -1,3 +1,4 @@
+//! Initialize iterative smoothing from the current vertex positions.
 //! Link with `mesh_read_only`. Dispatch one linear workgroup per mesh.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::mesh::positions::{VertexReport, POSITIONS_READY, VERTEX_STALE_FEATURES};

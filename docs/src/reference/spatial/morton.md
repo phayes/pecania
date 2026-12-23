@@ -4,9 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/spatial/morton.wesl)
 
-Morton (Z-order) codes: interleave the bits of three grid coordinates so
-that points close in space tend to get close codes. Sorting by the code
-gives a space-filling order, useful for grouping nearby faces.
+Encode a 3D grid cell as a 30-bit Morton code.
+Sorting by [Morton order](https://en.wikipedia.org/wiki/Z-order_curve)
+tends to group nearby faces together.
 
 ## Functions
 

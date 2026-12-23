@@ -1,3 +1,5 @@
+//! Even out vertex spacing and project free vertices onto the original
+//! surface.
 //! One workgroup per mesh. See [uniform remeshing](../../../docs/uniform_remeshing.md) for dispatch order.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::geom::source::SourceTriangle;

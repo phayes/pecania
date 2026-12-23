@@ -4,8 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/geom/height.wesl)
 
-Vertical interpolation error at an integer sample. Projected x and y
-use the grid predicate domain. Height may use the full signed i32 range.
+Measure the vertical error of an interpolated height at an integer sample.
+Projected x and y use the grid predicate domain. Height may use the full
+signed i32 range.
 
 ## Constants
 

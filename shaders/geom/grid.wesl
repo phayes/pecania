@@ -1,5 +1,5 @@
-//! Exact local tests on a caller-chosen integer projection. Use one
-//! consistent grid for the mesh. Nibe's grid predicates require every
+//! Test orientation, containment and Delaunay legality on an integer grid. Use
+//! one consistent grid for the mesh. Nibe's grid predicates require every
 //! coordinate difference to fit a signed 32-bit integer in both directions.
 import nibe_gpu::geom::predicates::{orient2d_grid, incircle_grid};
 import nibe_gpu::math::integer::wide::{I64, sub_i64, mul_wide_i32};

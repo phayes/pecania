@@ -4,7 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/geom/intersection.wesl)
 
-Exact intersection of two independent triangles. See [cut constructions](https://github.com/phayes/pecania/blob/master/docs/cut_constructions.md).
+Find the intersection points of two independent triangles. See [cut
+constructions](https://github.com/phayes/pecania/blob/master/docs/cut_constructions.md).
 
 ## Constants
 

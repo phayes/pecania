@@ -1,3 +1,4 @@
+//! Decide whether to keep the trial mesh and whether to continue remeshing.
 //! One workgroup per mesh. See [uniform remeshing](../../../docs/uniform_remeshing.md) for dispatch order.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::remeshing::run::{Job, decide_round, ACTIVE, RESOURCE};

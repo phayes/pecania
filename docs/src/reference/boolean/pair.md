@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/boolean/pair.wesl)
 
+Check that both inputs to a Boolean operation are current and admissible.
 One ordered pair of prepared operands in a common frame.
 The owning allocation must be the same across all passes.
 

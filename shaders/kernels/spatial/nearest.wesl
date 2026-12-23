@@ -1,3 +1,4 @@
+//! Find the closest point on the surface to each query point.
 //! One lane per point. See [prepared geometry](../../../docs/prepared_geometry.md).
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::spatial::prepared::PreparedDesc;

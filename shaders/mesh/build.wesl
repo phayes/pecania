@@ -1,5 +1,6 @@
-//! Build one empty mesh from indexed triangles in one workgroup. The
-//! caller owns the buffers. Check disjoint layout ranges on the host.
+//! Build mesh connectivity from indexed triangles.
+//! Use one workgroup and an empty destination mesh. The caller owns the
+//! buffers. Check disjoint layout ranges on the host.
 //! No topology writes until all tests and the allocation scan succeed.
 import package::mesh::layout::{
     MeshWords, ClaimWords, EditWords, MeshDesc, INVALID, mesh_desc_checked, pack_face_edge,

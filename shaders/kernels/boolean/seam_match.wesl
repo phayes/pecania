@@ -1,3 +1,4 @@
+//! Find corresponding features along nearly matching seams.
 //! Only box candidates have been generated. Search their incident
 //! features for a correspondence before constructing intersections.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};

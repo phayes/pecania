@@ -1,3 +1,4 @@
+//! Count boundary loops and find the next vertex along each loop.
 //! One linear workgroup per validated mesh. Use distinct output and
 //! temporary storage with one link per vertex slot. Only live rows
 //! belonging to a successful report are defined.

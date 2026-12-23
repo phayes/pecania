@@ -1,3 +1,5 @@
+//! Store proposed edits to cut vertices and track which corners supply
+//! attributes.
 //! The original triangle soup and the classified pair stay immutable.
 //! Slot i stores both corner i's list entry and vertex i's proposal.
 //! No geometry or topology is overwritten before conflict resolution.

@@ -1,4 +1,4 @@
-//! Position fields, versioned publications and dependent vertex reports.
+//! Track changes to vertex positions and check whether normals are up to date.
 import workgroup::context::WorkgroupContext;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::reduce_sum_u32;

@@ -1,3 +1,4 @@
+//! Start a new surface snapshot and advance its version.
 //! One workgroup per mesh. See [prepared geometry](../../../docs/prepared_geometry.md).
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::spatial::prepared::PreparedDesc;

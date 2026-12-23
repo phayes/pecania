@@ -4,7 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/patches/handle.wesl)
 
-Mesh-relative patch/local addresses. Migration and slot reuse invalidate them.
+Identify vertices, edges and faces by patch and local slot.
+Migration and slot reuse invalidate these addresses.
 
 ## Structs
 

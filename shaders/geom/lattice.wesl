@@ -1,4 +1,5 @@
-//! Point samples of a triangle projected onto a local integer lattice.
+//! Interpolate vertex values and compute gradients on a projected integer
+//! lattice.
 //! Set up once per face. No buffers, barriers or mesh traversal.
 public const LATTICE_INVALID = 0u;
 public const LATTICE_DEGENERATE = 1u;

@@ -1,5 +1,6 @@
-//! Topological eligibility for contracting one edge of a validated
-//! simplicial triangle surface. Per lane, no topology writes, no barriers.
+//! Check whether an edge can contract without breaking mesh connectivity. Use
+//! a validated simplicial triangle surface. Each lane works independently
+//! without topology writes or barriers.
 //! The application must separately check geometry, constraints and
 //! attribute transfer. Recompute after any change to either endpoint star.
 import package::mesh::layout::{

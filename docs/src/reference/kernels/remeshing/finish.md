@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/remeshing/finish.wesl)
 
+Report the final mesh counts, triangle quality and edge lengths.
 One workgroup per mesh. See [uniform remeshing](https://github.com/phayes/pecania/blob/master/docs/uniform_remeshing.md) for dispatch order.
 
 ## Entry points

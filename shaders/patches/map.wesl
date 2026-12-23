@@ -1,6 +1,5 @@
-//! Maps from mesh-wide element IDs to the local slots that hold them in each
-//! patch of an editable mesh. Use them to find
-//! whether a patch already holds a copy of an element, and where.
+//! Look up and update the local slot for a mesh-wide element ID.
+//! Each editable patch has maps for finding its copies of mesh elements.
 //!
 //! Importing this module binds the maps at group 1, binding 7, as read-write
 //! storage. That leaves bindings 0-6 for `flip_pass` or your own buffers.

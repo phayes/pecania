@@ -1,4 +1,4 @@
-//! Triangle centroids, areas and normals in 3D.
+//! Compute triangle centroids, areas and normals in 3D.
 
 /// Returns the centroid of three finite `f32` positions.
 public fn triangle_centroid(a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> vec3<f32> {

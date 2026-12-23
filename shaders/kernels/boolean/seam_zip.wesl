@@ -1,4 +1,4 @@
-//! Certify a whole proposal before allowing it to bypass exact cutting.
+//! Check a proposed seam join for topology changes and unwanted contacts.
 //! All source self-pairs outside the edited set were already certified.
 //! The original cross-pair search covered all unchanged cross pairs.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};

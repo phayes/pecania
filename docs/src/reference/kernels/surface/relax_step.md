@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/surface/relax_step.wesl)
 
+Move the free vertices by one smoothing step.
 Link with `mesh_read_only`. Dispatch one linear workgroup per mesh.
 
 ## Entry points

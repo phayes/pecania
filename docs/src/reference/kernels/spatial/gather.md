@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/spatial/gather.wesl)
 
+Gather triangle features and bounding boxes for the spatial index.
 One workgroup per mesh. See [prepared geometry](https://github.com/phayes/pecania/blob/master/docs/prepared_geometry.md).
 
 ## Entry points

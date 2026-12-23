@@ -1,3 +1,4 @@
+//! Locate patch records, connectivity and ownership masks in your own buffers.
 //! A patch stores part of a mesh in a shared buffer called the arena.
 //! Within each patch, vertices, edges and faces have local slot numbers.
 //! Separate bit masks tell you which slots are active and which copies

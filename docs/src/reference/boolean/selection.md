@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/boolean/selection.wesl)
 
+Select the triangle pieces that form the boundary of a Boolean result.
 Dispatch once per output mesh. XOR has two slots for each job.
 Both workgroups make the same whole-job decision about joining.
 

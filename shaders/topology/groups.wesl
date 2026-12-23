@@ -1,3 +1,4 @@
+//! Merge connected rows into groups and update their labels.
 //! Contraction of a graph with mesh-local row IDs. All lanes initialize
 //! labels to row IDs, then clear, offer, join and compress in uniform rounds.
 //! Only offer edges between live rows. Unused rows stay isolated.

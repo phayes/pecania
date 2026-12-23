@@ -4,8 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/meshlets/decode.wesl)
 
-Restore one meshlet per lane from `encode_meshlet` in `meshlets::encode`. Damaged
-input cannot cause out-of-bounds access, but some damage goes undetected.
+Restore a meshlet's vertex list and triangles from compressed data.
+Decode one meshlet per lane from `encode_meshlet` in `meshlets::encode`.
+Damaged input cannot cause out-of-bounds access, but some damage goes undetected.
 
 ## Structs
 

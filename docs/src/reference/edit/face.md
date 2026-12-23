@@ -4,7 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/edit/face.wesl)
 
-Shared checks before admitting an insertion or an edge split.
+Check a face and collect its corners and edges before insertion or
+splitting.
 
 ## Structs
 

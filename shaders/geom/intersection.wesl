@@ -1,4 +1,5 @@
-//! Exact intersection of two independent triangles. See [cut constructions](../../docs/cut_constructions.md).
+//! Find the intersection points of two independent triangles. See [cut
+//! constructions](../../docs/cut_constructions.md).
 import nibe_gpu::geom::predicates::orient2d_grid;
 import nibe_gpu::geom::predicates::orient3d_grid;
 import nibe_gpu::math::integer::wide::{sign_i128,I128};

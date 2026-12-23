@@ -4,8 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/meshlets/layout.wesl)
 
-A meshlet is a small piece of a surface. Each triangle indexes the meshlet's own
-vertex list. Each entry in that list indexes the original mesh.
+Look up a meshlet’s vertex and triangle ranges and unpack triangle indices.
+Each triangle indexes the meshlet's own vertex list. Each entry in that
+list indexes the original mesh.
 
 ## Constants
 

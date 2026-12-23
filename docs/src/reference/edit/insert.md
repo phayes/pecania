@@ -4,10 +4,10 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/edit/insert.wesl)
 
-Strictly interior face insertion. First validate the mesh and evaluate
-every request against the same live counts. Check the local offer,
-locks and application geometry before calling reserve_growth with
-INSERT_COST. At most one request may win per face.
+Insert a vertex inside a triangle to replace it with three triangles. First
+validate the mesh and evaluate every request against the same live counts.
+Check the local offer, locks and application geometry before calling
+reserve_growth with INSERT_COST. At most one request may win per face.
 
 For each admitted rank initialize fresh rows, attributes and provenance.
 After storageBarrier(), commit the same face/rank pairs, finish updating

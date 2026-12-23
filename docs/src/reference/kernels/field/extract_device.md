@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/field/extract_device.wesl)
 
+Extract one indexed surface from a grid shared across workgroups.
 One immutable grid, six ordered dispatches. See [field extraction](https://github.com/phayes/pecania/blob/master/docs/field_extraction.md).
 All group counts are ceil(nodes/1024) except the two summary passes.
 

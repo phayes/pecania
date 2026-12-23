@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/surface/capture.wesl)
 
+Save a surface and project vertices back onto it after editing.
 Capture the original faces once, before editing. Project all free
 vertices of each mesh as a unit. One workgroup per mesh, one free
 ordinary scratch word per lane, distinct storage for every argument.

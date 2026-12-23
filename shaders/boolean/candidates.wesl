@@ -1,4 +1,5 @@
-//! Count, scan and publish the exact-box candidates for B in A-lane order.
+//! Find pairs of faces whose bounding boxes overlap across the two meshes.
+//! Publish B candidates in A-lane order.
 //! One linear workgroup per pair. Never apply the self-pair ID filter.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import package::boolean::internal::stripe::stripe;

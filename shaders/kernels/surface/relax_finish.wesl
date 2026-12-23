@@ -1,3 +1,4 @@
+//! Publish the final positions after iterative smoothing.
 //! Link with `mesh_read_only`. Dispatch one linear workgroup per mesh.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::mesh::positions::VertexReport;

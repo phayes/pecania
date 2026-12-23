@@ -1,4 +1,5 @@
-//! Publish only the actual stored, built and checked triangles.
+//! Check the extracted triangles against the mesh build and solid checks
+//! before publication.
 import package::mesh::layout::{MeshWords,mesh_desc_checked_rows,set_mesh_shrink};
 import package::mesh::build::{BuildReport,BUILD_OK};
 import package::spatial::prepared::Prepared;

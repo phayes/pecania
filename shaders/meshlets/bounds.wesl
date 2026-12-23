@@ -1,6 +1,6 @@
-//! Test whether a meshlet can be skipped before drawing it. The box and sphere enclose
-//! the meshlet. The cone bounds the directions of its triangle normals so you can
-//! reject back faces a whole meshlet at a time.
+//! Compute a meshlet’s bounding box, sphere and normal cone for culling.
+//! The box and sphere enclose the meshlet. The cone bounds the directions
+//! of its triangle normals so you can reject back faces a whole meshlet at a time.
 
 // Provenance: ported from meshopt_computeMeshletBounds in meshoptimizer's
 // src/meshletutils.cpp, MIT. See THIRD_PARTY_NOTICES.

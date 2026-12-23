@@ -1,4 +1,4 @@
-//! Immutable face records and shared query status codes.
+//! Capture a triangle’s positions and geometry for later queries.
 import package::geom::triangle_frame::{point_supported, triangle_frame};
 
 public const HIT = 1u;

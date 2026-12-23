@@ -1,3 +1,4 @@
+//! Build vertex, edge and face connectivity from indexed triangles.
 //! Group x indexes both counts and reports. Each output mesh must be empty.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::mesh::build::{BuildState, BuildReport, BUILD_INPUT, build_mesh};

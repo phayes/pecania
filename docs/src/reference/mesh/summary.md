@@ -4,8 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/mesh/summary.wesl)
 
-One collective over a live, validated mesh. The caller owns the
-bindings and decides where to store the result, if anywhere.
+The usual choice for vertex, edge and face counts and the mesh revision.
+Use one workgroup per live, validated mesh. The caller owns the bindings
+and decides where to store the result, if anywhere.
 
 ## Constants
 

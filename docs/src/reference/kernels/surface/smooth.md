@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/surface/smooth.wesl)
 
+Smooth vertex positions in a single step.
 Link with `mesh_read_only`. Dispatch one linear workgroup per mesh.
 
 ## Entry points

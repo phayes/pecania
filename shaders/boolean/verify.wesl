@@ -1,4 +1,5 @@
-//! Validate the rounded embedding before any fragment can be selected.
+//! Check connectivity and contacts between the rounded triangle pieces before
+//! selection.
 //! One lane owns each fragment and writes both its edges and its twin.
 //! With `reuse_contacts`, group 0 also needs read-only arrays of `SolidReport`,
 //! `SourceTriangle` and `FaceFeatures` at bindings 4, 5 and 6 from the same snapshot.

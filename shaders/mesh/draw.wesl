@@ -1,6 +1,6 @@
-//! Export validated triangle rows for draw_indexed_indirect. Bind the
-//! entire index and vertex buffers at offset zero. Each mesh owns its
-//! three words per face starting at 3 * face_base.
+//! Write triangle indices and return arguments for an indirect indexed draw.
+//! Use validated triangles. Bind the entire index and vertex buffers at
+//! offset zero. Each mesh owns three words per face starting at 3 * face_base.
 import package::mesh::layout::{MeshWords, MeshDesc, face_edges, packed_start};
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 

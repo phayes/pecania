@@ -4,10 +4,10 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/edit/compact.wesl)
 
-Batch counterpart to retire_rows. The caller owns disjoint temporary
-storage of two words per original live row. A single workgroup operates
-on each range, with at least WORKGROUP_SIZE free ordinary scratch words.
-No persistent data changes until the caller starts gathering rows.
+Find new row numbers after a batch of deletions. The caller owns disjoint
+temporary storage of two words per original live row. A single workgroup
+operates on each range, with at least WORKGROUP_SIZE free ordinary scratch
+words. No persistent data changes until the caller starts gathering rows.
 
 ## Structs
 

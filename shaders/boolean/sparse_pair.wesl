@@ -1,5 +1,6 @@
-//! Reusable classified boundary. Unchanged originals refer to the
-//! immutable captured geometry. Only replacement rows need a payload.
+//! Keep a classified pair for later operations without copying unchanged triangles.
+//! Unchanged originals refer to the immutable captured geometry. Only
+//! replacement rows need a payload.
 //! See [Boolean dispatch](../../docs/boolean_dispatch.md) for the arena and lifetime contract.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;

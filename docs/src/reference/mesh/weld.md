@@ -4,7 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/mesh/weld.wesl)
 
-One workgroup per disjoint range. Set first=0 for standalone buffers.
+Merge matching vertices and map each input vertex to its new index.
+Use one workgroup per disjoint range. Set first=0 for standalone buffers.
 Input and unique rows have the same 16-byte stride. IDs are range-local.
 
 ## Constants

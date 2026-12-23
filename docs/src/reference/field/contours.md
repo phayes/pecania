@@ -4,7 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/field/contours.wesl)
 
-Oriented Marching Cubes contours for a trilinear cell.
+Trace oriented Marching Cubes contours in one trilinear cell.
 Corners have bits x,y,z. Edge `4*k+i` points in positive direction k,
 with i packing the two remaining coordinates in cyclic order.
 

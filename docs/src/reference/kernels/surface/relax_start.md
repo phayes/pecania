@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/surface/relax_start.wesl)
 
+Initialize iterative smoothing from the current vertex positions.
 Link with `mesh_read_only`. Dispatch one linear workgroup per mesh.
 
 ## Entry points

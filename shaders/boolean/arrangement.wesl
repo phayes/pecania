@@ -1,4 +1,4 @@
-//! A bounded planar straight-line graph inside one original triangle.
+//! Triangulate a source triangle along cuts between known points.
 //! All vertices are given. Adding a diagonal never constructs a new point.
 //! See [corefinement](../../docs/corefinement.md) for the exact predicates and capacity.
 import package::geom::rational::{RationalPoint,compare_points,projected_turn};

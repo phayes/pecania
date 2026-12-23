@@ -1,4 +1,5 @@
-//! One face split per source triangle. Never write either input.
+//! Split both meshes along their intersections. Write one face split per
+//! source triangle. Never write either input.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 @if(!shared_boolean_scratch)

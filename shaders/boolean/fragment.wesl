@@ -1,4 +1,4 @@
-//! Split piece addresses, connectivity and geometry shared by Boolean stages.
+//! Look up a triangle piece, its corners and its bounding box after a split.
 import nibe_gpu::geom::box::Box_3d_f32;
 import package::boolean::arrangement::PIECES;
 import package::geom::source::{SourceTriangle, source_triangle, HIT};

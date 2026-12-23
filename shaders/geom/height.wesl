@@ -1,5 +1,6 @@
-//! Vertical interpolation error at an integer sample. Projected x and y
-//! use the grid predicate domain. Height may use the full signed i32 range.
+//! Measure the vertical error of an interpolated height at an integer sample.
+//! Projected x and y use the grid predicate domain. Height may use the full
+//! signed i32 range.
 import package::geom::grid::{grid_span_ok, area2_grid};
 import package::mesh::layout::INVALID;
 import nibe_gpu::math::integer::wide::{

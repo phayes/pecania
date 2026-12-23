@@ -4,12 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/mesh/quad.wesl)
 
-Edge flips on the packed flat mesh layout, one edge at a time: the two
-triangles on an edge, whether its other diagonal is already an edge, and
-the flip itself. Every function reads and writes the mesh through the
-pointer the caller passes, and declares no bindings. Linked with the
-`mesh_read_only` condition, `flip_quad` is left out and the rest only
-read.
+Inspect two triangles that share an edge and flip their common diagonal.
+The caller passes a pointer to the mesh. Nothing here declares a binding.
+With `mesh_read_only`, only the queries are available.
 
 The mesh must be valid, as `layout` defines it; check unverified input
 first. On an invalid mesh whose descriptor `mesh_desc_checked` accepted,

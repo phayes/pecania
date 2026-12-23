@@ -1,7 +1,7 @@
-//! The packed flat mesh layout: a batch of triangle meshes in one storage
-//! buffer of `u32` words, read and written through a pointer the caller
-//! passes in. Nothing here declares a binding, so a kernel may bind the
-//! buffer wherever it likes.
+//! Read and write the connections between vertices, edges and faces.
+//! A batch of meshes occupies one storage buffer of `u32` words. The caller
+//! passes a pointer to the buffer. Nothing here declares a binding, so a
+//! kernel may bind the buffer wherever it likes.
 //!
 //! The buffer starts with a header, then one descriptor per mesh, then each
 //! mesh's relations. IDs are mesh-local: vertex, edge and face `i` of a mesh

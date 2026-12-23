@@ -4,8 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/mesh/build.wesl)
 
-Build one empty mesh from indexed triangles in one workgroup. The
-caller owns the buffers. Check disjoint layout ranges on the host.
+Build mesh connectivity from indexed triangles.
+Use one workgroup and an empty destination mesh. The caller owns the
+buffers. Check disjoint layout ranges on the host.
 No topology writes until all tests and the allocation scan succeed.
 
 ## Constants

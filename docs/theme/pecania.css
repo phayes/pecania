@@ -48,3 +48,7 @@ main > h1 + ul li {
     width: 100%;
     height: auto;
 }
+
+main th {
+    text-align: left;
+}

@@ -4,7 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/boolean/boundary.wesl)
 
-Boolean boundary selection is local once the pair has been classified.
+Decide which triangle pieces to keep and which to reverse for a Boolean result.
 All outputs refer to the exact same pair allocation.
 
 ## Functions

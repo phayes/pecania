@@ -1,4 +1,5 @@
-//! Grid layout and value contract. All strides are counts of f32 values.
+//! Locate grid samples and check their values against the isosurface
+//! threshold. All strides are counts of f32 values.
 
 public const INVALID_GRID = 1u;
 public const BAD_SAMPLE = 2u;

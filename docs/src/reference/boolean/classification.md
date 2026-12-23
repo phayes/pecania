@@ -4,8 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/boolean/classification.wesl)
 
-Cache the position of each verified piece relative to the other
-operand. No operation-specific coincidence decisions in this pass.
+Classify each triangle piece as inside, outside or on the other surface.
+This pass caches the results for verified pieces and leaves coincidence
+decisions to the operation.
 
 ## Constants
 

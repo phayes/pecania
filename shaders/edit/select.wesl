@@ -1,6 +1,5 @@
-//! Selection for a batch of edge flips on one mesh: from the requested
-//! candidates, choose a set whose quads share no vertex, in rounds, with every
-//! lane of one workgroup cooperating. Scratch lives in two caller-owned
+//! Choose edge flips whose pairs of triangles share no vertices. Every lane of
+//! one workgroup cooperates in rounds. Scratch lives in two caller-owned
 //! storage buffers at the bases the mesh's descriptor gives; small shared
 //! counts live in a `FlipState` the caller declares in workgroup memory.
 //!

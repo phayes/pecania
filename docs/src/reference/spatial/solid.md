@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/spatial/solid.wesl)
 
+Check whether a prepared surface encloses a consistently oriented solid.
 Merge checks for one validated mesh, then test every face against
 the complete shell arrangement. One linear group per mesh and one
 free scratch word per lane. Read only reports from the same capture.

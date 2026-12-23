@@ -1,4 +1,4 @@
-//! Binary closing by one integer lattice ball.
+//! Fill small gaps in a binary grid by closing with a ball of integer radius.
 
 // Each transform is truncated just above the squared radius, so six
 // bounded line scans replace enumeration of the full ball at every grid node.

@@ -4,10 +4,10 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/edit/contract.wesl)
 
-One or more contractions in a round. Require a checked descriptor,
-simplicial topology, and exclusive ownership through publication.
-The caller chooses geometry, checks features and transfers attributes.
-Plan and check all resources before making any changes.
+Collapse one or more edges and update mesh connectivity. Require a checked
+descriptor, simplicial topology, and exclusive ownership through
+publication. The caller chooses geometry, checks features and transfers
+attributes. Plan and check all resources before making any changes.
 
 ## Structs
 

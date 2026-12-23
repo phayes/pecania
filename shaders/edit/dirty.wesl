@@ -1,4 +1,5 @@
-//! A reusable list of faces needing work. One workgroup owns a list.
+//! Track which faces need another visit after an edit. One workgroup owns a
+//! list.
 //! Membership is unique and order is unspecified. Use mesh-local face
 //! IDs for all decisions and output addresses, never the append position.
 //! A failed mark, invalid item or damaged count requires dirty_reset and

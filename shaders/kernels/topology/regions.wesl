@@ -1,3 +1,4 @@
+//! Label face regions separated by marked edges.
 //! Link with `mesh_read_only`. Dispatch one workgroup per mesh.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::topology::regions::{RegionReport,face_regions};

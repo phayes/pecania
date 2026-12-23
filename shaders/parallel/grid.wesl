@@ -1,5 +1,5 @@
-//! Flat indices for 64-wide workgroups dispatched as a two-dimensional grid,
-//! which lets one dispatch cover more than 65,535 workgroups.
+//! Flatten a 2D dispatch of 64-lane workgroups into a single sequence of
+//! indices. This lets one dispatch cover more than 65,535 workgroups.
 
 /// The flat index of this invocation. Pass the global_invocation_id and
 /// num_workgroups builtins. The result can exceed the item count in the last

@@ -4,9 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/simplification/qem.wesl)
 
-An exact bounded quadric cost for endpoint simplification. Store one
-quadric per cluster. Add one scalar sample per original vertex and
-one unnormalized plane per original vertex-face incidence. Merge
+Compute an exact integer quadric cost for merging a cluster at an endpoint.
+Store one quadric per cluster. Add one scalar sample per original vertex
+and one unnormalized plane per original vertex-face incidence. Merge
 clusters by addition. Do not recompute planes after coarsening.
 
 Integer xyz in [0,127], integer scalar in [0,255], scalar weight in

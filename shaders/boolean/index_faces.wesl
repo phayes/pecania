@@ -1,5 +1,5 @@
-//! Compact corner identities to dense vertex IDs, keeping source attributes
-//! per corner. Hash integer keys, never floating coordinates.
+//! Give shared corners a common vertex index while keeping attributes per
+//! corner. Hash integer keys, never floating coordinates.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import package::boolean::internal::stripe::stripe;
 import workgroup::scratch::scratch_max_missing;

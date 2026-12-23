@@ -1,3 +1,4 @@
+//! Check that vertex, edge and face records agree with one another.
 //! Link with `mesh_read_only`. Dispatch one workgroup per attempted mesh
 //! along x. Bind disjoint claim ranges and one 22-word report per group.
 //! Every attempted mesh with a slot gets a fresh result even on refusal.

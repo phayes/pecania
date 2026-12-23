@@ -4,7 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/topology/directed_edge.wesl)
 
-Binding-free connectivity helpers. Callers supply EV records themselves.
+Find the start and end vertices of an edge in either direction. Callers
+supply EV records themselves.
 Record values are independent of the caller's storage layout.
 
 ## Functions

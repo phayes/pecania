@@ -1,3 +1,4 @@
+//! Check that both halves of a symmetric difference were captured together.
 //! A reusable XOR snapshot always represents both output slots. Run
 //! after the last refit, including on recapture. One invocation per pair.
 import workgroup::context::WORKGROUP_SIZE;

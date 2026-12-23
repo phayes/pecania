@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/surface/capture.wesl)
 
+Save the original triangles for later projection or spatial queries.
 Link with `mesh_read_only`. Dispatch one linear workgroup per mesh.
 
 ## Entry points

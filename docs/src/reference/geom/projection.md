@@ -4,8 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/geom/projection.wesl)
 
-Closest points on a bounded, immutable triangle list. Independent lane
-queries, no bindings or workgroup state. See [projection](https://github.com/phayes/pecania/blob/master/docs/projection.md).
+Find the closest point on a triangle or a bounded list of triangles.
+Independent lane queries, no bindings or workgroup state. See
+[projection](https://github.com/phayes/pecania/blob/master/docs/projection.md).
 
 ## Structs
 

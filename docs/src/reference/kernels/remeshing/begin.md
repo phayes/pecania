@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/remeshing/begin.wesl)
 
+Set up vertex motion for the edited mesh against the original surface.
 One workgroup per mesh. See [uniform remeshing](https://github.com/phayes/pecania/blob/master/docs/uniform_remeshing.md) for dispatch order.
 
 ## Entry points

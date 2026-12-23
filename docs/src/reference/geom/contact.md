@@ -4,7 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/geom/contact.wesl)
 
-Exact incidence tests on the stored corners. See [triangle contact](https://github.com/phayes/pecania/blob/master/docs/triangle_contact.md).
+Classify contact between two triangles from their stored corners. See
+[triangle contact](https://github.com/phayes/pecania/blob/master/docs/triangle_contact.md).
 
 ## Constants
 

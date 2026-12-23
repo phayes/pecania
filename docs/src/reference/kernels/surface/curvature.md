@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/surface/curvature.wesl)
 
+Compute cotangent edge weights, vertex areas and curvature.
 Link with `mesh_read_only`. Dispatch one linear workgroup per mesh.
 
 ## Entry points

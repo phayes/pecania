@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/topology/csr.wesl)
 
+Find the range and length of a row in a compressed adjacency list.
 CSR ranges use half-open entry indices, independent of buffer bindings.
 
 ## Structs

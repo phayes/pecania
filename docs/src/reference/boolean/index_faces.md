@@ -4,8 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/boolean/index_faces.wesl)
 
-Compact corner identities to dense vertex IDs, keeping source attributes
-per corner. Hash integer keys, never floating coordinates.
+Give shared corners a common vertex index while keeping attributes per
+corner. Hash integer keys, never floating coordinates.
 
 ## Functions
 

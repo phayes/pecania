@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/boolean/xor_checks.wesl)
 
+Require both halves of a symmetric difference to pass the solid checks.
 Keep the actual failure witness, but retire a passing peer too.
 The preceding capture gate already checked both inputs together.
 

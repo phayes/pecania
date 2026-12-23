@@ -1,3 +1,5 @@
+//! Find the other endpoint or adjacent face of an edge and test for a
+//! boundary.
 //! Mark missing faces and vertices with `0xffffffff`.
 //! These values are sentinels, not valid indices into mesh data.
 public const INVALID_FACE: u32 = 0xffffffffu;

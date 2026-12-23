@@ -1,8 +1,7 @@
-//! Queries on one mesh of the packed flat mesh layout: walking the edges and
-//! faces around a vertex, valence, boundary tests, an edge's two triangles
-//! and a face's neighbours. Every function is per lane, with no barriers, and
-//! reads the mesh through the pointer the caller passes; none writes it, so a
-//! kernel linked with the `mesh_read_only` condition may use them all.
+//! Find neighbouring faces, walk around a vertex or follow a boundary.
+//! Every function runs per lane without barriers and only reads the mesh
+//! through the pointer the caller passes. A kernel linked with the
+//! `mesh_read_only` condition may use them all.
 //!
 //! They return indices, never geometry: a kernel fetches its own positions or
 //! other per-element values at the mesh's bases.

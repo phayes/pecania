@@ -1,7 +1,7 @@
-//! Batch counterpart to retire_rows. The caller owns disjoint temporary
-//! storage of two words per original live row. A single workgroup operates
-//! on each range, with at least WORKGROUP_SIZE free ordinary scratch words.
-//! No persistent data changes until the caller starts gathering rows.
+//! Find new row numbers after a batch of deletions. The caller owns disjoint
+//! temporary storage of two words per original live row. A single workgroup
+//! operates on each range, with at least WORKGROUP_SIZE free ordinary scratch
+//! words. No persistent data changes until the caller starts gathering rows.
 import package::mesh::layout::{EditWords, INVALID};
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;

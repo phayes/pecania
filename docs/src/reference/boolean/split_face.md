@@ -4,7 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/boolean/split_face.wesl)
 
-Exact arrangement and checked materialization of one source face.
+Cut one triangle into pieces and compute the source weights of their
+corners.
 
 ## Constants
 

@@ -4,7 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/topology/regions.wesl)
 
-Connected patches of faces with caller-supplied per-edge barriers.
+Label regions of faces separated by marked edges.
 Pass validated topology. The caller tracks edits to barriers.
 
 ## Constants

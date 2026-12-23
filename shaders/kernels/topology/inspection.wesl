@@ -1,3 +1,5 @@
+//! Validate connectivity and count mesh elements, components and boundary
+//! loops.
 //! Link with `mesh_read_only`. One linear group per mesh.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::topology::boundary::BoundaryLink;

@@ -4,7 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/remeshing/run.wesl)
 
-Adjust edge lengths toward a target you choose for each mesh.
+Coordinate edge edits and vertex motion toward a target edge length per mesh.
 
 Set a round limit for each mesh. Meshes stop independently. Save the
 starting mesh and each accepted round to the output buffers before

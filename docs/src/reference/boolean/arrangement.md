@@ -4,7 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/boolean/arrangement.wesl)
 
-A bounded planar straight-line graph inside one original triangle.
+Triangulate a source triangle along cuts between known points.
 All vertices are given. Adding a diagonal never constructs a new point.
 See [corefinement](https://github.com/phayes/pecania/blob/master/docs/corefinement.md) for the exact predicates and capacity.
 

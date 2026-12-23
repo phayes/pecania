@@ -1,3 +1,4 @@
+//! Fit bounding boxes to one level of the hierarchy.
 //! One workgroup per mesh. See [prepared geometry](../../../docs/prepared_geometry.md).
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::spatial::prepared::PreparedDesc;

@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/surface/project.wesl)
 
+Find the closest point on a saved surface for each free vertex.
 Link with `mesh_read_only`. Dispatch one linear workgroup per mesh.
 
 ## Entry points

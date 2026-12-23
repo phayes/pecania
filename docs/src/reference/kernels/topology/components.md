@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/topology/components.wesl)
 
+Label connected components of the vertex and edge graph.
 Link with `mesh_read_only`. Dispatch one linear workgroup per mesh.
 
 ## Entry points

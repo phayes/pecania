@@ -4,7 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/field/check.wesl)
 
-Publish only the actual stored, built and checked triangles.
+Check the extracted triangles against the mesh build and solid checks
+before publication.
 
 ## Functions
 

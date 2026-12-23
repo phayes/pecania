@@ -1,6 +1,6 @@
-//! Cotangent weights, barycentric areas and vertex curvature on validated
-//! topology. One group per mesh. Supply finite positions with finite
-//! edge differences and use only rows covered by a matching report.
+//! Compute cotangent weights, vertex areas and curvature. Use validated
+//! topology and one group per mesh. Supply finite positions with finite edge
+//! differences and use only rows covered by a matching report.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::geom::triangle_frame::triangle_frame;
 import nibe_gpu::collectives::reduce::reduce_sum_count_u32;

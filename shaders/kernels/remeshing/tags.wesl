@@ -1,3 +1,4 @@
+//! Copy vertex pins, protected edges and face chart IDs between meshes.
 //! One workgroup per mesh. See [uniform remeshing](../../../docs/uniform_remeshing.md) for dispatch order.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::remeshing::run::{Job, copy_constraints};

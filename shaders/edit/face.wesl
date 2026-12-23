@@ -1,4 +1,5 @@
-//! Shared checks before admitting an insertion or an edge split.
+//! Check a face and collect its corners and edges before insertion or
+//! splitting.
 import package::mesh::layout::{MeshWords, MeshDesc, face_edges, packed_edge, packed_start, packed_end};
 
 /// Face-local snapshot. outer holds the original three oriented FE words.

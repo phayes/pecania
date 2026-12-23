@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/surface/analysis.wesl)
 
+Measure face quality and mark boundary and crease vertices for smoothing.
 Analyze one validated mesh per group. Faces have one writer each,
 then vertices gather face measurements through the incident edges.
 Zero flags mean free motion. Any set bit fixes a vertex in relax_frozen.

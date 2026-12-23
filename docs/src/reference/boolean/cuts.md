@@ -4,8 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/boolean/cuts.wesl)
 
-Resolve every reported box candidate. A refusal invalidates this
-pair's full range. No crossing or contact result is truncated.
+Compute the intersection of each candidate pair of triangles. Resolve every
+reported box candidate. A refusal invalidates the pair's full range. No
+crossing or contact result is truncated.
 
 ## Constants
 

@@ -4,9 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/field/extract.wesl)
 
-Shared cell routines and the single-workgroup extractor. A crossing along a positive grid
-direction belongs to the node at its lower end. Compact by lane,
-then emit after all the owners' offsets are visible.
+Turn a sampled grid into indexed triangles in one workgroup. A crossing
+along a positive grid direction belongs to the node at its lower end.
+Compact by lane, then emit after all the owners' offsets are visible.
 
 ## Functions
 

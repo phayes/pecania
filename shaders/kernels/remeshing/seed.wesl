@@ -1,3 +1,4 @@
+//! Copy the starting positions and assign each vertex its original index.
 //! One workgroup per mesh. See [uniform remeshing](../../../docs/uniform_remeshing.md) for dispatch order.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::remeshing::run::{Job, seed_vertices};

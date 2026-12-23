@@ -4,6 +4,8 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/remeshing/relax.wesl)
 
+Even out vertex spacing and project free vertices onto the original
+surface.
 One workgroup per mesh. See [uniform remeshing](https://github.com/phayes/pecania/blob/master/docs/uniform_remeshing.md) for dispatch order.
 
 ## Entry points

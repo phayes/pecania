@@ -1,6 +1,6 @@
-//! Exact checks on f32 coordinates, done on their bit patterns so the result
-//! never depends on a device's floating-point behaviour (fused operations,
-//! flushing tiny values to zero). Load positions with `bitcast<vec3<u32>>`.
+//! Check for nonfinite positions and coincident triangle corners using f32 bit
+//! patterns. Load positions with `bitcast<vec3<u32>>` to avoid floating-point
+//! rounding or flushing tiny values to zero.
 
 /// True if none of the three coordinates is infinite or NaN.
 public fn is_finite_position(bits: vec3<u32>) -> bool {

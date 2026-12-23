@@ -4,7 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/geom/source.wesl)
 
-Immutable face records and shared query status codes.
+Capture a triangle’s positions and geometry for later queries.
 
 ## Constants
 

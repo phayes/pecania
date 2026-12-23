@@ -4,7 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/boolean/fragment.wesl)
 
-Split piece addresses, connectivity and geometry shared by Boolean stages.
+Look up a triangle piece, its corners and its bounding box after a split.
 
 ## Constants
 

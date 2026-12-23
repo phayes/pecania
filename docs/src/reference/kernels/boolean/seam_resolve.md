@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/boolean/seam_resolve.wesl)
 
+Choose between the matched seam and the result of cutting the meshes.
 The matcher has its own private refinement allocation. On rejection,
 the ordinary cutter and verifier have overwritten its proposed rows.
 Only a certified match can bypass those stages.

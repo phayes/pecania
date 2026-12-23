@@ -4,8 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/boolean/sparse_pair.wesl)
 
-Reusable classified boundary. Unchanged originals refer to the
-immutable captured geometry. Only replacement rows need a payload.
+Keep a classified pair for later operations without copying unchanged triangles.
+Unchanged originals refer to the immutable captured geometry. Only
+replacement rows need a payload.
 See [Boolean dispatch](https://github.com/phayes/pecania/blob/master/docs/boolean_dispatch.md) for the arena and lifetime contract.
 
 ## Constants

@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/spatial/fit.wesl)
 
+Fit bounding boxes to one level of the hierarchy.
 One workgroup per mesh. See [prepared geometry](https://github.com/phayes/pecania/blob/master/docs/prepared_geometry.md).
 
 ## Entry points

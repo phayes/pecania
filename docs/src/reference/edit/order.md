@@ -4,7 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/edit/order.wesl)
 
-A dense order for conflict resolution and capacity reservation.
+Sort proposed edits by key to decide priority and reserve space.
 One workgroup, four ordinary storage words per original item. The
 application chooses where the disjoint scratch segment lives.
 

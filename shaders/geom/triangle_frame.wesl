@@ -1,4 +1,5 @@
-//! A common scale and area test for cotangents and endpoint placement.
+//! Scale triangle edges and compare face orientations before and after an
+//! edit.
 //! Requires finite inputs and finite edge differences. The edge vectors
 //! are divided by unit, the area vector by unit squared. unit == 0 means
 //! the scale or the shortest relative altitude failed the test.

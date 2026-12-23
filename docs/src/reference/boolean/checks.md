@@ -4,8 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/boolean/checks.wesl)
 
-Read-only diagnostic checks on arbitrary indexed triangles. One group per
-slot. Incidence is by vertex ID. A descriptor never authorizes solid use.
+Check indexed triangles for faults such as open edges and
+self-intersections. These checks are read-only. Use one group per slot.
+Incidence is by vertex ID. A descriptor never authorizes solid use.
 
 ## Constants
 

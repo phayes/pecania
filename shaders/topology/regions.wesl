@@ -1,4 +1,4 @@
-//! Connected patches of faces with caller-supplied per-edge barriers.
+//! Label regions of faces separated by marked edges.
 //! Pass validated topology. The caller tracks edits to barriers.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;

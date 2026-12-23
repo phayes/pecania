@@ -1,3 +1,4 @@
+//! Construct a Boolean boundary from two prepared meshes in one workgroup.
 //! One workgroup, one pair. Use the fused_boolean WESL feature to
 //! bind intermediate arrays read-write throughout the caller's shader.
 //! All lanes call each function together on identical arguments.

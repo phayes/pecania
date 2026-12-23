@@ -4,7 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/spatial/overlaps.wesl)
 
-Find triangles overlapping a query box, one lane per box.
+Find faces whose bounding boxes overlap a query box. Use one lane per box.
 
 ## Entry points
 

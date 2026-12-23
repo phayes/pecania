@@ -1,5 +1,6 @@
-//! Cache the position of each verified piece relative to the other
-//! operand. No operation-specific coincidence decisions in this pass.
+//! Classify each triangle piece as inside, outside or on the other surface.
+//! This pass caches the results for verified pieces and leaves coincidence
+//! decisions to the operation.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::broadcast::broadcast_u32;

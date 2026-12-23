@@ -4,6 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/boolean/seam_match.wesl)
 
+Find corresponding features along nearly matching seams.
 Only box candidates have been generated. Search their incident
 features for a correspondence before constructing intersections.
 

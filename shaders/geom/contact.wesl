@@ -1,4 +1,5 @@
-//! Exact incidence tests on the stored corners. See [triangle contact](../../docs/triangle_contact.md).
+//! Classify contact between two triangles from their stored corners. See
+//! [triangle contact](../../docs/triangle_contact.md).
 import nibe_gpu::geom::predicates::orient2d_grid;
 // Wide Verified uses the six-point guard only for paired plane
 // signs. Every vertex or edge test checks its own four points.

@@ -4,7 +4,7 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/field/compose.wesl)
 
-Evaluate both operands at a common point. Only the combined values
+Combine two fields at the nodes of a common grid. Only the combined values
 are stored. A refusal invalidates the job before extraction.
 
 ## Constants

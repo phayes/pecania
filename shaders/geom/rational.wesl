@@ -1,4 +1,5 @@
-//! Homogeneous grid positions for direct cuts. See [cut constructions](../../docs/cut_constructions.md).
+//! Construct and compare intersection points in homogeneous grid coordinates.
+//! See [cut constructions](../../docs/cut_constructions.md).
 //! All components are in a common power-of-two frame. Only constructors
 //! from original corners and proper edge crossings satisfy these bounds.
 import nibe_gpu::math::integer::wide::{

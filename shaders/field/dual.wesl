@@ -1,5 +1,5 @@
-//! Hermite plane fitting in unit-cell coordinates. The symmetric normal
-//! matrix is stored by columns. A zero constructor starts an empty fit.
+//! Fit a dual contouring vertex to planes inside a grid cell. The symmetric
+//! normal matrix is stored by columns. A zero constructor starts an empty fit.
 import package::field::contours::{Cell,corner,low};
 
 public struct Qef {

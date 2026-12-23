@@ -1,5 +1,6 @@
-//! Independent queries on prepared surfaces. Read only immutable rows.
-//! Box queries write disjoint ranges, one fixed-size range per job.
+//! Cast rays and find faces whose bounding boxes overlap a query box. Read
+//! only immutable rows. Box queries write disjoint ranges, one fixed-size
+//! range per job.
 import nibe_gpu::geom::box::{
     Box_3d_f32, box_empty_3d_f32, box_overlaps_3d_f32, box_ray_interval_conservative_3d,
 };

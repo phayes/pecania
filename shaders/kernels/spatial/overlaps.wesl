@@ -1,4 +1,4 @@
-//! Find triangles overlapping a query box, one lane per box.
+//! Find faces whose bounding boxes overlap a query box. Use one lane per box.
 
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import package::spatial::prepared::PreparedDesc;

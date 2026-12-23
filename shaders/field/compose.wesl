@@ -1,4 +1,4 @@
-//! Evaluate both operands at a common point. Only the combined values
+//! Combine two fields at the nodes of a common grid. Only the combined values
 //! are stored. A refusal invalidates the job before extraction.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;

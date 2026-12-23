@@ -4,8 +4,9 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/spatial/query.wesl)
 
-Independent queries on prepared surfaces. Read only immutable rows.
-Box queries write disjoint ranges, one fixed-size range per job.
+Cast rays and find faces whose bounding boxes overlap a query box. Read
+only immutable rows. Box queries write disjoint ranges, one fixed-size
+range per job.
 
 ## Constants
 
