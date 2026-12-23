@@ -42,7 +42,7 @@ with 20 storage buffers per shader stage.
 
 ## Choose where the code goes
 
-Put each module in the [domain](../README.md#find-a-module) that matches its
+Put each module in the [domain](../README.md#modules) that matches its
 subject, at `shaders/<domain>/<module>.wesl`. Add to an existing module when the
 new function serves the same purpose. Avoid catch-all `utils` modules.
 

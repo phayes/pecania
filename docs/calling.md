@@ -1,6 +1,6 @@
 # WESL calling conventions
 
-Use the [domain modules](../README.md#find-a-module), such as
+Use the [domain modules](../README.md#modules), such as
 `pecania::mesh::query`, for functions that compose inside a shader and
 `pecania::kernels` for ready-made entry points. New whole-mesh operations
 use a verb and `_mesh`. Pass storage pointers explicitly and put the
