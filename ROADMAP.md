@@ -8,6 +8,17 @@
 4. **Add [shader regressions](tests/niffer).** Cover seam matching with protected attributes, successive cuts on the same mesh, mixed batches spanning submissions and rollback after a failed multi-patch edit. Check geometry and publication as well as status.
 5. **Test a second GPU backend.** Run the [shader and GPU suites](docs/contributing.md#check-your-change), including the 1, 3, 64, 128 and 256 lane variants. Record the device, compiler settings and any differences in [arithmetic](docs/numerical_contract.md) or edit results.
 
+## Faster searches and large meshes
+
+Follow the [performance plan](docs/roadmap_performance.md). It starts from a comparison
+with [Crater](https://github.com/UverseLabs/crater), which is up to five times as fast
+at searches and 14 times at large welds.
+
+Sort triangles by position before building search trees, and update Nibe for its faster
+ray and box searches. These two steps come first because they speed up every search and
+may shorten Booleans too. Then spread welding, tree building and simplification of one
+large mesh across the whole GPU.
+
 ## Optimize Boolean batches
 
 Reduce wall time per **indexed result** across a stream of independent jobs.

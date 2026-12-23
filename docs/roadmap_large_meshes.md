@@ -18,6 +18,9 @@ Give every vertex a dense position index, for a mesh of any size.
 3. Scatter the marks back to the first vertex of each run and scan them in input order. The scan gives dense indices in order of first occurrence.
 4. Gather the index of each vertex's run to fill the remap.
 
+The [performance plan](roadmap_performance.md#6-weld-across-workgroups) proposes a shared
+hash table instead, which avoids the 24 sorting passes. Try that first.
+
 Match the [workgroup weld](welding.md) for `unique`, `remap` and `source`. Merge signed zeros before comparing bits and let the first occurrence win.
 
 ## Adjacency

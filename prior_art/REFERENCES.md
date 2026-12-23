@@ -51,6 +51,13 @@ Ported code keeps the notices its licence requires.
 The revisions without a local checkout are the upstream heads on
 15 December 2026. Papers and articles are linked from the plans.
 
+## Crater
+
+- Source: https://github.com/UverseLabs/crater
+- Revision read: `0d1ff8bb104cde9a50d7bc0fb4cfb14b7dd96da3`, no local checkout
+- License: MIT
+- Role: ideas for the [performance plan](../docs/roadmap_performance.md#prior-art). No code has been copied. A port would need its notice in `THIRD_PARTY_NOTICES`.
+
 ## RXMesh
 
 - Source: https://github.com/owensgroup/RXMesh
