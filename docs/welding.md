@@ -82,9 +82,15 @@ if r.status == WELDED && ctx.index == 0u {
 }
 ```
 
-One workgroup processes the entire stream, including in Rust. Tests cover
-1,027 rows with repeated keys. Split independent meshes across groups to
-increase parallelism. Splitting a single stream changes which rows can merge.
+Here one workgroup processes the entire stream. Split independent meshes
+across groups to increase parallelism. Splitting a single stream changes
+which rows can merge.
+
+For one large stream, use [`weld_vertices_step`](../shaders/mesh/weld.wesl)
+from many workgroups. It takes several dispatches and gives the same result.
+On an M1 Max it welds 300,000 vertices about 16 times as fast. Rust switches to it
+at 1,024 rows. The [device kernel](../shaders/kernels/mesh/weld_device.wesl)
+shows the bindings.
 
 The count example assumes complete triples. Reserve one workgroup scratch
 word per lane. Supply a read-only array of vec4u input rows and separate

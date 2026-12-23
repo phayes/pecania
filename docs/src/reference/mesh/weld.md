@@ -4,9 +4,11 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/mesh/weld.wesl)
 
-Merge matching vertices and map each input vertex to its new index.
-Use one workgroup per disjoint range. Set first=0 for standalone buffers.
-Input and unique rows have the same 16-byte stride. IDs are range-local.
+Merge matching vertices in order of first appearance and map each input to its new index.
+Input and output vertices each occupy 16 bytes. Indices start at zero in each range.
+Use [`weld_vertices`] for one workgroup per disjoint range. Set `first` to zero
+for standalone buffers. Use [`weld_vertices_step`] to split one large range
+across workgroups.
 
 ## Constants
 
@@ -58,6 +60,46 @@ public const WELD_LIMIT = 4u;
 public const WELD_SCRATCH = 5u;
 ```
 
+### `WELD_CLEAR`
+
+```wesl
+public const WELD_CLEAR = 0u;
+```
+
+Clear the lookup table and the error record.
+
+### `WELD_INSERT`
+
+```wesl
+public const WELD_INSERT = 1u;
+```
+
+Group matching rows and keep the earliest row in each group.
+
+### `WELD_OWNERS`
+
+```wesl
+public const WELD_OWNERS = 2u;
+```
+
+Map each row to the first row that matches it.
+
+### `WELD_COMPACT`
+
+```wesl
+public const WELD_COMPACT = 3u;
+```
+
+Assign consecutive indices to first occurrences in input order.
+
+### `WELD_FINISH`
+
+```wesl
+public const WELD_FINISH = 4u;
+```
+
+Write the final index for each input row and the weld report.
+
 ## Structs
 
 ### `WeldReport`
@@ -70,6 +112,28 @@ public struct WeldReport {
     first_bad: u32
 }
 ```
+
+### `WeldStep`
+
+```wesl
+public struct WeldStep {
+    compact: CompactStep,
+    action: u32,
+    mode: u32,
+    padding: vec2u
+}
+```
+
+Controls one dispatch of [`weld_vertices_step`]. Keep the same mode throughout.
+
+- `compact` Use the current record from Nibe's `CompactPlan::select(count, lanes)`
+  for `WELD_COMPACT`. Use the last record for all other actions.
+
+- `action` Which step to run, from `WELD_CLEAR` through `WELD_FINISH`.
+
+- `mode` Match finite xyz coordinates (`POSITION`), include the fourth word
+  (`POSITION_TAG`), or compare all 128 bits exactly (`KEY`).
+  Both position modes treat positive and negative zero as equal.
 
 ## Functions
 
@@ -91,3 +155,40 @@ public fn weld_vertices(
 
 All lanes call together. Reserve two atomic words per input row and
 one ordinary workgroup scratch word per lane. Consume only WELDED.
+
+### `weld_vertices_step`
+
+```wesl
+public fn weld_vertices_step(
+    step: WeldStep,
+    rows: ptr<storage, array<vec4u>, read>,
+    table: ptr<storage, array<atomic<u32>>, read_write>,
+    remap: ptr<storage, array<u32>, read_write>,
+    source: ptr<storage, array<u32>, read_write>,
+    unique: ptr<storage, array<vec4u>, read_write>,
+    workspace: ptr<storage, array<u32>, read_write>,
+    reports: ptr<storage, array<WeldReport>, read_write>,
+    group: vec3u,
+    groups: vec3u,
+    ctx: WorkgroupContext,
+)
+```
+
+Merges the first `count` rows across workgroups in the same order as
+[`weld_vertices`]. Every lane calls together with the same `step`, including
+lanes without rows. Match the plan's workgroup size throughout. Compaction
+synchronizes workgroup scratch internally. Use separate dispatches in order.
+
+1. Run `WELD_CLEAR` with one lane per table word (`2 * count + 1`).
+2. Run `WELD_INSERT`, then `WELD_OWNERS`, each with one lane per row.
+3. Run `WELD_COMPACT` for every dispatch in the selection plan, in order.
+4. Run `WELD_FINISH` with one lane per row, or one workgroup for zero rows.
+
+Keep the same buffers throughout. Reserve `2 * count + 1` atomic words for
+`table`, the plan's workspace size and one ordinary scratch word per lane.
+Allow `count` entries each for `remap`, `source` and `unique`, plus one report.
+
+Use the outputs only if `reports[0].status` is `WELDED`. Each `remap` entry
+indexes `unique`, and `source` gives the first input row for each vertex.
+On failure, `first_bad` identifies the earliest nonfinite position
+(`WELD_NONFINITE`) or exhausted table search (`WELD_LIMIT`).

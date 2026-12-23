@@ -11,17 +11,9 @@ to cover multi-column sorts, scans and reductions for [Phase 4](../ROADMAP.md#ph
 
 ## Welding
 
-Give every vertex a dense position index, for a mesh of any size.
-
-1. Write one row per vertex with the bits of x, y and z as three key columns and its index as the payload.
-2. Sort the rows stably. Use all three columns in [Nibe's sort](https://github.com/phayes/nibe/blob/db9e421b/docs/tutorial/sort.md#sort-several-columns). Mark each row whose key differs from the previous one.
-3. Scatter the marks back to the first vertex of each run and scan them in input order. The scan gives dense indices in order of first occurrence.
-4. Gather the index of each vertex's run to fill the remap.
-
-The [performance plan](roadmap_performance.md#6-weld-across-workgroups) proposes a shared
-hash table instead, which avoids the 24 sorting passes. Try that first.
-
-Match the [workgroup weld](welding.md) for `unique`, `remap` and `source`. Merge signed zeros before comparing bits and let the first occurrence win.
+**Done.** [`Runtime::weld`](welding.md) gives every vertex a dense position index, for a
+mesh of any size. It uses a hash table shared by all workgroups instead of the 24 sorting
+passes first planned. See the [performance plan](roadmap_performance.md#6-weld-across-workgroups).
 
 ## Adjacency
 
@@ -57,7 +49,6 @@ One counter readback per round sizes the buffers for the next round. Everything 
 
 ## Checks
 
-- The weld across workgroups and the workgroup weld return the same three buffers on inputs small enough for both.
 - On a grid with a known number of border and interior edges, the adjacency rows match values worked out by hand.
 - Copying patches out and merging them back with no edit reproduces the input faces.
 - A closed mesh simplified per patch and merged has no border edges. A crack at a patch border fails this.
@@ -67,7 +58,6 @@ One counter readback per round sizes the buffers for the next round. Everything 
 ## Open questions
 
 - Does simplification need a ring of read-only faces around each patch? Locked border vertices do not move, so the plan assumes not. Smoothing and remeshing would need it.
-- A weld key of three full columns costs 24 radix passes, at four bits a pass. Is sorting by a hash of the position and comparing exactly within equal hashes cheaper?
 - Which moves borders most effectively, new seeds, higher weights on old borders or advancing a front a few layers at a time? A front costs one round of label passing per layer with Nibe's graph primitives.
 - How much of a patch may be border before a round stops paying? Trueform keeps at least 12,000 faces per part so the frozen border stays a small share. One workgroup mesh holds at most 21,845 faces, and a meshlet group about 1,000.
 - Do `shaders/patches/`, `shaders/parallel/`, `geom::exact`, `spatial::morton` and the unpacked records in `shaders/topology/` (`csr`, `directed_edge`, `edge`, `edge_group` and `face`) get reused, or retired with the examples that import them once this step lands?

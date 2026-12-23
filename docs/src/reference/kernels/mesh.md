@@ -3,8 +3,8 @@
 # Mesh kernels
 
 These kernels build and query [triangle meshes](../mesh.md).
-For a stream with repeated vertices, `Runtime::weld` processes one range
-and returns a remap. For indexed triangles, `TriangleBuilder::for_batch`
+For a stream with repeated vertices, `Runtime::weld` returns a remap. It
+uses `weld` for short streams and `weld_device` for long ones. For indexed triangles, `TriangleBuilder::for_batch`
 prepares one workgroup per mesh to build connectivity.
 
 `Positions::mark_written` records position changes. The indexed import
@@ -17,6 +17,7 @@ for measurements of individual triangles.
 | Module | What it does |
 | --- | --- |
 | [`weld`](mesh/weld.md) | Weld a single range of vertices. |
+| [`weld_device`](mesh/weld_device.md) | Merge matching vertices across workgroups and write the new indices and a report. |
 | [`build`](mesh/build.md) | Build vertex, edge and face connectivity from indexed triangles. |
 | [`positions`](mesh/positions.md) | Mark newly written positions as current for each mesh. |
 | [`publish_indexed`](mesh/publish_indexed.md) | Publish the result of building connectivity for a fresh indexed input. |

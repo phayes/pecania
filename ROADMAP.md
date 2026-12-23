@@ -12,11 +12,10 @@
 
 Follow the [performance plan](docs/roadmap_performance.md). It starts from a comparison
 with [Crater](https://github.com/UverseLabs/crater), which was up to five times as fast
-at searches and is still 14 times as fast at large welds.
+at searches and 14 times as fast at large welds.
 
-Search trees now group nearby triangles, which made [searches up to 5.7 times as fast](docs/roadmap_performance.md#results-of-steps-2-and-3).
-Next, stop rays at the first hit and give nearest-point searches a stack. Then spread
-welding, tree building and simplification of one large mesh across the whole GPU.
+[Most of that gap is closed](docs/roadmap_performance.md#results-so-far). Next, spread tree
+building and simplification of one large mesh across the whole GPU.
 
 ## Optimize Boolean batches
 

@@ -21,7 +21,7 @@ the contact and solid checks before `PreparedSolid::signed_distance`.
 | [`sort`](spatial/sort.md) | Group nearby triangle boxes in `sorted` for the search tree. |
 | [`plan`](spatial/plan.md) | Build the branching structure of the bounding volume hierarchy. |
 | [`fit`](spatial/fit.md) | Update the search tree's bounding boxes for queries. |
-| [`nearest`](spatial/nearest.md) | Find the closest point on the surface to each query point. |
+| [`nearest`](spatial/nearest.md) | Find the closest surface point for each job and write results in job order. |
 | [`raycast`](spatial/raycast.md) | Cast rays against a prepared surface, one lane per ray. |
 | [`overlaps`](spatial/overlaps.md) | Find faces whose bounding boxes overlap a query box. |
 | [`contacts`](spatial/contacts.md) | Check a prepared mesh for self-contact. |

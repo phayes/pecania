@@ -118,6 +118,32 @@ public struct QueryHit {
 }
 ```
 
+### `NearestSearch`
+
+```wesl
+public struct NearestSearch {
+    best: QueryHit,
+    done: bool,
+    point: vec3f,
+    limit: f32,
+    base: u32,
+    faces: u32,
+    root: u32,
+    count: u32,
+    at: u32,
+    top: u32,
+    waiting: array<u32, WAITING>,
+    bounds: array<f32, WAITING>
+}
+```
+
+Holds one nearest-point search. Call [`nearest_start`], then [`nearest_step`]
+while `done` is false. Leave all fields unchanged between calls.
+
+- `best` Read the result once `done` is true. Only `HIT` gives a point.
+
+- `done` True when the search has finished, including a miss or a rejected job.
+
 ## Functions
 
 ### `snapshot_matches`
@@ -177,6 +203,39 @@ public fn feature_mask(hit: QueryHit) -> u32
 
 Return a three-bit mask of participating corners. One bit identifies
 a vertex, two an edge, three the face interior. Zero means no hit.
+
+### `nearest_start`
+
+```wesl
+public fn nearest_start(
+    s: ptr<function, NearestSearch>,
+    surface: Prepared,
+    triangles: Surface,
+    nodes: Nodes,
+    job: PointJob,
+    indexed: bool,
+)
+```
+
+Starts a new search in `s`, replacing any previous search. Use the current
+surface epoch, point coordinates within ±2^30 and a finite, nonnegative
+`max_d2`. A point exactly at this squared distance counts as a hit.
+Set `indexed` to use a prepared index. Check `done` immediately after this
+call. Scans (`indexed = false`), empty surfaces and rejected jobs finish here.
+
+### `nearest_step`
+
+```wesl
+public fn nearest_step(
+    s: ptr<function, NearestSearch>,
+    triangles: Surface,
+    nodes: Nodes,
+)
+```
+
+Advances an unfinished search by up to four nodes and one triangle.
+Use the same unchanged triangle and node buffers as in [`nearest_start`].
+Stop when `done` is true. The smallest face ID wins a tie.
 
 ### `nearest`
 

@@ -100,6 +100,7 @@
     - [publish_indexed](reference/kernels/mesh/publish_indexed.md)
     - [summary](reference/kernels/mesh/summary.md)
     - [weld](reference/kernels/mesh/weld.md)
+    - [weld_device](reference/kernels/mesh/weld_device.md)
   - [meshlets](reference/kernels/meshlets.md)
     - [advance](reference/kernels/meshlets/advance.md)
     - [arrange](reference/kernels/meshlets/arrange.md)

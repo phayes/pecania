@@ -623,15 +623,22 @@ impl PreparedSurface {
         count: u32,
         indexed: bool,
     ) -> Result<ReportPass<R>, SetupError> {
-        let (name, stride) = match stage {
-            Stage::Nearest => ("point jobs", PointJob::BYTES),
-            Stage::Raycast => ("ray jobs", RayJob::BYTES),
+        // Give small nearest-point batches one job per lane. For larger batches,
+        // lanes share extra jobs so early finishers can pick up another point.
+        let shared = (count / 32_768).clamp(1, 4);
+        let (name, stride, per_lane) = match stage {
+            Stage::Nearest => ("point jobs", PointJob::BYTES, shared),
+            Stage::Raycast => ("ray jobs", RayJob::BYTES, 1),
             _ => unreachable!(),
         };
-        let param = params(&self.defaults.device, &[u32::from(indexed), count]);
+        let per_group = per_lane * DEFAULT_LANES;
+        let param = params(
+            &self.defaults.device,
+            &[u32::from(indexed), count, per_group],
+        );
         stage.kernel(&self.defaults)?.bind_rows(
             count,
-            u64::from(count.div_ceil(DEFAULT_LANES)),
+            u64::from(count.div_ceil(per_group)),
             [
                 input("descriptors", self.descriptors()),
                 input("triangles", self.triangles()),

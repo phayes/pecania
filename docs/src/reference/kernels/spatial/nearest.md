@@ -4,8 +4,11 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/spatial/nearest.wesl)
 
-Find the closest point on the surface to each query point.
-One lane per point. See [prepared geometry](https://github.com/phayes/pecania/blob/master/docs/prepared_geometry.md).
+Find the closest surface point for each job and write results in job order.
+Set `mode` to three words in order — use the index (1) or scan (0), total
+jobs, and jobs per workgroup. Give each job one `hits` entry. Dispatch
+enough workgroups along x to cover all jobs. Lanes take new jobs as they finish.
+See [prepared geometry](https://github.com/phayes/pecania/blob/master/docs/prepared_geometry.md).
 
 ## Entry points
 
@@ -13,7 +16,7 @@ One lane per point. See [prepared geometry](https://github.com/phayes/pecania/bl
 
 ```wesl
 @compute @workgroup_size(WORKGROUP_SIZE)
-fn prepared_nearest(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u)
+fn prepared_nearest(@builtin(workgroup_id) group: vec3u)
 ```
 
 ## Bindings
