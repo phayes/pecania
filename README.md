@@ -43,7 +43,7 @@ cargo run --release --features workgroup-gpu --example summary
 
 Before relying on results, read about [strict arithmetic on Metal](docs/numerical_contract.md) and [known driver issues](docs/known_issues.md), especially on NVIDIA.
 
-## Find a module
+## Modules
 
 | Module | Contents |
 | --- | --- |
