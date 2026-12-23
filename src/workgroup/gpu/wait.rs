@@ -1,5 +1,8 @@
 //! Submission and readback helpers for operations that allow blocking.
-use std::fmt::Display;
+use std::{fmt::Display, time::Duration};
+
+/// How long to wait before asking whether the GPU is done.
+const PAUSE: Duration = Duration::from_micros(200);
 
 /// Submits without waiting and returns the submission index or an error message.
 pub(super) fn submit(
@@ -36,16 +39,25 @@ pub(super) fn read<const N: usize>(
             _ = sender.send(result);
         });
     }
-    // Another thread may run the callbacks after polling completes here. Drop our sender so the
-    // receiver detects disconnection if the callbacks drop theirs without sending.
+    // Another thread may run the callbacks. Drop our sender so the receiver detects
+    // disconnection if the callbacks drop theirs without sending.
     drop(sender);
     let failed = |error: &dyn Display| error.to_string();
-    device
-        .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: None,
-        })
-        .map_err(|error| failed(&error))?;
+    // wgpu holds a lock while it waits. An app can't show a frame in a window during that time,
+    // so ask without waiting, again and again. Unlike `PollType::Poll`, this can't go on forever
+    // after the device is lost: wgpu panics then, as in its own waits.
+    let done = wgpu::PollType::Wait {
+        submission_index: Some(submission),
+        timeout: Some(Duration::ZERO),
+    };
+    loop {
+        match device.poll(done.clone()) {
+            Ok(_) => break,
+            Err(wgpu::PollError::Timeout) => std::thread::sleep(PAUSE),
+            Err(error) => return Err(failed(&error)),
+        }
+    }
+    // Another thread may still be running the callbacks.
     for _ in 0..N {
         let mapped = receiver.recv().map_err(|error| failed(&error))?;
         mapped.map_err(|error| failed(&error))?;
