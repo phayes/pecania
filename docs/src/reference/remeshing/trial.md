@@ -4,10 +4,17 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/remeshing/trial.wesl)
 
-One topology trial on a private copy. One workgroup per mesh. Run
-prepare_trial, then three ordered pairs of select_trial and apply_trial.
-Never expose the working copy before the caller's movement and surface
-checks. Discard it on failure. See [uniform remeshing](https://github.com/phayes/pecania/blob/master/docs/uniform_remeshing.md).
+Try one round of edge edits on a private copy of a mesh.
+
+Use one workgroup per mesh and one scratch word per lane. Initialize
+the trial with `topology_trial` in one lane. After a storage barrier,
+call `prepare_trial` in every lane. Then dispatch `select_trial` followed
+by `apply_trial` once for each edit, in order. Try a split first, then
+a collapse, then a flip. Each pair makes at most one edit.
+
+A `COMPLETE` trial still needs [motion and surface checks](https://github.com/phayes/pecania/blob/master/docs/uniform_remeshing.md#evaluate-projected-motion-in-wesl)
+before you can use the copy. Discard the entire copy if the trial or
+those checks fail. See [how to run a trial](https://github.com/phayes/pecania/blob/master/docs/uniform_remeshing.md#apply-a-topology-trial-in-wesl).
 
 ## Constants
 

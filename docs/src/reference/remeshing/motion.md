@@ -4,9 +4,18 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/remeshing/motion.wesl)
 
-Evaluate a private topology trial. Keep the post-edit positions
-unchanged through every attempt. Never read the output as accepted
-until the matching report has status ACCEPTED or STATIONARY.
+Even out vertex spacing and check that no triangle collapses or flips over.
+
+Each attempt projects unpinned vertices back onto the original surface,
+even when the step toward their neighbors is zero. Pinned vertices stay
+fixed. To check how closely the triangles follow the original surface
+between vertices, use `sampled_trial`.
+
+Use one workgroup per mesh and one scratch word per lane. Keep the
+positions from just after the edits unchanged across all attempts.
+Write new positions to a separate buffer and use them only if the
+evaluation reports `ACCEPTED` or `STATIONARY`.
+See [how to run the motion checks](https://github.com/phayes/pecania/blob/master/docs/uniform_remeshing.md#evaluate-projected-motion-in-wesl).
 
 ## Constants
 
