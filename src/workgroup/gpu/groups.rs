@@ -1,7 +1,6 @@
 //! Group nearby meshlets at one level and lock shared positions so the groups can be simplified
 //! independently without leaving gaps.
 use super::{DevicePass, Kernel, Runtime, SetupError, input, require, storage, storage_limit};
-use nibe_gpu::plan::Dispatch;
 
 // Match the window sizes and workspace layout in the partition, link and lock shaders.
 const WINDOW_MESHLETS: u32 = 512;
@@ -172,22 +171,11 @@ impl Runtime {
         steps: &[([u32; 4], u32)],
         inputs: [super::Input<'_>; N],
     ) -> Result<DevicePass, SetupError> {
-        // Put the records at the alignment that the device needs.
-        let limits = self.0.device.limits();
-        let stride = limits.min_uniform_buffer_offset_alignment.max(16);
-        let mut parameters = vec![0u8; steps.len() * stride as usize];
-        for (record, (words, _)) in parameters.chunks_mut(stride as usize).zip(steps) {
-            record[..16].copy_from_slice(bytemuck::cast_slice(words));
-        }
-        let dispatches: Vec<_> = (0..)
-            .zip(steps)
-            .filter(|(_, (_, workgroups))| *workgroups != 0)
-            .map(|(i, &(_, workgroups))| Dispatch {
-                parameter_offset: i * stride,
-                workgroups: [workgroups, 1, 1],
-            })
+        let steps: Vec<_> = steps
+            .iter()
+            .map(|&(words, workgroups)| (words, [workgroups, 1, 1]))
             .collect();
-        DevicePass::prepare(&self.0, kernel, lanes, &parameters, &dispatches, inputs)
+        DevicePass::from_records(&self.0, kernel, lanes, &steps, inputs)
     }
 }
 

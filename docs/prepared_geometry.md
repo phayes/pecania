@@ -24,6 +24,11 @@ and a nonzero capture epoch. For example, `PointJob::new(0, 1, [1., 2., 3.])`
 targets the first capture of mesh zero. Set `max_distance_squared` to
 restrict the search. A point exactly at the limit qualifies.
 
+**Put nearby points next to each other in the list** when you can. The GPU
+then reads the same parts of the tree together. In our benchmark, 262,144
+points sorted along a [Morton curve](https://en.wikipedia.org/wiki/Z-order_curve)
+took 20 to 40% less time than the same points in random order.
+
 ```rust
 use pecania::workgroup::gpu::Preparation;
 
@@ -64,6 +69,9 @@ to build the same index and let each mesh reuse its branch plan.
 Publish the updated positions and call `prepared.encode` again. The
 GPU refreshes all triangles, features, leaf boxes and internal bounds.
 The planning dispatch skips branch construction for an eligible mesh.
+A refit keeps the triangle order of the last full build. Searches slow
+down if the triangles then move far from their old neighbors. Rebuild
+with a new `prepare_surface` after a large change of shape.
 Both options reserve the same bytes and record the same dispatches.
 
 The GPU checks for a successful nonempty index with matching
@@ -112,13 +120,12 @@ direction component must have magnitude in [2⁻³⁰, 2³⁰]. Supply
 finite values, an ordered interval and a nonzero direction. Origins
 and box coordinates use the capture range of ±2³⁰.
 
-The ray walk keeps the original interval, visits all candidate leaves
-and selects a face using Nibe's triangle test. Both paths use the same
-conservative leaf box test. `RayHit::tested` counts the subsequent
-triangle tests. The picker moves the ray origin closer to distant
-faces before subtracting it from the corners. A power-of-two scale
-protects the area check on tiny faces. Compare `raycast_scan` on the
-same jobs. As with
+A ray skips boxes that start behind its best hit, with a small
+[margin for rounding](numerical_contract.md#ray-searches), so
+`raycast` and `raycast_scan` find the same hit. `RayHit::tested` counts
+the triangles each one tested. Neither lists every crossing along a ray.
+
+As with
 [sheared ray tests](https://jcgt.org/published/0002/01/05/), rounding
 near edges, interval endpoints and grazing directions can change a
 hit. At extreme distance-to-size ratios even an interior hit can
@@ -224,12 +231,12 @@ scaled area vector distinct from a physical area or a unit normal.
 
 The [preparation functions](../shaders/spatial/prepare.wesl) use a
 linear group per mesh. Call `begin_snapshot`, `capture_surface`,
-`gather_surface`, then for an index `plan_surface` and `fit_surface`
-in separate dispatches. Capture and gather each need one scratch
-word per lane. Keep all inputs unchanged throughout. Zero descriptors
-initially. Reserve disjoint item and node ranges with a common start
-offset per mesh. The last fit publishes the index. An empty tree
-needs no fit. A [query](../shaders/spatial/prepared.wesl) uses one
+`gather_surface`, then for an index `sort_surface`, `plan_surface` and
+`fit_surface` in separate dispatches. Sorting needs four scratch words
+per lane. Capture, gather and fit need one. Keep all inputs unchanged
+throughout. Zero descriptors initially. Reserve disjoint item, sorted
+item and node ranges with a common start offset per mesh. The fit
+publishes the index. An empty tree needs no fit. A [query](../shaders/spatial/prepared.wesl) uses one
 independent lane. A failed or unfinished index prevents a scan on
 that slot as well. Omit `.with_index()` for a scan-only snapshot.
 
@@ -247,11 +254,20 @@ that slot as well. Omit `.with_index()` for a scan-only snapshot.
 3. **Build.** Check the capture report and compact usable triangles
    into `BvhItem` rows in face order, keeping the original face ID as
    the leaf ID. Empty boxes violate the tree contract. Check the emitted
-   count against `capture.usable`. Build the plan and fit the bounds in
-   separate dispatches. [Refit](#refresh-after-moving-vertices) when
-   eligible. Skip empty trees. For equal keys in face order, fit level
-   zero even for a singleton and run `ceil(log2(count))` levels for
-   larger trees. Completed meshes idle through the remaining levels.
+   count against `capture.usable`. Sort the rows into a second array by
+   their position along a [Morton curve](https://en.wikipedia.org/wiki/Z-order_curve),
+   so that nearby triangles share a branch whatever their order in the
+   mesh. Equal positions keep face order. The sort can borrow the node
+   storage, which the fit then fills. Keep the unsorted rows for a
+   [refit](#refresh-after-moving-vertices). Build the plan and fit the
+   bounds in separate dispatches. One fit dispatch covers every level of
+   the tree. Skip empty trees.
+
+   For a large mesh, `sort_surface_step`, `plan_surface_step` and
+   `fit_surface_step` build the same tree with many workgroups. Rust uses
+   them for a mesh with room for at least 8,192 triangles and an eighth of
+   the batch. A million triangles then take 65 ms to prepare on an M1 Max
+   instead of 549.
 4. **Publish.** Check the capture stamp, epoch, output ranges and stage
    statuses. One lane per mesh publishes the descriptor. Set only the
    bits for complete capabilities. A failed recapture cannot authorize
@@ -278,8 +294,8 @@ sizes and device limits](boolean_dispatch.md#storage-buffers) for the
 chosen construction.
 
 For 100,000 allocated faces with one usable triangle per slot, triangles
-and nodes occupy about 12.2 MiB together. Features add 3.1 MiB. Items
-and plan add 4.6 MiB during construction. These estimates exclude
+and nodes occupy about 12.2 MiB together. Features add 3.1 MiB. Items,
+sorted items and plan add 7.6 MiB during construction. These estimates exclude
 scratch, source buffers, reports and query output. For the storage and
 query-time tradeoff, see the [snapshot layout comparison](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/prepared_benchmark.md#isolate-the-representation).
 

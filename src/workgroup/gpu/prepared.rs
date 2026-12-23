@@ -8,12 +8,14 @@ pub use cleanup::{BooleanAttributes, BooleanCleanup, BooleanEdits, CleanupReport
 mod compose;
 pub use compose::{BlendPass, ClosedFields, ClosingPass, ComposedFields, SampledFields};
 mod field;
+mod large_index;
 pub use boolean::{BooleanPass, BooleanSource, CheckedMesh, SolidPreparation};
 pub use field::{FieldOutput, FieldPass};
+use large_index::{LargeMesh, TreeBuffers, build_large_indexes};
 mod solid;
 use super::{
-    BatchLayout, DEFAULT_LANES, Defaults, GpuBatch, Input, Kernel as Stage, Pipeline, Positions,
-    ReferenceSurface, ReportPass, ReportReadback, SetupError, params, require, storage,
+    BatchLayout, DEFAULT_LANES, Defaults, DevicePass, GpuBatch, Input, Kernel as Stage, Pipeline,
+    Positions, ReferenceSurface, ReportPass, ReportReadback, SetupError, params, require, storage,
     storage_limit,
 };
 use crate::workgroup::{
@@ -157,6 +159,10 @@ impl Stage {
                 | Self::Cuts
                 | Self::Classify
                 | Self::Index
+                | Self::Gather
+                | Self::Sort
+                | Self::Plan
+                | Self::Fit
         ) {
             for width in [256, 128] {
                 if self.fits(limits, width) {
@@ -233,6 +239,9 @@ fn validation_width_respects_device_limits() {
         Stage::Cuts,
         Stage::Classify,
         Stage::Index,
+        Stage::Gather,
+        Stage::Sort,
+        Stage::Fit,
     ] {
         let mut limits = wgpu::Limits::default();
         assert_eq!(stage.lanes(&limits), 256);
@@ -272,6 +281,11 @@ fn validation_width_accounts_for_mesh_count_and_capacity() {
     );
 }
 
+/// Minimum number of reserved triangles for sharing one mesh across workgroups.
+const LARGE_FACES: u32 = 8192;
+/// A mesh must also reserve at least one eighth of the batch's triangle slots, rounded down.
+const LARGE_SHARE: u32 = 8;
+
 /// Capabilities to prepare. Plain captures support point queries by scan.
 #[derive(Clone, Copy, Debug)]
 pub struct Preparation {
@@ -291,10 +305,10 @@ pub struct PreparedStorage {
     pub descriptors: u64,
     pub features: u64,
     pub items: u64,
+    pub sorted_items: u64,
     pub branches: u64,
     pub nodes: u64,
     pub reservations: u64,
-    pub levels: u32,
 }
 
 fn node_count(leaves: u32) -> u32 {
@@ -319,7 +333,8 @@ impl Preparation {
         self
     }
 
-    /// Build an equal-key hierarchy in original face order.
+    /// Build a search tree that groups nearby triangles so queries can skip
+    /// distant regions. The mesh keeps its original face IDs.
     #[must_use]
     pub fn with_index(mut self) -> Self {
         self.indexed = true;
@@ -351,11 +366,9 @@ impl Preparation {
         let slots = u64::from(layout.sizes().rows.faces.max(1));
         let mut leaves = 0u64;
         let mut nodes = 0u64;
-        let mut levels = 0;
         for mesh in layout.meshes() {
             let n = self.capacity(mesh.face_capacity);
             if n != 0 {
-                levels = levels.max(n.max(2).ilog2() + u32::from(!n.is_power_of_two()));
                 nodes = leaves + u64::from(node_count(n));
                 leaves += u64::from(n);
             }
@@ -366,10 +379,10 @@ impl Preparation {
             descriptors: count * PreparedReport::BYTES as u64,
             features: if self.features { slots * 32 } else { 32 },
             items: leaves.max(1) * 32,
+            sorted_items: if self.indexed { leaves.max(1) * 32 } else { 0 },
             branches: if self.indexed { nodes.max(1) * 16 } else { 0 },
             nodes: nodes.max(1) * 64,
             reservations: count * 12,
-            levels,
         }
     }
 }
@@ -386,9 +399,18 @@ pub struct PreparedSurface {
     validation_lanes: u32,
     begin: ReportPass<PreparedReport>,
     gather: ReportPass<PreparedReport>,
-    build: Vec<ReportPass<PreparedReport>>,
+    build: Vec<BuildPass>,
     features: Option<wgpu::Buffer>,
     nodes: wgpu::Buffer,
+}
+
+/// One stage of building or updating the search trees in a batch.
+#[derive(Debug)]
+enum BuildPass {
+    /// Give each mesh one workgroup. Skip completed trees.
+    EveryMesh(ReportPass<PreparedReport>),
+    /// Split each selected mesh across several workgroups in separate dispatches.
+    OneMesh(DevicePass),
 }
 
 impl GpuBatch {
@@ -398,6 +420,16 @@ impl GpuBatch {
         &self,
         source: &Positions,
         options: Preparation,
+    ) -> Result<PreparedSurface, SetupError> {
+        self.prepare_surface_with(source, options, LARGE_FACES)
+    }
+
+    // Prepare a surface with a configurable minimum capacity for splitting a tree build.
+    fn prepare_surface_with(
+        &self,
+        source: &Positions,
+        options: Preparation,
+        large_faces: u32,
     ) -> Result<PreparedSurface, SetupError> {
         source.check(self)?;
         let defaults = &self.scratch.defaults;
@@ -409,6 +441,7 @@ impl GpuBatch {
             ("prepared descriptors", sizes.descriptors),
             ("prepared features", sizes.features),
             ("BVH items", sizes.items),
+            ("sorted BVH items", sizes.sorted_items),
             ("BVH branches", sizes.branches),
             ("BVH nodes", sizes.nodes),
             ("prepared reservations", sizes.reservations),
@@ -439,50 +472,87 @@ impl GpuBatch {
         if ranges.is_empty() {
             ranges.push([0; 3]);
         }
+        // Meshes of similar size can run side by side. Use extra dispatches only
+        // when one mesh accounts for a substantial share of the batch.
+        let large: Vec<_> = (0..)
+            .zip(&ranges)
+            .map(|(mesh, &[first, capacity, _])| LargeMesh {
+                mesh,
+                first,
+                capacity,
+            })
+            .filter(|m| m.capacity >= large_faces && m.capacity >= offset / LARGE_SHARE)
+            .collect();
         let ranges = params(device, ranges.as_flattened());
         let features = storage(device, "prepared features", sizes.features);
         let items = storage(device, "BVH items", sizes.items);
         let nodes = storage(device, "BVH nodes", sizes.nodes);
-        let gather = Stage::Gather.kernel(defaults)?.bind_reports(
-            layout,
-            [
-                self.topology(),
-                input("capture reports", capture.reports()),
-                input("reference triangles", capture.triangles()),
-                input("reservations", &ranges),
-                input("features", &features),
-                input("BVH items", &items),
-            ],
-            out,
-        )?;
+        let width = validation_width(max_faces, layout.meshes().len());
+        let gather = Stage::Gather
+            .validation_kernel(defaults, width)?
+            .bind_reports(
+                layout,
+                [
+                    self.topology(),
+                    input("capture reports", capture.reports()),
+                    input("reference triangles", capture.triangles()),
+                    input("reservations", &ranges),
+                    input("features", &features),
+                    input("BVH items", &items),
+                ],
+                out,
+            )?;
         let mut build = Vec::new();
         if options.indexed {
+            let sorted = storage(device, "sorted BVH items", sizes.sorted_items);
             let branches = storage(device, "BVH branches", sizes.branches);
             let items = input("BVH items", &items);
+            let sorted = input("sorted BVH items", &sorted);
             let plan = input("BVH branches", &branches);
-            build.push(
-                Stage::Plan
-                    .kernel(defaults)?
-                    .bind_reports(layout, [items, plan], out)?,
-            );
-            for level in 0..sizes.levels {
-                let param = params(device, &[level]);
-                build.push(Stage::Fit.kernel(defaults)?.bind_reports(
-                    layout,
+            let nodes = input("BVH nodes", &nodes);
+
+            // Finish the large trees first so the batch passes can skip them.
+            if !large.is_empty() {
+                let buffers = TreeBuffers {
+                    items,
+                    sorted,
+                    branches: plan,
+                    nodes,
+                    descriptors: input("prepared descriptors", begin.reports()),
+                };
+                let passes = build_large_indexes(defaults, &large, buffers)?;
+                build.extend(passes.map(BuildPass::OneMesh));
+            }
+
+            // Each remaining mesh can reuse its node rows for sorting until Fit writes the boxes.
+            if large.is_empty() || large.len() < layout.meshes().len() {
+                let (sort, divide, fit) = (Stage::Sort, Stage::Plan, Stage::Fit);
+                build.extend(
                     [
-                        items,
-                        plan,
-                        input("BVH nodes", &nodes),
-                        input("refit level", &param),
-                    ],
-                    out,
-                )?);
+                        sort.validation_kernel(defaults, width)?.bind_reports(
+                            layout,
+                            [items, nodes, sorted],
+                            out,
+                        )?,
+                        divide.validation_kernel(defaults, width)?.bind_reports(
+                            layout,
+                            [sorted, plan],
+                            out,
+                        )?,
+                        fit.validation_kernel(defaults, width)?.bind_reports(
+                            layout,
+                            [sorted, plan, nodes],
+                            out,
+                        )?,
+                    ]
+                    .map(BuildPass::EveryMesh),
+                );
             }
         }
         Ok(PreparedSurface {
             defaults: defaults.clone(),
             capture,
-            validation_lanes: validation_width(max_faces, layout.meshes().len()),
+            validation_lanes: width,
             begin,
             gather,
             build,
@@ -500,7 +570,10 @@ impl PreparedSurface {
         self.capture.encode(encoder);
         self.gather.encode(encoder);
         for stage in &self.build {
-            stage.encode(encoder);
+            match stage {
+                BuildPass::EveryMesh(pass) => pass.encode(encoder),
+                BuildPass::OneMesh(pass) => pass.encode(encoder),
+            }
         }
     }
 
@@ -609,15 +682,22 @@ impl PreparedSurface {
         count: u32,
         indexed: bool,
     ) -> Result<ReportPass<R>, SetupError> {
-        let (name, stride) = match stage {
-            Stage::Nearest => ("point jobs", PointJob::BYTES),
-            Stage::Raycast => ("ray jobs", RayJob::BYTES),
+        // Give small nearest-point batches one job per lane. For larger batches,
+        // lanes share extra jobs so early finishers can pick up another point.
+        let shared = (count / 32_768).clamp(1, 4);
+        let (name, stride, per_lane) = match stage {
+            Stage::Nearest => ("point jobs", PointJob::BYTES, shared),
+            Stage::Raycast => ("ray jobs", RayJob::BYTES, 1),
             _ => unreachable!(),
         };
-        let param = params(&self.defaults.device, &[u32::from(indexed), count]);
+        let per_group = per_lane * DEFAULT_LANES;
+        let param = params(
+            &self.defaults.device,
+            &[u32::from(indexed), count, per_group],
+        );
         stage.kernel(&self.defaults)?.bind_rows(
             count,
-            u64::from(count.div_ceil(DEFAULT_LANES)),
+            u64::from(count.div_ceil(per_group)),
             [
                 input("descriptors", self.descriptors()),
                 input("triangles", self.triangles()),

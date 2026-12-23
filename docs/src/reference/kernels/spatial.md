@@ -5,7 +5,9 @@
 These kernels prepare a snapshot and answer [spatial queries](../spatial.md).
 `GpuBatch::prepare_surface` uses one workgroup per mesh and includes the
 [surface capture](surface/capture.md) between `begin` and `gather`.
-The optional index uses `plan` and `fit`.
+The optional index uses `sort`, `plan` and `fit`. A mesh with a large share
+of the batch's triangles uses `sort_device`, `plan_device` and `fit_device`
+instead, which spread the work over many workgroups.
 
 Use `PreparedSurface::nearest`, `raycast` or `overlaps` for independent
 queries. For signed distances, `PreparedGeometry::validate_solid` prepares
@@ -18,9 +20,13 @@ the contact and solid checks before `PreparedSolid::signed_distance`.
 | --- | --- |
 | [`begin`](spatial/begin.md) | Start a new surface snapshot and advance its version. |
 | [`gather`](spatial/gather.md) | Gather triangle features and bounding boxes for the spatial index. |
+| [`sort`](spatial/sort.md) | Group nearby triangle boxes in `sorted` for the search tree. |
 | [`plan`](spatial/plan.md) | Build the branching structure of the bounding volume hierarchy. |
-| [`fit`](spatial/fit.md) | Fit bounding boxes to one level of the hierarchy. |
-| [`nearest`](spatial/nearest.md) | Find the closest point on the surface to each query point. |
+| [`fit`](spatial/fit.md) | Update the search tree's bounding boxes for queries. |
+| [`sort_device`](spatial/sort_device.md) | Sort a large mesh's triangle boxes so nearby triangles tend to be neighbors. |
+| [`plan_device`](spatial/plan_device.md) | Build the branches of a large mesh's search tree from sorted triangle boxes. |
+| [`fit_device`](spatial/fit_device.md) | Update the bounding boxes in a large mesh's search tree and mark it ready. |
+| [`nearest`](spatial/nearest.md) | Find the closest surface point for each job and write results in job order. |
 | [`raycast`](spatial/raycast.md) | Cast rays against a prepared surface, one lane per ray. |
 | [`overlaps`](spatial/overlaps.md) | Find faces whose bounding boxes overlap a query box. |
 | [`contacts`](spatial/contacts.md) | Check a prepared mesh for self-contact. |

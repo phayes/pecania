@@ -61,6 +61,26 @@ pub(super) fn pipeline_layout(
     )
 }
 
+/// Gives Nibe the device limits for storage and dispatches and caps each workgroup at `max_lanes`.
+pub(super) fn plan_limits(limits: &wgpu::Limits, max_lanes: u32) -> Limits {
+    Limits {
+        max_lanes,
+        max_groups_per_dimension: limits.max_compute_workgroups_per_dimension,
+        max_storage_binding_bytes: storage_limit(limits),
+    }
+}
+
+/// Allocates at least one lane per item, starting a new row when the grid reaches
+/// the device's width limit. Even an empty input gets one workgroup.
+pub(super) fn grid(limits: &wgpu::Limits, lanes: u32, items: u32) -> [u32; 3] {
+    let groups = items.div_ceil(lanes).max(1);
+    let width = groups.min(limits.max_compute_workgroups_per_dimension);
+    [width, groups.div_ceil(width), 1]
+}
+
+/// Pairs the `W` parameter words for one dispatch with its workgroup counts in x, y and z.
+pub(super) type Record<const W: usize> = ([u32; W], [u32; 3]);
+
 /// A reusable sequence of dispatches with fixed storage and per-step parameters.
 /// Keep all bindings available through submission. Re-encoding overwrites outputs.
 #[derive(Debug)]
@@ -144,6 +164,35 @@ impl DevicePass {
         })
     }
 
+    /// Prepares a pass that runs the records in order, skipping grids with a zero dimension.
+    /// Each record must contain the kernel's full uniform in `W` 32-bit words.
+    pub(super) fn from_records<const W: usize, const N: usize>(
+        defaults: &Defaults,
+        op: Kernel,
+        lanes: u32,
+        steps: &[Record<W>],
+        inputs: [Input<'_>; N],
+    ) -> Result<Self, SetupError> {
+        assert_eq!(Some(4 * W as u64), op.uniform_bytes());
+
+        // Align each record so the GPU can bind it separately.
+        let alignment = defaults.device.limits().min_uniform_buffer_offset_alignment;
+        let stride = (4 * W as u32).next_multiple_of(alignment);
+        let mut parameters = vec![0u8; steps.len() * stride as usize];
+        for (record, (words, _)) in parameters.chunks_mut(stride as usize).zip(steps) {
+            record[..4 * W].copy_from_slice(bytemuck::cast_slice(words));
+        }
+        let dispatches: Vec<_> = (0..)
+            .zip(steps)
+            .filter(|(_, (_, workgroups))| !workgroups.contains(&0))
+            .map(|(i, &(_, workgroups))| Dispatch {
+                parameter_offset: i * stride,
+                workgroups,
+            })
+            .collect();
+        Self::prepare(defaults, op, lanes, &parameters, &dispatches, inputs)
+    }
+
     /// Record the complete ordered plan without submission or CPU synchronization.
     pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
         if self.steps.is_empty() {
@@ -181,14 +230,11 @@ impl Runtime {
     pub fn plan_sort_indices(&self, count: u32) -> Result<IndexSortPlan, SetupError> {
         let device = &self.0.device;
         let limits = device.limits();
+        let max_lanes = limits
+            .max_compute_invocations_per_workgroup
+            .min(limits.max_compute_workgroup_size_x);
         let options = SortOptions {
-            limits: Limits {
-                max_lanes: limits
-                    .max_compute_invocations_per_workgroup
-                    .min(limits.max_compute_workgroup_size_x),
-                max_groups_per_dimension: limits.max_compute_workgroups_per_dimension,
-                max_storage_binding_bytes: storage_limit(&limits),
-            },
+            limits: plan_limits(&limits, max_lanes),
             ..Default::default()
         };
         let plan = SortPlan::new(count, super::DEFAULT_LANES, options).map_err(SetupError::Plan)?;

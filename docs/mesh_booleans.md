@@ -6,7 +6,7 @@ All geometry stays in meshes. Intersection needs positive volume.
 A valid empty result succeeds. Construction alone can return an open or self-intersecting mesh.
 Each operation on the same prepared pair reuses its cuts and labels.
 For dense cuts, [choose a wider split or a GPU retry](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_width.md).
-For large spatially ordered pairs, [adaptive verification](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_adaptive.md)
+For large pairs, [adaptive verification](https://github.com/phayes/pecania/blob/530c591e800ca2d48ffa13793ec75b6e2917f971/docs/boolean_adaptive.md)
 can reduce the cost of checking the split. These choices are independent.
 
 For a caller-owned workgroup shader, [construct and consume the mesh

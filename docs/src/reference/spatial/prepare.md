@@ -5,12 +5,71 @@
 [Source](https://github.com/phayes/pecania/blob/master/shaders/spatial/prepare.wesl)
 
 Capture mesh features and build or refit a hierarchy of bounding boxes.
-One linear workgroup per mesh, all lanes. Order these dispatches
-around capture_surface. All bound arrays are disjoint. The matching
+One linear workgroup per mesh, all lanes, except for the `_step`
+functions, which build the index of a large mesh with many.
+Order these dispatches around capture_surface. All bound arrays are disjoint. The matching
 validated topology must stay fixed through gather_surface.
 REFIT callers retain the same descriptors, items and branch plan
 across captures without external writes. Shaders can check ranges
 and revisions but cannot detect a substituted buffer.
+
+## Constants
+
+### `SORT_MEASURE`
+
+```wesl
+public const SORT_MEASURE = 0u;
+```
+
+Find one bounding box per workgroup. Assign one lane per reserved triangle.
+
+### `SORT_COMBINE`
+
+```wesl
+public const SORT_COMBINE = 1u;
+```
+
+Use one workgroup to combine the boxes into a box around the whole mesh.
+
+### `SORT_KEYS`
+
+```wesl
+public const SORT_KEYS = 2u;
+```
+
+Compute a key from each box center. Assign one lane per reserved triangle.
+
+### `SORT_INDICES`
+
+```wesl
+public const SORT_INDICES = 3u;
+```
+
+Run the next dispatch in the sort plan to order the triangle indices.
+
+### `SORT_PLACE`
+
+```wesl
+public const SORT_PLACE = 4u;
+```
+
+Copy boxes into sorted order. Assign one lane per reserved triangle.
+
+### `SORT_FINISH`
+
+```wesl
+public const SORT_FINISH = 5u;
+```
+
+Use one workgroup to record whether to build or reuse the tree structure.
+
+### `FIT_FINISH`
+
+```wesl
+public const FIT_FINISH = 64u;
+```
+
+Use one workgroup after the last level to mark the tree ready for queries.
 
 ## Structs
 
@@ -26,6 +85,42 @@ public struct Reservation {
 
 Reserve disjoint intervals across meshes. Items and nodes use the
 same offset in different arrays. Features use the original face base.
+
+### `SortSurfaceStep`
+
+```wesl
+public struct SortSurfaceStep {
+    sort: RawSortStep,
+    action: u32,
+    mesh: u32,
+    padding: vec2u
+}
+```
+
+Parameters shared by all workgroups in one [`sort_surface_step`] dispatch.
+
+- `sort` Use the matching arena sort record for each `SORT_INDICES` dispatch.
+  Use the plan's first record for every other action.
+
+- `action` Sort action to run, from `SORT_MEASURE` through `SORT_FINISH`.
+
+- `mesh` Index of the mesh in `out`.
+
+### `TreeStep`
+
+```wesl
+public struct TreeStep {
+    mesh: u32,
+    level: u32,
+    padding: vec2u
+}
+```
+
+Parameters for one [`plan_surface_step`] or [`fit_surface_step`] dispatch.
+
+- `mesh` Index of the mesh in the descriptor buffer.
+
+- `level` Level to update (0 through 63) or `FIT_FINISH`. Planning ignores this field.
 
 ## Functions
 
@@ -60,6 +155,31 @@ public fn gather_surface(
 After capture_surface. Needs one free scratch word per lane for
 counting and optional compaction. Never compact face IDs.
 
+### `sort_surface`
+
+```wesl
+public fn sort_surface(
+    m: u32,
+    items: ptr<storage, array<BvhItem>, read_write>,
+    words: EditWords,
+    sorted: ptr<storage, array<BvhItem>, read_write>,
+    out: ptr<storage, array<PreparedDesc>, read_write>,
+    ctx: WorkgroupContext,
+)
+```
+
+Writes triangle boxes to `sorted` in Morton order, which groups nearby
+boxes by position. Ties keep face order. A refit reuses the previous order.
+
+Reserve one row per usable triangle in both `items` and `sorted` at the
+mesh's reserved offset. Bind the node buffer as `words` for temporary
+storage. Sorting overwrites it. For `REFIT`, keep `items`, the descriptors
+and the branch plan unchanged between captures.
+
+Dispatch separately after [`gather_surface`]. All lanes must call in uniform
+control flow with four free scratch words per lane. Storage barriers
+separate sorting steps and follow the descriptor update.
+
 ### `plan_surface`
 
 ```wesl
@@ -72,15 +192,11 @@ public fn plan_surface(
 )
 ```
 
-The plan and every refit run as distinct dispatches. Its parent
-words and split words have different writers within the group.
-
 ### `fit_surface`
 
 ```wesl
 public fn fit_surface(
     m: u32,
-    level: u32,
     items: ptr<storage, array<BvhItem>, read>,
     plan: ptr<storage, array<BvhBranch>, read>,
     nodes: ptr<storage, array<BvhNode>, read_write>,
@@ -89,5 +205,91 @@ public fn fit_surface(
 )
 ```
 
-All keys equal. Schedule level zero even for a singleton and stop
-after ceil(log2(maximum leaf capacity)) levels. Completed meshes idle.
+Updates the tree's bounding boxes and marks the index ready for queries.
+Dispatch once after [`plan_surface`]. Bind the `sorted` output of
+[`sort_surface`] as `items`, including on a refit.
+
+All lanes must call in uniform control flow with one free scratch word
+per lane. The function uses a storage barrier after each occupied level
+and another after updating the descriptor.
+
+### `sort_surface_step`
+
+```wesl
+public fn sort_surface_step(
+    step: SortSurfaceStep,
+    items: ptr<storage, array<BvhItem>, read_write>,
+    words: EditWords,
+    sorted: ptr<storage, array<BvhItem>, read_write>,
+    out: ptr<storage, array<PreparedDesc>, read_write>,
+    group: vec3u,
+    groups: vec3u,
+    ctx: WorkgroupContext,
+)
+```
+
+Groups nearby triangle boxes in `sorted` across multiple workgroups.
+
+After [`gather_surface`], dispatch `SORT_MEASURE`, `SORT_COMBINE`, `SORT_KEYS`,
+then `SORT_INDICES` for each plan dispatch in order with its grid, then
+`SORT_PLACE` and `SORT_FINISH`. Use one workgroup for combine and finish.
+For measure, keys and place, use `ceil(capacity / WORKGROUP_SIZE)` workgroups.
+
+At the mesh's offset, reserve one row per usable triangle in both `items`
+and `sorted`. Keep the same items, descriptors and branch plan across
+captures for refits, as in [`sort_surface`].
+
+Bind the node buffer as `words`. Within this mesh's rows, use Nibe's
+ascending arena `SortPlan` for the reserved capacity. Give indices and
+32-bit keys one word each per slot. Keep both ranges, the live count at
+`count_at` and workspace disjoint. Leave six words per measurement
+workgroup immediately after the count. Use absolute word offsets.
+
+Every lane must call uniformly with the plan's workgroup size and unmodified
+builtins. Leave four scratch words per lane and `16 * ceil(WORKGROUP_SIZE / 32)`
+atomic scratch words per workgroup free. Internal barriers synchronize lanes
+within a workgroup. Separate dispatches synchronize workgroups.
+
+### `plan_surface_step`
+
+```wesl
+public fn plan_surface_step(
+    step: TreeStep,
+    items: ptr<storage, array<BvhItem>, read>,
+    plan: ptr<storage, array<BvhBranch>, read_write>,
+    descs: ptr<storage, array<PreparedDesc>, read>,
+    group: vec3u,
+    groups: vec3u,
+    ctx: WorkgroupContext,
+)
+```
+
+Builds the branches of the search tree. A refit keeps the existing branches.
+Dispatch once after [`sort_surface_step`] finishes, with at least one lane
+per reserved triangle. Bind `sorted` as `items` and reserve one `plan` row
+per tree node at the mesh's offset. No scratch or barriers are needed.
+
+### `fit_surface_step`
+
+```wesl
+public fn fit_surface_step(
+    step: TreeStep,
+    items: ptr<storage, array<BvhItem>, read>,
+    plan: ptr<storage, array<BvhBranch>, read>,
+    nodes: ptr<storage, array<BvhNode>, read_write>,
+    out: ptr<storage, array<PreparedDesc>, read_write>,
+    group: vec3u,
+    groups: vec3u,
+    ctx: WorkgroupContext,
+)
+```
+
+Updates one level of bounding boxes so queries can skip distant branches.
+After [`plan_surface_step`], dispatch levels 0 through 63 in order, with at
+least one lane per reserved triangle. Then dispatch `FIT_FINISH` once with
+one workgroup. For capacity `n >= 2`, you may skip levels from
+`ceil(log2(n))` through 31. A single triangle needs level 0.
+
+Bind `sorted` from [`sort_surface_step`] as `items` even on a refit. Use the
+same branch plan and reserve one `nodes` row per tree node at the mesh's
+offset. Separate dispatches order the levels. No scratch is needed.

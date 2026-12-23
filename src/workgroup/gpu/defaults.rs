@@ -8,10 +8,10 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
-/// Most mesh operations use 64 lanes per workgroup. Publication uses one lane.
-/// Devices that support larger workgroups can use 128 or 256 lanes for
-/// self-contact checks, solid orientation, Boolean split verification,
-/// simplification and meshlet construction.
+/// Default number of lanes (GPU threads) per workgroup. Publication uses one lane.
+/// On supported devices, index construction, self-contact checks, solid orientation,
+/// Boolean split verification, simplification and meshlet construction can use
+/// 128 or 256 lanes.
 pub const DEFAULT_LANES: u32 = 64;
 
 type PipelineCell = Arc<OnceLock<Result<Pipeline, SetupError>>>;
@@ -87,10 +87,10 @@ impl Runtime {
         Self::configured(device, false)
     }
 
-    /// Opt into adaptive fragment verification for prepared Booleans.
-    /// The GPU can use both source BVHs on large, spatially ordered
-    /// inputs. It keeps the ordinary admission rules and may scan
-    /// instead. The extra cost probe can slow down scattered meshes.
+    /// Let the GPU choose how to verify triangle fragments in prepared Booleans.
+    /// For large inputs it can search both meshes' trees or scan all faces.
+    /// The same input limits apply. Sampling the trees can add overhead when
+    /// many triangle boxes overlap.
     pub fn with_adaptive_verification(device: &wgpu::Device) -> Self {
         Self::configured(device, true)
     }

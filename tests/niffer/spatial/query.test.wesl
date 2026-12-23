@@ -7,7 +7,9 @@ import nibe_gpu::spatial::bvh_build::{BvhItem, BvhBranch};
 import pecania::mesh::positions::{VertexReport, position_slot, mark_written};
 import pecania::geom::source::{SourceTriangle, HIT, EMPTY, BAD_INPUT, RESOURCE};
 import pecania::surface::capture::{SurfaceReport, capture_surface};
-import pecania::spatial::prepare::{Reservation, begin_snapshot, gather_surface, plan_surface, fit_surface};
+import pecania::spatial::prepare::{
+    Reservation, begin_snapshot, gather_surface, sort_surface, plan_surface, fit_surface,
+};
 import pecania::spatial::prepared::{
     PreparedDesc, FaceFeatures, PointJob, nearest, feature_mask, STALE, INDEX, FEATURES, prepared_status,
 };
@@ -34,6 +36,8 @@ import pecania::spatial::query::{BoxJob, overlaps, RayJob, raycast, CAPACITY};
 @group(1) @binding(18) var<storage,read_write> tree: array<BvhNode>;
 @group(1) @binding(19) var<storage,read> nodes: array<BvhNode>;
 @group(1) @binding(20) var<storage,read_write> ids: array<u32>;
+@group(1) @binding(21) var<storage,read_write> sorted: array<BvhItem>;
+@group(1) @binding(22) var<storage,read_write> words: array<u32>;
 
 fn init(ctx: WorkgroupContext) {
     begin_snapshot(0u,&descriptors,ctx);
@@ -53,8 +57,9 @@ fn capture(ctx: WorkgroupContext) {
 fn gather(ctx: WorkgroupContext) {
     gather_surface(&mesh,0u,&surface,&triangles,&ranges,&features,&leaves,&descriptors,ctx);
 }
+fn sort(ctx: WorkgroupContext) { sort_surface(0u,&leaves,&words,&sorted,&descriptors,ctx); }
 fn build(ctx: WorkgroupContext) { plan_surface(0u,&items,&branches,&descriptors,ctx); }
-fn fit(ctx: WorkgroupContext) { fit_surface(0u,0u,&items,&plan,&tree,&descriptors,ctx); }
+fn fit(ctx: WorkgroupContext) { fit_surface(0u,&items,&plan,&tree,&descriptors,ctx); }
 
 @buffer(mesh,58u,0xffffffffu)
 @buffer(tris,array(0u,1u,2u,0u,2u,3u))
@@ -69,17 +74,20 @@ fn fit(ctx: WorkgroupContext) { fit_surface(0u,0u,&items,&plan,&tree,&descriptor
 @buffer(ranges,array(0u,2u,7u))
 @buffer(features,16u,0u)
 @buffer(leaves,16u,0u)
-@buffer_view(items,leaves)
+@buffer(sorted,16u,0u)
+@buffer_view(items,sorted)
 @buffer(descriptors,16u,0u)
 @buffer_view(snapshot,descriptors)
 @buffer(branches,4u,0u)
 @buffer_view(plan,branches)
 @buffer(tree,16u,0u)
+@buffer_view(words,tree)
 @buffer_view(nodes,tree)
 @buffer(ids,3u,0xffffffffu)
 @setup(init)
 @setup(capture)
 @setup(gather)
+@setup(sort)
 @setup(build)
 @setup(fit)
 @expects(0u)

@@ -6,8 +6,9 @@ import package::boolean::internal::stripe::stripe;
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32,reduce_min_u32};
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
-import nibe_gpu::spatial::bvh::{bvh_node_count,bvh_overlap,bvh_overlap_step};
+import nibe_gpu::spatial::bvh::{bvh_node_count,bvh_cursor};
 import nibe_gpu::geom::box::{box_overlaps_3d_f32,Box_3d_f32};
+import package::boolean::internal::box_walk::box_step;
 import package::mesh::layout::{INVALID,attribute_rows_fit};
 import package::spatial::prepared::{PreparedDesc,Prepared,Nodes,FEATURES,INDEX,triangle_bounds,prepared_status};
 import package::geom::source::{Surface,HIT,EMPTY};
@@ -45,17 +46,17 @@ fn walk(a: PreparedDesc, b: PreparedDesc, triangles: Surface, nodes: Nodes, lane
     let rows = stripe(lane,a.capture.faces);
     for (var i = rows.first; i < rows.end; i += rows.step) {
         let bounds = triangle_bounds((*triangles)[a.capture.base+i]);
-        var q = bvh_overlap(b.tree,bounds);
+        var q = bvh_cursor(b.tree);
         var steps = 0u;
-        while !q.cursor.done {
-            if steps >= 3u*n || q.cursor.index-b.tree.offset >= n {
+        while !q.done {
+            if steps >= 3u*n || q.index-b.tree.offset >= n {
                 r.status = RESOURCE;
                 return r;
             }
             if r.visits >= budget { r.status = LIMIT; return r; }
             r.visits++;
             steps++;
-            if !bvh_overlap_step(&q,(*nodes)[q.cursor.index]) { continue; }
+            if !box_step(&q,(*nodes)[q.index],bounds) { continue; }
             if q.id >= b.capture.faces { r.status = RESOURCE; return r; }
             let other_face = (*triangles)[b.capture.base+q.id];
             if !box_overlaps_3d_f32(bounds,triangle_bounds(other_face)) { continue; }

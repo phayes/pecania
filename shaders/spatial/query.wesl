@@ -6,7 +6,7 @@ import nibe_gpu::geom::box::{
 };
 import nibe_gpu::geom::triangle::triangle_ray_intersection;
 import nibe_gpu::spatial::bvh::{
-    bvh_node_count, bvh_overlap, bvh_overlap_step, bvh_ray, bvh_ray_step,
+    bvh_node_count, bvh_overlap, bvh_overlap_step, bvh_ray, bvh_ray_step, bvh_ray_accept,
 };
 import package::mesh::layout::{INVALID};
 import package::spatial::prepared::{Prepared, PreparedDesc, Nodes, INDEX, prepared_status, triangle_bounds, projection_bounds};
@@ -124,9 +124,22 @@ fn ray_supported(job: RayJob) -> bool {
         && all(endpoints < vec2u(0x7f800000u)) && job.t_min <= job.t_max;
 }
 
-/// Two-sided picking. Keep the original interval throughout the BVH
-/// walk so a rounded hit cannot prune a competing face. Retain the
-/// full winning record locally. Do not use this picker for parity.
+// Search just past the best hit so rounding cannot hide a closer face or a tie.
+// Box entry times can round early by 2^-19 relative to their magnitude.
+// Allow 2^-18 for that error and add a fixed margin near zero.
+fn search_end(t: f32) -> f32 {
+    return t + (abs(t) * 3.814697265625e-6 + 1.0e-30);
+}
+
+/// Returns the first hit on either side of a face from `t_min` through `t_max`,
+/// or `EMPTY` for a miss. The smallest face ID wins ties at the same `t`.
+/// Use the surface's current epoch and finite, ordered limits. Keep origin and
+/// direction components within ±2^30. The direction must be nonzero and each
+/// nonzero component must have magnitude at least 2^-30.
+///
+/// Set `indexed` to use a prepared index. A scan gives the same hit, though
+/// the work counts can differ. The index can skip later hits, so this query
+/// cannot count crossings.
 public fn raycast(surface: Prepared, triangles: Surface, nodes: Nodes,
                    job: RayJob, indexed: bool) -> RayHit {
     if job.mesh >= arrayLength(surface) { return rejected(RESOURCE,0u); }
@@ -167,12 +180,10 @@ public fn raycast(surface: Prepared, triangles: Surface, nodes: Nodes,
         let t = (*triangles)[r.base + face];
         if !indexed && t.kind == EMPTY { continue; }
         if t.kind != HIT { return failed_ray(BAD_INPUT,best); }
-        if !indexed {
-            // Apply the same leaf interval on the reference path. At
-            // long range shear rounding can otherwise create remote hits.
-            let span = box_ray_interval_conservative_3d(projection_bounds(t),job.origin,job.direction,lo,hi);
-            if span.x > span.y { continue; }
-        }
+        // Apply the index's box test to scans too. At long range, rounding
+        // can make a ray appear to hit a face even when it misses the box.
+        let span = box_ray_interval_conservative_3d(projection_bounds(t),job.origin,job.direction,lo,hi);
+        if !indexed && span.x > span.y { continue; }
         best.tested++;
         // For distant faces, corner-origin can erase even an entire
         // edge. Advance along the dominant direction first. Keep
@@ -193,8 +204,12 @@ public fn raycast(surface: Prepared, triangles: Surface, nodes: Nodes,
         if t.a[axis] == t.b[axis] && t.a[axis] == t.c[axis] {
             param = depth / job.direction[axis];
         }
-        if h.hit && param >= lo && param <= hi
-                && (best.status != HIT || param < best.t || (param == best.t && face < best.face)) {
+        if !h.hit || param < lo || param > hi { continue; }
+        // A grazing hit can round to a time before the ray enters the face's
+        // box. Clamp it to the entry time so the search doesn't stop too soon.
+        param = max(param,span.x);
+        if best.status != HIT || param < best.t || (param == best.t && face < best.face) {
+            _ = bvh_ray_accept(&q,search_end(param));
             best.face = face;
             best.barycentric = h.weights;
             best.front = u32(h.front);

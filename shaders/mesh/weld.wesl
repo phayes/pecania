@@ -1,10 +1,14 @@
-//! Merge matching vertices and map each input vertex to its new index.
-//! Use one workgroup per disjoint range. Set first=0 for standalone buffers.
-//! Input and unique rows have the same 16-byte stride. IDs are range-local.
+//! Merge matching vertices in order of first appearance and map each input to its new index.
+//! Input and output vertices each occupy 16 bytes. Indices start at zero in each range.
+//! Use [`weld_vertices`] for one workgroup per disjoint range. Set `first` to zero
+//! for standalone buffers. Use [`weld_vertices_step`] to split one large range
+//! across workgroups.
 import workgroup::context::{WORKGROUP_SIZE,WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::reduce_min_u32;
 import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
+import nibe_gpu::device::compact::{CompactStep, compact_position};
+import nibe_gpu::dispatch::linear_invocation_index;
 import nibe_gpu::hash::integer::hash_combine;
 
 public const POSITION=0u;
@@ -124,4 +128,111 @@ public fn weld_vertices(rows:Rows,first:u32,count:u32,mode:u32,table:Table,
     }
     storageBarrier();
     return r;
+}
+
+/// Clear the lookup table and the error record.
+public const WELD_CLEAR = 0u;
+/// Group matching rows and keep the earliest row in each group.
+public const WELD_INSERT = 1u;
+/// Map each row to the first row that matches it.
+public const WELD_OWNERS = 2u;
+/// Assign consecutive indices to first occurrences in input order.
+public const WELD_COMPACT = 3u;
+/// Write the final index for each input row and the weld report.
+public const WELD_FINISH = 4u;
+
+/// Controls one dispatch of [`weld_vertices_step`]. Keep the same mode throughout.
+public struct WeldStep {
+    /// Use the current record from Nibe's `CompactPlan::select(count, lanes)`
+    /// for `WELD_COMPACT`. Use the last record for all other actions.
+    compact: CompactStep,
+    /// Which step to run, from `WELD_CLEAR` through `WELD_FINISH`.
+    action: u32,
+    /// Match finite xyz coordinates (`POSITION`), include the fourth word
+    /// (`POSITION_TAG`), or compare all 128 bits exactly (`KEY`).
+    /// Both position modes treat positive and negative zero as equal.
+    mode: u32,
+    padding: vec2u,
+}
+
+// The last table word holds NONE on success or twice the first failing row.
+// An odd value adds one for a probe limit failure. Even means a nonfinite coordinate.
+fn weld_failure(table: Table, n: u32) -> u32 {
+    return atomicLoad(&(*table)[2u * n]);
+}
+
+/// Merges the first `count` rows across workgroups in the same order as
+/// [`weld_vertices`]. Every lane calls together with the same `step`, including
+/// lanes without rows. Match the plan's workgroup size throughout. Compaction
+/// synchronizes workgroup scratch internally. Use separate dispatches in order.
+///
+/// 1. Run `WELD_CLEAR` with one lane per table word (`2 * count + 1`).
+/// 2. Run `WELD_INSERT`, then `WELD_OWNERS`, each with one lane per row.
+/// 3. Run `WELD_COMPACT` for every dispatch in the selection plan, in order.
+/// 4. Run `WELD_FINISH` with one lane per row, or one workgroup for zero rows.
+///
+/// Keep the same buffers throughout. Reserve `2 * count + 1` atomic words for
+/// `table`, the plan's workspace size and one ordinary scratch word per lane.
+/// Allow `count` entries each for `remap`, `source` and `unique`, plus one report.
+///
+/// Use the outputs only if `reports[0].status` is `WELDED`. Each `remap` entry
+/// indexes `unique`, and `source` gives the first input row for each vertex.
+/// On failure, `first_bad` identifies the earliest nonfinite position
+/// (`WELD_NONFINITE`) or exhausted table search (`WELD_LIMIT`).
+public fn weld_vertices_step(step: WeldStep, rows: Rows, table: Table, remap: Map, source: Map,
+        unique: ptr<storage, array<vec4u>, read_write>,
+        workspace: ptr<storage, array<u32>, read_write>,
+        reports: ptr<storage, array<WeldReport>, read_write>,
+        group: vec3u, groups: vec3u, ctx: WorkgroupContext) {
+    let n = step.compact.count;
+    let i = linear_invocation_index(group, groups, ctx.index, WORKGROUP_SIZE);
+
+    // All lanes must join the scan even when the dispatch processes no rows.
+    if step.action == WELD_COMPACT {
+        let keep = i < n && weld_failure(table, n) == NONE && (*remap)[i] == i;
+        let place = compact_position(step.compact, keep, workspace, group, groups, ctx);
+        if place.write_item {
+            atomicStore(&(*table)[i], place.destination);
+            (*unique)[place.destination] = (*rows)[i];
+            (*source)[place.destination] = i;
+        }
+        return;
+    }
+
+    if step.action == WELD_CLEAR {
+        if i <= 2u * n { atomicStore(&(*table)[i], NONE); }
+        return;
+    }
+
+    // Taking the minimum keeps the earliest error regardless of execution order.
+    if step.action == WELD_INSERT {
+        if i >= n { return; }
+        if step.mode != KEY && any(((*rows)[i].xyz & vec3u(0x7f800000u)) == vec3u(0x7f800000u)) {
+            atomicMin(&(*table)[2u * n], 2u * i);
+            return;
+        }
+        let slot = insert(rows, 0u, n, i, step.mode, table);
+        if slot == NONE { atomicMin(&(*table)[2u * n], 2u * i + 1u); }
+        (*remap)[i] = slot;
+        return;
+    }
+
+    let failure = weld_failure(table, n);
+    if step.action == WELD_OWNERS {
+        if i < n && failure == NONE { (*remap)[i] = atomicLoad(&(*table)[(*remap)[i]]); }
+        return;
+    }
+
+    // Replace each first-row number with the index assigned during compaction.
+    if i < n && failure == NONE { (*remap)[i] = atomicLoad(&(*table)[(*remap)[i]]); }
+    if i == 0u {
+        var report = WeldReport(WELDED, n, 0u, NONE);
+        if failure == NONE {
+            report.vertices = (*workspace)[0];
+        } else {
+            report.status = select(WELD_NONFINITE, WELD_LIMIT, (failure & 1u) != 0u);
+            report.first_bad = failure / 2u;
+        }
+        (*reports)[0] = report;
+    }
 }

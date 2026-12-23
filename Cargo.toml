@@ -18,12 +18,12 @@ wesl-core = "0.1.0"
 wgpu = { optional = true, git = "https://github.com/phayes/wgpu", rev = "ba116ff27b49ae2f2a50069fc5096b26d9cca651" }
 bytemuck = { version = "1", optional = true }
 # The generated Rust references both shader packages, even without wgpu.
-nibe_gpu = { git = "https://github.com/phayes/nibe", rev = "ee8b009a3aef71d2daeff83cfe504c0b38adf30f" }
+nibe_gpu = { git = "https://github.com/phayes/nibe", rev = "802c7739b13ce2f43057d4ffd3e6c5177d372cbf" }
 workgroup = "0.1"
 
 [build-dependencies]
 wesl = { version = "0.6.0", features = ["package"] }
-nibe_gpu = { git = "https://github.com/phayes/nibe", rev = "ee8b009a3aef71d2daeff83cfe504c0b38adf30f" }
+nibe_gpu = { git = "https://github.com/phayes/nibe", rev = "802c7739b13ce2f43057d4ffd3e6c5177d372cbf" }
 workgroup = "0.1"
 
 [dev-dependencies]

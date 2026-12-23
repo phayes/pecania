@@ -1267,3 +1267,590 @@ fn device_sort_is_stable_across_blocks_and_reusable() {
         assert_eq!(&output[2 * count as usize..], input);
     }
 }
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn indexed_searches_match_a_full_scan_in_any_file_order_and_after_a_refit() {
+    use pecania::workgroup::{
+        PointJob, PreparedReport, QueryHit, QueryStatus, RayHit, RayJob, gpu::Preparation,
+    };
+    const JOBS: usize = 256;
+    let (device, queue) = buffers::device().unwrap();
+    let buffer = |data: &[u32]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(data),
+            usage: Usage::STORAGE | Usage::COPY_DST,
+        })
+    };
+
+    // Store the ring twice. A stride of 501 shuffles the second copy.
+    // Since 501 and 1,280 have no common factor above 1, every face appears once.
+    let (mut points, faces) = ring(40, 16);
+    let n = faces.len();
+    let scattered: Vec<_> = (0..n).map(|i| faces[i * 501 % n]).collect();
+    let capacity = Counts {
+        vertices: points.len() as u32,
+        edges: 3 * n as u32 / 2,
+        faces: n as u32,
+    };
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let gpu = GpuBatch::allocate_empty(&device, &mut encoder, &[capacity; 2]).unwrap();
+    let counts = buffer(&[capacity.vertices, capacity.faces].repeat(2));
+    let indices = buffer(bytemuck::cast_slice(&[faces, scattered].concat()));
+    let build = TriangleBuilder::new(&device, 64)
+        .unwrap()
+        .for_batch(&gpu, &counts, &indices)
+        .unwrap();
+    build.encode(&mut encoder);
+    let values = buffer(bytemuck::cast_slice(&points.repeat(2)));
+    let positions = gpu.positions(&values).unwrap();
+    let surface = gpu
+        .prepare_surface(&positions, Preparation::new(capacity.faces).with_refit())
+        .unwrap();
+
+    // Deform both rings after the first build to check that refitting updates the boxes.
+    for epoch in [1, 2] {
+        if epoch == 2 {
+            for p in &mut points {
+                *p = [p[0] * 0.5, p[1], p[2] + p[0] * 0.75, 0.];
+            }
+            queue.write_buffer(&values, 0, bytemuck::cast_slice(&points.repeat(2)));
+        }
+        let place = |i: usize, step: usize| (i * step % JOBS) as f32 / JOBS as f32 * 128. - 64.;
+        let from = |i: usize| [place(i, 1), place(i, 37), place(i, 91)];
+        let near: Vec<_> = (0..2 * JOBS)
+            .flat_map(|i| PointJob::new((i / JOBS) as u32, epoch, from(i % JOBS)).words())
+            .collect();
+        let cast: Vec<_> = (0..2 * JOBS)
+            .flat_map(|i| {
+                let along = from(i % JOBS).map(|x| -x + 7.);
+                RayJob::new((i / JOBS) as u32, epoch, from(i % JOBS), along).words()
+            })
+            .collect();
+        let (near, cast) = (buffer(&near), buffer(&cast));
+        let count = 2 * JOBS as u32;
+        let passes = [
+            surface.nearest(&near, count).unwrap(),
+            surface.nearest_scan(&near, count).unwrap(),
+        ];
+        let rays = [
+            surface.raycast(&cast, count).unwrap(),
+            surface.raycast_scan(&cast, count).unwrap(),
+        ];
+
+        positions.mark_written(&mut encoder);
+        surface.encode(&mut encoder);
+        passes.iter().for_each(|pass| pass.encode(&mut encoder));
+        rays.iter().for_each(|pass| pass.encode(&mut encoder));
+        let next = device.create_command_encoder(&Default::default());
+        let words = buffers::finish(
+            &device,
+            &queue,
+            std::mem::replace(&mut encoder, next),
+            &[
+                surface.descriptors(),
+                passes[0].reports(),
+                passes[1].reports(),
+                rays[0].reports(),
+                rays[1].reports(),
+            ],
+        )
+        .unwrap();
+
+        let (reports, words) = words.split_at(2 * PreparedReport::BYTES / 4);
+        for report in reports.chunks(PreparedReport::BYTES / 4) {
+            let report = PreparedReport::from_bytes(bytemuck::cast_slice(report)).unwrap();
+            assert_eq!(report.status, QueryStatus::Hit);
+            assert_eq!(report.refitted, epoch == 2);
+        }
+        let rows: Vec<_> = words.chunks(QueryHit::BYTES / 4).collect();
+        let [near, near_scan, cast, cast_scan] =
+            std::array::from_fn(|i| &rows[i * 2 * JOBS..][..2 * JOBS]);
+        let near = [near, near_scan].map(|rows| {
+            let decode = |row: &&[u32]| QueryHit::from_bytes(bytemuck::cast_slice(row)).unwrap();
+            rows.iter().map(decode).collect::<Vec<_>>()
+        });
+        let cast = [cast, cast_scan].map(|rows| {
+            let decode = |row: &&[u32]| RayHit::from_bytes(bytemuck::cast_slice(row)).unwrap();
+            rows.iter().map(decode).collect::<Vec<_>>()
+        });
+
+        // Compare every result field except the two work counters.
+        for (i, (&hit, &scan)) in near[0].iter().zip(&near[1]).enumerate() {
+            let (tested, visits) = (scan.tested, scan.visits);
+            assert_eq!(hit.status, QueryStatus::Hit);
+            assert_eq!(
+                QueryHit {
+                    tested,
+                    visits,
+                    ..hit
+                },
+                scan,
+                "point {i}, epoch {epoch}"
+            );
+        }
+        for (i, (&hit, &scan)) in cast[0].iter().zip(&cast[1]).enumerate() {
+            let (tested, visits) = (scan.tested, scan.visits);
+            assert_eq!(
+                RayHit {
+                    tested,
+                    visits,
+                    ..hit
+                },
+                scan,
+                "ray {i}, epoch {epoch}"
+            );
+        }
+        assert!(cast[0].iter().any(|hit| hit.status == QueryStatus::Hit));
+        assert!(cast[0].iter().any(|hit| hit.status == QueryStatus::Empty));
+
+        // Shuffling faces should change total nearest-point visits by at most 5%.
+        let [listed, scattered] = [0, 1].map(|slot| {
+            near[0][slot * JOBS..][..JOBS]
+                .iter()
+                .map(|h| h.visits)
+                .sum::<u32>()
+        });
+        assert!(
+            scattered.abs_diff(listed) * 20 <= listed,
+            "epoch {epoch}: {listed} visits in listed order, {scattered} scattered"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn adaptive_verification_matches_a_scan_of_a_scattered_mesh() {
+    use pecania::workgroup::{
+        PairJob, RefinementReport, RefinementStatus, SplitPolicy,
+        gpu::{Preparation, Runtime},
+    };
+    let (device, queue) = buffers::device().unwrap();
+    let buffer = |data: &[u32]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(data),
+            usage: Usage::STORAGE,
+        })
+    };
+
+    // Shuffle the ring's faces. One box fits inside the tube without touching
+    // it. The other crosses the surface and triggers a verification failure.
+    let (mut points, faces) = ring(40, 16);
+    let n = faces.len();
+    let mut corners: Vec<_> = (0..n).map(|i| faces[i * 501 % n]).collect();
+    let sizes = [[points.len() as u32, n as u32], [8, 12], [8, 12]];
+    for (near, far) in [(36., 44.), (45., 65.)] {
+        points.extend((0..8).map(|i| {
+            let at = |bit: u32, low: f32, high: f32| if i & (1 << bit) == 0 { low } else { high };
+            [at(0, near, far), at(1, -3., 3.5), at(2, -2.5, 3.), 0.]
+        }));
+        corners.extend([
+            [0, 2, 1],
+            [1, 2, 3],
+            [4, 5, 6],
+            [5, 7, 6],
+            [0, 4, 2],
+            [2, 4, 6],
+            [1, 3, 5],
+            [5, 3, 7],
+            [0, 1, 4],
+            [1, 5, 4],
+            [2, 6, 3],
+            [3, 6, 7],
+        ]);
+    }
+    let capacities = sizes.map(|[vertices, faces]| Counts {
+        vertices,
+        edges: 3 * faces / 2,
+        faces,
+    });
+    let total = sizes[0][1] + sizes[2][1];
+
+    // Use a full scan as the reference for adaptive verification.
+    let results = [
+        Runtime::new(&device),
+        Runtime::with_adaptive_verification(&device),
+    ]
+    .map(|runtime| {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let gpu = runtime.allocate_empty(&mut encoder, &capacities).unwrap();
+        let build = TriangleBuilder::new(&device, 64)
+            .unwrap()
+            .for_batch(
+                &gpu,
+                &buffer(sizes.as_flattened()),
+                &buffer(corners.as_flattened()),
+            )
+            .unwrap();
+        build.encode(&mut encoder);
+        let positions = gpu
+            .positions(&buffer(bytemuck::cast_slice(&points)))
+            .unwrap();
+        positions.mark_written(&mut encoder);
+        let solid = gpu
+            .prepare_geometry(&positions, Preparation::new(sizes[0][1]))
+            .unwrap()
+            .validate_solid()
+            .unwrap();
+        solid.encode_capture(&mut encoder);
+        solid.encode_validation(&mut encoder);
+        let jobs = [1, 2].map(|cube| PairJob::new(0, cube, 1, 1).words());
+        let jobs = buffer(jobs.as_flattened());
+        let cuts = solid.intersections(&jobs, 2, 4096).unwrap();
+        cuts.encode(&mut encoder);
+        let split = cuts
+            .corefine_with_policy(total, SplitPolicy::Compact)
+            .unwrap();
+        split.encode(&mut encoder);
+        let words =
+            buffers::finish(&device, &queue, encoder, &[split.reports(), split.links()]).unwrap();
+        let (reports, links) = words.split_at(2 * RefinementReport::BYTES / 4);
+        let reports = [0, 1].map(|job| {
+            let row = &reports[job * RefinementReport::BYTES / 4..][..RefinementReport::BYTES / 4];
+            RefinementReport::from_bytes(bytemuck::cast_slice(row)).unwrap()
+        });
+        (reports, links[..links.len() / 2].to_vec())
+    });
+    let [(scan, scan_links), (tree, tree_links)] = results;
+    assert_eq!(scan[0].status, RefinementStatus::Verified, "{:?}", scan[0]);
+    assert_eq!(tree[0], scan[0]);
+    assert!(tree_links == scan_links, "neighbors differ");
+
+    // The failure reports must agree even if the number of checks differs.
+    assert_eq!(scan[1].status, RefinementStatus::Failed, "{:?}", scan[1]);
+    let checks = scan[1].checks;
+    assert_eq!(RefinementReport { checks, ..tree[1] }, scan[1]);
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn rays_stop_early_without_losing_ties_or_grazing_hits() {
+    use pecania::workgroup::{QueryStatus, RayHit, RayJob, gpu::Preparation};
+    let (device, queue) = buffers::device().unwrap();
+    let buffer = |data: &[u32]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(data),
+            usage: Usage::STORAGE,
+        })
+    };
+
+    // Space the ring's triangles apart. Give each one an identical copy with
+    // a higher ID to test ties, plus a larger copy whose bounding box the
+    // ray can enter first.
+    let (ring_points, ring_faces) = ring(40, 16);
+    let small: Vec<[[f32; 4]; 3]> = (0u32..)
+        .zip(&ring_faces)
+        .map(|(i, face)| {
+            let [a, b, c] = face.map(|corner| ring_points[corner as usize]);
+            let cell = [i % 11, i / 11 % 11, i / 121, 0].map(|x| x as f32 * 48. + 96.);
+            let place = |p: [f32; 4]| std::array::from_fn(|k| p[k] - a[k] + cell[k]);
+            [place(a), place(b), place(c)]
+        })
+        .collect();
+
+    // In these cases the larger triangle's hit can round to a time before
+    // the ray enters the smaller triangle's box. Stopping there can hide the
+    // smaller triangle. Each case lists its three corners, then the ray's
+    // origin and direction.
+    let early: [[[f32; 3]; 5]; 2] = [
+        [
+            [-8.765625, 6.46875, -11.578125],
+            [12.21875, 10.46875, 15.078125],
+            [-4.796875, 10.75, 1.265625],
+            [-15.177728, 15.897027, 3.8524723],
+            [1.0, -0.27506185, 0.23947039],
+        ],
+        [
+            [3.6875, -2.96875, 13.0625],
+            [13.09375, -15.65625, -2.578125],
+            [9.71875, -2.90625, 5.484375],
+            [27.850342, 8.580693, -13.919852],
+            [-0.8748517, -1.0, 0.8030047],
+        ],
+    ];
+    let with_rivals = |small: &[[[f32; 4]; 3]]| {
+        let large = small.iter().map(|&[a, b, c]| {
+            let grow = |p: [f32; 4]| std::array::from_fn(|k| 2. * p[k] - a[k]);
+            [a, grow(b), grow(c)]
+        });
+        let faces = small.iter().chain(small).copied().chain(large);
+        faces.collect::<Vec<[[f32; 4]; 3]>>()
+    };
+
+    // Keep the ring in mesh 0 and isolate each rounding case in its own mesh.
+    let n = small.len() as u32;
+    let mut points = with_rivals(&small);
+    let mut sizes = vec![[9 * n, 3 * n]];
+    for [a, b, c, ..] in &early {
+        let face = [a, b, c].map(|p| [p[0], p[1], p[2], 0.]);
+        points.extend(with_rivals(&[face]));
+        sizes.push([9, 3]);
+    }
+    let capacities: Vec<_> = sizes
+        .iter()
+        .map(|&[vertices, faces]| Counts {
+            vertices,
+            edges: vertices,
+            faces,
+        })
+        .collect();
+    let faces: Vec<_> = sizes.iter().flat_map(|size| 0..size[0]).collect();
+
+    // Aim at vertices, edges and interiors. Include rays along the surface,
+    // where rounding can turn a hit into a miss.
+    let mix = |weights: [f32; 3], [a, b, c]: [[f32; 4]; 3]| {
+        std::array::from_fn::<_, 3, _>(|k| {
+            weights[0] * a[k] + weights[1] * b[k] + weights[2] * c[k]
+        })
+    };
+    let mut rays: Vec<_> = early
+        .iter()
+        .map(|&[.., from, along]| (from, along))
+        .collect();
+    for (i, &face) in small.iter().enumerate() {
+        let targets = [[1., 0., 0.], [0.5, 0.5, 0.], [0.25, 0.25, 0.5]].map(|w| mix(w, face));
+        let away = [[1., 2., -3.], [-2., 0.5, 1.], [0., 0., 1.], [3., -1., 0.25]][i % 4];
+        let far = [1., 64., 1048576., 268435456. / 4.][i / 4 % 4];
+        for target in targets {
+            let origin = std::array::from_fn(|k| target[k] + far * away[k]);
+            rays.push((origin, away.map(|x: f32| -x)));
+        }
+        for (from, to) in [(targets[0], targets[1]), (targets[2], targets[0])] {
+            let along: [f32; 3] = std::array::from_fn(|k| to[k] - from[k]);
+            rays.push((std::array::from_fn(|k| from[k] - 4. * along[k]), along));
+        }
+
+        // Vary the direction and tilt of grazing rays. At shallow angles,
+        // small rounding errors can shift the hit a long way along the ray.
+        let [a, b, c] = face;
+        let [e, f] = [b, c].map(|p| [p[0] - a[0], p[1] - a[1], p[2] - a[2]]);
+        let normal = [
+            e[1] * f[2] - e[2] * f[1],
+            e[2] * f[0] - e[0] * f[2],
+            e[0] * f[1] - e[1] * f[0],
+        ];
+        for step in 0..24 {
+            let turn = (i * 24 + step) as f32 * 2.399963;
+            let tilt = [0., 0., 1e-8, 1e-6][step % 4];
+            let near = 0.05 + 0.1 * (step / 4) as f32;
+            let target = mix([1. - near, 0.75 * near, 0.25 * near], face);
+            let along: [f32; 3] =
+                std::array::from_fn(|k| turn.cos() * e[k] + turn.sin() * f[k] + tilt * normal[k]);
+            rays.push((std::array::from_fn(|k| target[k] - 4. * along[k]), along));
+        }
+    }
+    // Zero is valid even when a tiny nonzero direction component would be rejected.
+    let jobs: Vec<_> = rays
+        .iter()
+        .enumerate()
+        .flat_map(|(i, &(origin, along))| {
+            let along = along.map(|x| if x.abs() < 1e-6 { 0. } else { x });
+            let mesh = if i < early.len() { i as u32 + 1 } else { 0 };
+            let mut job = RayJob::new(mesh, 1, origin, along);
+            if i < early.len() || i % 7 == 0 {
+                (job.t_min, job.t_max) = (-1e6, 1e6);
+            }
+            job.words()
+        })
+        .collect();
+    let count = rays.len() as u32;
+
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let gpu = GpuBatch::allocate_empty(&device, &mut encoder, &capacities).unwrap();
+    let build = TriangleBuilder::new(&device, 64)
+        .unwrap()
+        .for_batch(&gpu, &buffer(sizes.as_flattened()), &buffer(&faces))
+        .unwrap();
+    build.encode(&mut encoder);
+    let positions = gpu
+        .positions(&buffer(bytemuck::cast_slice(&points)))
+        .unwrap();
+    positions.mark_written(&mut encoder);
+    let surface = gpu
+        .prepare_surface(&positions, Preparation::new(3 * n).with_index())
+        .unwrap();
+    surface.encode(&mut encoder);
+    let jobs = buffer(&jobs);
+    let passes = [
+        surface.raycast(&jobs, count).unwrap(),
+        surface.raycast_scan(&jobs, count).unwrap(),
+    ];
+    passes.iter().for_each(|pass| pass.encode(&mut encoder));
+    let reports = [passes[0].reports(), passes[1].reports()];
+    let words = buffers::finish(&device, &queue, encoder, &reports).unwrap();
+    let hits: Vec<_> = words
+        .chunks(RayHit::BYTES / 4)
+        .map(|row| RayHit::from_bytes(bytemuck::cast_slice(row)).unwrap())
+        .collect();
+    let (indexed, scanned) = hits.split_at(count as usize);
+
+    for (i, (&hit, &scan)) in indexed.iter().zip(scanned).enumerate() {
+        let (tested, visits) = (scan.tested, scan.visits);
+        assert_eq!(
+            RayHit {
+                tested,
+                visits,
+                ..hit
+            },
+            scan,
+            "ray {i} {:?}",
+            rays[i]
+        );
+        let copies = if i < early.len() { 1..2 } else { n..2 * n };
+        let copy = copies.contains(&scan.face);
+        assert!(!copy, "ray {i} hit a copy with a larger ID");
+    }
+
+    // Rays in the plane of a face can miss. Require enough hits to rule
+    // out both searches agreeing only because they missed everything.
+    let found = scanned
+        .iter()
+        .filter(|hit| hit.status == QueryStatus::Hit)
+        .count();
+    assert!(found > rays.len() / 5, "{found} of {} rays hit", rays.len());
+
+    // Stopping after the first hit should save triangle tests across the batch.
+    let tests = |hits: &[RayHit]| hits.iter().map(|hit| hit.tested).sum::<u32>();
+    let (searched, all) = (tests(indexed), tests(scanned));
+    assert!(
+        searched < all,
+        "{searched} tests with the index, {all} without"
+    );
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn large_nearest_batches_match_a_scan_at_exact_limits() {
+    use pecania::workgroup::{PointJob, QueryHit, QueryStatus, gpu::Preparation};
+    let (device, queue) = buffers::device().unwrap();
+    let buffer = |data: &[u32]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(data),
+            usage: Usage::STORAGE,
+        })
+    };
+
+    // Duplicate the ring so every hit has a tie. A second mesh with just
+    // one triangle exercises searches that finish in a single step.
+    let (ring_points, ring_faces) = ring(12, 6);
+    let n = ring_faces.len() as u32;
+    let corners = ring_faces
+        .iter()
+        .chain(&ring_faces)
+        .chain(&ring_faces[..1])
+        .flatten();
+    let points: Vec<_> = corners.map(|&v| ring_points[v as usize]).collect();
+    let sizes = [[6 * n, 2 * n], [3, 1]];
+    let capacities = sizes.map(|[vertices, faces]| Counts {
+        vertices,
+        edges: vertices,
+        faces,
+    });
+    let faces: Vec<_> = sizes.iter().flat_map(|size| 0..size[0]).collect();
+
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let gpu = GpuBatch::allocate_empty(&device, &mut encoder, &capacities).unwrap();
+    let build = TriangleBuilder::new(&device, 64)
+        .unwrap()
+        .for_batch(&gpu, &buffer(sizes.as_flattened()), &buffer(&faces))
+        .unwrap();
+    build.encode(&mut encoder);
+    let positions = gpu
+        .positions(&buffer(bytemuck::cast_slice(&points)))
+        .unwrap();
+    positions.mark_written(&mut encoder);
+    let surface = gpu
+        .prepare_surface(&positions, Preparation::new(2 * n).with_index())
+        .unwrap();
+    surface.encode(&mut encoder);
+
+    // Mix scattered points and exact vertices with invalid mesh IDs and
+    // stale epochs. A lane must pick up its next job even after a rejection.
+    let count = 140_003;
+    let mut jobs: Vec<_> = (0..count)
+        .map(|i| {
+            let place = |step: usize| (i * step % 4093) as f32 / 4093. * 96. - 48.;
+            let mut point = [place(1), place(1237), place(2741)];
+            if i % 5 == 0 {
+                let [x, y, z, _] = points[i / 5 % points.len()];
+                point = [x, y, z];
+            }
+            let mesh = [0, 0, 1, 0, 0, 0, 2][i % 7];
+            let epoch = if i % 11 == 0 { 9 } else { 1 };
+            PointJob::new(mesh, epoch, point)
+        })
+        .collect();
+    let mut run = |jobs: &[PointJob]| {
+        let words: Vec<_> = jobs.iter().flat_map(|job| job.words()).collect();
+        let rows = buffer(&words);
+        let passes = [
+            surface.nearest(&rows, count as u32).unwrap(),
+            surface.nearest_scan(&rows, count as u32).unwrap(),
+        ];
+        passes.iter().for_each(|pass| pass.encode(&mut encoder));
+        let next = device.create_command_encoder(&Default::default());
+        let reports = [passes[0].reports(), passes[1].reports()];
+        let words = buffers::finish(
+            &device,
+            &queue,
+            std::mem::replace(&mut encoder, next),
+            &reports,
+        )
+        .unwrap();
+        let hits: Vec<_> = words
+            .chunks(QueryHit::BYTES / 4)
+            .map(|row| QueryHit::from_bytes(bytemuck::cast_slice(row)).unwrap())
+            .collect();
+        let (indexed, scanned) = hits.split_at(count);
+        for (i, (&hit, &scan)) in indexed.iter().zip(scanned).enumerate() {
+            let (tested, visits) = (scan.tested, scan.visits);
+            assert_eq!(
+                QueryHit {
+                    tested,
+                    visits,
+                    ..hit
+                },
+                scan,
+                "point {i} {:?}",
+                jobs[i]
+            );
+            assert!(
+                scan.status != QueryStatus::Hit || scan.face < n,
+                "point {i}"
+            );
+        }
+        scanned.to_vec()
+    };
+
+    let hits = run(&jobs);
+    for (i, hit) in hits.iter().enumerate() {
+        let status = match (i % 7, i % 11) {
+            (6, _) => QueryStatus::Resource,
+            (_, 0) => QueryStatus::Stale,
+            _ => QueryStatus::Hit,
+        };
+        assert_eq!(hit.status, status, "point {i}");
+    }
+
+    // The exact squared distance must still give a hit. For positive distances,
+    // the next smaller representable limit must give a miss.
+    for (i, (job, hit)) in jobs.iter_mut().zip(&hits).enumerate() {
+        let exact = hit.distance_squared;
+        job.max_distance_squared = if i % 2 == 0 || exact == 0. {
+            exact
+        } else {
+            exact.next_down()
+        };
+    }
+    for (i, (limited, hit)) in run(&jobs).iter().zip(&hits).enumerate() {
+        if hit.status != QueryStatus::Hit || i % 2 == 0 || hit.distance_squared == 0. {
+            assert_eq!(limited, hit, "point {i}");
+        } else {
+            assert_eq!(limited.status, QueryStatus::Empty, "point {i}");
+        }
+    }
+}

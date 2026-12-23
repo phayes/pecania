@@ -1,0 +1,40 @@
+# Crater reference
+
+This program compares Pecania with [Crater](https://github.com/UverseLabs/crater), a
+mesh library for the CPU and GPU. It times both on the same meshes and checks that their
+results agree. It also counts the work in Pecania's searches, which shows whether a
+change helps even when the machine is busy.
+
+It is for development only. It is a separate Cargo project, and Pecania does not depend
+on Crater. Run it from this folder:
+
+```sh
+cargo run --release -- search 100000 10
+```
+
+| Command | Result |
+| --- | --- |
+| `count <mesh>` | Tree nodes read and triangles tested per search. Repeats with the triangles sorted by position and shuffled, and fails if an answer changes. |
+| `simulate <mesh>` | The same counts from a CPU model of several trees, including kinds Pecania does not build. Use it to judge a tree before writing a shader. |
+| `search <mesh> <rounds>` | Times for 262,144 nearest points and 262,144 rays |
+| `prepare <mesh> <rounds>` | Time to capture the mesh and build its search tree, alone and followed by 1,000 rays |
+| `weld <mesh> <rounds>` | Time to merge the vertices of separate triangles |
+| `simplify <mesh> <jobs> <rounds>` | Time to reduce copies of a mesh to a quarter of its triangles, and the distance to the original |
+| `boolean <corpus> <rounds>` | Time to subtract a teapot from a bunny |
+| `batch <corpus> <jobs> <rounds>` | Time for many such subtractions |
+
+A mesh is a number, which generates a bumpy torus with about that many triangles, or the
+path of a closed triangle mesh in OFF format. A corpus is the folder of
+[prepared models](../boolean_corpus) that holds `bunny.off` and `teapot.off`.
+
+## Compare fairly
+
+- Close other programs that use the GPU or many CPU cores.
+- To compare two versions of Pecania, build each one, then alternate between the two
+  programs. Results drift as the machine warms up.
+- The program warms up before timing and changes the order of the libraries every round.
+  Compare medians.
+
+A search that runs too long can make macOS restart the GPU, which also disturbs other
+programs. The program therefore skips shuffled meshes above 5,000 triangles and stops
+after 60 seconds. Set `TIME_LIMIT` to another number of seconds if a run needs longer.

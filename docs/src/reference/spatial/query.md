@@ -110,6 +110,12 @@ public fn raycast(
 ) -> RayHit
 ```
 
-Two-sided picking. Keep the original interval throughout the BVH
-walk so a rounded hit cannot prune a competing face. Retain the
-full winning record locally. Do not use this picker for parity.
+Returns the first hit on either side of a face from `t_min` through `t_max`,
+or `EMPTY` for a miss. The smallest face ID wins ties at the same `t`.
+Use the surface's current epoch and finite, ordered limits. Keep origin and
+direction components within ±2^30. The direction must be nonzero and each
+nonzero component must have magnitude at least 2^-30.
+
+Set `indexed` to use a prepared index. A scan gives the same hit, though
+the work counts can differ. The index can skip later hits, so this query
+cannot count crossings.
