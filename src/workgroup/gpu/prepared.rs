@@ -157,6 +157,10 @@ impl Stage {
                 | Self::Cuts
                 | Self::Classify
                 | Self::Index
+                | Self::Gather
+                | Self::Sort
+                | Self::Plan
+                | Self::Fit
         ) {
             for width in [256, 128] {
                 if self.fits(limits, width) {
@@ -233,6 +237,9 @@ fn validation_width_respects_device_limits() {
         Stage::Cuts,
         Stage::Classify,
         Stage::Index,
+        Stage::Gather,
+        Stage::Sort,
+        Stage::Fit,
     ] {
         let mut limits = wgpu::Limits::default();
         assert_eq!(stage.lanes(&limits), 256);
@@ -291,10 +298,10 @@ pub struct PreparedStorage {
     pub descriptors: u64,
     pub features: u64,
     pub items: u64,
+    pub sorted_items: u64,
     pub branches: u64,
     pub nodes: u64,
     pub reservations: u64,
-    pub levels: u32,
 }
 
 fn node_count(leaves: u32) -> u32 {
@@ -319,7 +326,8 @@ impl Preparation {
         self
     }
 
-    /// Build an equal-key hierarchy in original face order.
+    /// Build a search tree that groups nearby triangles so queries can skip
+    /// distant regions. The mesh keeps its original face IDs.
     #[must_use]
     pub fn with_index(mut self) -> Self {
         self.indexed = true;
@@ -351,11 +359,9 @@ impl Preparation {
         let slots = u64::from(layout.sizes().rows.faces.max(1));
         let mut leaves = 0u64;
         let mut nodes = 0u64;
-        let mut levels = 0;
         for mesh in layout.meshes() {
             let n = self.capacity(mesh.face_capacity);
             if n != 0 {
-                levels = levels.max(n.max(2).ilog2() + u32::from(!n.is_power_of_two()));
                 nodes = leaves + u64::from(node_count(n));
                 leaves += u64::from(n);
             }
@@ -366,10 +372,10 @@ impl Preparation {
             descriptors: count * PreparedReport::BYTES as u64,
             features: if self.features { slots * 32 } else { 32 },
             items: leaves.max(1) * 32,
+            sorted_items: if self.indexed { leaves.max(1) * 32 } else { 0 },
             branches: if self.indexed { nodes.max(1) * 16 } else { 0 },
             nodes: nodes.max(1) * 64,
             reservations: count * 12,
-            levels,
         }
     }
 }
@@ -409,6 +415,7 @@ impl GpuBatch {
             ("prepared descriptors", sizes.descriptors),
             ("prepared features", sizes.features),
             ("BVH items", sizes.items),
+            ("sorted BVH items", sizes.sorted_items),
             ("BVH branches", sizes.branches),
             ("BVH nodes", sizes.nodes),
             ("prepared reservations", sizes.reservations),
@@ -443,46 +450,53 @@ impl GpuBatch {
         let features = storage(device, "prepared features", sizes.features);
         let items = storage(device, "BVH items", sizes.items);
         let nodes = storage(device, "BVH nodes", sizes.nodes);
-        let gather = Stage::Gather.kernel(defaults)?.bind_reports(
-            layout,
-            [
-                self.topology(),
-                input("capture reports", capture.reports()),
-                input("reference triangles", capture.triangles()),
-                input("reservations", &ranges),
-                input("features", &features),
-                input("BVH items", &items),
-            ],
-            out,
-        )?;
+        let width = validation_width(max_faces, layout.meshes().len());
+        let gather = Stage::Gather
+            .validation_kernel(defaults, width)?
+            .bind_reports(
+                layout,
+                [
+                    self.topology(),
+                    input("capture reports", capture.reports()),
+                    input("reference triangles", capture.triangles()),
+                    input("reservations", &ranges),
+                    input("features", &features),
+                    input("BVH items", &items),
+                ],
+                out,
+            )?;
         let mut build = Vec::new();
         if options.indexed {
+            let sorted = storage(device, "sorted BVH items", sizes.sorted_items);
             let branches = storage(device, "BVH branches", sizes.branches);
             let items = input("BVH items", &items);
+            let sorted = input("sorted BVH items", &sorted);
             let plan = input("BVH branches", &branches);
-            build.push(
-                Stage::Plan
-                    .kernel(defaults)?
-                    .bind_reports(layout, [items, plan], out)?,
-            );
-            for level in 0..sizes.levels {
-                let param = params(device, &[level]);
-                build.push(Stage::Fit.kernel(defaults)?.bind_reports(
+            let nodes = input("BVH nodes", &nodes);
+            // Sorting uses the node buffer as temporary storage until Fit writes the tree.
+            let (sort, divide, fit) = (Stage::Sort, Stage::Plan, Stage::Fit);
+            build = vec![
+                sort.validation_kernel(defaults, width)?.bind_reports(
                     layout,
-                    [
-                        items,
-                        plan,
-                        input("BVH nodes", &nodes),
-                        input("refit level", &param),
-                    ],
+                    [items, nodes, sorted],
                     out,
-                )?);
-            }
+                )?,
+                divide.validation_kernel(defaults, width)?.bind_reports(
+                    layout,
+                    [sorted, plan],
+                    out,
+                )?,
+                fit.validation_kernel(defaults, width)?.bind_reports(
+                    layout,
+                    [sorted, plan, nodes],
+                    out,
+                )?,
+            ];
         }
         Ok(PreparedSurface {
             defaults: defaults.clone(),
             capture,
-            validation_lanes: validation_width(max_faces, layout.meshes().len()),
+            validation_lanes: width,
             begin,
             gather,
             build,

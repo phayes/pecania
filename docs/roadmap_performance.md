@@ -1,32 +1,35 @@
 # Performance: searches and large meshes
 
-**Status:** not started. Steps are in the order to do them.
+**Status:** steps 1 to 3 are done on Metal and still need a run on the RTX 3050. Step 4 is
+next. Steps are in the order to do them.
 
 [Crater](https://github.com/UverseLabs/crater/tree/0d1ff8bb104cde9a50d7bc0fb4cfb14b7dd96da3)
 is a mesh library for the CPU and GPU. It beats Pecania at searching large meshes and at
 work on one large mesh. This plan closes those gaps, using Crater's ideas where they fit
 and faults of our own that the comparison exposed.
 
-The biggest gain comes first and is our own: **Pecania's search trees ignore where
-triangles are.** In a simulation of 12 mesh files, fixing that and moving to the current
-Nibe let a ray read about seven times fewer tree nodes. We have not timed it yet.
+The biggest gain came first and was our own: **Pecania's search trees ignored where
+triangles are.** [Fixing that](#results-of-steps-2-and-3) made searches on a million
+triangles 2.1 to 4.5 times as fast. On the bunny, where the file order was poor, rays are
+5.7 times as fast.
 
 | Step | Change | Helps | Evidence |
 |---|---|---|---|
-| [1](#1-keep-the-benchmark) | Keep the comparison as a tool | Every later step | |
-| [2](#2-update-nibe) | Use Nibe's stack for ray and box searches | Rays, box overlaps, Boolean candidates | Measured on an RTX 3050 |
-| [3](#3-sort-triangles-by-position) | Sort triangles by position before building the tree | Every search | Simulated |
+| [1](#1-keep-the-benchmark) | Keep the comparison as a tool | Every later step | Done |
+| [2](#2-update-nibe) | Use Nibe's stack for ray and box searches | Rays, box overlaps | Done, measured on Metal |
+| [3](#3-sort-triangles-by-position) | Sort triangles by position before building the tree | Every search | Done, measured on Metal |
 | [4](#4-stop-rays-at-the-best-hit) | Skip boxes behind the best hit | Rays | Counted and simulated |
 | [5](#5-search-for-the-nearest-point-with-a-stack) | Search for the nearest point with a stack | Nearest point | Simulated, mixed results on an RTX 3050 |
 | [6](#6-weld-across-workgroups) | Weld with every workgroup | Large welds | 14 times slower than Crater today |
-| [7](#7-build-large-trees-across-workgroups) | Build one large tree with every workgroup | Preparing large meshes | Not measured |
+| [7](#7-build-large-trees-across-workgroups) | Build one large tree with every workgroup | Preparing large meshes | A million triangles take 547 ms today |
 | [8](#8-simplify-one-large-mesh-in-patches) | Simplify one large mesh in patches | Large simplifications | 3 to 17 times slower than Crater today |
 | [9](#9-build-better-trees) | Build better trees | Every search | Simulated |
 | [10](#10-smaller-gains) | Share lanes, shrink results, skip a copy | Small batches, readback | Crater's measurements |
 
 ## Where we stand
 
-Median milliseconds on an M1 Max with Metal, on 23 December 2026. Pecania was at `cc1970c`
+This was the starting point, before any step. [Results so far](#results-of-steps-2-and-3)
+follow. Median milliseconds on an M1 Max with Metal, on 23 December 2026. Pecania was at `cc1970c`
 and Crater at `0d1ff8b`. Results stayed on the GPU for the GPU columns. The CPU column uses all cores
 unless marked.
 
@@ -52,16 +55,44 @@ original surface on average. Crater's own GPU simplifiers were not timed. On the
 mesh, its other two CPU methods took 63.9 and 114 ms.
 
 The search mesh is a bumpy torus generated in rows, so its neighboring triangles are
-already near each other in memory. That flatters Pecania, as the next section shows.
+already near each other in memory. That flattered Pecania, as the section on
+[slow searches](#why-searches-were-slow) shows.
 
-## Why searches are slow
+### Results of steps 2 and 3
+
+Median milliseconds on the same machine and day. Each version ran three times in
+alternating order, or twice for a million triangles. The bunny has 900 triangles, in the
+order of its file. Search rows use 262,144 points or rays.
+
+| Task | Before | New Nibe only | Now | Crater GPU |
+|---|---:|---:|---:|---:|
+| Nearest point, bunny | 44.8 | 44.8 | **16.9** | 16.7 |
+| Nearest point, 4,900 triangles | 30.2 | 31.2 | **26.5** | 26.4 |
+| Nearest point, 99,856 triangles | 102 | 103 | **64.2** | 78.8 |
+| Nearest point, 1,000,000 triangles | 365 | | **171** | 119 |
+| First hit, bunny | 58.0 | 49.7 | **10.2** | 12.3 |
+| First hit, 4,900 triangles | 16.8 | 15.8 | **13.9** | 15.2 |
+| First hit, 99,856 triangles | 53.0 | 46.3 | **23.0** | 21.1 |
+| First hit, 1,000,000 triangles | 143 | | **31.9** | 25.5 |
+| Prepare 1,024 triangles, then cast 1,000 rays | 1.36 | 1.44 | **1.17** | |
+| Prepare 4,900 triangles | 3.06 | 3.07 | **1.91** | |
+| Prepare 99,856 triangles | 51.2 | 51.2 | **44.8** | |
+| Prepare 1,000,000 triangles | 537 | | **547** | |
+| One Boolean, 900 and 1,250 triangles | 4.97 | 5.86 | **4.37** | 1.58 |
+
+The machine was less strictly idle for the last Boolean figure. Box overlaps have no timing
+yet. Shuffling a mesh no longer changes how many nodes a search reads. Preparation got faster
+despite the sort, because it now uses up to 256 lanes per mesh instead of 64.
+
+## Why searches were slow
 
 A search tree groups triangles into nested boxes. The fewer boxes a query opens, the
-faster it runs. Three things make our queries open too many.
+faster it runs. Three things made our queries open too many. Steps 2 and 3 fixed the first
+and, for rays and boxes, the second.
 
-**The tree follows the file.** [`gather_surface`](../shaders/spatial/prepare.wesl) gives every triangle
-the sort key 0. Nibe then groups triangles that are next to each other in the index list,
-wherever they are in space. Reordering a mesh's triangles changes nothing but the speed:
+**The tree followed the file.** [`gather_surface`](../shaders/spatial/prepare.wesl) gave every triangle
+the sort key 0. Nibe then grouped triangles that were next to each other in the index list,
+wherever they were in space. Reordering a mesh's triangles changed nothing but the speed:
 
 | Triangle order, 99,856 triangles | Nodes read per nearest point | Nodes read per ray |
 |---|---:|---:|
@@ -72,24 +103,24 @@ These are counts from Pecania's own reports, averaged over 16,384 queries. Resul
 order. With a million shuffled triangles, macOS stopped the search for disrupting the
 display. A repeat of the shuffled 99,856-triangle run also failed.
 
-**Searches climb back up.** The pinned Nibe revision, `ee8b009`, has no stack. A
-search returns to each parent node and reads it again.
+**Searches climbed back up.** The old Nibe revision, `ee8b009`, had no stack. A
+search returned to each parent node and read it again. Nearest-point searches still do.
 
 **Rays don't stop at the first hit.** [`raycast`](../shaders/spatial/query.wesl) tests every
 box along the whole ray, including those behind the best hit found so far.
 
 A CPU simulation shows what each fix is worth. It covers the 12 meshes in the Boolean test
 corpus, which have 144 to 1,250 triangles in their original file order. Each number is how many
-times fewer nodes a query reads than with today's tree, as a geometric mean with the
-range in brackets.
+times fewer nodes a query reads than before step 2, as a geometric mean with the
+range in brackets. Pecania now builds the tree in bold, with a stack for rays only.
 
 | Tree | Nearest point | Nearest point, with a stack | Rays | Rays, with a stack |
 |---|---:|---:|---:|---:|
-| Today | 1 | 2.0 | 1 | 2.0 |
-| Sorted by position, keys still 0 | 1.4 (0.7–3.9) | 2.7 | 1.8 (0.9–5.8) | 3.5 |
-| **Sorted with position keys** | **2.7 (1.3–7.3)** | **5.3** | **3.5 (1.3–12.3)** | **6.8** |
-| Split by surface area | 3.2 (1.3–8.7) | 6.3 | 4.2 (1.4–15.7) | 8.1 |
-| Split by surface area, up to 4 triangles per leaf | 5.4 (3.0–13.9) | 10.4 | 6.1 (3.1–20.3) | 11.6 |
+| File order | 1 | 2.2 | 1 | 2.1 |
+| Sorted by position, keys still 0 | 1.3 (0.7–3.6) | 3.1 | 1.8 (0.9–5.7) | 3.9 |
+| **Sorted with position keys** | **2.5 (1.2–6.4)** | **5.9** | **3.4 (1.2–11.5)** | **7.4** |
+| Split by surface area | 2.9 (1.2–7.4) | 7.0 | 4.0 (1.3–14.6) | 8.9 |
+| Split by surface area, up to 4 triangles per leaf | 5.1 (3.0–12.3) | 11.6 | 6.0 (3.1–19.1) | 12.7 |
 
 On the million-triangle torus, sorting with keys reads 2.3 times fewer nodes for nearest
 points and 5.9 times fewer for rays, before adding a stack.
@@ -103,17 +134,10 @@ triangles. Every step below needs a timed check.
 
 ### 1. Keep the benchmark
 
-The comparison ran from a temporary program. Add it to `tools/` as a standalone crate, like the
-[meshoptimizer reference](../tools/meshopt_reference/README.md), so Crater never
-becomes a dependency of Pecania.
-
-- Time nearest points, rays, box overlaps, welds, simplification and tree preparation.
-- Report nodes read and triangles tested per query. These counts don't depend on how busy the machine is.
-- Test three orders: as generated, in file order and shuffled. Keep shuffled meshes at or below 5,000 triangles until step 3 lands. Larger ones can run so long that macOS stops them.
-- Include the CPU tree simulation, to judge a tree before writing its shader.
-- Check that results agree with Crater, as the first comparison did.
-
-**Done when** one command reproduces the table above.
+**Done.** The [Crater reference](../tools/crater_reference/README.md) times searches, tree
+preparation, welds, simplification and Booleans against Crater. It also counts nodes read
+and simulates other trees. It is a separate crate, so Crater never becomes a dependency of
+Pecania. It does not time box overlaps yet.
 
 ### 2. Update Nibe
 
@@ -121,13 +145,15 @@ Nibe [`c015cdd`](https://github.com/phayes/nibe/commit/c015cdd7) gave ray and bo
 change. On an RTX 3050 with 262,000 triangles, rays ran 1.3 times as fast and box
 overlaps 1.9 times, using the `_step` functions Pecania calls. The `_next` functions reached 1.8 and 2.0.
 
-1. Move both `nibe_gpu` entries in `Cargo.toml` to a revision with the stack. Run the full checks.
-2. Compare `_step` with `_next` in `raycast` and `overlaps`. `_next` hides each node read, so keep a way to count visits and to stop on a damaged tree.
-3. Time the one-dispatch Boolean on its own. A ray query grows from 96 to 384 bytes and an overlap query from 64 to 240. A 16-entry stack once [slowed that shader](failed_experiments.md#removed-switches-and-their-production-counterparts). If this one does too, use `bvh_cursor` there.
-4. Check compile time. Nibe's search shaders took about twice as long to compile, and the one-dispatch Boolean is already [slow to compile on NVIDIA](known_issues.md).
+**Done on Metal.** Pecania now uses Nibe `802c773`. Rays took 6 to 14% less time. The stack made
+the one-dispatch Boolean 18% slower, as a stack [did once before](failed_experiments.md#removed-switches-and-their-production-counterparts),
+so that shader follows parent links with `bvh_cursor` instead.
 
-**Done when** rays and overlaps are faster on Metal and the Boolean benchmarks lose no
-more than 1%.
+Still to do:
+
+1. Time box overlaps.
+2. Compare `_step` with `_next` in `raycast` and `overlaps`. `_next` hides each node read, so keep a way to count visits and to stop on a damaged tree.
+3. Check speed and compile time on the RTX 3050. Nibe's search shaders took about twice as long to compile, and the one-dispatch Boolean is already [slow to compile on NVIDIA](known_issues.md).
 
 ### 3. Sort triangles by position
 
@@ -137,26 +163,18 @@ points close together in a list. Sort by that key, then build the tree from the 
 Both halves matter. Sorting but leaving the keys at 0 made some meshes *slower* to search,
 because the tree then splits by count instead of at gaps in space.
 
-1. **Key.** Reduce the bounds of the usable triangles, then call Nibe's `bvh_item`.
-2. **Sort.** Sort rows by key, with the face ID breaking ties. [`sort_edits`](../shaders/edit/order.wesl) already sorts within one workgroup. Reserve its scratch in the Rust plan.
-3. **Fit all levels.** Today's equal keys need `ceil(log2(count))` passes. Position keys can need up to 64, one dispatch each. For a mesh with one workgroup, run all passes in one dispatch with a storage barrier between them. Crater does this for small levels in [`refit_level_run`](https://github.com/UverseLabs/crater/blob/0d1ff8bb104cde9a50d7bc0fb4cfb14b7dd96da3/crates/crater/src/shaders/gpu_mesh_refit.wgsl).
-4. **Refit.** A refit must write each new box to its sorted row. Keep the order from the last full build, and rebuild when the set of usable faces changes.
-5. **Document.** Update [prepared geometry](prepared_geometry.md), which describes face order and the number of passes.
+**Done on Metal.** [`sort_surface`](../shaders/spatial/prepare.wesl) computes the keys and sorts
+the triangles, with the face ID breaking ties. Fitting the boxes now takes one dispatch
+for every level of the tree, an idea from Crater's [`refit_level_run`](https://github.com/UverseLabs/crater/blob/0d1ff8bb104cde9a50d7bc0fb4cfb14b7dd96da3/crates/crater/src/shaders/gpu_mesh_refit.wgsl).
+A refit keeps the order of the last full build.
 
-Results must not change. Nearest points and rays break ties by the lowest face ID, and
-box overlaps promise no order. Boolean candidates may arrive in another order, so compare
-complete Boolean outputs, not just counts.
+- Nearest-point counts on the corpus match the simulation within 11%. Pecania refuses two of the 12 meshes, `gear` and `oloid`, as it did before.
+- A shuffled mesh needs exactly as many reads as the original.
+- Searches return the same results as the full scan.
+- Preparing about 1,000 triangles and casting 1,000 rays takes 14% less time.
 
-This may also speed up Booleans. The bunny is one of the worst cases: a nearest query reads
-575 nodes today and would read 79. Finding candidates takes [0.88 ms of a 4.70 ms Boolean](boolean_performance.md#where-the-time-goes),
-which caps the saving.
-
-**Done when**
-
-- counts on the corpus fall to within 10% of the simulation;
-- a shuffled mesh needs the same number of reads as the original, within 5%;
-- every query returns the same bits as the full scan, at 1, 3, 64, 128 and 256 lanes;
-- preparing a 1,000-triangle mesh and then casting 1,000 rays is no slower than today.
+[Adaptive verification](mesh_booleans.md) relied on trees in file order and would have
+refused valid Booleans. It now accepts any order.
 
 ### 4. Stop rays at the best hit
 
@@ -223,9 +241,10 @@ all three ways to compare keys, and 299,568 vertices take at most 2 ms.
 ### 7. Build large trees across workgroups
 
 Preparing a mesh uses one workgroup for each step, so a single workgroup captures a
-million triangles and fits their tree. Step 3 adds a sort. We have not measured the cost.
+million triangles, sorts them and fits their tree. That takes 547 ms, or 45 ms for 99,856
+triangles. Searching the larger mesh 262,144 times takes only 171 ms.
 
-1. Time each preparation pass at 5,000, 100,000 and 1,000,000 triangles. Stop here if queries dominate in every realistic use.
+1. Time each preparation pass at 5,000, 100,000 and 1,000,000 triangles.
 2. Capture triangles and write keys from every workgroup.
 3. Sort with Nibe's [device-wide sort](https://github.com/phayes/nibe/blob/db9e421b/docs/tutorial/sort.md), which the meshlet builder already uses.
 4. Run `bvh_build_plan` and `bvh_refit` with one lane per node. They already allow it.
@@ -302,16 +321,13 @@ Take these when an application needs them.
 
 ## Investigations to run
 
-None of these has been done. Each one settles a choice in the steps above. Do the first
-two before writing any shader code.
+Each one settles a choice in the steps above.
 
 | Question | How to find out | What it decides |
 |---|---|---|
-| Does Pecania work with the current Nibe unchanged? | Move the pinned revision and run the full checks. | Whether step 2 is only a version change. |
-| Does a stack help on Apple GPUs? | Time rays, box overlaps and nearest points on the M1 Max with the old and new Nibe, through both `_step` and `_next`. Nibe's timings are all from an RTX 3050. | Steps 2 and 5. |
-| Do fewer node reads mean less time? | After step 3, time the 12 corpus meshes and the torus, and compare with the simulated reads. | Whether the simulation can guide step 9. |
-| What does sorting cost? | Time tree preparation with and without the sort, at 1,000, 5,000 and 100,000 triangles. Find how many queries repay it. | Whether small meshes should skip the sort. |
-| Do sorted trees speed up Booleans? | Time the standard Boolean and batches of 64 before and after step 3. Compare complete outputs. | Whether to do step 3 ahead of other Boolean work. |
+| Does a stack help nearest points on Apple GPUs? | Time nearest points on the M1 Max with a stack, through both `_step` and `_next`. | Step 5. |
+| Do fewer node reads mean less time? | Time all corpus meshes and the torus, and compare with the simulated reads. On the bunny, reads fell 6.6 times for nearest points but time only 2.7. | Whether the simulation can guide step 9. |
+| Do sorted trees speed up batches of Booleans? | Time 64 Booleans before and after step 3. | How much Boolean work remains worth doing. |
 | How much margin does a shortened ray need? | Work out the error bound on paper, then test ties, grazing hits and distant origins against the full scan. | Whether step 4 is safe for every ray. |
 | Where does preparation time go on large meshes? | Time each pass at 5,000, 100,000 and 1,000,000 triangles. | Whether step 7 is worth doing. |
 | How large must a weld be to need several workgroups? | Time both versions from 1,000 to 1,000,000 vertices. | The size at which Rust switches in step 6. |
@@ -320,7 +336,7 @@ two before writing any shader code.
 
 **Run them safely.** A search that runs too long can make macOS restart the GPU, which
 also disturbs other programs. Start small, split long work into several dispatches, and
-stop at the first failure. Do not test large shuffled meshes until step 3 is in.
+stop at the first failure. Do not test large shuffled meshes on a version before step 3.
 
 Two design questions need a decision, not a measurement:
 

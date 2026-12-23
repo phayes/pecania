@@ -11,13 +11,12 @@
 ## Faster searches and large meshes
 
 Follow the [performance plan](docs/roadmap_performance.md). It starts from a comparison
-with [Crater](https://github.com/UverseLabs/crater), which is up to five times as fast
-at searches and 14 times at large welds.
+with [Crater](https://github.com/UverseLabs/crater), which was up to five times as fast
+at searches and is still 14 times as fast at large welds.
 
-Sort triangles by position before building search trees, and update Nibe for its faster
-ray and box searches. These two steps come first because they speed up every search and
-may shorten Booleans too. Then spread welding, tree building and simplification of one
-large mesh across the whole GPU.
+Search trees now group nearby triangles, which made [searches up to 5.7 times as fast](docs/roadmap_performance.md#results-of-steps-2-and-3).
+Next, stop rays at the first hit and give nearest-point searches a stack. Then spread
+welding, tree building and simplification of one large mesh across the whole GPU.
 
 ## Optimize Boolean batches
 

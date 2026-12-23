@@ -5,7 +5,7 @@
 These kernels prepare a snapshot and answer [spatial queries](../spatial.md).
 `GpuBatch::prepare_surface` uses one workgroup per mesh and includes the
 [surface capture](surface/capture.md) between `begin` and `gather`.
-The optional index uses `plan` and `fit`.
+The optional index uses `sort`, `plan` and `fit`.
 
 Use `PreparedSurface::nearest`, `raycast` or `overlaps` for independent
 queries. For signed distances, `PreparedGeometry::validate_solid` prepares
@@ -18,8 +18,9 @@ the contact and solid checks before `PreparedSolid::signed_distance`.
 | --- | --- |
 | [`begin`](spatial/begin.md) | Start a new surface snapshot and advance its version. |
 | [`gather`](spatial/gather.md) | Gather triangle features and bounding boxes for the spatial index. |
+| [`sort`](spatial/sort.md) | Group nearby triangle boxes in `sorted` for the search tree. |
 | [`plan`](spatial/plan.md) | Build the branching structure of the bounding volume hierarchy. |
-| [`fit`](spatial/fit.md) | Fit bounding boxes to one level of the hierarchy. |
+| [`fit`](spatial/fit.md) | Update the search tree's bounding boxes for queries. |
 | [`nearest`](spatial/nearest.md) | Find the closest point on the surface to each query point. |
 | [`raycast`](spatial/raycast.md) | Cast rays against a prepared surface, one lane per ray. |
 | [`overlaps`](spatial/overlaps.md) | Find faces whose bounding boxes overlap a query box. |

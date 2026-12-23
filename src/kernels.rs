@@ -42,8 +42,9 @@ kernels! {
 
     Begin => spatial::begin [] prepared_begin, [O], row!(PreparedReport), scratch(0, 0);
     Gather => spatial::gather [mesh_read_only] prepared_gather, [R, R, R, R, W, W, O], row!(PreparedReport), scratch(16, 1);
+    Sort => spatial::sort [] prepared_sort, [W, W, W, O], row!(PreparedReport), scratch(16, 4);
     Plan => spatial::plan [] prepared_plan, [R, W, O], row!(PreparedReport), scratch(0, 0);
-    Fit => spatial::fit [] prepared_fit, [R, R, W, R, O], row!(PreparedReport), scratch(0, 0);
+    Fit => spatial::fit [] prepared_fit, [R, R, W, O], row!(PreparedReport), scratch(16, 1);
     Nearest => spatial::nearest [] prepared_nearest, [R, R, R, R, R, O], row!(QueryHit), scratch(0, 0);
     Raycast => spatial::raycast [] prepared_raycast, [R, R, R, R, R, O], row!(RayHit), scratch(0, 0);
     Overlaps => spatial::overlaps [] prepared_overlaps, [R, R, R, R, R, W, O], row!(BoxReport), scratch(0, 0);

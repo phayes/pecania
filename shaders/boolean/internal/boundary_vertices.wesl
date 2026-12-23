@@ -14,7 +14,8 @@ import package::geom::source::{SourceTriangle,Surface};
 import package::boolean::classification::{INSIDE,OUTSIDE};
 import nibe_gpu::geom::box::Box_3d_f32;
 import package::geom::internal::dyadic::grid_point;
-import nibe_gpu::spatial::bvh::{bvh_overlap,bvh_overlap_step,bvh_node_count};
+import nibe_gpu::spatial::bvh::{bvh_cursor,bvh_node_count};
+import package::boolean::internal::box_walk::box_step;
 import nibe_gpu::geom::predicates::{orient2d_grid,orient3d_grid};
 import package::boolean::construction::{DIFFERENCE,INTERSECTION,REVERSE_DIFFERENCE};
 import package::boolean::cuts::{Cuts,departing};
@@ -133,13 +134,13 @@ fn probe(origin:vec3f,v:vec3i,extent:Box_3d_f32,other:PreparedDesc,nodes:Nodes,g
     if negative {ray.low[axis]=extent.low[axis];}
     else {ray.high[axis]=extent.high[axis];}
     let p=frame(v,axis,negative);
-    var q=bvh_overlap(other.tree,ray);
+    var q=bvh_cursor(other.tree);
     let n=bvh_node_count(other.tree.count);
     var parity=0u;
-    for(var steps=0u;!q.cursor.done;steps++){
-        if steps>=3u*n || q.cursor.index-other.tree.offset>=n || *budget==0u {return 0u;}
+    for(var steps=0u;!q.done;steps++){
+        if steps>=3u*n || q.index-other.tree.offset>=n || *budget==0u {return 0u;}
         (*budget)--;
-        if !bvh_overlap_step(&q,(*nodes)[q.cursor.index]) {continue;}
+        if !box_step(&q,(*nodes)[q.index],ray) {continue;}
         if q.id>=other.capture.faces {return 0u;}
         let k=first+9u*q.id;
         let hit=crossing(p,frame(point(grid,k),axis,negative),

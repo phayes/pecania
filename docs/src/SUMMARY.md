@@ -145,6 +145,7 @@
     - [raycast](reference/kernels/spatial/raycast.md)
     - [rebase](reference/kernels/spatial/rebase.md)
     - [solid](reference/kernels/spatial/solid.md)
+    - [sort](reference/kernels/spatial/sort.md)
   - [surface](reference/kernels/surface.md)
     - [analysis](reference/kernels/surface/analysis.md)
     - [capture](reference/kernels/surface/capture.md)

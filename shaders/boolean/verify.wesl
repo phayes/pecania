@@ -208,9 +208,8 @@ fn guard_radius(src: SourceTriangle, box: Box_3d_f32) -> u32 {
     return INVALID;
 }
 
-// Cost probe only. Original leaf order can be unrelated to spatial
-// locality. Sample one source box per lane and give each sample a
-// bounded walk of both trees. The ordinary check always starts fresh.
+// Each lane tries one box against both trees. If at least a quarter of
+// the lanes exceed the step limit, verification scans the rows.
 @if(adaptive_verify)
 fn costly_walk(r:RefinementReport,faces:Splits,lane_id:u32)->u32 {
     let rows=r.faces_a+r.faces_b;
@@ -237,8 +236,14 @@ fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32,
     let a = fragment(faces,r.base+i,k);
     if a.t.kind != HIT { result.fault = CRACK; return result; }
     let box = triangle_bounds(a.t);
+    let saved = vec2u(*budget,*tests);
+    let empty = result;
     var next = 0u;
     var indexed = false;
+    // Any fault or limit found through the tree starts a rescan in row order,
+    // so the report names the same first problem as a check without the tree.
+    // A rescan discards partial links and restores both comparison counters.
+    var rescan = false;
     @if(indexed_verify)
     var side = 0u;
     @if(indexed_verify)
@@ -250,6 +255,14 @@ fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32,
     @if(indexed_verify)
     { indexed = radius_bits != INVALID; }
     loop {
+        if rescan {
+            rescan = false;
+            indexed = false;
+            next = 0u;
+            result = empty;
+            *budget = saved.x;
+            *tests = saved.y;
+        }
         var j: u32;
         @if(indexed_verify)
         if indexed {
@@ -264,17 +277,13 @@ fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32,
                 result.fault = UNKNOWN;
                 return result;
             }
-            // Bound the extra traversal. If exhausted, continue in row
-            // order after the last leaf, without failing a feasible scan.
-            if node_budget == 0u { indexed = false; continue; }
+            // The tree can visit later rows first. If we run out of steps,
+            // restart at row zero so we don't skip an earlier row.
+            if node_budget == 0u { rescan = true; continue; }
             node_budget--;
             if !bvh_overlap_step(&q,verify_nodes[q.cursor.index]) { continue; }
             if q.id >= tree.count { result.fault = UNKNOWN; return result; }
-            // Prepared trees have equal keys in live face order. Nibe
-            // walks left before right. This also preserves fault witnesses.
             j = select(0u,r.faces_a,side == 1u)+q.id;
-            if j < next { result.fault = UNKNOWN; return result; }
-            next = j+1u;
         }
         if !indexed {
             if next >= r.faces_a+r.faces_b { break; }
@@ -287,23 +296,36 @@ fn check_piece(r: RefinementReport, faces: Splits, i: u32, k: u32,
         // Closed boxes retain shared edges and points. Count every skipped
         // child against the same visit budget as the reference schedule.
         if i != j && !box_overlaps_3d_f32(box,bounds(faces,row,vec3u(0u,1u,2u))) {
-            if *budget < count { result.fault = TOO_MUCH; return result; }
+            if *budget < count {
+                if indexed { rescan = true; continue; }
+                result.fault = TOO_MUCH;
+                return result;
+            }
             *budget -= count;
             continue;
         }
         for (var l = 0u; l < count; l++) {
             if i == j && k == l { continue; }
-            if *budget == 0u { result.fault = TOO_MUCH; return result; }
+            if *budget == 0u {
+                if indexed { rescan = true; break; }
+                result.fault = TOO_MUCH;
+                return result;
+            }
             *budget -= 1u;
             if !box_overlaps_3d_f32(box,bounds(faces,row,(*faces)[row].pieces[l].xyz)) { continue; }
             @if(linked_only && deferred_quality)
             let b = link_partner(faces,row,l);
             @if(!linked_only || !deferred_quality)
             let b = fragment(faces,row,l);
-            if *tests >= min(32768u,INVALID/WORKGROUP_SIZE) { result.fault = TOO_MUCH; return result; }
+            if *tests >= min(32768u,INVALID/WORKGROUP_SIZE) {
+                if indexed { rescan = true; break; }
+                result.fault = TOO_MUCH;
+                return result;
+            }
             *tests += 1u;
             let f = compare(a,b,piece_id(i,k),piece_id(j,l),same,faces,vec2u(r.base+i,row),&result);
             if f != 0u {
+                if indexed { rescan = true; break; }
                 result.fault = f;
                 result.other = j;
                 return result;

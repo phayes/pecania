@@ -4,8 +4,10 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/spatial/fit.wesl)
 
-Fit bounding boxes to one level of the hierarchy.
-One workgroup per mesh. See [prepared geometry](https://github.com/phayes/pecania/blob/master/docs/prepared_geometry.md).
+Update the search tree's bounding boxes for queries.
+After planning, dispatch one workgroup per mesh with the sorted items
+and one free scratch word per lane. This dispatch fits all tree levels.
+See [prepared geometry](https://github.com/phayes/pecania/blob/master/docs/prepared_geometry.md).
 
 ## Entry points
 
@@ -22,6 +24,5 @@ fn prepared_fit(ctx: WorkgroupContext, @builtin(workgroup_id) group: vec3u)
 @group(0) @binding(0) var<storage, read> items: array<BvhItem>;
 @group(0) @binding(1) var<storage, read> branches: array<BvhBranch>;
 @group(0) @binding(2) var<storage, read_write> nodes: array<BvhNode>;
-@group(0) @binding(3) var<storage, read> level: array<u32>;
-@group(0) @binding(4) var<storage, read_write> descs: array<PreparedDesc>;
+@group(0) @binding(3) var<storage, read_write> descs: array<PreparedDesc>;
 ```

@@ -1267,3 +1267,259 @@ fn device_sort_is_stable_across_blocks_and_reusable() {
         assert_eq!(&output[2 * count as usize..], input);
     }
 }
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn indexed_searches_match_a_full_scan_in_any_file_order_and_after_a_refit() {
+    use pecania::workgroup::{
+        PointJob, PreparedReport, QueryHit, QueryStatus, RayHit, RayJob, gpu::Preparation,
+    };
+    const JOBS: usize = 256;
+    let (device, queue) = buffers::device().unwrap();
+    let buffer = |data: &[u32]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(data),
+            usage: Usage::STORAGE | Usage::COPY_DST,
+        })
+    };
+
+    // Store the ring twice. A stride of 501 shuffles the second copy.
+    // Since 501 and 1,280 have no common factor above 1, every face appears once.
+    let (mut points, faces) = ring(40, 16);
+    let n = faces.len();
+    let scattered: Vec<_> = (0..n).map(|i| faces[i * 501 % n]).collect();
+    let capacity = Counts {
+        vertices: points.len() as u32,
+        edges: 3 * n as u32 / 2,
+        faces: n as u32,
+    };
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let gpu = GpuBatch::allocate_empty(&device, &mut encoder, &[capacity; 2]).unwrap();
+    let counts = buffer(&[capacity.vertices, capacity.faces].repeat(2));
+    let indices = buffer(bytemuck::cast_slice(&[faces, scattered].concat()));
+    let build = TriangleBuilder::new(&device, 64)
+        .unwrap()
+        .for_batch(&gpu, &counts, &indices)
+        .unwrap();
+    build.encode(&mut encoder);
+    let values = buffer(bytemuck::cast_slice(&points.repeat(2)));
+    let positions = gpu.positions(&values).unwrap();
+    let surface = gpu
+        .prepare_surface(&positions, Preparation::new(capacity.faces).with_refit())
+        .unwrap();
+
+    // Deform both rings after the first build to check that refitting updates the boxes.
+    for epoch in [1, 2] {
+        if epoch == 2 {
+            for p in &mut points {
+                *p = [p[0] * 0.5, p[1], p[2] + p[0] * 0.75, 0.];
+            }
+            queue.write_buffer(&values, 0, bytemuck::cast_slice(&points.repeat(2)));
+        }
+        let place = |i: usize, step: usize| (i * step % JOBS) as f32 / JOBS as f32 * 128. - 64.;
+        let from = |i: usize| [place(i, 1), place(i, 37), place(i, 91)];
+        let near: Vec<_> = (0..2 * JOBS)
+            .flat_map(|i| PointJob::new((i / JOBS) as u32, epoch, from(i % JOBS)).words())
+            .collect();
+        let cast: Vec<_> = (0..2 * JOBS)
+            .flat_map(|i| {
+                let along = from(i % JOBS).map(|x| -x + 7.);
+                RayJob::new((i / JOBS) as u32, epoch, from(i % JOBS), along).words()
+            })
+            .collect();
+        let (near, cast) = (buffer(&near), buffer(&cast));
+        let count = 2 * JOBS as u32;
+        let passes = [
+            surface.nearest(&near, count).unwrap(),
+            surface.nearest_scan(&near, count).unwrap(),
+        ];
+        let rays = [
+            surface.raycast(&cast, count).unwrap(),
+            surface.raycast_scan(&cast, count).unwrap(),
+        ];
+
+        positions.mark_written(&mut encoder);
+        surface.encode(&mut encoder);
+        passes.iter().for_each(|pass| pass.encode(&mut encoder));
+        rays.iter().for_each(|pass| pass.encode(&mut encoder));
+        let next = device.create_command_encoder(&Default::default());
+        let words = buffers::finish(
+            &device,
+            &queue,
+            std::mem::replace(&mut encoder, next),
+            &[
+                surface.descriptors(),
+                passes[0].reports(),
+                passes[1].reports(),
+                rays[0].reports(),
+                rays[1].reports(),
+            ],
+        )
+        .unwrap();
+
+        let (reports, words) = words.split_at(2 * PreparedReport::BYTES / 4);
+        for report in reports.chunks(PreparedReport::BYTES / 4) {
+            let report = PreparedReport::from_bytes(bytemuck::cast_slice(report)).unwrap();
+            assert_eq!(report.status, QueryStatus::Hit);
+            assert_eq!(report.refitted, epoch == 2);
+        }
+        let rows: Vec<_> = words.chunks(QueryHit::BYTES / 4).collect();
+        let [near, near_scan, cast, cast_scan] =
+            std::array::from_fn(|i| &rows[i * 2 * JOBS..][..2 * JOBS]);
+        let near = [near, near_scan].map(|rows| {
+            let decode = |row: &&[u32]| QueryHit::from_bytes(bytemuck::cast_slice(row)).unwrap();
+            rows.iter().map(decode).collect::<Vec<_>>()
+        });
+        let cast = [cast, cast_scan].map(|rows| {
+            let decode = |row: &&[u32]| RayHit::from_bytes(bytemuck::cast_slice(row)).unwrap();
+            rows.iter().map(decode).collect::<Vec<_>>()
+        });
+
+        // Compare every result field except the two work counters.
+        for (i, (&hit, &scan)) in near[0].iter().zip(&near[1]).enumerate() {
+            let (tested, visits) = (scan.tested, scan.visits);
+            assert_eq!(hit.status, QueryStatus::Hit);
+            assert_eq!(
+                QueryHit {
+                    tested,
+                    visits,
+                    ..hit
+                },
+                scan,
+                "point {i}, epoch {epoch}"
+            );
+        }
+        for (i, (&hit, &scan)) in cast[0].iter().zip(&cast[1]).enumerate() {
+            let (tested, visits) = (scan.tested, scan.visits);
+            assert_eq!(
+                RayHit {
+                    tested,
+                    visits,
+                    ..hit
+                },
+                scan,
+                "ray {i}, epoch {epoch}"
+            );
+        }
+        assert!(cast[0].iter().any(|hit| hit.status == QueryStatus::Hit));
+        assert!(cast[0].iter().any(|hit| hit.status == QueryStatus::Empty));
+
+        // Shuffling faces should change total nearest-point visits by at most 5%.
+        let [listed, scattered] = [0, 1].map(|slot| {
+            near[0][slot * JOBS..][..JOBS]
+                .iter()
+                .map(|h| h.visits)
+                .sum::<u32>()
+        });
+        assert!(
+            scattered.abs_diff(listed) * 20 <= listed,
+            "epoch {epoch}: {listed} visits in listed order, {scattered} scattered"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn adaptive_verification_matches_a_scan_of_a_scattered_mesh() {
+    use pecania::workgroup::{
+        PairJob, RefinementReport, RefinementStatus, SplitPolicy,
+        gpu::{Preparation, Runtime},
+    };
+    let (device, queue) = buffers::device().unwrap();
+    let buffer = |data: &[u32]| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(data),
+            usage: Usage::STORAGE,
+        })
+    };
+
+    // Shuffle the ring's faces. One box fits inside the tube without touching
+    // it. The other crosses the surface and triggers a verification failure.
+    let (mut points, faces) = ring(40, 16);
+    let n = faces.len();
+    let mut corners: Vec<_> = (0..n).map(|i| faces[i * 501 % n]).collect();
+    let sizes = [[points.len() as u32, n as u32], [8, 12], [8, 12]];
+    for (near, far) in [(36., 44.), (45., 65.)] {
+        points.extend((0..8).map(|i| {
+            let at = |bit: u32, low: f32, high: f32| if i & (1 << bit) == 0 { low } else { high };
+            [at(0, near, far), at(1, -3., 3.5), at(2, -2.5, 3.), 0.]
+        }));
+        corners.extend([
+            [0, 2, 1],
+            [1, 2, 3],
+            [4, 5, 6],
+            [5, 7, 6],
+            [0, 4, 2],
+            [2, 4, 6],
+            [1, 3, 5],
+            [5, 3, 7],
+            [0, 1, 4],
+            [1, 5, 4],
+            [2, 6, 3],
+            [3, 6, 7],
+        ]);
+    }
+    let capacities = sizes.map(|[vertices, faces]| Counts {
+        vertices,
+        edges: 3 * faces / 2,
+        faces,
+    });
+    let total = sizes[0][1] + sizes[2][1];
+
+    // Use a full scan as the reference for adaptive verification.
+    let results = [
+        Runtime::new(&device),
+        Runtime::with_adaptive_verification(&device),
+    ]
+    .map(|runtime| {
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let gpu = runtime.allocate_empty(&mut encoder, &capacities).unwrap();
+        let build = TriangleBuilder::new(&device, 64)
+            .unwrap()
+            .for_batch(
+                &gpu,
+                &buffer(sizes.as_flattened()),
+                &buffer(corners.as_flattened()),
+            )
+            .unwrap();
+        build.encode(&mut encoder);
+        let positions = gpu
+            .positions(&buffer(bytemuck::cast_slice(&points)))
+            .unwrap();
+        positions.mark_written(&mut encoder);
+        let solid = gpu
+            .prepare_geometry(&positions, Preparation::new(sizes[0][1]))
+            .unwrap()
+            .validate_solid()
+            .unwrap();
+        solid.encode_capture(&mut encoder);
+        solid.encode_validation(&mut encoder);
+        let jobs = [1, 2].map(|cube| PairJob::new(0, cube, 1, 1).words());
+        let jobs = buffer(jobs.as_flattened());
+        let cuts = solid.intersections(&jobs, 2, 4096).unwrap();
+        cuts.encode(&mut encoder);
+        let split = cuts
+            .corefine_with_policy(total, SplitPolicy::Compact)
+            .unwrap();
+        split.encode(&mut encoder);
+        let words =
+            buffers::finish(&device, &queue, encoder, &[split.reports(), split.links()]).unwrap();
+        let (reports, links) = words.split_at(2 * RefinementReport::BYTES / 4);
+        let reports = [0, 1].map(|job| {
+            let row = &reports[job * RefinementReport::BYTES / 4..][..RefinementReport::BYTES / 4];
+            RefinementReport::from_bytes(bytemuck::cast_slice(row)).unwrap()
+        });
+        (reports, links[..links.len() / 2].to_vec())
+    });
+    let [(scan, scan_links), (tree, tree_links)] = results;
+    assert_eq!(scan[0].status, RefinementStatus::Verified, "{:?}", scan[0]);
+    assert_eq!(tree[0], scan[0]);
+    assert!(tree_links == scan_links, "neighbors differ");
+
+    // The failure reports must agree even if the number of checks differs.
+    assert_eq!(scan[1].status, RefinementStatus::Failed, "{:?}", scan[1]);
+    let checks = scan[1].checks;
+    assert_eq!(RefinementReport { checks, ..tree[1] }, scan[1]);
+}

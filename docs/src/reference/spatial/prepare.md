@@ -60,6 +60,31 @@ public fn gather_surface(
 After capture_surface. Needs one free scratch word per lane for
 counting and optional compaction. Never compact face IDs.
 
+### `sort_surface`
+
+```wesl
+public fn sort_surface(
+    m: u32,
+    items: ptr<storage, array<BvhItem>, read_write>,
+    words: EditWords,
+    sorted: ptr<storage, array<BvhItem>, read_write>,
+    out: ptr<storage, array<PreparedDesc>, read_write>,
+    ctx: WorkgroupContext,
+)
+```
+
+Writes triangle boxes to `sorted` in Morton order, which groups nearby
+boxes by position. Ties keep face order. A refit reuses the previous order.
+
+Reserve one row per usable triangle in both `items` and `sorted` at the
+mesh's reserved offset. Bind the node buffer as `words` for temporary
+storage. Sorting overwrites it. For `REFIT`, keep `items`, the descriptors
+and the branch plan unchanged between captures.
+
+Dispatch separately after [`gather_surface`]. All lanes must call in uniform
+control flow with four free scratch words per lane. Storage barriers
+separate sorting steps and follow the descriptor update.
+
 ### `plan_surface`
 
 ```wesl
@@ -72,15 +97,11 @@ public fn plan_surface(
 )
 ```
 
-The plan and every refit run as distinct dispatches. Its parent
-words and split words have different writers within the group.
-
 ### `fit_surface`
 
 ```wesl
 public fn fit_surface(
     m: u32,
-    level: u32,
     items: ptr<storage, array<BvhItem>, read>,
     plan: ptr<storage, array<BvhBranch>, read>,
     nodes: ptr<storage, array<BvhNode>, read_write>,
@@ -89,5 +110,10 @@ public fn fit_surface(
 )
 ```
 
-All keys equal. Schedule level zero even for a singleton and stop
-after ceil(log2(maximum leaf capacity)) levels. Completed meshes idle.
+Updates the tree's bounding boxes and marks the index ready for queries.
+Dispatch once after [`plan_surface`]. Bind the `sorted` output of
+[`sort_surface`] as `items`, including on a refit.
+
+All lanes must call in uniform control flow with one free scratch word
+per lane. The function uses a storage barrier after each occupied level
+and another after updating the descriptor.
