@@ -14,16 +14,20 @@ pub struct MeshletLodOptions {
     /// jump or stretch even though the surface stays joined. Disable retries or protect
     /// individual seams where this would be visible.
     pub permissive: bool,
-    /// Fraction of the original surface area to aim for at every level, from 0 to 1. If a
-    /// simplified group has less, its small separate pieces grow to make up for the loss, so
-    /// foliage doesn't look bare. Try 0.9 for leaves and needles. 0 turns this off.
+    /// Fraction of the original surface area to aim for at every level, from 0 to 1. Leaves and
+    /// needles that remain in a coarse level grow to make up for those that are gone, so a tree
+    /// doesn't look bare from afar. Try 0.9. 0 turns this off.
     ///
-    /// Pieces that reach another group can't grow, so a large connected surface gains nothing.
-    /// Growing adds vertices. See [`MeshletLod::grown`](super::gpu::MeshletLod::grown).
+    /// Use this only for meshes made entirely of small separate pieces. Build trunks and
+    /// branches as a separate mesh without it. In a shared mesh their area hides the loss, so
+    /// the leaves still disappear, and the trunk itself can grow.
+    ///
+    /// Growing adds vertices. See [`MeshletLod::grown`](super::gpu::MeshletLod::grown). It also
+    /// raises the errors of coarse levels.
     pub keep_area: f32,
-    /// How far vertices may move when a group grows, as a multiple of the group's error before
-    /// growing. The movement is added to the error, so higher values keep more area but delay
-    /// the switch to coarser levels. `f32::INFINITY` sets no limit.
+    /// How far vertices may move in one step when pieces grow, as a multiple of the group's
+    /// error before that step. Use a value below 1 to keep pieces closer to their original size,
+    /// at the cost of area. `f32::INFINITY` sets no limit.
     pub growth_limit: f32,
 }
 

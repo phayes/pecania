@@ -130,10 +130,16 @@ let options = MeshletLodOptions {
 let lod = runtime.build_meshlet_lod(&queue, source, triangle_count, options)?;
 ```
 
-This works for meshes made of many small pieces, such as leaves, needles and grass. A
-piece can only grow while it lies inside one group, so a large connected surface gains
-nothing. Every part of a mesh that fits against another mesh needs
-[locked vertices](#lock-vertices), because an enlarged piece no longer lines up.
+Use this only for meshes made entirely of small separate pieces, such as leaves, needles
+or grass:
+
+- **Build trunks and branches as a separate mesh, without this option.** In a shared mesh,
+  their area hides the loss, so the leaves still disappear. The trunk itself can grow too.
+- **Pieces that share a vertex position grow as one.** A tuft of blades joined at the base
+  is stretched as a whole, which moves its vertices much farther than separate blades.
+- **Pieces that only touch can drift apart or overlap.** A leaf grows in all directions, so
+  its base may no longer meet the twig exactly. [Lock vertices](#lock-vertices) that must
+  stay in place. The whole piece then keeps its size.
 
 Enlarged pieces need new vertices. `lod.grown` has a row of 16 bytes for each: the new
 position as three f32, then the number of the original vertex as a u32. Append
@@ -141,23 +147,29 @@ position as three f32, then the number of the original vertex as a u32. Append
 the row, and copy the normal, UV and everything else from the original vertex. The
 position, attribute and lock buffers that you pass in also need COPY_SRC usage.
 
-The distance that vertices moved is part of each group's error, so coarse levels are used
-a little later. `growth_limit` sets how far they may move in one step. The default is
-usually enough.
+This table shows a pine shoot with 190 needles, each 28 mm long, and 50,160 triangles.
+Coverage is how much of an image the shoot fills, compared with the original, on average
+over six directions:
 
-This table shows a pine shoot with 190 needles and 50,160 triangles. Coverage is how much
-of an image the shoot fills, compared with the original, on average over six directions:
-
-| Level | Triangles | Area left | Coverage | Area left with `keep_area` | Coverage with `keep_area` |
+| Level | Triangles | Coverage | Largest error | Coverage with `keep_area` | Largest error with `keep_area` |
 | --- | --- | --- | --- | --- | --- |
-| 3 | 6,256 | 0.81 | 0.87 | 0.90 | 0.94 |
-| 5 | 1,562 | 0.47 | 0.62 | 0.90 | 0.95 |
-| 7 | 390 | 0.14 | 0.24 | 0.90 | 1.00 |
-| 9 | 96 | 0.04 | 0.07 | 0.90 | 1.06 |
+| 3 | 6,256 | 0.87 | 0.6 mm | 0.94 | 0.7 mm |
+| 5 | 1,564 | 0.62 | 2.0 mm | 0.95 | 2.7 mm |
+| 7 | 390 | 0.24 | 2.3 mm | 1.00 | 5.1 mm |
+| 9 | 96 | 0.07 | 2.3 mm | 1.06 | 12.3 mm |
+
+The error includes how far vertices moved, so it keeps rising where it would otherwise
+level off. A renderer that only looks at the error therefore switches to coarse levels later
+and draws more triangles than without `keep_area`. The gain comes when you also refuse
+levels that lost too much area, as described [below](#when-to-switch-to-another-representation).
+
+`growth_limit` sets how far vertices may move in one step. The default rarely stops a piece
+before it reaches the area you asked for.
 
 Broad leaves still fill less of the image at the coarsest levels, because a few large
 leaves overlap more. For 17,510 flat leaves, coverage was 0.93 at level 5 and 0.64 at
-level 8. Without `keep_area`, it was 0.45 and 0.07.
+level 8. Without `keep_area`, it was 0.45 and 0.07. Their error reached 0.4 m at level 8,
+so these levels only suit a tree that is very far away.
 
 Very coarse levels show a few oversized leaves instead of many small ones, so look at them
 at the distance where they appear. If crowns look too heavy, use a lower value. Growing
@@ -344,6 +356,16 @@ These numbers are for a wavy torus of 20,736 triangles without attributes. The
 Pecania cuts a mesh into chunks of up to 4,096 triangles and builds the meshlets of
 all chunks at once. Meshlets cannot cross from one chunk to another, which costs some
 quality. Results do not depend on the number of lanes.
+
+Other tools also [keep the area of leaves](#keep-leaves-and-needles-full):
+
+| Tool | What grows | Added to the error |
+| --- | --- | --- |
+| Pecania | Separate pieces, open or closed. Pieces with a locked vertex don't grow. | Yes |
+| [meshoptimizer](https://github.com/zeux/meshoptimizer/pull/1093) | Open borders move outward, also on pieces that cross groups. Closed needles don't grow. | No |
+| [NVIDIA vk_lod_clusters](https://github.com/nvpro-samples/vk_lod_clusters/tree/5da505b45074243de8656f8f05ae63b64cec2211) | The same as meshoptimizer, by default only for two-sided materials | No |
+| [Unreal Engine](https://dev.epicgames.com/documentation/unreal-engine/working-with-naniteenabled-content) | Open borders, for meshes marked as foliage | Not stated |
+| [Bevy](https://github.com/bevyengine/bevy/tree/5c485c424a0834de2a701c85af364ec72367bb22/crates/bevy_pbr/src/meshlet) | Nothing | |
 
 ### Speed
 

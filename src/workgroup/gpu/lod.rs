@@ -132,9 +132,9 @@ pub struct MeshletLod {
 impl Runtime {
     /// Builds levels of detail from the first `triangles` triangles of the index list. Each
     /// level reuses the original vertices, except those that
-    /// [`keep_area`](MeshletLodOptions::keep_area) adds. Positions shared across groups stay fixed while
-    /// those groups simplify independently. Groups that cannot simplify enough may remain in
-    /// the coarsest representation.
+    /// [`keep_area`](MeshletLodOptions::keep_area) adds. Positions shared across groups stay
+    /// fixed while those groups simplify independently. Groups that cannot simplify enough may
+    /// remain in the coarsest representation.
     ///
     /// Use the queue belonging to this runtime's device. The build submits work repeatedly and
     /// waits for intermediate results. Run it during asset preparation where blocking is
@@ -729,7 +729,12 @@ impl Build<'_> {
             if !attempt.small() {
                 continue;
             }
+            // The indexing below relies on valid output from the GPU.
             let first = group.first as usize;
+            let rows = rows[first..first + group.triangles as usize]
+                .get_mut(..attempt.left as usize)
+                .filter(|rows| rows.as_flattened().iter().all(|&v| v < self.vertices))
+                .ok_or_else(unfinished)?;
             let origin = self.origin_of(&group.members);
             let error = f64::from(self.step_error(group, attempt));
             let limit = match self.options.growth_limit {
@@ -742,7 +747,7 @@ impl Build<'_> {
                     places: &grower.places,
                     fixed: &|v| tags[v as usize][1] & 1 != 0,
                 },
-                &mut rows[first..first + attempt.left as usize],
+                rows,
                 f64::from(self.options.keep_area) * origin,
                 limit,
                 self.vertices + added.len() as u32,

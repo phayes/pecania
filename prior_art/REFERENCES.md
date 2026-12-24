@@ -44,6 +44,7 @@ Ported code keeps the notices its licence requires.
 | [BoolMesh](https://github.com/komietty/boolmesh/tree/951372ea556fd5418e7087dc6f728cb3f4bb4768) | `951372e` in `/opt/boolmesh` | MPL-2.0 | Ideas only |
 | [RXMesh](https://github.com/owensgroup/RXMesh/tree/3990228e91df0d5d2b5fcbf91827b3e92256f85d) | `3990228` in `prior_art/RXMesh` | BSD-2-Clause | Ideas only |
 | [nv_cluster_builder](https://github.com/nvpro-samples/nv_cluster_builder/tree/2c5634b1b51e1fb2e43cfc630c590d6807372ce0) and [nv_cluster_lod_builder](https://github.com/nvpro-samples/nv_cluster_lod_builder/tree/e27f05a8cb3d4537f0fd4dd40f6f28d0fcd8fb7b) | `2c5634b` and `e27f05a`, no local checkout | Apache-2.0, archived | Ideas only |
+| [vk_lod_clusters](https://github.com/nvpro-samples/vk_lod_clusters/tree/5da505b45074243de8656f8f05ae63b64cec2211) | `5da505b`, no local checkout | Apache-2.0 | Ideas only, for [keeping the area of leaves](../docs/meshlets.md#keep-leaves-and-needles-full) |
 | [Jet-Partitioner](https://github.com/sandialabs/Jet-Partitioner/tree/9ca1fd0cee1bbb50f59557a787131633e768c2fb) | `9ca1fd0`, no local checkout | BSD-3-Clause | Ideas only |
 | [Draco](https://github.com/google/draco/tree/d6c1acf366a9c8745e6f1e96d94c2ddcad279e21) | `d6c1acf`, no local checkout | Apache-2.0 | Ideas only |
 | [libigl](https://github.com/libigl/libigl/tree/fef4d6da6a192c91eed6b269c3e9c420c495907a) | `fef4d6d`, no local checkout | MPL-2.0 | Ideas only |

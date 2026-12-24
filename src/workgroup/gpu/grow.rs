@@ -4,8 +4,11 @@ use std::collections::HashMap;
 // Largest factor by which one step may stretch a piece along any axis. Beyond this, rounding
 // errors in a nearly flat piece would become visible.
 const MOST_STRETCH: f64 = 64.;
-// Halvings of the search range for the distance. Leaves an error of about one part in 10⁷.
-const HALVINGS: u32 = 24;
+// Halvings of the search range for the distance. Leaves an error of about one part in 10⁶.
+const HALVINGS: u32 = 20;
+// Share of the target area that may be missing without growing anything. The target comes from
+// single-precision sums, so rounding alone can leave a small gap.
+const TOLERANCE: f64 = 1e-4;
 // Largest coordinate that the level builder accepts, 2³⁰.
 const MOST_COORDINATE: f64 = 1073741824.;
 
@@ -75,7 +78,7 @@ impl Piece {
 }
 
 /// Grows the separate pieces of `triangles` until the surface has `target` area or some vertex
-/// has moved by `limit`. Changes nothing if the area is already large enough. Triangles that
+/// has moved by `limit`. Changes nothing if less than 0.01% is missing. Triangles that
 /// grow get new vertices, numbered from `next`.
 pub(super) fn grow(
     surface: &Surface<'_>,
@@ -89,7 +92,7 @@ pub(super) fn grow(
         .iter()
         .map(|&v| length(normal(surface, v)) / 2.)
         .sum();
-    if area >= target || limit <= 0. {
+    if area >= target * (1. - TOLERANCE) || limit <= 0. {
         return growth;
     }
     let pieces = pieces(surface, triangles);
@@ -97,13 +100,18 @@ pub(super) fn grow(
     let wanted = target - (area - loose);
 
     // A corner can move along both the long axis and across it, each by at most the distance.
-    let widest = pieces
-        .iter()
-        .flat_map(|piece| piece.reach)
-        .fold(0., f64::max);
-    let mut most = (limit / std::f64::consts::SQRT_2).min(MOST_STRETCH * widest);
+    let reaches = pieces.iter().flat_map(|piece| piece.reach);
+    let widest = reaches.clone().fold(0., f64::max);
+    let narrowest = reaches.fold(f64::INFINITY, f64::min);
+    let longest = (limit / std::f64::consts::SQRT_2).min(MOST_STRETCH * widest);
     let total = |distance: f64| -> f64 { pieces.iter().map(|piece| piece.area(distance)).sum() };
-    let mut least = 0.;
+
+    // Start small, since one wide piece can make the longest distance far too coarse a range.
+    let (mut least, mut most) = (0., longest.min(narrowest / 16.));
+    while most < longest && total(most) < wanted {
+        least = most;
+        most = longest.min(2. * most);
+    }
     if total(most) > wanted {
         for _ in 0..HALVINGS {
             let middle = (least + most) / 2.;
@@ -491,6 +499,19 @@ mod tests {
         assert!((split.area() / smooth.area() - 2.).abs() < 1e-4);
     }
 
+    // A long blade allows huge distances, but the leaves need a tiny one.
+    #[test]
+    fn a_wide_piece_does_not_spoil_the_search() {
+        let mut mesh = Mesh::default().with_rectangle([1000., 0.0005]);
+        for _ in 0..100 {
+            mesh = mesh.with_rectangle([0.005, 0.005]);
+        }
+        let old = mesh.area();
+        mesh.grow(1.005 * old, f64::INFINITY, &[]);
+        let found = mesh.area() / old;
+        assert!((found - 1.005).abs() < 1e-4, "{found}");
+    }
+
     // The target is out of reach. The sliver must not turn into a huge triangle.
     #[test]
     fn a_sliver_grows_by_a_bounded_factor() {
@@ -509,6 +530,8 @@ mod tests {
         let huge = Mesh::default().with_box([1.07e9, 0., 0.], [3e6, 1e6, 1e6], 0.);
         for (mesh, target, limit) in [
             (&old, 0.999 * old.area(), f64::INFINITY),
+            // Rounding alone can cause a gap this small.
+            (&old, 1.000_01 * old.area(), f64::INFINITY),
             (&old, 0., 1.),
             (&old, 2. * old.area(), 0.),
             (&line, 1., f64::INFINITY),

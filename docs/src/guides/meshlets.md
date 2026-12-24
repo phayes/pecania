@@ -26,8 +26,8 @@ The Rust functions need the Cargo feature `workgroup-gpu`.
 
 ## The buffers
 
-Every level uses the vertex buffer of the original mesh. Nothing is copied from it,
-and no new vertices are made.
+Every level uses the vertex buffer of the original mesh. Nothing is copied from it, and
+no new vertices are made unless you ask to [keep the area of leaves](#keep-leaves-and-needles-full).
 
 | Buffer | Contents |
 | --- | --- |
@@ -119,6 +119,65 @@ some of the vertices.
 from breaking, 3 does both and 0 does nothing. Lock the border of a mesh, for example,
 if another mesh has to fit against it at every level.
 
+### Keep leaves and needles full
+
+A tree crown can lose thousands of small, separate leaves as the mesh gets coarser. The
+crown then looks bare from afar. Set `keep_area` to enlarge the leaves that remain:
+
+```rust
+let options = MeshletLodOptions {
+    keep_area: 0.9, // aim for 90% of the original surface area at every level
+    ..Default::default()
+};
+let lod = runtime.build_meshlet_lod(&queue, source, triangle_count, options)?;
+```
+
+Use this only for meshes made entirely of small separate pieces, such as leaves, needles
+or grass:
+
+- **Build trunks and branches as a separate mesh, without this option.** In a shared mesh,
+  their area hides the loss, so the leaves still disappear. The trunk itself can grow too.
+- **Pieces that share a vertex position grow as one.** A tuft of blades joined at the base
+  is stretched as a whole, which moves its vertices much farther than separate blades.
+- **Pieces that only touch can drift apart or overlap.** A leaf grows in all directions, so
+  its base may no longer meet the twig exactly. [Lock vertices](#lock-vertices) that must
+  stay in place. The whole piece then keeps its size.
+
+Enlarged pieces need new vertices. `lod.grown` has a row of 16 bytes for each: the new
+position as three f32, then the number of the original vertex as a u32. Append
+`lod.grown_count` vertices to your vertex buffer in the same order. Use the position in
+the row, and copy the normal, UV and everything else from the original vertex. The
+position, attribute and lock buffers that you pass in also need COPY_SRC usage.
+
+This table shows a pine shoot with 190 needles, each 28 mm long, and 50,160 triangles.
+Coverage is how much of an image the shoot fills, compared with the original, on average
+over six directions:
+
+| Level | Triangles | Coverage | Largest error | Coverage with `keep_area` | Largest error with `keep_area` |
+| --- | --- | --- | --- | --- | --- |
+| 3 | 6,256 | 0.87 | 0.6 mm | 0.94 | 0.7 mm |
+| 5 | 1,564 | 0.62 | 2.0 mm | 0.95 | 2.7 mm |
+| 7 | 390 | 0.24 | 2.3 mm | 1.00 | 5.1 mm |
+| 9 | 96 | 0.07 | 2.3 mm | 1.06 | 12.3 mm |
+
+The error includes how far vertices moved, so it keeps rising where it would otherwise
+level off. A renderer that only looks at the error therefore switches to coarse levels later
+and draws more triangles than without `keep_area`. The gain comes when you also refuse
+levels that lost too much area, as described [below](#when-to-switch-to-another-representation).
+
+`growth_limit` sets how far vertices may move in one step. The default rarely stops a piece
+before it reaches the area you asked for.
+
+Broad leaves still fill less of the image at the coarsest levels, because a few large
+leaves overlap more. For 17,510 flat leaves, coverage was 0.93 at level 5 and 0.64 at
+level 8. Without `keep_area`, it was 0.45 and 0.07. Their error reached 0.4 m at level 8,
+so these levels only suit a tree that is very far away.
+
+Very coarse levels show a few oversized leaves instead of many small ones, so look at them
+at the distance where they appear. If crowns look too heavy, use a lower value. Growing
+added 31% more vertices to the shoot and 56% to the leaves. It took 0.14 seconds longer to
+build the levels of the leaves, which have 262,650 triangles.
+
 ### When to switch to another representation
 
 Meshlets work best for connected surfaces. Two values on each
@@ -131,11 +190,10 @@ to another representation, such as voxels.
 - **`status()`** returns `Stalled` if the group or its level could not remove enough
   triangles. The group's meshlets stay in the coarsest version.
 
-A tree crown can lose thousands of small, separate leaves as the mesh gets coarser.
-Removing a whole leaf adds little error, so the crown can look bare even when the
-error is low. As the leaves disappear, `area_left` drops towards 0. A smooth,
-connected surface usually keeps most of its area. A rough surface can lose area
-as it flattens.
+Removing a whole leaf adds little error, so a tree crown can look bare even when the
+error is low. As the leaves disappear, `area_left` drops towards 0. To avoid that, first
+try to [keep the area](#keep-leaves-and-needles-full). A smooth, connected surface
+usually keeps most of its area. A rough surface can lose area as it flattens.
 
 For example, to switch before any group loses more than 20% of its original area,
 look for groups with `area_left` below 0.8. Switch as soon as any of their
@@ -300,6 +358,16 @@ These numbers are for a wavy torus of 20,736 triangles without attributes. The
 Pecania cuts a mesh into chunks of up to 4,096 triangles and builds the meshlets of
 all chunks at once. Meshlets cannot cross from one chunk to another, which costs some
 quality. Results do not depend on the number of lanes.
+
+Other tools also [keep the area of leaves](#keep-leaves-and-needles-full):
+
+| Tool | What grows | Added to the error |
+| --- | --- | --- |
+| Pecania | Separate pieces, open or closed. Pieces with a locked vertex don't grow. | Yes |
+| [meshoptimizer](https://github.com/zeux/meshoptimizer/pull/1093) | Open borders move outward, also on pieces that cross groups. Closed needles don't grow. | No |
+| [NVIDIA vk_lod_clusters](https://github.com/nvpro-samples/vk_lod_clusters/tree/5da505b45074243de8656f8f05ae63b64cec2211) | The same as meshoptimizer, by default only for two-sided materials | No |
+| [Unreal Engine](https://dev.epicgames.com/documentation/unreal-engine/working-with-naniteenabled-content) | Open borders, for meshes marked as foliage | Not stated |
+| [Bevy](https://github.com/bevyengine/bevy/tree/5c485c424a0834de2a701c85af364ec72367bb22/crates/bevy_pbr/src/meshlet) | Nothing | |
 
 ### Speed
 
