@@ -18,6 +18,7 @@ crater_reference <command>
   simplify <mesh> <jobs> <rounds> time reducing copies to a quarter
   boolean <corpus> <rounds>       time bunny minus teapot
   batch <corpus> <jobs> <rounds>  time many Booleans at once
+  batches <corpus> <jobs> <rounds> time them in groups of different sizes
 A mesh is a triangle count for a generated torus, or the path of an OFF file.
 Write uneven100000 for a torus that is bumpy on one side only.
 A corpus is the folder that holds bunny.off and teapot.off.";
@@ -80,6 +81,7 @@ fn main() {
         ["simplify", mesh, jobs, rounds] => surface::simplify(mesh, number(jobs), number(rounds)),
         ["boolean", corpus, rounds] => boolean::single(corpus, number(rounds)),
         ["batch", corpus, jobs, rounds] => boolean::batch(corpus, number(jobs), number(rounds)),
+        ["batches", corpus, jobs, rounds] => boolean::batches(corpus, number(jobs), number(rounds)),
         _ => {
             eprintln!("{USAGE}");
             std::process::exit(1);

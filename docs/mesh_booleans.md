@@ -104,12 +104,15 @@ in order on the same queue. To change jobs between calls in one command
 buffer, encode a buffer copy between them. For multiple selections on
 unchanged inputs, `encode_pair` reuses the actual subdivision.
 
+When you no longer need a result, give it back with `workspace.recycle(mesh)`.
+A later call with the same output capacity then writes into its buffers
+instead of allocating new ones. Submit everything that reads the result first.
+
 For independent jobs, pass the job count to `intersections` and check
-each output slot separately. To overlap submissions, alternate two
-workspaces with separate job and readback buffers. Submit the next batch
-before waiting for the previous reports. Keep each buffer available
-until the queue has finished using it. Compare [throughput and live
-storage](boolean_performance.md#batch-throughput) for your batch size.
+each output slot separately. If you have more jobs than fit in one batch,
+copy each group into the job buffer and submit it without waiting for the
+previous reports. Give each group its own readback buffer. See
+[how to choose a batch size](boolean_performance.md#choose-a-batch-size).
 
 ## Record the passes
 

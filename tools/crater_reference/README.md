@@ -21,7 +21,8 @@ cargo run --release -- search 100000 10
 | `weld <mesh> <rounds>` | Time to merge the vertices of separate triangles |
 | `simplify <mesh> <jobs> <rounds>` | Time to reduce copies of a mesh to a quarter of its triangles, and the distance to the original |
 | `boolean <corpus> <rounds>` | Time to subtract a teapot from a bunny |
-| `batch <corpus> <jobs> <rounds>` | Time for many such subtractions, submitted to the GPU together. Needs about 9 MB of GPU memory per job. |
+| `batch <corpus> <jobs> <rounds>` | Time for many such subtractions, first by Pecania alone and then in turn with Crater. Above 256 jobs, use a multiple of 256. Needs about 2.5 GB of GPU memory. |
+| `batches <corpus> <jobs> <rounds>` | Time for the same subtractions in groups of 16 to 512, with new and recycled result buffers. Needs up to 14 GB of GPU memory. |
 
 A mesh is a number, which generates a bumpy torus with about that many triangles, or the
 path of a closed triangle mesh in OFF format. Put `uneven` before the number, as in
@@ -35,6 +36,8 @@ path of a closed triangle mesh in OFF format. Put `uneven` before the number, as
   programs. Results drift as the machine warms up.
 - The program warms up before timing and changes the order of the libraries every round.
   Compare medians.
+- The GPU slows down while it waits for CPU code, so GPU times measured in turn with
+  Crater's CPU code can be too slow.
 
 A search that runs too long can make macOS restart the GPU, which also disturbs other
 programs. The program therefore skips shuffled meshes above 5,000 triangles and stops

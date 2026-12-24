@@ -100,6 +100,27 @@ impl Output {
         })
     }
 
+    /// Whether a mesh has exactly one output slot for each of `jobs` jobs.
+    /// XOR results have two, so they never qualify.
+    pub fn matches(mesh: &IndexedMesh<BooleanSource>, jobs: u32) -> bool {
+        mesh.source.jobs == jobs && mesh.count == jobs
+    }
+
+    /// Recover the mesh and report buffers without clearing them.
+    /// Check the device, [Self::matches] and the face capacity first.
+    pub fn reuse(mesh: IndexedMesh<BooleanSource>) -> (Self, wgpu::Buffer) {
+        let output = Self {
+            jobs: mesh.source.jobs,
+            count: mesh.count,
+            cap: mesh.cap,
+            origins: mesh.source.origins,
+            points: mesh.points,
+            triangles: mesh.triangles,
+            sizes: mesh.sizes,
+        };
+        (output, mesh.source.indexed)
+    }
+
     pub fn slots(&self) -> u64 {
         u64::from(self.count.max(1)) * u64::from(self.cap)
     }

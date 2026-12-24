@@ -125,6 +125,7 @@ impl Intersections {
         BooleanWorkspace {
             plan: self,
             scratch: Default::default(),
+            spares: vec![],
         }
     }
 
@@ -158,19 +159,20 @@ impl Intersections {
     }
 }
 
-/// Reuse temporary GPU storage across ordered operations on the same prepared
-/// input bindings and job buffer. Candidate capacity and job count are fixed.
-/// Fused calls grow temporary tables as needed. Geometry-only calls also
-/// reuse split rows while their byte size stays the same. Earlier results,
-/// including donor faces, retain independent storage.
+/// Reuses GPU storage for Boolean operations on the same prepared inputs
+/// and job buffer. The job count and candidate capacity stay fixed.
+/// Each call replaces intermediate face pairs and cuts. Earlier results keep
+/// their donor faces. Only [Self::recycle] allows reuse of result buffers.
 ///
-/// Submit on one queue in order. Keep jobs and capture epochs in sync.
-/// Use encoder copies for updates between calls in one submission.
-/// Intermediate face pairs and cuts are overwritten on every call.
+/// Submit calls in order on one queue. Keep each job's capture epochs in
+/// sync with its inputs. To change jobs within one submission, record a
+/// buffer copy between calls.
 #[derive(Debug)]
 pub struct BooleanWorkspace {
     plan: Intersections,
     scratch: Scratch,
+    // All meshes share a device and job count but may have different capacities.
+    spares: Vec<IndexedMesh<BooleanSource>>,
 }
 
 #[derive(Debug, Default)]
@@ -240,6 +242,24 @@ impl BooleanWorkspace {
         .map(BooleanResult::into_mesh)
     }
 
+    /// Gives back a mesh you no longer need, so a later call can write into
+    /// its buffers instead of allocating new ones.
+    ///
+    /// Submit all work that uses the mesh first. Reuse overwrites its geometry,
+    /// origins and reports, even for buffer handles you cloned. In the new
+    /// result, read only the ranges its `Indexed` reports describe. The unused
+    /// space can hold old data.
+    ///
+    /// Only single-dispatch calls with the same output capacity reuse a mesh.
+    /// Any other call drops all the meshes you gave back. Meshes from another
+    /// device, from a batch with another job count or from XOR are never kept.
+    pub fn recycle(&mut self, mesh: IndexedMesh<BooleanSource>) {
+        let plan = &self.plan;
+        if Output::matches(&mesh, plan.count) && mesh.defaults.device == plan.defaults.device {
+            self.spares.push(mesh);
+        }
+    }
+
     fn construct_one(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
@@ -260,6 +280,10 @@ impl BooleanWorkspace {
                 (stage, construction),
             );
         }
+
+        // Staged calls allocate their own results. Drop the spares so they
+        // cannot pile up if every call is staged.
+        self.spares.clear();
 
         // Finish all setup, including optional editing, before recording.
         let split = self.plan.corefine_with_options(face_capacity, options)?;
@@ -289,7 +313,23 @@ impl BooleanWorkspace {
         let count = plan.count;
         let layout = policy.layout;
         let rows = plan.face_slots(face_capacity, layout)?;
-        let output = Output::new(device, count, operation, output_capacity)?;
+        // Match the output capacity exactly so each slot starts at the expected
+        // offset. If nothing matches, drop the spares so they cannot pile up.
+        let spare = self
+            .spares
+            .iter()
+            .position(|mesh| mesh.cap == output_capacity.max(1));
+        let (output, reports) = match spare {
+            Some(i) => {
+                let (output, reports) = Output::reuse(self.spares.swap_remove(i));
+                (output, Some(reports))
+            }
+            None => {
+                self.spares.clear();
+                let output = Output::new(device, count, operation, output_capacity)?;
+                (output, None)
+            }
+        };
         let config = [
             operation as u32,
             output.cap,
@@ -347,7 +387,7 @@ impl BooleanWorkspace {
                 input("counts", &output.sizes),
                 input("Boolean operation and limits", &options),
             ],
-            None,
+            reports.as_ref(),
             None,
         )?;
         pass.encode(encoder);

@@ -367,7 +367,7 @@ fn boolean_workspace_preserves_earlier_outputs_and_supports_staged_fallback() {
     use BooleanStatus::{Capacity, Indexed, NoPair};
     use pecania::workgroup::{
         BooleanOp, BooleanOrigin, BooleanStatus, PairJob,
-        gpu::{BooleanOptions, Preparation},
+        gpu::{BooleanOptions, BooleanWorkspace, Preparation},
     };
     let (d, q) = buffers::device_with_limits(wgpu::Limits {
         max_storage_buffers_per_shader_stage: 20,
@@ -556,6 +556,73 @@ fn boolean_workspace_preserves_earlier_outputs_and_supports_staged_fallback() {
             "slot {slot}, got {}",
             six_volume / 6.
         );
+    }
+
+    // Reverse the jobs so the first slot must report NoPair after holding
+    // a valid mesh. Compare the new reports and live data with a fresh run.
+    let reversed: Vec<_> = jobs.iter().rev().copied().collect();
+    let batch = |jobs: &[[u32; 4]]| {
+        let input = storage(bytemuck::cast_slice(jobs));
+        let plan = solid.intersections(&input, jobs.len() as u32, 256);
+        plan.unwrap().into_workspace()
+    };
+    let mut workspace = batch(&reversed);
+    let mut e = d.create_command_encoder(&Default::default());
+    let mut cut = |workspace: &mut BooleanWorkspace, op, faces| {
+        let mesh = workspace.encode_geometry(&mut e, 24, fast, op, faces);
+        mesh.unwrap()
+    };
+    let fresh = cut(&mut workspace, op, 96);
+    let (large, tiny) = (direct.positions().clone(), short.positions().clone());
+    workspace.recycle(short.into_mesh());
+    workspace.recycle(direct.into_mesh());
+    let reused = cut(&mut workspace, op, 96);
+    assert_eq!(reused.positions(), &large);
+    let other = cut(&mut workspace, op, 96);
+    assert!(![&large, &tiny].contains(&other.positions()));
+
+    // A call that finds no match drops the spares instead of keeping them forever.
+    assert_ne!(cut(&mut workspace, op, 1).positions(), &tiny);
+    let staged = cut(&mut workspace, op, 96);
+    let dropped = staged.positions().clone();
+    workspace.recycle(staged);
+    let xor = cut(&mut workspace, BooleanOp::Xor, 96);
+    assert_ne!(cut(&mut workspace, op, 96).positions(), &dropped);
+    drop(xor);
+
+    // Six jobs must get new buffers even though the face capacity matches. XOR
+    // makes two meshes per job, so three jobs also fill six slots.
+    let mut six = batch(&reversed[1..]);
+    let extra = other.positions().clone();
+    six.recycle(other);
+    assert_ne!(cut(&mut six, op, 96).positions(), &extra);
+    let xor = cut(&mut batch(&reversed[1..4]), BooleanOp::Xor, 96);
+    assert_eq!(xor.len(), 6);
+    let extra = xor.positions().clone();
+    six.recycle(xor);
+    assert_ne!(cut(&mut six, op, 96).positions(), &extra);
+
+    let [fresh, reused] = [&fresh, &reused].map(|mesh| {
+        let mut copy = mesh.prepare_readback().unwrap();
+        copy.encode(&mut e).unwrap();
+        (copy, [mesh.positions(), mesh.triangles(), mesh.origins()])
+    });
+    let words = buffers::finish(&d, &q, e, &[fresh.1, reused.1].concat()).unwrap();
+    let [fresh, reused] = [fresh.0, reused.0].map(|mut copy| copy.try_readback().unwrap().unwrap());
+    assert_eq!(reused, fresh);
+    assert_eq!(reused[0].status, NoPair);
+    assert!(reused[1..].iter().all(|r| r.status == Indexed));
+    let (before, after) = words.split_at(words.len() / 2);
+    for (slot, report) in reused.iter().enumerate() {
+        let (vertices, faces) = (report.vertices as usize, report.faces as usize);
+        let live = [
+            (slot * 96 * 12, vertices * 4),
+            (7 * 96 * 12 + slot * 96 * 3, faces * 3),
+            (7 * 96 * 15 + slot * 96, faces),
+        ];
+        for (start, length) in live {
+            assert_eq!(after[start..][..length], before[start..][..length]);
+        }
     }
 }
 

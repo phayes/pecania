@@ -20,13 +20,14 @@ results on a second GPU.
 ## Optimize Boolean batches
 
 Reduce wall time per **indexed result** across a stream of independent jobs.
-Use [one and two reusable workspaces](docs/boolean_performance.md#batch-throughput)
-as controls. Benchmark [multiple selections from one pair](docs/mesh_booleans.md#record-the-passes)
+Use [256 jobs per submission on one workspace](docs/boolean_performance.md#choose-a-batch-size)
+as the control. Larger batches save at most 3%, so further gains must come from
+less memory or less work per job. Benchmark [multiple selections from one pair](docs/mesh_booleans.md#record-the-passes)
 separately because they reuse the same cuts.
 
 - **Workspace memory.** Measure peak live bytes separately for scratch, retained donors and outputs. Try grouping jobs by capacity and reusing temporary ranges after their last consumer. Keep room for a complete retry without overwriting earlier results.
 - **Recovery scheduling.** Compare mixed dispatches with a separate queue for expensive retries. Include the cost of detecting failures, moving jobs and restoring output order. Compare with complete staged Fast when retries cluster together and when they are spread across the batch. The scheduler must work without knowing the recovery rate in advance.
-- **GPU utilization.** Vary jobs per submission and submissions in flight under the same memory cap. Overlap recording and report readback with execution. Measure gaps between GPU passes and the cost of filling and draining the queue.
+- **GPU utilization.** A lone job takes about 4.4 ms of GPU time, but 32 jobs take 8.8 ms and 64 take 14 ms. Find out whether the slowdown comes from memory traffic or from how jobs are spread over the cores. Repeat the batch sizes on a second GPU.
 
 Test [batches of 8, 32, 128 and 512 requests](docs/boolean_batches.csv).
 Report median and p95 batch time, indexed results per second, peak bytes and

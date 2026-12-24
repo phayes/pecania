@@ -179,7 +179,34 @@ after the exact cuts. The direct attempt has no discarded-side mesh to
 reuse for those checks. Keep the full retry independent of the provisional
 selection. There is no consistent advantage here to requiring subgroups.
 
+### Choose a batch size
+
+Submit **256 jobs at a time** if you have the memory, or at least 64. Small
+batches leave most of a large GPU idle. Median milliseconds on the M1 Max:
+
+| Jobs per submission | Temporary memory | 256 jobs | 1,024 jobs |
+|---:|---:|---:|---:|
+| 16 | 0.13 GB | 134 | |
+| 32 | 0.27 GB | 70.5 | |
+| 64 | 0.54 GB | 62.3 | 224 |
+| 128 | 1.1 GB | 53.1 | 207 |
+| 256 | 2.1 GB | 49.5 | 192 |
+| 512 | 4.3 GB | | 187 |
+
+Each result takes another 0.26 MB with room for 4,096 triangles. A smaller
+output capacity saves memory but no time. A smaller GPU should need smaller
+batches to stay busy, so measure on your own.
+
+- **Use one workspace.** Submit each batch without waiting for the one before it. All of them can share the workspace, because the GPU runs them in order. A second workspace needs twice the temporary memory and was no faster.
+- **[Recycle results](mesh_booleans.md#reuse-temporary-storage) you no longer need.** This saved 1 to 6% for batches of 128 or more, and nothing clear below that.
+
+These times come from the [Crater reference](../tools/crater_reference/README.md) and
+its `batches` command. Each job subtracts a teapot at a different position.
+
 ### Batch throughput
+
+The measurements below used at most 16 jobs per submission, which is too few to
+fill this GPU. Use them to compare recovery costs, not to choose a batch size.
 
 For 512 independent subtractions on prepared inputs, two workspaces
 took **0.622 ms per indexed result**. Divide median batch wall time

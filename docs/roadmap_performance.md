@@ -82,17 +82,28 @@ alternating order. The bunny has 900 triangles, in the order of its file. Search
 | Prepare 1,000,000 triangles | 537 | 549 | **65** | |
 | Simplify 99,856 triangles to a quarter | 357 | | **27–33** | |
 | One Boolean, 900 and 1,250 triangles | 4.97 | **4.37** | | 1.58 |
-| 64 Booleans | 50.3 | | **19.9** | |
 
 The machine was less strictly idle for the last single Boolean figure. Box overlaps have no timing
-yet. The 64 Booleans gained from better batching, not faster shaders: they now go to the GPU
-together and reuse their working memory, instead of in groups of 16 with new memory each time.
-Crater's CPU code took 14.1 ms in the same run, on all cores.
+yet.
 
-The GPU slows down when it waits between batches. The 19.9 ms includes waits while Crater ran.
-Batches sent back to back took 14.1 ms for 64 Booleans, 26.4 for 128 and 48.9 for 256. After a
-pause of 100 ms, 64 took 37.0 ms. Other GPU figures measured in turn with Crater's CPU code,
-such as simplification, may be too slow for the same reason.
+#### Many Booleans at once
+
+Each cut subtracts a teapot from a bunny. Pecania keeps every core of the GPU busy, and Crater
+every core of the CPU. Median milliseconds:
+
+| Booleans | Pecania, back to back | Pecania, in turn with Crater | Crater CPU |
+|---:|---:|---:|---:|
+| 64 | 13.8 | 21.8 | 14.3 |
+| 256 | 48.8 | 58.3 | 54.1 |
+| 1,024 | 190 | 250 | 223 |
+
+Pecania is 3 to 17% faster when batches follow each other without a break. If the GPU has to
+wait, it slows down, and the next batch pays for that. Taking turns with Crater's CPU code
+makes Pecania 8 to 52% slower than Crater. Other GPU figures measured in turn with CPU
+code, such as simplification, may be too slow for the same reason.
+
+At the start, 64 took 50.3 ms, in turn with Crater. The gain comes from
+[larger batches and reused memory](boolean_performance.md#choose-a-batch-size), not from faster shaders.
 
 Shuffling a mesh no longer makes searches read more nodes.
 

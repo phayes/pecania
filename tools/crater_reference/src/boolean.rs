@@ -4,7 +4,7 @@ use crate::meshes::{self, Random, Shape};
 use crate::race;
 use crater::*;
 use pecania::wgpu;
-use pecania::workgroup::gpu::{BooleanOptions, BooleanSource, IndexedMesh};
+use pecania::workgroup::gpu::{BooleanOptions, BooleanSource, BooleanWorkspace, IndexedMesh};
 use pecania::workgroup::gpu::{Preparation, PreparedSolid};
 use pecania::workgroup::{BooleanOp, BooleanReport, BooleanStatus, PairJob, SplitLayout};
 use pecania::workgroup::{SolidReport, SolidStatus};
@@ -14,6 +14,8 @@ use rayon::prelude::*;
 const CANDIDATES: u32 = 1024;
 const ROWS: u32 = 2150;
 const FACES: u32 = 4096;
+/// Maximum cuts per GPU submission in [batch] to limit temporary memory use.
+const GROUP: usize = 256;
 /// Center the bunny at (12, 12, 12) to match Pecania's benchmark.
 const CENTER: f64 = 12.0;
 
@@ -242,20 +244,123 @@ pub fn single(corpus: &str, rounds: usize) {
     );
 }
 
-/// Times `count` independent cuts per round in Pecania and Crater.
-/// Each cut starts with the original bunny and subtracts a teapot
-/// placed at a different position.
+/// Subtracts each teapot from the original bunny in equal groups.
+/// Groups share a workspace and queue up without waiting for earlier results.
+struct Stream<'a> {
+    gpu: &'a Gpu,
+    jobs: wgpu::Buffer,
+    count: u64,
+    group: u64,
+    /// The workspace reads each group's jobs from this buffer.
+    current: wgpu::Buffer,
+    workspace: BooleanWorkspace,
+}
+
+impl<'a> Stream<'a> {
+    /// Prepares cuts for teapots 1 through `count`. Panics unless `group`
+    /// is positive and divides `count` evenly.
+    fn new(gpu: &'a Gpu, solid: &PreparedSolid, count: usize, group: usize) -> Self {
+        assert!(count.is_multiple_of(group), "groups must be equal");
+        let jobs: Vec<_> = (1..=count as u32)
+            .map(|teapot| PairJob::new(0, teapot, 1, 1).words())
+            .collect();
+        let current = gpu.buffer(&jobs[..group]);
+        let plan = solid.intersections(&current, group as u32, CANDIDATES);
+        Self {
+            gpu,
+            jobs: gpu.buffer(&jobs),
+            count: count as u64,
+            group: group as u64,
+            current,
+            workspace: plan.unwrap().into_workspace(),
+        }
+    }
+
+    /// Runs all cuts with room for `faces` triangles per result, then waits
+    /// for the reports. Panics if any cut fails to produce an indexed mesh.
+    /// Set `recycle` to save the result buffers for later runs.
+    fn run(&mut self, faces: u32, recycle: bool) {
+        let mut results = vec![];
+        for i in 0..self.count / self.group {
+            let bytes = self.current.size();
+            let mut encoder = self.gpu.encoder();
+            encoder.copy_buffer_to_buffer(&self.jobs, i * bytes, &self.current, 0, bytes);
+            let result = self.workspace.encode_geometry(
+                &mut encoder,
+                ROWS,
+                BooleanOptions::fast(),
+                BooleanOp::Difference,
+                faces,
+            );
+            self.gpu.queue.submit([encoder.finish()]);
+            results.push(result.unwrap());
+        }
+        let reports: Vec<_> = results
+            .iter()
+            .map(|result| (result.reports(), 64 * self.group))
+            .collect();
+        let words = self.gpu.read(self.gpu.encoder(), &reports);
+        assert_eq!(words.len() as u64, 16 * self.count);
+        assert!(words.chunks(16).all(|row| report(row).is_some()));
+        if recycle {
+            for result in results {
+                self.workspace.recycle(result);
+            }
+        }
+    }
+}
+
+/// Compares fresh and recycled GPU buffers for `count` cuts per round.
+/// Only group sizes that split the cuts evenly into at most 16 groups
+/// are timed. If none qualify, no timings are printed. Use positive values
+/// for `count` and `rounds`. A cut that exceeds its face capacity panics.
+pub fn batches(corpus: &str, count: usize, rounds: usize) {
+    let gpu = Gpu::new();
+    let shapes = usable(&gpu, corpus, count);
+    let solid = solids(&gpu, &shapes);
+    for group in [16, 32, 64, 128, 256, 512] {
+        if !count.is_multiple_of(group) || count / group > 16 {
+            continue;
+        }
+        let kinds = [
+            ("new results", FACES, false),
+            ("recycled results", FACES, true),
+            ("recycled results, half the capacity", FACES / 2, true),
+        ];
+        let tasks: Vec<crate::Task> = kinds
+            .into_iter()
+            .map(|(name, faces, recycle)| {
+                let mut stream = Stream::new(&gpu, &solid, count, group);
+                let run: Box<dyn FnMut(usize)> = Box::new(move |_| stream.run(faces, recycle));
+                (name, run)
+            })
+            .collect();
+        race(
+            &format!("{count} Booleans, {group} at a time"),
+            3,
+            rounds,
+            tasks,
+        );
+    }
+}
+
+/// Times `count` independent cuts per round. Each cut subtracts a different
+/// teapot placement from the original bunny. Pecania runs alone first, then
+/// takes turns with Crater so you can see how CPU work affects GPU timing.
+///
+/// Both `count` and `rounds` must be positive. Counts above 256 must be
+/// multiples of 256 or the benchmark panics.
 pub fn batch(corpus: &str, count: usize, rounds: usize) {
     let gpu = Gpu::new();
     let shapes = usable(&gpu, corpus, count);
     let solid = solids(&gpu, &shapes);
-    let jobs: Vec<_> = (1..=count as u32)
-        .map(|teapot| PairJob::new(0, teapot, 1, 1).words())
-        .collect();
-    let mut workspace = solid
-        .intersections(&gpu.buffer(&jobs), count as u32, CANDIDATES)
-        .unwrap()
-        .into_workspace();
+    let mut stream = Stream::new(&gpu, &solid, count, count.min(GROUP));
+    race(
+        &format!("{count} Booleans, back to back"),
+        3,
+        2 * rounds,
+        vec![("Pecania GPU", Box::new(|_| stream.run(FACES, true)))],
+    );
 
     let meshes: Vec<_> = shapes.iter().map(Shape::crater).collect();
     let cpu = Engine::default();
@@ -264,27 +369,11 @@ pub fn batch(corpus: &str, count: usize, rounds: usize) {
         cpu.prepare_meshes(&meshes[0], teapot);
     }
     race(
-        &format!("{count} Booleans"),
+        &format!("{count} Booleans, in turn"),
         2,
         rounds,
         vec![
-            (
-                "Pecania GPU",
-                Box::new(|_| {
-                    let mut encoder = gpu.encoder();
-                    let result = workspace
-                        .encode_geometry(
-                            &mut encoder,
-                            ROWS,
-                            BooleanOptions::fast(),
-                            BooleanOp::Difference,
-                            FACES,
-                        )
-                        .unwrap();
-                    let words = gpu.read(encoder, &[(result.reports(), 64 * count as u64)]);
-                    assert!(words.chunks(16).all(|row| report(row).is_some()));
-                }),
-            ),
+            ("Pecania GPU", Box::new(|_| stream.run(FACES, true))),
             (
                 "Crater CPU, one core",
                 Box::new(|_| {
