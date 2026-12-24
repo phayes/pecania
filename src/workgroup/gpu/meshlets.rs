@@ -35,7 +35,7 @@ pub struct MeshletInput<'a> {
 #[derive(Debug)]
 #[must_use = "encode the pass to build the meshlets"]
 pub struct MeshletPass {
-    arrange: Option<[DevicePass; 3]>,
+    arrange: Option<[DevicePass; 5]>,
     chunks: ChunkPass,
 }
 
@@ -270,19 +270,18 @@ impl Runtime {
         arranged: &wgpu::Buffer,
         triangles: u32,
         lanes: u32,
-    ) -> Result<[DevicePass; 3], SetupError> {
+    ) -> Result<[DevicePass; 5], SetupError> {
         let device = &self.0.device;
         let tiles = triangles.div_ceil(TILE);
         let extents = storage(device, "triangle extents", 32 * u64::from(tiles + 1));
         let keys = storage(device, "triangle keys", 4 * u64::from(triangles));
         let order = storage(device, "triangle order", 4 * u64::from(triangles));
 
-        let step = |phase: u32, workgroups: u32| ([phase, triangles, 0, 0], workgroups);
-        let pass = |steps: &[([u32; 4], u32)]| {
+        let pass = |phase: u32, workgroups: u32| {
             self.phases(
-                Kernel::MeshletsArrange,
+                Kernel::MeshletsArrange(phase),
                 lanes,
-                steps,
+                &[([triangles, 0, 0, 0], workgroups)],
                 [
                     source[0],
                     source[1],
@@ -294,9 +293,11 @@ impl Runtime {
             )
         };
         Ok([
-            pass(&[step(0, tiles), step(1, 1), step(2, tiles)])?,
+            pass(0, tiles)?,
+            pass(1, 1)?,
+            pass(2, tiles)?,
             self.sort_indices(&keys, &order, triangles)?,
-            pass(&[step(3, tiles)])?,
+            pass(3, tiles)?,
         ])
     }
 }

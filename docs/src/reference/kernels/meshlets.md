@@ -15,7 +15,7 @@ compresses the lists. `Runtime::decode_meshlets` restores them.
 
 | Module | What it does |
 | --- | --- |
-| [`arrange`](meshlets/arrange.md) | Put nearby triangles together before splitting the mesh into chunks. |
+| [`arrange`](meshlets/arrange.md) | Reorders triangle indices so nearby triangles tend to fall in the same mesh chunk. |
 | [`begin`](meshlets/begin.md) | Validate each chunk and initialize its build state. |
 | [`advance`](meshlets/advance.md) | Assign up to 256 more triangles to meshlets. |
 | [`total`](meshlets/total.md) | Compute output offsets and the build report in one workgroup. |

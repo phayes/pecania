@@ -1,5 +1,8 @@
 //! Submission and readback helpers for operations that allow blocking.
-use std::fmt::Display;
+use std::{fmt::Display, time::Duration};
+
+/// How long the readback thread sleeps between checks for GPU completion.
+const PAUSE: Duration = Duration::from_micros(200);
 
 /// Submits without waiting and returns the submission index or an error message.
 pub(super) fn submit(
@@ -36,16 +39,27 @@ pub(super) fn read<const N: usize>(
             _ = sender.send(result);
         });
     }
-    // Another thread may run the callbacks after polling completes here. Drop our sender so the
-    // receiver detects disconnection if the callbacks drop theirs without sending.
+    // Leave only the callbacks with senders. If a callback never sends its result,
+    // recv() will return an error once the last sender is gone.
     drop(sender);
     let failed = |error: &dyn Display| error.to_string();
-    device
-        .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: None,
-        })
-        .map_err(|error| failed(&error))?;
+    // Presenting a frame needs the same lock that wgpu holds while waiting for the GPU.
+    // Check this submission with a zero timeout so other threads can present frames
+    // while this thread sleeps. If the device is lost, PollType::Wait panics.
+    // With PollType::Poll, the loop could run forever.
+    let done = wgpu::PollType::Wait {
+        submission_index: Some(submission),
+        timeout: Some(Duration::ZERO),
+    };
+    loop {
+        match device.poll(done.clone()) {
+            Ok(_) => break,
+            Err(wgpu::PollError::Timeout) => std::thread::sleep(PAUSE),
+            Err(error) => return Err(failed(&error)),
+        }
+    }
+    // The GPU has finished copying, but another thread may still be running the
+    // callbacks. Wait for each buffer to be mapped before reading its contents.
     for _ in 0..N {
         let mapped = receiver.recv().map_err(|error| failed(&error))?;
         mapped.map_err(|error| failed(&error))?;
