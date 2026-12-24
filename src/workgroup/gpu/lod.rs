@@ -131,7 +131,8 @@ pub struct MeshletLod {
 
 impl Runtime {
     /// Builds levels of detail from the first `triangles` triangles of the index list. Each
-    /// level reuses the original vertices. Positions shared across groups stay fixed while
+    /// level reuses the original vertices, except those that
+    /// [`keep_area`](MeshletLodOptions::keep_area) adds. Positions shared across groups stay fixed while
     /// those groups simplify independently. Groups that cannot simplify enough may remain in
     /// the coarsest representation.
     ///
@@ -1175,7 +1176,9 @@ fn batches(weights: impl Iterator<Item = Weight>, limits: &wgpu::Limits) -> Vec<
 
 #[cfg(test)]
 mod tests {
-    use super::super::testing::{Gpu, device, device_with, read, seamed_torus, torus, upload};
+    use super::super::testing::{
+        Gpu, device, device_with, distance, read, scramble, seamed_torus, torus, upload,
+    };
     use super::*;
     use std::collections::HashMap;
 
@@ -1185,6 +1188,10 @@ mod tests {
         hierarchy: MeshletHierarchy,
         vertices: Vec<u32>,
         triangles: Vec<u32>,
+        // Positions of the input vertices, then of the grown ones.
+        points: Vec<[f32; 4]>,
+        // The original vertex of each grown one.
+        sources: Vec<u32>,
     }
 
     fn try_build(gpu: &Gpu, mesh: &Mesh) -> Result<Lod, MeshletError> {
@@ -1237,14 +1244,25 @@ mod tests {
             &lod.bounds,
             &lod.groups,
             &lod.nodes,
+            &lod.grown,
         ];
-        let [vertices, triangles, meshlets, bounds, groups, nodes] = read(gpu, encoder, buffers);
+        let [vertices, triangles, meshlets, bounds, groups, nodes, grown] =
+            read(gpu, encoder, buffers);
         assert_eq!(meshlets, bytemuck::cast_slice(&lod.hierarchy.meshlets));
         assert_eq!(bounds, bytemuck::cast_slice(&lod.hierarchy.bounds));
         assert_eq!(groups, bytemuck::cast_slice(&lod.hierarchy.groups));
         assert_eq!(nodes, bytemuck::cast_slice(&lod.hierarchy.nodes));
         assert_eq!(lod.hierarchy.validate(), Ok(()));
+        let mut grown: Vec<[u32; 4]> = bytemuck::pod_collect_to_vec(&grown);
+        assert_eq!(grown.len(), lod.grown_count.max(1) as usize);
+        grown.truncate(lod.grown_count as usize);
+        let moved = grown.iter().map(|&[x, y, z, source]| {
+            let [x, y, z] = [x, y, z].map(f32::from_bits);
+            [x, y, z, points[source as usize][3]]
+        });
         Ok(Lod {
+            points: points.iter().copied().chain(moved).collect(),
+            sources: grown.iter().map(|row| row[3]).collect(),
             hierarchy: lod.hierarchy,
             vertices: bytemuck::pod_collect_to_vec(&vertices),
             triangles: bytemuck::pod_collect_to_vec(&triangles),
@@ -1832,6 +1850,372 @@ mod tests {
         // Even the largest tested error budget must draw every stalled meshlet.
         let coarsest = lod.cut(|group| group.error.into(), 1e30);
         assert!(sorted_faces(&mesh.0, &coarsest) == sorted_faces(&mesh.0, &mesh.1));
+    }
+
+    fn growing() -> MeshletLodOptions {
+        MeshletLodOptions {
+            keep_area: 0.9,
+            ..Default::default()
+        }
+    }
+
+    // A straight twig with closed needles in a spiral, each with 216 triangles.
+    fn shoot(needles: u32) -> Mesh {
+        const RINGS: u32 = 11;
+        const SIDES: u32 = 10;
+        let (mut points, mut list) = (Vec::new(), Vec::new());
+        for needle in 0..needles {
+            let (s, c) = (2.4 * needle as f32).sin_cos();
+            let along = [0.5, 0.866 * c, 0.866 * s];
+            let (u, v) = ([0., -s, c], [-0.866, 0.5 * c, 0.5 * s]);
+            let first = points.len() as u32;
+            for ring in 0..RINGS {
+                let out = 0.05 + 0.4 * ring as f32 / (RINGS - 1) as f32;
+                for side in 0..SIDES {
+                    let (s, c) = (std::f32::consts::TAU * side as f32 / SIDES as f32).sin_cos();
+                    let at = |k: usize| out * along[k] + 0.012 * (c * u[k] + s * v[k]);
+                    points.push([at(0) + 0.01 * needle as f32 - 0.75, at(1), at(2), 0.]);
+                }
+            }
+            for ring in 0..RINGS - 1 {
+                for side in 0..SIDES {
+                    let at = |r, s| first + r * SIDES + s % SIDES;
+                    let [a, b] = [at(ring, side), at(ring, side + 1)];
+                    let [c, d] = [at(ring + 1, side + 1), at(ring + 1, side)];
+                    list.extend([[a, b, c], [a, c, d]]);
+                }
+            }
+            let end = first + (RINGS - 1) * SIDES;
+            for side in 1..SIDES - 1 {
+                list.push([first, first + side + 1, first + side]);
+                list.push([end, end + side, end + side + 1]);
+            }
+        }
+        (points, list)
+    }
+
+    // 1,500 flat leaves of 18 triangles in a cube, turned in all directions, with one normal
+    // for each leaf.
+    fn leaf_cloud() -> (Mesh, Vec<[f32; 3]>) {
+        let (mut points, mut list, mut normals) = (Vec::new(), Vec::new(), Vec::new());
+        for leaf in 0..1500 {
+            let random = |k: u32| (scramble(5 * leaf + k) % 10_000) as f32 / 10_000.;
+            let center = [0, 1, 2].map(|k| 2. * random(k) - 1.);
+            let (s, c) = (std::f32::consts::TAU * random(3)).sin_cos();
+            let up = 2. * random(4) - 1.;
+            let flat = (1. - up * up).sqrt();
+            let (u, v) = ([-s, c, 0.], [-up * c, -up * s, flat]);
+            let first = points.len() as u32;
+            for i in 0..16 {
+                let (x, y) = ((i % 4) as f32 / 3. - 0.5, (i / 4) as f32 / 3. - 0.5);
+                let at = |k: usize| center[k] + 0.08 * x * u[k] + 0.12 * y * v[k];
+                points.push([at(0), at(1), at(2), 0.]);
+                normals.push([flat * c, flat * s, up]);
+            }
+            for i in (0..11).filter(|i| i % 4 != 3).map(|i| first + i) {
+                list.extend([[i, i + 1, i + 5], [i, i + 5, i + 4]]);
+            }
+        }
+        ((points, list), normals)
+    }
+
+    // Check bounds, errors and vertex numbers against the triangles and the original mesh.
+    fn assert_growth_is_accounted_for(lod: &Lod) {
+        let originals = lod.points.len() - lod.sources.len();
+        let MeshletHierarchy {
+            meshlets,
+            bounds,
+            groups,
+            ..
+        } = &lod.hierarchy;
+        let mut most = 0f64;
+        for (meshlet, bounds) in meshlets.iter().zip(bounds) {
+            for v in lod.corners(meshlet).into_flattened() {
+                let p = lod.points[v as usize];
+                assert!(distance(p, bounds.sphere) <= f64::from(bounds.sphere[3]) * 1.000_01);
+                for k in 0..3 {
+                    assert!(bounds.low[k] <= p[k] && p[k] <= bounds.high[k]);
+                }
+                // A replaced group must cover its replacement.
+                let Some(group) = groups.get(meshlet.source as usize) else {
+                    continue;
+                };
+                assert!(distance(p, group.sphere) <= f64::from(group.sphere[3]) * 1.000_01);
+                // Its error includes the whole distance from the original vertex.
+                if let Some(row) = (v as usize).checked_sub(originals) {
+                    let home = lod.points[lod.sources[row] as usize];
+                    let moved = distance(p, home) / f64::from(group.error);
+                    assert!(moved <= 1., "{moved} of the error");
+                    most = most.max(moved);
+                }
+            }
+        }
+        assert!(lod.sources.iter().all(|&v| (v as usize) < originals));
+        // The errors must not be far too large either.
+        assert!(most > 0.3, "vertices moved by at most {most} of the error");
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn small_pieces_keep_their_area_when_asked() {
+        let gpu = device();
+        let (cloud, normals) = leaf_cloud();
+        let needles = shoot(150);
+        let smooth = smooth_normals(&needles);
+        let free = MeshletLodOptions {
+            growth_limit: f32::INFINITY,
+            ..growing()
+        };
+        // The default limit may stop a step before it reaches the wanted area.
+        for (name, mesh, normals, options, least) in [
+            ("shoot", &needles, None, free, 0.899),
+            ("limited shoot", &needles, None, growing(), 0.8),
+            (
+                "shoot with normals",
+                &needles,
+                Some(&smooth[..]),
+                free,
+                0.899,
+            ),
+            ("leaves", &cloud, None, free, 0.899),
+            ("limited leaves", &cloud, None, growing(), 0.8),
+            (
+                "leaves with normals",
+                &cloud,
+                Some(&normals[..]),
+                free,
+                0.899,
+            ),
+        ] {
+            let whole = area(&mesh.0, &mesh.1);
+            let not_asked = MeshletLodOptions::default();
+            let thin = try_build_from(&gpu, mesh, normals, None, not_asked).unwrap();
+            assert!(thin.sources.is_empty());
+            let full = try_build_from(&gpu, mesh, normals, None, options).unwrap();
+            assert!(!full.sources.is_empty());
+
+            // Draw one level at a time. Each keeps the area.
+            let last = full.hierarchy.groups.last().unwrap().level;
+            assert!(last > 3);
+            for level in 1..=last {
+                let seen = |group: &MeshletGroup| f64::from(group.level + 1);
+                let cut = full.cut(seen, f64::from(level) + 0.5);
+                let share = area(&full.points, &cut) / whole;
+                println!("{name}, level {level}: {} triangles, {share:.3}", cut.len());
+                assert!((least..1.01).contains(&share), "{share}");
+            }
+            let mut groups = full.hierarchy.groups.iter();
+            assert!(options.growth_limit == 1. || groups.all(|g| g.area_left > 0.899));
+
+            // Without the option, the coarsest level loses most of it.
+            let coarsest = |lod: &Lod| lod.cut(|group| group.error.into(), 1e30);
+            let rest = coarsest(&thin);
+            let share = area(&mesh.0, &rest) / whole;
+            println!("{name}, not asked: {} triangles, {share:.3}", rest.len());
+            assert!(share < 0.5);
+            // Growing must not get in the way of removing triangles.
+            assert!(coarsest(&full).len() <= 128);
+            assert_growth_is_accounted_for(&full);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn growing_leaves_no_cracks() {
+        let gpu = device();
+        // Groups that hold needles and a part of the torus can only grow the needles.
+        let needles = shoot(60);
+        assert_eq!(open_edges(&needles.0, &needles.1), 0);
+        let (mut points, mut list) = seamed_torus();
+        let first = points.len() as u32;
+        points.extend(&needles.0);
+        list.extend(needles.1.iter().map(|v| v.map(|v| v + first)));
+        let lod = try_build_with(&gpu, &(points, list), growing()).unwrap();
+        assert!(!lod.sources.is_empty());
+        assert_no_cracks(&lod.points, &lod);
+        assert_growth_is_accounted_for(&lod);
+    }
+
+    // A connected surface reaches other groups or the locked vertex at every level.
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn a_piece_with_a_locked_vertex_does_not_grow() {
+        let gpu = device();
+        let mesh = torus();
+        let mut locks = vec![0; mesh.0.len()];
+        locks[4000] = 1;
+        let build = |options| try_build_from(&gpu, &mesh, None, Some(&locks), options).unwrap();
+        let all = MeshletLodOptions {
+            keep_area: 1.,
+            ..Default::default()
+        };
+        let [asked, not_asked] = [build(all), build(MeshletLodOptions::default())];
+        assert!(asked.sources.is_empty());
+        assert!(asked.hierarchy == not_asked.hierarchy);
+        assert!(asked.triangles == not_asked.triangles);
+        // Some area was missing, and the last level grows without the lock.
+        let groups = &asked.hierarchy.groups;
+        assert!(groups.iter().any(|group| group.area_left < 0.95));
+        let free = try_build_with(&gpu, &mesh, all).unwrap();
+        assert!(!free.sources.is_empty());
+        assert_no_cracks(&free.points, &free);
+    }
+
+    // Grown vertices must keep their caller locks, position IDs and attributes. Otherwise
+    // later levels would treat them unlike the vertices they came from.
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn grown_vertices_behave_like_their_originals() {
+        let gpu = device();
+        // Give every triangle of the needles its own vertices.
+        let (smooth, mut list) = shoot(60);
+        let mut points = Vec::new();
+        for corner in list.as_flattened_mut() {
+            points.push(smooth[*corner as usize]);
+            *corner = points.len() as u32 - 1;
+        }
+        let free = try_build_with(&gpu, &(points, list), growing()).unwrap();
+        assert!(!free.sources.is_empty());
+        assert_no_cracks(&free.points, &free);
+
+        // Protecting every seam gives the same result as strict edits.
+        let (cloud, normals) = leaf_cloud();
+        let locks = vec![2; cloud.0.len()];
+        let guarded = try_build_from(&gpu, &cloud, None, Some(&locks), growing()).unwrap();
+        let options = MeshletLodOptions {
+            permissive: false,
+            ..growing()
+        };
+        let strict = try_build_with(&gpu, &cloud, options).unwrap();
+        assert!(!strict.sources.is_empty());
+        assert!(guarded.hierarchy == strict.hierarchy);
+
+        // One normal per leaf adds little error as long as copies keep the normal of their leaf.
+        let errors = |normals| {
+            let lod = try_build_from(&gpu, &cloud, normals, None, growing()).unwrap();
+            let groups = lod.hierarchy.groups;
+            let worst = |level| {
+                let own = groups.iter().filter(|g| g.level == level);
+                own.map(|g| g.error).fold(0., f32::max)
+            };
+            (0..groups.last().unwrap().level)
+                .map(worst)
+                .collect::<Vec<_>>()
+        };
+        let [plain, shaded] = [errors(None), errors(Some(&normals[..]))];
+        println!("errors {plain:?}, with normals {shaded:?}");
+        assert!(plain.len() > 5 && shaded.len() > 5);
+        // Compare the levels that both have.
+        for (a, b) in plain.iter().zip(&shaded) {
+            assert!((a - b).abs() <= 0.3 * a, "{a}, {b}");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn the_growth_limit_bounds_each_step() {
+        let gpu = device();
+        let mesh = shoot(150);
+        let build = |gpu: &Gpu, growth_limit| {
+            let options = MeshletLodOptions {
+                growth_limit,
+                ..growing()
+            };
+            try_build_with(gpu, &mesh, options).unwrap()
+        };
+        // No room to grow gives the same result as not asking.
+        let none = build(&gpu, 0.);
+        let not_asked = try_build(&gpu, &mesh).unwrap();
+        assert!(none.sources.is_empty() && none.hierarchy == not_asked.hierarchy);
+
+        let coarsest = |lod: &Lod| area(&lod.points, &lod.cut(|g| g.error.into(), 1e30));
+        let [zero, little, more] = [&none, &build(&gpu, 0.05), &build(&gpu, 1.)].map(coarsest);
+        println!("coarsest areas {zero:.3}, {little:.3}, {more:.3}");
+        assert!(1.2 * zero < little && 1.2 * little < more);
+
+        // Small buffers and another run give the same result, without any limit.
+        let small = device_with(wgpu::Limits {
+            max_storage_buffer_binding_size: 1 << 20,
+            ..Default::default()
+        });
+        let [a, b, c] = [&gpu, &gpu, &small].map(|gpu| build(gpu, f32::INFINITY));
+        for other in [b, c] {
+            assert!(a.hierarchy == other.hierarchy);
+            assert!(a.vertices == other.vertices && a.triangles == other.triangles);
+            assert!(a.points == other.points && a.sources == other.sources);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn growing_refuses_bad_options_and_uncopyable_buffers() {
+        let gpu = device();
+        let mesh = torus();
+        for (keep_area, growth_limit) in [
+            (-0.1, 1.),
+            (1.1, 1.),
+            (f32::NAN, 1.),
+            (0.9, -1.),
+            (0.9, f32::NAN),
+        ] {
+            let options = MeshletLodOptions {
+                keep_area,
+                growth_limit,
+                ..Default::default()
+            };
+            let bad = try_build_with(&gpu, &mesh, options);
+            let expected = SetupError::InvalidMeshletOptions;
+            assert!(matches!(bad, Err(MeshletError::Setup(error)) if error == expected));
+        }
+
+        // Only the vertex data needs to be copied, and only when pieces may grow.
+        let normals = smooth_normals(&mesh);
+        let locks = vec![0u32; mesh.0.len()];
+        let bytes: [&[u8]; 4] = [
+            bytemuck::cast_slice(&mesh.1),
+            bytemuck::cast_slice(&mesh.0),
+            bytemuck::cast_slice(&normals),
+            bytemuck::cast_slice(&locks),
+        ];
+        let copied = bytes.map(|bytes| upload(&gpu, bytes));
+        let fixed = bytes.map(|contents| {
+            gpu.0.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                usage: wgpu::BufferUsages::STORAGE,
+                contents,
+            })
+        });
+        let names = [
+            None,
+            Some("positions"),
+            Some("vertex attributes"),
+            Some("vertex locks"),
+        ];
+        for (at, resource) in names.into_iter().enumerate() {
+            let pick = |k: usize| if k == at { &fixed[k] } else { &copied[k] };
+            let build = |options| {
+                let source = MeshletLodInput {
+                    mesh: MeshletInput {
+                        positions: pick(1),
+                        indices: pick(0),
+                    },
+                    attributes: Some(VertexAttributes {
+                        values: pick(2),
+                        weights: &[0.5; 3],
+                    }),
+                    locks: Some(pick(3)),
+                };
+                let count = mesh.1.len() as u32;
+                Runtime::new(&gpu.0).build_meshlet_lod(&gpu.1, source, count, options)
+            };
+            let expected = resource.map(|resource| SetupError::MissingCopyUsage { resource });
+            let found = match build(growing()) {
+                Err(MeshletError::Setup(error)) => Some(error),
+                other => other.map(|_| None).unwrap(),
+            };
+            assert_eq!(found, expected);
+            assert!(build(MeshletLodOptions::default()).is_ok());
+        }
     }
 
     #[test]

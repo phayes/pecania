@@ -6,6 +6,8 @@ use std::collections::HashMap;
 const MOST_STRETCH: f64 = 64.;
 // Halvings of the search range for the distance. Leaves an error of about one part in 10⁷.
 const HALVINGS: u32 = 24;
+// Largest coordinate that the level builder accepts, 2³⁰.
+const MOST_COORDINATE: f64 = 1073741824.;
 
 /// The surface that replaces a group.
 pub(super) struct Surface<'a> {
@@ -62,6 +64,14 @@ impl Piece {
             .sum();
         double / 2.
     }
+
+    // Whether every coordinate stays small enough for the next level, with room for rounding.
+    fn fits(&self, distance: f64) -> bool {
+        let [long, cross] = self.stretch(distance);
+        let reach = (long * self.reach[0]).hypot(cross * self.reach[1]);
+        let most = MOST_COORDINATE * (1. - f64::from(f32::EPSILON));
+        self.center.iter().all(|x| x.abs() + reach <= most)
+    }
 }
 
 /// Grows the separate pieces of `triangles` until the surface has `target` area or some vertex
@@ -105,7 +115,7 @@ pub(super) fn grow(
         }
     }
 
-    for piece in &pieces {
+    for piece in pieces.iter().filter(|piece| piece.fits(most)) {
         let stretch = piece.stretch(most);
         let mut added = HashMap::new();
         for &t in &piece.triangles {
@@ -286,4 +296,238 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
 
 fn length(a: [f64; 3]) -> f64 {
     dot(a, a).sqrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Clone, Default)]
+    struct Mesh {
+        positions: Vec<[f32; 4]>,
+        places: Vec<u32>,
+        triangles: Vec<[u32; 3]>,
+    }
+
+    impl Mesh {
+        // A closed box with half extents `half`, turned around two axes by `angle`.
+        fn with_box(mut self, center: [f32; 3], half: [f32; 3], angle: f32) -> Self {
+            let (s, c) = angle.sin_cos();
+            let first = self.positions.len() as u32;
+            for corner in 0..8 {
+                let [x, y, z] = [0, 1, 2].map(|k| [-half[k], half[k]][corner >> k & 1]);
+                let (x, y) = (c * x - s * y, s * x + c * y);
+                let (y, z) = (c * y - s * z, s * y + c * z);
+                self.positions
+                    .push([center[0] + x, center[1] + y, center[2] + z, 7.]);
+                self.places.push(first + corner as u32);
+            }
+            for [a, b, c, d] in [
+                [0, 2, 3, 1],
+                [4, 5, 7, 6],
+                [0, 1, 5, 4],
+                [2, 6, 7, 3],
+                [0, 4, 6, 2],
+                [1, 3, 7, 5],
+            ] {
+                let [a, b, c, d] = [a, b, c, d].map(|v| first + v);
+                self.triangles.extend([[a, b, c], [a, c, d]]);
+            }
+            self
+        }
+
+        // A flat rectangle in the xy plane.
+        fn with_rectangle(mut self, [x, y]: [f32; 2]) -> Self {
+            let first = self.positions.len() as u32;
+            for [x, y] in [[-x, -y], [x, -y], [x, y], [-x, y]] {
+                self.places.push(self.positions.len() as u32);
+                self.positions.push([x, y, 0., 0.]);
+            }
+            self.triangles
+                .extend([[0, 1, 2], [0, 2, 3]].map(|v| v.map(|v| first + v)));
+            self
+        }
+
+        // Grows the mesh and adds the new vertices to it.
+        fn grow(&mut self, target: f64, limit: f64, fixed: &[u32]) -> Growth {
+            let surface = Surface {
+                positions: &self.positions,
+                places: &self.places,
+                fixed: &|v| fixed.contains(&v),
+            };
+            let next = self.positions.len() as u32;
+            let growth = grow(&surface, &mut self.triangles, target, limit, next);
+            for vertex in &growth.vertices {
+                let [x, y, z] = vertex.position;
+                self.positions.push([x, y, z, 7.]);
+            }
+            growth
+        }
+
+        fn normals(&self) -> Vec<[f64; 3]> {
+            let corner = |v: u32| self.positions[v as usize].map(f64::from);
+            let turned = |v: &[u32; 3]| {
+                let [a, b, c] = v.map(corner);
+                let [ux, uy, uz] = [0, 1, 2].map(|k| b[k] - a[k]);
+                let [vx, vy, vz] = [0, 1, 2].map(|k| c[k] - a[k]);
+                [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]
+            };
+            self.triangles.iter().map(turned).collect()
+        }
+
+        fn area(&self) -> f64 {
+            let double: f64 = self
+                .normals()
+                .iter()
+                .map(|n| (n[0].powi(2) + n[1].powi(2) + n[2].powi(2)).sqrt())
+                .sum();
+            double / 2.
+        }
+
+        // How far the growth moved each vertex.
+        fn distances(&self, growth: &Growth) -> Vec<f64> {
+            let moved = |vertex: &GrownVertex| {
+                let old = self.positions[vertex.from as usize];
+                let squared =
+                    |k: usize| (f64::from(vertex.position[k]) - f64::from(old[k])).powi(2);
+                (squared(0) + squared(1) + squared(2)).sqrt()
+            };
+            growth.vertices.iter().map(moved).collect()
+        }
+    }
+
+    // Moving the sides out by 1 turns the 8 by 2 rectangle into one of 10 by 4.
+    #[test]
+    fn sides_of_a_rectangle_move_by_one_distance() {
+        let mut mesh = Mesh::default().with_rectangle([4., 1.]);
+        let growth = mesh.grow(40., f64::INFINITY, &[]);
+        assert_eq!(growth.vertices.len(), 4);
+        for vertex in &growth.vertices {
+            let old = mesh.positions[vertex.from as usize];
+            let [x, y, z] = vertex.position;
+            let expected = [5. * old[0].signum(), 2. * old[1].signum()];
+            assert!((x - expected[0]).abs() < 1e-5 && (y - expected[1]).abs() < 1e-5);
+            assert_eq!(z, 0.);
+        }
+        assert!((f64::from(growth.moved) - 2f64.sqrt()).abs() < 1e-5);
+    }
+
+    #[test]
+    fn pieces_reach_the_wanted_area_without_turning_over() {
+        // A needle, a small block and a thin plate at different angles.
+        let old = Mesh::default()
+            .with_box([3., 0., 0.], [10., 0.5, 0.5], 0.4)
+            .with_box([-30., 9., 2.], [1., 1.2, 0.8], 1.1)
+            .with_box([5., 40., 1.], [4., 3., 0.001], 2.3);
+        for factor in [1.01, 1.5, 6.] {
+            let mut new = old.clone();
+            let growth = new.grow(factor * old.area(), f64::INFINITY, &[]);
+            assert_eq!(growth.vertices.len(), 24);
+            let found = new.area() / old.area();
+            assert!((found - factor).abs() < 1e-4, "{found}, not {factor}");
+            for (a, b) in old.normals().iter().zip(new.normals()) {
+                assert!(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] > 0.);
+            }
+            let farthest = new.distances(&growth).into_iter().fold(0., f64::max);
+            let reported = f64::from(growth.moved);
+            assert!(farthest <= reported && reported < 1.0001 * farthest);
+        }
+    }
+
+    // The corners of an upright box move the full limit, along the box and across it.
+    #[test]
+    fn no_vertex_moves_beyond_the_limit() {
+        let mut mesh = Mesh::default()
+            .with_box([0.; 3], [10., 1., 1.], 0.)
+            .with_box([0., 9., 0.], [2., 0.1, 0.1], 0.7);
+        let before = mesh.area();
+        let growth = mesh.grow(1e6, 0.25, &[]);
+        let distances = mesh.distances(&growth);
+        assert!(distances.iter().all(|&d| d < 0.25 + 1e-5));
+        let first = growth
+            .vertices
+            .iter()
+            .zip(&distances)
+            .filter(|(v, _)| v.from < 8);
+        assert!(first.clone().count() == 8 && first.clone().all(|(_, d)| *d > 0.249));
+        // Moving the sides by 0.25 / √2 gives 1.17 times the area.
+        assert!(mesh.area() > 1.16 * before);
+    }
+
+    #[test]
+    fn a_piece_with_a_fixed_vertex_keeps_its_place() {
+        let mut mesh = Mesh::default()
+            .with_box([0.; 3], [3., 1., 1.], 0.2)
+            .with_box([9., 0., 0.], [3., 1., 1.], 0.9);
+        let old = mesh.clone();
+        let growth = mesh.grow(1.5 * old.area(), f64::INFINITY, &[5]);
+        assert_eq!(mesh.triangles[..12], old.triangles[..12]);
+        assert!(growth.vertices.iter().all(|v| (8..16).contains(&v.from)));
+        // The other one makes up for all of the missing area.
+        assert!((mesh.area() / old.area() - 1.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn both_sides_of_a_seam_move_together() {
+        // Give every triangle vertices of its own.
+        let smooth = Mesh::default().with_box([1., 2., 3.], [5., 1., 0.4], 0.6);
+        let mut split = Mesh::default();
+        for (t, corners) in (0..).zip(&smooth.triangles) {
+            for &v in corners {
+                split.positions.push(smooth.positions[v as usize]);
+                split.places.push(v);
+            }
+            split.triangles.push([3 * t, 3 * t + 1, 3 * t + 2]);
+        }
+        let growth = split.grow(2. * smooth.area(), f64::INFINITY, &[]);
+        assert_eq!(growth.vertices.len(), 36);
+        let mut seen = HashMap::new();
+        for vertex in &growth.vertices {
+            let place = split.places[vertex.from as usize];
+            let position = vertex.position.map(f32::to_bits);
+            assert_eq!(*seen.entry(place).or_insert(position), position);
+        }
+        assert_eq!(seen.len(), 8);
+        assert!((split.area() / smooth.area() - 2.).abs() < 1e-4);
+    }
+
+    // The target is out of reach. The sliver must not turn into a huge triangle.
+    #[test]
+    fn a_sliver_grows_by_a_bounded_factor() {
+        let mut mesh = Mesh::default().with_rectangle([1., 1e-6]);
+        mesh.grow(1e9, f64::INFINITY, &[]);
+        let far = mesh.positions[4..].iter().flat_map(|p| p[..3].to_vec());
+        let far = far.fold(0f32, |most, x| most.max(x.abs()));
+        assert!(far <= 64.001, "{far}");
+    }
+
+    #[test]
+    fn nothing_changes_without_need_or_room() {
+        let old = Mesh::default().with_box([0.; 3], [3., 1., 1.], 0.2);
+        let line = Mesh::default().with_rectangle([4., 0.]);
+        let point = Mesh::default().with_rectangle([0., 0.]);
+        let huge = Mesh::default().with_box([1.07e9, 0., 0.], [3e6, 1e6, 1e6], 0.);
+        for (mesh, target, limit) in [
+            (&old, 0.999 * old.area(), f64::INFINITY),
+            (&old, 0., 1.),
+            (&old, 2. * old.area(), 0.),
+            (&line, 1., f64::INFINITY),
+            (&point, 1., f64::INFINITY),
+            // Growing would move a corner beyond the largest coordinate allowed.
+            (&huge, 9. * huge.area(), f64::INFINITY),
+        ] {
+            let mut new = mesh.clone();
+            let growth = new.grow(target, limit, &[]);
+            assert!(growth.vertices.is_empty() && growth.moved == 0.);
+            assert_eq!(new.triangles, mesh.triangles);
+        }
+        // With room, the same shape does grow.
+        let mut near = Mesh::default().with_box([0.; 3], [3e6, 1e6, 1e6], 0.);
+        assert_eq!(
+            near.grow(9. * huge.area(), f64::INFINITY, &[])
+                .vertices
+                .len(),
+            8
+        );
+    }
 }

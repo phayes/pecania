@@ -24,8 +24,8 @@ The Rust functions need the Cargo feature `workgroup-gpu`.
 
 ## The buffers
 
-Every level uses the vertex buffer of the original mesh. Nothing is copied from it,
-and no new vertices are made.
+Every level uses the vertex buffer of the original mesh. Nothing is copied from it, and
+no new vertices are made unless you ask to [keep the area of leaves](#keep-leaves-and-needles-full).
 
 | Buffer | Contents |
 | --- | --- |
@@ -117,6 +117,53 @@ some of the vertices.
 from breaking, 3 does both and 0 does nothing. Lock the border of a mesh, for example,
 if another mesh has to fit against it at every level.
 
+### Keep leaves and needles full
+
+A tree crown can lose thousands of small, separate leaves as the mesh gets coarser. The
+crown then looks bare from afar. Set `keep_area` to enlarge the leaves that remain:
+
+```rust
+let options = MeshletLodOptions {
+    keep_area: 0.9, // aim for 90% of the original surface area at every level
+    ..Default::default()
+};
+let lod = runtime.build_meshlet_lod(&queue, source, triangle_count, options)?;
+```
+
+This works for meshes made of many small pieces, such as leaves, needles and grass. A
+piece can only grow while it lies inside one group, so a large connected surface gains
+nothing. Every part of a mesh that fits against another mesh needs
+[locked vertices](#lock-vertices), because an enlarged piece no longer lines up.
+
+Enlarged pieces need new vertices. `lod.grown` has a row of 16 bytes for each: the new
+position as three f32, then the number of the original vertex as a u32. Append
+`lod.grown_count` vertices to your vertex buffer in the same order. Use the position in
+the row, and copy the normal, UV and everything else from the original vertex. The
+position, attribute and lock buffers that you pass in also need COPY_SRC usage.
+
+The distance that vertices moved is part of each group's error, so coarse levels are used
+a little later. `growth_limit` sets how far they may move in one step. The default is
+usually enough.
+
+This table shows a pine shoot with 190 needles and 50,160 triangles. Coverage is how much
+of an image the shoot fills, compared with the original, on average over six directions:
+
+| Level | Triangles | Area left | Coverage | Area left with `keep_area` | Coverage with `keep_area` |
+| --- | --- | --- | --- | --- | --- |
+| 3 | 6,256 | 0.81 | 0.87 | 0.90 | 0.94 |
+| 5 | 1,562 | 0.47 | 0.62 | 0.90 | 0.95 |
+| 7 | 390 | 0.14 | 0.24 | 0.90 | 1.00 |
+| 9 | 96 | 0.04 | 0.07 | 0.90 | 1.06 |
+
+Broad leaves still fill less of the image at the coarsest levels, because a few large
+leaves overlap more. For 17,510 flat leaves, coverage was 0.93 at level 5 and 0.64 at
+level 8. Without `keep_area`, it was 0.45 and 0.07.
+
+Very coarse levels show a few oversized leaves instead of many small ones, so look at them
+at the distance where they appear. If crowns look too heavy, use a lower value. Growing
+added 31% more vertices to the shoot and 56% to the leaves. It took 0.14 seconds longer to
+build the levels of the leaves, which have 262,650 triangles.
+
 ### When to switch to another representation
 
 Meshlets work best for connected surfaces. Two values on each
@@ -129,11 +176,10 @@ to another representation, such as voxels.
 - **`status()`** returns `Stalled` if the group or its level could not remove enough
   triangles. The group's meshlets stay in the coarsest version.
 
-A tree crown can lose thousands of small, separate leaves as the mesh gets coarser.
-Removing a whole leaf adds little error, so the crown can look bare even when the
-error is low. As the leaves disappear, `area_left` drops towards 0. A smooth,
-connected surface usually keeps most of its area. A rough surface can lose area
-as it flattens.
+Removing a whole leaf adds little error, so a tree crown can look bare even when the
+error is low. As the leaves disappear, `area_left` drops towards 0. To avoid that, first
+try to [keep the area](#keep-leaves-and-needles-full). A smooth, connected surface
+usually keeps most of its area. A rough surface can lose area as it flattens.
 
 For example, to switch before any group loses more than 20% of its original area,
 look for groups with `area_left` below 0.8. Switch as soon as any of their
