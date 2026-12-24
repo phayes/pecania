@@ -117,6 +117,9 @@ kernels! {
     SimplifyStart => simplification::start [] simplify_start, [R, R, R, R, W, W, W, O], row!(SimplificationReport), scratch(16, 4);
     SimplifyAdvance => simplification::advance [] simplify_advance, [R, W, W, O], row!(SimplificationReport), scratch(16, 1);
     SimplifyFinish => simplification::finish [] simplify_finish, [R, W, W, O], row!(SimplificationReport), scratch(16, 0);
+    PatchSort => simplification::patch_sort [] simplify_patch_sort, [R, W, W], Device(96), radix_sort(0, 4);
+    PatchBorders => simplification::patch_borders [] simplify_patch_borders, [R, R, R, R, R, W, W, W], Device(96), scratch(0, 0);
+    PatchJobs => simplification::patch_jobs [] simplify_patch_jobs, [W, W, R, W], Device(96), scratch(0, 1);
 
     MeshletsArrange => meshlets::arrange [] meshlets_arrange, [R, R, W, W, R, W], Device(16), scratch(0, 6);
     MeshletsBegin => meshlets::begin [] meshlets_begin, [R, R, W, W, O], row!(MeshletReport), scratch(16, 6);

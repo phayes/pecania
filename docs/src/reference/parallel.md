@@ -9,8 +9,11 @@ adds up the values contributed by earlier lanes.
 
 Suppose each triangle produces a different number of line segments.
 A prefix sum of the segment counts gives each lane the starting offset
-for its segments. These helpers use 64 lanes, and the offsets start over
-in each workgroup.
+for its segments. These two helpers use 64 lanes, and the offsets start
+over in each workgroup.
+
+`bounds` finds the box around a mesh too large for one workgroup. Each
+workgroup stores the box around its own part, then one workgroup joins them.
 
 ## Modules
 
@@ -18,6 +21,7 @@ in each workgroup.
 | --- | --- |
 | [`grid`](parallel/grid.md) | Flatten a 2D dispatch of 64-lane workgroups into a single sequence of indices. |
 | [`scan`](parallel/scan.md) | Compute an exclusive prefix sum and the total across 64 lanes. |
+| [`bounds`](parallel/bounds.md) | Combine bounding boxes to find the smallest box enclosing a mesh. |
 
 ## Assign offsets within each block of 64 triangles
 

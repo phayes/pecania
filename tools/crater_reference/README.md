@@ -24,7 +24,8 @@ cargo run --release -- search 100000 10
 | `batch <corpus> <jobs> <rounds>` | Time for many such subtractions |
 
 A mesh is a number, which generates a bumpy torus with about that many triangles, or the
-path of a closed triangle mesh in OFF format. A corpus is the folder of
+path of a closed triangle mesh in OFF format. Put `uneven` before the number, as in
+`uneven100000`, for a torus that is bumpy on one side only. A corpus is the folder of
 [prepared models](../boolean_corpus) that holds `bunny.off` and `teapot.off`.
 
 ## Compare fairly

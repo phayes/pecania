@@ -124,30 +124,39 @@ pub fn simplify(name: &str, jobs: usize, rounds: usize) {
         indices: &indices,
         attributes: None,
     };
-    let pass = Runtime::new(&gpu.device)
-        .simplify(input, &list, 64)
-        .unwrap();
+    let runtime = Runtime::new(&gpu.device);
+    let pass = runtime.simplify(input, &list, 64).unwrap();
+    let patches = runtime.simplify_in_patches(input, list[0], 64).unwrap();
     // Restore the original indices before each run because simplification overwrites them.
-    let encode = || {
+    let restore = || {
         let mut encoder = gpu.encoder();
         encoder.copy_buffer_to_buffer(&source, 0, &indices, 0, source.size());
+        encoder
+    };
+    let encode = || {
+        let mut encoder = restore();
         pass.encode(&mut encoder);
         encoder
     };
+    let encode_patches = || {
+        let mut encoder = restore();
+        patches.encode(&mut encoder);
+        encoder
+    };
 
-    let words = gpu.read(
-        encode(),
-        &[
-            (pass.reports(), 16 * jobs as u64),
-            (&indices, 12 * u64::from(faces)),
-        ],
-    );
-    let report = SimplificationReport::from_bytes(bytemuck::cast_slice(&words[..4])).unwrap();
-    println!("{report:?}");
-    let kept = words[4 * jobs..][..3 * report.triangles as usize]
-        .chunks(3)
-        .map(|t| [t[0], t[1], t[2]])
-        .collect();
+    // Use the first report's triangle count to read only the surviving triangles.
+    let kept = |encoder, reports| {
+        let words = gpu.read(encoder, &[(reports, 16), (&indices, 12 * u64::from(faces))]);
+        let report = SimplificationReport::from_bytes(bytemuck::cast_slice(&words[..4])).unwrap();
+        println!("{report:?}");
+        let faces = words[4..][..3 * report.triangles as usize]
+            .chunks(3)
+            .map(|t| [t[0], t[1], t[2]])
+            .collect();
+        Mesh::new(shape.positions.clone(), faces).unwrap()
+    };
+    let whole = kept(encode(), pass.reports());
+    let in_patches = kept(encode_patches(), patches.reports());
     let mesh = shape.crater();
     let greedy = MeshSimplifyOptions::triangle_count(goal as usize);
     let parallel = MeshSimplifyOptions {
@@ -156,7 +165,8 @@ pub fn simplify(name: &str, jobs: usize, rounds: usize) {
     };
     let target = SimplifyTarget::TriangleCount(goal as usize);
     for (name, result) in [
-        ("Pecania", Mesh::new(shape.positions.clone(), kept).unwrap()),
+        ("Pecania", whole),
+        ("Pecania in patches", in_patches),
         ("Crater greedy", simplify_mesh(&mesh, greedy).unwrap().mesh),
         (
             "Crater parallel",
@@ -182,36 +192,44 @@ pub fn simplify(name: &str, jobs: usize, rounds: usize) {
             (0..jobs).into_par_iter().for_each(|_| work())
         }
     };
+    let mut tasks: Vec<crate::Task> = vec![
+        ("Pecania GPU", Box::new(|_| gpu.wait(encode()))),
+        (
+            "Crater CPU, greedy",
+            Box::new(|_| {
+                each(&|| {
+                    simplify_mesh(&mesh, greedy).unwrap();
+                })
+            }),
+        ),
+        (
+            "Crater CPU, parallel",
+            Box::new(|_| {
+                each(&|| {
+                    simplify_mesh(&mesh, parallel).unwrap();
+                })
+            }),
+        ),
+        (
+            "Crater CPU, surface fit",
+            Box::new(|_| {
+                each(&|| {
+                    mesh.simplified_surface(target).unwrap();
+                })
+            }),
+        ),
+    ];
+    // Time the patch version only when every method simplifies a single mesh.
+    if jobs == 1 {
+        tasks.push((
+            "Pecania GPU, in patches",
+            Box::new(|_| gpu.wait(encode_patches())),
+        ));
+    }
     race(
         &format!("Simplify {jobs} x {faces} triangles to a quarter"),
         2,
         rounds,
-        vec![
-            ("Pecania GPU", Box::new(|_| gpu.wait(encode()))),
-            (
-                "Crater CPU, greedy",
-                Box::new(|_| {
-                    each(&|| {
-                        simplify_mesh(&mesh, greedy).unwrap();
-                    })
-                }),
-            ),
-            (
-                "Crater CPU, parallel",
-                Box::new(|_| {
-                    each(&|| {
-                        simplify_mesh(&mesh, parallel).unwrap();
-                    })
-                }),
-            ),
-            (
-                "Crater CPU, surface fit",
-                Box::new(|_| {
-                    each(&|| {
-                        mesh.simplified_surface(target).unwrap();
-                    })
-                }),
-            ),
-        ],
+        tasks,
     );
 }

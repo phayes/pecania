@@ -110,45 +110,12 @@ impl Runtime {
         let indices = source.indices.size() / 4;
         check_ranges(jobs, indices)?;
 
-        // Bind a placeholder when the shader has no attributes to read.
-        let no_values = super::storage(device, "vertex attributes", 4);
-        let (values, weights) = match source.attributes {
-            Some(attributes) if !attributes.weights.is_empty() => {
-                attributes.check()?;
-                (attributes.values, attributes.weights)
-            }
-            _ => (&no_values, &[][..]),
-        };
-        let attributes = weights.len() as u32;
-        let mut weight_bits = [0; MAX_ATTRIBUTES];
-        for (bits, weight) in weight_bits.iter_mut().zip(weights) {
-            *bits = weight.to_bits();
-        }
-
-        // Give each job its own part of the temporary buffers.
-        let (mut words, mut claims) = (0u64, 0u64);
-        let mut rows: Vec<JobRow> = Vec::with_capacity(jobs.len().max(1));
-        for job in jobs {
-            let vertices = job.vertices.min(job.index_count);
-            let mut row: JobRow = [0; _];
-            let (fields, weights) = row.split_at_mut(9);
-            fields.copy_from_slice(&[
-                job.first_index,
-                job.index_count,
-                vertices,
-                job.goal,
-                job.max_error.to_bits(),
-                words as u32,
-                claims as u32,
-                if job.permissive { PERMISSIVE } else { 0 },
-                attributes,
-            ]);
-            weights.copy_from_slice(&weight_bits);
-            rows.push(row);
-            let (more_words, more_claims) = job_words(job, attributes);
-            words += more_words;
-            claims += more_claims;
-        }
+        let attributes = CheckedAttributes::new(device, source.attributes)?;
+        let JobTable {
+            mut rows,
+            words,
+            claims,
+        } = JobTable::new(jobs, attributes.weights);
         let limit = super::storage_limit(&device.limits());
         let row_bytes = size_of_val(rows.as_slice()) as u64;
         super::require("simplification jobs", row_bytes, limit)?;
@@ -160,13 +127,40 @@ impl Runtime {
         let table = params(device, rows.as_flattened());
         let words = super::storage(device, "simplification words", 4 * words.max(1));
         let claims = super::storage(device, "simplification claims", 4 * claims.max(1));
+        let workspace = Workspace {
+            words: &words,
+            claims: &claims,
+        };
         let count = jobs.len() as u32;
+        self.bind_jobs(
+            source,
+            &attributes,
+            &table,
+            count,
+            workspace,
+            max_rounds,
+            lanes,
+        )
+    }
+
+    /// Binds the first `count` jobs in `table`. Passes that run in sequence can reuse `workspace`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn bind_jobs(
+        &self,
+        source: SimplificationInput<'_>,
+        attributes: &CheckedAttributes<'_>,
+        table: &wgpu::Buffer,
+        count: u32,
+        workspace: Workspace<'_>,
+        max_rounds: u32,
+        lanes: u32,
+    ) -> Result<SimplificationPass, SetupError> {
         let groups = u64::from(count);
         let kernel = |stage| self.0.pipeline(stage, lanes);
-        let table = input("simplification jobs", &table);
+        let table = input("simplification jobs", table);
         let list = Input::bound("indices", source.indices, 4);
-        let words = input("simplification words", &words);
-        let claims = input("simplification claims", &claims);
+        let words = input("simplification words", workspace.words);
+        let claims = input("simplification claims", workspace.claims);
         let start = kernel(Kernel::SimplifyStart)?.bind_rows(
             count,
             groups,
@@ -174,7 +168,7 @@ impl Runtime {
                 table,
                 Input::bound("positions", source.positions, 16),
                 Input::bound("vertex tags", source.tags, 8),
-                Input::bound("vertex attributes", values, 4),
+                Input::bound("vertex attributes", attributes.values(), 4),
                 list,
                 words,
                 claims,
@@ -202,6 +196,89 @@ impl Runtime {
             finish,
             rounds: max_rounds,
         })
+    }
+}
+
+/// Optional vertex attributes with validated component weights.
+pub(super) struct CheckedAttributes<'a> {
+    source: Option<&'a wgpu::Buffer>,
+    // Bind this buffer when the job uses no attributes.
+    placeholder: wgpu::Buffer,
+    pub weights: &'a [f32],
+}
+
+impl<'a> CheckedAttributes<'a> {
+    pub fn new(
+        device: &wgpu::Device,
+        attributes: Option<VertexAttributes<'a>>,
+    ) -> Result<Self, SetupError> {
+        let used = attributes.filter(|a| !a.weights.is_empty());
+        if let Some(attributes) = used {
+            attributes.check()?;
+        }
+        Ok(Self {
+            source: used.map(|a| a.values),
+            placeholder: super::storage(device, "vertex attributes", 4),
+            weights: used.map_or(&[], |a| a.weights),
+        })
+    }
+
+    pub fn values(&self) -> &wgpu::Buffer {
+        self.source.unwrap_or(&self.placeholder)
+    }
+}
+
+/// Temporary storage shared by the jobs in a pass.
+#[derive(Clone, Copy)]
+pub(super) struct Workspace<'a> {
+    pub words: &'a wgpu::Buffer,
+    pub claims: &'a wgpu::Buffer,
+}
+
+/// One shader record per job, with separate workspace ranges for each job.
+pub(super) struct JobTable {
+    pub rows: Vec<JobRow>,
+    /// Total 32-bit words needed in `Workspace::words`.
+    pub words: u64,
+    /// Total atomic 32-bit words needed in `Workspace::claims`.
+    pub claims: u64,
+}
+
+impl JobTable {
+    pub fn new(jobs: &[SimplificationJob], weights: &[f32]) -> Self {
+        let attributes = weights.len() as u32;
+        let mut weight_bits = [0; MAX_ATTRIBUTES];
+        for (bits, weight) in weight_bits.iter_mut().zip(weights) {
+            *bits = weight.to_bits();
+        }
+        let (mut words, mut claims) = (0u64, 0u64);
+        let mut rows = Vec::with_capacity(jobs.len().max(1));
+        for job in jobs {
+            let vertices = job.vertices.min(job.index_count);
+            let mut row: JobRow = [0; _];
+            let (fields, weights) = row.split_at_mut(9);
+            fields.copy_from_slice(&[
+                job.first_index,
+                job.index_count,
+                vertices,
+                job.goal,
+                job.max_error.to_bits(),
+                words as u32,
+                claims as u32,
+                if job.permissive { PERMISSIVE } else { 0 },
+                attributes,
+            ]);
+            weights.copy_from_slice(&weight_bits);
+            rows.push(row);
+            let (more_words, more_claims) = job_words(job, attributes);
+            words += more_words;
+            claims += more_claims;
+        }
+        Self {
+            rows,
+            words,
+            claims,
+        }
     }
 }
 

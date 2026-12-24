@@ -19,6 +19,7 @@ crater_reference <command>
   boolean <corpus> <rounds>       time bunny minus teapot
   batch <corpus> <jobs> <rounds>  time many Booleans at once
 A mesh is a triangle count for a generated torus, or the path of an OFF file.
+Write uneven100000 for a torus that is bumpy on one side only.
 A corpus is the folder that holds bunny.off and teapot.off.";
 
 /// A benchmark name and a function that takes the round number, including warmups.

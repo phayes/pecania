@@ -20,6 +20,7 @@ import package::edit::order::{edit_keys, set_edit_key, sort_edits, edit_slot};
 import package::mesh::layout::{
     EditWords, INVALID, MeshWords, mesh_desc_checked_rows, attribute_rows_fit, face_edges,
 };
+import package::parallel::bounds::{BOX_WORDS, empty_box, join_boxes, join_stored_boxes, load_box, store_box};
 import package::mesh::query::face_corners;
 import package::geom::source::{Surface, SourceTriangle, HIT, EMPTY, RESOURCE};
 import package::surface::capture::{SurfaceReport, SurfaceReports, surface_status};
@@ -406,31 +407,21 @@ public fn sort_surface_step(step: SortSurfaceStep, items: ptr<storage, array<Bvh
     let scene = sort.count_at + 1u;
 
     if step.action == SORT_MEASURE || step.action == SORT_COMBINE {
-        var low = vec3f(3.4028234e38);
-        var high = -low;
+        var bounds = empty_box();
         var row = scene;
         if step.action == SORT_MEASURE {
-            row += 6u*linear_invocation_index(group,groups,0u,1u);
+            row += BOX_WORDS*linear_invocation_index(group,groups,0u,1u);
             if ranked && i < count {
-                low = (*items)[first + i].low;
-                high = (*items)[first + i].high;
+                let item = (*items)[first + i];
+                bounds = Box_3d_f32(item.low,item.high);
             }
+            bounds = join_boxes(bounds,ctx);
         } else {
             let rows = sort.capacity/WORKGROUP_SIZE + u32(sort.capacity%WORKGROUP_SIZE != 0u);
-            for (var r = ctx.index; r < rows; r += WORKGROUP_SIZE) {
-                let part = read_bounds(words,scene + 6u*r);
-                low = min(low,part.low);
-                high = max(high,part.high);
-            }
+            bounds = join_stored_boxes(words,scene,rows,ctx);
         }
-        let bounds = reduce_min_max_vec3f(low,high,ctx);
-        // Wait for all lanes to read the first box before lane 0 overwrites it.
-        storageBarrier();
         if ctx.index == 0u {
-            for (var axis = 0u; axis < 3u; axis++) {
-                (*words)[row + axis] = bitcast<u32>(bounds.min[axis]);
-                (*words)[row + 3u + axis] = bitcast<u32>(bounds.max[axis]);
-            }
+            store_box(words,row,bounds);
             if step.action == SORT_COMBINE { (*words)[sort.count_at] = select(0u,count,ranked); }
         }
         return;
@@ -439,7 +430,7 @@ public fn sort_surface_step(step: SortSurfaceStep, items: ptr<storage, array<Bvh
     if step.action == SORT_KEYS {
         if ranked && i < count {
             let item = (*items)[first + i];
-            let key = bvh_item(Box_3d_f32(item.low,item.high),item.id,read_bounds(words,scene)).key;
+            let key = bvh_item(Box_3d_f32(item.low,item.high),item.id,load_box(words,scene)).key;
             (*words)[sort.keys + i] = key;
         }
         return;
@@ -469,16 +460,6 @@ public fn sort_surface_step(step: SortSurfaceStep, items: ptr<storage, array<Bvh
         }
         (*out)[m] = d;
     }
-}
-
-fn read_bounds(words: EditWords, at: u32) -> Box_3d_f32 {
-    var low: vec3f;
-    var high: vec3f;
-    for (var axis = 0u; axis < 3u; axis++) {
-        low[axis] = bitcast<f32>((*words)[at + axis]);
-        high[axis] = bitcast<f32>((*words)[at + 3u + axis]);
-    }
-    return Box_3d_f32(low,high);
 }
 
 /// Builds the branches of the search tree. A refit keeps the existing branches.

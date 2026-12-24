@@ -7,6 +7,10 @@ These kernels [reduce triangle counts](../simplification.md) in place.
 every active job one workgroup. The final pass writes the remaining
 triangles at the start of each range.
 
+`Runtime::simplify_in_patches` cuts one large mesh into patches with
+`patch_sort`, `patch_borders` and `patch_jobs`. It runs the other three
+kernels on every patch, then repeats with different cuts.
+
 ## Modules
 
 | Module | What it does |
@@ -14,3 +18,6 @@ triangles at the start of each range.
 | [`start`](simplification/start.md) | Validate the inputs and initialize simplification state. |
 | [`advance`](simplification/advance.md) | Try another round of vertex merges for each active job. |
 | [`finish`](simplification/finish.md) | Write each job's simplified indices back to its input range. |
+| [`patch_sort`](simplification/patch_sort.md) | Reorder triangles so each patch groups nearby triangles for simplification. |
+| [`patch_borders`](simplification/patch_borders.md) | Check the mesh and lock shared positions so adjacent patches still fit together. |
+| [`patch_jobs`](simplification/patch_jobs.md) | Divide the triangle goal among patches and combine their reports into one mesh report. |

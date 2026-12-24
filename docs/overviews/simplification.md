@@ -9,13 +9,16 @@ version can cost less to draw. If several rocks share an index buffer,
 each can have its own triangle target and error limit.
 
 One workgroup handles each index range and can merge many vertices per
-round. For a large model that needs different
+round. A single mesh above about 5,000 triangles runs faster when
+[cut into patches](https://github.com/phayes/pecania/blob/master/docs/surface_simplification.md#simplify-one-large-mesh)
+that run at the same time. For a large model that needs different
 [levels of detail](https://en.wikipedia.org/wiki/Level_of_detail_%28computer_graphics%29)
 in different places, see [meshlets](meshlets.md).
 
 ## Modules
 
 - simplify
+- patches
 - quadric
 - attributes
 - kinds

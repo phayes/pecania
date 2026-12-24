@@ -45,6 +45,28 @@ Read the [report](../src/workgroup/simplify.rs) of each job before using its
 indices. It says why the job stopped, how many triangles are left and how far the
 surface moved. A refused job leaves its indices unchanged.
 
+## Simplify one large mesh
+
+`simplify` gives each job one workgroup, so a single large mesh leaves most of the GPU
+idle. From about 5,000 triangles, use `simplify_in_patches` instead. It cuts the mesh into
+patches of about 1,000 triangles, simplifies them all at once and repeats with new cuts:
+
+```rust
+let pass = runtime.simplify_in_patches(source, job, 16)?;
+pass.encode(&mut encoder);
+```
+
+On an M1 Max, it reduces 99,856 triangles to a quarter in about 30 ms instead of 360.
+Closed surfaces stay closed. A few things differ:
+
+- **The worst point is further off.** On that mesh, the result was 3% further from the original on average and 60% further at the worst point, which was 0.3% of the mesh's width.
+- **The reported error adds up over all passes**, so it is usually higher. `max_error` limits the same sum, so a tight limit stops earlier than in `simplify`.
+- **Triangles come out in a new order** that keeps neighbors together.
+- **Small meshes and very low goals can stop early**, because vertices on a cut stay in place.
+- **Position numbers and indices** must be below the number of vertices in both buffers.
+
+To simplify many small meshes, keep using `simplify` with one job each.
+
 ## Tag the vertices
 
 The first word of a tag names the position. Give two vertices the same number

@@ -36,9 +36,14 @@ impl Random {
 }
 
 /// Generate a ring for a numeric triangle count or load an OFF file by path.
+/// Prefix the count with `uneven` (for example, `uneven100000`) for bumps on only half the ring.
 pub fn load(name: &str) -> Shape {
-    match name.parse() {
-        Ok(triangles) => torus(triangles),
+    let (count, uneven) = match name.strip_prefix("uneven") {
+        Some(count) => (count, true),
+        None => (name, false),
+    };
+    match count.parse() {
+        Ok(triangles) => torus(triangles, uneven),
         Err(_) => {
             let (positions, faces) = read_off(name);
             Shape {
@@ -69,7 +74,7 @@ pub fn read_off(path: &str) -> (Vec<[f64; 3]>, Vec<[u32; 3]>) {
 }
 
 /// Generate a bumpy ring with roughly the requested number of triangles.
-fn torus(triangles: usize) -> Shape {
+fn torus(triangles: usize, uneven: bool) -> Shape {
     use std::f32::consts::TAU;
     let across = ((triangles / 4) as f64).sqrt().round() as u32;
     let around = 2 * across;
@@ -79,7 +84,12 @@ fn torus(triangles: usize) -> Shape {
             let a = TAU * i as f32 / around as f32;
             let b = TAU * j as f32 / across as f32;
             let bumps = (9.0 * a).sin() * (5.0 * b).cos() + 0.3 * (41.0 * a + 23.0 * b).sin();
-            let tube = 0.4 + 0.03 * bumps;
+            let fade = if uneven {
+                (0.5 - 6.0 * a.sin()).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            let tube = 0.4 + 0.03 * bumps * fade;
             let ring = 1.0 + tube * b.cos();
             positions.push([ring * a.cos(), ring * a.sin(), tube * b.sin()]);
 

@@ -1,7 +1,7 @@
 # Performance: searches and large meshes
 
-**Status:** steps 1 to 7 are done on Metal and still need a run on the RTX 3050. Step 8 is
-next. Steps are in the order to do them.
+**Status:** steps 1 to 8 are done on Metal and still need a run on the RTX 3050. Step 9 was
+measured and dropped. Step 10 waits for an application that needs it.
 
 [Crater](https://github.com/UverseLabs/crater/tree/0d1ff8bb104cde9a50d7bc0fb4cfb14b7dd96da3)
 is a mesh library for the CPU and GPU. It beats Pecania at searching large meshes and at
@@ -9,8 +9,9 @@ work on one large mesh. This plan closes those gaps, using Crater's ideas where 
 and faults of our own that the comparison exposed.
 
 [So far](#results-so-far), rays are 1.4 to 7.8 times as fast as at the start, nearest points
-1.6 to 3.6 times and large welds 15 times. Preparing 100,000 triangles or more is 7 to 8 times as fast. Pecania now matches or beats Crater's GPU code on
-these searches and welds, except for nearest points on a million triangles.
+1.6 to 3.6 times and large welds 15 times. Preparing 100,000 triangles or more is 7 to 8 times
+as fast, and simplifying them more than 10 times. Pecania now matches or beats Crater's GPU
+code on these searches and welds, except for nearest points on a million triangles.
 
 | Step | Change | Helps | Evidence |
 |---|---|---|---|
@@ -21,8 +22,8 @@ these searches and welds, except for nearest points on a million triangles.
 | [5](#5-search-for-the-nearest-point-with-a-stack) | Search for the nearest point with a stack | Nearest point | Done, measured on Metal. Missed its goal for a million triangles |
 | [6](#6-weld-across-workgroups) | Weld with every workgroup | Large welds | Done, measured on Metal |
 | [7](#7-build-large-trees-across-workgroups) | Build one large tree with every workgroup | Preparing large meshes | Done, measured on Metal |
-| [8](#8-simplify-one-large-mesh-in-patches) | Simplify one large mesh in patches | Large simplifications | 3 to 17 times slower than Crater today |
-| [9](#9-build-better-trees) | Build better trees | Every search | Simulated |
+| [8](#8-simplify-one-large-mesh-in-patches) | Simplify one large mesh in patches | Large simplifications | Done, measured on Metal |
+| [9](#9-build-better-trees) | Build better trees | Every search | Measured on both GPUs. Not worth it |
 | [10](#10-smaller-gains) | Share lanes, shrink results, skip a copy | Small batches, readback | Crater's measurements |
 
 ## Where we stand
@@ -79,6 +80,7 @@ alternating order. The bunny has 900 triangles, in the order of its file. Search
 | Prepare 4,900 triangles | 3.06 | **1.91** | | |
 | Prepare 99,856 triangles | 51.2 | 45.2 | **7.4** | |
 | Prepare 1,000,000 triangles | 537 | 549 | **65** | |
+| Simplify 99,856 triangles to a quarter | 357 | | **27–33** | |
 | One Boolean, 900 and 1,250 triangles | 4.97 | **4.37** | | 1.58 |
 
 The machine was less strictly idle for the last Boolean figure. Box overlaps have no timing
@@ -150,7 +152,7 @@ so that shader follows parent links with `bvh_cursor` instead.
 
 Still to do:
 
-1. Time box overlaps.
+1. Time Pecania's own box overlaps. In Nibe's benchmark on the M1 Max, the stack makes them 1.3 times as fast.
 2. Compare `_step` with `_next` in `raycast` and `overlaps`. `_next` hides each node read, so keep a way to count visits and to stop on a damaged tree.
 3. Check speed and compile time on the RTX 3050. Nibe's search shaders took about twice as long to compile, and the one-dispatch Boolean is already [slow to compile on NVIDIA](known_issues.md).
 
@@ -204,7 +206,7 @@ For a million triangles, most of the time now goes to reading memory:
 - Storing triangles in tree order made no difference.
 - Skipping triangles by the distance to their plane made no difference.
 - Sorting the *points* by position saved 20 to 40%. Callers can [do this themselves](prepared_geometry.md#query-a-snapshot).
-- Crater's nodes and triangles take about 37 MB there, and ours 128 MB. A smaller layout is the next thing to try, in [step 9](#9-build-better-trees).
+- Crater's nodes and triangles take about 37 MB there, and ours 128 MB. A smaller layout is the next thing to try.
 
 Nibe's [Metal endpoint fault](https://github.com/phayes/nibe/blob/db9e421b/docs/known_issues.md#metal-bvh-endpoint-hits)
 still occurs in Nibe's own search. Pecania no longer uses that code, and a test covers a
@@ -259,44 +261,58 @@ Still to do:
 ### 8. Simplify one large mesh in patches
 
 The simplifier gives each mesh one workgroup. Many small meshes fill the GPU, but one
-mesh of 99,856 triangles takes 358 ms.
+large mesh does not.
 
-Crater's GPU simplifiers are not worth copying. They reproduce a CPU algorithm that takes
+**Done on Metal.** [`simplify_in_patches`](surface_simplification.md#simplify-one-large-mesh)
+sorts triangles along a Morton curve, cuts the list into patches of up to 1,024 and runs the existing
+simplifier on all of them at once. Vertices shared by two patches stay in place. Then it
+sorts the rest again and cuts elsewhere. Closed meshes stay closed. Reducing one mesh to a quarter:
+
+| Mesh | One workgroup | In patches | Crater CPU, fastest | Mean distance to the original |
+|---|---:|---:|---:|---|
+| 5,000 triangles | 16.5 ms | 12.0 ms | 8.8 ms | 4% further |
+| 20,000 | 65 ms | 17–21 ms | 22.6 ms | 1% closer |
+| 99,856 | 357 ms | 27–33 ms | 19.5 ms | 3% further |
+| 99,856, bumpy on one side | 611 ms | 37–48 ms | 22.0 ms | 32% closer |
+| 300,000 | 1,623 ms | 72 ms | 59.6 ms | 1% further |
+
+The distance column compares patches with one workgroup. Both stay closer to the original
+than Crater does. The worst point is up to 60% further off than with one workgroup.
+
+What the trials showed:
+
+- **Patch size.** 512 triangles are up to 30% faster, but the worst point can be twice as far off. 4,096 take about twice as long and are no closer.
+- **Moving the cuts** between passes matters. Without it, results are 5 to 15% further from the original.
+- **Goals weighted by error** were worse than an equal share for each patch.
+
+Crater's GPU simplifiers were not worth copying. They reproduce a CPU algorithm that takes
 one step at a time, and its authors found that [no GPU version could reach five times](https://github.com/UverseLabs/crater/blob/0d1ff8bb104cde9a50d7bc0fb4cfb14b7dd96da3/benchmarks/reports/GPU_SIMPLIFY_SCREEN.md)
-the CPU's speed. The method to take is its fastest CPU one, in
-[`simplify_surface.rs`](https://github.com/UverseLabs/crater/blob/0d1ff8bb104cde9a50d7bc0fb4cfb14b7dd96da3/crates/crater/src/simplify_surface.rs):
+the CPU's speed.
 
-- Sort vertices along a Morton curve and cut the list into patches.
-- Number the patches. A vertex may move only if no neighbor belongs to a **later** patch.
-- No triangle then has movable corners in two patches, so all patches can run at once.
-
-Locking both sides of every border would freeze more vertices. Here one side stays free.
-
-1. Assign patches and mark locked vertices from every workgroup. Pass the locks to the existing simplifier as [`VERTEX_LOCKED`](../shaders/simplification/simplify.wesl) tags.
-2. Give each patch a goal. Start with an equal share of the triangles to remove, then compare with goals from a shared cost limit, which protects detailed regions.
-3. Run the existing simplifier once per patch.
-4. Merge, then repeat with new borders until the mesh reaches its goal.
-
-This is the [patch scheme](roadmap_large_meshes.md#patches) of Phase 4.2 with a better
-border rule. Build it there, so other operations can use it.
-
-**Done when** 99,856 triangles reach a quarter in at most 40 ms, a closed mesh stays
-closed, and the mean distance to the original surface is no more than 10% worse than today.
+Still to try, if more speed is needed: Crater's [`simplify_surface.rs`](https://github.com/UverseLabs/crater/blob/0d1ff8bb104cde9a50d7bc0fb4cfb14b7dd96da3/crates/crater/src/simplify_surface.rs)
+lets a border vertex move if none of its neighbors belong to a later patch. That freezes
+fewer vertices, but each patch must then also know the triangles around its border.
 
 ### 9. Build better trees
 
-Revisit once steps 2 to 5 are in and timed. Splitting by surface area would save about
-16% of the remaining node reads on the corpus, and a third on the million-triangle torus. Crater builds its trees on the CPU and puts four to
-six triangles in each leaf.
+**Decided: keep today's tree.** A new layout had to be at least 15% faster on both GPUs, and
+none is. Nibe's [layout benchmark](https://github.com/phayes/nibe/blob/b6164b74/misc/verification/bvh_layouts/README.md)
+gives these speeds relative to today's binary tree with a stack, on three meshes of 262,000 triangles
+for the M1 Max and four for the RTX 3050. Higher is faster:
 
-Don't assume larger leaves help. On an RTX 3050, Nibe found that leaves of four
-triangles made rays slower than single-triangle leaves, 1.17 against 1.46 times the
-old speed. Four children per node with a stack did best, at 1.79.
-Its [layout benchmark](https://github.com/phayes/nibe/blob/b6164b74/misc/verification/bvh_layouts/README.md)
-is the place to test changes, starting with a run on Apple hardware.
+| Tree | Rays, M1 Max | Rays, RTX 3050 | Boxes, M1 Max | Boxes, RTX 3050 |
+|---|---:|---:|---:|---:|
+| Four children per node | 1.24 | 1.23 | 0.56 | 0.92 |
+| The same, built on the GPU | 1.15 | 1.05 | 0.55 | 0.56 |
+| Up to four triangles per leaf | 0.66 | 0.80 | 0.68 | 0.66 |
+| Both | 0.86 | 0.97 | 0.49 | 0.67 |
 
-**Go ahead only if** a layout beats the step 5 result by at least 15% on both GPUs, build
-time included for a mesh queried 262,144 times.
+- Four children help only rays, and most of the gain is lost when the GPU builds the tree.
+- Larger leaves make searches slower, although they read fewer nodes. Crater uses four to six triangles per leaf.
+- Splitting by surface area would save about 16% of node reads on the corpus and a third on the million-triangle torus. We know of no GPU build fast enough to make that pay, and fewer reads often save less time than they suggest.
+
+The benchmark does not cover nearest points. If a million triangles must get faster, try a
+smaller layout for that search alone.
 
 ### 10. Smaller gains
 
@@ -326,11 +342,10 @@ Each one settles a choice in the steps above.
 
 | Question | How to find out | What it decides |
 |---|---|---|
-| Do fewer node reads mean less time? | Time all corpus meshes and the torus, and compare with the simulated reads. On the bunny, reads fell 6.6 times for nearest points but time only 2.7. | Whether the simulation can guide step 9. |
+| Do fewer node reads mean less time? | Time all corpus meshes and the torus, and compare with the simulated reads. On the bunny, reads fell 6.6 times for nearest points but time only 2.7. | Whether the simulation can guide later work on trees. |
 | Do sorted trees speed up batches of Booleans? | Time 64 Booleans before and after step 3. | How much Boolean work remains worth doing. |
 | Would rays gain from the nearest-point changes? | Try short walks and lanes that take more rays. Rays vary less in length, so expect less. | More speed for step 4. |
-| Which patch size suits simplification? | Compare time, distance to the original and rounds needed for patches of 1,000, 4,000 and 16,000 triangles. | Patch size and goals in step 8. |
-| What explains any gap that remains? | After step 5, change one thing at a time: node size, result size, triangles per leaf. | What to try in steps 9 and 10. |
+| What explains any gap that remains? | After step 5, change one thing at a time: node size, result size, triangles per leaf. | What to try for nearest points on a million triangles, and in step 10. |
 
 **Run them safely.** A search that runs too long can make macOS restart the GPU, which
 also disturbs other programs. Start small, split long work into several dispatches, and
