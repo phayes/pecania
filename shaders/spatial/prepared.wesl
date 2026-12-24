@@ -207,7 +207,10 @@ public fn nearest_start(s: ptr<function, NearestSearch>, surface: Prepared, tria
     (*s).count = bvh_node_count(d.tree.count);
     (*s).top = 0u;
     (*s).at = 0u;
-    if d.tree.count == 1u { (*s).at = LEAF | (*nodes)[(*s).root].left; }
+    if d.tree.count == 1u {
+        (*s).at = LEAF | (*nodes)[(*s).root].left;
+        (*s).best.visits = 1u;
+    }
     (*s).done = false;
 }
 

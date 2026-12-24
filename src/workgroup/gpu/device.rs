@@ -78,6 +78,12 @@ pub(super) fn grid(limits: &wgpu::Limits, lanes: u32, items: u32) -> [u32; 3] {
     [width, groups.div_ceil(width), 1]
 }
 
+/// Returns the 12 words that start the dispatch record for `step`. Pass the
+/// parameter bytes from the same Nibe sort or compaction plan as `step`.
+pub(super) fn plan_words(parameters: &[u8], step: &Dispatch) -> [u32; 12] {
+    bytemuck::pod_read_unaligned(&parameters[step.parameter_offset as usize..][..48])
+}
+
 /// Pairs the `W` parameter words for one dispatch with its workgroup counts in x, y and z.
 pub(super) type Record<const W: usize> = ([u32; W], [u32; 3]);
 

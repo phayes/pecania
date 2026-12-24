@@ -3,17 +3,12 @@
 //! Then use one workgroup to join the stored boxes.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::reduce::reduce_min_max_vec3f;
-import nibe_gpu::geom::box::Box_3d_f32;
+import nibe_gpu::geom::box::{Box_3d_f32, box_empty_3d_f32, box_union_3d_f32};
 
 private alias BoxWords = ptr<storage, array<u32>, read_write>;
 
 /// Number of `u32` words per box, three for each corner (low then high).
 public const BOX_WORDS = 6u;
-
-/// Returns an empty box. Joining it with another box leaves that box unchanged.
-public fn empty_box() -> Box_3d_f32 {
-    return Box_3d_f32(vec3f(3.4028234e38), vec3f(-3.4028234e38));
-}
 
 /// Reads a box from [`BOX_WORDS`] consecutive words starting at word offset `at`.
 public fn load_box(words: BoxWords, at: u32) -> Box_3d_f32 {
@@ -31,7 +26,7 @@ public fn store_box(words: BoxWords, at: u32, bounds: Box_3d_f32) {
 }
 
 /// Every lane gets the same smallest box enclosing all input boxes.
-/// Pass [`empty_box`] for a lane with no points.
+/// Lanes with no points pass Nibe's `box_empty_3d_f32()` so they leave the bounds unchanged.
 ///
 /// Every lane must call in uniform control flow. Provide four free scratch
 /// words per lane. The function synchronizes scratch internally.
@@ -41,17 +36,16 @@ public fn join_boxes(bounds: Box_3d_f32, ctx: WorkgroupContext) -> Box_3d_f32 {
 }
 
 /// Returns the smallest box enclosing `count` consecutive boxes at word offset
-/// `at`, or [`empty_box`] if `count` is zero. Each box takes [`BOX_WORDS`] words.
+/// `at`. Each box occupies [`BOX_WORDS`] words. A count of zero returns an empty box.
 ///
 /// Every lane must call in uniform control flow with the same buffer, offset
 /// and count. Provide four free scratch words per lane. Finish writes before
 /// calling. The function synchronizes scratch and ends with a storage barrier
 /// so this workgroup can overwrite the boxes.
 public fn join_stored_boxes(words: BoxWords, at: u32, count: u32, ctx: WorkgroupContext) -> Box_3d_f32 {
-    var bounds = empty_box();
+    var bounds = box_empty_3d_f32();
     for (var i = ctx.index; i < count; i += WORKGROUP_SIZE) {
-        let part = load_box(words, at + BOX_WORDS * i);
-        bounds = Box_3d_f32(min(bounds.low, part.low), max(bounds.high, part.high));
+        bounds = box_union_3d_f32(bounds, load_box(words, at + BOX_WORDS * i));
     }
     let joined = join_boxes(bounds, ctx);
     storageBarrier();

@@ -1,13 +1,13 @@
 //! Reduce the triangle count of one large mesh by simplifying nearby groups of triangles in parallel.
 use super::{
     DevicePass, Input, Kernel, ReportReadback, Runtime, SetupError,
-    device::{Record, grid, plan_limits},
+    device::{Record, grid, plan_limits, plan_words},
     input, require,
     simplify::{CheckedAttributes, JobTable, SimplificationInput, SimplificationPass, Workspace},
     storage, storage_limit,
 };
 use crate::workgroup::{SimplificationJob, SimplificationReport};
-use nibe_gpu::plan::{Dispatch, SortKey, SortLayout, SortOptions, SortPlan};
+use nibe_gpu::plan::{SortKey, SortLayout, SortOptions, SortPlan};
 
 /// Controls patch size and how many patches can run at once.
 #[derive(Clone, Copy, Debug)]
@@ -25,7 +25,8 @@ impl Default for Tuning {
     fn default() -> Self {
         Self {
             patch_faces: 1024,
-            workspace: u64::MAX,
+            // A 128 MiB workspace fits about 330 full patches without vertex attributes.
+            workspace: 128 << 20,
             lanes: 256,
         }
     }
@@ -33,11 +34,12 @@ impl Default for Tuning {
 
 // Keep these values in sync with the shader constants in `simplification::patches`.
 const STATE_WORDS: u32 = 16;
-const BORDER_CLEAR: u32 = 0;
+const BORDER_RESET: u32 = 0;
 const BORDER_CHECK: u32 = 1;
 const BORDER_BEGIN: u32 = 2;
-const BORDER_MARK: u32 = 3;
-const BORDER_TAG: u32 = 4;
+const BORDER_CLEAR: u32 = 3;
+const BORDER_MARK: u32 = 4;
+const BORDER_TAG: u32 = 5;
 const PATCH_MEASURE: u32 = 0;
 const PATCH_COMBINE: u32 = 1;
 const PATCH_KEYS: u32 = 2;
@@ -86,6 +88,11 @@ impl Runtime {
     /// - The reported error sums the largest patch error in each pass and is
     ///   usually higher than for a single job.
     ///
+    /// Without attributes, budget about 400 bytes per triangle for the main
+    /// workspace, rounded up to full patches and capped at 128 MiB. Attributes
+    /// increase the space per patch. Separate buffers use about 24 bytes per
+    /// triangle slot in a batch, 24 per input triangle and 20 per vertex.
+    ///
     /// Check [`SimplificationReport::usable`] before reading the result. The
     /// first `3 * report.triangles` indices at `job.first_index` group nearby
     /// triangles together. Ignore the rest of the range. A resource failure
@@ -123,7 +130,8 @@ impl Runtime {
         let faces = job.index_count / 3;
         let patches = faces.div_ceil(patch_faces).max(1);
         let vertices = (source.positions.size() / 16).min(source.tags.size() / 8);
-        require("vertex marks", 8 * vertices + 4, limit)?;
+        let mark_bytes = 12 * vertices + 4;
+        require("vertex marks", mark_bytes, limit)?;
         let vertices = vertices as u32;
 
         // Size each slot for a full patch so later batches can reuse the same buffers.
@@ -206,14 +214,14 @@ impl Runtime {
             .max(4 * (u64::from(copy) + 6 * u64::from(faces.div_ceil(lanes).max(1))));
         require("patch state", state_bytes, limit)?;
         let state = storage(device, "patch state", state_bytes);
-        let marks = storage(device, "vertex marks", 8 * u64::from(vertices) + 4);
+        let marks = storage(device, "vertex marks", mark_bytes);
         let report = storage(device, "report", SimplificationReport::BYTES as u64);
 
         // Pack each uniform record in the field order of the shader's `PatchStep`.
         let base = |plan: &SortPlan| {
             let mut words = [0u32; 24];
             if let Some(step) = plan.dispatches().first() {
-                words[..12].copy_from_slice(&sort_words(plan, step));
+                words[..12].copy_from_slice(&plan_words(plan.parameters(), step));
             }
             words[16..19].copy_from_slice(&[job.index_count, job.first_index, patch_faces]);
             words[20..24].copy_from_slice(&[patches, job.goal, job.max_error.to_bits(), copy]);
@@ -262,7 +270,7 @@ impl Runtime {
             let mut steps = vec![act(words, key_action, each(faces))];
             for step in plan.dispatches() {
                 let mut words = words;
-                words[..12].copy_from_slice(&sort_words(plan, step));
+                words[..12].copy_from_slice(&plan_words(plan.parameters(), step));
                 steps.push(act(words, PATCH_INDICES, step.workgroups));
             }
             steps.push(act(words, PATCH_GATHER, each(faces)));
@@ -272,7 +280,7 @@ impl Runtime {
 
         let mut steps = vec![
             Step::Device(border_pass(&[
-                act(moving, BORDER_CLEAR, each(vertices)),
+                act(moving, BORDER_RESET, each(vertices)),
                 act(moving, BORDER_CHECK, each(faces)),
                 act(moving, BORDER_BEGIN, each(patches)),
             ])?),
@@ -310,11 +318,6 @@ impl Runtime {
             report,
         })
     }
-}
-
-fn sort_words(plan: &SortPlan, step: &Dispatch) -> [u32; 12] {
-    let bytes = &plan.parameters()[step.parameter_offset as usize..][..48];
-    bytemuck::pod_read_unaligned(bytes)
 }
 
 /// Returns one triangle target per pass. Aim to keep the same fraction each time,
@@ -367,7 +370,7 @@ impl PatchSimplification {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testing::{Gpu, device, read, upload};
+    use super::super::testing::{Gpu, device, device_with, read, upload};
     use super::*;
     use crate::workgroup::{SimplificationStop, gpu::VertexAttributes};
     use std::collections::{HashMap, HashSet};
@@ -464,6 +467,17 @@ mod tests {
             tuning: Tuning,
             attributes: Option<VertexAttributes<'_>>,
         ) -> (SimplificationReport, Vec<u32>) {
+            self.run_rounds(gpu, job, 32, tuning, attributes)
+        }
+
+        fn run_rounds(
+            &self,
+            gpu: &Gpu,
+            job: SimplificationJob,
+            max_rounds: u32,
+            tuning: Tuning,
+            attributes: Option<VertexAttributes<'_>>,
+        ) -> (SimplificationReport, Vec<u32>) {
             let indices = upload(gpu, &self.indices);
             let source = SimplificationInput {
                 positions: &upload(gpu, &self.points),
@@ -472,7 +486,7 @@ mod tests {
                 attributes,
             };
             let pass = Runtime::new(&gpu.0)
-                .simplify_in_patches_with(source, job, 32, tuning)
+                .simplify_in_patches_with(source, job, max_rounds, tuning)
                 .unwrap();
             let mut encoder = gpu.0.create_command_encoder(&Default::default());
             pass.encode(&mut encoder);
@@ -576,6 +590,58 @@ mod tests {
         assert_eq!(report.stop, SimplificationStop::Constrained);
         assert!(report.error > 0. && report.error <= 0.004, "{report:?}");
         assert!(report.triangles > faces / 4 && report.triangles < faces);
+
+        // With one round per pass, the mesh shrinks but stays above the target.
+        let (report, out) = mesh.run_rounds(&gpu, job, 1, Tuning::default(), None);
+        assert_eq!(report.stop, SimplificationStop::Budget);
+        assert_eq!(report.rounds, 2);
+        assert!(report.triangles > faces / 4 && report.triangles < faces);
+        mesh.assert_closed(&out[5..][..3 * report.triangles as usize], "few rounds");
+    }
+
+    // Limit each axis to eight workgroups to force the grid to span multiple rows.
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn narrow_dispatches_do_not_change_the_result() {
+        let limits = wgpu::Limits {
+            max_compute_workgroups_per_dimension: 8,
+            ..Default::default()
+        };
+        let mesh = Mesh::ring(60, true);
+        let job = mesh.job(mesh.faces() / 4);
+        let wide = mesh.run(&device(), job, Tuning::default(), None);
+        let narrow = mesh.run(&device_with(limits), job, Tuning::default(), None);
+        assert_eq!(wide.0.stop, SimplificationStop::Reached);
+        assert!(wide == narrow);
+    }
+
+    // Only the triangle [5, 5, 5] uses the locked copy of the center vertex.
+    // Removing that triangle must leave the center fixed in the next pass.
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn a_position_stays_locked_after_its_locked_vertex_is_gone() {
+        let gpu = device();
+        let mut mesh = Mesh {
+            points: vec![
+                [0., 0., 0., 0.],
+                [1., 0., 0., 0.],
+                [0., 1., 0., 0.],
+                [-1., 0., 0., 0.],
+                [0., -1., 0., 0.],
+                [0., 0., 0., 0.],
+            ],
+            tags: vec![[0, 0], [1, 1], [2, 1], [3, 1], [4, 1], [0, 1]],
+            indices: vec![0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 1, 5, 5, 5],
+        };
+        let (locked, _) = mesh.run(&gpu, mesh.job(2), Tuning::default(), None);
+        assert_eq!(locked.stop, SimplificationStop::Constrained);
+        assert_eq!(locked.triangles, 4);
+
+        // Unlocking the center lets it merge with a corner, leaving two triangles.
+        mesh.tags[5][1] = 0;
+        let (free, _) = mesh.run(&gpu, mesh.job(2), Tuning::default(), None);
+        assert_eq!(free.stop, SimplificationStop::Reached);
+        assert_eq!(free.triangles, 2);
     }
 
     #[test]

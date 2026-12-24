@@ -1,8 +1,8 @@
 // Check that the enclosing box is independent of workgroup size.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import nibe_gpu::geom::box::Box_3d_f32;
+import nibe_gpu::geom::box::{Box_3d_f32, box_empty_3d_f32};
 import pecania::parallel::bounds::{
-    BOX_WORDS, empty_box, join_boxes, join_stored_boxes, load_box, store_box,
+    BOX_WORDS, join_boxes, join_stored_boxes, load_box, store_box,
 };
 
 @group(1) @binding(0) var<storage, read_write> words: array<u32>;
@@ -14,7 +14,7 @@ const FIRST = 7u;
 // Box 100 contributes nothing. Only box 257 sets the upper z bound.
 // Oversized boxes just outside the range expose reads past either end.
 fn stored(i: u32) -> Box_3d_f32 {
-    if i == 100u { return empty_box(); }
+    if i == 100u { return box_empty_3d_f32(); }
     let x = f32(i);
     let top = select(6.0, 105.0, i == 257u);
     return Box_3d_f32(vec3f(x, -x, 5.0), vec3f(x + 1.0, 2.0 - x, top));
@@ -51,7 +51,7 @@ fn test_join_covers_every_stored_box_and_no_other(ctx: WorkgroupContext) -> u32 
 // The first lane supplies the lower corner and the last supplies the upper one.
 @expects(1u)
 fn test_join_covers_every_lane(ctx: WorkgroupContext) -> u32 {
-    var mine = empty_box();
+    var mine = box_empty_3d_f32();
     if ctx.index == 0u { mine.low = vec3f(-3.0, 1.0, 2.0); }
     if ctx.index == WORKGROUP_SIZE - 1u { mine.high = vec3f(4.0, 8.0, 16.0); }
     let joined = join_boxes(mine, ctx);

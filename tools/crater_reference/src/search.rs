@@ -154,7 +154,10 @@ pub fn time(name: &str, rounds: usize) {
     let mut crater_near = crater.prepare_closest_points(&points).unwrap();
     let mut crater_cast = crater.prepare_first_hit_rays(&rays).unwrap();
 
-    // Measure the largest distance difference and count rays that hit in only one library.
+    // Scale the distance tolerance by the largest absolute coordinate. Allow up to
+    // one disagreement per 1,000 rays because hits near edges can round either way.
+    let reach = shape.positions.as_flattened().iter();
+    let tolerance = 1e-4 * reach.fold(0.0, |most: f32, x| most.max(x.abs()));
     let bytes = (4 * WORDS * COUNT) as u64;
     let mut encoder = gpu.encoder();
     near.encode(&mut encoder);
@@ -168,10 +171,22 @@ pub fn time(name: &str, rounds: usize) {
         .fold(0.0, f32::max);
     let differ = ray_hits
         .iter()
+        .zip(&queries.rays)
         .zip(cpu.raycast_projections(&rays))
-        .filter(|(ours, theirs)| (ours.status == QueryStatus::Hit) != theirs.is_some())
+        .filter(|((ours, (_, along)), theirs)| {
+            // Multiply by the direction length to compare distances in the same units.
+            let distance = ours.t * Vec3::from(*along).length();
+            match theirs {
+                Some(hit) if ours.status == QueryStatus::Hit => {
+                    (distance - hit.distance).abs() > tolerance
+                }
+                _ => (ours.status == QueryStatus::Hit) != theirs.is_some(),
+            }
+        })
         .count();
-    println!("largest distance gap {gap:.1e}; {differ} of {COUNT} rays disagree on a hit");
+    println!("largest distance gap {gap:.1e}; {differ} of {COUNT} rays disagree");
+    assert!(gap <= tolerance, "nearest points disagree");
+    assert!(differ <= COUNT / 1000, "first hits disagree");
 
     let faces = shape.faces.len();
     race(
@@ -247,6 +262,7 @@ pub fn prepare(name: &str, rounds: usize) {
         })
         .collect();
     let builds = std::cell::Cell::new(0);
+    let timed = std::cell::RefCell::new(vec![]);
     let build = |encoder: &mut wgpu::CommandEncoder| {
         surface.encode(encoder);
         builds.set(builds.get() + 1);
@@ -270,25 +286,26 @@ pub fn prepare(name: &str, rounds: usize) {
                 Box::new(|_| {
                     let mut encoder = gpu.encoder();
                     build(&mut encoder);
-                    casts[builds.get() - 1].encode(&mut encoder);
+                    let cast = &casts[builds.get() - 1];
+                    cast.encode(&mut encoder);
+                    timed.borrow_mut().push(cast);
                     gpu.wait(encoder);
                 }),
             ),
         ],
     );
 
-    // Check for a real hit. A stale version number would skip the search.
+    // A mismatched mesh version skips the search. Require a hit in every batch we ran.
     let bytes = (4 * WORDS * RAYS) as u64;
-    let last = &casts[builds.get() - 1];
-    let mut encoder = gpu.encoder();
-    last.encode(&mut encoder);
-    let words = gpu.read(encoder, &[(last.reports(), bytes)]);
-    let hits = words
-        .chunks(WORDS)
-        .filter(|row| {
-            let hit = RayHit::from_bytes(bytemuck::cast_slice(row)).unwrap();
-            hit.status == QueryStatus::Hit
-        })
-        .count();
-    assert!(hits > 0, "no ray hit the mesh");
+    for cast in timed.take() {
+        let words = gpu.read(gpu.encoder(), &[(cast.reports(), bytes)]);
+        let hits = words
+            .chunks(WORDS)
+            .filter(|row| {
+                let hit = RayHit::from_bytes(bytemuck::cast_slice(row)).unwrap();
+                hit.status == QueryStatus::Hit
+            })
+            .count();
+        assert!(hits > 0, "a timed search found nothing");
+    }
 }

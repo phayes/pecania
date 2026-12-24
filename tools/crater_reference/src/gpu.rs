@@ -20,14 +20,17 @@ impl Gpu {
         );
         let available = adapter.limits();
         let limits = wgpu::Limits {
-            max_storage_buffers_per_shader_stage: 20,
+            // Only the Boolean benchmark needs more than eight storage buffers per stage.
+            max_storage_buffers_per_shader_stage: available
+                .max_storage_buffers_per_shader_stage
+                .min(20),
             max_storage_buffer_binding_size: available.max_storage_buffer_binding_size,
             max_buffer_size: available.max_buffer_size,
             ..Default::default()
         };
         let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_limits: limits,
-            required_features: wgpu::Features::SUBGROUP,
+            required_features: adapter.features() & wgpu::Features::SUBGROUP,
             ..Default::default()
         }))
         .unwrap();

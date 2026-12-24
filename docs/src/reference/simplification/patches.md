@@ -19,7 +19,7 @@ at least one workgroup even for an empty range.
 
 Start with these dispatches in order.
 
-1. [`mark_borders_step`] runs `BORDER_CLEAR` (one lane per vertex),
+1. [`mark_borders_step`] runs `BORDER_RESET` (one lane per vertex),
    `BORDER_CHECK` (one per triangle), then `BORDER_BEGIN` (one per patch).
 2. [`sort_patches_step`] runs `PATCH_MEASURE` (one lane per triangle),
    then `PATCH_COMBINE` (one workgroup).
@@ -44,13 +44,13 @@ run [`plan_patches_step`] with `PATCH_REPORT` (one workgroup).
 
 ## Constants
 
-### `BORDER_CLEAR`
+### `BORDER_RESET`
 
 ```wesl
-public const BORDER_CLEAR = 0u;
+public const BORDER_RESET = 0u;
 ```
 
-Clear the position marks and the input error flag.
+Forget the previous mesh.
 
 ### `BORDER_CHECK`
 
@@ -59,6 +59,7 @@ public const BORDER_CHECK = 1u;
 ```
 
 Check the indices and the positions, tags and attributes they reference.
+Collect the locks and seam protection of each position.
 
 ### `BORDER_BEGIN`
 
@@ -68,10 +69,18 @@ public const BORDER_BEGIN = 2u;
 
 Initialize all patches or reject the entire mesh if validation failed.
 
+### `BORDER_CLEAR`
+
+```wesl
+public const BORDER_CLEAR = 3u;
+```
+
+Forget which patches used each position in the previous pass.
+
 ### `BORDER_MARK`
 
 ```wesl
-public const BORDER_MARK = 3u;
+public const BORDER_MARK = 4u;
 ```
 
 Record the lowest and highest patch numbers using each position.
@@ -79,7 +88,7 @@ Record the lowest and highest patch numbers using each position.
 ### `BORDER_TAG`
 
 ```wesl
-public const BORDER_TAG = 4u;
+public const BORDER_TAG = 5u;
 ```
 
 Copy the tags to `pinned` and lock positions shared by multiple patches.
@@ -280,7 +289,7 @@ Follow the module's dispatch order. Failed checks leave `indices` unchanged.
 
 Supply `points`, `tags`, `values` and the first row of `jobs` as for
 [`package::simplification::simplify::begin_simplify`]. For `n` vertices,
-give `marks` exactly `2 * n + 1` words. Each tag's first word identifies
+give `marks` exactly `3 * n + 1` words. Each tag's first word identifies
 a position and must be less than `n`. Give `pinned` one row per vertex
 and use it as the simplifier's tag buffer.
 

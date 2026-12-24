@@ -50,7 +50,7 @@ unless marked.
 | 64 Booleans | 50.3 | | 16.1, or 78.7 on one core |
 
 The simplification rows use Crater's surface-fitting method, which moves vertices to new
-positions. Pecania keeps original vertices, and its results were 24 to 39% closer to the
+positions. Pecania keeps original vertices, and its results are 14 to 45% further from the
 original surface on average. Crater's own GPU simplifiers were not timed. On the largest
 mesh, its other two CPU methods took 63.9 and 114 ms.
 
@@ -82,9 +82,19 @@ alternating order. The bunny has 900 triangles, in the order of its file. Search
 | Prepare 1,000,000 triangles | 537 | 549 | **65** | |
 | Simplify 99,856 triangles to a quarter | 357 | | **27–33** | |
 | One Boolean, 900 and 1,250 triangles | 4.97 | **4.37** | | 1.58 |
+| 64 Booleans | 50.3 | | **19.9** | |
 
-The machine was less strictly idle for the last Boolean figure. Box overlaps have no timing
-yet. Shuffling a mesh no longer changes how many nodes a search reads.
+The machine was less strictly idle for the last single Boolean figure. Box overlaps have no timing
+yet. The 64 Booleans gained from better batching, not faster shaders: they now go to the GPU
+together and reuse their working memory, instead of in groups of 16 with new memory each time.
+Crater's CPU code took 14.1 ms in the same run, on all cores.
+
+The GPU slows down when it waits between batches. The 19.9 ms includes waits while Crater ran.
+Batches sent back to back took 14.1 ms for 64 Booleans, 26.4 for 128 and 48.9 for 256. After a
+pause of 100 ms, 64 took 37.0 ms. Other GPU figures measured in turn with Crater's CPU code,
+such as simplification, may be too slow for the same reason.
+
+Shuffling a mesh no longer makes searches read more nodes.
 
 ## Why searches were slow
 
@@ -165,12 +175,12 @@ Both halves matter. Sorting but leaving the keys at 0 made some meshes *slower* 
 because the tree then splits by count instead of at gaps in space.
 
 **Done on Metal.** [`sort_surface`](../shaders/spatial/prepare.wesl) computes the keys and sorts
-the triangles, with the face ID breaking ties. Fitting the boxes now takes one dispatch
-for every level of the tree, an idea from Crater's [`refit_level_run`](https://github.com/UverseLabs/crater/blob/0d1ff8bb104cde9a50d7bc0fb4cfb14b7dd96da3/crates/crater/src/shaders/gpu_mesh_refit.wgsl).
+the triangles, with the face ID breaking ties. One dispatch now fits the boxes of all
+levels of the tree, an idea from Crater's [`refit_level_run`](https://github.com/UverseLabs/crater/blob/0d1ff8bb104cde9a50d7bc0fb4cfb14b7dd96da3/crates/crater/src/shaders/gpu_mesh_refit.wgsl).
 A refit keeps the order of the last full build.
 
 - Nearest-point counts on the corpus match the simulation within 11%. Pecania refuses two of the 12 meshes, `gear` and `oloid`, as it did before.
-- A shuffled mesh needs exactly as many reads as the original.
+- Shuffling the measured meshes did not change the number of reads. It can change a little when several triangles share a key, because those keep their input order.
 - Searches return the same results as the full scan.
 - Preparing about 1,000 triangles and casting 1,000 rays takes 14% less time.
 
@@ -270,20 +280,25 @@ sorts the rest again and cuts elsewhere. Closed meshes stay closed. Reducing one
 
 | Mesh | One workgroup | In patches | Crater CPU, fastest | Mean distance to the original |
 |---|---:|---:|---:|---|
-| 5,000 triangles | 16.5 ms | 12.0 ms | 8.8 ms | 4% further |
-| 20,000 | 65 ms | 17–21 ms | 22.6 ms | 1% closer |
-| 99,856 | 357 ms | 27–33 ms | 19.5 ms | 3% further |
-| 99,856, bumpy on one side | 611 ms | 37–48 ms | 22.0 ms | 32% closer |
-| 300,000 | 1,623 ms | 72 ms | 59.6 ms | 1% further |
+| 5,000 triangles | 16.5 ms | 12.0 ms | 8.8 ms | 5% further |
+| 20,000 | 65 ms | 17–21 ms | 22.6 ms | Equal |
+| 99,856 | 357 ms | 27–33 ms | 19.5 ms | 8% further |
+| 99,856, bumpy on one side | 611 ms | 37–48 ms | 22.0 ms | 30% closer |
+| 300,000 | 1,623 ms | 72 ms | 59.6 ms | 2% further |
 
-The distance column compares patches with one workgroup. Both stay closer to the original
-than Crater does. The worst point is up to 60% further off than with one workgroup.
+The distance column compares patches with one workgroup, at 262,144 points spread evenly
+over each surface. The worst point is up to 63% further off than with one workgroup.
+
+Crater's fastest method is still ahead on quality. It moves vertices to fit the surface, and
+its results are 19 to 32% closer to the original than ours in patches, except on the mesh that is bumpy
+on one side, where they are 2% further. Its two other CPU methods take 59 and 105 ms on 99,856
+triangles. Their results range from 22% closer than ours to 29% further.
 
 What the trials showed:
 
-- **Patch size.** 512 triangles are up to 30% faster, but the worst point can be twice as far off. 4,096 take about twice as long and are no closer.
-- **Moving the cuts** between passes matters. Without it, results are 5 to 15% further from the original.
-- **Goals weighted by error** were worse than an equal share for each patch.
+- **Patch size.** 512 triangles are up to 30% faster, but the worst point can be twice as far off. 4,096 take about twice as long and end between 6% closer and 8% further on average.
+- **Moving the cuts** between passes matters. Without it, results are 3 to 17% further from the original.
+- **Goals weighted by error** were worse than an equal share for each patch, in one early trial.
 
 Crater's GPU simplifiers were not worth copying. They reproduce a CPU algorithm that takes
 one step at a time, and its authors found that [no GPU version could reach five times](https://github.com/UverseLabs/crater/blob/0d1ff8bb104cde9a50d7bc0fb4cfb14b7dd96da3/benchmarks/reports/GPU_SIMPLIFY_SCREEN.md)

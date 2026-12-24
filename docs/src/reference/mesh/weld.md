@@ -191,4 +191,5 @@ Allow `count` entries each for `remap`, `source` and `unique`, plus one report.
 Use the outputs only if `reports[0].status` is `WELDED`. Each `remap` entry
 indexes `unique`, and `source` gives the first input row for each vertex.
 On failure, `first_bad` identifies the earliest nonfinite position
-(`WELD_NONFINITE`) or exhausted table search (`WELD_LIMIT`).
+(`WELD_NONFINITE`) or exhausted table search (`WELD_LIMIT`). An unknown mode or
+a short buffer gives `WELD_INPUT`. Too little workgroup scratch gives `WELD_SCRATCH`.

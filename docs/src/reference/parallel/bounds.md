@@ -20,14 +20,6 @@ Number of `u32` words per box, three for each corner (low then high).
 
 ## Functions
 
-### `empty_box`
-
-```wesl
-public fn empty_box() -> Box_3d_f32
-```
-
-Returns an empty box. Joining it with another box leaves that box unchanged.
-
 ### `load_box`
 
 ```wesl
@@ -55,7 +47,7 @@ public fn join_boxes(bounds: Box_3d_f32, ctx: WorkgroupContext) -> Box_3d_f32
 ```
 
 Every lane gets the same smallest box enclosing all input boxes.
-Pass [`empty_box`] for a lane with no points.
+Pass Nibe's `box_empty_3d_f32()` for a lane with no points.
 
 Every lane must call in uniform control flow. Provide four free scratch
 words per lane. The function synchronizes scratch internally.
@@ -72,7 +64,7 @@ public fn join_stored_boxes(
 ```
 
 Returns the smallest box enclosing `count` consecutive boxes at word offset
-`at`, or [`empty_box`] if `count` is zero. Each box takes [`BOX_WORDS`] words.
+`at`, or an empty box if `count` is zero. Each box takes [`BOX_WORDS`] words.
 
 Every lane must call in uniform control flow with the same buffer, offset
 and count. Provide four free scratch words per lane. Finish writes before

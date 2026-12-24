@@ -242,11 +242,21 @@ pub fn single(corpus: &str, rounds: usize) {
     );
 }
 
+/// Times `count` independent cuts per round in Pecania and Crater.
+/// Each cut starts with the original bunny and subtracts a teapot
+/// placed at a different position.
 pub fn batch(corpus: &str, count: usize, rounds: usize) {
-    const GROUP: usize = 16;
     let gpu = Gpu::new();
     let shapes = usable(&gpu, corpus, count);
     let solid = solids(&gpu, &shapes);
+    let jobs: Vec<_> = (1..=count as u32)
+        .map(|teapot| PairJob::new(0, teapot, 1, 1).words())
+        .collect();
+    let mut workspace = solid
+        .intersections(&gpu.buffer(&jobs), count as u32, CANDIDATES)
+        .unwrap()
+        .into_workspace();
+
     let meshes: Vec<_> = shapes.iter().map(Shape::crater).collect();
     let cpu = Engine::default();
     let request = BooleanRequest::default();
@@ -261,19 +271,17 @@ pub fn batch(corpus: &str, count: usize, rounds: usize) {
             (
                 "Pecania GPU",
                 Box::new(|_| {
-                    let mut results = vec![];
-                    for first in (0..count).step_by(GROUP) {
-                        let group = first..count.min(first + GROUP);
-                        let bytes = 64 * group.len() as u64;
-                        let (encoder, result) = subtract(&gpu, &solid, group);
-                        gpu.queue.submit([encoder.finish()]);
-                        results.push((result, bytes));
-                    }
-                    let parts: Vec<_> = results
-                        .iter()
-                        .map(|(r, bytes)| (r.reports(), *bytes))
-                        .collect();
-                    let words = gpu.read(gpu.encoder(), &parts);
+                    let mut encoder = gpu.encoder();
+                    let result = workspace
+                        .encode_geometry(
+                            &mut encoder,
+                            ROWS,
+                            BooleanOptions::fast(),
+                            BooleanOp::Difference,
+                            FACES,
+                        )
+                        .unwrap();
+                    let words = gpu.read(encoder, &[(result.reports(), 64 * count as u64)]);
                     assert!(words.chunks(16).all(|row| report(row).is_some()));
                 }),
             ),

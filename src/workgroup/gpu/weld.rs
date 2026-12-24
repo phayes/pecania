@@ -1,6 +1,6 @@
 use super::{
     DEFAULT_LANES, DevicePass, Input, Kernel, ReportPass, ReportReadback, SetupError,
-    device::{grid, plan_limits},
+    device::{grid, plan_limits, plan_words},
     input, params, storage,
 };
 use crate::workgroup::{
@@ -144,8 +144,7 @@ impl Runtime {
         // first, followed by the weld action and the rule for matching vertices.
         let record = |action: u32, step: &Dispatch| {
             let mut words = [0u32; 16];
-            let bytes = &plan.parameters()[step.parameter_offset as usize..][..48];
-            words[..12].copy_from_slice(&bytemuck::pod_collect_to_vec(bytes));
+            words[..12].copy_from_slice(&plan_words(plan.parameters(), step));
             words[12..14].copy_from_slice(&[action, by as u32]);
             words
         };
@@ -218,7 +217,7 @@ impl WeldPass {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testing::{Gpu, device, read, upload};
+    use super::super::testing::{Gpu, device, device_with, read, upload};
     use super::*;
     use crate::workgroup::WeldStatus;
     use std::collections::HashMap;
@@ -311,6 +310,22 @@ mod tests {
                     assert!(maps == answer, "{context}");
                 }
             }
+        }
+    }
+
+    // With eight workgroups per axis, the 5,000 inputs span multiple rows of workgroups.
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn narrow_dispatches_match_a_cpu_weld() {
+        let gpu = device_with(wgpu::Limits {
+            max_compute_workgroups_per_dimension: 8,
+            ..Default::default()
+        });
+        let rows = lattice(5_000, 11);
+        for by in MODES {
+            let (report, maps) = run(&gpu, &rows, by, true);
+            assert_eq!(report.status, WeldStatus::Welded, "{by:?}");
+            assert!(maps == expected(&rows, by), "{by:?}");
         }
     }
 

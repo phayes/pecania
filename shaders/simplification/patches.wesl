@@ -13,7 +13,7 @@
 //!
 //! Start with these dispatches in order.
 //!
-//! 1. [`mark_borders_step`] runs `BORDER_CLEAR` (one lane per vertex),
+//! 1. Run [`mark_borders_step`] with `BORDER_RESET` (one lane per vertex),
 //!    `BORDER_CHECK` (one per triangle), then `BORDER_BEGIN` (one per patch).
 //! 2. [`sort_patches_step`] runs `PATCH_MEASURE` (one lane per triangle),
 //!    then `PATCH_COMBINE` (one workgroup).
@@ -39,11 +39,11 @@ import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::reduce::{reduce_max_f32, reduce_max_u32, reduce_or_u32, reduce_sum_u32};
 import nibe_gpu::device::raw::sort::{RawSortStep, radix_sort_indices};
 import nibe_gpu::dispatch::linear_invocation_index;
-import nibe_gpu::geom::box::Box_3d_f32;
+import nibe_gpu::geom::box::{Box_3d_f32, box_empty_3d_f32};
 import nibe_gpu::spatial::morton::morton_code_3d;
 import package::geom::triangle_frame::point_supported;
 import package::mesh::layout::{ClaimWords, EditWords, INVALID};
-import package::parallel::bounds::{BOX_WORDS, empty_box, join_boxes, join_stored_boxes, load_box, store_box};
+import package::parallel::bounds::{BOX_WORDS, join_boxes, join_stored_boxes, load_box, store_box};
 import package::simplification::simplify::{
     SimplifyJob, SimplifyReport, VERTEX_LOCKED, SIMPLIFY_REACHED, SIMPLIFY_CONSTRAINED,
     SIMPLIFY_BUDGET, SIMPLIFY_BAD_INPUT, SIMPLIFY_RESOURCE, attributes_supported,
@@ -84,16 +84,20 @@ public struct PatchStep {
     copy: u32,
 }
 
-/// Clear the position marks and the input error flag.
-public const BORDER_CLEAR = 0u;
+/// Clear all position flags and the input error flag before checking a new mesh.
+public const BORDER_RESET = 0u;
 /// Check the indices and the positions, tags and attributes they reference.
+/// Combine locks and seam protection across vertices at the same position
+/// so they survive even if a later pass removes the vertex that set them.
 public const BORDER_CHECK = 1u;
 /// Initialize all patches or reject the entire mesh if validation failed.
 public const BORDER_BEGIN = 2u;
+/// Clear patch membership for the next pass. Keep the original position flags.
+public const BORDER_CLEAR = 3u;
 /// Record the lowest and highest patch numbers using each position.
-public const BORDER_MARK = 3u;
+public const BORDER_MARK = 4u;
 /// Copy the tags to `pinned` and lock positions shared by multiple patches.
-public const BORDER_TAG = 4u;
+public const BORDER_TAG = 5u;
 
 /// Find the box enclosing the triangle centers in each workgroup.
 public const PATCH_MEASURE = 0u;
@@ -187,7 +191,7 @@ public fn sort_patches_step(
     let live = (*state)[LIVE];
 
     if step.action == PATCH_MEASURE {
-        var bounds = empty_box();
+        var bounds = box_empty_3d_f32();
         if i < live {
             let middle = face_middle(points, indices, step.first + 3u * i);
             bounds = Box_3d_f32(middle, middle);
@@ -250,7 +254,7 @@ fn face_middle(points: Points, indices: EditWords, at: u32) -> vec3f {
 ///
 /// Supply `points`, `tags`, `values` and the first row of `jobs` as for
 /// [`package::simplification::simplify::begin_simplify`]. For `n` vertices,
-/// give `marks` exactly `2 * n + 1` words. Each tag's first word identifies
+/// allocate exactly `3 * n + 1` words for `marks`. Each tag's first word identifies
 /// a position and must be less than `n`. Give `pinned` one row per vertex
 /// and use it as the simplifier's tag buffer.
 ///
@@ -261,19 +265,13 @@ public fn mark_borders_step(
     state: EditWords, group: vec3u, groups: vec3u, ctx: WorkgroupContext,
 ) {
     let i = linear_invocation_index(group, groups, ctx.index, WORKGROUP_SIZE);
-    let vertices = arrayLength(marks) / 2u;
-    let fault = 2u * vertices;
+    // Each position uses three words. The last word of the buffer flags invalid input.
+    let vertices = arrayLength(marks) / 3u;
+    let fault = 3u * vertices;
 
-    // A position is shared if its lowest and highest patch numbers differ.
-    if step.action == BORDER_CLEAR {
-        if i < vertices {
-            atomicStore(&(*marks)[2u * i], INVALID);
-            atomicStore(&(*marks)[2u * i + 1u], 0u);
-        }
-        if i == 0u {
-            atomicStore(&(*marks)[fault], 0u);
-            (*state)[CUT] = (*state)[LIVE];
-        }
+    if step.action == BORDER_RESET {
+        if i < vertices { atomicStore(&(*marks)[3u * i + 2u], 0u); }
+        if i == 0u { atomicStore(&(*marks)[fault], 0u); }
         return;
     }
     if step.action == BORDER_CHECK {
@@ -285,12 +283,17 @@ public fn mark_borders_step(
                 || (*tags)[v].x >= vertices || !point_supported((*points)[v].xyz)
                 || !attributes_supported(values, job, v) {
                 atomicStore(&(*marks)[fault], 1u);
+            } else {
+                let tag = (*tags)[v];
+                atomicOr(&(*marks)[3u * tag.x + 2u], tag.y);
             }
         }
         return;
     }
     if step.action == BORDER_BEGIN {
-        let bad = step.corners % 3u != 0u || !(step.max_error >= 0.0) || atomicLoad(&(*marks)[fault]) != 0u;
+        let room = arrayLength(indices);
+        let bad = step.corners % 3u != 0u || step.corners > room || step.first > room - step.corners
+            || !(step.max_error >= 0.0) || atomicLoad(&(*marks)[fault]) != 0u;
         if i < step.patches { (*state)[PATCH_STATE + i] = select(step.patch_faces, 0u, bad); }
         if i == 0u {
             for (var k = 0u; k < PATCH_STATE; k++) { (*state)[k] = 0u; }
@@ -301,21 +304,31 @@ public fn mark_borders_step(
         return;
     }
 
+    if step.action == BORDER_CLEAR {
+        if i < vertices {
+            atomicStore(&(*marks)[3u * i], INVALID);
+            atomicStore(&(*marks)[3u * i + 1u], 0u);
+        }
+        if i == 0u { (*state)[CUT] = (*state)[LIVE]; }
+        return;
+    }
     if step.action == BORDER_MARK {
         if i >= (*state)[CUT] { return; }
         let p = patch_of(cut_evenly((*state)[CUT], step.patch_faces), i);
         for (var k = 0u; k < 3u; k++) {
             let place = (*tags)[(*indices)[step.first + 3u * i + k]].x;
-            atomicMin(&(*marks)[2u * place], p);
-            atomicMax(&(*marks)[2u * place + 1u], p);
+            atomicMin(&(*marks)[3u * place], p);
+            atomicMax(&(*marks)[3u * place + 1u], p);
         }
         return;
     }
     if i < vertices {
         let tag = (*tags)[i];
         var flags = tag.y;
-        if tag.x < vertices && atomicLoad(&(*marks)[2u * tag.x]) < atomicLoad(&(*marks)[2u * tag.x + 1u]) {
-            flags |= VERTEX_LOCKED;
+        if tag.x < vertices {
+            let place = 3u * tag.x;
+            let border = atomicLoad(&(*marks)[place]) < atomicLoad(&(*marks)[place + 1u]);
+            flags = atomicLoad(&(*marks)[place + 2u]) | select(0u, VERTEX_LOCKED, border);
         }
         (*pinned)[i] = vec2u(tag.x, flags);
     }

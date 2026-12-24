@@ -22,8 +22,8 @@ import nibe_gpu::collectives::broadcast::broadcast_u32;
 import nibe_gpu::geom::box::{Box_3d_f32, box_overlaps_3d_f32, box_union_3d_f32};
 import package::edit::order::{edit_keys, set_edit_key, sort_edits, edit_item, EditKeys, EditOrder};
 import package::mesh::layout::{EditWords, INVALID};
+import package::parallel::bounds::{BOX_WORDS, load_box, store_box};
 
-const BOX_WORDS = 6u;
 const SORT_WORDS = 4u;
 
 /// Describes the tree's layout in storage. Call [`box_tree_sort`] before
@@ -110,38 +110,20 @@ public fn box_tree_item(words: EditWords, tree: BoxTree, place: u32) -> u32 {
     return edit_item(words, EditOrder(true, true, tree.count, tree.items, INVALID), place);
 }
 
-// Read the low and high corners from six consecutive storage words.
-fn load_box(words: EditWords, tree: BoxTree, node: u32) -> Box_3d_f32 {
-    let i = tree.boxes + BOX_WORDS * node;
-    return Box_3d_f32(
-        bitcast<vec3f>(vec3u((*words)[i], (*words)[i + 1u], (*words)[i + 2u])),
-        bitcast<vec3f>(vec3u((*words)[i + 3u], (*words)[i + 4u], (*words)[i + 5u])),
-    );
-}
-
-// Store the float bits so both corners round-trip exactly.
-fn store_box(words: EditWords, tree: BoxTree, node: u32, box: Box_3d_f32) {
-    let i = tree.boxes + BOX_WORDS * node;
-    let low = bitcast<vec3u>(box.low);
-    let high = bitcast<vec3u>(box.high);
-    (*words)[i] = low.x;
-    (*words)[i + 1u] = low.y;
-    (*words)[i + 2u] = low.z;
-    (*words)[i + 3u] = high.x;
-    (*words)[i + 4u] = high.y;
-    (*words)[i + 5u] = high.z;
+fn box_at(tree: BoxTree, node: u32) -> u32 {
+    return tree.boxes + BOX_WORDS * node;
 }
 
 /// Sets the box at a sorted position. Write one box per place before
 /// [`box_tree_join`]. Both corners must be finite. Use an empty box such as
 /// `box_empty_3d_f32()` to exclude an item from searches.
 public fn box_tree_set_box(words: EditWords, tree: BoxTree, place: u32, box: Box_3d_f32) {
-    store_box(words, tree, place, box);
+    store_box(words, box_at(tree, place), box);
 }
 
 /// Returns the box written by [`box_tree_set_box`] at sorted position `place`.
 public fn box_tree_box(words: EditWords, tree: BoxTree, place: u32) -> Box_3d_f32 {
-    return load_box(words, tree, place);
+    return load_box(words, box_at(tree, place));
 }
 
 /// Groups the sorted boxes into a tree ready for searches.
@@ -160,11 +142,11 @@ public fn box_tree_join(words: EditWords, tree: BoxTree, ctx: WorkgroupContext) 
         let first = below + children;
         for (var node = ctx.index; node < level_size(count, level); node += WORKGROUP_SIZE) {
             let child = 4u * node;
-            var box = load_box(words, tree, below + child);
+            var box = load_box(words, box_at(tree, below + child));
             for (var k = child + 1u; k < min(child + 4u, children); k++) {
-                box = box_union_3d_f32(box, load_box(words, tree, below + k));
+                box = box_union_3d_f32(box, load_box(words, box_at(tree, below + k)));
             }
-            store_box(words, tree, first + node, box);
+            store_box(words, box_at(tree, first + node), box);
         }
         storageBarrier();
         below = first;
@@ -214,7 +196,7 @@ public fn box_tree_step(
     words: EditWords, tree: BoxTree, search: ptr<function, BoxSearch>, region: Box_3d_f32,
 ) -> u32 {
     let at = *search;
-    let hit = box_overlaps_3d_f32(load_box(words, tree, at.first + at.node), region);
+    let hit = box_overlaps_3d_f32(load_box(words, box_at(tree, at.first + at.node)), region);
     if hit && at.level != 0u {
         (*search).level = at.level - 1u;
         (*search).node = 4u * at.node;

@@ -1822,6 +1822,11 @@ fn large_nearest_batches_match_a_scan_at_exact_limits() {
                 scan.status != QueryStatus::Hit || scan.face < n,
                 "point {i}"
             );
+            // Mesh 1 has one triangle. Even a search that misses must visit its only node.
+            let searched = matches!(scan.status, QueryStatus::Hit | QueryStatus::Empty);
+            if i % 7 == 2 && searched {
+                assert_eq!((hit.visits, hit.tested), (1, 1), "point {i}");
+            }
         }
         scanned.to_vec()
     };

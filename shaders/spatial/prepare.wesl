@@ -13,14 +13,14 @@ import nibe_gpu::collectives::scan::inclusive_scan_sum_total;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32, reduce_or_u32, reduce_min_max_vec3f};
 import nibe_gpu::device::raw::sort::{RawSortStep, radix_sort_indices};
 import nibe_gpu::dispatch::linear_invocation_index;
-import nibe_gpu::geom::box::Box_3d_f32;
+import nibe_gpu::geom::box::{Box_3d_f32, box_empty_3d_f32};
 import nibe_gpu::spatial::bvh::{BvhNode, bvh_view, bvh_node_count};
 import nibe_gpu::spatial::bvh_build::{BvhItem, BvhBranch, bvh_item, bvh_build_plan, bvh_refit};
 import package::edit::order::{edit_keys, set_edit_key, sort_edits, edit_slot};
 import package::mesh::layout::{
     EditWords, INVALID, MeshWords, mesh_desc_checked_rows, attribute_rows_fit, face_edges,
 };
-import package::parallel::bounds::{BOX_WORDS, empty_box, join_boxes, join_stored_boxes, load_box, store_box};
+import package::parallel::bounds::{BOX_WORDS, join_boxes, join_stored_boxes, load_box, store_box};
 import package::mesh::query::face_corners;
 import package::geom::source::{Surface, SourceTriangle, HIT, EMPTY, RESOURCE};
 import package::surface::capture::{SurfaceReport, SurfaceReports, surface_status};
@@ -237,7 +237,9 @@ public fn sort_surface(m: u32, items: ptr<storage, array<BvhItem>, read_write>, 
         let item = (*items)[first + i];
         var key = 0u;
         if ranked { key = ~(*words)[NODE_WORDS*first + 2u*i]; }
-        (*sorted)[first + item.key] = BvhItem(item.low,item.id,item.high,key);
+        if item.key < count {
+            (*sorted)[first + item.key] = BvhItem(item.low,item.id,item.high,key);
+        }
     }
     let missing = scratch_max_missing(ctx);
     storageBarrier();
@@ -313,6 +315,8 @@ public fn fit_surface(m: u32, items: Items, plan: Branches,
         storageBarrier();
     }
 
+    // Wait for all lanes to read the mesh status, even when there were no levels to fit.
+    storageBarrier();
     if ctx.index == 0u && m < arrayLength(out) {
         if n != 0u && missing == 0u {
             d.status = HIT;
@@ -393,21 +397,22 @@ public fn sort_surface_step(step: SortSurfaceStep, items: ptr<storage, array<Bvh
         return;
     }
 
+    // During SORT_FINISH, only lane 0 reads the mesh status because it also updates it.
     let m = step.mesh;
+    let i = linear_invocation_index(group,groups,ctx.index,WORKGROUP_SIZE);
     var d: PreparedDesc;
-    if m < arrayLength(out) { d = (*out)[m]; }
+    if m < arrayLength(out) && (step.action != SORT_FINISH || i == 0u) { d = (*out)[m]; }
     let live = d.status == SORTING && d.tree.count <= sort.capacity
         && fits(d,arrayLength(items),arrayLength(words)/NODE_WORDS)
         && attribute_rows_fit(d.tree.offset,d.tree.count,arrayLength(sorted));
     let first = d.tree.offset;
     let count = select(0u,d.tree.count,live);
     let ranked = live && (d.ready & REFIT) == 0u;
-    let i = linear_invocation_index(group,groups,ctx.index,WORKGROUP_SIZE);
     // Each group writes six words after the count. The combined box reuses the first row.
     let scene = sort.count_at + 1u;
 
     if step.action == SORT_MEASURE || step.action == SORT_COMBINE {
-        var bounds = empty_box();
+        var bounds = box_empty_3d_f32();
         var row = scene;
         if step.action == SORT_MEASURE {
             row += BOX_WORDS*linear_invocation_index(group,groups,0u,1u);
@@ -446,7 +451,9 @@ public fn sort_surface_step(step: SortSurfaceStep, items: ptr<storage, array<Bvh
             (*items)[first + row].key = i;
         } else {
             let item = (*items)[first + i];
-            (*sorted)[first + item.key] = BvhItem(item.low,item.id,item.high,0u);
+            if item.key < count {
+                (*sorted)[first + item.key] = BvhItem(item.low,item.id,item.high,0u);
+            }
         }
         return;
     }
@@ -491,8 +498,10 @@ public fn fit_surface_step(step: TreeStep, items: Items, plan: Branches,
     nodes: ptr<storage, array<BvhNode>, read_write>, out: DescriptorsOut,
     group: vec3u, groups: vec3u, ctx: WorkgroupContext) {
     if step.mesh >= arrayLength(out) { return; }
-    var d = (*out)[step.mesh];
     let i = linear_invocation_index(group,groups,ctx.index,WORKGROUP_SIZE);
+    // Skip the read on other lanes while lane 0 updates the mesh status.
+    if step.level == FIT_FINISH && i != 0u { return; }
+    var d = (*out)[step.mesh];
     let live = (d.status == PLANNING || d.status == FITTING)
         && fits(d,arrayLength(items),arrayLength(plan))
         && attribute_rows_fit(d.tree.offset,bvh_node_count(d.tree.count),arrayLength(nodes));
@@ -501,14 +510,12 @@ public fn fit_surface_step(step: TreeStep, items: Items, plan: Branches,
         return;
     }
 
-    if i == 0u {
-        if live {
-            d.status = HIT;
-            d.ready |= INDEX;
-        } else if d.status >= CAPTURING {
-            d.ready = 0u;
-            d.status = RESOURCE;
-        }
-        (*out)[step.mesh] = d;
+    if live {
+        d.status = HIT;
+        d.ready |= INDEX;
+    } else if d.status >= CAPTURING {
+        d.ready = 0u;
+        d.status = RESOURCE;
     }
+    (*out)[step.mesh] = d;
 }

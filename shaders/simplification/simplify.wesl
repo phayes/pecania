@@ -398,7 +398,11 @@ fn corner_value(words: EditWords, w: Workspace, corner: u32, k: u32) -> f32 {
     return bitcast<f32>((*words)[value_at(w, (*words)[w.tri + corner], k)]);
 }
 
-fn attributes_supported(values: Values, job: SimplifyJob, vertex: u32) -> bool {
+/// Returns true if the job uses no attributes or `values` contains a complete,
+/// usable row for `vertex`. A row may have up to [`SIMPLIFY_ATTRIBUTES`] components.
+/// After weighting, each value must be finite and at most 2^30 in absolute value.
+/// A zero weight ignores the stored value, even if it is NaN.
+public fn attributes_supported(values: Values, job: SimplifyJob, vertex: u32) -> bool {
     if job.attributes == 0u { return true; }
     if job.attributes > SIMPLIFY_ATTRIBUTES || vertex >= arrayLength(values) / job.attributes { return false; }
     for (var k = 0u; k < job.attributes; k++) {

@@ -240,6 +240,20 @@ Every lane must call in uniform control flow for the same job. Reserve four free
 scratch words per lane. Order earlier storage writes before calling. The function
 synchronizes scratch and ends its writes with a storage barrier.
 
+### `attributes_supported`
+
+```wesl
+public fn attributes_supported(
+    values: ptr<storage, array<f32>, read>,
+    job: SimplifyJob,
+    vertex: u32,
+) -> bool
+```
+
+Returns true if `values` holds usable attributes for `vertex`. Each must be finite
+and at most 2^30 in magnitude after multiplying by its weight. A zero weight accepts
+any value. Also returns true for a job without attributes.
+
 ### `advance_simplify`
 
 ```wesl

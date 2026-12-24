@@ -207,7 +207,7 @@ public fn raycast(surface: Prepared, triangles: Surface, nodes: Nodes,
         if !h.hit || param < lo || param > hi { continue; }
         // A grazing hit can round to a time before the ray enters the face's
         // box. Clamp it to the entry time so the search doesn't stop too soon.
-        param = max(param,span.x);
+        if span.x <= span.y { param = max(param,span.x); }
         if best.status != HIT || param < best.t || (param == best.t && face < best.face) {
             _ = bvh_ray_accept(&q,search_end(param));
             best.face = face;

@@ -157,6 +157,9 @@ public struct WeldStep {
 
 // The last table word holds NONE on success or twice the first failing row.
 // An odd value adds one for a probe limit failure. Even means a nonfinite coordinate.
+// Row errors take priority over a scratch shortage when both occur.
+const NO_SCRATCH=0xfffffffeu;
+
 fn weld_failure(table: Table, n: u32) -> u32 {
     return atomicLoad(&(*table)[2u * n]);
 }
@@ -178,7 +181,11 @@ fn weld_failure(table: Table, n: u32) -> u32 {
 /// Use the outputs only if `reports[0].status` is `WELDED`. Each `remap` entry
 /// indexes `unique`, and `source` gives the first input row for each vertex.
 /// On failure, `first_bad` identifies the earliest nonfinite position
-/// (`WELD_NONFINITE`) or exhausted table search (`WELD_LIMIT`).
+/// (`WELD_NONFINITE`) or failed table search (`WELD_LIMIT`).
+/// An unknown mode or too few entries in `rows`, `table`, `remap`, `source` or
+/// `unique` gives `WELD_INPUT`. Size `workspace` and `reports` as above.
+/// `WELD_SCRATCH` reports a scratch shortage while counting or selecting rows.
+/// Keep scratch available during scans too. A scan alone cannot report a shortage.
 public fn weld_vertices_step(step: WeldStep, rows: Rows, table: Table, remap: Map, source: Map,
         unique: ptr<storage, array<vec4u>, read_write>,
         workspace: ptr<storage, array<u32>, read_write>,
@@ -186,6 +193,15 @@ public fn weld_vertices_step(step: WeldStep, rows: Rows, table: Table, remap: Ma
         group: vec3u, groups: vec3u, ctx: WorkgroupContext) {
     let n = step.compact.count;
     let i = linear_invocation_index(group, groups, ctx.index, WORKGROUP_SIZE);
+
+    let room = min(min(arrayLength(rows), (arrayLength(table) - 1u) / 2u),
+                   min(arrayLength(unique), min(arrayLength(remap), arrayLength(source))));
+    if step.mode > KEY || n > room {
+        if step.action == WELD_FINISH && i == 0u {
+            (*reports)[0] = WeldReport(WELD_INPUT, n, 0u, NONE);
+        }
+        return;
+    }
 
     // All lanes must join the scan even when the dispatch processes no rows.
     if step.action == WELD_COMPACT {
@@ -195,6 +211,10 @@ public fn weld_vertices_step(step: WeldStep, rows: Rows, table: Table, remap: Ma
             atomicStore(&(*table)[i], place.destination);
             (*unique)[place.destination] = (*rows)[i];
             (*source)[place.destination] = i;
+        }
+        // Only count and selection steps carry the row count needed to find the error word.
+        if scratch_max_missing(ctx) != 0u && step.compact.phase != 0u {
+            atomicMin(&(*table)[2u * n], NO_SCRATCH);
         }
         return;
     }
@@ -229,6 +249,8 @@ public fn weld_vertices_step(step: WeldStep, rows: Rows, table: Table, remap: Ma
         var report = WeldReport(WELDED, n, 0u, NONE);
         if failure == NONE {
             report.vertices = (*workspace)[0];
+        } else if failure == NO_SCRATCH {
+            report.status = WELD_SCRATCH;
         } else {
             report.status = select(WELD_NONFINITE, WELD_LIMIT, (failure & 1u) != 0u);
             report.first_bad = failure / 2u;

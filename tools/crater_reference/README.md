@@ -21,7 +21,7 @@ cargo run --release -- search 100000 10
 | `weld <mesh> <rounds>` | Time to merge the vertices of separate triangles |
 | `simplify <mesh> <jobs> <rounds>` | Time to reduce copies of a mesh to a quarter of its triangles, and the distance to the original |
 | `boolean <corpus> <rounds>` | Time to subtract a teapot from a bunny |
-| `batch <corpus> <jobs> <rounds>` | Time for many such subtractions |
+| `batch <corpus> <jobs> <rounds>` | Time for many such subtractions, submitted to the GPU together. Needs about 9 MB of GPU memory per job. |
 
 A mesh is a number, which generates a bumpy torus with about that many triangles, or the
 path of a closed triangle mesh in OFF format. Put `uneven` before the number, as in

@@ -1,7 +1,7 @@
 //! Split a large mesh across workgroups to build or update its search tree.
 use super::super::{
     Defaults, DevicePass, Input, Kernel, SetupError,
-    device::{Record, grid, plan_limits},
+    device::{Record, grid, plan_limits, plan_words},
     require,
 };
 use super::node_count;
@@ -134,8 +134,7 @@ fn sort_steps(
     // 12 words that describe the sort dispatch.
     let record = |action: u32, step: &Dispatch| {
         let mut words = [0u32; 16];
-        let bytes = &plan.parameters()[step.parameter_offset as usize..][..48];
-        words[..12].copy_from_slice(&bytemuck::pod_collect_to_vec(bytes));
+        words[..12].copy_from_slice(&plan_words(plan.parameters(), step));
         words[12..14].copy_from_slice(&[action, mesh]);
         words
     };

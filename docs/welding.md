@@ -88,9 +88,11 @@ which rows can merge.
 
 For one large stream, use [`weld_vertices_step`](../shaders/mesh/weld.wesl)
 from many workgroups. It takes several dispatches and gives the same result.
-On an M1 Max it welds 300,000 vertices about 16 times as fast. Rust switches to it
+On an M1 Max it welds 300,000 vertices about 15 times as fast. Rust switches to it
 at 1,024 rows. The [device kernel](../shaders/kernels/mesh/weld_device.wesl)
-shows the bindings.
+shows the bindings. Its table needs one more word, `2 * count + 1` in total, and the first
+dispatch clears it. The report below has the same meaning. The rest of this section
+describes the version for one workgroup.
 
 The count example assumes complete triples. Reserve one workgroup scratch
 word per lane. Supply a read-only array of vec4u input rows and separate

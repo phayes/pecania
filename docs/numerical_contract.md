@@ -93,9 +93,13 @@ its best hit. Two steps keep rounding from hiding a better hit or a tie:
 - **Move early hits back.** On a grazing ray, rounding can place a hit before the ray reaches the box around its triangle. The hit then moves to the start of that box.
 - **Search a little further.** Nibe's box test starts each box no later than its exact start, and at most 2⁻¹⁹ earlier relative to that distance. The search continues 2⁻¹⁸ past the best hit, plus 10⁻³⁰ for distances near zero.
 
-This holds for the whole supported coordinate range, because it depends only on the box
-test. It makes the indexed search agree with a full scan. It does not make a grazing hit
+This makes the indexed search agree with a full scan. It does not make a grazing hit
 itself more accurate.
+
+Nibe's box test has one limit that carries over. Every distance `t` at which the ray crosses
+the plane of a box face must be zero or at least 2⁻¹²⁶, about 10⁻³⁸. Smaller values can round to
+zero, and the search can then miss a hit or a tie. This takes extreme input, such as a
+direction of length 10⁹ and a surface 10⁻³⁰ away.
 
 ### Direct Boolean working precision
 

@@ -1,6 +1,6 @@
 //! Compare how the libraries merge duplicate vertices and reduce triangle counts.
 use crate::gpu::Gpu;
-use crate::meshes::{self, Shape};
+use crate::meshes::{self, Random, Shape};
 use crate::race;
 use crater::gpu_asset::GpuMeshDevice;
 use crater::*;
@@ -75,15 +75,33 @@ pub fn weld(name: &str, rounds: usize) {
     );
 }
 
-/// Sample vertices and triangle centers on each mesh against the other.
+/// Estimate the gap between two nonempty meshes by sampling each surface and
+/// measuring the distance from each sample to the nearest point on the other mesh.
 /// Return the average of the two mean distances and the largest distance found.
 fn gap(a: &Mesh, b: &Mesh) -> (f64, f64) {
+    const SAMPLES: usize = 1 << 18;
     let one_way = |from: &Mesh, to: &Mesh| {
-        let mut points: Vec<_> = from.vertices().iter().map(|&p| Vec3::from(p)).collect();
-        points.extend((0..from.triangle_count() as u32).map(|face| {
-            let [a, b, c] = from.triangle_vertices(face);
-            (a + b + c) / 3.0
-        }));
+        // Give larger triangles more samples so each unit of surface area counts equally.
+        let corners: Vec<_> = (0..from.triangle_count() as u32)
+            .map(|face| from.triangle_vertices(face))
+            .collect();
+        let mut area = 0.0;
+        let areas: Vec<f64> = corners
+            .iter()
+            .map(|&[a, b, c]| {
+                area += f64::from((b - a).cross(c - a).length());
+                area
+            })
+            .collect();
+        let mut random = Random(7);
+        let points: Vec<_> = (0..SAMPLES)
+            .map(|i| {
+                let at = (i as f64 + 0.5) / SAMPLES as f64 * area;
+                let [a, b, c] = corners[areas.partition_point(|&x| x < at).min(corners.len() - 1)];
+                let (u, v) = (random.next().abs().sqrt(), random.next().abs());
+                a * (1.0 - u) + b * (u * (1.0 - v)) + c * (u * v)
+            })
+            .collect();
         let gaps = MeshQuery::new(to).closest_projections(&points);
         let sum: f64 = gaps.iter().map(|hit| f64::from(hit.distance())).sum();
         let most = gaps
