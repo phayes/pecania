@@ -36,6 +36,7 @@ mod lod;
 pub use lod::{MeshletError, MeshletLod, MeshletLodInput};
 mod codec;
 pub use codec::{EncodedMeshlets, MeshletDecodePass, MeshletLists};
+mod grow;
 mod growth;
 mod index_list;
 pub use index_list::{CleanPass, EdgeRingPass, FaceComponentsPass, IndexList, VertexCornersPass};

@@ -4,19 +4,20 @@
 // Provenance: follows clodBuild in meshoptimizer's demo/clusterlod.h, MIT. See
 // THIRD_PARTY_NOTICES.
 use super::groups::{Level, Places};
+use super::grow::{GrownVertex, Surface, grow};
 use super::meshlets::{ChunkPass, chunk_words, cut_into_chunks};
 use super::simplify::job_words;
 use super::{
     DEFAULT_LANES, Input, Kernel, MeshletInput, Runtime, SetupError, SimplificationInput,
     VertexAttributes, input, storage, storage_limit, wait,
 };
-use crate::workgroup::lod::{Draft, assemble, enclose, raise};
+use crate::workgroup::lod::{Draft, assemble, enclose, raise, widen};
 use crate::workgroup::{
     Meshlet, MeshletBounds, MeshletGroup, MeshletGroupStatus, MeshletHierarchy, MeshletLodOptions,
     MeshletReport, MeshletStatus, SimplificationJob, SimplificationReport, SimplificationStop,
     WeldBy, WeldReport, WeldStatus,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::ops::Range;
 use wgpu::util::DeviceExt;
@@ -114,10 +115,18 @@ pub struct MeshletLod {
     pub groups: wgpu::Buffer,
     /// One [`MeshletNode`](crate::workgroup::MeshletNode) per node.
     pub nodes: wgpu::Buffer,
-    /// Vertex lists across all levels. Each u32 indexes the original mesh.
+    /// Vertex lists across all levels. Each u32 indexes the original mesh. Numbers from the
+    /// original vertex count on refer to [`grown`](Self::grown) instead.
     pub vertices: wgpu::Buffer,
     /// One u32 per triangle, as [`Meshlet::first_triangle`] describes.
     pub triangles: wgpu::Buffer,
+    /// Vertices added by [`MeshletLodOptions::keep_area`]. Each row has the new position as
+    /// three f32 and the original vertex as a u32, whose normal, UV and other attributes still
+    /// apply. Append one vertex per row to your vertex buffer before drawing. If
+    /// [`grown_count`](Self::grown_count) is 0, the buffer has one unused zero row.
+    pub grown: wgpu::Buffer,
+    /// Number of rows in `grown`.
+    pub grown_count: u32,
 }
 
 impl Runtime {
@@ -166,13 +175,29 @@ impl Runtime {
             inputs.push(Input::bound("vertex locks", locks, bytes));
         }
         Input::check(&inputs, None, &limits)?;
+        if options.keep_area > 0. {
+            // Growing reads the vertices on the CPU. It never reads the source indices.
+            let vertex_data = inputs.iter().filter(|input| input.name != "indices");
+            for input in vertex_data {
+                let copied = |b: &wgpu::Buffer| b.usage().contains(wgpu::BufferUsages::COPY_SRC);
+                if !input.buffer.is_some_and(copied) {
+                    let resource = input.name;
+                    return Err(SetupError::MissingCopyUsage { resource }.into());
+                }
+            }
+        }
         let no_locks = storage(device, "vertex locks", 4);
         let mut build = Build {
             runtime: self,
             queue,
-            positions: mesh.positions,
-            attributes,
-            locks: locks.unwrap_or(&no_locks),
+            positions: mesh.positions.clone(),
+            values: attributes.map(|a| a.values.clone()),
+            weights: attributes.map_or(&[], |a| a.weights),
+            locks: locks.unwrap_or(&no_locks).clone(),
+            // The weld replaces this before its first use.
+            places: no_locks,
+            place_count: 0,
+            grower: None,
             vertices,
             options,
             meshlets: Vec::new(),
@@ -260,13 +285,50 @@ impl Attempt {
     }
 }
 
+// CPU copies of the vertex data, including the vertices added so far.
+struct Grower {
+    points: Vec<[f32; 4]>,
+    values: Vec<f32>,
+    places: Vec<u32>,
+    lists: [List; 4],
+    // One row per added vertex, in the layout of `MeshletLod::grown`.
+    rows: Vec<[u32; 4]>,
+    // Vertex count of the input mesh.
+    originals: u32,
+}
+
+impl Grower {
+    // The original vertex that `v` is or was copied from.
+    fn source(&self, v: u32) -> u32 {
+        match v.checked_sub(self.originals) {
+            Some(row) => self.rows[row as usize][3],
+            None => v,
+        }
+    }
+}
+
+// Farthest distances that growing moved a vertex of one group.
+#[derive(Clone, Copy, Default)]
+struct Movement {
+    // In this step.
+    step: f32,
+    // In all steps so far, measured from the original vertex.
+    total: f32,
+}
+
 struct Build<'a> {
     runtime: &'a Runtime,
     queue: &'a wgpu::Queue,
-    positions: &'a wgpu::Buffer,
-    attributes: Option<VertexAttributes<'a>>,
-    locks: &'a wgpu::Buffer,
+    // Vertex data. Growing replaces each buffer with a longer copy.
+    positions: wgpu::Buffer,
+    values: Option<wgpu::Buffer>,
+    weights: &'a [f32],
+    locks: wgpu::Buffer,
+    // Position IDs, one per vertex.
+    places: wgpu::Buffer,
     vertices: u32,
+    place_count: u32,
+    grower: Option<Grower>,
     options: MeshletLodOptions,
     // All meshlets so far. Their lists are in `lists` and `packed`.
     meshlets: Vec<Meshlet>,
@@ -293,7 +355,7 @@ impl Build<'_> {
         // Assign shared position IDs and sort nearby triangles together.
         let weld = self
             .runtime
-            .weld(self.positions, self.vertices, WeldBy::Position)?;
+            .weld(&self.positions, self.vertices, WeldBy::Position)?;
         let arranged = storage(
             self.device(),
             "arranged triangles",
@@ -309,15 +371,15 @@ impl Build<'_> {
         }
         let [report] = self.read(encoder, [(weld.reports(), WeldReport::BYTES as u64)])?;
         let report = WeldReport::from_bytes(&report).ok_or_else(unfinished)?;
-        let places = Places {
-            numbers: weld.remap(),
-            vertices: self.vertices,
-            count: report.vertices,
-        };
         match report.status {
             WeldStatus::Welded => {}
             WeldStatus::NonFinite => return Err(MeshletError::BadInput),
             status => return Err(MeshletError::Device(format!("{status:?}"))),
+        }
+        self.places = weld.remap().clone();
+        self.place_count = report.vertices;
+        if self.options.keep_area > 0. {
+            self.grower = Some(self.start_growing()?);
         }
 
         let mut chunks = Vec::new();
@@ -334,7 +396,7 @@ impl Build<'_> {
                 self.end(vec![(pending, 1.)], level, MeshletGroupStatus::Root);
                 break;
             }
-            match self.add_level(&pending, level, &places)? {
+            match self.add_level(&pending, level)? {
                 Some(next) => pending = next,
                 None => break,
             }
@@ -402,7 +464,8 @@ impl Build<'_> {
                 workgroups: rows.div_ceil(DEFAULT_LANES.into()).max(1),
             }
         });
-        let positions = input("positions", self.positions);
+        let positions = self.positions.clone();
+        let positions = input("positions", &positions);
         let mut added = Vec::with_capacity(chunks.len());
         for batch in batches(weights, &self.device().limits()) {
             let pass = self.runtime.build_chunks(
@@ -473,13 +536,14 @@ impl Build<'_> {
 
     // Returns the next level's meshlet indices, or `None` when too few triangles could be
     // removed.
-    fn add_level(
-        &mut self,
-        pending: &[u32],
-        level: u32,
-        places: &Places<'_>,
-    ) -> Result<Option<Vec<u32>>, MeshletError> {
+    fn add_level(&mut self, pending: &[u32], level: u32) -> Result<Option<Vec<u32>>, MeshletError> {
         let limit = storage_limit(&self.device().limits());
+        let numbers = self.places.clone();
+        let places = &Places {
+            numbers: &numbers,
+            vertices: self.vertices,
+            count: self.place_count,
+        };
 
         // Collect the vertex lists and find groups.
         let rows: Vec<Meshlet> = pending
@@ -530,7 +594,7 @@ impl Build<'_> {
         let tags = storage(self.device(), "vertex tags", 8 * u64::from(self.vertices));
         let lock =
             self.runtime
-                .lock_groups(&pass, entries, places, self.locks, &tags, DEFAULT_LANES)?;
+                .lock_groups(&pass, entries, places, &self.locks, &tags, DEFAULT_LANES)?;
         let triangles: u32 = candidates.iter().map(|group| group.triangles).sum();
         super::require("level indices", 12 * u64::from(triangles), limit)?;
         let indices = storage(self.device(), "level indices", 12 * u64::from(triangles));
@@ -558,7 +622,187 @@ impl Build<'_> {
                 kept[g] = second;
             }
         }
-        self.replace(candidates, &kept, level, &indices)
+        self.replace(candidates, &kept, level, indices, &tags)
+    }
+
+    // Reads the vertex data and prepares longer lists for it.
+    fn start_growing(&self) -> Result<Grower, MeshletError> {
+        let count = u64::from(self.vertices);
+        let words = self.weights.len() as u64 * count;
+        let values = self.values.as_ref().unwrap_or(&self.places);
+        let locks = self.locks.size().min(4 * count);
+        let [points, values, locks, places] = self.read(
+            self.encoder(),
+            [
+                (&self.positions, 16 * count),
+                (values, 4 * words.max(1)),
+                (&self.locks, locks),
+                (&self.places, 4 * count),
+            ],
+        )?;
+        // Without caller locks there is a single unused word.
+        let mut locks: Vec<u32> = bytemuck::pod_collect_to_vec(&locks);
+        locks.resize(count as usize, 0);
+        // Without attributes the read still returned one word.
+        let mut values: Vec<f32> = bytemuck::pod_collect_to_vec(&values);
+        values.truncate(words as usize);
+
+        let device = self.device();
+        let list = |label, words: u64| List::new(device, label, words);
+        let mut grower = Grower {
+            points: Vec::new(),
+            values: Vec::new(),
+            places: Vec::new(),
+            lists: [
+                list("positions", 8 * count),
+                list("vertex attributes", 2 * words),
+                list("vertex locks", 2 * count),
+                list("position numbers", 2 * count),
+            ],
+            rows: Vec::new(),
+            originals: self.vertices,
+        };
+        let mut encoder = self.encoder();
+        self.extend(
+            &mut grower,
+            &mut encoder,
+            bytemuck::pod_collect_to_vec(&points),
+            values,
+            &locks,
+            bytemuck::pod_collect_to_vec(&places),
+        )?;
+        self.submit(encoder)?;
+        Ok(grower)
+    }
+
+    // Adds vertices to the CPU copies and the GPU lists.
+    fn extend(
+        &self,
+        grower: &mut Grower,
+        encoder: &mut wgpu::CommandEncoder,
+        points: Vec<[f32; 4]>,
+        values: Vec<f32>,
+        locks: &[u32],
+        places: Vec<u32>,
+    ) -> Result<(), SetupError> {
+        let words: [&[u32]; 4] = [
+            bytemuck::cast_slice(&points),
+            bytemuck::cast_slice(&values),
+            locks,
+            &places,
+        ];
+        for (list, words) in grower.lists.iter_mut().zip(words) {
+            if !words.is_empty() {
+                let source = self.upload(words)?;
+                list.append(self.device(), encoder, &source, words.len() as u32)?;
+            }
+        }
+        grower.points.extend(points);
+        grower.values.extend(values);
+        grower.places.extend(places);
+        Ok(())
+    }
+
+    // Grows the separate pieces of each replacement that lost too much area. Returns the new
+    // index list and how far the vertices of each group moved.
+    fn grow_groups(
+        &mut self,
+        groups: &[Candidate],
+        attempts: &[Attempt],
+        indices: wgpu::Buffer,
+        tags: &wgpu::Buffer,
+    ) -> Result<(wgpu::Buffer, Vec<Movement>), MeshletError> {
+        let mut moved = vec![Movement::default(); groups.len()];
+        let Some(mut grower) = self.grower.take() else {
+            return Ok((indices, moved));
+        };
+        let bytes = 8 * u64::from(self.vertices);
+        let read = self.read(self.encoder(), [(&indices, indices.size()), (tags, bytes)])?;
+        let mut rows: Vec<[u32; 3]> = bytemuck::pod_collect_to_vec(&read[0]);
+        let tags: Vec<[u32; 2]> = bytemuck::pod_collect_to_vec(&read[1]);
+
+        // Vertices at one position move together, so their copies share a position ID.
+        let mut added: Vec<GrownVertex> = Vec::new();
+        let (mut places, mut place_count) = (Vec::new(), self.place_count);
+        for ((group, attempt), moved) in groups.iter().zip(attempts).zip(&mut moved) {
+            if !attempt.small() {
+                continue;
+            }
+            let first = group.first as usize;
+            let origin = self.origin_of(&group.members);
+            let error = f64::from(self.step_error(group, attempt));
+            let limit = match self.options.growth_limit {
+                f32::INFINITY => f64::INFINITY,
+                times => f64::from(times) * error,
+            };
+            let growth = grow(
+                &Surface {
+                    positions: &grower.points,
+                    places: &grower.places,
+                    fixed: &|v| tags[v as usize][1] & 1 != 0,
+                },
+                &mut rows[first..first + attempt.left as usize],
+                f64::from(self.options.keep_area) * origin,
+                limit,
+                self.vertices + added.len() as u32,
+            );
+            moved.step = growth.moved;
+            let mut numbers = HashMap::new();
+            for vertex in &growth.vertices {
+                let home = grower.points[grower.source(vertex.from) as usize];
+                moved.total = moved.total.max(apart(vertex.position, home));
+                let place = grower.places[vertex.from as usize];
+                let number = *numbers.entry(place).or_insert_with(|| {
+                    place_count += 1;
+                    place_count - 1
+                });
+                places.push(number);
+            }
+            added.extend(growth.vertices);
+        }
+        if added.is_empty() {
+            self.grower = Some(grower);
+            return Ok((indices, moved));
+        }
+
+        // Copy everything except the position from the vertex that each new one replaces.
+        let points = added.iter().map(|v| {
+            let [x, y, z] = v.position;
+            [x, y, z, grower.points[v.from as usize][3]]
+        });
+        let points = points.collect();
+        let width = self.weights.len();
+        let values = added
+            .iter()
+            .flat_map(|v| &grower.values[v.from as usize * width..][..width])
+            .copied()
+            .collect();
+        let locks: Vec<u32> = added.iter().map(|v| tags[v.from as usize][1]).collect();
+        for vertex in &added {
+            let source = grower.source(vertex.from);
+            let [x, y, z] = vertex.position.map(f32::to_bits);
+            // Rows added by this loop don't change earlier sources.
+            grower.rows.push([x, y, z, source]);
+        }
+        let mut encoder = self.encoder();
+        self.extend(&mut grower, &mut encoder, points, values, &locks, places)?;
+        self.submit(encoder)?;
+
+        let [positions, values, locks, places] = &grower.lists;
+        self.positions = positions.buffer.clone();
+        self.values = self.values.take().map(|_| values.buffer.clone());
+        self.locks = locks.buffer.clone();
+        self.places = places.buffer.clone();
+        self.vertices += added.len() as u32;
+        self.place_count = place_count;
+        self.grower = Some(grower);
+        Ok((self.upload(&rows)?, moved))
+    }
+
+    // Error of a replacement before growing, no less than the errors of the finer groups.
+    fn step_error(&self, group: &Candidate, attempt: &Attempt) -> f32 {
+        let earlier = group.members.iter().map(|&m| self.error_of(m));
+        attempt.error.max(raise(earlier.fold(0., f32::max)))
     }
 
     // Copies the triangles of each group to its place in the index list of the level.
@@ -633,12 +877,15 @@ impl Build<'_> {
             })
             .collect();
         let source = SimplificationInput {
-            positions: self.positions,
+            positions: &self.positions,
             tags,
             indices,
-            attributes: self.attributes,
+            attributes: self.values.as_ref().map(|values| VertexAttributes {
+                values,
+                weights: self.weights,
+            }),
         };
-        let attributes = self.attributes.map_or(0, |a| a.weights.len() as u32);
+        let attributes = self.weights.len() as u32;
         let weights = jobs.iter().map(|job| Weight {
             bytes: 4 * job_words(job, attributes).0,
             workgroups: 1,
@@ -684,7 +931,8 @@ impl Build<'_> {
         groups: Vec<Candidate>,
         attempts: &[Attempt],
         level: u32,
-        indices: &wgpu::Buffer,
+        indices: wgpu::Buffer,
+        tags: &wgpu::Buffer,
     ) -> Result<Option<Vec<u32>>, MeshletError> {
         let total: u32 = attempts.iter().map(|attempt| attempt.before).sum();
         let removed: u32 = attempts
@@ -703,19 +951,28 @@ impl Build<'_> {
         }
 
         // Record the groups, then build all their new meshlets together.
+        let (indices, moved) = self.grow_groups(&groups, attempts, indices, tags)?;
         let (mut chunks, mut sources) = (Vec::new(), Vec::new());
         let mut replaced = vec![false; groups.len()];
-        for ((group, attempt), replaced) in groups.iter().zip(attempts).zip(&mut replaced) {
+        let rows = groups.iter().zip(attempts).zip(&moved);
+        for (((group, attempt), &moved), replaced) in rows.zip(&mut replaced) {
             if !attempt.small() {
                 continue;
             }
             *replaced = true;
             cut_into_chunks(group.first, attempt.left, &mut chunks);
             sources.resize(chunks.len(), self.drafts.len() as u32);
-            let earlier = group.members.iter().map(|&m| self.error_of(m));
+            let mut sphere = self.sphere_around(&group.members);
+            let mut error = self.step_error(group, attempt);
+            if moved.step > 0. {
+                sphere = widen(sphere, moved.step);
+                // Finer groups already include their own movement, so add only the distance
+                // from the original surface to this one.
+                error = error.max((attempt.error + moved.total).next_up());
+            }
             self.drafts.push(Draft {
-                sphere: self.sphere_around(&group.members),
-                error: attempt.error.max(raise(earlier.fold(0., f32::max))),
+                sphere,
+                error,
                 level,
                 kept: attempt.share(),
                 // pass_on_area fills this in once all replacement meshlets are built.
@@ -725,7 +982,7 @@ impl Build<'_> {
             });
         }
         let mut added = self
-            .add_meshlets(indices, &chunks, &sources)?
+            .add_meshlets(&indices, &chunks, &sources)?
             .into_iter()
             .zip(sources)
             .peekable();
@@ -852,7 +1109,10 @@ impl Build<'_> {
             exact
         });
         self.submit(encoder)?;
+        let grown = self.grower.as_ref().map_or(&[][..], |grower| &grower.rows);
         Ok(MeshletLod {
+            grown: self.upload(grown)?,
+            grown_count: grown.len() as u32,
             meshlets: self.upload(&hierarchy.meshlets)?,
             bounds: self.upload(&hierarchy.bounds)?,
             groups: self.upload::<MeshletGroup>(&hierarchy.groups)?,
@@ -870,6 +1130,12 @@ fn share_of(area: f64, origin: f64) -> f32 {
         return 1.;
     }
     (area / origin) as f32
+}
+
+// Distance between two positions, rounded up.
+fn apart(a: [f32; 3], b: [f32; 4]) -> f32 {
+    let squared = |k: usize| (f64::from(a[k]) - f64::from(b[k])).powi(2);
+    ((squared(0) + squared(1) + squared(2)).sqrt() as f32).next_up()
 }
 
 // The GPU left an output unwritten or inconsistent.

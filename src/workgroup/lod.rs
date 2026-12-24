@@ -14,23 +14,39 @@ pub struct MeshletLodOptions {
     /// jump or stretch even though the surface stays joined. Disable retries or protect
     /// individual seams where this would be visible.
     pub permissive: bool,
+    /// Fraction of the original surface area to aim for at every level, from 0 to 1. If a
+    /// simplified group has less, its small separate pieces grow to make up for the loss, so
+    /// foliage doesn't look bare. Try 0.9 for leaves and needles. 0 turns this off.
+    ///
+    /// Pieces that reach another group can't grow, so a large connected surface gains nothing.
+    /// Growing adds vertices. See [`MeshletLod::grown`](super::gpu::MeshletLod::grown).
+    pub keep_area: f32,
+    /// How far vertices may move when a group grows, as a multiple of the group's error before
+    /// growing. The movement is added to the error, so higher values keep more area but delay
+    /// the switch to coarser levels. `f32::INFINITY` sets no limit.
+    pub growth_limit: f32,
 }
 
 impl Default for MeshletLodOptions {
     /// Uses default meshlet limits, targets 16 meshlets per group and allows permissive
-    /// retries.
+    /// retries. Pieces don't grow.
     fn default() -> Self {
         Self {
             meshlets: MeshletOptions::default(),
             group_size: 16,
             permissive: true,
+            keep_area: 0.,
+            growth_limit: 1.,
         }
     }
 }
 
 impl MeshletLodOptions {
     pub(super) fn valid(&self) -> bool {
-        self.meshlets.valid() && (2..=64).contains(&self.group_size)
+        self.meshlets.valid()
+            && (2..=64).contains(&self.group_size)
+            && (0. ..=1.).contains(&self.keep_area)
+            && self.growth_limit >= 0.
     }
 
     /// Returns the group size limit including the allowance for merging.
@@ -292,6 +308,12 @@ const MARGIN: f64 = 1. / 65536.;
 /// Applies the relative error margin for the next coarser level.
 pub(super) fn raise(error: f32) -> f32 {
     ((f64::from(error) * (1. + MARGIN)) as f32).min(f32::MAX)
+}
+
+/// Widens a sphere from [`enclose`] by `distance`, with a new margin.
+pub(super) fn widen([x, y, z, radius]: [f32; 4], distance: f32) -> [f32; 4] {
+    let wider = (f64::from(radius) + f64::from(distance)) * (1. + MARGIN);
+    [x, y, z, (wider as f32).next_up()]
 }
 
 // Check for half the build margin, allowing for tiny values and the no-replacement sentinel.
