@@ -21,6 +21,7 @@ crater_reference <command>
   weld <mesh> <rounds>            time welding the mesh's separate triangles
   clean <mesh> <rounds>           time welding, then removing bad and repeated faces
   links <mesh> <rounds>           time finding shared edges and loose pieces
+  orient <mesh> <rounds>          time making neighbors face the same way
   fields <mesh> <rounds>          time vertex normals, smoothing and curvature
   distance <mesh> <rounds>        time picking random points and measuring to another mesh
   inside <mesh> <rounds>          time finding which points lie inside a mesh
@@ -90,6 +91,7 @@ fn main() {
         ["weld", mesh, rounds] => surface::weld(mesh, number(rounds)),
         ["clean", mesh, rounds] => connect::clean(mesh, number(rounds)),
         ["links", mesh, rounds] => connect::links(mesh, number(rounds)),
+        ["orient", mesh, rounds] => connect::orient(mesh, number(rounds)),
         ["fields", mesh, rounds] => fields::time(mesh, number(rounds)),
         ["distance", mesh, rounds] => distance::time(mesh, number(rounds)),
         ["inside", mesh, rounds] => inside::time(mesh, number(rounds)),

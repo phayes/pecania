@@ -109,6 +109,22 @@ then use nearby memory. Crater groups edges by vertex and sorts within each grou
 the list on the CPU first and falls back to a full sort if one vertex has too many faces.
 Pecania's list can already be on the GPU, so it uses one method that works for any list.
 
+#### Making neighbors face the same way
+
+This [flips triangles](index_lists.md#make-neighbors-face-the-same-way) after a third of them
+were reversed. Crater does it on the CPU only and reports more detail about each piece.
+Milliseconds, measured in turn with Crater, as median over two runs and fastest run:
+
+| Triangles | Order | Pecania, edges already found | Pecania, with edges | Crater CPU |
+|---:|---|---:|---:|---:|
+| 20,164 | Original | **0.41 to 0.54** (0.37) | 0.59 to 0.78 (0.52) | 1.4 (1.3) |
+| | Shuffled | **0.46** (0.39) | 0.61 to 0.63 (0.53) | 1.6 (1.4) |
+| 1,000,000 | Original | **5.7 to 5.8** (3.4) | 10.5 to 12.1 (6.5) | 86 (84) |
+| | Shuffled | **5.8 to 6.0** (3.6) | 11.8 to 12.2 (9.0) | 204 to 208 (197) |
+
+A backup and a virus scanner were running. Both libraries flip the same triangles, apart from
+which way the whole piece faces.
+
 #### Normals, smoothing and curvature
 
 These run on [neighbor lists](index_lists.md#compute-normals-smoothing-and-curvature) built

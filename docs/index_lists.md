@@ -10,6 +10,7 @@ size. They accept any list, so you don't need to build a mesh first.
 | `Runtime::clean_triangles` | Which faces are left without the collapsed and repeated ones? |
 | `Runtime::edge_ring` | Which faces share each edge? Is the surface closed? |
 | `EdgeRingPass::components` | Which loose piece is each face in? |
+| `EdgeRingPass::orient_triangles` | Which faces must flip so that neighbors face the same way? |
 | `Runtime::vertex_corners` | Which faces meet at each vertex? |
 | `Runtime::vertex_fans` | What are each vertex's normal, smoothed position and curvature? |
 | `Runtime::surface_sampler` | Where can I place random points on the surface, and what is its area? |
@@ -42,6 +43,44 @@ pieces.encode(&mut encoder);
 Every pass has a `prepare_readback` method for its report. Before you use the results, check
 that the weld's `status` is `Welded` and every other one is `Ready`. If one pass fails, a
 later one can still report `Ready`, so check them all.
+
+## Make neighbors face the same way
+
+The order of a triangle's vertices decides which side is its front. Some models mix the two
+orders. They show holes when back faces are hidden, and their normals come out wrong. The
+`flipped` count of the edge report tells you how many edges have neighbors that disagree.
+
+`EdgeRingPass::orient_triangles` writes a new list in which neighbors agree. It flips as few
+triangles as possible in each connected piece, and your list stays unchanged.
+
+```rust
+let ring = runtime.edge_ring(IndexList { triangles: clean.triangles(), ..list })?;
+let oriented = ring.orient_triangles()?;
+let after = runtime.edge_ring(IndexList { triangles: oriented.triangles(), ..list })?;
+
+ring.encode(&mut encoder);
+oriented.encode(&mut encoder);
+after.encode(&mut encoder);
+```
+
+The second edge ring is optional. Build it if you need the edges of the new list, because the
+first one describes the old triangles.
+
+No other pass calls this one, because it can harm some models:
+
+- **Skip it for two-sided models.** In some leaves and cloth, triangles that share an edge face
+  different ways on purpose, and flipping them hides one side.
+- **It doesn't find the outside.** A piece that is mostly inside out ends up fully inside out.
+  Two separate pieces can also face different ways.
+- **Weld seams and remove repeated triangles first.** Triangles on two sides of an unwelded seam
+  don't connect. If an extra mirrored copy of a triangle isn't meant to be there, clean with
+  `AnyWinding`, because `SameWinding` keeps it.
+- **Some triangles can still disagree.** `OrientReport::is_consistent` tells you whether all
+  neighbors now agree. `twisted` counts the pieces that can't, such as a Möbius strip, which stay
+  unchanged. `crowded` counts the edges with three or more faces. Faces don't connect across
+  those, so `pieces` can be higher than the count from `components`.
+- **Swap your corner values too.** A flipped triangle exchanges its second and third vertices. If
+  you store texture coordinates or other values per corner, exchange them wherever `flips` is one.
 
 ## Compute normals, smoothing and curvature
 
@@ -159,5 +198,4 @@ including, `first[v + 1]` of `corners`.
 - One distance pass takes up to 2.8 million points with WebGPU's default limits.
 - The passes always use the whole GPU, one list at a time. For many small meshes, build
   them as one [batch](host.md) instead.
-- Edges are counted and labeled but not repaired. Nothing here changes winding or splits
-  crowded edges.
+- Nothing here fills holes or splits crowded edges.

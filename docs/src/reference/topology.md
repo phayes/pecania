@@ -33,14 +33,15 @@ triangles cross in space, see [spatial](spatial.md).
 | [`groups`](topology/groups.md) | Merge connected rows into groups and update their labels. |
 | [`edge_ring`](topology/edge_ring.md) | Link all triangles that share an edge. |
 | [`face_components`](topology/face_components.md) | Label triangles connected by shared edges. |
+| [`orient_triangles`](topology/orient_triangles.md) | Flip triangles to make the vertex order consistent across shared edges. |
 | [`vertex_corners`](topology/vertex_corners.md) | List the triangle corners that use each vertex. |
 | [`vertex_fans`](topology/vertex_fans.md) | List the two neighbors of each vertex in every triangle that uses it. |
 
 ## Connect the faces of an index list
 
-`edge_ring`, `face_components`, `vertex_corners` and `vertex_fans` work on a plain list of
-triangle indices and share one large list between all workgroups. The list can have any fault,
-such as three faces on one edge. See the
+`edge_ring`, `face_components`, `orient_triangles`, `vertex_corners` and `vertex_fans` work on a
+plain list of triangle indices and share one large list between all workgroups. The list can have
+any fault, such as three faces on one edge. See the
 [guide](https://github.com/phayes/pecania/blob/master/docs/index_lists.md) for the Rust calls.
 
 ## Inspect a batch from Rust

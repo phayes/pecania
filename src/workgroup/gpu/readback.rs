@@ -45,6 +45,7 @@ reports!(
     crate::workgroup::CornerReport,
     crate::workgroup::EdgeReport,
     crate::workgroup::PieceReport,
+    crate::workgroup::OrientReport,
     crate::workgroup::VertexFieldReport,
     crate::workgroup::SurfaceAreaReport,
     crate::workgroup::SurfaceSample,

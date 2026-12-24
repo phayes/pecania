@@ -97,6 +97,19 @@ pub fn tangle(faces: u32, vertices: u32) -> Vec<Face> {
         .collect()
 }
 
+/// Returns `faces` triangles in separate strips and the total vertex count. Each strip has
+/// `length` triangles except possibly the last. Use a positive `length` and map each triangle
+/// `i` to a unique output row `order(i)` in `0..faces`.
+pub fn strips(faces: u32, length: u32, order: impl Fn(u32) -> u32) -> (Vec<Face>, u32) {
+    let mut list = vec![UNUSED; faces as usize];
+    for i in 0..faces {
+        let first = i + 2 * (i / length);
+        let turned = i % length % 2;
+        list[order(i) as usize] = [first + turned, first + 1 - turned, first + 2];
+    }
+    (list, faces + 2 * faces.div_ceil(length))
+}
+
 /// Records commands to build a nonempty batch and prepare its surfaces for indexed searches.
 /// Supply one `[vertex_count, face_count]` pair per mesh in `sizes`. Group points and faces in
 /// the same mesh order. Restart vertex numbering at zero for each mesh.

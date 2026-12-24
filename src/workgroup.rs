@@ -32,7 +32,8 @@ pub use weld::{WeldBy, WeldReport, WeldStatus};
 mod flip;
 mod index_list;
 pub use index_list::{
-    CleanReport, CornerReport, EdgeReport, IndexListStatus, PieceReport, RepeatedFaces,
+    CleanReport, CornerReport, EdgeReport, IndexListStatus, OrientReport, PieceReport,
+    RepeatedFaces,
 };
 pub(crate) mod inspection;
 mod lod;

@@ -11,6 +11,7 @@ import nibe_gpu::device::compact::{CompactStep, compact_position};
 import nibe_gpu::dispatch::linear_invocation_index;
 import package::mesh::layout::INVALID;
 import package::topology::edge_ring::{EDGES_READY, EdgeRing, Triangles, face_in_use};
+import package::topology::internal::groups_by_link::{climb, join, shorten};
 
 /// The piece labels and lowest face indices are ready to use.
 public const PIECES_READY = 1u;
@@ -59,56 +60,6 @@ public struct PieceStep {
 }
 
 private alias Parents = ptr<storage, array<atomic<u32>>, read_write>;
-
-// One join shares this search budget across both faces and all retries.
-private const MAX_STEPS = 65536u;
-// Follow at most 256 links per dispatch. Three rounds of shortening and one final climb cover
-// paths up to 256^4 links long.
-private const CLIMB = 256u;
-
-// Find the current root, the smallest face index in the piece, or return INVALID when the budget
-// runs out. Skip a generation on each step and save the shortcut for later searches.
-private fn find_root(parents: Parents, face: u32, budget: ptr<function, u32>) -> u32 {
-    var at = face;
-    while *budget > 0u {
-        *budget -= 1u;
-        let parent = atomicLoad(&(*parents)[at]);
-        if parent == at { return at; }
-        let above = atomicLoad(&(*parents)[parent]);
-        if above != parent { atomicMin(&(*parents)[at], above); }
-        at = above;
-    }
-    return INVALID;
-}
-
-// Follow parent links until reaching the root or taking CLIMB steps.
-private fn climb(parents: Parents, face: u32) -> u32 {
-    var at = face;
-    for (var i = 0u; i < CLIMB; i++) {
-        let parent = atomicLoad(&(*parents)[at]);
-        if parent == at { break; }
-        at = parent;
-    }
-    return at;
-}
-
-// Merge the two pieces. Return false if the searches exhaust their shared budget.
-private fn join_faces(parents: Parents, a: u32, b: u32) -> bool {
-    var x = a;
-    var y = b;
-    var budget = MAX_STEPS;
-    while budget > 0u {
-        x = find_root(parents, x, &budget);
-        y = find_root(parents, y, &budget);
-        if x == INVALID || y == INVALID { return false; }
-        if x == y { return true; }
-        // Link the larger root to the smaller one. Retry both searches if the root changed or the
-        // weak exchange failed spuriously.
-        let high = max(x, y);
-        if atomicCompareExchangeWeak(&(*parents)[high], high, min(x, y)).exchanged { return true; }
-    }
-    return false;
-}
 
 /// Labels faces using a completed edge ring for the same, unchanged triangles. Pass the ring
 /// report's status as `edges`. Keep the same buffers across dispatches. Every lane calls in
@@ -172,14 +123,14 @@ public fn face_components_step(step: PieceStep, triangles: Triangles, ring: Edge
         let other = (*ring)[i];
         // Skip self-links. In a two-corner ring, only the smaller corner needs to join the faces.
         if other == i || (other < i && (*ring)[other] == i) { return; }
-        if !join_faces(parents, i / 3u, other / 3u) {
+        if !join(parents, i / 3u, other / 3u) {
             atomicStore(&(*parents)[faces], PIECES_LIMIT);
         }
         return;
     }
 
     if step.action == PIECE_SHORTEN {
-        if i < faces { atomicMin(&(*parents)[i], climb(parents, i)); }
+        if i < faces { shorten(parents, i); }
         return;
     }
 

@@ -6,7 +6,7 @@ use crater::gpu_asset::GpuMeshDevice;
 use crater::*;
 use pecania::workgroup::gpu::{IndexList, Runtime};
 use pecania::workgroup::{
-    CleanReport, EdgeReport, IndexListStatus, PieceReport, RepeatedFaces, WeldBy,
+    CleanReport, EdgeReport, IndexListStatus, OrientReport, PieceReport, RepeatedFaces, WeldBy,
 };
 use pollster::block_on;
 
@@ -116,6 +116,101 @@ pub fn links(name: &str, rounds: usize) {
                     "Crater CPU",
                     Box::new(|_| {
                         MeshComponents::analyze(&mesh, ComponentConnectivity::Edge);
+                    }),
+                ),
+            ],
+        );
+    }
+}
+
+/// Benchmarks Pecania and Crater after randomly reversing about a third of the triangles.
+/// Times the GPU pass with and without building the edge ring, then repeats with shuffled rows.
+/// Checks for edge disagreements and allows the two results to differ only by reversing
+/// whole pieces.
+pub fn orient(name: &str, rounds: usize) {
+    let gpu = Gpu::new();
+    let mut shape = meshes::load(name);
+    let mut random = Random(9);
+    for face in &mut shape.faces {
+        if random.next() < -1.0 / 3.0 {
+            face.swap(1, 2);
+        }
+    }
+    for order in ["original order", "shuffled"] {
+        if order == "shuffled" {
+            shape.faces.sort_by_cached_key(|_| random.next().to_bits());
+        }
+        let faces = shape.faces.len() as u32;
+        let list = IndexList {
+            triangles: &gpu.buffer(&shape.faces),
+            faces,
+            vertices: shape.positions.len() as u32,
+        };
+        let runtime = Runtime::new(&gpu.device);
+        let ring = runtime.edge_ring(list).unwrap();
+        let oriented = ring.orient_triangles().unwrap();
+        let triangles = oriented.triangles();
+        let after = runtime.edge_ring(IndexList { triangles, ..list }).unwrap();
+        let mut encoder = gpu.encoder();
+        ring.encode(&mut encoder);
+        oriented.encode(&mut encoder);
+        after.encode(&mut encoder);
+        let parts = [
+            (oriented.reports(), OrientReport::BYTES as u64),
+            (after.reports(), EdgeReport::BYTES as u64),
+            (oriented.flips(), 4 * u64::from(faces)),
+        ];
+        let words = gpu.read(encoder, &parts);
+        let found = OrientReport::from_bytes(bytemuck::cast_slice(&words[..8])).unwrap();
+        let edges = EdgeReport::from_bytes(bytemuck::cast_slice(&words[8..16])).unwrap();
+        assert!(found.is_consistent() && edges.is_closed(), "{found:?}");
+
+        // Crater keeps one triangle's direction per piece. Pecania follows the majority.
+        // Their flip flags must either all match or all differ within each piece.
+        let mesh = shape.crater();
+        let options = OrientationOptions {
+            ensure_positive_volume: false,
+            ..Default::default()
+        };
+        let theirs = orient_mesh(&mesh, options).unwrap().report;
+        assert_eq!(theirs.region_count, found.pieces as usize);
+        let mut reversed = vec![None; theirs.region_count];
+        for (face, &flip) in theirs.provenance.iter().zip(&words[16..]) {
+            let differs = face.flipped != (flip == 1);
+            let piece = &mut reversed[face.region as usize];
+            assert_eq!(*piece.get_or_insert(differs), differs);
+        }
+        println!(
+            "{faces} triangles, {} pieces, {} flipped",
+            found.pieces, found.flipped
+        );
+
+        race(
+            &format!("Consistent direction, {faces} triangles, {order}"),
+            3,
+            rounds,
+            vec![
+                (
+                    "Pecania GPU, with shared edges",
+                    Box::new(|_| {
+                        let mut encoder = gpu.encoder();
+                        ring.encode(&mut encoder);
+                        oriented.encode(&mut encoder);
+                        gpu.wait(encoder);
+                    }),
+                ),
+                (
+                    "Pecania GPU, direction only",
+                    Box::new(|_| {
+                        let mut encoder = gpu.encoder();
+                        oriented.encode(&mut encoder);
+                        gpu.wait(encoder);
+                    }),
+                ),
+                (
+                    "Crater CPU",
+                    Box::new(|_| {
+                        orient_mesh(&mesh, options).unwrap();
                     }),
                 ),
             ],

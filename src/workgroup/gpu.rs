@@ -41,6 +41,8 @@ mod index_list;
 pub use index_list::{CleanPass, EdgeRingPass, FaceComponentsPass, IndexList, VertexCornersPass};
 mod indexed;
 mod legalize;
+mod orient;
+pub use orient::OrientPass;
 #[cfg(test)]
 mod testing;
 mod wait;

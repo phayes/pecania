@@ -150,6 +150,67 @@ impl PieceReport {
     }
 }
 
+/// Reports how many triangles [super::gpu::EdgeRingPass::orient_triangles] flipped and where
+/// neighbors may still disagree. Use the triangles and flip flags only for
+/// [IndexListStatus::Ready].
+/// On failure, all counts are zero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OrientReport {
+    pub status: IndexListStatus,
+    /// Number of occupied input rows, including triangles with repeated vertex indices.
+    pub faces: u32,
+    /// Number of pieces connected across edges shared by exactly two triangles. Each isolated
+    /// triangle or triangle with a repeated index counts as one piece. This count can exceed
+    /// [PieceReport::pieces] because that report also connects triangles across crowded edges.
+    pub pieces: u32,
+    /// Number of triangles whose second and third vertex indices swapped places.
+    pub flipped: u32,
+    /// Number of pieces where no set of flips can make all neighbors agree. The pass leaves
+    /// these pieces unchanged. A Möbius strip is one example.
+    pub twisted: u32,
+    /// Number of edges shared by three or more triangles. The pass ignores these edges.
+    pub crowded: u32,
+}
+
+impl OrientReport {
+    pub const BYTES: usize = 32;
+
+    /// Decodes one 32-byte little-endian report. Returns `None` for the wrong length, an unwritten
+    /// or unknown status, nonzero padding or counts that fail the consistency checks.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let [code, faces, pieces, flipped, twisted, crowded, 0, 0] = decode_words(bytes)? else {
+            return None;
+        };
+        let status = IndexListStatus::decode(code, u32::MAX)?;
+        let counts = [faces, pieces, flipped, twisted, crowded];
+        // Each piece flips at most half its triangles. Each triangle contributes up to three
+        // edges, and each crowded edge uses at least three of those contributions.
+        let fits = pieces <= faces
+            && twisted <= pieces
+            && flipped <= faces / 2
+            && crowded <= faces
+            && (faces == 0) == (pieces == 0);
+        if !fits || (status != IndexListStatus::Ready && counts != [0; 5]) {
+            return None;
+        }
+        Some(Self {
+            status,
+            faces,
+            pieces,
+            flipped,
+            twisted,
+            crowded,
+        })
+    }
+
+    /// Returns `true` if the pass succeeded with no twisted pieces or crowded edges.
+    /// Neighbors then list their shared edge in opposite directions. The mesh may still
+    /// have open boundaries or face inward.
+    pub fn is_consistent(&self) -> bool {
+        self.status == IndexListStatus::Ready && self.twisted == 0 && self.crowded == 0
+    }
+}
+
 /// Counts triangles kept and removed. Use the cleaned list and source rows only for
 /// [IndexListStatus::Ready]. All counts are zero on failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,6 +295,26 @@ mod tests {
         assert_eq!((pieces.status, pieces.pieces), (Ready, 2));
         let pieces = PieceReport::from_bytes(&bytes([2, 5, 0, 0])).unwrap();
         assert_eq!(pieces.status, InvalidInput);
+
+        let orient = OrientReport::from_bytes(&bytes([1, 10, 6, 5, 3, 2, 0, 0])).unwrap();
+        let expected = OrientReport {
+            status: Ready,
+            faces: 10,
+            pieces: 6,
+            flipped: 5,
+            twisted: 3,
+            crowded: 2,
+        };
+        assert_eq!(orient, expected);
+        for (words, consistent) in [
+            ([1, 10, 6, 5, 0, 0, 0, 0], true),
+            ([1, 10, 6, 5, 1, 0, 0, 0], false),
+            ([1, 10, 6, 5, 0, 1, 0, 0], false),
+            ([2, 0, 0, 0, 0, 0, 0, 0], false),
+        ] {
+            let report = OrientReport::from_bytes(&bytes(words)).unwrap();
+            assert_eq!(report.is_consistent(), consistent, "{words:?}");
+        }
     }
 
     #[test]
@@ -262,6 +343,20 @@ mod tests {
         }
         for words in [[0; 4], [1, 5, 6, 0], [4, 5, 1, 0]] {
             assert_eq!(PieceReport::from_bytes(&bytes(words)), None);
+        }
+        // Reject unwritten reports, impossible count combinations, nonzero counts on failure and
+        // nonzero padding.
+        for words in [
+            [0; 8],
+            [1, 10, 2, 0, 0, 11, 0, 0],
+            [1, 10, 0, 0, 0, 0, 0, 0],
+            [1, 10, 11, 0, 0, 0, 0, 0],
+            [1, 10, 2, 0, 3, 0, 0, 0],
+            [1, 10, 2, 6, 0, 0, 0, 0],
+            [4, 10, 2, 0, 0, 0, 0, 0],
+            [1, 10, 2, 0, 0, 0, 0, 1],
+        ] {
+            assert_eq!(OrientReport::from_bytes(&bytes(words)), None);
         }
     }
 }

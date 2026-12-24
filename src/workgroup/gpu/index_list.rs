@@ -312,12 +312,12 @@ impl CleanPass {
 #[derive(Debug)]
 #[must_use = "encode the pass before using the ring"]
 pub struct EdgeRingPass {
-    runtime: Runtime,
+    pub(super) runtime: Runtime,
     pass: DevicePass,
-    triangles: wgpu::Buffer,
-    faces: u32,
-    ring: wgpu::Buffer,
-    reports: wgpu::Buffer,
+    pub(super) triangles: wgpu::Buffer,
+    pub(super) faces: u32,
+    pub(super) ring: wgpu::Buffer,
+    pub(super) reports: wgpu::Buffer,
 }
 
 impl EdgeRingPass {
@@ -493,7 +493,7 @@ impl VertexCornersPass {
 mod tests {
     use super::super::testing::{
         Face, Gpu, NONE, UNUSED, bound, collapsed, device, device_with, encode_after_others, read,
-        seamed_torus, tangle, torus, upload,
+        seamed_torus, strips, tangle, torus, upload,
     };
     use super::*;
     use crate::workgroup::{IndexListStatus, WeldBy, WeldReport, WeldStatus};
@@ -519,17 +519,6 @@ mod tests {
             }
         }
         Some(edges)
-    }
-
-    /// Builds disconnected strips of up to `length` triangles. Store triangle `i` at `order(i)`.
-    fn strips(faces: u32, length: u32, order: impl Fn(u32) -> u32) -> (Vec<Face>, u32) {
-        let mut list = vec![UNUSED; faces as usize];
-        for i in 0..faces {
-            let first = i + 2 * (i / length);
-            let turned = i % length % 2;
-            list[order(i) as usize] = [first + turned, first + 1 - turned, first + 2];
-        }
-        (list, faces + 2 * faces.div_ceil(length))
     }
 
     #[derive(Debug, PartialEq)]

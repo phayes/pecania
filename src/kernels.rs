@@ -46,6 +46,7 @@ kernels! {
     SurfaceAreas => surface::surface_areas [] surface_areas, [R, R, W, W, W, W], Device(32), scratch(0, 4);
     DrawSamples => surface::draw_samples [] draw_samples, [R, R, R, R, W], Device(32), scratch(0, 0);
     FaceComponents => topology::face_components [] face_components, [R, R, R, W, W, W, W, W], Device(64), scratch(0, 1);
+    OrientTriangles => topology::orient_triangles [] orient_triangles, [R, R, R, W, W, W, W, W], Device(16), scratch(0, 4);
     Regions => topology::regions[mesh_read_only] regions, [R, R, W, W, O], row!(RegionReport), scratch(16, 1);
     Curvature => surface::curvature [mesh_read_only] curvature, [R, R, R, R, W, W, W, O], row!(CurvatureReport), scratch(0, 2);
 
