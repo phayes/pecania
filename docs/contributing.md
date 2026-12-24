@@ -145,6 +145,10 @@ short and compile them. Write links relative to the generated page in
 `docs/src/reference/`. See [remeshing](overviews/remeshing.md) and
 [kernels](overviews/kernels.md).
 
+Longer guides live in `docs/`. The generator copies the ones listed in `GUIDES`
+in [build_docs.rs](scripts/build_docs.rs) into the book and adjusts their
+links. In the README, link to a guide's book page.
+
 ## Test it
 
 Put tests in `tests/niffer/<domain>/<module>.test.wesl` and import the library
@@ -226,8 +230,8 @@ python3 tools/check.py gpu
 python3 tools/check.py rust
 ```
 
-Then regenerate the reference and commit the result. Never edit
-`docs/src/reference/` or `docs/src/SUMMARY.md` by hand.
+Then regenerate the book's pages and commit the result. Never edit
+`docs/src/reference/`, `docs/src/guides/` or `docs/src/SUMMARY.md` by hand.
 
 ```sh
 rust-script docs/scripts/build_docs.rs

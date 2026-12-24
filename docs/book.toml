@@ -15,6 +15,10 @@ additional-js = ["theme/wesl.js"]
 git-repository-url = "https://github.com/phayes/pecania"
 no-section-label = true
 
+# Hide the Run button because the Rust Playground lacks Pecania.
+[output.html.playground]
+runnable = false
+
 [output.html.fold]
 enable = true
 level = 0

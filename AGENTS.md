@@ -11,8 +11,8 @@ These mistakes are easy to make because no tool reports them clearly:
 - A public function that no test calls is never type-checked.
 - Niffer uses the sibling Nibe checkout and Cargo uses a pinned revision. Check
   that anything you import from Nibe exists at the pin.
-- `docs/src/reference/` and `docs/src/SUMMARY.md` are generated. Edit the
-  comments in `shaders/` instead.
+- `docs/src/reference/`, `docs/src/guides/` and `docs/src/SUMMARY.md` are
+  generated. Edit the comments in `shaders/` or the guides in `docs/` instead.
 
 The [roadmap](ROADMAP.md) describes planned work. Use the source to establish
 current behavior.

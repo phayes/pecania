@@ -6,8 +6,8 @@
 
 List the two neighbors of each vertex in every triangle that uses it.
 
-A vertex fan groups these pairs by vertex. First build the [edge ring](edge_ring_step)
-and [corner lists](vertex_corners_step) from the same triangles. The fan follows the sorted
+A vertex fan groups these pairs by vertex. First build the [edge ring](edge_ring.md)
+and [corner lists](vertex_corners.md) from the same triangles. The fan follows the sorted
 corner list, so you can reuse its offsets. For vertex `v`, call [`read_fan`] for each index from
 `first[v]` up to but excluding `first[v + 1]`. Skip entries where `usable` is false.
 

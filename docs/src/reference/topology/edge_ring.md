@@ -13,7 +13,7 @@ repeat a vertex). No cleanup is required. Any number of faces can share an edge.
 more faces, the ring order can change between runs.
 
 Edges match by vertex index. To connect faces across a texture seam where the same position
-has different indices, [weld](weld_vertices_step) the vertices first.
+has different indices, [weld](../mesh/weld.md) the vertices first.
 
 ## Constants
 

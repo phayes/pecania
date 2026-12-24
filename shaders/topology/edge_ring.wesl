@@ -7,7 +7,7 @@
 //! more faces, the ring order can change between runs.
 //!
 //! Edges match by vertex index. To connect faces across a texture seam where the same position
-//! has different indices, [weld](weld_vertices_step) the vertices first.
+//! has different indices, [weld](../mesh/weld.md) the vertices first.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;
 import nibe_gpu::collectives::reduce::{reduce_sum_u32, reduce_sum_vec4u};

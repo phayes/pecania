@@ -9,7 +9,7 @@ triangles keep their input order and corner order. `source` gives the original r
 Trailing rows contain `INVALID`, so later passes can use the original row count.
 
 Comparisons use vertex indices. To merge vertices at the same position across a seam,
-[weld](weld_vertices_step) first and supply its `remap`. The output then uses welded indices.
+[weld](weld.md) first and supply its `remap`. The output then uses welded indices.
 A triangle with three distinct indices survives the collapse check even if its area is zero.
 
 ## Constants

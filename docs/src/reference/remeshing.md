@@ -27,7 +27,7 @@ fewer triangles, use [simplification](simplification.md) instead.
 ## Remesh a batch from Rust
 
 With the `workgroup-gpu` feature enabled, start with a
-[`GpuBatch`](https://github.com/phayes/pecania/blob/master/docs/host.md#build-a-mesh-on-the-gpu)
+[`GpuBatch`](../guides/host.md#build-a-mesh-on-the-gpu)
 named `gpu` and its vertex positions in `points`. This example captures
 the original surface of each mesh, up to 4,096 faces per mesh. It sets a
 target edge length of one model unit and allows up to 12 rounds. A round adds

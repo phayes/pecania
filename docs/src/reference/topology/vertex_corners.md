@@ -10,7 +10,7 @@ its index by three to get the face index. For vertex `v`, the slice
 no face uses that vertex.
 
 No cleanup is required. Each occurrence counts, even when a face repeats a vertex. To group
-different indices at the same position across a seam, [weld](weld_vertices_step) first.
+different indices at the same position across a seam, [weld](../mesh/weld.md) first.
 
 ## Constants
 

@@ -51,7 +51,7 @@ individual stages of construction and checking.
 ## Cut a notch from Rust
 
 With `workgroup-gpu` enabled, start with the two boxes in a
-[prepared batch](https://github.com/phayes/pecania/blob/master/docs/mesh_booleans.md#record-the-passes)
+[prepared batch](../guides/mesh_booleans.md#record-the-passes)
 named `geometry`. Place the cutter across one edge of the block so that
 it extends outside both adjacent faces.
 The single job in `jobs` names the block first and the cutter second.
@@ -68,4 +68,4 @@ let result = cuts.encode_one(
 ```
 
 The result contains indexed triangles. To use it as a solid, follow the
-[guide to checking the result](https://github.com/phayes/pecania/blob/master/docs/mesh_booleans.md#use-the-checked-result).
+[guide to checking the result](../guides/mesh_booleans.md#use-the-checked-result).

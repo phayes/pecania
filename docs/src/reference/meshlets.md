@@ -48,7 +48,7 @@ pass.encode(&mut encoder);
 
 The draw shader below uses `pass.meshlets()`, `pass.vertices()` and
 `pass.triangles()` alongside the original positions. The
-[build report](https://github.com/phayes/pecania/blob/master/docs/meshlets.md#split-a-mesh)
+[build report](../guides/meshlets.md#split-a-mesh)
 gives the meshlet count for the draw.
 
 ## Draw one meshlet per instance

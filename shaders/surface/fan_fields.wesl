@@ -1,8 +1,8 @@
 //! Compute vertex normals, smoothed positions or curvature from neighboring triangles.
 //!
-//! Build the [vertex fans](vertex_fans_step) once and reuse them as positions change. Rebuild them
-//! when the triangle indices change. Vertices with different indices stay separate even at
-//! identical positions, so a texture seam can act as a border.
+//! Build the [vertex fans](../topology/vertex_fans.md) once and reuse them as positions change.
+//! Rebuild them when the triangle indices change. Vertices with different indices stay separate
+//! even at identical positions, so a texture seam can act as a border.
 //!
 //! Each operation ignores triangles with repeated indices. Their corners still count toward
 //! [`FIELD_FACES`].
@@ -259,11 +259,11 @@ public fn fan_smooth_step(step: FieldStep, positions: FanPositions, first: FanSt
     (*moved)[turn.vertex] = result;
 }
 
-/// Writes one [curvature estimate](VertexCurvature) per vertex. Vertices without usable faces get
-/// `CURVATURE_ISOLATED`. An edge shared by three or more faces makes curvature undefined at both
-/// endpoints. A triangle with nonfinite coordinates or unreliable dimensions makes curvature
-/// undefined at all three vertices. Each such vertex gets `CURVATURE_UNDEFINED` and counts once
-/// toward `undefined`.
+/// Writes one [curvature estimate](curvature.md#vertexcurvature) per vertex. Vertices without
+/// usable faces get `CURVATURE_ISOLATED`. An edge shared by three or more faces makes curvature
+/// undefined at both endpoints. A triangle with nonfinite coordinates or unreliable dimensions
+/// makes curvature undefined at all three vertices. Each such vertex gets `CURVATURE_UNDEFINED`
+/// and counts once toward `undefined`.
 ///
 /// The largest coordinate span of a triangle along any axis must be between 2^-30 and 2^30
 /// inclusive. Its shortest altitude must exceed 1/4096 of its longest side. If separate surfaces
