@@ -16,7 +16,8 @@ See [projection](projection.md) for an immutable reference surface,
 ## Query a snapshot
 
 A snapshot supports unsigned nearest points, two-sided
-[ray picking and box overlap](#pick-a-face-or-list-box-candidates). Use a
+[ray picking and box overlap](#pick-a-face-or-list-box-candidates), and an
+[inside test](#test-which-points-are-inside) for closed meshes. Use a
 validated GPU batch and its positions. The example records a capture
 and two queries in one submission. Supply a storage buffer of
 `PointJob::words()` rows, one per query. Each job names the mesh slot
@@ -102,8 +103,8 @@ epoch separately.
 ### Pick a face or list box candidates
 
 Use one job per lane with the same allocation and epoch rules as
-nearest points. Pack each job with its `words()` method. All three
-queries accept a scan-only snapshot. For a custom WESL caller the
+nearest points. Pack each job with its `words()` method. These
+queries also accept a scan-only snapshot. For a custom WESL caller the
 [spatial functions](../shaders/spatial/query.wesl) take the
 descriptor, triangle and node arrays directly.
 
@@ -132,8 +133,8 @@ As with
 near edges, interval endpoints and grazing directions can change a
 hit. At extreme distance-to-size ratios even an interior hit can
 be lost or a miss can appear to hit. Coplanar rays can miss.
-Use this for picking. Solid membership needs a separate
-crossing rule and ambiguity handling.
+Use this for picking. To find out whether a point is inside a mesh, use
+the [inside test](#test-which-points-are-inside) instead.
 
 Box queries include touching faces, edges and corners. Check each
 report. On `Hit`, read `count` IDs from `pass.faces()` starting at
@@ -145,6 +146,32 @@ no candidates. The test checks **triangle boxes**. A separate triangle
 test must confirm intersections. For the whole indexed mesh, check
 `prepared_status` with `INDEX` before calling `surface_bounds`.
 It encloses usable triangles and includes projection padding.
+
+### Test which points are inside
+
+`winding` tells how many times a closed mesh wraps around each point. It works on a mesh of any
+size, and takes the same `PointJob` rows as `nearest`:
+
+```rust
+let sides = surface.winding(&jobs, count)?;
+sides.encode(&mut encoder);
+```
+
+Each result is a 16-byte `PointWinding`. `is_inside()` is true if the winding is not zero. A
+point inside two overlapping shells has a winding of two, and a point in a cavity has zero if
+the cavity's triangles face into it. For a signed distance, run `nearest` on the same jobs and
+negate the distance of the inside points.
+
+- **The mesh must be closed.** The search doesn't check. On an open mesh, the answer depends on which triangles happen to lie above the point.
+- Points on the surface can count as either side. So can points that are closer to it than rounding can tell, about a millionth of the distance to the far end of the nearest triangle.
+- Preparing a mesh leaves out triangles whose corners are three different points on one line. In rare cases, a point almost exactly below such a triangle gets a wrong answer, however far below it is.
+- Preparing a mesh fails if a triangle is extremely thin but not collapsed. Every point then reports `BadInput`.
+
+One pass takes up to 4,194,240 points with default device limits.
+
+Unlike [`signed_distance`](solid_queries.md), this accepts meshes that intersect themselves and
+doesn't need a solid check. Use `signed_distance` if you need an exact answer or a report of
+points on the boundary.
 
 ## What to prepare
 
@@ -221,6 +248,7 @@ struct QueryHit {
 | Nibe `BvhNode` | 64 B | `tree.offset + relative_node` |
 | Optional `FaceFeatures` | 32 B | Same row as the triangle |
 | `PointJob` and `QueryHit` | 32 B and 48 B | Query index |
+| `PointWinding` | 16 B | Query index |
 | `RayJob` and `RayHit` | 48 B each | Query index |
 | `BoxJob` and `BoxReport` | 32 B and 16 B | Query index |
 | Overlap face IDs | 4 B | `job_index * capacity + candidate` |
@@ -333,7 +361,7 @@ especially at interval endpoints, grazing hits and ties. Nibe documents
 an [unresolved Metal endpoint issue](https://github.com/phayes/nibe/blob/db9e421b/docs/known_issues.md#metal-bvh-endpoint-hits)
 with constant hit values. Test endpoint-sensitive queries on the target
 device and compiler. For containment,
-use the [crossing rule](solid_queries.md#crossing-rule). A nearest-hit
+use [`winding_at`](../shaders/spatial/winding.wesl). A nearest-hit
 ray can discard crossings needed for parity.
 
 ## Solid diagnostics

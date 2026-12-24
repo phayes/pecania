@@ -4,6 +4,7 @@ mod connect;
 mod distance;
 mod fields;
 mod gpu;
+mod inside;
 mod meshes;
 mod search;
 mod simulate;
@@ -22,6 +23,7 @@ crater_reference <command>
   links <mesh> <rounds>           time finding shared edges and loose pieces
   fields <mesh> <rounds>          time vertex normals, smoothing and curvature
   distance <mesh> <rounds>        time picking random points and measuring to another mesh
+  inside <mesh> <rounds>          time finding which points lie inside a mesh
   simplify <mesh> <jobs> <rounds> time reducing copies to a quarter
   boolean <corpus> <rounds>       time bunny minus teapot
   batch <corpus> <jobs> <rounds>  time many Booleans at once
@@ -90,6 +92,7 @@ fn main() {
         ["links", mesh, rounds] => connect::links(mesh, number(rounds)),
         ["fields", mesh, rounds] => fields::time(mesh, number(rounds)),
         ["distance", mesh, rounds] => distance::time(mesh, number(rounds)),
+        ["inside", mesh, rounds] => inside::time(mesh, number(rounds)),
         ["simplify", mesh, jobs, rounds] => surface::simplify(mesh, number(jobs), number(rounds)),
         ["boolean", corpus, rounds] => boolean::single(corpus, number(rounds)),
         ["batch", corpus, jobs, rounds] => boolean::batch(corpus, number(jobs), number(rounds)),

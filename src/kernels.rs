@@ -62,6 +62,7 @@ kernels! {
     SampleJobs => spatial::sample_jobs [] sample_jobs, [R, R, W], Device(16), scratch(0, 0);
     SurfaceDistance => spatial::surface_distance [] surface_distance, [R, W, W], Device(16), scratch(0, 4);
     Raycast => spatial::raycast [] prepared_raycast, [R, R, R, R, R, O], row!(RayHit), scratch(0, 0);
+    Winding => spatial::winding [] prepared_winding, [R, R, R, R, R, O], row!(PointWinding), scratch(0, 0);
     Overlaps => spatial::overlaps [] prepared_overlaps, [R, R, R, R, R, W, O], row!(BoxReport), scratch(0, 0);
     Contacts => spatial::contacts [] prepared_contacts, [R, R, R, R, R, O], row!(ContactReport), scratch(0, 1);
     Rebase => spatial::rebase [] prepared_rebase, [R, O], row!(PreparedReport), scratch(0, 0);

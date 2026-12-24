@@ -63,6 +63,7 @@ reports!(
     crate::workgroup::ContactReport,
     crate::workgroup::QueryHit,
     crate::workgroup::RayHit,
+    crate::workgroup::PointWinding,
     crate::workgroup::BoxReport,
     AnalysisReport,
     BoundaryReport,

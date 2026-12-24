@@ -4,7 +4,8 @@ use super::*;
 use crate::workgroup::{
     BlendReport, BooleanReport, BoxReport, ClassificationReport, ClosingReport, ContactReport,
     DecodeStatus, DistanceHit, FieldReport, MeshCheckReport, MeshletReport, PairReport,
-    PreparedReport, QueryHit, RayHit, RefinementReport, RegionReport, SolidReport, WeldReport,
+    PointWinding, PreparedReport, QueryHit, RayHit, RefinementReport, RegionReport, SolidReport,
+    WeldReport,
 };
 use Access::*;
 use Layout::*;

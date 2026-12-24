@@ -106,6 +106,21 @@ pub fn indexed_surface(
     points: &[[f32; 4]],
     faces: &[Face],
 ) -> (PreparedSurface, wgpu::CommandEncoder) {
+    let limit = sizes.iter().map(|size| size[1]).max().unwrap();
+    let options = Preparation::new(limit).with_index();
+    prepared_surface(gpu, sizes, points, faces, options)
+}
+
+/// Records commands to prepare a nonempty mesh batch with the supplied options. Use the same mesh
+/// order and local vertex numbering as [`indexed_surface`]. Returns the surface and the encoder
+/// holding the commands.
+pub fn prepared_surface(
+    gpu: &Gpu,
+    sizes: &[[u32; 2]],
+    points: &[[f32; 4]],
+    faces: &[Face],
+    options: Preparation,
+) -> (PreparedSurface, wgpu::CommandEncoder) {
     let capacity = |&[vertices, faces]: &[u32; 2]| Counts {
         vertices,
         edges: vertices + faces,
@@ -121,8 +136,6 @@ pub fn indexed_surface(
         .encode(&mut encoder);
     let positions = batch.positions(&upload(gpu, points)).unwrap();
     positions.mark_written(&mut encoder);
-    let limit = sizes.iter().map(|size| size[1]).max().unwrap();
-    let options = Preparation::new(limit).with_index();
     let surface = batch.prepare_surface(&positions, options).unwrap();
     surface.encode(&mut encoder);
     (surface, encoder)

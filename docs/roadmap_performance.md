@@ -147,6 +147,19 @@ Median milliseconds, measured in turn with Crater, over two runs:
 For the distance, Pecania starts from random points and Crater from the center of each triangle.
 On this evenly divided mesh, their mean distances agree to within 0.1%.
 
+#### Points inside a mesh
+
+These find which of 262,144 random points [lie inside a closed mesh](prepared_geometry.md#test-which-points-are-inside).
+Crater always finds the distance to the surface too. Median milliseconds, measured in turn with
+Crater, over two runs:
+
+| Triangles | Pecania, side only | Pecania, side and distance | Crater GPU, side and distance |
+|---:|---:|---:|---:|
+| 20,164 | **4.2** | **33 to 35** | 54 |
+| 1,000,000 | **7.4** | **108 to 110** | 130 |
+
+All answers match Crater's exact CPU test. Both meshes are closed rings.
+
 #### Many Booleans at once
 
 Each cut subtracts a teapot from a bunny. Pecania keeps every core of the GPU busy, and Crater

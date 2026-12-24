@@ -7,8 +7,9 @@ a tree of boxes that lets a search skip whole groups of triangles.
 For example, [ray casting](https://en.wikipedia.org/wiki/Ray_casting)
 from the camera through a pixel finds the first face under the pointer,
 even on an open sheet. To place markers on a model, use a nearest-point
-query for each marker. A [signed distance](https://en.wikipedia.org/wiki/Signed_distance_function)
-also tells which side a point is on and requires a solid.
+query for each marker. A [winding number](https://en.wikipedia.org/wiki/Winding_number)
+tells whether a point is inside a closed mesh. A [signed distance](https://en.wikipedia.org/wiki/Signed_distance_function)
+gives both the side and the distance, and requires a validated solid.
 
 One workgroup prepares each mesh, and many build the index of a large
 one. Queries run one lane per point, ray or box. A direct scan can serve a few queries on a small mesh. An index
@@ -19,6 +20,7 @@ can be reused for many queries on the same snapshot.
 - prepared
 - query
 - prepare
+- winding
 - signed_distance
 - solid
 - self_contact

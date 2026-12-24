@@ -176,3 +176,87 @@ impl RayHit {
         })
     }
 }
+
+/// The winding number for one point in a closed mesh. Use [`is_inside`](Self::is_inside) for a yes
+/// or no answer, or inspect `winding` to distinguish overlapping shells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PointWinding {
+    /// [`QueryStatus::Hit`] means the count is valid, even for an outside point.
+    /// [`QueryStatus::Empty`] means the mesh has no usable triangles. Other values indicate errors.
+    pub status: QueryStatus,
+    /// The mesh version used for this query.
+    pub epoch: u32,
+    /// The signed number of closed surfaces (shells) that enclose the point. Each outward-facing
+    /// shell adds 1 and each inward-facing shell subtracts 1. Two outward-facing shells give 2
+    /// where they overlap. An inward-facing shell inside an outward-facing one creates a cavity
+    /// with a count of zero.
+    ///
+    /// An odd count means an odd number of shells enclose the point, regardless of which way they
+    /// face. The count is zero outside all shells and whenever the status is not `Hit`.
+    pub winding: i32,
+    /// Number of steps through the search tree. Zero for a full scan, an empty mesh or an error.
+    pub visits: u32,
+}
+
+impl PointWinding {
+    pub const BYTES: usize = 16;
+
+    /// Returns true for a successful query with a nonzero count, including negative counts. Check
+    /// `status` to distinguish an outside point from an empty mesh or a failed query.
+    pub fn is_inside(self) -> bool {
+        self.status == QueryStatus::Hit && self.winding != 0
+    }
+
+    /// Decodes one 16-byte little-endian result. Returns `None` for the wrong length, an unwritten
+    /// row, an unknown status or `Capacity`. Only `Hit` may have a nonzero winding or visit count.
+    ///
+    /// An invalid epoch also returns `None`. Only `Stale` and `Resource` allow zero. `Exhausted`
+    /// requires `u32::MAX`.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let [state, epoch, winding, visits] = decode_words(bytes)?;
+        let status = QueryStatus::decode(state)?;
+        if status == QueryStatus::Capacity
+            || !valid_epoch(status, epoch)
+            || (status != QueryStatus::Hit && [winding, visits] != [0; 2])
+        {
+            return None;
+        }
+        Some(Self {
+            status,
+            epoch,
+            winding: winding as i32,
+            visits,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windings_decode_or_are_refused() {
+        let decode = |words: [u32; 4]| {
+            let bytes: Vec<_> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+            PointWinding::from_bytes(&bytes)
+        };
+        let hit = |words| decode(words).map(|hit| (hit.status, hit.winding, hit.is_inside()));
+        assert_eq!(hit([1, 4, 2, 9]), Some((QueryStatus::Hit, 2, true)));
+        assert_eq!(hit([1, 4, !0, 9]), Some((QueryStatus::Hit, -1, true)));
+        assert_eq!(hit([1, 4, 0, 9]), Some((QueryStatus::Hit, 0, false)));
+        assert_eq!(hit([2, 4, 0, 0]), Some((QueryStatus::Empty, 0, false)));
+
+        // Reject unwritten rows, hits without a mesh version, counts on non-hit rows and unknown
+        // statuses.
+        for words in [
+            [0; 4],
+            [1, 0, 1, 9],
+            [2, 4, 1, 0],
+            [3, 4, 0, 1],
+            [99, 4, 0, 0],
+        ] {
+            assert_eq!(decode(words), None, "{words:?}");
+        }
+        assert_eq!(PointWinding::from_bytes(&[1; 15]), None);
+    }
+}

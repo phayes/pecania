@@ -15,6 +15,7 @@ pub use distance::SurfaceDistancePass;
 pub use field::{FieldOutput, FieldPass};
 use large_index::{LargeMesh, TreeBuffers, build_large_indexes};
 mod solid;
+mod winding;
 use super::{
     BatchLayout, DEFAULT_LANES, Defaults, DevicePass, GpuBatch, Input, Kernel as Stage, Pipeline,
     Positions, ReferenceSurface, ReportPass, ReportReadback, Runtime, SetupError, device::grid,

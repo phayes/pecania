@@ -78,7 +78,7 @@ pub use remeshing::{RemeshingQuality, RemeshingReport, RemeshingStop};
 pub use self_contact::{ContactReport, ContactStatus};
 pub use simplify::{SimplificationJob, SimplificationReport, SimplificationStop};
 pub use solid::{SolidReport, SolidStatus};
-pub use spatial::{BoxJob, BoxReport, RayHit, RayJob};
+pub use spatial::{BoxJob, BoxReport, PointWinding, RayHit, RayJob};
 pub use surface::{ProjectedVertex, ProjectionReport, ProjectionStatus, SurfaceReport};
 pub use vertex_field::{VertexFieldReport, VertexFieldStatus};
 pub mod gpu;

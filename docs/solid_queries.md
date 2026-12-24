@@ -1,5 +1,9 @@
 # Shell orientation and inside tests
 
+This page covers exact tests on validated solids of up to 65,536 faces. For larger or
+self-intersecting closed meshes, use the
+[inside test](prepared_geometry.md#test-which-points-are-inside), which needs no solid check.
+
 ## Prepare a solid and query it
 
 Use [`prepare_geometry` and `validate_solid`](../src/workgroup/gpu/prepared/solid.rs)

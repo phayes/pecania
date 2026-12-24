@@ -21,6 +21,9 @@ cargo run --release -- search 100000 10
 | `weld <mesh> <rounds>` | Time to merge the vertices of separate triangles |
 | `clean <mesh> <rounds>` | Time to weld separate triangles and remove the collapsed and repeated ones |
 | `links <mesh> <rounds>` | Time to find the faces that share each edge and to label loose pieces, with the triangles in order and shuffled |
+| `fields <mesh> <rounds>` | Time to compute vertex normals, smoothing and curvature |
+| `distance <mesh> <rounds>` | Time to pick random points on a mesh and measure how far they are from a stretched copy |
+| `inside <mesh> <rounds>` | Time to find which of 262,144 points lie inside a closed mesh. Fails if more than two answers differ from Crater's. |
 | `simplify <mesh> <jobs> <rounds>` | Time to reduce copies of a mesh to a quarter of its triangles, and the distance to the original |
 | `boolean <corpus> <rounds>` | Time to subtract a teapot from a bunny |
 | `batch <corpus> <jobs> <rounds>` | Time for many such subtractions, first by Pecania alone and then in turn with Crater. Above 256 jobs, use a multiple of 256. Needs about 2.5 GB of GPU memory. |
