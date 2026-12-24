@@ -4,7 +4,7 @@
 //! no face uses that vertex.
 //!
 //! No cleanup is required. Each occurrence counts, even when a face repeats a vertex. To group
-//! different indices at the same position across a seam, [weld](weld_vertices_step) first.
+//! different indices at the same position across a seam, [weld](../mesh/weld.md) first.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::dispatch::linear_invocation_index;
 import package::mesh::layout::INVALID;

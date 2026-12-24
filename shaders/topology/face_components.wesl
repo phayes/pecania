@@ -2,8 +2,8 @@
 //! from the other by crossing edges. All faces on an edge connect, regardless of winding. A
 //! shared vertex alone does not connect faces. A face that repeats a vertex forms its own piece.
 //!
-//! Build the [edge ring](edge_ring_step) first. It compares vertex indices, so
-//! [weld](weld_vertices_step) first to connect seams. Piece numbers start at zero in order of
+//! Build the [edge ring](edge_ring.md) first. It compares vertex indices, so
+//! [weld](../mesh/weld.md) first to connect seams. Piece numbers start at zero in order of
 //! each piece's smallest face index. They stay the same even if ring order changes.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import workgroup::scratch::scratch_max_missing;

@@ -44,5 +44,5 @@ let job = FieldJob::new(grid, Extractor::MarchingCubes);
 let surface = runtime.extract(&values, &[job], 2048)?.encode(&mut encoder);
 ```
 
-The [field extraction guide](https://github.com/phayes/pecania/blob/master/docs/field_extraction.md) compares
+The [field extraction guide](../guides/field_extraction.md) compares
 Marching Cubes, Surface Nets and dual contouring.

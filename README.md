@@ -4,13 +4,13 @@
   <img src="misc/logo/pecania.svg" width="320" alt="Pecania logo depicting the Ojiig fisher constellation as a triangular mesh">
 </p>
 
-Pecania is a [WESL](https://wesl-lang.dev) library for building, querying and editing triangle meshes on the GPU. Import its functions into your own shaders, or dispatch its ready-made compute kernels.
+Pecania is a [WESL](https://wesl-lang.dev) library for building, querying and editing triangle meshes on the GPU. Import its functions into your own shaders, or dispatch its ready-made [compute kernels](https://phayes.github.io/pecania/reference/kernels.html).
 
 **[Read the Pecania book](https://phayes.github.io/pecania/)** for the full reference.
 
 ## Count one mesh per workgroup
 
-This shader counts the vertices, edges and faces of each mesh in a batch.
+This shader counts the vertices, edges and faces of each [mesh](https://phayes.github.io/pecania/reference/mesh/layout.html) in a batch.
 
 <!-- ANCHOR: count -->
 ```wesl
@@ -33,7 +33,7 @@ See [`summarize_mesh`](https://phayes.github.io/pecania/reference/mesh/summary.h
 
 ## Get started
 
-Follow the [Rust setup guide](docs/host.md) to add Pecania to a project and link this shader. Pecania needs the [wgpu fork pinned in Cargo.toml](Cargo.toml) or another compiler that lets functions take storage pointers.
+Follow the [Rust setup guide](https://phayes.github.io/pecania/guides/host.html) to add Pecania to a project and link this shader. Pecania needs the [wgpu fork pinned in Cargo.toml](Cargo.toml) or another compiler that lets functions take storage pointers.
 
 The optional `workgroup-gpu` feature adds Rust bindings for buffers, dispatches and readback. To try them, run:
 
@@ -41,35 +41,35 @@ The optional `workgroup-gpu` feature adds Rust bindings for buffers, dispatches 
 cargo run --release --features workgroup-gpu --example summary
 ```
 
-Before relying on results, read about [strict arithmetic on Metal](docs/numerical_contract.md) and [known driver issues](docs/known_issues.md), especially on NVIDIA.
+Before relying on results, read about [strict arithmetic on Metal](https://phayes.github.io/pecania/guides/numerical_contract.html) and [known driver issues](https://phayes.github.io/pecania/guides/known_issues.html), especially on NVIDIA.
 
 ## Modules
 
 | Module | Contents |
 | --- | --- |
-| [`mesh`](https://phayes.github.io/pecania/reference/mesh.html) | Mesh layout, construction, welding and queries |
-| [`topology`](https://phayes.github.io/pecania/reference/topology.html) | Validation, boundaries, components and regions |
-| [`edit`](https://phayes.github.io/pecania/reference/edit.html) | Flips, splits, insertion and contraction |
-| [`geom`](https://phayes.github.io/pecania/reference/geom.html) | Triangle measurements, exact intersection tests and projection |
-| [`surface`](https://phayes.github.io/pecania/reference/surface.html) | Curvature, smoothing and relaxation |
+| [`mesh`](https://phayes.github.io/pecania/reference/mesh.html) | Mesh [layout](https://phayes.github.io/pecania/reference/mesh/layout.html), [construction](https://phayes.github.io/pecania/reference/mesh/build.html), [welding](https://phayes.github.io/pecania/reference/mesh/weld.html), [cleaning](https://phayes.github.io/pecania/reference/mesh/clean.html) and [queries](https://phayes.github.io/pecania/reference/mesh/query.html) |
+| [`topology`](https://phayes.github.io/pecania/reference/topology.html) | [Validation](https://phayes.github.io/pecania/reference/topology/validate.html), [boundaries](https://phayes.github.io/pecania/reference/topology/boundary.html), [components](https://phayes.github.io/pecania/reference/topology/components.html) and [regions](https://phayes.github.io/pecania/reference/topology/regions.html) |
+| [`edit`](https://phayes.github.io/pecania/reference/edit.html) | [Flips](https://phayes.github.io/pecania/reference/edit/flip.html), [splits](https://phayes.github.io/pecania/reference/edit/split.html), [insertion](https://phayes.github.io/pecania/reference/edit/insert.html) and [contraction](https://phayes.github.io/pecania/reference/edit/contract.html) |
+| [`geom`](https://phayes.github.io/pecania/reference/geom.html) | [Triangle measurements](https://phayes.github.io/pecania/reference/geom/triangle.html), exact [intersection tests](https://phayes.github.io/pecania/reference/geom/contact.html) and [projection](https://phayes.github.io/pecania/reference/geom/projection.html) |
+| [`surface`](https://phayes.github.io/pecania/reference/surface.html) | [Curvature](https://phayes.github.io/pecania/reference/surface/curvature.html), [smoothing](https://phayes.github.io/pecania/reference/surface/smooth.html), [relaxation](https://phayes.github.io/pecania/reference/surface/relax.html) and [random points](https://phayes.github.io/pecania/reference/surface/area_samples.html) |
 | [`simplification`](https://phayes.github.io/pecania/reference/simplification.html) | Reducing the number of triangles |
-| [`meshlets`](https://phayes.github.io/pecania/reference/meshlets.html) | Small drawable pieces with levels of detail and compression |
+| [`meshlets`](https://phayes.github.io/pecania/reference/meshlets.html) | [Small drawable pieces](https://phayes.github.io/pecania/reference/meshlets/build.html) with [levels of detail](https://phayes.github.io/pecania/reference/meshlets/select.html) and [compression](https://phayes.github.io/pecania/reference/meshlets/encode.html) |
 | [`remeshing`](https://phayes.github.io/pecania/reference/remeshing.html) | Uniform remeshing |
-| [`spatial`](https://phayes.github.io/pecania/reference/spatial.html) | Nearest, ray and box queries, and signed distance |
-| [`field`](https://phayes.github.io/pecania/reference/field.html) | Sampled fields, contouring and dual contouring |
+| [`spatial`](https://phayes.github.io/pecania/reference/spatial.html) | [Nearest](https://phayes.github.io/pecania/reference/spatial/prepared.html), [ray and box](https://phayes.github.io/pecania/reference/spatial/query.html) queries, [inside tests](https://phayes.github.io/pecania/reference/spatial/winding.html) and [signed distance](https://phayes.github.io/pecania/reference/spatial/signed_distance.html) |
+| [`field`](https://phayes.github.io/pecania/reference/field.html) | [Sampled fields](https://phayes.github.io/pecania/reference/field/grid.html), [contouring](https://phayes.github.io/pecania/reference/field/extract.html) and [dual contouring](https://phayes.github.io/pecania/reference/field/dual.html) |
 | [`boolean`](https://phayes.github.io/pecania/reference/boolean.html) | Mesh Booleans |
 | [`patches`](https://phayes.github.io/pecania/reference/patches.html) | Meshes stored as patches |
-| [`parallel`](https://phayes.github.io/pecania/reference/parallel.html) | Dispatch grids and prefix sums |
+| [`parallel`](https://phayes.github.io/pecania/reference/parallel.html) | [Dispatch grids](https://phayes.github.io/pecania/reference/parallel/grid.html) and [prefix sums](https://phayes.github.io/pecania/reference/parallel/scan.html) |
 | [`kernels`](https://phayes.github.io/pecania/reference/kernels.html) | Ready-made compute entry points |
 
 ## Guides
 
-- [Calling conventions](docs/calling.md) and [workgroup parallelism](docs/workgroup_parallelism.md)
-- [Welding](docs/welding.md) and [cleaning and connecting index lists](docs/index_lists.md)
-- [Simplification](docs/surface_simplification.md)
-- [Meshlets and levels of detail](docs/meshlets.md)
-- [Mesh Booleans](docs/mesh_booleans.md)
-- [Field extraction](docs/field_extraction.md)
+- [Calling conventions](https://phayes.github.io/pecania/guides/calling.html) and [workgroup parallelism](https://phayes.github.io/pecania/guides/workgroup_parallelism.html)
+- [Welding](https://phayes.github.io/pecania/guides/welding.html) and [cleaning and connecting index lists](https://phayes.github.io/pecania/guides/index_lists.html)
+- [Simplification](https://phayes.github.io/pecania/guides/surface_simplification.html)
+- [Meshlets and levels of detail](https://phayes.github.io/pecania/guides/meshlets.html)
+- [Mesh Booleans](https://phayes.github.io/pecania/guides/mesh_booleans.html)
+- [Field extraction](https://phayes.github.io/pecania/guides/field_extraction.html)
 - [Example shaders](examples/shaders)
 
 ## Contribute

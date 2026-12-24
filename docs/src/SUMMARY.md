@@ -4,6 +4,20 @@
 
 [Introduction](introduction.md)
 
+# Guides
+
+- [Register WESL from Rust](guides/host.md)
+- [WESL calling conventions](guides/calling.md)
+- [How workgroups process a mesh](guides/workgroup_parallelism.md)
+- [Numerical contract for geometry](guides/numerical_contract.md)
+- [Known driver issues](guides/known_issues.md)
+- [Weld vertices and keep the maps](guides/welding.md)
+- [Clean and connect an index list](guides/index_lists.md)
+- [Surface simplification](guides/surface_simplification.md)
+- [Meshlets](guides/meshlets.md)
+- [Direct mesh Booleans](guides/mesh_booleans.md)
+- [Extracting a mesh from samples](guides/field_extraction.md)
+
 # WESL reference
 
 - [boolean](reference/boolean.md)

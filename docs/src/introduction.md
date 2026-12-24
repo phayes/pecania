@@ -21,6 +21,5 @@ Every lane calls [`summarize_mesh`](reference/mesh/summary.md#summarize_mesh).
 Lane zero writes the report. Use the counts only when `status` is
 `SUMMARY_READY`.
 
-See the [Rust setup](https://github.com/phayes/pecania/blob/master/docs/host.md)
-to link this shader, or use the [packaged summary kernel](reference/kernels/mesh/summary.md)
+See the [Rust setup](guides/host.md) to link this shader, or use the [packaged summary kernel](reference/kernels/mesh/summary.md)
 with its own binding order.
