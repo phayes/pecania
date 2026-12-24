@@ -12,14 +12,16 @@
 //! neighboring parts may switch levels of detail at different times and leave gaps. You
 //! can omit or replace [`sees_meshlet`], which only checks visibility.
 //!
+//! For speed, pass the view straight from its buffer, as in
+//! `sees_meshlet(views[i], bounds[m])`. Copying it to a variable first can load parts
+//! you don't need.
+//!
 //! On Metal, compile the passes with strict math. In Rust,
 //! `pecania::geometry_pipeline_options` enables it.
 
 import nibe_gpu::geom::box::Box_3d_f32;
-import nibe_gpu::geom::frustum::{
-    Frustum, frustum_all_planes, frustum_from_matrix, frustum_overlaps_box, frustum_overlaps_sphere,
-};
-import nibe_gpu::geom::plane::{Plane, plane_normalize};
+import nibe_gpu::geom::frustum::{Frustum, frustum_from_matrix};
+import nibe_gpu::geom::plane::{Plane, plane_normalize, plane_signed_distance};
 import nibe_gpu::geom::screen_bounds::{box_screen_bounds, box_screen_bounds_reversed};
 import nibe_gpu::sampling::depth_pyramid::{depth_pyramid_hidden_texture, depth_pyramid_hidden_texture_reversed};
 import nibe_gpu::transforms::affine::affine_inverse;
@@ -224,9 +226,7 @@ public fn visits_node(view: MeshletView, node: MeshletNode) -> bool {
     // Allow for pipelines rounding the error differently so this test keeps the branch
     // open if `picks_meshlet` could select a meshlet below it.
     return view_error(view, node.sphere, node.error) * (1.0 + 1.0 / 65536.0) > view.threshold
-        && frustum_overlaps_sphere(
-            view.frustum, node.sphere.xyz, node.sphere.w + slack_at(node.sphere), frustum_all_planes,
-        );
+        && overlaps_sphere(view.frustum, node.sphere.xyz, node.sphere.w + slack_at(node.sphere));
 }
 
 /// Returns true if the view selects this meshlet's level of detail. Use the meshlet's
@@ -267,8 +267,38 @@ public fn sees_meshlet(view: MeshletView, bounds: MeshletBounds) -> bool {
 /// it for shadow casters drawn with depth clipping disabled.
 public fn in_view(view: MeshletView, bounds: MeshletBounds) -> bool {
     let slack = slack_at(bounds.sphere);
-    return frustum_overlaps_sphere(view.frustum, bounds.sphere.xyz, bounds.sphere.w + slack, frustum_all_planes)
-        && frustum_overlaps_box(view.frustum, Box_3d_f32(bounds.low - slack, bounds.high + slack), frustum_all_planes);
+    return overlaps_sphere(view.frustum, bounds.sphere.xyz, bounds.sphere.w + slack)
+        && overlaps_box(view.frustum, bounds.low - slack, bounds.high + slack);
+}
+
+// These tests give the same answers as Nibe's `frustum_overlaps_sphere` and
+// `frustum_overlaps_box`, except that the box must not be inverted. Nibe's loop over the
+// planes made culling much slower on an M1 Max, so name each plane here.
+private fn overlaps_sphere(frustum: Frustum, center: vec3f, radius: f32) -> bool {
+    let sides = vec4f(
+        plane_signed_distance(frustum.planes[0], center), plane_signed_distance(frustum.planes[1], center),
+        plane_signed_distance(frustum.planes[2], center), plane_signed_distance(frustum.planes[3], center),
+    );
+    let ends = vec2f(
+        plane_signed_distance(frustum.planes[4], center), plane_signed_distance(frustum.planes[5], center),
+    );
+    return !(any(sides < vec4f(-radius)) | any(ends < vec2f(-radius)));
+}
+
+private fn overlaps_box(frustum: Frustum, low: vec3f, high: vec3f) -> bool {
+    let sides = vec4f(
+        farthest_inward(frustum.planes[0], low, high), farthest_inward(frustum.planes[1], low, high),
+        farthest_inward(frustum.planes[2], low, high), farthest_inward(frustum.planes[3], low, high),
+    );
+    let ends = vec2f(
+        farthest_inward(frustum.planes[4], low, high), farthest_inward(frustum.planes[5], low, high),
+    );
+    return !(any(sides < vec4f(0.0)) | any(ends < vec2f(0.0)));
+}
+
+// Returns the signed distance of the box corner that lies farthest inside the plane.
+private fn farthest_inward(plane: Plane, low: vec3f, high: vec3f) -> f32 {
+    return plane_signed_distance(plane, select(low, high, plane.normal > vec3f(0.0)));
 }
 
 // Far from the mesh origin, rounding can shift a point across a view plane. Expand
@@ -279,9 +309,11 @@ fn turned_away(view: MeshletView, bounds: MeshletBounds) -> bool {
     // For very uneven scaling, meshlet_view sets every axis length to the shortest
     // stretch. Otherwise the first axis is at least that long. This comparison
     // therefore skips the facing test only in the first case.
-    if view.stretch > MOST_UNEVEN * length(view.axes[0]) { return false; }
-    if view.eye.w == 0.0 { return dot(view.eye.xyz, bounds.cone.xyz) > bounds.cone.w; }
-    return faces_away(bounds, view.eye.xyz);
+    let even = view.stretch <= MOST_UNEVEN * length(view.axes[0]);
+    let parallel = dot(view.eye.xyz, bounds.cone.xyz) > bounds.cone.w;
+    // Keep this as one expression. With early returns, `sees_meshlet` gave wrong results on
+    // Metal. See "Early returns can change results on Metal" in docs/known_issues.md.
+    return even & select(faces_away(bounds, view.eye.xyz), parallel, view.eye.w == 0.0);
 }
 
 /// Returns true only when surfaces in the depth buffer hide the entire meshlet. Use

@@ -205,6 +205,30 @@ fn test_planes_allow_for_rounding_wherever_the_instance_is() -> vec3u {
     );
 }
 
+// The view shows x and y from -1 to 1 and z from -3 to -1. Each probe lies 3 units
+// outside one plane and inside the other five, so only that plane can reject it. In the
+// first mask the box is too large to be rejected, and in the second the sphere is.
+@expects(vec3u(63u, 63u, 1u))
+fn test_every_plane_rejects_spheres_and_boxes() -> vec3u {
+    let projection = depth_projection(vec2f(-0.5), vec2f(0.0, 1.0));
+    let view = meshlet_view(moved_by(vec3f(0.0)), projection, vec2f(1000.0), 1.0, 1.0);
+    let probes = array<vec3f, 6>(
+        vec3f(-4.0, 0.0, -2.0), vec3f(4.0, 0.0, -2.0), vec3f(0.0, -4.0, -2.0),
+        vec3f(0.0, 4.0, -2.0), vec3f(0.0, 0.0, 2.0), vec3f(0.0, 0.0, -6.0),
+    );
+    let cone = vec4f(0.0, 0.0, 0.0, 1.0);
+    var spheres = 0u;
+    var boxes = 0u;
+    for (var i = 0u; i < 6u; i++) {
+        let p = probes[i];
+        let by_sphere = MeshletBounds(vec4f(p, 0.5), cone, vec3f(-8.0), 0.0, vec3f(8.0));
+        let by_box = MeshletBounds(vec4f(p, 8.0), cone, p - 0.5, 0.0, p + 0.5);
+        spheres |= u32(!in_view(view, by_sphere)) << i;
+        boxes |= u32(!in_view(view, by_box)) << i;
+    }
+    return vec3u(spheres, boxes, u32(in_view(view, small_box(vec3f(0.0, 0.0, -2.0), 0.25))));
+}
+
 // Both views should keep the distant box and reject the box behind the camera.
 // The missing far plane is plane 5 for standard depth and plane 4 for reversed
 // depth. A zero normal and a positive offset below 1e6 let every point pass.

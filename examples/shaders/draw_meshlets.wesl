@@ -114,11 +114,10 @@ fn cull_first(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= camera.instances * camera.meshlets { return; }
     let instance = id.x / camera.meshlets;
     let m = id.x % camera.meshlets;
-    let view = placed[instance].view;
-    if !picks_meshlet(view, &groups, meshlets[m]) { return; }
+    if !picks_meshlet(placed[instance].view, &groups, meshlets[m]) { return; }
 
     if camera.skip_unseen == 1u {
-        if !sees_meshlet(view, bounds[m]) { return; }
+        if !sees_meshlet(placed[instance].view, bounds[m]) { return; }
         if hides_meshlet_reversed(pyramid, placed_before[instance].clip_from_mesh, bounds[m], 0.0) {
             later_out[atomicAdd(&rounds.retested, 1u)] = Drawn(instance, m);
             return;

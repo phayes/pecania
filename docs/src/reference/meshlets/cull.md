@@ -18,6 +18,10 @@ Use the same view for every [`picks_meshlet`] call on an instance. Otherwise
 neighboring parts may switch levels of detail at different times and leave gaps. You
 can omit or replace [`sees_meshlet`], which only checks visibility.
 
+For speed, pass the view straight from its buffer, as in
+`sees_meshlet(views[i], bounds[m])`. Copying it to a variable first can load parts
+you don't need.
+
 On Metal, compile the passes with strict math. In Rust,
 `pecania::geometry_pipeline_options` enables it.
 

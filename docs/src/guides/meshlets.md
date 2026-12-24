@@ -225,20 +225,24 @@ The last argument is the error to accept, here one pixel. It holds in the middle
 image. Towards the corners of a wide view, an error covers more pixels, so pass less if
 that matters.
 
-Then test each meshlet:
+Store it in a buffer, here `views`. Then test each meshlet:
 
 ```wgsl
-if picks_meshlet(view, &groups, meshlets[m]) && sees_meshlet(view, bounds[m]) {
+if picks_meshlet(views[i], &groups, meshlets[m]) && sees_meshlet(views[i], bounds[m]) {
     /* draw it */
 }
 ```
 
 The first test chooses the level of detail and the second skips meshlets that are out
-of view or face away. Test them in any order, but use the same `view` for the whole
+of view or face away. Test them in any order, but use the same view for the whole
 mesh, or gaps can open. The mesh can be moved, turned, scaled, stretched or mirrored,
 and the camera can be perspective or orthographic.
 
 If you draw both sides of the triangles, or front faces are clockwise in your mesh, call
+Pass `views[i]` straight to each call, as above. Copying the view to a variable first can
+make the tests slower. A workgroup size of 32 can also be faster than 64 if each workgroup
+tests the meshlets of one group, because groups usually have about 16.
+
 `in_view` instead of `sees_meshlet`. Otherwise you skip meshlets that should be visible.
 Mirroring an instance turns its triangles inside out, so draw it with the other front
 face.

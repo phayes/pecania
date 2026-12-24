@@ -1,7 +1,8 @@
 # Known driver issues
 
-We observed all three issues on an NVIDIA RTX 3050 Laptop GPU with driver 621.47.
-We saw both Boolean issues on Vulkan and the meshlet issue on Direct3D 12.
+We observed the first three issues on an NVIDIA RTX 3050 Laptop GPU with driver 621.47:
+both Boolean issues on Vulkan and the uniform issue on Direct3D 12. We observed the last
+one on an Apple M1 Max with Metal.
 
 ## The Boolean fallback can reject valid meshes on NVIDIA
 
@@ -83,3 +84,36 @@ The maintainer approved this exception to the rule against working around driver
 look for conditions that read the same uniform more than once. Try copying the
 value to a local variable and using that variable in both comparisons. This also
 gave the correct result in our tests.
+
+## Early returns can change results on Metal
+
+An unreleased version of `sees_meshlet` kept a meshlet that faces away from the camera. It
+happened when a loop tested four meshlets and stored each answer, on an Apple M1 Max through
+wgpu with strict math. With fast math, the same shader gave the correct result.
+
+**What went wrong.** `sees_meshlet` calls a helper that had two early returns.
+
+```wesl
+if uneven { return false; }
+if orthographic { return facing_along_the_view; }
+return facing_from_the_camera;
+```
+
+Each value going into the helper was correct, but the combined answer for the first
+meshlet was wrong. It didn't matter whether the inputs were constants or came from a buffer.
+The usual culling loop, which lists the visible meshlets instead of storing every answer,
+gave the correct result. The helper itself was not new. The error appeared only after we
+rewrote the plane tests that run next to it.
+
+**Status.** The issue is open, and we haven't reported it. We don't know if the cause is in
+wgpu's shader compiler or in Metal. Metal code from the Tint compiler gave the correct
+result. Nibe lists a
+[similar issue](https://github.com/phayes/nibe/blob/master/docs/known_issues.md#early-returns-in-loops-on-apple-silicon),
+but that one needs fast math.
+
+**What Pecania does.** The `turned_away` function in
+[`cull.wesl`](../shaders/meshlets/cull.wesl) returns one expression. The maintainer approved
+this exception to the rule against working around driver bugs.
+
+**What you can do.** If a function gives a wrong answer only when a loop calls it, try
+replacing its early returns with `select`.
