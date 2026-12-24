@@ -129,6 +129,24 @@ and the time here is for smoothing only.
 Smoothing first took 5.4 ms. Reading four neighbors at a time and keeping the vertices that it
 needs next to each other in memory brought it down.
 
+#### Random points and distance between meshes
+
+These [pick points on one mesh](index_lists.md#pick-random-points-and-compare-two-meshes) and
+measure how far they are from another of the same size. There is one point per triangle.
+Median milliseconds, measured in turn with Crater, over two runs:
+
+| Task | Triangles | Pecania | Crater GPU | Crater CPU |
+|---|---:|---:|---:|---:|
+| Measure areas, once per mesh | 20,164 | **0.63 to 0.67** | | 1.7 |
+| | 1,000,000 | **2.4 to 3.3** | | 49 |
+| Pick points | 20,164 | **0.25 to 0.29** | 0.46 to 0.89 | |
+| | 1,000,000 | **0.66** | 6.5 | |
+| Distance to the other mesh | 20,164 | 1.8 | **1.7 to 1.8** | |
+| | 1,000,000 | **153** | 203 | |
+
+For the distance, Pecania starts from random points and Crater from the center of each triangle.
+On this evenly divided mesh, their mean distances agree to within 0.1%.
+
 #### Many Booleans at once
 
 Each cut subtracts a teapot from a bunny. Pecania keeps every core of the GPU busy, and Crater

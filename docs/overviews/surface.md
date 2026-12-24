@@ -26,6 +26,7 @@ is most useful for small meshes.
 - curvature
 - capture
 - fan_fields
+- area_samples
 
 ## Smooth a tile without rounding a ridge
 

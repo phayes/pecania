@@ -15,6 +15,9 @@ afterwards.
 `fan_normals`, `fan_smooth` and `fan_curvature` instead process one mesh of any size with many
 workgroups. The passes of the same names on `VertexFansPass` run them.
 
+`surface_areas` and `draw_samples` pick random points on one mesh of any size. Use
+`Runtime::surface_sampler` to run them.
+
 ## Modules
 
 | Module | What it does |
@@ -33,3 +36,5 @@ workgroups. The passes of the same names on `VertexFansPass` run them.
 | [`fan_normals`](surface/fan_normals.md) | Compute a surface normal at each vertex, weighting faces by area. |
 | [`fan_smooth`](surface/fan_smooth.md) | Smooth vertex positions while keeping borders and locked vertices fixed. |
 | [`fan_curvature`](surface/fan_curvature.md) | Estimate how the surface curves at each vertex. |
+| [`surface_areas`](surface/surface_areas.md) | Build a table of cumulative triangle areas for drawing random surface points. |
+| [`draw_samples`](surface/draw_samples.md) | Write random points in triangle order, giving larger triangles a proportionally larger share. |

@@ -43,6 +43,8 @@ kernels! {
     FanNormals => surface::fan_normals [] fan_normals, [R, R, R, R, W, W], Device(16), scratch(0, 0);
     FanSmooth => surface::fan_smooth [] fan_smooth, [R, R, R, R, R, W, W], Device(16), scratch(0, 0);
     FanCurvature => surface::fan_curvature [] fan_curvature, [R, R, R, R, W, W], Device(16), scratch(0, 0);
+    SurfaceAreas => surface::surface_areas [] surface_areas, [R, R, W, W, W, W], Device(32), scratch(0, 4);
+    DrawSamples => surface::draw_samples [] draw_samples, [R, R, R, R, W], Device(32), scratch(0, 0);
     FaceComponents => topology::face_components [] face_components, [R, R, R, W, W, W, W, W], Device(64), scratch(0, 1);
     Regions => topology::regions[mesh_read_only] regions, [R, R, W, W, O], row!(RegionReport), scratch(16, 1);
     Curvature => surface::curvature [mesh_read_only] curvature, [R, R, R, R, W, W, W, O], row!(CurvatureReport), scratch(0, 2);
@@ -57,6 +59,8 @@ kernels! {
     FitDevice => spatial::fit_device [] prepared_fit_device, [R, R, W, W], Device(16), scratch(0, 0);
     Nearest => spatial::nearest [] prepared_nearest, [R, R, R, R, R, R, O], row!(QueryHit), scratch(16, 0);
     NearestKeys => spatial::nearest_keys [] prepared_nearest_keys, [R, R, R, W], Device(16), scratch(0, 0);
+    SampleJobs => spatial::sample_jobs [] sample_jobs, [R, R, W], Device(16), scratch(0, 0);
+    SurfaceDistance => spatial::surface_distance [] surface_distance, [R, W, W], Device(16), scratch(0, 4);
     Raycast => spatial::raycast [] prepared_raycast, [R, R, R, R, R, O], row!(RayHit), scratch(0, 0);
     Overlaps => spatial::overlaps [] prepared_overlaps, [R, R, R, R, R, W, O], row!(BoxReport), scratch(0, 0);
     Contacts => spatial::contacts [] prepared_contacts, [R, R, R, R, R, O], row!(ContactReport), scratch(0, 1);

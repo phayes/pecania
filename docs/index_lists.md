@@ -12,6 +12,7 @@ size. They accept any list, so you don't need to build a mesh first.
 | `EdgeRingPass::components` | Which loose piece is each face in? |
 | `Runtime::vertex_corners` | Which faces meet at each vertex? |
 | `Runtime::vertex_fans` | What are each vertex's normal, smoothed position and curvature? |
+| `Runtime::surface_sampler` | Where can I place random points on the surface, and what is its area? |
 
 They all compare vertices by number. If one position can have several vertices, as along a
 texture seam, [weld](welding.md) them first and give the weld's `remap` to the cleanup.
@@ -76,6 +77,43 @@ After a weld, each result has one row per welded vertex. To look up the row for 
 vertex `v`, use `remap[v]`. The fans already contain an edge ring and corner lists, so use
 `fans.edges()` and `fans.corners()` if you need those as well.
 
+## Pick random points and compare two meshes
+
+`Runtime::surface_sampler` measures the triangles, and `draw` then picks points on them.
+Larger triangles get more points in proportion to their area, so the points cover the surface
+evenly. Use them to scatter grass or rocks over terrain, or to compare two meshes.
+
+To measure how far a mesh is from another one, prepare the other with
+[`prepare_surface`](prepared_geometry.md) and pass it the points. Both meshes must use the same
+coordinates.
+
+```rust
+let sampler = runtime.surface_sampler(list, &positions)?;
+let points = sampler.draw(100_000, seed)?;
+let distance = other.distance_from(&points, 0)?;
+
+other.encode(&mut encoder);
+sampler.encode(&mut encoder);
+points.encode(&mut encoder);
+distance.encode(&mut encoder);
+```
+
+The last argument of `distance_from` picks a mesh from the prepared batch. The report gives
+the average, RMS and largest distance, along with the number of the farthest point.
+`distance.hits()` has the closest place for each point, for example to color the mesh by
+distance.
+
+- **Measure both ways to find every difference.** If the other mesh has a part that this one
+  lacks, no point lands there and the distance stays small. Measuring back from the other mesh
+  finds it.
+- **The largest distance is a lower estimate.** The farthest place can fall between two points.
+  More points bring the estimate closer.
+- **Check both reports.** If the sampler's report isn't `Ready`, the distance report says
+  `Failed` with the status `Resource`.
+
+Each point also has the number of its triangle and a weight for each corner. Blend the corner
+values with these weights to get a normal or a texture coordinate at the point.
+
 ## What the results mean
 
 **Cleaned list.** The remaining faces keep their order and corners. `source` gives the
@@ -115,6 +153,10 @@ including, `first[v + 1]` of `corners`.
   Otherwise the report says `TooManyFaces`.
 - Curvature adds up all the faces around a vertex. If two parts of a surface touch only at that
   vertex, the result mixes both.
+- Random points need coordinates within ±2³⁰. Otherwise the report says `PositionOutOfRange`.
+- Random points stay accurate up to about 16 million triangles. With 67 million, up to 0.4% of
+  the surface can count toward the wrong triangle.
+- One distance pass takes up to 2.8 million points with WebGPU's default limits.
 - The passes always use the whole GPU, one list at a time. For many small meshes, build
   them as one [batch](host.md) instead.
 - Edges are counted and labeled but not repaired. Nothing here changes winding or splits

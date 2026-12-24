@@ -30,6 +30,7 @@ is most useful for small meshes.
 | [`curvature`](surface/curvature.md) | Compute cotangent weights, vertex areas and curvature. |
 | [`capture`](surface/capture.md) | Save a surface and project vertices back onto it after editing. |
 | [`fan_fields`](surface/fan_fields.md) | Compute vertex normals, smoothed positions or curvature from neighboring triangles. |
+| [`area_samples`](surface/area_samples.md) | Draw random points on a triangle mesh in proportion to each triangle's area. |
 
 ## Smooth a tile without rounding a ridge
 

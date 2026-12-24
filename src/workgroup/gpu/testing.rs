@@ -1,6 +1,6 @@
 //! Shared GPU test fixtures and measurements for meshlet builds.
-use super::{MeshletInput, Runtime};
-use crate::workgroup::{Meshlet, MeshletBounds, MeshletOptions, MeshletReport};
+use super::{GpuBatch, MeshletInput, Preparation, PreparedSurface, Runtime};
+use crate::workgroup::{Counts, Meshlet, MeshletBounds, MeshletOptions, MeshletReport};
 use std::collections::HashMap;
 use wgpu::{BufferUsages as Usage, util::DeviceExt};
 
@@ -95,6 +95,37 @@ pub fn tangle(faces: u32, vertices: u32) -> Vec<Face> {
             }
         })
         .collect()
+}
+
+/// Records commands to build a nonempty batch and prepare its surfaces for indexed searches.
+/// Supply one `[vertex_count, face_count]` pair per mesh in `sizes`. Group points and faces in
+/// the same mesh order. Restart vertex numbering at zero for each mesh.
+pub fn indexed_surface(
+    gpu: &Gpu,
+    sizes: &[[u32; 2]],
+    points: &[[f32; 4]],
+    faces: &[Face],
+) -> (PreparedSurface, wgpu::CommandEncoder) {
+    let capacity = |&[vertices, faces]: &[u32; 2]| Counts {
+        vertices,
+        edges: vertices + faces,
+        faces,
+    };
+    let capacities: Vec<_> = sizes.iter().map(capacity).collect();
+    let mut encoder = gpu.0.create_command_encoder(&Default::default());
+    let batch = GpuBatch::allocate_empty(&gpu.0, &mut encoder, &capacities).unwrap();
+    let builder = batch.scratch.defaults.builder().unwrap();
+    builder
+        .for_batch(&batch, &upload(gpu, sizes), &upload(gpu, faces))
+        .unwrap()
+        .encode(&mut encoder);
+    let positions = batch.positions(&upload(gpu, points)).unwrap();
+    positions.mark_written(&mut encoder);
+    let limit = sizes.iter().map(|size| size[1]).max().unwrap();
+    let options = Preparation::new(limit).with_index();
+    let surface = batch.prepare_surface(&positions, options).unwrap();
+    surface.encode(&mut encoder);
+    (surface, encoder)
 }
 
 /// Runs the recorded commands, then returns the bytes of each buffer.

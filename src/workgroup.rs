@@ -7,6 +7,7 @@
 //! before running [gpu::Validator]. The application owns its attributes.
 mod access;
 mod analysis;
+mod area_samples;
 mod boolean;
 mod checks;
 pub use checks::{CheckResult, Checks, MeshCheckReport};
@@ -49,6 +50,9 @@ mod surface;
 mod vertex_field;
 pub use access::{AccessError, CornerValues, ElementValues};
 pub use analysis::{AnalysisReport, FaceQuality, VertexFeatures};
+pub use area_samples::{
+    SurfaceAreaReport, SurfaceAreaStatus, SurfaceDistanceReport, SurfaceSample,
+};
 pub use boolean::{
     BooleanCorner, BooleanForm, BooleanOp, BooleanOrigin, BooleanReport, BooleanStatus,
 };

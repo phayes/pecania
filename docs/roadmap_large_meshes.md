@@ -42,6 +42,12 @@ shared edges for extreme fans.
 computes normals, uniform smoothing and curvature for every vertex at once, so none of them
 needs patches.
 
+## Sampling and comparison
+
+**Done.** [`Runtime::surface_sampler`](index_lists.md#pick-random-points-and-compare-two-meshes)
+picks evenly spread random points on a mesh of any size, and `PreparedSurface::distance_from`
+measures how far they are from another mesh.
+
 ## Patches
 
 Run an existing single-workgroup operation over a mesh too large for one workgroup.

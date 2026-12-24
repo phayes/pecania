@@ -26,6 +26,7 @@ can be reused for many queries on the same snapshot.
 | [`signed_distance`](spatial/signed_distance.md) | Measure the distance to a solid’s boundary with a negative sign inside. |
 | [`solid`](spatial/solid.md) | Check whether a prepared surface encloses a consistently oriented solid. |
 | [`self_contact`](spatial/self_contact.md) | Find contacts between triangles of the same surface. |
+| [`surface_distance`](spatial/surface_distance.md) | Estimate the mean, root mean square and largest distance from one mesh to another. |
 | [`box_tree`](spatial/box_tree.md) | Find items whose bounding boxes touch or overlap a region. |
 | [`morton`](spatial/morton.md) | Encode a 3D grid cell as a 30-bit Morton code. |
 

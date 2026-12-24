@@ -13,6 +13,9 @@ afterwards.
 `fan_normals`, `fan_smooth` and `fan_curvature` instead process one mesh of any size with many
 workgroups. The passes of the same names on `VertexFansPass` run them.
 
+`surface_areas` and `draw_samples` pick random points on one mesh of any size. Use
+`Runtime::surface_sampler` to run them.
+
 ## Modules
 
 - normals
@@ -29,3 +32,5 @@ workgroups. The passes of the same names on `VertexFansPass` run them.
 - fan_normals
 - fan_smooth
 - fan_curvature
+- surface_areas
+- draw_samples

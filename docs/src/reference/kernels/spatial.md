@@ -13,6 +13,8 @@ Use `PreparedSurface::nearest`, `raycast` or `overlaps` for independent
 queries. For large batches on large meshes, `nearest` first runs
 `nearest_keys` to group nearby points. For signed distances, `PreparedGeometry::validate_solid` prepares
 the contact and solid checks before `PreparedSolid::signed_distance`.
+`PreparedSurface::distance_from` measures how far one mesh is from another. It runs `sample_jobs`,
+`nearest` and `surface_distance`.
 `PreparedGeometry::pack_with` combines two snapshots for pair queries.
 
 ## Modules
@@ -34,4 +36,6 @@ the contact and solid checks before `PreparedSolid::signed_distance`.
 | [`contacts`](spatial/contacts.md) | Check a prepared mesh for self-contact. |
 | [`solid`](spatial/solid.md) | Check whether a prepared surface bounds a solid. |
 | [`distance`](spatial/distance.md) | Compute signed distance to a prepared solid, one lane per query. |
+| [`sample_jobs`](spatial/sample_jobs.md) | Create a job for each sample to find the nearest point on the target mesh. |
+| [`surface_distance`](spatial/surface_distance.md) | Summarize nearest-point searches in one report with the mean, root mean square and largest distance. |
 | [`rebase`](spatial/rebase.md) | Concatenate two immutable prepared batches without rebuilding either index. |

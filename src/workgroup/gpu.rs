@@ -13,6 +13,8 @@
 //! Wgpu reports device mismatches, resource exhaustion and backend errors
 //! through its usual error handling. [SetupError] covers preflight checks.
 mod analysis;
+mod area_samples;
+pub use area_samples::{SurfacePointsPass, SurfaceSamplerPass};
 mod boundary;
 mod components;
 mod curvature;
@@ -48,7 +50,7 @@ pub use weld::WeldPass;
 mod prepared;
 pub use prepared::{
     BlendPass, ClosedFields, ClosingPass, ComposedFields, OverlapPass, PackedSolids, Preparation,
-    PreparedStorage, PreparedSurface, SampledFields,
+    PreparedStorage, PreparedSurface, SampledFields, SurfaceDistancePass,
 };
 pub use prepared::{
     BooleanAttributes, BooleanCleanup, BooleanEdits, BooleanOptions, BooleanPass, BooleanPolicy,
@@ -155,6 +157,8 @@ pub enum SetupError {
     InvalidTargetLength,
     /// A sampled distance threshold must be positive, finite and normal.
     InvalidDistance,
+    /// The requested sample count was zero. Supply at least one point.
+    NoSamples,
     /// A batch requires exactly one target per mesh.
     TargetCount {
         expected: usize,
@@ -208,6 +212,7 @@ impl fmt::Display for SetupError {
             Self::InvalidMeshletOptions => f.write_str("meshlet option out of range"),
             Self::InvalidTargetLength => f.write_str("target length must be in [2^-30, 2^30]"),
             Self::InvalidDistance => f.write_str("sampled distance must be a positive normal f32"),
+            Self::NoSamples => f.write_str("at least one surface point is required"),
             Self::TargetCount { expected, supplied } => {
                 write!(f, "expected {expected} mesh targets, got {supplied}")
             }

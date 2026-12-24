@@ -22,6 +22,7 @@ can be reused for many queries on the same snapshot.
 - signed_distance
 - solid
 - self_contact
+- surface_distance
 - box_tree
 - morton
 

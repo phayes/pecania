@@ -7,9 +7,11 @@ mod cleanup;
 pub use cleanup::{BooleanAttributes, BooleanCleanup, BooleanEdits, CleanupReport};
 mod compose;
 pub use compose::{BlendPass, ClosedFields, ClosingPass, ComposedFields, SampledFields};
+mod distance;
 mod field;
 mod large_index;
 pub use boolean::{BooleanPass, BooleanSource, CheckedMesh, SolidPreparation};
+pub use distance::SurfaceDistancePass;
 pub use field::{FieldOutput, FieldPass};
 use large_index::{LargeMesh, TreeBuffers, build_large_indexes};
 mod solid;
@@ -867,7 +869,7 @@ mod tests {
     use super::*;
     use crate::workgroup::{
         Counts, QueryStatus,
-        gpu::testing::{Gpu, device, read, upload},
+        gpu::testing::{Gpu, device, indexed_surface, read, upload},
     };
 
     /// Records commands to index two meshes, a wavy sheet with two triangles
@@ -884,26 +886,12 @@ mod tests {
             .map(|[x, y]| [x, y, (x * 0.7).sin() + (y * 0.3).cos(), 0.])
             .chain([[0., 0., 0., 0.], [9., 0., 0., 0.], [0., 9., 0., 0.]])
             .collect();
-        let sizes = [[row * row, 2 * side * side], [3, 1]];
-        let capacities = sizes.map(|[vertices, faces]| Counts {
-            vertices,
-            edges: vertices + faces,
-            faces,
-        });
-
-        let mut encoder = gpu.0.create_command_encoder(&Default::default());
-        let batch = GpuBatch::allocate_empty(&gpu.0, &mut encoder, &capacities).unwrap();
-        let builder = batch.scratch.defaults.builder().unwrap();
-        builder
-            .for_batch(&batch, &upload(gpu, &sizes), &upload(gpu, &faces))
-            .unwrap()
-            .encode(&mut encoder);
-        let positions = batch.positions(&upload(gpu, &points)).unwrap();
-        positions.mark_written(&mut encoder);
-        let options = Preparation::new(sizes[0][1]).with_index();
-        let surface = batch.prepare_surface(&positions, options).unwrap();
-        surface.encode(&mut encoder);
-        (surface, encoder)
+        indexed_surface(
+            gpu,
+            &[[row * row, 2 * side * side], [3, 1]],
+            &points,
+            &faces,
+        )
     }
 
     /// Mixes queries for both meshes with stale epochs and missing mesh IDs.
