@@ -47,7 +47,7 @@ public fn join_boxes(bounds: Box_3d_f32, ctx: WorkgroupContext) -> Box_3d_f32
 ```
 
 Every lane gets the same smallest box enclosing all input boxes.
-Pass Nibe's `box_empty_3d_f32()` for a lane with no points.
+Lanes with no points pass Nibe's `box_empty_3d_f32()` so they leave the bounds unchanged.
 
 Every lane must call in uniform control flow. Provide four free scratch
 words per lane. The function synchronizes scratch internally.
@@ -64,7 +64,7 @@ public fn join_stored_boxes(
 ```
 
 Returns the smallest box enclosing `count` consecutive boxes at word offset
-`at`, or an empty box if `count` is zero. Each box takes [`BOX_WORDS`] words.
+`at`. Each box occupies [`BOX_WORDS`] words. A count of zero returns an empty box.
 
 Every lane must call in uniform control flow with the same buffer, offset
 and count. Provide four free scratch words per lane. Finish writes before

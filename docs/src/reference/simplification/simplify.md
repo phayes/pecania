@@ -250,9 +250,10 @@ public fn attributes_supported(
 ) -> bool
 ```
 
-Returns true if `values` holds usable attributes for `vertex`. Each must be finite
-and at most 2^30 in magnitude after multiplying by its weight. A zero weight accepts
-any value. Also returns true for a job without attributes.
+Returns true if the job uses no attributes or `values` contains a complete,
+usable row for `vertex`. A row may have up to [`SIMPLIFY_ATTRIBUTES`] components.
+After weighting, each value must be finite and at most 2^30 in absolute value.
+A zero weight ignores the stored value, even if it is NaN.
 
 ### `advance_simplify`
 

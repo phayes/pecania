@@ -19,7 +19,7 @@ at least one workgroup even for an empty range.
 
 Start with these dispatches in order.
 
-1. [`mark_borders_step`] runs `BORDER_RESET` (one lane per vertex),
+1. Run [`mark_borders_step`] with `BORDER_RESET` (one lane per vertex),
    `BORDER_CHECK` (one per triangle), then `BORDER_BEGIN` (one per patch).
 2. [`sort_patches_step`] runs `PATCH_MEASURE` (one lane per triangle),
    then `PATCH_COMBINE` (one workgroup).
@@ -50,7 +50,7 @@ run [`plan_patches_step`] with `PATCH_REPORT` (one workgroup).
 public const BORDER_RESET = 0u;
 ```
 
-Forget the previous mesh.
+Clear all position flags and the input error flag before checking a new mesh.
 
 ### `BORDER_CHECK`
 
@@ -59,7 +59,8 @@ public const BORDER_CHECK = 1u;
 ```
 
 Check the indices and the positions, tags and attributes they reference.
-Collect the locks and seam protection of each position.
+Combine locks and seam protection across vertices at the same position
+so they survive even if a later pass removes the vertex that set them.
 
 ### `BORDER_BEGIN`
 
@@ -75,7 +76,7 @@ Initialize all patches or reject the entire mesh if validation failed.
 public const BORDER_CLEAR = 3u;
 ```
 
-Forget which patches used each position in the previous pass.
+Clear patch membership for the next pass. Keep the original position flags.
 
 ### `BORDER_MARK`
 
@@ -289,7 +290,7 @@ Follow the module's dispatch order. Failed checks leave `indices` unchanged.
 
 Supply `points`, `tags`, `values` and the first row of `jobs` as for
 [`package::simplification::simplify::begin_simplify`]. For `n` vertices,
-give `marks` exactly `3 * n + 1` words. Each tag's first word identifies
+allocate exactly `3 * n + 1` words for `marks`. Each tag's first word identifies
 a position and must be less than `n`. Give `pinned` one row per vertex
 and use it as the simplifier's tag buffer.
 

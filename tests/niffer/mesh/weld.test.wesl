@@ -106,15 +106,16 @@ fn weld_in_steps(count:u32,mode:u32,held:bool,ctx:WorkgroupContext) {
 @buffer(reports,4u,77u)
 @expects(0u)
 fn test_weld_steps_refuse_bad_input(ctx:WorkgroupContext)->u32 {
+    var fault=0u;
     weld_in_steps(1u,3u,false,ctx);
-    if reports[0].status!=WELD_INPUT || reports[0].vertices!=0u || remap[0]!=77u { return 1u; }
+    if reports[0].status!=WELD_INPUT || reports[0].vertices!=0u || remap[0]!=77u { fault|=1u; }
     storageBarrier();
     weld_in_steps(2u,KEY,false,ctx);
-    if reports[0].status!=WELD_INPUT || reports[0].rows!=2u || remap[0]!=77u { return 2u; }
+    if reports[0].status!=WELD_INPUT || reports[0].rows!=2u || remap[0]!=77u { fault|=2u; }
     storageBarrier();
     weld_in_steps(1u,KEY,false,ctx);
-    if reports[0].status!=WELDED || reports[0].vertices!=1u || remap[0]!=0u || unique[0].w!=4u { return 3u; }
-    return 0u;
+    if reports[0].status!=WELDED || reports[0].vertices!=1u || remap[0]!=0u || unique[0].w!=4u { fault|=4u; }
+    return fault;
 }
 
 @buffer(rows,array(1u,2u,3u,4u))
