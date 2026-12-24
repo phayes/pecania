@@ -52,7 +52,7 @@ Domains must not depend on each other in a cycle. Today they import only these:
 | --- | --- |
 | `mesh`, `parallel` | no other domain |
 | `geom`, `topology` | `mesh` |
-| `surface` | `mesh`, `geom` |
+| `surface` | `mesh`, `geom`, `topology` |
 | `edit` | `mesh`, `geom`, `topology` |
 | `spatial` | `mesh`, `parallel`, `geom`, `topology`, `surface`, `edit` |
 | `simplification` | `mesh`, `parallel`, `geom`, `edit` |

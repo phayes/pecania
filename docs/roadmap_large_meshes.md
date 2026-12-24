@@ -36,6 +36,12 @@ A position shared by k distinct nodes creates k(k−1) directed rows.
 Check the count before allocation and choose a limit or a fallback to
 shared edges for extreme fans.
 
+## Vertex fields
+
+**Done.** [`Runtime::vertex_fans`](index_lists.md#compute-normals-smoothing-and-curvature)
+computes normals, uniform smoothing and curvature for every vertex at once, so none of them
+needs patches.
+
 ## Patches
 
 Run an existing single-workgroup operation over a mesh too large for one workgroup.
@@ -64,7 +70,7 @@ grid moves the cuts between passes.
 
 ## Open questions
 
-- Smoothing and remeshing would need a ring of read-only faces around each patch. How should they get it? Simplification works without one, because locked border vertices do not move.
+- Remeshing would need a ring of read-only faces around each patch. How should they get it? Simplification works without one, because locked border vertices do not move.
 - Which moves borders most effectively, new seeds, higher weights on old borders or advancing a front a few layers at a time? A front costs one round of label passing per layer with Nibe's graph primitives.
 - How much of a patch may be border before a round stops paying? Trueform keeps at least 12,000 faces per part so the frozen border stays a small share. One workgroup mesh holds at most 21,845 faces, and a meshlet group about 1,000.
 - Do `shaders/patches/`, `shaders/parallel/`, `geom::exact`, `spatial::morton` and the unpacked records in `shaders/topology/` (`csr`, `directed_edge`, `edge`, `edge_group` and `face`) get reused, or retired with the examples that import them once this step lands?

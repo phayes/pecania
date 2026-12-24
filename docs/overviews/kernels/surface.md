@@ -10,6 +10,9 @@ To project edited vertices back onto a saved shape, capture it with
 `GpuBatch::capture_surface` before editing and call `GpuBatch::project`
 afterwards.
 
+`fan_normals`, `fan_smooth` and `fan_curvature` instead process one mesh of any size with many
+workgroups. The passes of the same names on `VertexFansPass` run them.
+
 ## Modules
 
 - normals
@@ -23,3 +26,6 @@ afterwards.
 - capture
 - project
 - publish
+- fan_normals
+- fan_smooth
+- fan_curvature

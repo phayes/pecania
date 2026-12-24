@@ -30,6 +30,73 @@ pub fn upload<T: bytemuck::NoUninit>((device, _): &Gpu, rows: &[T]) -> wgpu::Buf
     })
 }
 
+pub const NONE: u32 = u32::MAX;
+pub const UNUSED: Face = [NONE; 3];
+
+pub type Face = [u32; 3];
+
+pub fn collapsed([a, b, c]: Face) -> bool {
+    a == b || b == c || c == a
+}
+
+/// Reserves space for `list` without uploading it. An empty list still needs one row so the shader
+/// can bind the buffer.
+pub fn bound(gpu: &Gpu, list: &[Face]) -> wgpu::Buffer {
+    gpu.0.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 12 * list.len().max(1) as u64,
+        usage: Usage::STORAGE | Usage::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+/// Records three runs using the same triangle buffer. The first reverses row order, the second
+/// supplies invalid indices and the last restores `list`. Checking the last result catches data
+/// left over from earlier runs.
+pub fn encode_after_others(
+    gpu: &Gpu,
+    list: &[Face],
+    target: &wgpu::Buffer,
+    encode: impl Fn(&mut wgpu::CommandEncoder),
+) -> wgpu::CommandEncoder {
+    let mut encoder = gpu.0.create_command_encoder(&Default::default());
+    let reversed: Vec<_> = list.iter().rev().copied().collect();
+    let bad = vec![[0, NONE, 1]; list.len()];
+    for rows in [&reversed[..], &bad, list] {
+        if !rows.is_empty() {
+            let rows = upload(gpu, rows);
+            encoder.copy_buffer_to_buffer(&rows, 0, target, 0, rows.size());
+        }
+        encode(&mut encoder);
+    }
+    encoder
+}
+
+pub fn scramble(seed: u32) -> u32 {
+    let mixed = (seed ^ seed >> 16).wrapping_mul(0x45d9_f3b5);
+    (mixed ^ mixed >> 15).wrapping_mul(0x2c1b_3c6d) >> 3
+}
+
+/// Builds a repeatable mix of triangles and unused rows. With few vertices, repeated indices
+/// within a triangle and edges shared by many triangles become more likely.
+pub fn tangle(faces: u32, vertices: u32) -> Vec<Face> {
+    (0..faces)
+        .map(|face| {
+            if face % 17 == 5 {
+                return UNUSED;
+            }
+            // Reuse some vertex triples, then vary the starting corner or reverse the order.
+            let seed = if face % 5 == 2 { face / 3 } else { face };
+            let [a, b, c] = [0, 1, 2].map(|k| scramble(3 * seed + k) % vertices);
+            match scramble(face) % 4 {
+                0 => [b, c, a],
+                1 => [b, a, c],
+                _ => [a, b, c],
+            }
+        })
+        .collect()
+}
+
 /// Runs the recorded commands, then returns the bytes of each buffer.
 pub fn read<const N: usize>(
     (device, queue): &Gpu,

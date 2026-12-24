@@ -2,9 +2,9 @@
 //! topology and one group per mesh. Supply finite positions with finite edge
 //! differences and use only rows covered by a matching report.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
-import package::geom::triangle_frame::triangle_frame;
+import package::surface::internal::curvature_terms::{angle_ticks, defect, triangle_cotangents};
 import nibe_gpu::collectives::reduce::reduce_sum_count_u32;
-import nibe_gpu::math::integer::wide::{U64, add_u64, u64_from_u32, sub_u64};
+import nibe_gpu::math::integer::wide::{add_u64, u64_from_u32};
 import package::mesh::layout::{MeshWords, MeshDesc, INVALID, attribute_rows_fit, edge_faces, face_edges};
 import package::mesh::fan::face_slot;
 import package::mesh::query::{
@@ -57,17 +57,6 @@ public fn curvature_matches(d: MeshDesc, p: VertexReport, r: CurvatureReport) ->
         && d.edge_count == r.edges && d.face_count == r.faces;
 }
 
-// One local measurement in face order. The first three components
-// are cotangents, the fourth is triangle area. Zero area means all
-// three corners are unusable. A valid right angle has zero cotangent.
-private fn triangle_cotangents(a: vec3f, b: vec3f, c: vec3f) -> vec4f {
-    let t = triangle_frame(a, b, c);
-    if t.unit == 0.0 { return vec4f(); }
-    let twice = sqrt(dot(t.area, t.area));
-    let dots = vec3f(dot(t.ab, t.ac), -dot(t.ab, t.bc), dot(t.ac, t.bc));
-    return vec4f(dots / twice, 0.5 * twice * t.unit * t.unit);
-}
-
 // After measuring all faces, read the cotangent at the corner
 // opposite this edge in each incident triangle. Preserve the sign.
 // A zero kind indicates a bad relation. No barrier in this function.
@@ -90,30 +79,6 @@ private fn cotangent_weight(mesh: MeshWords, d: MeshDesc, faces: Corners, e: u32
     }
     if unusable { return CotangentWeight(0.0, WEIGHT_UNDEFINED); }
     return CotangentWeight(0.5 * sum, sides);
-}
-
-// Add rounded radians in units of 2^-28. Even 2^31 corners of π each
-// fit in 64 bits. Subtract before converting back to f32 to retain
-// small defects. atan2 and the cotangents still incur rounding error.
-const TICKS = 268435456.0f;
-// Round once so a flat fan of four right angles has exactly zero defect.
-const QUARTER_TURN = 421657428u;
-fn angle_ticks(cotangent: f32) -> U64 {
-    // WGSL bounds atan2's f32 accuracy only for a normal second
-    // argument in this range. Handle right angles directly.
-    if (bitcast<u32>(cotangent) & 0x7fffffffu) < 0x00800000u {
-        return u64_from_u32(QUARTER_TURN);
-    }
-    return u64_from_u32(u32(round(atan2(1.0, cotangent) * TICKS)));
-}
-
-fn defect(angles: U64, border: bool) -> f32 {
-    let target_ticks = select(4u, 2u, border) * QUARTER_TURN;
-    if angles.words.y == 0u && angles.words.x <= target_ticks {
-        return f32(target_ticks - angles.words.x) / TICKS;
-    }
-    let delta = sub_u64(angles, u64_from_u32(target_ticks)).words;
-    return -(f32(delta.y) * 4294967296.0 + f32(delta.x)) / TICKS;
 }
 
 // One lane visits a vertex using completed face measurements and

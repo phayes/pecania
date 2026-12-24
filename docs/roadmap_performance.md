@@ -109,6 +109,26 @@ then use nearby memory. Crater groups edges by vertex and sorts within each grou
 the list on the CPU first and falls back to a full sort if one vertex has too many faces.
 Pecania's list can already be on the GPU, so it uses one method that works for any list.
 
+#### Normals, smoothing and curvature
+
+These run on [neighbor lists](index_lists.md#compute-normals-smoothing-and-curvature) built
+beforehand. The mesh has 1,000,000 triangles. Milliseconds, measured in turn with Crater, as
+median and fastest run:
+
+| Task | Pecania | Crater GPU | Crater CPU |
+|---|---:|---:|---:|
+| Vertex normals | **0.53** (0.50) | 1.32 (1.30) | |
+| Ten Taubin pairs (20 rounds) | 3.1 (2.5) | **2.8** (2.2) | 9.8 (8.0) |
+| Curvature | **1.9** (0.7) | 6.8 (2.8) | 196 (195) |
+| Build the neighbor lists | **13** (8.0) | | 139 (133) |
+
+The GPU slows down while a slow CPU task takes its turn, so medians vary by up to 40% between
+runs. Crater's curvature also computes principal curvatures. It builds the lists on the CPU,
+and the time here is for smoothing only.
+
+Smoothing first took 5.4 ms. Reading four neighbors at a time and keeping the vertices that it
+needs next to each other in memory brought it down.
+
 #### Many Booleans at once
 
 Each cut subtracts a teapot from a bunny. Pecania keeps every core of the GPU busy, and Crater

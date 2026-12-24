@@ -46,6 +46,7 @@ mod simplify;
 mod solid;
 mod spatial;
 mod surface;
+mod vertex_field;
 pub use access::{AccessError, CornerValues, ElementValues};
 pub use analysis::{AnalysisReport, FaceQuality, VertexFeatures};
 pub use boolean::{
@@ -75,6 +76,7 @@ pub use simplify::{SimplificationJob, SimplificationReport, SimplificationStop};
 pub use solid::{SolidReport, SolidStatus};
 pub use spatial::{BoxJob, BoxReport, RayHit, RayJob};
 pub use surface::{ProjectedVertex, ProjectionReport, ProjectionStatus, SurfaceReport};
+pub use vertex_field::{VertexFieldReport, VertexFieldStatus};
 pub mod gpu;
 pub(crate) mod layout;
 pub use build::{BuildFailure, BuildReport};

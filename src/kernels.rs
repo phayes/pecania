@@ -39,6 +39,10 @@ kernels! {
     Components => topology::components [mesh_read_only] components, [R, W, W, O], row!(ComponentReport), scratch(16, 1);
     EdgeRing => topology::edge_ring [] edge_ring, [R, W, W, W, W], Device(16), scratch(0, 4);
     VertexCorners => topology::vertex_corners [] vertex_corners, [R, R, W, W], Device(16), scratch(0, 0);
+    VertexFans => topology::vertex_fans [] vertex_fans, [R, R, R, R, R, W, W], Device(16), scratch(0, 0);
+    FanNormals => surface::fan_normals [] fan_normals, [R, R, R, R, W, W], Device(16), scratch(0, 0);
+    FanSmooth => surface::fan_smooth [] fan_smooth, [R, R, R, R, R, W, W], Device(16), scratch(0, 0);
+    FanCurvature => surface::fan_curvature [] fan_curvature, [R, R, R, R, W, W], Device(16), scratch(0, 0);
     FaceComponents => topology::face_components [] face_components, [R, R, R, W, W, W, W, W], Device(64), scratch(0, 1);
     Regions => topology::regions[mesh_read_only] regions, [R, R, W, W, O], row!(RegionReport), scratch(16, 1);
     Curvature => surface::curvature [mesh_read_only] curvature, [R, R, R, R, W, W, W, O], row!(CurvatureReport), scratch(0, 2);

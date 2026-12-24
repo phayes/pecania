@@ -10,7 +10,11 @@ Suppose a small terrain tile has a noisy slope next to a sharp ridge.
 their neighbours. Marking the ridge and tile boundary first lets you
 smooth the slope while keeping those vertices fixed.
 
-These passes process a batch with one workgroup per mesh. Projection
+For one large mesh, `fan_fields` computes normals, smoothing and curvature from a plain list
+of triangle indices. See the
+[guide](https://github.com/phayes/pecania/blob/master/docs/index_lists.md#compute-normals-smoothing-and-curvature)
+for the Rust calls. The other
+modules process a batch with one workgroup per mesh. Projection
 onto a saved surface searches its triangles for each free vertex, so it
 is most useful for small meshes.
 
@@ -21,6 +25,7 @@ is most useful for small meshes.
 - relax
 - curvature
 - capture
+- fan_fields
 
 ## Smooth a tile without rounding a ridge
 

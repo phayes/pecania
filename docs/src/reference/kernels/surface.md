@@ -12,6 +12,9 @@ To project edited vertices back onto a saved shape, capture it with
 `GpuBatch::capture_surface` before editing and call `GpuBatch::project`
 afterwards.
 
+`fan_normals`, `fan_smooth` and `fan_curvature` instead process one mesh of any size with many
+workgroups. The passes of the same names on `VertexFansPass` run them.
+
 ## Modules
 
 | Module | What it does |
@@ -27,3 +30,6 @@ afterwards.
 | [`capture`](surface/capture.md) | Save the original triangles for later projection or spatial queries. |
 | [`project`](surface/project.md) | Find the closest point on a saved surface for each free vertex. |
 | [`publish`](surface/publish.md) | Write the projected vertex positions and record their new version. |
+| [`fan_normals`](surface/fan_normals.md) | Compute a surface normal at each vertex, weighting faces by area. |
+| [`fan_smooth`](surface/fan_smooth.md) | Smooth vertex positions while keeping borders and locked vertices fixed. |
+| [`fan_curvature`](surface/fan_curvature.md) | Estimate how the surface curves at each vertex. |

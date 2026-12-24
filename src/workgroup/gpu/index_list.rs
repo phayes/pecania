@@ -22,7 +22,7 @@ pub struct IndexList<'a> {
 
 impl<'a> IndexList<'a> {
     // Check both the triangle binding and the size of a work buffer with `words` words per row.
-    fn check(self, limits: &wgpu::Limits, words: u64) -> Result<Input<'a>, SetupError> {
+    pub(super) fn check(self, limits: &wgpu::Limits, words: u64) -> Result<Input<'a>, SetupError> {
         let faces = u64::from(self.faces.max(1));
         binding("triangles", self.triangles, 12 * faces, limits)?;
         require("index list work", 4 * words * faces, storage_limit(limits))?;
@@ -85,7 +85,7 @@ impl Runtime {
         let over = |items| grid(&limits, lanes, items);
         let last = plan.dispatches().last().expect("compaction has a dispatch");
         let mut steps = vec![
-            (record(0, last), over(2 * faces.max(4))),
+            (record(0, last), over(2 * faces.max(1))),
             (record(1, last), over(faces)),
             (record(2, last), over(faces)),
         ];
@@ -491,49 +491,16 @@ impl VertexCornersPass {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testing::{Gpu, device, device_with, read, seamed_torus, torus, upload};
+    use super::super::testing::{
+        Face, Gpu, NONE, UNUSED, bound, collapsed, device, device_with, encode_after_others, read,
+        seamed_torus, tangle, torus, upload,
+    };
     use super::*;
     use crate::workgroup::{IndexListStatus, WeldBy, WeldReport, WeldStatus};
     use std::collections::{BTreeMap, HashMap};
 
-    const NONE: u32 = u32::MAX;
-    const UNUSED: [u32; 3] = [NONE; 3];
-
-    type Face = [u32; 3];
-
     fn words(bytes: &[u8]) -> Vec<u32> {
         bytemuck::pod_collect_to_vec(bytes)
-    }
-
-    /// Allocates a triangle buffer with at least one row so even an empty list can be bound.
-    fn bound(gpu: &Gpu, list: &[Face]) -> wgpu::Buffer {
-        gpu.0.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: 12 * list.len().max(1) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        })
-    }
-
-    /// Reuses the same buffers for reversed rows, invalid rows and finally `list`. This exposes
-    /// stale outputs from both successful and failed runs.
-    fn encode_after_others(
-        gpu: &Gpu,
-        list: &[Face],
-        target: &wgpu::Buffer,
-        encode: impl Fn(&mut wgpu::CommandEncoder),
-    ) -> wgpu::CommandEncoder {
-        let mut encoder = gpu.0.create_command_encoder(&Default::default());
-        let reversed: Vec<_> = list.iter().rev().copied().collect();
-        let bad = vec![[0, NONE, 1]; list.len()];
-        for rows in [&reversed[..], &bad, list] {
-            if !rows.is_empty() {
-                let rows = upload(gpu, rows);
-                encoder.copy_buffer_to_buffer(&rows, 0, target, 0, rows.size());
-            }
-            encode(&mut encoder);
-        }
-        encoder
     }
 
     /// Identifies each ring by its smallest corner index. Returns `None` for an invalid link or a
@@ -554,31 +521,6 @@ mod tests {
         Some(edges)
     }
 
-    fn scramble(seed: u32) -> u32 {
-        let mixed = (seed ^ seed >> 16).wrapping_mul(0x45d9_f3b5);
-        (mixed ^ mixed >> 15).wrapping_mul(0x2c1b_3c6d) >> 3
-    }
-
-    /// Generates collapsed faces, unused rows and edges shared by many faces. Fewer vertices
-    /// increase the chance of duplicate and reversed faces.
-    fn tangle(faces: u32, vertices: u32) -> Vec<Face> {
-        (0..faces)
-            .map(|face| {
-                if face % 17 == 5 {
-                    return UNUSED;
-                }
-                // Reuse earlier seeds to include copies with rotated or reversed corner order.
-                let seed = if face % 5 == 2 { face / 3 } else { face };
-                let [a, b, c] = [0, 1, 2].map(|k| scramble(3 * seed + k) % vertices);
-                match scramble(face) % 4 {
-                    0 => [b, c, a],
-                    1 => [b, a, c],
-                    _ => [a, b, c],
-                }
-            })
-            .collect()
-    }
-
     /// Builds disconnected strips of up to `length` triangles. Store triangle `i` at `order(i)`.
     fn strips(faces: u32, length: u32, order: impl Fn(u32) -> u32) -> (Vec<Face>, u32) {
         let mut list = vec![UNUSED; faces as usize];
@@ -588,10 +530,6 @@ mod tests {
             list[order(i) as usize] = [first + turned, first + 1 - turned, first + 2];
         }
         (list, faces + 2 * faces.div_ceil(length))
-    }
-
-    fn collapsed([a, b, c]: Face) -> bool {
-        a == b || b == c || c == a
     }
 
     #[derive(Debug, PartialEq)]
@@ -771,18 +709,23 @@ mod tests {
         }
     }
 
-    // Limit each axis to eight workgroups to exercise dispatches that span multiple rows.
+    // Force the dispatch to span several rows of workgroups. Check that indexing still works as
+    // the maximum workgroup size drops from 256 lanes to 64.
     #[test]
     #[ignore = "requires a GPU adapter"]
     fn narrow_dispatches_match_a_cpu_search() {
-        let gpu = device_with(wgpu::Limits {
-            max_compute_workgroups_per_dimension: 8,
-            ..Default::default()
-        });
-        let list = tangle(2_500, 900);
-        check_links(&gpu, &list, 900, "narrow");
-        for repeats in REPEATS {
-            check_clean(&gpu, &list, 900, None, repeats);
+        for (lanes, groups) in [(256, 8), (128, 16), (64, 32)] {
+            let gpu = device_with(wgpu::Limits {
+                max_compute_workgroups_per_dimension: groups,
+                max_compute_invocations_per_workgroup: lanes,
+                max_compute_workgroup_size_x: lanes,
+                ..Default::default()
+            });
+            let list = tangle(2_500, 900);
+            check_links(&gpu, &list, 900, &format!("{lanes} lanes"));
+            for repeats in REPEATS {
+                check_clean(&gpu, &list, 900, None, repeats);
+            }
         }
     }
 
@@ -848,8 +791,61 @@ mod tests {
         // consistent.
         let strip: Vec<_> = (0..5).map(|i| [i, (i + 1) % 5, (i + 2) % 5]).collect();
         let (_, links) = link(&gpu, &strip, 5);
-        assert_eq!(links.counts[..3], [5, 10, 5]);
-        assert!(links.counts[4] % 2 == 1, "{:?}", links.counts);
+        assert_eq!(links.counts, [5, 10, 5, 0, 5, 0]);
+    }
+
+    // Shift the same mesh into different parts of a larger vertex array. Edges must still match
+    // when many of them compete for nearby table slots.
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn a_mesh_can_use_a_small_part_of_its_vertices() {
+        let gpu = device();
+        let (points, list) = torus();
+        let used = points.len() as u32;
+        for (first, vertices) in [(0, 6 * used), (3 * used, 4 * used), (70_000, 5_000_000)] {
+            let moved: Vec<_> = list.iter().map(|v| v.map(|v| v + first)).collect();
+            let links = check_links(&gpu, &moved, vertices, &format!("{used} of {vertices}"));
+            assert_eq!(links.counts[1], links.counts[3]);
+        }
+
+        // Give each triangle its own vertices, then merge equal positions. The remapped triangles
+        // use only the beginning of the original vertex range.
+        let soup: Vec<_> = list
+            .as_flattened()
+            .iter()
+            .map(|&v| points[v as usize])
+            .collect();
+        let vertices = soup.len() as u32;
+        let rows: Vec<Face> = (0..vertices / 3)
+            .map(|f| [3 * f, 3 * f + 1, 3 * f + 2])
+            .collect();
+        let runtime = Runtime::new(&gpu.0);
+        let weld = runtime
+            .weld(&upload(&gpu, &soup), vertices, WeldBy::Position)
+            .unwrap();
+        let source = IndexList {
+            triangles: &upload(&gpu, &rows),
+            faces: rows.len() as u32,
+            vertices,
+        };
+        let clean = runtime
+            .clean_triangles(source, Some(weld.remap()), RepeatedFaces::SameWinding)
+            .unwrap();
+        let triangles = clean.triangles();
+        let ring = runtime
+            .edge_ring(IndexList {
+                triangles,
+                ..source
+            })
+            .unwrap();
+        let mut encoder = gpu.0.create_command_encoder(&Default::default());
+        weld.encode(&mut encoder);
+        clean.encode(&mut encoder);
+        ring.encode(&mut encoder);
+        let [report] = read(&gpu, encoder, [ring.reports()]);
+        let report = EdgeReport::from_bytes(&report).unwrap();
+        assert!(report.is_closed(), "{report:?}");
+        assert_eq!(report.edges, vertices / 2);
     }
 
     #[test]

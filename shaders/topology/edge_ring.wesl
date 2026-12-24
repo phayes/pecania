@@ -72,15 +72,15 @@ public struct EdgeStep {
 public alias Triangles = ptr<storage, array<u32>, read>;
 public alias EdgeRing = ptr<storage, array<u32>, read>;
 
-alias Words = ptr<storage, array<atomic<u32>>, read_write>;
+private alias Words = ptr<storage, array<atomic<u32>>, read_write>;
 
 // Report word for the smallest failure code. Encode face f as 2*f for a bad index or 2*f+1 for a
 // lookup failure.
-const FIRST_BAD = 7u;
+private const FIRST_BAD = 7u;
 // The high bit marks the first corner in a chain. The remaining bits identify its table slot.
-const CHAIN_START = 0x80000000u;
+private const CHAIN_START = 0x80000000u;
 // Number of nearby slots to try before hashing both endpoints.
-const NEARBY = 8u;
+private const NEARBY = 8u;
 
 /// Returns the next corner index in this triangle, wrapping from the third corner to the first.
 public fn next_in_face(corner: u32) -> u32 {
@@ -106,7 +106,7 @@ public fn edge_across(triangles: Triangles, ring: EdgeRing, corner: u32) -> u32 
 }
 
 // Sort the endpoints so both directions identify the same edge.
-fn edge_key(triangles: Triangles, corner: u32) -> vec2u {
+private fn edge_key(triangles: Triangles, corner: u32) -> vec2u {
     let a = (*triangles)[corner];
     let b = (*triangles)[next_in_face(corner)];
     return vec2u(min(a, b), max(a, b));
@@ -114,22 +114,28 @@ fn edge_key(triangles: Triangles, corner: u32) -> vec2u {
 
 // Find or reserve a slot for this edge. The first corner to claim it stays there as the lookup
 // key. Return INVALID if the search limit is reached.
-fn claim_edge(triangles: Triangles, table: Words, slots: u32, vertices: u32, corner: u32) -> u32 {
+private fn claim_edge(triangles: Triangles, table: Words, slots: u32, vertices: u32,
+        corner: u32) -> u32 {
     let key = edge_key(triangles, corner);
-    // Group edges by their smaller endpoint until nearby slots fill up.
-    var slot = (key.x * max(slots / vertices, 1u)) % slots;
+    // Start near other edges with the same lower vertex index. If the mesh uses a narrow range of
+    // indices, nearby slots can fill up. Hash both endpoints to search farther away.
+    let home = (key.x * max(slots / vertices, 1u)) % slots;
+    let hash = hash_combine(key.x, key.y);
+    // All corners of one edge must find the same slot. Advance only when a different edge owns the
+    // current slot.
+    var probe = 0u;
     for (var attempt = 0u; attempt < 256u; attempt++) {
-        if attempt == NEARBY { slot = hash_combine(key.x, key.y) % slots; }
+        let slot = select(hash_combine(hash, probe), home + probe, probe < NEARBY) % slots;
         var owner = atomicLoad(&(*table)[slot]);
         if owner == INVALID {
             let claim = atomicCompareExchangeWeak(&(*table)[slot], INVALID, corner);
             if claim.exchanged { return slot; }
-            // A weak exchange can fail even when the slot is empty. Retry before moving on.
+            // A weak exchange can fail on an empty slot. Try that slot again.
             if claim.old_value == INVALID { continue; }
             owner = claim.old_value;
         }
         if all(edge_key(triangles, owner) == key) { return slot; }
-        slot = select(slot + 1u, 0u, slot + 1u == slots);
+        probe++;
     }
     return INVALID;
 }
@@ -230,7 +236,7 @@ public fn edge_ring_step(step: EdgeStep, triangles: Triangles, table: Words, tai
 
 // Link the first corner to the last. Only the first corner contributes to the counts of all
 // edges, borders, consistent pairs and flipped pairs, in that order.
-fn close_ring(triangles: Triangles, tails: Words, ring: ptr<storage, array<u32>, read_write>,
+private fn close_ring(triangles: Triangles, tails: Words, ring: ptr<storage, array<u32>, read_write>,
         corner: u32) -> vec4u {
     let link = (*ring)[corner];
     if (link & CHAIN_START) == 0u { return vec4u(); }

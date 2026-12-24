@@ -80,34 +80,34 @@ public struct CleanStep {
     remapped: u32,
 }
 
-alias Input = ptr<storage, array<u32>, read>;
-alias Table = ptr<storage, array<atomic<u32>>, read_write>;
+private alias Input = ptr<storage, array<u32>, read>;
+private alias Table = ptr<storage, array<atomic<u32>>, read_write>;
 
 // Scratch failure sorts below INVALID but above any face error, so face errors take priority.
-const NO_SCRATCH = 0xfffffffeu;
+private const NO_SCRATCH = 0xfffffffeu;
 // Lowest error in the report, 2*face for a bad index or 2*face+1 for a failed lookup.
-const FIRST_BAD = 5u;
+private const FIRST_BAD = 5u;
 
 // Read the three consecutive vertex indices in the input row.
-fn input_face(triangles: Input, face: u32) -> vec3u {
+private fn input_face(triangles: Input, face: u32) -> vec3u {
     return vec3u((*triangles)[3u * face], (*triangles)[3u * face + 1u], (*triangles)[3u * face + 2u]);
 }
 
 // Read the original indices or their replacements. Check all input indices against
 // `step.vertices` before indexing `remap`.
-fn welded_face(step: CleanStep, triangles: Input, remap: Input, face: u32) -> vec3u {
+private fn welded_face(step: CleanStep, triangles: Input, remap: Input, face: u32) -> vec3u {
     let v = input_face(triangles, face);
     if step.remapped == 0u { return v; }
     return vec3u((*remap)[v.x], (*remap)[v.y], (*remap)[v.z]);
 }
 
 // A face collapses if any two of its indices match.
-fn is_collapsed(v: vec3u) -> bool {
+private fn is_collapsed(v: vec3u) -> bool {
     return any(v == v.yzx);
 }
 
 // Give matching faces the same key regardless of which corner comes first.
-fn face_key(v: vec3u, repeats: u32) -> vec3u {
+private fn face_key(v: vec3u, repeats: u32) -> vec3u {
     // Rotate to the smallest index without changing winding. Sort the other two only if winding
     // is irrelevant.
     var key = v;
@@ -119,7 +119,8 @@ fn face_key(v: vec3u, repeats: u32) -> vec3u {
 
 // Find or claim a slot for this key. Matching faces leave the lowest row index in the slot.
 // Return INVALID after 256 unsuccessful attempts.
-fn claim_slot(step: CleanStep, triangles: Input, remap: Input, face: u32, table: Table) -> u32 {
+private fn claim_slot(step: CleanStep, triangles: Input, remap: Input, face: u32,
+        table: Table) -> u32 {
     let key = face_key(welded_face(step, triangles, remap, face), step.repeats);
     let slots = 2u * step.compact.count;
     var slot = hash_combine(hash_combine(key.x, key.y), key.z) % slots;

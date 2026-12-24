@@ -205,6 +205,12 @@ impl DevicePass {
             return;
         }
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+        self.record(&mut pass);
+    }
+
+    /// Appends all dispatches to an open compute pass. Call again with another plan to run both in
+    /// sequence.
+    pub(super) fn record(&self, pass: &mut wgpu::ComputePass<'_>) {
         pass.set_pipeline(&self.pipeline);
         for step in &self.steps {
             pass.set_bind_group(0, &self.bindings, &[step.parameter_offset]);

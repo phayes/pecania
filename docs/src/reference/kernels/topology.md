@@ -10,8 +10,9 @@ For labels on a validated mesh, choose `connected_components` for
 vertices, `boundary_loops` for boundary links or `face_regions` for faces
 separated by marked edges.
 
-`edge_ring`, `face_components` and `vertex_corners` instead process one index list of any
-size with many workgroups. `Runtime::edge_ring` and `Runtime::vertex_corners` run them.
+`edge_ring`, `face_components`, `vertex_corners` and `vertex_fans` instead process one index
+list of any size with many workgroups. `Runtime::edge_ring`, `EdgeRingPass::components`,
+`Runtime::vertex_corners` and `Runtime::vertex_fans` run them.
 
 ## Modules
 
@@ -25,3 +26,4 @@ size with many workgroups. `Runtime::edge_ring` and `Runtime::vertex_corners` ru
 | [`edge_ring`](topology/edge_ring.md) | Build a ring of triangle corners for each shared or border edge. |
 | [`face_components`](topology/face_components.md) | Label faces connected by shared edges. |
 | [`vertex_corners`](topology/vertex_corners.md) | Find the range of sorted corners for each vertex. |
+| [`vertex_fans`](topology/vertex_fans.md) | Build a list of neighbor pairs for each vertex. |

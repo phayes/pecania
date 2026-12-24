@@ -45,6 +45,7 @@ reports!(
     crate::workgroup::CornerReport,
     crate::workgroup::EdgeReport,
     crate::workgroup::PieceReport,
+    crate::workgroup::VertexFieldReport,
     crate::workgroup::MeshletReport,
     crate::workgroup::DecodeStatus,
     crate::workgroup::FieldReport,

@@ -11,8 +11,9 @@ size. They accept any list, so you don't need to build a mesh first.
 | `Runtime::edge_ring` | Which faces share each edge? Is the surface closed? |
 | `EdgeRingPass::components` | Which loose piece is each face in? |
 | `Runtime::vertex_corners` | Which faces meet at each vertex? |
+| `Runtime::vertex_fans` | What are each vertex's normal, smoothed position and curvature? |
 
-All four compare vertices by number. If one position can have several vertices, as along a
+They all compare vertices by number. If one position can have several vertices, as along a
 texture seam, [weld](welding.md) them first and give the weld's `remap` to the cleanup.
 Otherwise the two sides of the seam count as separate surfaces.
 
@@ -39,7 +40,41 @@ pieces.encode(&mut encoder);
 
 Every pass has a `prepare_readback` method for its report. Before you use the results, check
 that the weld's `status` is `Welded` and every other one is `Ready`. If one pass fails, a
-later one can still report `Ready` for the empty list it received, so check them all.
+later one can still report `Ready`, so check them all.
+
+## Compute normals, smoothing and curvature
+
+`Runtime::vertex_fans` lists the neighbors of every vertex. Encode it once, and again only if
+the triangles change. The passes made from it are cheap, so you can run them each time the
+mesh moves.
+
+```rust
+use pecania::workgroup::gpu::FanSmoothing;
+
+let fans = runtime.vertex_fans(IndexList { triangles: clean.triangles(), ..list })?;
+let smooth = fans.smooth(weld.unique(), FanSmoothing::taubin(10))?;
+let normals = fans.normals(smooth.values())?;
+let curvature = fans.curvature(smooth.values())?;
+
+fans.encode(&mut encoder);
+smooth.encode(&mut encoder);
+normals.encode(&mut encoder);
+curvature.encode(&mut encoder);
+```
+
+**Normals** point away from the surface at each vertex. Larger faces count more.
+
+**Smoothing** moves each vertex toward the average of its neighbors. `laplacian` is the plain
+form and shrinks the mesh a little each round. `taubin` follows each round with
+one that moves the vertices back out, so the mesh keeps most of its size. Vertices on a border never move, and `lock` holds any others that
+you choose.
+
+**Curvature** gives the same rows as `GpuBatch::curvature`. A vertex is `Undefined` if one of
+its faces is too thin to measure or one of its edges has three or more faces.
+
+After a weld, each result has one row per welded vertex. To look up the row for original
+vertex `v`, use `remap[v]`. The fans already contain an edge ring and corner lists, so use
+`fans.edges()` and `fans.corners()` if you need those as well.
 
 ## What the results mean
 
@@ -76,6 +111,10 @@ including, `first[v + 1]` of `corners`.
 - The searches stop after a fixed number of attempts, so that no list can hang the GPU. A
   pass that gets there reports `SearchLimit` instead of a wrong result. No list in our
   tests does, including strips of 262,144 faces and 90,000 faces on one edge.
+- One vertex can have up to 1,048,576 faces when you compute normals, smoothing or curvature.
+  Otherwise the report says `TooManyFaces`.
+- Curvature adds up all the faces around a vertex. If two parts of a surface touch only at that
+  vertex, the result mixes both.
 - The passes always use the whole GPU, one list at a time. For many small meshes, build
   them as one [batch](host.md) instead.
 - Edges are counted and labeled but not repaired. Nothing here changes winding or splits

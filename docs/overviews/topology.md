@@ -30,11 +30,12 @@ triangles cross in space, see [spatial](spatial.md).
 - edge_ring
 - face_components
 - vertex_corners
+- vertex_fans
 
 ## Connect the faces of an index list
 
-`edge_ring`, `face_components` and `vertex_corners` work on a plain list of triangle
-indices and share one large list between all workgroups. The list can have any fault,
+`edge_ring`, `face_components`, `vertex_corners` and `vertex_fans` work on a plain list of
+triangle indices and share one large list between all workgroups. The list can have any fault,
 such as three faces on one edge. See the
 [guide](https://github.com/phayes/pecania/blob/master/docs/index_lists.md) for the Rust calls.
 

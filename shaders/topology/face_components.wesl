@@ -58,17 +58,17 @@ public struct PieceStep {
     padding: vec2u,
 }
 
-alias Parents = ptr<storage, array<atomic<u32>>, read_write>;
+private alias Parents = ptr<storage, array<atomic<u32>>, read_write>;
 
 // One join shares this search budget across both faces and all retries.
-const MAX_STEPS = 65536u;
+private const MAX_STEPS = 65536u;
 // Follow at most 256 links per dispatch. Three rounds of shortening and one final climb cover
 // paths up to 256^4 links long.
-const CLIMB = 256u;
+private const CLIMB = 256u;
 
 // Find the current root, the smallest face index in the piece, or return INVALID when the budget
 // runs out. Skip a generation on each step and save the shortcut for later searches.
-fn find_root(parents: Parents, face: u32, budget: ptr<function, u32>) -> u32 {
+private fn find_root(parents: Parents, face: u32, budget: ptr<function, u32>) -> u32 {
     var at = face;
     while *budget > 0u {
         *budget -= 1u;
@@ -82,7 +82,7 @@ fn find_root(parents: Parents, face: u32, budget: ptr<function, u32>) -> u32 {
 }
 
 // Follow parent links until reaching the root or taking CLIMB steps.
-fn climb(parents: Parents, face: u32) -> u32 {
+private fn climb(parents: Parents, face: u32) -> u32 {
     var at = face;
     for (var i = 0u; i < CLIMB; i++) {
         let parent = atomicLoad(&(*parents)[at]);
@@ -93,7 +93,7 @@ fn climb(parents: Parents, face: u32) -> u32 {
 }
 
 // Merge the two pieces. Return false if the searches exhaust their shared budget.
-fn join_faces(parents: Parents, a: u32, b: u32) -> bool {
+private fn join_faces(parents: Parents, a: u32, b: u32) -> bool {
     var x = a;
     var y = b;
     var budget = MAX_STEPS;
