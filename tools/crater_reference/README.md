@@ -23,6 +23,7 @@ cargo run --release -- search 100000 10
 | `boolean <corpus> <rounds>` | Time to subtract a teapot from a bunny |
 | `batch <corpus> <jobs> <rounds>` | Time for many such subtractions, first by Pecania alone and then in turn with Crater. Above 256 jobs, use a multiple of 256. Needs about 2.5 GB of GPU memory. |
 | `batches <corpus> <jobs> <rounds>` | Time for the same subtractions in groups of 16 to 512, with new and recycled result buffers. Needs up to 14 GB of GPU memory. |
+| `occupancy <corpus> <rounds>` | Time for 1 to 256 copies of the same subtraction at once, which shows how many the GPU can run at a time |
 
 A mesh is a number, which generates a bumpy torus with about that many triangles, or the
 path of a closed triangle mesh in OFF format. Put `uneven` before the number, as in

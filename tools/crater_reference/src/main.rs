@@ -19,6 +19,7 @@ crater_reference <command>
   boolean <corpus> <rounds>       time bunny minus teapot
   batch <corpus> <jobs> <rounds>  time many Booleans at once
   batches <corpus> <jobs> <rounds> time them in groups of different sizes
+  occupancy <corpus> <rounds>     time copies of one Boolean, to see how many fit
 A mesh is a triangle count for a generated torus, or the path of an OFF file.
 Write uneven100000 for a torus that is bumpy on one side only.
 A corpus is the folder that holds bunny.off and teapot.off.";
@@ -82,6 +83,7 @@ fn main() {
         ["boolean", corpus, rounds] => boolean::single(corpus, number(rounds)),
         ["batch", corpus, jobs, rounds] => boolean::batch(corpus, number(jobs), number(rounds)),
         ["batches", corpus, jobs, rounds] => boolean::batches(corpus, number(jobs), number(rounds)),
+        ["occupancy", corpus, rounds] => boolean::occupancy(corpus, number(rounds)),
         _ => {
             eprintln!("{USAGE}");
             std::process::exit(1);

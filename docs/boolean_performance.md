@@ -203,6 +203,23 @@ batches to stay busy, so measure on your own.
 These times come from the [Crater reference](../tools/crater_reference/README.md) and
 its `batches` command. Each job subtracts a teapot at a different position.
 
+To see how full the GPU is, its `occupancy` command runs copies of a single job.
+This M1 Max has 24 GPU cores:
+
+| Jobs per submission | Time per submission | Time per job |
+|---:|---:|---:|
+| 1 | 3.8 ms | 3.76 ms |
+| 4 | 4.1 ms | 1.02 ms |
+| 8 | 7.9 ms | 0.99 ms |
+| 32 | 7.9 ms | 0.25 ms |
+| 64 | 12.5 ms | 0.20 ms |
+| 128 | 24.7 ms | 0.19 ms |
+| 256 | 45.5 ms | 0.18 ms |
+
+If every core ran one job at a time at full speed, a job would take 3.76 / 24 = 0.16 ms.
+Batches of 256 come within 14% of that. From 8 to 32 jobs the time does not change, so
+smaller batches leave cores idle.
+
 ### Batch throughput
 
 The measurements below used at most 16 jobs per submission, which is too few to

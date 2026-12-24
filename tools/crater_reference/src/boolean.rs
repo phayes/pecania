@@ -260,9 +260,21 @@ impl<'a> Stream<'a> {
     /// Prepares cuts for teapots 1 through `count`. Panics unless `group`
     /// is positive and divides `count` evenly.
     fn new(gpu: &'a Gpu, solid: &PreparedSolid, count: usize, group: usize) -> Self {
+        let teapots: Vec<_> = (1..=count as u32).collect();
+        Self::with_teapots(gpu, solid, &teapots, group)
+    }
+
+    /// Prepares one independent cut in the bunny for each teapot index.
+    /// Repeat an index to benchmark the same cut more than once.
+    ///
+    /// Panics if the list is empty, `group` is zero or doesn't divide the
+    /// number of cuts evenly, or the GPU can't prepare the cuts.
+    fn with_teapots(gpu: &'a Gpu, solid: &PreparedSolid, teapots: &[u32], group: usize) -> Self {
+        let count = teapots.len();
         assert!(count.is_multiple_of(group), "groups must be equal");
-        let jobs: Vec<_> = (1..=count as u32)
-            .map(|teapot| PairJob::new(0, teapot, 1, 1).words())
+        let jobs: Vec<_> = teapots
+            .iter()
+            .map(|&teapot| PairJob::new(0, teapot, 1, 1).words())
             .collect();
         let current = gpu.buffer(&jobs[..group]);
         let plan = solid.intersections(&current, group as u32, CANDIDATES);
@@ -307,6 +319,41 @@ impl<'a> Stream<'a> {
                 self.workspace.recycle(result);
             }
         }
+    }
+}
+
+/// Prints the median time per group and the average time per cut within
+/// that group, in milliseconds. Each group repeats the same teapot cut
+/// in the bunny 1 to 256 times.
+///
+/// Look for where larger groups stop reducing the time per cut. This
+/// suggests the GPU is already doing as many cuts in parallel as it can.
+///
+/// Panics if `rounds` is zero or no teapot placement yields a usable cut.
+pub fn occupancy(corpus: &str, rounds: usize) {
+    const GROUPS: usize = 8;
+    let gpu = Gpu::new();
+    let shapes = usable(&gpu, corpus, 1);
+    let solid = solids(&gpu, &shapes);
+    println!("cuts  ms per group  ms per cut");
+    for group in [
+        1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 72, 96, 128, 192, 256,
+    ] {
+        let mut stream = Stream::with_teapots(&gpu, &solid, &vec![1; group * GROUPS], group);
+        let mut times: Vec<_> = (0..rounds + 2)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                stream.run(FACES, true);
+                start.elapsed().as_secs_f64() * 1e3 / GROUPS as f64
+            })
+            .skip(2)
+            .collect();
+        times.sort_by(f64::total_cmp);
+        let median = times[rounds / 2];
+        println!(
+            "{group:>4}  {median:>12.2}  {:>10.3}",
+            median / group as f64
+        );
     }
 }
 
