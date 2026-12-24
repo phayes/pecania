@@ -1,7 +1,7 @@
 //! Submission and readback helpers for operations that allow blocking.
 use std::{fmt::Display, time::Duration};
 
-/// How long to wait before asking whether the GPU is done.
+/// How long the readback thread sleeps between checks for GPU completion.
 const PAUSE: Duration = Duration::from_micros(200);
 
 /// Submits without waiting and returns the submission index or an error message.
@@ -39,13 +39,14 @@ pub(super) fn read<const N: usize>(
             _ = sender.send(result);
         });
     }
-    // Another thread may run the callbacks. Drop our sender so the receiver detects
-    // disconnection if the callbacks drop theirs without sending.
+    // Leave only the callbacks with senders. If a callback never sends its result,
+    // recv() will return an error once the last sender is gone.
     drop(sender);
     let failed = |error: &dyn Display| error.to_string();
-    // wgpu holds a lock while it waits. An app can't show a frame in a window during that time,
-    // so ask without waiting, again and again. Unlike `PollType::Poll`, this can't go on forever
-    // after the device is lost: wgpu panics then, as in its own waits.
+    // Presenting a frame needs the same lock that wgpu holds while waiting for the GPU.
+    // Check this submission with a zero timeout so other threads can present frames
+    // while this thread sleeps. If the device is lost, PollType::Wait panics.
+    // With PollType::Poll, the loop could run forever.
     let done = wgpu::PollType::Wait {
         submission_index: Some(submission),
         timeout: Some(Duration::ZERO),
@@ -57,7 +58,8 @@ pub(super) fn read<const N: usize>(
             Err(error) => return Err(failed(&error)),
         }
     }
-    // Another thread may still be running the callbacks.
+    // The GPU has finished copying, but another thread may still be running the
+    // callbacks. Wait for each buffer to be mapped before reading its contents.
     for _ in 0..N {
         let mapped = receiver.recv().map_err(|error| failed(&error))?;
         mapped.map_err(|error| failed(&error))?;

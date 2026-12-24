@@ -1,7 +1,12 @@
-//! Put nearby triangles together before splitting the mesh into chunks. Run phases 0
-//! through 2 to compute sort keys, sort by key, then run phase 3 to write the reordered
-//! triangles. Each phase is a separate pipeline selected by `PHASE`. Dispatch one
-//! workgroup for phase 1 and one per 1,024 triangles for each other phase.
+//! Reorders triangle indices so nearby triangles tend to fall in the same mesh chunk.
+//!
+//! Create a separate pipeline for each value of `PHASE`. Run phases 0, 1 and 2 in
+//! order to compute a sort key for each triangle. Sort the triangle IDs by increasing
+//! key and store them in `order`. Then run phase 3 to write the reordered vertex
+//! indices to `arranged`.
+//!
+//! Dispatch one workgroup for phase 1. For each other phase, dispatch one workgroup
+//! per 1,024 triangles, rounding up.
 import workgroup::context::{WORKGROUP_SIZE, WorkgroupContext};
 import nibe_gpu::collectives::reduce::reduce_min_max_vec3f;
 import nibe_gpu::spatial::morton::morton_code_3d;
@@ -26,7 +31,10 @@ struct Extent {
 @group(0) @binding(5) var<storage,read> order: array<u32>;
 @group(0) @binding(6) var<storage,read_write> arranged: array<u32>;
 
-/// Selects the work this pipeline does: `MEASURE`, `MERGE`, `KEYS` or `GATHER`.
+/// Selects the phase when you create the pipeline. Phase 0 (`MEASURE`) finds the
+/// bounds of the triangle centers in each group of 1,024 triangles. Phase 1
+/// (`MERGE`) combines those bounds for the whole mesh. Phase 2 (`KEYS`) computes
+/// sort keys from the centers. Phase 3 (`GATHER`) copies the indices in sorted order.
 @id(1000) override PHASE: u32 = MEASURE;
 
 const TILE = 1024u;
