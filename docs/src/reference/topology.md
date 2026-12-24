@@ -31,6 +31,16 @@ triangles cross in space, see [spatial](spatial.md).
 | [`edge_group`](topology/edge_group.md) | Group triangle corners by undirected edge. |
 | [`csr`](topology/csr.md) | Find the range and length of a row in a compressed adjacency list. |
 | [`groups`](topology/groups.md) | Merge connected rows into groups and update their labels. |
+| [`edge_ring`](topology/edge_ring.md) | Link all triangles that share an edge. |
+| [`face_components`](topology/face_components.md) | Label triangles connected by shared edges. |
+| [`vertex_corners`](topology/vertex_corners.md) | List the triangle corners that use each vertex. |
+
+## Connect the faces of an index list
+
+`edge_ring`, `face_components` and `vertex_corners` work on a plain list of triangle
+indices and share one large list between all workgroups. The list can have any fault,
+such as three faces on one edge. See the
+[guide](https://github.com/phayes/pecania/blob/master/docs/index_lists.md) for the Rust calls.
 
 ## Inspect a batch from Rust
 

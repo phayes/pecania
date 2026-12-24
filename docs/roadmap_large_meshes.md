@@ -19,13 +19,13 @@ passes first planned. See the [performance plan](roadmap_performance.md#6-weld-a
 
 ## Adjacency
 
-Build the relations between faces from an indexed triangle list, without building an editable mesh.
+**Done for faces.** [`Runtime::edge_ring`](index_lists.md) links the faces on each edge and
+counts border, paired, flipped and crowded edges. `Runtime::vertex_corners` lists the faces
+around each vertex. Both take an index list of any size, without building an editable mesh.
 
-1. Write three rows per face. The key columns are the smaller position index, the larger one and the direction of travel. The payload is the face and corner.
-2. Sort, then find runs of equal undirected edges.
-3. A run of one is a border edge. A run of two with opposite directions pairs two faces. Anything else goes to the [cleanup pass](roadmap_general_input.md).
-4. Count faces per position, scan and scatter to get the faces around each vertex as compressed rows.
-5. Emit the weighted pairs for the [partitioning driver](roadmap_graph_partitioning.md#what-callers-get).
+Still to do for partitioning:
+
+1. Emit the weighted pairs for the [partitioning driver](roadmap_graph_partitioning.md#what-callers-get).
    For patches, use faces joined by paired edges. For triangles or
    meshlets, sort and deduplicate (position, node) rows, then pair the
    distinct nodes at each position. Emit both directions for each pair.

@@ -29,6 +29,10 @@ mod weld;
 pub use field::{Extractor, FieldJob, FieldReport, FieldStatus, SampleGrid};
 pub use weld::{WeldBy, WeldReport, WeldStatus};
 mod flip;
+mod index_list;
+pub use index_list::{
+    CleanReport, CornerReport, EdgeReport, IndexListStatus, PieceReport, RepeatedFaces,
+};
 pub(crate) mod inspection;
 mod lod;
 mod meshlets;

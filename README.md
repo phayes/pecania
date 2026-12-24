@@ -65,7 +65,7 @@ Before relying on results, read about [strict arithmetic on Metal](docs/numerica
 ## Guides
 
 - [Calling conventions](docs/calling.md) and [workgroup parallelism](docs/workgroup_parallelism.md)
-- [Welding](docs/welding.md)
+- [Welding](docs/welding.md) and [cleaning and connecting index lists](docs/index_lists.md)
 - [Simplification](docs/surface_simplification.md)
 - [Meshlets and levels of detail](docs/meshlets.md)
 - [Mesh Booleans](docs/mesh_booleans.md)

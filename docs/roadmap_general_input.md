@@ -16,10 +16,10 @@ cannot open cracks.
 
 Each pass reads flat rows and writes flat rows. None needs an editable mesh.
 
-1. **Drop degenerate faces.** Mark faces that name a position twice and compact the rest.
-2. **Drop repeated faces.** Rotate each face so its smallest position comes first, sort and find runs. Keep the lowest face index of each run.
+1. **Drop degenerate faces. Done** in [`Runtime::clean_triangles`](index_lists.md).
+2. **Drop repeated faces. Done** in the same pass, with a hash table instead of a sort.
 3. **Separate mirrored faces.** A render mesh draws a two-sided surface as a face and its mirror image, the same three positions in the opposite winding. Keep both. Give the higher face index of each mirrored pair a layer bit and carry the bit in the edge rows, so a face is paired only with faces of its own layer. The two sides become two sheets. Without this rule a face and its mirror would pair on all three edges and form a closed piece that the validator refuses.
-4. **Cut irregular edges.** In the sorted edge rows of one layer, an edge with more than two faces, or with two faces travelling the same way, becomes a border for each of its faces.
+4. **Cut irregular edges.** `Runtime::edge_ring` already finds and counts them. In the sorted edge rows of one layer, an edge with more than two faces, or with two faces travelling the same way, becomes a border for each of its faces.
 5. **Leave winding alone.** The winding of a render mesh decides which side is drawn, so inconsistent neighbours are cut, never flipped. Flipping to a consistent orientation can be an option for callers with geometry only.
 6. **Split pinched vertices.** Connect corners across paired edges at each position. Use [Nibe's component labels](https://github.com/phayes/nibe/blob/db9e421b/shaders/graphs/components.wesl) to identify each fan by its smallest corner. Keep the original vertex for the fan with the smallest label. Count, scan and allocate one vertex for each other fan.
 7. **Write the maps.** For each output vertex, its position index and source vertex. For each output face, its source face. Flag every vertex and border edge that a cut created.

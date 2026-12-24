@@ -27,6 +27,16 @@ triangles cross in space, see [spatial](spatial.md).
 - edge_group
 - csr
 - groups
+- edge_ring
+- face_components
+- vertex_corners
+
+## Connect the faces of an index list
+
+`edge_ring`, `face_components` and `vertex_corners` work on a plain list of triangle
+indices and share one large list between all workgroups. The list can have any fault,
+such as three faces on one edge. See the
+[guide](https://github.com/phayes/pecania/blob/master/docs/index_lists.md) for the Rust calls.
 
 ## Inspect a batch from Rust
 

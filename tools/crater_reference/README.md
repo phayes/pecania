@@ -19,6 +19,8 @@ cargo run --release -- search 100000 10
 | `search <mesh> <rounds>` | Times for 262,144 nearest points and 262,144 rays |
 | `prepare <mesh> <rounds>` | Time to capture the mesh and build its search tree, alone and followed by 1,000 rays |
 | `weld <mesh> <rounds>` | Time to merge the vertices of separate triangles |
+| `clean <mesh> <rounds>` | Time to weld separate triangles and remove the collapsed and repeated ones |
+| `links <mesh> <rounds>` | Time to find the faces that share each edge and to label loose pieces, with the triangles in order and shuffled |
 | `simplify <mesh> <jobs> <rounds>` | Time to reduce copies of a mesh to a quarter of its triangles, and the distance to the original |
 | `boolean <corpus> <rounds>` | Time to subtract a teapot from a bunny |
 | `batch <corpus> <jobs> <rounds>` | Time for many such subtractions, first by Pecania alone and then in turn with Crater. Above 256 jobs, use a multiple of 256. Needs about 2.5 GB of GPU memory. |

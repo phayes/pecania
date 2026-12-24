@@ -1,5 +1,6 @@
 //! Benchmark Pecania and Crater on shared inputs and measure how much work searches do.
 mod boolean;
+mod connect;
 mod gpu;
 mod meshes;
 mod search;
@@ -15,6 +16,8 @@ crater_reference <command>
   search <mesh> <rounds>          time nearest points and rays
   prepare <mesh> <rounds>         time building the search tree
   weld <mesh> <rounds>            time welding the mesh's separate triangles
+  clean <mesh> <rounds>           time welding, then removing bad and repeated faces
+  links <mesh> <rounds>           time finding shared edges and loose pieces
   simplify <mesh> <jobs> <rounds> time reducing copies to a quarter
   boolean <corpus> <rounds>       time bunny minus teapot
   batch <corpus> <jobs> <rounds>  time many Booleans at once
@@ -79,6 +82,8 @@ fn main() {
         ["search", mesh, rounds] => search::time(mesh, number(rounds)),
         ["prepare", mesh, rounds] => search::prepare(mesh, number(rounds)),
         ["weld", mesh, rounds] => surface::weld(mesh, number(rounds)),
+        ["clean", mesh, rounds] => connect::clean(mesh, number(rounds)),
+        ["links", mesh, rounds] => connect::links(mesh, number(rounds)),
         ["simplify", mesh, jobs, rounds] => surface::simplify(mesh, number(jobs), number(rounds)),
         ["boolean", corpus, rounds] => boolean::single(corpus, number(rounds)),
         ["batch", corpus, jobs, rounds] => boolean::batch(corpus, number(jobs), number(rounds)),

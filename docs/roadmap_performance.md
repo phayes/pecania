@@ -87,6 +87,28 @@ alternating order. The bunny has 900 triangles, in the order of its file. Search
 The machine was less strictly idle for the last single Boolean figure. Box overlaps have no timing
 yet.
 
+#### Cleaning and connecting index lists
+
+These [passes](index_lists.md) came after the steps above. The mesh has 1,000,000 triangles.
+Median milliseconds, measured in turn with Crater:
+
+| Task | Pecania | Crater GPU |
+|---|---:|---:|
+| Find the faces on each edge | 3.3 | **1.85** |
+| Find the faces on each edge, triangles shuffled | 5.6 | **3.0** |
+| Label loose pieces, edges already found | **2.0** | 2.5 |
+| Find edges, then label loose pieces | 5.3 | **2.5** |
+| Weld, then remove collapsed and repeated triangles | 7.0 | **4.7** |
+
+At 20,164 triangles the two are within about 0.1 ms, except for the weld and cleanup, where
+Pecania takes 1.0 ms and Crater 0.73.
+
+Finding edges first used a sort on both vertices and took 12 ms. A hash table took 5.7 ms.
+Trying slots near the lower vertex first brought it to 3.3 ms, because neighboring triangles
+then use nearby memory. Crater groups edges by vertex and sorts within each group. It checks
+the list on the CPU first and falls back to a full sort if one vertex has too many faces.
+Pecania's list can already be on the GPU, so it uses one method that works for any list.
+
 #### Many Booleans at once
 
 Each cut subtracts a teapot from a bunny. Pecania keeps every core of the GPU busy, and Crater

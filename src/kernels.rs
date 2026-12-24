@@ -37,7 +37,10 @@ kernels! {
     PublishProjection => surface::publish [mesh_read_only] publish, [R, R, R, R, W, W, O], row!(VertexReport), scratch(0, 0);
     Boundaries => topology::boundaries [mesh_read_only] boundaries, [R, W, W, O], row!(BoundaryReport), scratch(16, 1);
     Components => topology::components [mesh_read_only] components, [R, W, W, O], row!(ComponentReport), scratch(16, 1);
-    Regions => topology::regions [mesh_read_only] regions, [R, R, W, W, O], row!(RegionReport), scratch(16, 1);
+    EdgeRing => topology::edge_ring [] edge_ring, [R, W, W, W, W], Device(16), scratch(0, 4);
+    VertexCorners => topology::vertex_corners [] vertex_corners, [R, R, W, W], Device(16), scratch(0, 0);
+    FaceComponents => topology::face_components [] face_components, [R, R, R, W, W, W, W, W], Device(64), scratch(0, 1);
+    Regions => topology::regions[mesh_read_only] regions, [R, R, W, W, O], row!(RegionReport), scratch(16, 1);
     Curvature => surface::curvature [mesh_read_only] curvature, [R, R, R, R, W, W, W, O], row!(CurvatureReport), scratch(0, 2);
 
     Begin => spatial::begin [] prepared_begin, [O], row!(PreparedReport), scratch(0, 0);
@@ -61,7 +64,8 @@ kernels! {
     ExtractDevice => field::extract_device [] prepared_extract_device, [R, R, W, W, W, W, W, O], row!(FieldReport), scratch(16, 1);
     Weld => mesh::weld [] weld, [R, R, W, W, W, W, O], row!(WeldReport), scratch(0, 1);
     WeldDevice => mesh::weld_device [] weld_device, [R, W, W, W, W, W, W], Device(64), scratch(0, 1);
-    Certify => boolean::certify [] prepared_certify, [W, R, R, R, R, O], row!(BooleanReport), scratch(0, 0);
+    CleanTriangles => mesh::clean [] clean_triangles, [R, R, W, W, W, W, W, W], Device(64), scratch(0, 4);
+    Certify => boolean::certify[] prepared_certify, [W, R, R, R, R, O], row!(BooleanReport), scratch(0, 0);
     PublishIndexed => mesh::publish_indexed [mesh_read_only] publish_indexed, [R, R, R, R, R, R, O], row!(VertexReport), scratch(0, 0);
     XorCaptures => boolean::xor_captures [] prepared_xor_captures, [O], row!(PreparedReport), scratch(0, 0);
     XorChecks => boolean::xor_checks [] prepared_xor_checks, [O], row!(SolidReport), scratch(0, 0);

@@ -22,6 +22,7 @@ vertex to the next.
 | [`query`](mesh/query.md) | Find neighbouring faces, walk around a vertex or follow a boundary. |
 | [`summary`](mesh/summary.md) | The usual choice for vertex, edge and face counts and the mesh revision. |
 | [`weld`](mesh/weld.md) | Merge matching vertices in order of first appearance and map each input to its new index. |
+| [`clean`](mesh/clean.md) | Remove triangles that repeat a vertex and optionally discard duplicate faces. |
 | [`draw`](mesh/draw.md) | Write triangle indices and return arguments for an indirect indexed draw. |
 | [`layout`](mesh/layout.md) | Read and write the connections between vertices, edges and faces. |
 | [`positions`](mesh/positions.md) | Track changes to vertex positions and check whether normals are up to date. |

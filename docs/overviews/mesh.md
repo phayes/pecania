@@ -18,6 +18,7 @@ vertex to the next.
 - query
 - summary
 - weld
+- clean
 - draw
 - layout
 - positions

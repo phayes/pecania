@@ -1,0 +1,82 @@
+# Clean and connect an index list
+
+An index list has three vertex numbers per triangle. It is how most models arrive, and it
+often has faults: repeated triangles, triangles squashed to a line, edges with three
+triangles, or loose parts. The passes here find and remove those faults for a list of any
+size. They accept any list, so you don't need to build a mesh first.
+
+| Rust | Answers |
+| --- | --- |
+| `Runtime::clean_triangles` | Which faces are left without the collapsed and repeated ones? |
+| `Runtime::edge_ring` | Which faces share each edge? Is the surface closed? |
+| `EdgeRingPass::components` | Which loose piece is each face in? |
+| `Runtime::vertex_corners` | Which faces meet at each vertex? |
+
+All four compare vertices by number. If one position can have several vertices, as along a
+texture seam, [weld](welding.md) them first and give the weld's `remap` to the cleanup.
+Otherwise the two sides of the seam count as separate surfaces.
+
+## Run the passes
+
+Each pass can use the buffers of the one before in the same submission. You don't need to
+read back how many faces are left, because the cleanup fills the rest of the list with
+rows that the other passes skip.
+
+```rust
+use pecania::workgroup::{RepeatedFaces, WeldBy, gpu::IndexList};
+
+let weld = runtime.weld(&positions, vertices, WeldBy::Position)?;
+let list = IndexList { triangles: &triangles, faces, vertices };
+let clean = runtime.clean_triangles(list, Some(weld.remap()), RepeatedFaces::SameWinding)?;
+let ring = runtime.edge_ring(IndexList { triangles: clean.triangles(), ..list })?;
+let pieces = ring.components()?;
+
+weld.encode(&mut encoder);
+clean.encode(&mut encoder);
+ring.encode(&mut encoder);
+pieces.encode(&mut encoder);
+```
+
+Every pass has a `prepare_readback` method for its report. Before you use the results, check
+that the weld's `status` is `Welded` and every other one is `Ready`. If one pass fails, a
+later one can still report `Ready` for the empty list it received, so check them all.
+
+## What the results mean
+
+**Cleaned list.** The remaining faces keep their order and corners. `source` gives the
+original row of each, so you can carry over materials or other values. A thin triangle with
+three different vertices stays, even if its area is zero. `SameWinding` keeps both sides of
+a two-sided surface, and `AnyWinding` keeps only the first.
+
+**Edge ring.** Corner `c` belongs to face `c / 3` and stands for the edge that starts there.
+`ring[c]` is the next corner on the same edge. Following it visits every face on the edge
+and returns to the start, and a border edge gives itself. The report counts four kinds of
+edges:
+
+| Count | Faces on the edge |
+| --- | --- |
+| `borders` | One |
+| `pairs` | Two with matching winding, so one lists the edge's vertices in the opposite order to the other |
+| `flipped` | Two with opposite winding, so both list them in the same order |
+| `crowded` | Three or more. Their order in the ring can change between runs. |
+
+`EdgeReport::is_closed` tells you whether every edge is a pair, as on a solid object. In a
+shader, `topology::edge_ring::edge_across` gives the neighbor across an edge.
+
+**Pieces.** Faces that share an edge are in the same piece. Touching at a single vertex
+doesn't connect them. Pieces are numbered from zero in the order of their first faces.
+
+**Corners around a vertex.** The corners of vertex `v` are entries `first[v]` up to, but not
+including, `first[v + 1]` of `corners`.
+
+## Limits
+
+- The edge ring needs the most memory. Its largest buffer takes 24 bytes per face, which
+  allows 5.5 million faces with WebGPU's default limit of 128 MiB per buffer binding.
+- The searches stop after a fixed number of attempts, so that no list can hang the GPU. A
+  pass that gets there reports `SearchLimit` instead of a wrong result. No list in our
+  tests does, including strips of 262,144 faces and 90,000 faces on one edge.
+- The passes always use the whole GPU, one list at a time. For many small meshes, build
+  them as one [batch](host.md) instead.
+- Edges are counted and labeled but not repaired. Nothing here changes winding or splits
+  crowded edges.
