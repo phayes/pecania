@@ -15,8 +15,8 @@ use large_index::{LargeMesh, TreeBuffers, build_large_indexes};
 mod solid;
 use super::{
     BatchLayout, DEFAULT_LANES, Defaults, DevicePass, GpuBatch, Input, Kernel as Stage, Pipeline,
-    Positions, ReferenceSurface, ReportPass, ReportReadback, SetupError, params, require, storage,
-    storage_limit,
+    Positions, ReferenceSurface, ReportPass, ReportReadback, Runtime, SetupError, device::grid,
+    params, require, storage, storage_limit,
 };
 use crate::workgroup::{
     BoxJob, BoxReport, ContactReport, PointJob, PreparedReport, QueryHit, RayHit, RayJob,
@@ -286,6 +286,11 @@ const LARGE_FACES: u32 = 8192;
 /// A mesh must also reserve at least one eighth of the batch's triangle slots, rounded down.
 const LARGE_SHARE: u32 = 8;
 
+/// Sort only if at least one mesh reserves this many triangles in its index.
+const SORT_FACES: u32 = 400_000;
+/// Sort only if the batch contains at least this many point jobs.
+const SORT_POINTS: u32 = 32_768;
+
 /// Capabilities to prepare. Plain captures support point queries by scan.
 #[derive(Clone, Copy, Debug)]
 pub struct Preparation {
@@ -397,6 +402,8 @@ pub struct PreparedSurface {
     defaults: Arc<Defaults>,
     capture: ReferenceSurface,
     validation_lanes: u32,
+    /// Largest per-mesh index capacity in triangles, or zero without an index.
+    max_faces: u32,
     begin: ReportPass<PreparedReport>,
     gather: ReportPass<PreparedReport>,
     build: Vec<BuildPass>,
@@ -553,6 +560,7 @@ impl GpuBatch {
             defaults: defaults.clone(),
             capture,
             validation_lanes: width,
+            max_faces,
             begin,
             gather,
             build,
@@ -637,15 +645,25 @@ impl PreparedSurface {
             )
     }
 
-    /// One [PointJob] per input row. Use the index if requested at
-    /// preparation time. Bind a dummy job even for a zero-length pass.
-    /// Consume hits before the next capture or reuse of the hit buffer.
+    /// Finds the closest surface point for each [PointJob]. The pass writes
+    /// one [QueryHit] per job in input order. It uses the index if available
+    /// and scans the triangles otherwise.
+    ///
+    /// Supply at least `count` jobs, or one dummy job for an empty pass.
+    /// Read the hits before capturing again or reusing the hit buffer.
+    ///
+    /// The GPU sorts job indices by mesh and position on each encoding if
+    /// there are at least 32,768 jobs and at least one mesh in the batch has
+    /// index space for 400,000 triangles. This groups nearby searches without
+    /// moving your jobs. Sorting uses 8 extra bytes per job for keys and
+    /// indices, plus temporary storage.
     pub fn nearest(
         &self,
         jobs: &wgpu::Buffer,
         count: u32,
     ) -> Result<ReportPass<QueryHit>, SetupError> {
-        self.query(Stage::Nearest, jobs, count, !self.build.is_empty())
+        let sorted = self.max_faces >= SORT_FACES && count >= SORT_POINTS;
+        self.nearest_with(jobs, count, !self.build.is_empty(), sorted)
     }
 
     /// Compare with a full scan of the same snapshot.
@@ -654,7 +672,78 @@ impl PreparedSurface {
         jobs: &wgpu::Buffer,
         count: u32,
     ) -> Result<ReportPass<QueryHit>, SetupError> {
-        self.query(Stage::Nearest, jobs, count, false)
+        self.nearest_with(jobs, count, false, false)
+    }
+
+    // Enable sorting only for nonempty indexed searches. Both paths write
+    // each hit at the original job index.
+    fn nearest_with(
+        &self,
+        jobs: &wgpu::Buffer,
+        count: u32,
+        indexed: bool,
+        sorted: bool,
+    ) -> Result<ReportPass<QueryHit>, SetupError> {
+        // Check the job buffer before allocating storage for the search order.
+        let device = &self.defaults.device;
+        let bytes = u64::from(count.max(1)) * PointJob::BYTES as u64;
+        super::binding("point jobs", jobs, bytes, &device.limits())?;
+        let jobs = Input::bound("point jobs", jobs, bytes);
+
+        let words = if sorted { count } else { 1 };
+        let order = storage(device, "point order", 4 * u64::from(words));
+        let before = if sorted {
+            self.sort_points(jobs, count, &order)?.into()
+        } else {
+            Vec::new()
+        };
+
+        // Assign up to four jobs per lane on average. Lanes that finish early
+        // can take more jobs from the same workgroup.
+        let per_group = (count / 32_768).clamp(1, 4) * DEFAULT_LANES;
+        let mode = [u32::from(indexed), count, per_group, u32::from(sorted)];
+        let pass = Stage::Nearest.kernel(&self.defaults)?.bind_rows(
+            count,
+            u64::from(count.div_ceil(per_group)),
+            [
+                input("descriptors", self.descriptors()),
+                input("triangles", self.triangles()),
+                input("BVH nodes", self.nodes()),
+                jobs,
+                input("query parameters", &params(device, &mode)),
+                input("point order", &order),
+            ],
+            None,
+            None,
+        )?;
+        Ok(ReportPass { before, ..pass })
+    }
+
+    /// Builds two passes. The first computes a key per job. The second writes
+    /// the original job indices to `order` in ascending key order.
+    fn sort_points(
+        &self,
+        jobs: Input<'_>,
+        count: u32,
+        order: &wgpu::Buffer,
+    ) -> Result<[DevicePass; 2], SetupError> {
+        let device = &self.defaults.device;
+        let keys = storage(device, "point keys", 4 * u64::from(count));
+        let groups = grid(&device.limits(), DEFAULT_LANES, count);
+        let measure = DevicePass::from_records(
+            &self.defaults,
+            Stage::NearestKeys,
+            DEFAULT_LANES,
+            &[([count, 0, 0, 0], groups)],
+            [
+                input("descriptors", self.descriptors()),
+                input("BVH nodes", self.nodes()),
+                jobs,
+                input("point keys", &keys),
+            ],
+        )?;
+        let sort = Runtime(self.defaults.clone()).sort_indices(&keys, order, count)?;
+        Ok([measure, sort])
     }
 
     /// Closest two-sided hit for each [RayJob]. Uses the index when present.
@@ -663,7 +752,7 @@ impl PreparedSurface {
         jobs: &wgpu::Buffer,
         count: u32,
     ) -> Result<ReportPass<RayHit>, SetupError> {
-        self.query(Stage::Raycast, jobs, count, !self.build.is_empty())
+        self.raycast_with(jobs, count, !self.build.is_empty())
     }
 
     /// Run the same picking tests in original face order without a tree.
@@ -672,38 +761,26 @@ impl PreparedSurface {
         jobs: &wgpu::Buffer,
         count: u32,
     ) -> Result<ReportPass<RayHit>, SetupError> {
-        self.query(Stage::Raycast, jobs, count, false)
+        self.raycast_with(jobs, count, false)
     }
 
-    fn query<R: 'static>(
+    fn raycast_with(
         &self,
-        stage: Stage,
         jobs: &wgpu::Buffer,
         count: u32,
         indexed: bool,
-    ) -> Result<ReportPass<R>, SetupError> {
-        // Give small nearest-point batches one job per lane. For larger batches,
-        // lanes share extra jobs so early finishers can pick up another point.
-        let shared = (count / 32_768).clamp(1, 4);
-        let (name, stride, per_lane) = match stage {
-            Stage::Nearest => ("point jobs", PointJob::BYTES, shared),
-            Stage::Raycast => ("ray jobs", RayJob::BYTES, 1),
-            _ => unreachable!(),
-        };
-        let per_group = per_lane * DEFAULT_LANES;
-        let param = params(
-            &self.defaults.device,
-            &[u32::from(indexed), count, per_group],
-        );
-        stage.kernel(&self.defaults)?.bind_rows(
+    ) -> Result<ReportPass<RayHit>, SetupError> {
+        let mode = params(&self.defaults.device, &[u32::from(indexed), count]);
+        let bytes = u64::from(count.max(1)) * RayJob::BYTES as u64;
+        Stage::Raycast.kernel(&self.defaults)?.bind_rows(
             count,
-            u64::from(count.div_ceil(per_group)),
+            u64::from(count.div_ceil(DEFAULT_LANES)),
             [
                 input("descriptors", self.descriptors()),
                 input("triangles", self.triangles()),
                 input("BVH nodes", self.nodes()),
-                Input::bound(name, jobs, u64::from(count.max(1)) * stride as u64),
-                input("query parameters", &param),
+                Input::bound("ray jobs", jobs, bytes),
+                input("query parameters", &mode),
             ],
             None,
             None,
@@ -782,5 +859,191 @@ impl OverlapPass {
     /// at job index times capacity. No order is guaranteed.
     pub fn faces(&self) -> &wgpu::Buffer {
         &self.faces
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workgroup::{
+        Counts, QueryStatus,
+        gpu::testing::{Gpu, device, read, upload},
+    };
+
+    /// Records commands to index two meshes, a wavy sheet with two triangles
+    /// per grid square and a single triangle.
+    fn sheet_and_triangle(gpu: &Gpu, side: u32) -> (PreparedSurface, wgpu::CommandEncoder) {
+        let row = side + 1;
+        let quads = (0..side * side).map(|q| q % side + q / side * row);
+        let faces: Vec<_> = quads
+            .flat_map(|v| [[v, v + 1, v + row], [v + 1, v + row + 1, v + row]])
+            .chain([[0, 1, 2]])
+            .collect();
+        let points: Vec<_> = (0..row * row)
+            .map(|v| [v % row, v / row].map(|i| i as f32))
+            .map(|[x, y]| [x, y, (x * 0.7).sin() + (y * 0.3).cos(), 0.])
+            .chain([[0., 0., 0., 0.], [9., 0., 0., 0.], [0., 9., 0., 0.]])
+            .collect();
+        let sizes = [[row * row, 2 * side * side], [3, 1]];
+        let capacities = sizes.map(|[vertices, faces]| Counts {
+            vertices,
+            edges: vertices + faces,
+            faces,
+        });
+
+        let mut encoder = gpu.0.create_command_encoder(&Default::default());
+        let batch = GpuBatch::allocate_empty(&gpu.0, &mut encoder, &capacities).unwrap();
+        let builder = batch.scratch.defaults.builder().unwrap();
+        builder
+            .for_batch(&batch, &upload(gpu, &sizes), &upload(gpu, &faces))
+            .unwrap()
+            .encode(&mut encoder);
+        let positions = batch.positions(&upload(gpu, &points)).unwrap();
+        positions.mark_written(&mut encoder);
+        let options = Preparation::new(sizes[0][1]).with_index();
+        let surface = batch.prepare_surface(&positions, options).unwrap();
+        surface.encode(&mut encoder);
+        (surface, encoder)
+    }
+
+    /// Mixes queries for both meshes with stale epochs and missing mesh IDs.
+    fn scattered_jobs(count: usize, side: u32) -> Vec<PointJob> {
+        (0..count)
+            .map(|i| {
+                let place = |step: usize| (i * step % 4093) as f32 / 4093. * side as f32;
+                let mesh = match i {
+                    _ if i % 13 == 0 => 2,
+                    _ if i % 7 == 0 => 1,
+                    _ => 0,
+                };
+                let epoch = if i % 11 == 0 { 9 } else { 1 };
+                PointJob::new(mesh, epoch, [place(1237), place(2741), place(1) / 20.])
+            })
+            .collect()
+    }
+
+    fn upload_jobs(gpu: &Gpu, jobs: &[PointJob]) -> wgpu::Buffer {
+        upload(gpu, &jobs.iter().map(|job| job.words()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn sorting_points_visits_neighbors_together_and_every_job_once() {
+        let gpu = device();
+        let (surface, mut encoder) = sheet_and_triangle(&gpu, 40);
+        let jobs = scattered_jobs(20_003, 40);
+        let rows = upload_jobs(&gpu, &jobs);
+        let order = storage(&gpu.0, "order", 4 * jobs.len() as u64);
+        let passes = surface
+            .sort_points(input("jobs", &rows), jobs.len() as u32, &order)
+            .unwrap();
+        passes.iter().for_each(|pass| pass.encode(&mut encoder));
+        let [order] = read(&gpu, encoder, [&order]);
+        let order: Vec<usize> = order
+            .chunks(4)
+            .map(|word| u32::from_le_bytes(word.try_into().unwrap()) as usize)
+            .collect();
+
+        let mut seen = order.clone();
+        seen.sort_unstable();
+        assert!(seen.into_iter().eq(0..jobs.len()), "not a permutation");
+
+        // The sheet comes first, then the triangle. Rejected jobs share the last key.
+        let group = |i: usize| match jobs[i] {
+            job if job.mesh == 2 || job.epoch != 1 => 2,
+            job => job.mesh,
+        };
+        assert!(order.is_sorted_by_key(|&i| group(i)));
+
+        // Measure how far successive queries move across the sheet.
+        let travel = |order: &[usize]| -> f32 {
+            let sheet: Vec<_> = order.iter().filter(|&&i| group(i) == 0).collect();
+            let step = |pair: &[&usize]| {
+                let [a, b] = [pair[0], pair[1]].map(|&i| jobs[i].point);
+                (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt()
+            };
+            sheet.windows(2).map(step).sum()
+        };
+        let (before, after) = (travel(&(0..jobs.len()).collect::<Vec<_>>()), travel(&order));
+        assert!(after < before / 10., "{after} against {before}");
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn sorted_searches_report_hits_in_job_order() {
+        let gpu = device();
+        let (surface, mut encoder) = sheet_and_triangle(&gpu, 40);
+
+        // At 70,001 jobs, a full workgroup shares two jobs per lane on average.
+        for count in [1, 777, 70_001] {
+            let jobs = scattered_jobs(count, 40);
+            let rows = upload_jobs(&gpu, &jobs);
+            let count = count as u32;
+            let sorted = surface.nearest_with(&rows, count, true, true).unwrap();
+            let scan = surface.nearest_scan(&rows, count).unwrap();
+            sorted.encode(&mut encoder);
+            scan.encode(&mut encoder);
+            let next = gpu.0.create_command_encoder(&Default::default());
+            let submitted = std::mem::replace(&mut encoder, next);
+            let hits = read(&gpu, submitted, [sorted.reports(), scan.reports()]).map(|bytes| {
+                let rows = bytes.chunks(QueryHit::BYTES);
+                rows.map(|row| QueryHit::from_bytes(row).unwrap())
+                    .collect::<Vec<_>>()
+            });
+
+            // Ignore triangle and node counts when comparing the results.
+            let [sorted, scan] = hits;
+            for (i, (&hit, &scan)) in sorted.iter().zip(&scan).enumerate() {
+                let (tested, visits) = (scan.tested, scan.visits);
+                let hit = QueryHit {
+                    tested,
+                    visits,
+                    ..hit
+                };
+                assert_eq!(hit, scan, "point {i} of {count}: {:?}", jobs[i]);
+                let status = match i {
+                    _ if i % 13 == 0 => QueryStatus::Resource,
+                    _ if i % 11 == 0 => QueryStatus::Stale,
+                    _ => QueryStatus::Hit,
+                };
+                assert_eq!(scan.status, status, "point {i} of {count}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn only_large_batches_on_large_indexed_meshes_sort_their_points() {
+        // Keep the queue alive for the duration of the device checks.
+        let (device, _queue) = device();
+        let jobs = storage(&device, "jobs", u64::from(SORT_POINTS) * 32);
+        let sorts = |faces, points, indexed| {
+            let capacity = Counts {
+                vertices: 3,
+                edges: 3,
+                faces,
+            };
+            let small = Counts {
+                faces: 1,
+                ..capacity
+            };
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let batch =
+                GpuBatch::allocate_empty(&device, &mut encoder, &[small, capacity]).unwrap();
+            let values = storage(&device, "positions", 6 * 16);
+            let positions = batch.positions(&values).unwrap();
+            let mut options = Preparation::new(faces);
+            if indexed {
+                options = options.with_index();
+            }
+            let surface = batch.prepare_surface(&positions, options).unwrap();
+            let scan = surface.nearest_scan(&jobs, points).unwrap();
+            assert!(scan.before.is_empty());
+            !surface.nearest(&jobs, points).unwrap().before.is_empty()
+        };
+        assert!(sorts(SORT_FACES, SORT_POINTS, true));
+        assert!(!sorts(SORT_FACES - 1, SORT_POINTS, true));
+        assert!(!sorts(SORT_FACES, SORT_POINTS - 1, true));
+        assert!(!sorts(SORT_FACES, SORT_POINTS, false));
     }
 }

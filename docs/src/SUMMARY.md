@@ -145,6 +145,7 @@
     - [fit_device](reference/kernels/spatial/fit_device.md)
     - [gather](reference/kernels/spatial/gather.md)
     - [nearest](reference/kernels/spatial/nearest.md)
+    - [nearest_keys](reference/kernels/spatial/nearest_keys.md)
     - [overlaps](reference/kernels/spatial/overlaps.md)
     - [plan](reference/kernels/spatial/plan.md)
     - [plan_device](reference/kernels/spatial/plan_device.md)

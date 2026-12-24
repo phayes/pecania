@@ -24,10 +24,12 @@ and a nonzero capture epoch. For example, `PointJob::new(0, 1, [1., 2., 3.])`
 targets the first capture of mesh zero. Set `max_distance_squared` to
 restrict the search. A point exactly at the limit qualifies.
 
-**Put nearby points next to each other in the list** when you can. The GPU
-then reads the same parts of the tree together. In our benchmark, 262,144
-points sorted along a [Morton curve](https://en.wikipedia.org/wiki/Z-order_curve)
-took 20 to 40% less time than the same points in random order.
+**List the points in any order.** Searches run faster when nearby points go
+together, so `nearest` sorts them on the GPU for large jobs: at least 32,768
+points, in an indexed batch whose largest mesh has room for 400,000
+triangles or more. In our benchmark, 262,144 random points on a million triangles took
+101 ms instead of 143, including the sort. Results always follow the order
+of your list.
 
 ```rust
 use pecania::workgroup::gpu::Preparation;
@@ -282,8 +284,8 @@ that slot as well. Omit `.with_index()` for a scan-only snapshot.
 ### Binding and memory budget
 
 A nearest-point kernel binds descriptors, triangles, nodes, jobs and
-results. The Rust kernel adds a sixth binding for mode and job count.
-The custom picker uses that slot for features instead. The descriptor
+results. The Rust kernel adds two more, for its settings and the order in
+which to search. The custom picker binds features instead of both. The descriptor
 embeds the report so this path does not bind the original report array.
 Stage accelerated hits in a separate dispatch before [publishing a
 whole mesh](projection.md#project-a-whole-mesh-in-wesl).

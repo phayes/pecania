@@ -2,6 +2,7 @@
 //! A descriptor is local to one allocation. Keep each slot together
 //! with its triangle, feature and node buffers. See [prepared geometry](../../docs/prepared_geometry.md).
 import nibe_gpu::spatial::bvh::{Bvh, BvhNode, bvh_node_count};
+import nibe_gpu::spatial::morton::morton_code_3d;
 import nibe_gpu::geom::box::{Box_3d_f32, box_distance_squared_3d};
 import package::mesh::layout::{INVALID, MeshDesc, attribute_rows_fit};
 import package::mesh::positions::{VertexReport, positions_ready};
@@ -161,6 +162,34 @@ public struct NearestSearch {
     top: u32,
     waiting: array<u32,WAITING>,
     bounds: array<f32,WAITING>,
+}
+
+/// Returns a key for sorting nearest-point jobs by mesh and then by position.
+/// Searches for nearby points often read the same tree nodes. Supply an
+/// indexed surface and its matching nodes. Points outside the tree's box
+/// use the nearest point on the box for sorting only.
+///
+/// A missing mesh, mismatched epoch, empty tree or coordinate outside
+/// ±2^30 gives `0xffffffff`. Valid jobs can share this key. Keep every
+/// job and check its search result for errors.
+public fn nearest_key(surface: Prepared, nodes: Nodes, job: PointJob) -> u32 {
+    let meshes = arrayLength(surface);
+    if job.mesh >= meshes { return INVALID; }
+    let d = (*surface)[job.mesh];
+    if job.epoch != d.epoch || d.tree.count == 0u || !point_supported(job.point) { return INVALID; }
+
+    // With just one triangle, every search visits the same node.
+    var code = 0u;
+    if d.tree.count > 1u {
+        let root = (*nodes)[d.tree.offset];
+        code = morton_code_3d(job.point,min(root.left_low,root.right_low),
+                              max(root.left_high,root.right_high));
+    }
+
+    // The 30-bit position leaves two high bits for the mesh ID. Each extra
+    // mesh bit takes the place of one low bit of position detail.
+    let bits = max(2u,32u - countLeadingZeros(meshes - 1u));
+    return (job.mesh << (32u - bits)) | (code >> (bits - 2u));
 }
 
 /// Starts a new search in `s`, replacing any previous search. Use the current

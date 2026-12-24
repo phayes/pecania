@@ -10,7 +10,8 @@ of the batch's triangles uses `sort_device`, `plan_device` and `fit_device`
 instead, which spread the work over many workgroups.
 
 Use `PreparedSurface::nearest`, `raycast` or `overlaps` for independent
-queries. For signed distances, `PreparedGeometry::validate_solid` prepares
+queries. For large batches on large meshes, `nearest` first runs
+`nearest_keys` to group nearby points. For signed distances, `PreparedGeometry::validate_solid` prepares
 the contact and solid checks before `PreparedSolid::signed_distance`.
 `PreparedGeometry::pack_with` combines two snapshots for pair queries.
 
@@ -26,7 +27,8 @@ the contact and solid checks before `PreparedSolid::signed_distance`.
 | [`sort_device`](spatial/sort_device.md) | Sort a large mesh's triangle boxes so nearby triangles tend to be neighbors. |
 | [`plan_device`](spatial/plan_device.md) | Build the branches of a large mesh's search tree from sorted triangle boxes. |
 | [`fit_device`](spatial/fit_device.md) | Update the bounding boxes in a large mesh's search tree and mark it ready. |
-| [`nearest`](spatial/nearest.md) | Find the closest surface point for each job and write results in job order. |
+| [`nearest_keys`](spatial/nearest_keys.md) | Write one sort key per nearest-point job to group nearby searches by mesh. |
+| [`nearest`](spatial/nearest.md) | Find the closest surface point for each job and write `hits` in input order. |
 | [`raycast`](spatial/raycast.md) | Cast rays against a prepared surface, one lane per ray. |
 | [`overlaps`](spatial/overlaps.md) | Find faces whose bounding boxes overlap a query box. |
 | [`contacts`](spatial/contacts.md) | Check a prepared mesh for self-contact. |

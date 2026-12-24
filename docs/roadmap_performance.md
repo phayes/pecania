@@ -11,7 +11,8 @@ and faults of our own that the comparison exposed.
 [So far](#results-so-far), rays are 1.4 to 7.8 times as fast as at the start, nearest points
 1.6 to 3.6 times and large welds 15 times. Preparing 100,000 triangles or more is 7 to 8 times
 as fast, and simplifying them more than 10 times. Pecania now matches or beats Crater's GPU
-code on these searches and welds, except for nearest points on a million triangles.
+code on these searches and welds. Crater still finds nearest points faster on two million
+triangles, and for fewer than about 65,000 points on a large mesh.
 
 | Step | Change | Helps | Evidence |
 |---|---|---|---|
@@ -19,7 +20,7 @@ code on these searches and welds, except for nearest points on a million triangl
 | [2](#2-update-nibe) | Use Nibe's stack for ray and box searches | Rays, box overlaps | Done, measured on Metal |
 | [3](#3-sort-triangles-by-position) | Sort triangles by position before building the tree | Every search | Done, measured on Metal |
 | [4](#4-stop-rays-at-the-best-hit) | Skip boxes behind the best hit | Rays | Done, measured on Metal |
-| [5](#5-search-for-the-nearest-point-with-a-stack) | Search for the nearest point with a stack | Nearest point | Done, measured on Metal. Missed its goal for a million triangles |
+| [5](#5-search-for-the-nearest-point-with-a-stack) | Search for the nearest point with a stack | Nearest point | Done, measured on Metal |
 | [6](#6-weld-across-workgroups) | Weld with every workgroup | Large welds | Done, measured on Metal |
 | [7](#7-build-large-trees-across-workgroups) | Build one large tree with every workgroup | Preparing large meshes | Done, measured on Metal |
 | [8](#8-simplify-one-large-mesh-in-patches) | Simplify one large mesh in patches | Large simplifications | Done, measured on Metal |
@@ -69,7 +70,7 @@ alternating order. The bunny has 900 triangles, in the order of its file. Search
 | Nearest point, bunny | 44.8 | 16.8 | **12.6** | 17.7 |
 | Nearest point, 4,900 triangles | 30.2 | 26.2 | **19.0** | 26.5 |
 | Nearest point, 99,856 triangles | 102 | 63.7 | **44.8** | 80.0 |
-| Nearest point, 1,000,000 triangles | 365 | 170 | **152** | 115 |
+| Nearest point, 1,000,000 triangles, timed back to back | 365 | 170 | **101** | 104 |
 | First hit, bunny | 58.0 | 10.5 | **9.6** | 12.4 |
 | First hit, 4,900 triangles | 16.8 | 14.0 | **12.3** | 15.2 |
 | First hit, 99,856 triangles | 53.0 | 23.0 | **15.7** | 21.1 |
@@ -215,26 +216,60 @@ Parity rays use box overlaps and still see every crossing.
 ### 5. Search for the nearest point with a stack
 
 **Done on Metal**, with 25 to 30% less time up to 99,856 triangles. A million triangles
-take 152 ms, 11% less, and **miss the goal of 120 ms**. The search now lives in
-[`prepared.wesl`](../shaders/spatial/prepared.wesl). Three changes together made the difference:
+take 101 ms, which meets the goal of 120 ms. The search now lives in
+[`prepared.wesl`](../shaders/spatial/prepared.wesl). Four changes made the difference:
 
 - **A stack with distances**, as in Crater. It reads 56% fewer nodes. Alone it helped small meshes by about 20% and large ones not at all.
 - **Short walks.** GPU lanes run in groups, and a lane that reaches a triangle early waits for the others. Each lane now walks at most four nodes before testing a triangle.
 - **Lanes that take more work.** The slowest 1% of searches read over three times as many nodes as the average. In large batches, a lane that finishes starts another point.
+- **Points sorted by position**, for large batches on large meshes. Neighboring lanes then read the same parts of the tree.
 
-For a million triangles, most of the time now goes to reading memory:
+The first three saved only 11% on a million triangles, where most of the time goes to
+reading memory. We looked for the cause before sorting the points:
 
 - Storing triangles in tree order made no difference.
 - Skipping triangles by the distance to their plane made no difference.
-- Sorting the *points* by position saved 20 to 40%. Callers can [do this themselves](prepared_geometry.md#query-a-snapshot).
-- Crater's nodes and triangles take about 37 MB there, and ours 128 MB. A smaller layout is the next thing to try.
+- Crater's nodes and triangles take about 37 MB there, and ours 128 MB.
+
+Median milliseconds for 262,144 random points, back to back without CPU code in between,
+on 23 December 2026. The sort is included:
+
+| Triangles | Unsorted | Sorted | Crater GPU |
+|---:|---:|---:|---:|
+| 300,304 | 63.5 | 63.6 | 99.0 |
+| 399,424 | 75.0 | 70.6 | 90.8 |
+| 550,564 | 90.8 | 79.5 | 105 |
+| 749,956 | 114 | 89.6 | 97.0 |
+| 1,000,000 | 143 | **101** | 104 |
+| 1,999,396 | 246 | 151 | **123** |
+
+The sort itself costs so little that points already in order take the same time with or
+without it. It pays off from about 400,000 triangles and 32,768 points, so
+`PreparedSurface::nearest` sorts from there on. The gain grows with the batch, but
+Crater is faster for small ones. On a million triangles:
+
+| Points | Unsorted | Sorted | Crater GPU |
+|---:|---:|---:|---:|
+| 8,192 | 9.5 | 10.3 | **3.7** |
+| 16,384 | 16.5 | 14.9 | **6.9** |
+| 32,768 | 26.4 | 21.1 | **13.2** |
+| 65,536 | 43.0 | 35.0 | **27.6** |
+| 262,144 | 143 | **101** | 104 |
+| 1,048,576 | 529 | **328** | 408 |
+
+Above 131,072 triangles, Crater puts 32 lanes on each point. **We tried the same and
+dropped it.** The lanes shared a list of boxes and the best distance so far. The best of
+seven versions took 175 ms on a million triangles and 139 ms on 300,304, slower than one lane
+per point. It read about 1.7 times as many nodes, and the lanes kept waiting for each other.
 
 Nibe's [Metal endpoint fault](https://github.com/phayes/nibe/blob/db9e421b/docs/known_issues.md#metal-bvh-endpoint-hits)
 still occurs in Nibe's own search. Pecania no longer uses that code, and a test covers a
 limit exactly equal to the distance.
 
-Still to try: start from the last result, for points that move a little between calls.
-`PointJob` already takes a limit, so this needs only a retry when nothing is found.
+Still to try:
+
+- Find out why small batches on a large mesh are slow.
+- Start from the last result, for points that move a little between calls. `PointJob` already takes a limit, so this needs only a retry when nothing is found.
 
 ### 6. Weld across workgroups
 

@@ -204,6 +204,21 @@ public fn feature_mask(hit: QueryHit) -> u32
 Return a three-bit mask of participating corners. One bit identifies
 a vertex, two an edge, three the face interior. Zero means no hit.
 
+### `nearest_key`
+
+```wesl
+public fn nearest_key(surface: Prepared, nodes: Nodes, job: PointJob) -> u32
+```
+
+Returns a key for sorting nearest-point jobs by mesh and then by position.
+Searches for nearby points often read the same tree nodes. Supply an
+indexed surface and its matching nodes. Points outside the tree's box
+use the nearest point on the box for sorting only.
+
+A missing mesh, mismatched epoch, empty tree or coordinate outside
+±2^30 gives `0xffffffff`. Valid jobs can share this key. Keep every
+job and check its search result for errors.
+
 ### `nearest_start`
 
 ```wesl

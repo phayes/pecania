@@ -678,6 +678,7 @@ impl Pipeline {
             entries: &entries,
         });
         Ok(ReportPass {
+            before: Vec::new(),
             device: self.device.clone(),
             pipeline: self.pipeline.clone(),
             bindings,
@@ -803,6 +804,8 @@ pub type SummaryPass = ReportPass<SummaryReport>;
 #[must_use = "call encode on the prepared pass to record the GPU operation"]
 #[derive(Debug)]
 pub struct ReportPass<R> {
+    /// Each nonempty encoding records these passes in order before writing reports.
+    before: Vec<DevicePass>,
     device: wgpu::Device,
     pipeline: wgpu::ComputePipeline,
     bindings: wgpu::BindGroup,
@@ -820,6 +823,9 @@ impl<R> ReportPass<R> {
     pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
         if self.count == 0 {
             return;
+        }
+        for pass in &self.before {
+            pass.encode(encoder);
         }
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some(self.label),

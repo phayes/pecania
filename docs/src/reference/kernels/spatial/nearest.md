@@ -4,11 +4,17 @@
 
 [Source](https://github.com/phayes/pecania/blob/master/shaders/kernels/spatial/nearest.wesl)
 
-Find the closest surface point for each job and write results in job order.
-Set `mode` to three words in order — use the index (1) or scan (0), total
-jobs, and jobs per workgroup. Give each job one `hits` entry. Dispatch
-enough workgroups along x to cover all jobs. Lanes take new jobs as they finish.
-See [prepared geometry](https://github.com/phayes/pecania/blob/master/docs/prepared_geometry.md).
+Find the closest surface point for each job and write `hits` in input order.
+Bind one hit per job. Set the four words of `mode` in this order.
+
+1. Use the prepared index (1) or scan all triangles (0).
+2. Total number of jobs.
+3. Jobs per workgroup, at least one.
+4. Follow `order` (1) or process jobs in input order (0).
+
+When enabled, `order` must list every input index exactly once. Otherwise
+bind at least one word for `order`. Dispatch enough workgroups along x to
+cover all jobs. See [prepared geometry](https://github.com/phayes/pecania/blob/master/docs/prepared_geometry.md).
 
 ## Entry points
 
@@ -27,5 +33,6 @@ fn prepared_nearest(@builtin(workgroup_id) group: vec3u)
 @group(0) @binding(2) var<storage, read> nodes: array<BvhNode>;
 @group(0) @binding(3) var<storage, read> jobs: array<PointJob>;
 @group(0) @binding(4) var<storage, read> mode: array<u32>;
-@group(0) @binding(5) var<storage, read_write> hits: array<QueryHit>;
+@group(0) @binding(5) var<storage, read> order: array<u32>;
+@group(0) @binding(6) var<storage, read_write> hits: array<QueryHit>;
 ```

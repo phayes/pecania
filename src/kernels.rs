@@ -48,7 +48,8 @@ kernels! {
     SortDevice => spatial::sort_device [] prepared_sort_device, [W, W, W, W], Device(64), radix_sort(0, 4);
     PlanDevice => spatial::plan_device [] prepared_plan_device, [R, W, R], Device(16), scratch(0, 0);
     FitDevice => spatial::fit_device [] prepared_fit_device, [R, R, W, W], Device(16), scratch(0, 0);
-    Nearest => spatial::nearest [] prepared_nearest, [R, R, R, R, R, O], row!(QueryHit), scratch(16, 0);
+    Nearest => spatial::nearest [] prepared_nearest, [R, R, R, R, R, R, O], row!(QueryHit), scratch(16, 0);
+    NearestKeys => spatial::nearest_keys [] prepared_nearest_keys, [R, R, R, W], Device(16), scratch(0, 0);
     Raycast => spatial::raycast [] prepared_raycast, [R, R, R, R, R, O], row!(RayHit), scratch(0, 0);
     Overlaps => spatial::overlaps [] prepared_overlaps, [R, R, R, R, R, W, O], row!(BoxReport), scratch(0, 0);
     Contacts => spatial::contacts [] prepared_contacts, [R, R, R, R, R, O], row!(ContactReport), scratch(0, 1);
