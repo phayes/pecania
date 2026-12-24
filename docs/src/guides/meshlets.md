@@ -19,6 +19,7 @@ changed to run many small jobs at once.
 | Build all levels of detail | [`Runtime::build_meshlet_lod`](#build-levels-of-detail) |
 | Choose what to draw | [`pecania::meshlets::cull`](#choose-what-to-draw) |
 | Draw meshlets | [`pecania::meshlets::draw`](#draw-them) |
+| Draw thousands of meshlets faster | [`pecania::meshlets::indices`](#draw-large-scenes-faster) |
 | Skip what is behind something else | [`pecania::meshlets::cull`](#skip-hidden-meshlets) |
 | Store or stream meshlets | [`Runtime::encode_meshlets`](#compress-meshlets) |
 
@@ -238,11 +239,11 @@ of view or face away. Test them in any order, but use the same view for the whol
 mesh, or gaps can open. The mesh can be moved, turned, scaled, stretched or mirrored,
 and the camera can be perspective or orthographic.
 
-If you draw both sides of the triangles, or front faces are clockwise in your mesh, call
 Pass `views[i]` straight to each call, as above. Copying the view to a variable first can
 make the tests slower. A workgroup size of 32 can also be faster than 64 if each workgroup
 tests the meshlets of one group, because groups usually have about 16.
 
+If you draw both sides of the triangles, or front faces are clockwise in your mesh, call
 `in_view` instead of `sees_meshlet`. Otherwise you skip meshlets that should be visible.
 Mirroring an instance turns its triangles inside out, so draw it with the other front
 face.
@@ -270,6 +271,71 @@ return clip_from_mesh * vec4f(positions[vertex].xyz, 1.0);
 You can shade right away, or store which triangle covers each pixel and shade later.
 [`meshlets::draw`](../reference/meshlets/draw.md) can pack that into 32 bits. To
 interpolate values in the later pass, use `nibe_gpu::geom::screen_barycentric`.
+
+## Draw large scenes faster
+
+The draw above runs the vertex shader for each corner of each triangle, and also for the
+unused corners of small meshlets. With an index buffer, the triangles of a meshlet share
+their vertices, and nothing is wasted.
+[`meshlets::indices`](../reference/meshlets/indices.md) writes that buffer on the GPU
+every frame, for just the meshlets that passed the tests.
+
+After you list the visible meshlets, run one workgroup for each. This one handles a
+meshlet at place `slot` in the list:
+
+```wgsl
+import pecania::meshlets::indices::{IndexedDraw, NO_ROOM, reserve_triangles, triangle_indices};
+
+@group(0) @binding(0) var<storage, read_write> draw: IndexedDraw;
+@group(0) @binding(1) var<storage, read_write> indices: array<u32>;
+var<workgroup> reserved: u32;
+
+// In a compute shader with 64 threads:
+if thread == 0u {
+    reserved = reserve_triangles(&draw, meshlet.triangle_count);
+    if reserved == NO_ROOM { /* add the slot to a second list */ }
+}
+let start = workgroupUniformLoad(&reserved); // all threads must get here
+if start == NO_ROOM { return; }
+for (var t = thread; t < meshlet.triangle_count; t += 64u) {
+    let corners = triangle_indices(&triangles, meshlet, t, slot);
+    let first = draw.first_index + 3u * (start + t);
+    for (var k = 0u; k < 3u; k++) { indices[first + k] = corners[k]; }
+}
+```
+
+Then call `draw_indexed_indirect` with the `draw` buffer. The vertex shader gets the slot
+and the vertex back from its index:
+
+```wgsl
+import pecania::meshlets::indices::unpack_index;
+
+let corner = unpack_index(vertex_index);
+let meshlet = meshlets[visible[corner.slot]];
+let vertex = vertices[meshlet.first_vertex + corner.vertex];
+```
+
+- **Plan for a full buffer.** Each triangle takes 12 bytes. Draw the meshlets on the second
+  list as [above](#draw-them), or they will be missing from the image.
+- **Fill many buffers with one dispatch.** If you draw several meshes, give each its own
+  `IndexedDraw` and its own part of the index buffer. In a test with 64 meshes and few
+  meshlets, 64 small dispatches took about 0.3 ms and one shared dispatch 0.02 ms.
+- **Get the triangle from `primitive_index`.** The vertex shader no longer knows which
+  triangle it works on. If you shade later, store `start` for each slot and subtract it from
+  `primitive_index` in the fragment shader. This needs the device feature `PRIMITIVE_INDEX`
+  and `enable primitive_index;` in the shader.
+
+These are GPU times in milliseconds at 1600 × 900 on an M1 Max, from a separate test program
+whose vertex shader also reads normals and texture coordinates:
+
+| Visible meshlets | Without | Write the indices | Draw with them |
+| --- | --- | --- | --- |
+| 69,088 | 5.88 | 0.23 | 1.85 |
+| 8,325 | 1.10 | 0.04 | 0.37 |
+| 690 | 0.12 | 0.01 | 0.05 |
+
+The gain is smaller if the triangles cover many pixels. With fewer than about a thousand
+meshlets, frames did not finish sooner, because starting the extra passes takes time too.
 
 ## Skip hidden meshlets
 

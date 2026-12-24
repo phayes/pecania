@@ -22,6 +22,7 @@ nearby railings detailed.
 | [`build`](meshlets/build.md) | Split nearby triangles into meshlets that a renderer can draw or skip as a unit. |
 | [`cull`](meshlets/cull.md) | Choose how much detail to draw and skip meshlets the camera cannot see. |
 | [`draw`](meshlets/draw.md) | Draw meshlets without an index buffer and identify the triangle at each pixel for later shading. |
+| [`indices`](meshlets/indices.md) | Write an index buffer for the visible meshlets, so each vertex is processed once per meshlet instead of once per triangle corner. |
 | [`bounds`](meshlets/bounds.md) | Compute a meshlet’s bounding box, sphere and normal cone for culling. |
 | [`select`](meshlets/select.md) | Choose the coarsest meshlets that meet a pixel error budget. |
 | [`layout`](meshlets/layout.md) | Look up a meshlet’s vertex and triangle ranges and unpack triangle indices. |
@@ -79,3 +80,7 @@ fn project(@builtin(instance_index) instance: u32,
 Draw a triangle list starting at vertex zero, with three vertices per
 triangle in the largest meshlet. For smaller meshlets, `NO_POSITION`
 puts the unused triangles outside the view.
+
+This runs the vertex shader for every corner of every triangle. For scenes with
+thousands of visible meshlets, the `indices` module writes an index buffer first,
+so that triangles can share vertices.

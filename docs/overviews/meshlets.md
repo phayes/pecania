@@ -18,6 +18,7 @@ nearby railings detailed.
 - build
 - cull
 - draw
+- indices
 - bounds
 - select
 - layout
@@ -75,3 +76,7 @@ fn project(@builtin(instance_index) instance: u32,
 Draw a triangle list starting at vertex zero, with three vertices per
 triangle in the largest meshlet. For smaller meshlets, `NO_POSITION`
 puts the unused triangles outside the view.
+
+This runs the vertex shader for every corner of every triangle. For scenes with
+thousands of visible meshlets, the `indices` module writes an index buffer first,
+so that triangles can share vertices.

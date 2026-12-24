@@ -220,6 +220,7 @@
   - [decode](reference/meshlets/decode.md)
   - [draw](reference/meshlets/draw.md)
   - [encode](reference/meshlets/encode.md)
+  - [indices](reference/meshlets/indices.md)
   - [layout](reference/meshlets/layout.md)
   - [optimize](reference/meshlets/optimize.md)
   - [partition](reference/meshlets/partition.md)

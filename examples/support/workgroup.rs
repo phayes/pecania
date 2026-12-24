@@ -36,18 +36,22 @@ pub fn take<T: bytemuck::Pod>(words: &mut &[u32], len: usize) -> Vec<T> {
 }
 
 pub fn shader(name: &str) -> String {
-    linked("examples/shaders", name)
+    linked("examples/shaders", name, &[])
 }
 
-/// Returns linked shader source for module `name` in the repository-relative `folder`. Panics
-/// if the module name is invalid or linking fails.
-pub fn linked(folder: &str, name: &str) -> String {
+/// Returns linked shader source for module `name` in the repository-relative `folder`, with the
+/// WESL `features` turned on. Panics if the module name is invalid or linking fails.
+pub fn linked(folder: &str, name: &str, features: &[&str]) -> String {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut resolver = wesl::resolver::StandardResolver::new(root.join(folder));
     for package in pecania::shader_packages() {
         resolver.add_package(package);
     }
-    wesl::Compiler::default()
+    let mut options = wesl::CompileOptions::default();
+    for feature in features {
+        options.features.set(feature, true);
+    }
+    wesl::Compiler::new(options)
         .with_resolver(resolver)
         .compile_module(&format!("package::{name}").parse().unwrap())
         .unwrap_or_else(|e| panic!("link {name}: {e}"))

@@ -4,6 +4,13 @@
 // The first round defers meshlets that appeared hidden in the previous frame. The
 // second checks them against the depth just drawn. A bad prediction costs time but
 // changes the image only where surfaces tie for depth.
+//
+// Each round writes an index buffer for its meshlets and draws it. Meshlets that don't
+// fit go on a second list, which is drawn without an index buffer.
+//
+// The WESL feature `primitive_index` includes the fragment shader for indexed draws. It
+// needs a device with the feature of the same name.
+import nibe_gpu::dispatch::{dispatch_size_1d, linear_invocation_index};
 import nibe_gpu::geom::barycentric::barycentric_interpolate_vec3f;
 import nibe_gpu::geom::screen_barycentric::screen_barycentric;
 import nibe_gpu::sampling::depth_pyramid::depth_pyramid_reduce_texture_reversed;
@@ -15,7 +22,10 @@ import pecania::meshlets::cull::{
 import pecania::meshlets::draw::{
     NO_POSITION, NO_VERTEX, corner_vertex, pack_triangle_id, triangle_vertices, unpack_triangle_id,
 };
+import pecania::meshlets::indices::{IndexedDraw, NO_ROOM, reserve_triangles, triangle_indices, unpack_index};
 import pecania::meshlets::layout::{Meshlet, MeshletGroup, MeshletNode};
+
+@if(primitive_index) enable primitive_index;
 
 struct Camera {
     // The projection must preserve winding or `project` will draw back faces.
@@ -36,6 +46,8 @@ struct Camera {
 struct Placed {
     clip_from_mesh: mat4x4f,
     view: MeshletView,
+    // 1 if the instance is mirrored, which reverses the winding of its triangles.
+    mirrored: u32,
 }
 
 // One draw list entry identifies a meshlet and the instance it belongs to.
@@ -52,11 +64,24 @@ struct DrawArguments {
     first_instance: u32,
 }
 
-// Draw arguments for both rounds and the number of meshlets to retest.
+// Number of meshlets drawn in each round and number to retest.
 struct Rounds {
-    first: DrawArguments,
-    second: DrawArguments,
+    first: atomic<u32>,
+    second: atomic<u32>,
     retested: atomic<u32>,
+}
+
+// The part of the draw list that belongs to one round.
+struct Range {
+    start: u32,
+    count: u32,
+}
+
+// How to draw each round. Meshlets that don't fit in the index buffer use `unindexed`.
+struct Draws {
+    indexed: array<IndexedDraw, 2>,
+    unindexed: array<DrawArguments, 2>,
+    ranges: array<Range, 2>,
 }
 
 // Surface data for one pixel.
@@ -87,22 +112,37 @@ struct Surface {
 @group(0) @binding(14) var<storage, read_write> visited: array<u32>;
 @group(0) @binding(15) var<storage, read_write> later_out: array<Drawn>;
 @group(0) @binding(16) var<storage, read> later: array<Drawn>;
-// The vertex shader reads the same draw arguments without modifying them.
-@group(0) @binding(17) var<storage, read> draws: array<vec4u>;
+// 0 for the first round and 1 for the second.
+@group(0) @binding(17) var<uniform> round: u32;
 @group(0) @binding(18) var<storage, read> placed_before: array<Placed>;
 @group(0) @binding(19) var pyramid: texture_2d<f32>;
 @group(0) @binding(20) var depth: texture_depth_2d;
 @group(0) @binding(21) var level_out: texture_storage_2d<r32float, write>;
 @group(0) @binding(22) var names: texture_2d<u32>;
 @group(0) @binding(23) var<storage, read_write> surfaces: array<Surface>;
+@group(0) @binding(24) var<storage, read_write> draws_out: Draws;
+// The same buffer as words, because a read-only binding can't hold atomics. Each round's
+// range starts at word `RANGES + 2 * round`.
+@group(0) @binding(25) var<storage, read> draws: array<u32, 26>;
+const RANGES = 22u;
+@group(0) @binding(26) var<storage, read_write> workgroups: vec3u;
+@group(0) @binding(27) var<storage, read_write> indices_out: array<u32>;
+// For each entry of the draw list, the number of triangles before it in its indexed draw.
+@group(0) @binding(28) var<storage, read_write> places_out: array<u32>;
+@group(0) @binding(29) var<storage, read> places: array<u32>;
+// Entries of the draw list that didn't fit in the index buffer.
+@group(0) @binding(30) var<storage, read_write> unindexed_out: array<u32>;
+@group(0) @binding(31) var<storage, read> unindexed: array<u32>;
 
 // Prepare the drawing matrix and visibility tests once per instance.
 @compute @workgroup_size(64)
 fn prepare(@builtin(global_invocation_id) id: vec3u) {
     if id.x >= camera.instances { return; }
+    let place = view_from_mesh[id.x];
     placed_out[id.x] = Placed(
-        camera.clip_from_view * view_from_mesh[id.x],
-        meshlet_view(view_from_mesh[id.x], camera.clip_from_view, camera.image, camera.near, camera.threshold),
+        camera.clip_from_view * place,
+        meshlet_view(place, camera.clip_from_view, camera.image, camera.near, camera.threshold),
+        u32(determinant(mat3x3f(place[0].xyz, place[1].xyz, place[2].xyz)) < 0.0),
     );
 }
 
@@ -123,7 +163,7 @@ fn cull_first(@builtin(global_invocation_id) id: vec3u) {
             return;
         }
     }
-    drawn_out[atomicAdd(&rounds.first.instance_count, 1u)] = Drawn(instance, m);
+    drawn_out[atomicAdd(&rounds.first, 1u)] = Drawn(instance, m);
 }
 
 // Retest deferred meshlets against the first draw's depth. Append survivors to the draw
@@ -134,8 +174,54 @@ fn cull_second(@builtin(global_invocation_id) id: vec3u) {
     let item = later[id.x];
     let clip_from_mesh = placed[item.instance].clip_from_mesh;
     if hides_meshlet_reversed(pyramid, clip_from_mesh, bounds[item.meshlet], 0.0) { return; }
-    let slot = atomicLoad(&rounds.first.instance_count) + atomicAdd(&rounds.second.instance_count, 1u);
+    let slot = atomicLoad(&rounds.first) + atomicAdd(&rounds.second, 1u);
     drawn_out[slot] = item;
+}
+
+// Start one workgroup of `write_indices` for each meshlet in this round.
+@compute @workgroup_size(1)
+fn plan_indices() {
+    let first = atomicLoad(&rounds.first);
+    var range = Range(0u, first);
+    if round == 1u { range = Range(first, atomicLoad(&rounds.second)); }
+    draws_out.ranges[round] = range;
+    workgroups = dispatch_size_1d(range.count, 1u, 65535u);
+}
+
+var<workgroup> reserved: u32;
+
+// Write the indices of one meshlet, or list it if they don't fit.
+@compute @workgroup_size(64)
+fn write_indices(
+    @builtin(workgroup_id) group: vec3u,
+    @builtin(num_workgroups) group_counts: vec3u,
+    @builtin(local_invocation_index) thread: u32,
+) {
+    let i = linear_invocation_index(group, group_counts, 0u, 1u);
+    let slot = draws_out.ranges[round].start + i;
+    let item = drawn[slot];
+    let meshlet = meshlets[item.meshlet];
+
+    // Large dispatches can have a few workgroups too many. They must not return yet, because
+    // all threads have to reach `workgroupUniformLoad`.
+    if thread == 0u { reserved = NO_ROOM; }
+    if thread == 0u && i < draws_out.ranges[round].count {
+        reserved = reserve_triangles(&draws_out.indexed[round], meshlet.triangle_count);
+        places_out[slot] = reserved;
+        if reserved == NO_ROOM {
+            let n = atomicAdd(&draws_out.unindexed[round].instance_count, 1u);
+            unindexed_out[draws_out.ranges[round].start + n] = slot;
+        }
+    }
+    let start = workgroupUniformLoad(&reserved);
+    if start == NO_ROOM { return; }
+
+    for (var t = thread; t < meshlet.triangle_count; t += 64u) {
+        var corners = triangle_indices(&triangles, meshlet, t, slot);
+        if placed[item.instance].mirrored == 1u { corners = corners.xzy; }
+        let first = draws_out.indexed[round].first_index + 3u * (start + t);
+        for (var k = 0u; k < 3u; k++) { indices_out[first + k] = corners[k]; }
+    }
 }
 
 // Record every node's result for each instance. A tree traversal can skip all children
@@ -165,21 +251,14 @@ struct Corner {
     @location(0) @interpolate(flat, either) id: u32,
 }
 
+// Draw a meshlet that didn't fit in the index buffer.
 @vertex
-fn project_first(@builtin(instance_index) place: u32, @builtin(vertex_index) corner: u32) -> Corner {
-    return project(place, corner);
-}
+fn project(@builtin(instance_index) n: u32, @builtin(vertex_index) corner: u32) -> Corner {
+    let slot = unindexed[draws[RANGES + 2u * round] + n];
 
-@vertex
-fn project_second(@builtin(instance_index) place: u32, @builtin(vertex_index) corner: u32) -> Corner {
-    return project(draws[0].y + place, corner);
-}
-
-fn project(slot: u32, corner: u32) -> Corner {
     // Mirroring reverses the winding. Swap two corners to keep front faces visible.
     let instance = drawn[slot].instance;
-    let place = view_from_mesh[instance];
-    let mirrored = determinant(mat3x3f(place[0].xyz, place[1].xyz, place[2].xyz)) < 0.0;
+    let mirrored = placed[instance].mirrored == 1u;
     let turned = select(corner, corner + (3u - corner % 3u) % 3u - corner % 3u, mirrored);
 
     let vertex = corner_vertex(&vertices, &triangles, meshlets[drawn[slot].meshlet], turned);
@@ -192,6 +271,31 @@ fn project(slot: u32, corner: u32) -> Corner {
 @fragment
 fn name_triangle(corner: Corner) -> @location(0) u32 {
     return corner.id;
+}
+
+struct SharedCorner {
+    @builtin(position) @invariant position: vec4f,
+    @location(0) @interpolate(flat, either) slot: u32,
+    // Number of triangles before this meshlet in the draw.
+    @location(1) @interpolate(flat, either) start: u32,
+}
+
+// Draw from the index buffer. The triangles of a meshlet share the result for each vertex.
+@vertex
+fn project_indexed(@builtin(vertex_index) index: u32) -> SharedCorner {
+    let corner = unpack_index(index);
+    let item = drawn[corner.slot];
+    let vertex = vertices[meshlets[item.meshlet].first_vertex + corner.vertex];
+    let position = placed[item.instance].clip_from_mesh * vec4f(positions[vertex].xyz, 1.0);
+    return SharedCorner(position, corner.slot, places[corner.slot]);
+}
+
+// Several triangles share each vertex, so the vertex shader can't pass on which triangle
+// it is for. Count from the meshlet's first triangle instead.
+@if(primitive_index)
+@fragment
+fn name_indexed_triangle(corner: SharedCorner, @builtin(primitive_index) triangle: u32) -> @location(0) u32 {
+    return pack_triangle_id(corner.slot, triangle - corner.start);
 }
 
 // Shade each pixel once after both draws.

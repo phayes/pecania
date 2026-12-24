@@ -1,5 +1,5 @@
-//! The GPU chooses which meshlets to draw, draws them in two indirect calls and shades each
-//! pixel once.
+//! The GPU chooses which meshlets to draw, draws them in two rounds of indirect calls and shades
+//! each pixel once.
 use pecania::wgpu::{self, BufferUsages as Usage, util::DeviceExt};
 use pecania::workgroup::gpu::MeshletLod;
 
@@ -76,9 +76,12 @@ pub struct Surface {
 pub struct Frame {
     /// Pairs of instance and meshlet indices in draw order, with the first round first.
     pub drawn: wgpu::Buffer,
-    /// Two sets of four draw arguments followed by the number of meshlets retested. The second
-    /// word in each set counts the meshlets drawn in that round.
+    /// Number of meshlets drawn in the first and second rounds, then the number retested.
     pub rounds: wgpu::Buffer,
+    /// How each round was drawn. Matches `Draws` in `draw_meshlets.wesl`. The first word counts
+    /// the indices drawn in the first round. Words 7, 15 and 19 count the indices of the second
+    /// round and the meshlets of each round that didn't fit in the index buffer.
+    pub draws: wgpu::Buffer,
     /// One word per tree node per instance. A value of 1 means the node passed.
     pub visited: wgpu::Buffer,
     /// Triangle IDs from `pack_triangle_id` in row order. Zero marks an empty pixel.
@@ -89,19 +92,46 @@ pub struct Frame {
     pyramid: wgpu::Texture,
 }
 
+// Buffers for writing and drawing the index buffer. The draw arguments are in `Frame::draws`.
+struct Lists {
+    // One uniform per round, holding its number.
+    rounds: [wgpu::Buffer; 2],
+    workgroups: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    places: wgpu::Buffer,
+    unindexed: wgpu::Buffer,
+}
+
+/// WESL features to turn on when you link `draw_meshlets.wesl` for this device.
+pub fn shader_features(device: &wgpu::Device) -> &'static [&'static str] {
+    if device.features().contains(wgpu::Features::PRIMITIVE_INDEX) {
+        &["primitive_index"]
+    } else {
+        &[]
+    }
+}
+
 pub struct Renderer {
+    /// Most triangles each round can draw from the index buffer, at 12 bytes each. Meshlets that
+    /// don't fit are drawn without it, which gives the same image but takes longer. Zero turns
+    /// the index buffer off. Devices without `PRIMITIVE_INDEX` ignore this and never use it.
+    pub most_indexed: u32,
     device: wgpu::Device,
     prepare: wgpu::ComputePipeline,
     cull: [wgpu::ComputePipeline; 2],
     visit: wgpu::ComputePipeline,
     copy_depth: wgpu::ComputePipeline,
     reduce_depth: wgpu::ComputePipeline,
-    draw: [wgpu::RenderPipeline; 2],
+    plan_indices: wgpu::ComputePipeline,
+    write_indices: wgpu::ComputePipeline,
+    draw_indexed: Option<wgpu::RenderPipeline>,
+    draw_unindexed: wgpu::RenderPipeline,
     shade: wgpu::ComputePipeline,
 }
 
 impl Renderer {
-    /// Creates the rendering pipelines from the linked source of `draw_meshlets.wesl`.
+    /// Creates the rendering pipelines from the source of `draw_meshlets.wesl`, linked with the
+    /// features that [`shader_features`] returns for this device.
     pub fn new(device: &wgpu::Device, shader: &str) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("draw meshlets"),
@@ -117,13 +147,13 @@ impl Renderer {
                 compilation_options: pecania::geometry_pipeline_options(&[]),
             })
         };
-        let draw = |name| {
+        let draw = |vertex, fragment| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(name),
+                label: Some(vertex),
                 layout: None,
                 vertex: wgpu::VertexState {
                     module: &module,
-                    entry_point: Some(name),
+                    entry_point: Some(vertex),
                     compilation_options: pecania::geometry_pipeline_options(&[]),
                     buffers: &[],
                 },
@@ -141,7 +171,7 @@ impl Renderer {
                 multisample: Default::default(),
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
-                    entry_point: Some("name_triangle"),
+                    entry_point: Some(fragment),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::TextureFormat::R32Uint.into())],
                 }),
@@ -149,14 +179,19 @@ impl Renderer {
                 cache: None,
             })
         };
+        let indexed = !shader_features(device).is_empty();
         Self {
+            most_indexed: 1 << 20,
             device: device.clone(),
             prepare: compute("prepare"),
             cull: ["cull_first", "cull_second"].map(compute),
             visit: compute("visit"),
             copy_depth: compute("copy_depth"),
             reduce_depth: compute("reduce_depth"),
-            draw: ["project_first", "project_second"].map(draw),
+            plan_indices: compute("plan_indices"),
+            write_indices: compute("write_indices"),
+            draw_indexed: indexed.then(|| draw("project_indexed", "name_indexed_triangle")),
+            draw_unindexed: draw("project", "name_triangle"),
             shade: compute("shade"),
         }
     }
@@ -223,16 +258,40 @@ impl Renderer {
             .map(|m| m.triangle_count)
             .max()
             .unwrap();
+
+        // Each set of indexed draw arguments ends with the triangles reserved and the most
+        // allowed. The second round's indices start halfway through the buffer.
+        let most = self.draw_indexed.as_ref().map_or(0, |_| self.most_indexed);
+        #[rustfmt::skip]
+        let draws: [u32; 26] = [
+            0, 1, 0, 0, 0, 0, most,
+            0, 1, 3 * most, 0, 0, 0, most,
+            corners, 0, 0, 0,
+            corners, 0, 0, 0,
+            0, 0, 0, 0,
+        ];
+        let lists = Lists {
+            rounds: [&0u32, &1].map(|n| filled(bytemuck::bytes_of(n), Usage::UNIFORM)),
+            workgroups: empty(12, 1, Usage::STORAGE | Usage::INDIRECT),
+            indices: empty(24, most.max(1), Usage::STORAGE | Usage::INDEX),
+            places: empty(4, instances * meshlets, Usage::STORAGE),
+            unindexed: empty(4, instances * meshlets, Usage::STORAGE),
+        };
         let frame = Frame {
             drawn: empty(8, instances * meshlets, Usage::STORAGE),
             rounds: filled(
-                bytemuck::cast_slice(&[corners, 0, 0, 0, corners, 0, 0, 0, 0, 0, 0, 0]),
+                bytemuck::cast_slice(&[0u32; 3]),
+                Usage::STORAGE | Usage::COPY_SRC,
+            ),
+            draws: filled(
+                bytemuck::cast_slice(&draws),
                 Usage::STORAGE | Usage::INDIRECT | Usage::COPY_SRC,
             ),
             visited: empty(4, instances * nodes, Usage::STORAGE),
             pixels: empty(4, width * height, Usage::COPY_DST),
             surfaces: empty(size_of::<Surface>() as u32, width * height, Usage::STORAGE),
-            placed: empty(64 + 176, instances, Usage::STORAGE),
+            // A matrix, a view and one word, padded to a multiple of 16 bytes.
+            placed: empty(64 + 176 + 16, instances, Usage::STORAGE),
             pyramid: self.texture(
                 [width, height],
                 width.max(height).ilog2() + 1,
@@ -275,7 +334,8 @@ impl Renderer {
         };
         let names = target(wgpu::TextureFormat::R32Uint);
         let depth = whole(&target(DEPTH));
-        self.draw(encoder, 0, scene, &places, &frame, [&whole(&names), &depth]);
+        let images = [&whole(&names), &depth];
+        self.draw(encoder, 0, scene, &frame, &lists, images);
         self.build_pyramid(encoder, &depth, &frame.pyramid);
 
         // Retest deferred meshlets against the new depth and draw those still visible.
@@ -293,7 +353,7 @@ impl Renderer {
             &bindings,
             &[(19, &pyramid)],
         );
-        self.draw(encoder, 1, scene, &places, &frame, [&whole(&names), &depth]);
+        self.draw(encoder, 1, scene, &frame, &lists, images);
 
         // Shade the nearest triangle at each pixel.
         let bindings = [
@@ -394,29 +454,68 @@ impl Renderer {
         pass.dispatch_workgroups(x, y, 1);
     }
 
-    // Draw one round with one draw instance per meshlet. Only the first round clears the image.
+    // Write the index buffer for one round and draw it. Then draw the meshlets that didn't fit,
+    // with one draw instance each. Only the first round clears the image.
     fn draw(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         round: usize,
         scene: Scene,
-        places: &wgpu::Buffer,
         frame: &Frame,
+        lists: &Lists,
         [names, depth]: [&wgpu::TextureView; 2],
     ) {
-        let mut buffers = vec![
-            (1, places),
+        // Run one workgroup per meshlet.
+        let buffers = [
+            (9, &frame.rounds),
+            (17, &lists.rounds[round]),
+            (24, &frame.draws),
+            (26, &lists.workgroups),
+        ];
+        self.run(encoder, &self.plan_indices, [1, 1], &buffers, &[]);
+        let buffers = [
+            (3, &frame.placed),
+            (4, &scene.lod.meshlets),
+            (10, &frame.drawn),
+            (12, &scene.lod.triangles),
+            (17, &lists.rounds[round]),
+            (24, &frame.draws),
+            (27, &lists.indices),
+            (28, &lists.places),
+            (30, &lists.unindexed),
+        ];
+        let bindings = self.bind(self.write_indices.get_bind_group_layout(0), &buffers, &[]);
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.write_indices);
+            pass.set_bind_group(0, &bindings, &[]);
+            pass.dispatch_workgroups_indirect(&lists.workgroups, 0);
+        }
+
+        // Bind the buffers that both kinds of draw read, then those of each kind.
+        let shared = [
             (3, &frame.placed),
             (4, &scene.lod.meshlets),
             (10, &frame.drawn),
             (11, &scene.lod.vertices),
-            (12, &scene.lod.triangles),
             (13, scene.positions),
         ];
-        if round == 1 {
-            buffers.push((17, &frame.rounds));
-        }
-        let bindings = self.bind(self.draw[round].get_bind_group_layout(0), &buffers, &[]);
+        let bind = |pipeline: &wgpu::RenderPipeline, own: &[(u32, &wgpu::Buffer)]| {
+            let buffers = [&shared, own].concat();
+            self.bind(pipeline.get_bind_group_layout(0), &buffers, &[])
+        };
+        let indexed = self
+            .draw_indexed
+            .as_ref()
+            .map(|pipeline| (pipeline, bind(pipeline, &[(29, &lists.places)])));
+        let own = [
+            (12, &scene.lod.triangles),
+            (17, &lists.rounds[round]),
+            (25, &frame.draws),
+            (31, &lists.unindexed),
+        ];
+        let unindexed = bind(&self.draw_unindexed, &own);
+
         let (color_load, depth_load) = if round == 0 {
             let color = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
             (color, wgpu::LoadOp::Clear(0.))
@@ -445,9 +544,15 @@ impl Renderer {
             }),
             ..Default::default()
         });
-        pass.set_pipeline(&self.draw[round]);
-        pass.set_bind_group(0, &bindings, &[]);
-        pass.draw_indirect(&frame.rounds, 16 * round as u64);
+        if let Some((pipeline, bindings)) = &indexed {
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, bindings, &[]);
+            pass.set_index_buffer(lists.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed_indirect(&frame.draws, 28 * round as u64);
+        }
+        pass.set_pipeline(&self.draw_unindexed);
+        pass.set_bind_group(0, &unindexed, &[]);
+        pass.draw_indirect(&frame.draws, 56 + 16 * round as u64);
     }
 
     fn build_pyramid(

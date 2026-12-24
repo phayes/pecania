@@ -10,8 +10,11 @@ pub fn device_with_limits(
 ) -> Result<(wgpu::Device, wgpu::Queue), Box<dyn std::error::Error>> {
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&Default::default()))?;
+    // The meshlet renderer can use this feature. Nothing else needs it.
+    let required_features = adapter.features() & wgpu::Features::PRIMITIVE_INDEX;
     Ok(pollster::block_on(adapter.request_device(
         &wgpu::DeviceDescriptor {
+            required_features,
             required_limits,
             ..Default::default()
         },

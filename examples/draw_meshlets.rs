@@ -74,7 +74,9 @@ fn main() {
     let lod = Runtime::new(&device)
         .build_meshlet_lod(&queue, source, triangles, MeshletLodOptions::default())
         .expect("build the levels of detail");
-    let renderer = Renderer::new(&device, &support::shader("draw_meshlets"));
+    let features = meshlets::shader_features(&device);
+    let shader = support::linked("examples/shaders", "draw_meshlets", features);
+    let renderer = Renderer::new(&device, &shader);
 
     // Depth runs from 1 at the near plane to 0 at infinity.
     let near = 0.1;
@@ -99,7 +101,7 @@ fn main() {
         let mut encoder = device.create_command_encoder(&Default::default());
         let frame = renderer.encode(&mut encoder, camera, scene, before.as_ref());
         let words = support::finish(&device, &queue, encoder, &[&frame.rounds]);
-        let (first, second, retested) = (words[1], words[5], words[8]);
+        let (first, second, retested) = (words[0], words[1], words[2]);
         println!(
             "frame {n}: {first} meshlets in the first round, {second} in the second, {} hidden",
             retested - second

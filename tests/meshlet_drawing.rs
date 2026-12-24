@@ -143,6 +143,9 @@ struct Image {
     // Meshlets drawn in each round and meshlets retested in the second round.
     rounds: [u32; 2],
     retested: u32,
+    // For each round, the triangles drawn from the index buffer and the meshlets that didn't fit.
+    indexed: [u32; 2],
+    unindexed: [u32; 2],
     visited: Vec<u32>,
     pixels: Vec<u32>,
     frame: Frame,
@@ -175,8 +178,10 @@ impl World {
         let lists = [&lod.vertices, &lod.triangles];
         let words = support::finish(device, queue, encoder, &lists);
         let (vertices, triangles) = words.split_at(lod.vertices.size() as usize / 4);
+        let features = meshlets::shader_features(device);
+        let shader = support::linked("examples/shaders", "draw_meshlets", features);
         Self {
-            renderer: Renderer::new(device, &support::shader("draw_meshlets")),
+            renderer: Renderer::new(device, &shader),
             positions,
             vertices: vertices.to_vec(),
             triangles: triangles.to_vec(),
@@ -199,17 +204,25 @@ impl World {
         };
         let before = before.map(|image| &image.frame);
         let frame = self.renderer.encode(&mut encoder, camera, scene, before);
-        let buffers = [&frame.rounds, &frame.drawn, &frame.visited, &frame.pixels];
+        let buffers = [
+            &frame.rounds,
+            &frame.draws,
+            &frame.drawn,
+            &frame.visited,
+            &frame.pixels,
+        ];
         let words = support::finish(device, queue, encoder, &buffers);
         let mut rest = &words[..];
-        let [[_, first, ..], [_, second, ..], [retested, ..]] =
-            support::take::<[[u32; 4]; 3]>(&mut rest, 1)[0];
+        let [first, second, retested] = support::take::<[u32; 3]>(&mut rest, 1)[0];
+        let draws = support::take::<u32>(&mut rest, frame.draws.size() as usize / 4);
         let mut list = support::take::<[u32; 2]>(&mut rest, frame.drawn.size() as usize / 8);
         list.truncate((first + second) as usize);
         Image {
             drawn: list,
             rounds: [first, second],
             retested,
+            indexed: [draws[0] / 3, draws[7] / 3],
+            unindexed: [draws[15], draws[19]],
             visited: support::take(&mut rest, frame.visited.size() as usize / 4),
             pixels: rest.to_vec(),
             frame,
@@ -451,6 +464,64 @@ fn skipping_hidden_meshlets_never_changes_the_image() {
 
 #[test]
 #[ignore = "requires a GPU adapter"]
+fn index_buffers_never_change_the_image() {
+    let mut world = World::new();
+    if meshlets::shader_features(&world.gpu.0).is_empty() {
+        println!("skipped: this device has no PRIMITIVE_INDEX");
+        return;
+    }
+    let places = instances();
+    let crowded = crowd(0.);
+    for (which, camera) in CAMERAS.into_iter().enumerate() {
+        for threshold in [0., 5.] {
+            // Without an index buffer, every meshlet is drawn the other way.
+            world.renderer.most_indexed = 0;
+            let expected = world.draw(camera(threshold), &places);
+            assert_eq!(expected.indexed, [0; 2]);
+            assert_eq!(expected.unindexed, expected.rounds);
+            let triangles: u32 = (expected.drawn.iter())
+                .map(|&[_, m]| world.meshlet(m).triangle_count)
+                .sum();
+
+            // Try a buffer with room for everything, for exactly everything and for a third.
+            for most in [1 << 20, triangles, triangles / 3] {
+                world.renderer.most_indexed = most;
+                let image = world.draw(camera(threshold), &places);
+                let (a, b) = (world.seen(&expected), world.seen(&image));
+                let differ = a.iter().zip(&b).filter(|(a, b)| a != b).count();
+                assert_eq!(differ, 0, "camera {which}, {threshold}, room for {most}");
+
+                // Meshlets have at most 128 triangles, so a full buffer has less than that left.
+                if most >= triangles {
+                    assert_eq!((image.indexed, image.unindexed), ([triangles, 0], [0; 2]));
+                } else {
+                    let used = image.indexed[0];
+                    assert!(used <= most && used + 128 > most, "{used} of {most}");
+                    assert!(image.unindexed[0] > 0);
+                }
+            }
+        }
+
+        // Draw many meshlets in the second round, with room for none, all and half of them.
+        let before = world.draw(camera(20.), &crowd(2.5));
+        world.renderer.most_indexed = 0;
+        let expected = world.draw_after(camera(0.), &crowded, Some(&before));
+        world.renderer.most_indexed = 1 << 20;
+        let whole = world.draw_after(camera(0.), &crowded, Some(&before));
+        assert!(whole.indexed[1] > 0 && whole.unindexed == [0; 2]);
+        world.renderer.most_indexed = whole.indexed[1] / 2;
+        let part = world.draw_after(camera(0.), &crowded, Some(&before));
+        assert!(part.indexed[1] > 0 && part.unindexed[1] > 0);
+        for image in [whole, part] {
+            let (a, b) = (world.seen(&expected), world.seen(&image));
+            let differ = a.iter().zip(&b).filter(|(a, b)| a != b).count();
+            assert_eq!(differ, 0, "camera {which}, second round");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a GPU adapter"]
 fn only_boxes_behind_the_depth_buffer_are_hidden() {
     // Fill the upper left quarter at depth 0.5 and leave the rest empty. Each smaller level
     // keeps the farthest depth among four texels.
@@ -518,7 +589,7 @@ fn only_boxes_behind_the_depth_buffer_are_hidden() {
     let boxes = support::storage(&device, "boxes", &boxes);
     let hidden = support::storage(&device, "hidden", &[[2u32; 2]; 12]);
 
-    let source = support::linked("tests/shaders", "hidden_meshlets");
+    let source = support::linked("tests/shaders", "hidden_meshlets", &[]);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: None,
         source: wgpu::ShaderSource::Wgsl(source.into()),
