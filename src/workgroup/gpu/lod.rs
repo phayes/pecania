@@ -2078,37 +2078,68 @@ mod tests {
         assert!(!free.sources.is_empty());
         assert_no_cracks(&free.points, &free);
 
-        // Protecting every seam gives the same result as strict edits.
-        let (cloud, normals) = leaf_cloud();
-        let locks = vec![2; cloud.0.len()];
-        let guarded = try_build_from(&gpu, &cloud, None, Some(&locks), growing()).unwrap();
-        let options = MeshletLodOptions {
-            permissive: false,
-            ..growing()
-        };
-        let strict = try_build_with(&gpu, &cloud, options).unwrap();
-        assert!(!strict.sources.is_empty());
-        assert!(guarded.hierarchy == strict.hierarchy);
-
-        // One normal per leaf adds little error as long as copies keep the normal of their leaf.
-        let errors = |normals| {
-            let lod = try_build_from(&gpu, &cloud, normals, None, growing()).unwrap();
-            let groups = lod.hierarchy.groups;
-            let worst = |level| {
-                let own = groups.iter().filter(|g| g.level == level);
-                own.map(|g| g.error).fold(0., f32::max)
-            };
-            (0..groups.last().unwrap().level)
-                .map(worst)
-                .collect::<Vec<_>>()
-        };
-        let [plain, shaded] = [errors(None), errors(Some(&normals[..]))];
-        println!("errors {plain:?}, with normals {shaded:?}");
-        assert!(plain.len() > 5 && shaded.len() > 5);
-        // Compare the levels that both have.
-        for (a, b) in plain.iter().zip(&shaded) {
-            assert!((a - b).abs() <= 0.3 * a, "{a}, {b}");
+        // Give the triangles in a part of each needle their own vertices. Protecting those seams
+        // gives the same result as strict edits, which differs from breaking them.
+        let (mut points, mut list) = shoot(150);
+        for needle in list.chunks_mut(216) {
+            for v in needle[..40].as_flattened_mut() {
+                points.push(points[*v as usize]);
+                *v = points.len() as u32 - 1;
+            }
         }
+        let seamed = (points, list);
+        let build = |locks, permissive| {
+            let options = MeshletLodOptions {
+                permissive,
+                ..growing()
+            };
+            try_build_from(&gpu, &seamed, None, locks, options).unwrap()
+        };
+        let locks = vec![2; seamed.0.len()];
+        let guarded = build(Some(&locks[..]), true);
+        assert!(!guarded.sources.is_empty());
+        assert!(guarded.hierarchy == build(None, false).hierarchy);
+        assert!(guarded.hierarchy != build(None, true).hierarchy);
+
+        // Give each leaf large values of its own. They hardly matter unless a vertex gets the
+        // values of another leaf.
+        let (cloud, _) = leaf_cloud();
+        let values: Vec<_> = (0..cloud.0.len() as u32)
+            .map(|v| [0, 1, 2].map(|k| (scramble(3 * (v / 16) + k) % 40) as f32))
+            .collect();
+        let worst = |values| {
+            let lod = try_build_from(&gpu, &cloud, values, None, growing()).unwrap();
+            let groups = lod.hierarchy.groups.iter();
+            let errors = groups.map(|g| g.error).filter(|&error| error < f32::MAX);
+            errors.fold(0., f32::max)
+        };
+        let [plain, valued] = [worst(None), worst(Some(&values[..]))];
+        println!("largest error {plain}, with values {valued}");
+        assert!((valued / plain - 1.).abs() < 0.1);
+    }
+
+    // The sphere around a single needle leaves no room for longer ones.
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn bounds_cover_a_needle_that_outgrows_the_original() {
+        let mesh = shoot(1);
+        let mut options = MeshletLodOptions {
+            keep_area: 1.,
+            growth_limit: f32::INFINITY,
+            ..Default::default()
+        };
+        // Small meshlets allow steps that leave too few triangles for a round needle.
+        options.meshlets.max_triangles = 8;
+        options.meshlets.min_triangles = 8;
+        let lod = try_build_with(&device(), &mesh, options).unwrap();
+        let spread = |points: &[[f32; 4]]| {
+            let far = points.iter().map(|&p| distance(p, points[0]));
+            far.fold(0., f64::max)
+        };
+        let [before, after] = [&mesh.0, &lod.points].map(|points| spread(points));
+        println!("grew from {before:.4} to {after:.4}");
+        assert!(after > 1.001 * before);
+        assert_growth_is_accounted_for(&lod);
     }
 
     #[test]
