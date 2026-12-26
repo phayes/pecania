@@ -3,22 +3,25 @@
 Simplification reduces the number of triangles in a surface while
 trying to preserve its shape. Pecania merges vertices along edges.
 The remaining triangles use the original vertex positions and attributes.
+An optional last step
+[moves vertices](https://github.com/phayes/pecania/blob/master/docs/surface_simplification.md#move-vertices-for-a-closer-fit)
+to match the original surface more closely.
 
 For example, a distant rock may cover only a few pixels. A coarser
 version can cost less to draw. If several rocks share an index buffer,
 each can have its own triangle target and error limit.
 
-One workgroup handles each index range and can merge many vertices per
-round. A single mesh above about 5,000 triangles runs faster when
-[cut into patches](https://github.com/phayes/pecania/blob/master/docs/surface_simplification.md#simplify-one-large-mesh)
-that run at the same time. For a large model that needs different
+`Runtime::simplify` in Rust and the `batch` module spread the work over the
+whole GPU, for one mesh with millions of indices or many small ones. The
+`simplify` module reduces a small mesh inside one workgroup of your own
+shader. For a large model that needs different
 [levels of detail](https://en.wikipedia.org/wiki/Level_of_detail_%28computer_graphics%29)
 in different places, see [meshlets](meshlets.md).
 
 ## Modules
 
+- batch
 - simplify
-- patches
 - quadric
 - attributes
 - kinds
@@ -41,6 +44,7 @@ let job = SimplificationJob {
     goal: 256,
     max_error: 0.01,
     permissive: false,
+    avoid_contacts: false,
 };
 let pass = runtime.simplify(mesh, &[job], 16)?;
 pass.encode(&mut encoder);

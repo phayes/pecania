@@ -10,9 +10,10 @@ and faults of our own that the comparison exposed.
 
 [So far](#results-so-far), rays are 1.4 to 7.8 times as fast as at the start, nearest points
 1.6 to 3.6 times and large welds 15 times. Preparing 100,000 triangles or more is 7 to 8 times
-as fast, and simplifying them more than 10 times. Pecania now matches or beats Crater's GPU
-code on these searches and welds. Crater still finds nearest points faster on two million
-triangles, and for fewer than about 65,000 points on a large mesh.
+as fast, and simplifying them about 35 times. Pecania now matches or beats Crater's GPU
+code on these searches and welds, and simplifies 1.5 to 3.6 times as fast as its CPU code.
+Crater still finds nearest points faster on two million triangles, and for fewer than about
+65,000 points on a large mesh.
 
 | Step | Change | Helps | Evidence |
 |---|---|---|---|
@@ -23,7 +24,7 @@ triangles, and for fewer than about 65,000 points on a large mesh.
 | [5](#5-search-for-the-nearest-point-with-a-stack) | Search for the nearest point with a stack | Nearest point | Done, measured on Metal |
 | [6](#6-weld-across-workgroups) | Weld with every workgroup | Large welds | Done, measured on Metal |
 | [7](#7-build-large-trees-across-workgroups) | Build one large tree with every workgroup | Preparing large meshes | Done, measured on Metal |
-| [8](#8-simplify-one-large-mesh-in-patches) | Simplify one large mesh in patches | Large simplifications | Done, measured on Metal |
+| [8](#8-simplify-one-large-mesh) | Simplify a whole mesh at once | Large simplifications | Done, measured on Metal |
 | [9](#9-build-better-trees) | Build better trees | Every search | Measured on both GPUs. Not worth it |
 | [10](#10-smaller-gains) | Share lanes, shrink results, skip a copy | Small batches, readback | Crater's measurements |
 
@@ -81,11 +82,12 @@ CPU code. A speedup below 1 means Pecania is slower. A range covers the medians 
 | Weld 5,808 vertices | 0.39–0.43 | 0.46–0.49 | **1.1–1.3** |
 | Weld 299,568 vertices | 0.80–1.19 | 1.06–1.09 | 0.9–1.4 |
 | **Crater on the CPU** | | | |
-| Simplify 4,900 triangles to a quarter | 11.4 | 9.0 | 0.79 |
-| Simplify 20,164 triangles | 16.3 | 20.8 | **1.27** |
-| Simplify 99,856 triangles | 24.0 | 18.7 | 0.78 |
-| Simplify 99,856 triangles, bumpy on one side | 32.4 | 21.5 | 0.66 |
-| Simplify 300,304 triangles | 60.1 | 56.9 | 0.95 |
+| Simplify 4,900 triangles to a quarter | 5.8 | 9.1 | **1.57** |
+| Simplify 64 meshes of 4,900 triangles | 22.0 | 71.2 | **3.24** |
+| Simplify 20,164 triangles | 6.3 | 22.5 | **3.57** |
+| Simplify 99,856 triangles | 10.1 | 19.9 | **1.97** |
+| Simplify 99,856 triangles, bumpy on one side | 15.1 | 22.9 | **1.52** |
+| Simplify 300,304 triangles | 27.0 | 61.0 | **2.26** |
 | 64 Booleans | 13.6 | 13.8 | 1.01 |
 | 256 Booleans | 47.8 | 52.8 | **1.10** |
 | 1,024 Booleans | 190 | 205 | **1.08** |
@@ -93,8 +95,9 @@ CPU code. A speedup below 1 means Pecania is slower. A range covers the medians 
 | One Boolean, 900 and 1,250 triangles | 4.35 | 1.64 | 0.38 |
 
 Searches use 262,144 points or rays. The bunny has 900 triangles, in the order of its file.
-On the CPU, Crater uses its fastest method for simplifying and all cores for Booleans. For one
-Boolean, it does the cutting on the CPU.
+On the CPU, Crater uses all cores for Booleans and its fastest method for simplifying. That
+method differs between meshes and is not always the [most accurate](#8-simplify-one-large-mesh).
+For one Boolean, it does the cutting on the CPU.
 
 #### Compared with the start
 
@@ -118,7 +121,7 @@ little slower than the times above.
 | Prepare 4,900 triangles | 3.06 | **1.91** | |
 | Prepare 99,856 triangles | 51.2 | 45.2 | **7.4** |
 | Prepare 1,000,000 triangles | 537 | 549 | **65** |
-| Simplify 99,856 triangles to a quarter | 357 | | **27–33** |
+| Simplify 99,856 triangles to a quarter | 357 | | **10.1** |
 | One Boolean, 900 and 1,250 triangles | 4.97 | **4.37** | |
 
 The machine was less strictly idle for the last single Boolean figure. Box overlaps have no timing
@@ -440,50 +443,59 @@ Still to do:
 1. Capture and gather triangles from every workgroup. One workgroup still does this, and it takes most of the 65 ms.
 2. Time batches with a few large meshes, and try a lower limit than 8,192. Neither limit is tuned.
 
-### 8. Simplify one large mesh in patches
+### 8. Simplify one large mesh
 
-The simplifier gives each mesh one workgroup. Many small meshes fill the GPU, but one
-large mesh does not.
+The simplifier used to give each mesh one workgroup. Many small meshes fill the GPU, but one
+large mesh does not. A first answer cut the mesh into patches and simplified those at once,
+with vertices on the cuts held in place.
 
-**Done on Metal.** [`simplify_in_patches`](surface_simplification.md#simplify-one-large-mesh)
-sorts triangles along a Morton curve, cuts the list into patches of up to 1,024 and runs the existing
-simplifier on all of them at once. Vertices shared by two patches stay in place. Then it
-sorts the rest again and cuts elsewhere. Closed meshes never get holes. Reducing one mesh to a
-quarter, back to back:
+**Done on Metal.** [`Runtime::simplify`](surface_simplification.md) now works on every vertex
+of every mesh at once. Each position picks a cheap merge, the cheapest picks that do not disturb
+each other go ahead together, and the next round starts from the result. There are no patches
+and no cuts. Reducing to a quarter, in milliseconds, back to back:
 
-| Mesh | One workgroup | In patches | Crater CPU, fastest | Mean distance to the original |
-|---|---:|---:|---:|---|
-| 4,900 triangles | 16.4 ms | 11.4 ms | 9.0 ms | 5% further |
-| 20,164 | 65 ms | 16.3 ms | 20.8 ms | Equal |
-| 99,856 | 359 ms | 24.0 ms | 18.7 ms | 8% further |
-| 99,856, bumpy on one side | 608 ms | 32.4 ms | 21.5 ms | 30% closer |
-| 300,304 | 1,600 ms | 60.1 ms | 56.9 ms | 2% further |
+| Mesh | One workgroup | In patches | At once | At once, fitted | Crater CPU, fastest |
+|---|---:|---:|---:|---:|---:|
+| 4,900 triangles | 16.6 | 11.9 | **5.8** | 6.2 | 9.1 |
+| 20,164 | 65 | 16.8 | **6.3** | 6.6 | 22.5 |
+| 99,856 | 359 | 24.0 | **10.1** | 10.8 | 19.9 |
+| 99,856, bumpy on one side | 608 | 32.4 | **15.1** | 15.8 | 22.9 |
+| 300,304 | 1,600 | 60.1 | **27.0** | 28.8 | 61.0 |
+| 64 meshes of 4,900 | 38.4 | | **22.0** | | 71.2 |
 
-Separate parts of a result [can touch](surface_simplification.md), which leaves an edge with more
-than two triangles. In patches, that happened to 2 edges at 4,900 triangles and 11 at 20,164.
-With one workgroup, it happened to 7 at 20,164 and 9 at 300,304. Crater's results had none.
+The next table gives the mean distance to the original, at 262,144 points spread evenly over each surface.
+It is relative to Crater's surface fit, its most accurate method. Lower is better.
 
-The distance column compares patches with one workgroup, at 262,144 points spread evenly
-over each surface. The worst point is up to 63% further off than with one workgroup.
+| Mesh | In patches | At once | At once, fitted |
+|---|---:|---:|---:|
+| 4,900 triangles | 1.25 | 1.19 | **1.07** |
+| 20,164 | 1.32 | 1.33 | **1.08** |
+| 99,856 | 1.23 | 1.14 | **1.03** |
+| 99,856, bumpy on one side | **0.98** | 1.54 | 1.10 |
+| 300,304 | | 1.53 | **1.20** |
 
-Crater's fastest method is still ahead on quality. It moves vertices to fit the surface, and
-its results are 19 to 32% closer to the original than ours in patches, except on the mesh that is bumpy
-on one side, where they are 2% further. Its two other CPU methods take 58 and 105 ms on 99,856
-triangles. Their results range from 22% closer than ours to 29% further.
+On the mesh that is bumpy on one side, patches were closer on average because each one had to
+keep an equal share of the triangles. The new version ranks merges by cost across the whole
+mesh, so no area has a share of its own.
+
+Separate parts of a result could touch before, which left up to 11 edges with more than two
+triangles. With `avoid_contacts`, no result has any. Crater's results have none either.
+
+[Levels of detail](meshlets.md#build-levels-of-detail) use the same code. Their builds went from
+503 to 422 ms for a ring of 518,000 triangles, and from 245 to 234 ms for 108,000 loose leaf triangles.
 
 What the trials showed:
 
-- **Patch size.** 512 triangles are up to 30% faster, but the worst point can be twice as far off. 4,096 take about twice as long and end between 6% closer and 8% further on average.
-- **Moving the cuts** between passes matters. Without it, results are 3 to 17% further from the original.
-- **Goals weighted by error** were worse than an equal share for each patch, in one early trial.
+- **An unused round** costs about 0.2 ms at 99,856 triangles, so a tight limit on rounds pays off.
+- **Listing the positions that are left** every second round saves time. Most lanes would otherwise find nothing to do in later rounds.
+- **Keeping four merges per position** instead of one was slower.
+- **In patches of 512 triangles**, the worst point could be twice as far off as with 1,024. Patches of 4,096 took about twice as long.
 
 Crater's GPU simplifiers were not worth copying. They reproduce a CPU algorithm that takes
 one step at a time, and its authors found that [no GPU version could reach five times](https://github.com/UverseLabs/crater/blob/0d1ff8bb104cde9a50d7bc0fb4cfb14b7dd96da3/benchmarks/reports/GPU_SIMPLIFY_SCREEN.md)
 the CPU's speed.
 
-Still to try, if more speed is needed: Crater's [`simplify_surface.rs`](https://github.com/UverseLabs/crater/blob/0d1ff8bb104cde9a50d7bc0fb4cfb14b7dd96da3/crates/crater/src/simplify_surface.rs)
-lets a border vertex move if none of its neighbors belong to a later patch. That freezes
-fewer vertices, but each patch must then also know the triangles around its border.
+Still to try: spread triangles more evenly over a mesh that is bumpy on one side.
 
 ### 9. Build better trees
 

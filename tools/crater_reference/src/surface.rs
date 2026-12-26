@@ -4,7 +4,7 @@ use crate::meshes::{self, Random, Shape};
 use crate::race;
 use crater::gpu_asset::GpuMeshDevice;
 use crater::*;
-use pecania::workgroup::gpu::{Runtime, SimplificationInput};
+use pecania::workgroup::gpu::{Runtime, SimplificationInput, SimplificationPass};
 use pecania::workgroup::{SimplificationJob, SimplificationReport, WeldBy, WeldReport};
 use pollster::block_on;
 use rayon::prelude::*;
@@ -134,6 +134,7 @@ pub fn simplify(name: &str, jobs: usize, rounds: usize) {
             goal,
             max_error: f32::INFINITY,
             permissive: false,
+            avoid_contacts: true,
         })
         .collect();
     let input = SimplificationInput {
@@ -141,40 +142,47 @@ pub fn simplify(name: &str, jobs: usize, rounds: usize) {
         tags: &tags,
         indices: &indices,
         attributes: None,
+        fitted_positions: None,
     };
+    // Fit a separate copy so the original positions remain available for comparison.
+    let moved = gpu.buffer(&shape.padded().collect::<Vec<_>>());
     let runtime = Runtime::new(&gpu.device);
-    let pass = runtime.simplify(input, &list, 64).unwrap();
-    let patches = runtime.simplify_in_patches(input, list[0], 64).unwrap();
+    let fitted = SimplificationInput {
+        fitted_positions: Some(&moved),
+        ..input
+    };
+    // Fit only the first copy because all jobs would otherwise write to the same vertices.
+    let passes = [(input, &list[..]), (fitted, &list[..1])]
+        .map(|(input, list)| runtime.simplify(input, list, 16).unwrap());
     // Restore the original indices before each run because simplification overwrites them.
-    let restore = || {
+    let encode = |pass: &SimplificationPass| {
         let mut encoder = gpu.encoder();
         encoder.copy_buffer_to_buffer(&source, 0, &indices, 0, source.size());
-        encoder
-    };
-    let encode = || {
-        let mut encoder = restore();
         pass.encode(&mut encoder);
         encoder
     };
-    let encode_patches = || {
-        let mut encoder = restore();
-        patches.encode(&mut encoder);
-        encoder
-    };
 
-    // Use the first report's triangle count to read only the surviving triangles.
-    let kept = |encoder, reports| {
-        let words = gpu.read(encoder, &[(reports, 16), (&indices, 12 * u64::from(faces))]);
+    // The readback includes the first job's entire index range. Keep only the triangles it reports.
+    let [plain, fitted] = [(0, &positions), (1, &moved)].map(|(i, points)| {
+        let parts = [
+            (passes[i].reports(), 16),
+            (points, points.size()),
+            (&indices, 12 * u64::from(faces)),
+        ];
+        let words = gpu.read(encode(&passes[i]), &parts);
         let report = SimplificationReport::from_bytes(bytemuck::cast_slice(&words[..4])).unwrap();
         println!("{report:?}");
-        let faces = words[4..][..3 * report.triangles as usize]
+        let (points, faces) = words[4..].split_at(4 * vertices as usize);
+        let points = points
+            .chunks(4)
+            .map(|p| [0, 1, 2].map(|k| f32::from_bits(p[k])))
+            .collect();
+        let faces = faces[..3 * report.triangles as usize]
             .chunks(3)
             .map(|t| [t[0], t[1], t[2]])
             .collect();
-        Mesh::new(shape.positions.clone(), faces).unwrap()
-    };
-    let whole = kept(encode(), pass.reports());
-    let in_patches = kept(encode_patches(), patches.reports());
+        Mesh::new(points, faces).unwrap()
+    });
     let mesh = shape.crater();
     let greedy = MeshSimplifyOptions::triangle_count(goal as usize);
     let parallel = MeshSimplifyOptions {
@@ -183,8 +191,8 @@ pub fn simplify(name: &str, jobs: usize, rounds: usize) {
     };
     let target = SimplifyTarget::TriangleCount(goal as usize);
     for (name, result) in [
-        ("Pecania", whole),
-        ("Pecania in patches", in_patches),
+        ("Pecania", plain),
+        ("Pecania, fitted", fitted),
         ("Crater greedy", simplify_mesh(&mesh, greedy).unwrap().mesh),
         (
             "Crater parallel",
@@ -213,7 +221,7 @@ pub fn simplify(name: &str, jobs: usize, rounds: usize) {
         }
     };
     let mut tasks: Vec<crate::Task> = vec![
-        ("Pecania GPU", Box::new(|_| gpu.wait(encode()))),
+        ("Pecania GPU", Box::new(|_| gpu.wait(encode(&passes[0])))),
         (
             "Crater CPU, greedy",
             Box::new(|_| {
@@ -239,11 +247,10 @@ pub fn simplify(name: &str, jobs: usize, rounds: usize) {
             }),
         ),
     ];
-    // Time the patch version only when every method simplifies a single mesh.
     if jobs == 1 {
         tasks.push((
-            "Pecania GPU, in patches",
-            Box::new(|_| gpu.wait(encode_patches())),
+            "Pecania GPU, fitted",
+            Box::new(|_| gpu.wait(encode(&passes[1]))),
         ));
     }
     race(

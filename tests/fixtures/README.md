@@ -64,7 +64,7 @@ The arrays of simplify.json are:
 meshoptimizer's result depends on the order of the triangles, so the tool simplifies each case with its triangles in 100 different orders. The four pairs in `cases` give the smallest and largest value over those runs:
 
 1. The error that meshoptimizer reports. It is an estimate from its cost function, not a measured distance. Flat surfaces report a small error even though nothing moved.
-2. The largest measured distance from an original vertex to the simplified surface. For cases 20 and 21 this range also covers 21 copies of the sheet with its waves shifted, because the triangle order alone hardly changes the result there. For the same reason, cases 22, 23 and 28 cover 21 copies whose vertices moved by up to 0.01% of the largest coordinate.
+2. The largest measured distance from an original vertex to the simplified surface. For cases 20 and 21 this range also covers 21 copies of the sheet with its waves shifted, because the triangle order alone hardly changes the result there. For the same reason, some cases also cover 21 copies whose vertices moved by up to 0.01% of the largest coordinate. These are the spheres and the strip without locked vertices (cases 2, 6, 17 and 23) and the hills with attributes (cases 22 and 28).
 3. The total area.
 4. The total length of the open edges, counted by position. Repeated triangles and triangles without area do not count.
 

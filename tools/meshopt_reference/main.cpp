@@ -365,10 +365,10 @@ void simplifyFixture(const std::string& folder)
 
 		size_t target = size_t(mesh.indices.size() / 3 * ratio) * 3;
 		Spread spread = simplifySpread(mesh, locked, target, count, options);
-		// On curved surfaces with attributes, shuffling triangles alone reveals
-		// little variation. Small changes in position give a wider sample of
-		// distances to the simplified surface.
-		if (count && (name == "hills" || name == "sphere"))
+		// On symmetric meshes and curved meshes with attributes, triangle order has little effect.
+		// Vary the positions slightly to sample a wider range of surface errors.
+		bool symmetric = (name == "sphere" || name == "strip") && lock_above == FLT_MAX;
+		if (symmetric || (count && name == "hills"))
 			for (unsigned int i = 1; i < 22; ++i)
 			{
 				Mesh nudged = nudge(mesh, 1e-4f, i);

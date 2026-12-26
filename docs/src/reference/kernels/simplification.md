@@ -3,21 +3,27 @@
 # Simplification kernels
 
 These kernels [reduce triangle counts](../simplification.md) in place.
-`Runtime::simplify` prepares one job per index range. Each round gives
-every active job one workgroup. The final pass writes the remaining
-triangles at the start of each range.
+`Runtime::simplify` runs them in the order that the module
+`simplification::batch` describes. Every dispatch covers all index ranges,
+so one large mesh runs as widely as many small ones.
 
-`Runtime::simplify_in_patches` cuts one large mesh into patches with
-`patch_sort`, `patch_borders` and `patch_jobs`. It runs the other three
-kernels on every patch, then repeats with different cuts.
+`batch_prepare` and `batch_shape` run at the start. Each round lists the
+triangles around every position with `batch_fan`, prices merges with
+`batch_pick`, selects those that can go ahead together with `batch_choose`
+and carries them out with `batch_apply`. `batch_scan` adds up counts between
+these steps. `batch_fit` moves the remaining vertices if you ask for it. At the end,
+`batch_publish` writes the remaining triangles at the start of each range.
 
 ## Modules
 
 | Module | What it does |
 | --- | --- |
-| [`start`](simplification/start.md) | Validate the inputs and initialize simplification state. |
-| [`advance`](simplification/advance.md) | Try another round of vertex merges for each active job. |
-| [`finish`](simplification/finish.md) | Write each job's simplified indices back to its input range. |
-| [`patch_sort`](simplification/patch_sort.md) | Reorder triangles so each patch groups nearby triangles for simplification. |
-| [`patch_borders`](simplification/patch_borders.md) | Check the mesh and lock shared positions so adjacent patches still fit together. |
-| [`patch_jobs`](simplification/patch_jobs.md) | Divide the triangle goal among patches and combine their reports into one mesh report. |
+| [`batch_prepare`](simplification/batch_prepare.md) | Check each job and group vertices that share a position. |
+| [`batch_scan`](simplification/batch_scan.md) | Convert counts to starting offsets in place. |
+| [`batch_fan`](simplification/batch_fan.md) | Build a list of adjacent triangles for each position. |
+| [`batch_shape`](simplification/batch_shape.md) | Find borders and seams and measure how much merges would change the input surface. |
+| [`batch_pick`](simplification/batch_pick.md) | Find the allowed merge with the lowest estimated error for each position. |
+| [`batch_choose`](simplification/batch_choose.md) | Select merges that can run together and limit how many triangles each job removes. |
+| [`batch_apply`](simplification/batch_apply.md) | Redirect triangle corners to the chosen vertices and count the triangles left in each job. |
+| [`batch_fit`](simplification/batch_fit.md) | Adjust the remaining vertex positions to better match the input surface after merging. |
+| [`batch_publish`](simplification/batch_publish.md) | Pack surviving triangles into the start of each input range and write one report per job. |

@@ -373,12 +373,6 @@ fn workgroup_limits_match_specialized_linked_shaders() {
                     ],
                     Kernel::Cleanup | Kernel::CleanupWide => &[(6, CLEANUP_ROW_BYTES)],
                     Kernel::Repack => &[(1, CLEANUP_ROW_BYTES), (6, DONOR_BYTES)],
-                    Kernel::SimplifyStart => {
-                        &[(0, size_of::<simplify::JobRow>() as u64), (1, 16), (2, 8)]
-                    }
-                    Kernel::SimplifyAdvance | Kernel::SimplifyFinish => {
-                        &[(0, size_of::<simplify::JobRow>() as u64)]
-                    }
                     Kernel::MeshletsBegin => {
                         &[(0, size_of::<meshlets::ChunkRow>() as u64), (1, 16)]
                     }

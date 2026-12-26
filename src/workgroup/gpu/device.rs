@@ -170,8 +170,8 @@ impl DevicePass {
         })
     }
 
-    /// Prepares a pass that runs the records in order, skipping grids with a zero dimension.
-    /// Each record must contain the kernel's full uniform in `W` 32-bit words.
+    /// Prepares one dispatch per record, in order. Skips records with a zero workgroup count
+    /// in any dimension. Supply all `W` 32-bit words of the kernel's uniform data in each record.
     pub(super) fn from_records<const W: usize, const N: usize>(
         defaults: &Defaults,
         op: Kernel,
@@ -181,10 +181,10 @@ impl DevicePass {
     ) -> Result<Self, SetupError> {
         assert_eq!(Some(4 * W as u64), op.uniform_bytes());
 
-        // Align each record so the GPU can bind it separately.
+        // Align each record so the GPU can bind it separately. An empty plan still binds one.
         let alignment = defaults.device.limits().min_uniform_buffer_offset_alignment;
         let stride = (4 * W as u32).next_multiple_of(alignment);
-        let mut parameters = vec![0u8; steps.len() * stride as usize];
+        let mut parameters = vec![0u8; steps.len().max(1) * stride as usize];
         for (record, (words, _)) in parameters.chunks_mut(stride as usize).zip(steps) {
             record[..4 * W].copy_from_slice(bytemuck::cast_slice(words));
         }
@@ -217,6 +217,17 @@ impl DevicePass {
             let [x, y, z] = step.workgroups;
             pass.dispatch_workgroups(x, y, z);
         }
+    }
+
+    /// Records one dispatch so callers can interleave steps from different plans. Use the
+    /// zero-based record index. Empty grids are omitted, so every record must have a nonempty
+    /// grid for these indices to match.
+    pub(super) fn record_step(&self, pass: &mut wgpu::ComputePass<'_>, index: usize) {
+        let step = &self.steps[index];
+        let [x, y, z] = step.workgroups;
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.bindings, &[step.parameter_offset]);
+        pass.dispatch_workgroups(x, y, z);
     }
 
     /// Number of dispatches per encoding.

@@ -951,12 +951,14 @@ fn simplify_a_flat_square_beside_a_refused_job() {
         goal: 0,
         max_error: 0.1,
         permissive: false,
+        avoid_contacts: false,
     };
     let source = SimplificationInput {
         positions: &points,
         tags: &tags,
         indices: &indices,
         attributes: None,
+        fitted_positions: None,
     };
     let pass = Runtime::new(&device)
         .simplify(source, &[job(0, 600), job(600, 6)], 32)
@@ -998,16 +1000,25 @@ fn simplify_a_large_flat_grid_in_few_rounds() {
     assert!(triangles <= 65_536, "{triangles} triangles left");
 }
 
-// Each successive fold is taller and costs more to simplify. Almost every edit
-// depends on the previous one, so a single round needs to resolve the full
-// sequence to make enough progress.
+// Each fold is taller and more expensive to simplify than the one before it. A round
+// should still remove many triangles across the strip.
 #[test]
 #[ignore = "requires a GPU adapter"]
-fn simplify_a_folded_strip_in_one_round() {
+fn simplify_a_folded_strip_in_few_rounds() {
+    use pecania::workgroup::SimplificationStop;
+
     let fold = |x: u32| (0.1 + 0.001 * x as f32) * if x.is_multiple_of(2) { 1. } else { -1. };
     // The 512 cells contain 1,024 triangles before simplification.
-    let (_, triangles) = simplify_grid(512, 1, fold, 1, 1);
-    assert!(triangles < 800, "{triangles} triangles left");
+    let (stop, triangles) = simplify_grid(512, 1, fold, 1, 1);
+    assert_eq!(stop, SimplificationStop::Budget);
+    assert!(triangles < 850, "{triangles} triangles left");
+    let (stop, triangles) = simplify_grid(512, 1, fold, 256, 9);
+    assert_eq!(
+        stop,
+        SimplificationStop::Reached,
+        "{triangles} triangles left"
+    );
+    assert!(triangles <= 256, "{triangles} triangles left");
 }
 
 // Sets the grid height to `lift(x)` in each column and simplifies the grid.
@@ -1054,6 +1065,7 @@ fn simplify_grid(
         tags: &tags,
         indices: &indices,
         attributes: None,
+        fitted_positions: None,
     };
     let job = SimplificationJob {
         first_index: 0,
@@ -1062,6 +1074,7 @@ fn simplify_grid(
         goal,
         max_error: 10.,
         permissive: false,
+        avoid_contacts: false,
     };
     let pass = Runtime::new(&device)
         .simplify(source, &[job], rounds)

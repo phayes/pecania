@@ -1,19 +1,25 @@
 # Simplification kernels
 
 These kernels [reduce triangle counts](../simplification.md) in place.
-`Runtime::simplify` prepares one job per index range. Each round gives
-every active job one workgroup. The final pass writes the remaining
-triangles at the start of each range.
+`Runtime::simplify` runs them in the order that the module
+`simplification::batch` describes. Every dispatch covers all index ranges,
+so one large mesh runs as widely as many small ones.
 
-`Runtime::simplify_in_patches` cuts one large mesh into patches with
-`patch_sort`, `patch_borders` and `patch_jobs`. It runs the other three
-kernels on every patch, then repeats with different cuts.
+`batch_prepare` and `batch_shape` run at the start. Each round lists the
+triangles around every position with `batch_fan`, prices merges with
+`batch_pick`, selects those that can go ahead together with `batch_choose`
+and carries them out with `batch_apply`. `batch_scan` adds up counts between
+these steps. `batch_fit` moves the remaining vertices if you ask for it. At the end,
+`batch_publish` writes the remaining triangles at the start of each range.
 
 ## Modules
 
-- start
-- advance
-- finish
-- patch_sort
-- patch_borders
-- patch_jobs
+- batch_prepare
+- batch_scan
+- batch_fan
+- batch_shape
+- batch_pick
+- batch_choose
+- batch_apply
+- batch_fit
+- batch_publish

@@ -6,6 +6,7 @@ Simplification reduces the number of triangles in a surface while keeping its
 shape. Pecania does this by merging vertices along edges. A merged vertex always
 moves onto an existing one, so the result uses a subset of the original vertices.
 Positions, normals and UVs stay where they are, and only the index list changes.
+If you want a closer match, a last step can [move the remaining vertices](#move-vertices-for-a-closer-fit).
 
 The input does not need to be a clean mesh. Open borders, repeated triangles and
 edges shared by many triangles are accepted. Vertices stay in place where the
@@ -18,9 +19,9 @@ The method is a port of [meshoptimizer's simplifier](https://github.com/zeux/mes
 
 ## Simplify from Rust
 
-A job is one range of an index list. Each job runs in its own workgroup, so a
-batch of jobs runs in parallel. The Rust functions need the Cargo feature
-`workgroup-gpu`.
+A job is one range of an index list. Use one job for a large mesh, or many jobs
+for many small ones. All jobs in a call run together, and each gives the same result as
+it would alone. The Rust functions need the Cargo feature `workgroup-gpu`.
 
 ```rust
 use pecania::workgroup::{SimplificationJob, gpu::{Runtime, SimplificationInput}};
@@ -30,6 +31,7 @@ let source = SimplificationInput {
     tags: &tags,           // two u32 per vertex, see below
     indices: &indices,     // replaced by the result
     attributes: None,      // or normals and other values to preserve
+    fitted_positions: None, // or a buffer for moved vertices
 };
 let job = SimplificationJob {
     first_index: 0,
@@ -38,6 +40,7 @@ let job = SimplificationJob {
     goal: index_count / 3 / 2,     // half the triangles
     max_error: 0.01,               // in the units of the positions
     permissive: false,
+    avoid_contacts: true,          // keep separate parts from touching
 };
 let pass = runtime.simplify(source, &[job], 16)?;
 pass.encode(&mut encoder);
@@ -47,27 +50,34 @@ Read the [report](https://github.com/phayes/pecania/blob/master/src/workgroup/si
 indices. It says why the job stopped, how many triangles are left and how far the
 surface moved. A refused job leaves its indices unchanged.
 
-## Simplify one large mesh
+The last argument limits the number of rounds. Each round merges vertices all over the
+surface. Removing half the triangles usually takes 4 to 8 rounds, and removing three
+quarters takes 8 to 12. A higher limit is safer but costs a little time for each unused
+round. If the report says that a job ran out of its budget, raise the limit, up to 1,024.
 
-`simplify` gives each job one workgroup, so a single large mesh leaves most of the GPU
-idle. From about 5,000 triangles, use `simplify_in_patches` instead. It cuts the mesh into
-patches of about 1,000 triangles, simplifies them all at once and repeats with new cuts:
+On an M1 Max, one mesh of 99,856 triangles shrinks to a quarter in about 10 ms, and 64
+meshes of 4,900 triangles take about 22 ms together.
+
+## Move vertices for a closer fit
+
+Simplified surfaces tend to cut corners, because every remaining vertex is an original
+one. Pass `fitted_positions` to move the remaining vertices closer to the original
+surface at the end. The buffer needs a copy of the positions, so create it with the same
+contents or copy them first:
 
 ```rust
-let pass = runtime.simplify_in_patches(source, job, 16)?;
-pass.encode(&mut encoder);
+encoder.copy_buffer_to_buffer(&positions, 0, &fitted, 0, positions.size());
+let source = SimplificationInput { fitted_positions: Some(&fitted), ..source };
 ```
 
-On an M1 Max, it reduces 99,856 triangles to a quarter in about 30 ms instead of 360.
-Closed surfaces stay closed. A few things differ:
+Draw the result with `fitted` instead of `positions`. On five test meshes, the surfaces
+were 10 to 28% closer to the original on average, for 5 to 7% more time. The worst point
+improved less, and on one mesh it got 6% worse.
 
-- **The worst point is further off.** On that mesh, the result was 8% further from the original on average and 63% further at the worst point, which was 0.3% of the mesh's width.
-- **The reported error adds up over all passes**, so it is usually higher. `max_error` limits the same sum, so a tight limit stops earlier than in `simplify`.
-- **Triangles come out in a new order** that keeps neighbors together.
-- **Small meshes and very low goals can stop early**, because vertices on a cut stay in place.
-- **Position numbers and indices** must be below the number of vertices in both buffers.
-
-To simplify many small meshes, keep using `simplify` with one job each.
+- Fixed vertices stay in place. If two jobs share vertices, fix those, or each job moves them somewhere else.
+- Normals and other attributes keep their values, so recompute normals if you need them to match.
+- The error in the report does not count this step.
+- You can pass `positions` itself to change them in place.
 
 ## Tag the vertices
 
@@ -116,15 +126,22 @@ degrees, or if the triangle is or becomes so thin that rounding decides which wa
 faces.
 
 A closed surface stays closed. Two separate parts can still end up touching at a
-vertex or an edge, for example when a thin tube shrinks. Check the result with
-[validation](calling.md) if a later step needs a clean manifold.
+vertex or an edge, for example when a thin tube shrinks. Set `avoid_contacts` to refuse
+such edits. A closed manifold mesh then stays a manifold. Its separate pieces can no longer
+disappear, so a very low goal can be out of reach. The option looks at which triangles share
+vertices. It does not stop surfaces from passing through each other.
+
+Vertices with more than 4,096 triangles stay in place. Those with more than 256 wait until
+their neighbors have merged. Where hundreds of triangles or vertices share a position, the
+search for an allowed edit can also end early.
 
 ### Break seams where needed
 
 Set `permissive` to also simplify where the surface is irregular or several seams
 meet. Seams can break there, so UV coordinates may jump or stretch, but no gaps
 open. To keep the seams at some vertices, put 2 in the second word of their tags, or 3
-to also keep the vertices in place.
+to also keep the vertices in place. Positions that more than 256 vertices share keep the
+usual rules.
 
 ## The reported error
 
@@ -138,18 +155,27 @@ it did not move.
 
 ## Simplify from WESL
 
-[`pecania::simplification::simplify`](../reference/simplification/simplify.md)
-has the same operation without any bindings. Call `begin_simplify` once,
-`advance_simplify` until the job stops, then `finish_simplify` once. The
-[kernels](../reference/kernels/simplification/start.md) show the bindings.
+To simplify a small mesh inside one workgroup of your own shader, use
+[`pecania::simplification::simplify`](../reference/simplification/simplify.md). Call
+`begin_simplify` once, `advance_simplify` until the job stops, then `finish_simplify`
+once. `simplify_words` and `simplify_claims` return the temporary storage that a job
+needs. It has no option to avoid contacts or move vertices.
 
-`simplify_words` and `simplify_claims` return the temporary storage that a job
-needs. The result does not depend on the workgroup size.
+[`pecania::simplification::batch`](../reference/simplification/batch.md) spreads any number
+of jobs over the whole GPU, as the Rust function does. It needs many ordered dispatches,
+which its documentation lists. Some of the steps, the settings for a dispatch and the
+buffer sizes are in its [internal modules](https://github.com/phayes/pecania/blob/master/shaders/simplification/internal/batch_tables.wesl).
+The [kernels](../reference/kernels/simplification/batch_prepare.md)
+show the bindings.
+
+The two choose different merges, so their results differ slightly. Neither result depends
+on the workgroup size.
 
 ## How it compares
 
-The [tests](https://github.com/phayes/pecania/blob/master/tests/niffer/simplification/simplify.test.wesl) run 36 simplifications
-and compare them with meshoptimizer. Triangle count, distance from the original,
+The tests of the [batch](https://github.com/phayes/pecania/blob/master/src/workgroup/gpu/simplify/tests.rs) and of the
+[version for one workgroup](https://github.com/phayes/pecania/blob/master/tests/niffer/simplification/simplify.test.wesl) each run the
+same 36 simplifications and compare them with meshoptimizer. Triangle count, distance from the original,
 area and border length must fall in or near the range that meshoptimizer itself
 covers when its input triangles are reordered. For some surfaces, the distance range
 also covers copies with a slightly different shape. The

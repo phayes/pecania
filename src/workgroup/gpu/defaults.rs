@@ -218,7 +218,7 @@ impl GpuBatch {
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn wide_workgroups_respect_the_device_limits() {
-    let kernels = [Kernel::SimplifyStart, Kernel::SimplifyAdvance];
+    let kernels = [Kernel::OrientTriangles, Kernel::BatchScan];
     let lanes = |limits| {
         let runtime = Runtime::new(&super::testing::device_with(limits).0);
         [256, 128, 64].map(|wanted| runtime.0.lanes_up_to(wanted, &kernels))
@@ -234,8 +234,7 @@ fn wide_workgroups_respect_the_device_limits() {
         ..Default::default()
     };
     assert_eq!(lanes(short), [64; 3]);
-    // SimplifyStart uses four 4-byte words per lane. Space for 200 lanes rules
-    // out 256 but allows 128.
+    // OrientTriangles needs 16 bytes per lane. Space for 200 lanes permits 128 but excludes 256.
     let small = wgpu::Limits {
         max_compute_workgroup_storage_size: 4 * 4 * 200,
         ..Default::default()

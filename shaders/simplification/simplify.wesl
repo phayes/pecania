@@ -46,6 +46,9 @@ import package::simplification::kinds::{
     KIND_MANIFOLD, KIND_BORDER, KIND_SEAM, KIND_COMPLEX, KIND_FRINGE, KIND_LOCKED,
     kind_can_collapse, kind_has_opposite, kind_is_loose, open_edges, classify_place, loose_kind, loose_target,
 };
+import package::simplification::internal::merge_rules::{
+    BORDER_WEIGHT, SEAM_WEIGHT, POINT_WEIGHT, MAX_ATTRIBUTE, MIN_EXTENT, is_thin, flips, cost_limit,
+};
 import package::simplification::internal::workspace::{
     Workspace, workspace_words, workspace_claims, workspace_at, shading_words, next_corner, previous_corner,
     place_of, corner_place, point_at, set_point, place_quadric, set_place_quadric, load_quadric, store_quadric,
@@ -105,7 +108,7 @@ public struct SimplifyReport {
 public const SIMPLIFY_ACTIVE = 1u;
 /// Met the triangle goal.
 public const SIMPLIFY_REACHED = 2u;
-/// Stopped above the goal because no allowed edit remained.
+/// Stopped above the triangle goal because the last round removed no triangles.
 public const SIMPLIFY_CONSTRAINED = 3u;
 /// Ran out of rounds above the goal. The result is still usable.
 public const SIMPLIFY_BUDGET = 4u;
@@ -132,17 +135,7 @@ public const SIMPLIFY_PERMISSIVE = 1u;
 public const SIMPLIFY_ATTRIBUTES = 16u;
 
 const MAX_CORNERS = 4194304u;
-const BORDER_WEIGHT = 10.0;
-// Applied from both sides of the seam.
-const SEAM_WEIGHT = 0.5;
-// Give flat regions a small preference for shorter moves.
-const POINT_WEIGHT = 1e-7;
-const MAX_ATTRIBUTE = 1073741824.0;
-// The rounding error of a triangle's height, 2^-22 of the size of the surface.
-const THINNEST = 0.0000002384185791015625;
 const MAX_COST = 1e30;
-// Lock all positions when the job's extent is at or below this scale.
-const MIN_EXTENT = 1e-30;
 // Chains of equal-cost edits can delay each other on a regular grid. After this many
 // parallel steps, one lane settles the remaining edits in order.
 const MAX_STEPS = 64u;
@@ -548,8 +541,7 @@ public fn advance_simplify(
     let goal = broadcast_u32(job.goal, 0u, ctx);
 
     // Costs are squared distances after scaling the surface to unit size.
-    let relative = min(min(job.max_error, 1e15) / state.extent, 1e15);
-    let limit = relative * relative;
+    let limit = cost_limit(job.max_error, state.extent);
     let previous = bitcast<f32>(begun.z) / state.extent;
     var worst = previous * previous;
     var corners = state.corners;
@@ -718,22 +710,6 @@ fn collapse_gain(words: EditWords, w: Workspace, removed: u32, kept: u32) -> u32
         }
     }
     return gain;
-}
-
-// Is a triangle so thin that rounding decides which way it faces?
-fn is_thin(a: vec3f, b: vec3f, c: vec3f) -> bool {
-    let longest = max(length(b - a), max(length(c - a), length(c - b)));
-    return length(cross(b - a, c - a)) <= THINNEST * longest;
-}
-
-// Reject turns over about 75 degrees. Also reject triangles too thin to establish their
-// orientation before or after the move.
-fn flips(a: vec3f, b: vec3f, old: vec3f, moved: vec3f) -> bool {
-    let before = cross(b - a, old - a);
-    let after = cross(b - a, moved - a);
-    if is_thin(a, b, old) || is_thin(a, b, moved) { return true; }
-    // Multiply the lengths, because the product of their squares can underflow.
-    return dot(before, after) <= 0.25 * sqrt(dot(before, before)) * sqrt(dot(after, after));
 }
 
 fn edit_places(words: EditWords, w: Workspace, item: u32) -> vec2u {

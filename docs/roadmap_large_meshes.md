@@ -2,9 +2,8 @@
 
 **Status:** open for operations other than simplification. The
 [level-of-detail build](meshlets.md#build-levels-of-detail) already simplifies a large
-mesh in groups with locked borders that change from level to level, and
-[`simplify_in_patches`](surface_simplification.md#simplify-one-large-mesh) does so for a
-single result.
+mesh in groups with locked borders that change from level to level.
+[`Runtime::simplify`](surface_simplification.md) reduces a whole mesh at once, without patches.
 
 Process a million-triangle mesh in flat buffers shared by all workgroups.
 Build editable topology only for patches with locked borders. Give each
@@ -61,10 +60,13 @@ Run an existing single-workgroup operation over a mesh too large for one workgro
 
 One counter readback per round sizes the buffers for the next round. Everything else stays on the GPU.
 
-[Simplification](../shaders/simplification/patches.wesl) uses a shorter route that other
-index-list operations could share. It sorts triangles along a curve through space and cuts
-the list at even intervals, so it needs no partitioner, copy or readback. Moving the curve's
-grid moves the cuts between passes.
+Simplification once used a shorter route that other index-list operations could share. It
+[sorted triangles](https://github.com/phayes/pecania/blob/0f9b1f4/shaders/simplification/patches.wesl)
+along a curve through space and cut the list at even intervals, so it needed no partitioner,
+copy or readback. Moving the curve's grid moved the cuts between passes.
+
+Simplification now [works on the whole mesh at once](roadmap_performance.md#8-simplify-one-large-mesh),
+which is about twice as fast. Consider that first for other operations with small, local edits.
 
 ## Checks
 
@@ -76,7 +78,7 @@ grid moves the cuts between passes.
 
 ## Open questions
 
-- Remeshing would need a ring of read-only faces around each patch. How should they get it? Simplification works without one, because locked border vertices do not move.
+- Remeshing would need a ring of read-only faces around each patch. How should they get it? Simplification in patches worked without one, because locked border vertices did not move.
 - Which moves borders most effectively, new seeds, higher weights on old borders or advancing a front a few layers at a time? A front costs one round of label passing per layer with Nibe's graph primitives.
 - How much of a patch may be border before a round stops paying? Trueform keeps at least 12,000 faces per part so the frozen border stays a small share. One workgroup mesh holds at most 21,845 faces, and a meshlet group about 1,000.
 - Do `shaders/patches/`, `shaders/parallel/`, `geom::exact`, `spatial::morton` and the unpacked records in `shaders/topology/` (`csr`, `directed_edge`, `edge`, `edge_group` and `face`) get reused, or retired with the examples that import them once this step lands?

@@ -49,7 +49,7 @@ Met the triangle goal.
 public const SIMPLIFY_CONSTRAINED = 3u;
 ```
 
-Stopped above the goal because no allowed edit remained.
+Stopped above the triangle goal because the last round removed no triangles.
 
 ### `SIMPLIFY_BUDGET`
 

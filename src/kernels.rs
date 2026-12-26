@@ -129,12 +129,15 @@ kernels! {
     OneSubgroups => boolean::one_shot.subgroups [ONE_SHOT, DEFERRED_SPLIT, optional_weights, subgroups] prepared_one, [R, R, R, R, R, R, W, W, W, W, W, W, W, W, W, W, W, W, R, O], row!(BooleanReport), one_shot(352);
     OneWideSubgroups => boolean::one_shot.wide_subgroups [ONE_SHOT, DEFERRED_SPLIT, optional_weights, wide_split, subgroups] prepared_one, [R, R, R, R, R, R, W, W, W, W, W, W, W, W, W, W, W, W, R, O], row!(BooleanReport), one_shot(352);
 
-    SimplifyStart => simplification::start [] simplify_start, [R, R, R, R, W, W, W, O], row!(SimplificationReport), scratch(16, 4);
-    SimplifyAdvance => simplification::advance [] simplify_advance, [R, W, W, O], row!(SimplificationReport), scratch(16, 1);
-    SimplifyFinish => simplification::finish [] simplify_finish, [R, W, W, O], row!(SimplificationReport), scratch(16, 0);
-    PatchSort => simplification::patch_sort [] simplify_patch_sort, [R, W, W], Device(96), radix_sort(0, 4);
-    PatchBorders => simplification::patch_borders [] simplify_patch_borders, [R, R, R, R, R, W, W, W], Device(96), scratch(0, 0);
-    PatchJobs => simplification::patch_jobs [] simplify_patch_jobs, [W, W, R, W], Device(96), scratch(0, 1);
+    BatchPrepare => simplification::batch_prepare [] simplify_batch_prepare, [R, R, R, R, R, W, W, W], Device(112), scratch(0, 0);
+    BatchScan => simplification::batch_scan [] simplify_batch_scan, [W], Device(112), scratch(16, 1);
+    BatchFan => simplification::batch_fan [] simplify_batch_fan, [W, W, W], Device(112), scratch(0, 0);
+    BatchShape => simplification::batch_shape [] simplify_batch_shape, [W, W, W], Device(112), scratch(0, 0);
+    BatchPick => simplification::batch_pick [] simplify_batch_pick, [W, W, W], Device(112), scratch(0, 0);
+    BatchChoose => simplification::batch_choose [] simplify_batch_choose, [W, W, W], Device(112), scratch(0, 0);
+    BatchApply => simplification::batch_apply [] simplify_batch_apply, [W, W, W], Device(112), scratch(0, 0);
+    BatchPublish => simplification::batch_publish [] simplify_batch_publish, [R, W, W, W, W, W], Device(112), scratch(0, 0);
+    BatchFit => simplification::batch_fit [] simplify_batch_fit, [W, W, W, W], Device(112), scratch(0, 0);
 
     MeshletsArrange(phase: u32 = 1000) => meshlets::arrange [] meshlets_arrange, [R, R, W, W, R, W], Device(16), scratch(0, 6);
     MeshletsBegin => meshlets::begin [] meshlets_begin, [R, R, W, W, O], row!(MeshletReport), scratch(16, 6);

@@ -19,6 +19,10 @@ pub struct SimplificationJob {
     /// Allow merges at seam junctions and irregular positions. Vertices at a shared position
     /// move together, but UVs and other attributes can jump or stretch.
     pub permissive: bool,
+    /// Reject merges that would join separate parts of the surface at a point or along an edge.
+    /// This keeps closed shells intact. For example, a shell reduced to four triangles cannot
+    /// shrink further, even if the target is lower.
+    pub avoid_contacts: bool,
 }
 
 /// Why simplification ended. Check [`SimplificationReport::usable`] before reading indices.
@@ -27,7 +31,8 @@ pub struct SimplificationJob {
 pub enum SimplificationStop {
     /// Met the triangle goal.
     Reached,
-    /// Stopped above the goal because no allowed edit remained.
+    /// Stopped above the triangle goal because the last round removed no triangles. When
+    /// many triangles or vertices share a position, the search may skip some possible merges.
     Constrained,
     /// Ran out of rounds above the goal.
     Budget,
