@@ -37,6 +37,7 @@ def check(root):
     (data / "src").mkdir(parents=True)
     (data / "Cargo.toml").write_text(
         '[workspace]\n[package]\nname = "tables"\nversion = "0.0.0"\nedition = "2024"\n'
+        '[features]\ngpu = ["pecania/workgroup-gpu"]\n'
         '[dependencies]\npecania = { path = "../pecania", default-features = false }\n'
     )
     (data / "src/main.rs").write_text(
@@ -45,6 +46,11 @@ def check(root):
         "    assert_eq!(size_of::<EncodedMeshlet>(), 16);\n"
         "    let mut hierarchy = MeshletHierarchy::default();\n"
         "    hierarchy.validate().unwrap();\n"
+        '    #[cfg(feature = "gpu")]\n'
+        "    {\n"
+        "        let _: &pecania::workgroup::MeshletHierarchy = &hierarchy;\n"
+        "        assert!(pecania::geometry_pipeline_options(&[]).metal_strict_math);\n"
+        "    }\n"
         "    hierarchy.meshlets.push(pecania::meshlets::Meshlet {\n"
         "        first_vertex: 0, vertex_count: 3, first_triangle: 0, triangle_count: 1,\n"
         "        group: 0, source: u32::MAX,\n"
@@ -61,6 +67,11 @@ def check(root):
         raise RuntimeError(f"Meshlet data pulled in shader or GPU dependencies\n{tree}")
     subprocess.run(["cargo", "run", "--release", "--locked"], cwd=data, env=env, check=True)
     print("Checked meshlet records without WESL or wgpu.")
+
+    # Link the same client against the packaged GPU bindings, without opening a device.
+    subprocess.run(["cargo", "run", "--release", "--locked", "--features", "gpu"],
+                   cwd=data, env=env, check=True)
+    print("Checked packaged GPU bindings with default features disabled.")
 
     app = root / "consumer"
     (app / "src").mkdir(parents=True)

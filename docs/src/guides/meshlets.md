@@ -32,10 +32,10 @@ no new vertices are made unless you ask to [keep the area of leaves](#keep-leave
 
 | Buffer | Contents |
 | --- | --- |
-| Meshlets | One [`Meshlet`](https://github.com/phayes/pecania/blob/master/src/workgroup/meshlets.rs) per meshlet: where its two lists start, and how long they are |
+| Meshlets | One [`Meshlet`](https://github.com/phayes/pecania/blob/master/src/meshlets.rs) per meshlet: where its two lists start, and how long they are |
 | Vertices | The vertex lists. Each u32 is a vertex number in the mesh. |
 | Triangles | One u32 per triangle, with three 8-bit positions in the vertex list of the meshlet, lowest first |
-| Bounds | One [`MeshletBounds`](https://github.com/phayes/pecania/blob/master/src/workgroup/meshlets.rs) per meshlet: a sphere, a box and a cone for skipping it, and its surface area |
+| Bounds | One [`MeshletBounds`](https://github.com/phayes/pecania/blob/master/src/meshlets.rs) per meshlet: a sphere, a box and a cone for skipping it, and its surface area |
 
 [Draw them](#draw-them) shows how to find the vertices of a triangle in a shader.
 
@@ -182,7 +182,7 @@ build the levels of the leaves, which have 262,650 triangles.
 ### When to switch to another representation
 
 Meshlets work best for connected surfaces. Two values on each
-[group](https://github.com/phayes/pecania/blob/master/src/workgroup/lod.rs) can help you decide when to switch the whole mesh
+[group](https://github.com/phayes/pecania/blob/master/src/meshlets.rs) can help you decide when to switch the whole mesh
 to another representation, such as voxels.
 
 - **`area_left`** tells you how much of the original surface area the replacement
