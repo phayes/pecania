@@ -29,6 +29,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Use the same override names and values in the pipeline. The [example pipeline helper](https://github.com/phayes/pecania/blob/master/examples/support/workgroup.rs) uses `workgroup::config::WorkgroupConfig` with the WESL escape mangler. Use [strict math](numerical_contract.md) for geometry.
 
+## Read meshlet tables on the CPU
+
+Use `pecania = { path = "../pecania", default-features = false }` for a Rust
+program that only needs meshlet records. This omits the shader compiler, the
+shader packages and wgpu. The default `shaders` feature enables the example above.
+
+Use `pecania::meshlets::MeshletHierarchy` for the meshlets, bounds, groups and
+nodes, and `EncodedMeshlet` for offsets into a compressed stream. The same
+records are available through `pecania::workgroup` with GPU bindings enabled.
+Call `MeshletHierarchy::validate` to check the hierarchy. Check the lengths
+and contents of the separate compressed lists when decoding them.
+
 ## Build a mesh on the GPU
 
 Enable `features = ["workgroup-gpu"]` on the `pecania` dependency. Use `pecania::wgpu` to keep device and buffer types consistent. The [summary example](https://github.com/phayes/pecania/blob/master/examples/summary.rs) runs this sequence for two meshes in one submission.
@@ -43,7 +55,7 @@ For external topology, `BatchLayout::from_words` checks only the packed layout a
 
 ## Migration
 
-The CPU mesh builder, topology walks, CPU validation, batch uploads, legacy patch runtime and benchmark feature have been removed. Replace `Batch::build` and `upload` with the construction sequence above. Move queries and constraint marking to WESL. The only optional Cargo feature is `workgroup-gpu`. Host report decoding, buffer size calculations and attribute addressing still work without a CPU mesh representation.
+The CPU mesh builder, topology walks, CPU validation, batch uploads, legacy patch runtime and benchmark feature have been removed. Replace `Batch::build` and `upload` with the construction sequence above. Move queries and constraint marking to WESL. Host report decoding, buffer size calculations and attribute addressing still work without a CPU mesh representation.
 
 ## Order rows across workgroups
 

@@ -1,6 +1,8 @@
-//! WESL functions and kernels for triangle meshes. Register the package
-//! and its dependencies through [shader_packages]. Enable `workgroup-gpu`
-//! for optional wgpu bindings. Mesh processing runs in the shaders.
+//! Triangle mesh data and processing. [meshlets] contains Rust tables and validation.
+//! Disable default features for a data-only build. The default `shaders` feature
+//! packages WESL sources. Enable `workgroup-gpu` to also run kernels using wgpu.
+pub mod meshlets;
+
 #[cfg(feature = "workgroup-gpu")]
 pub mod workgroup;
 
@@ -41,6 +43,7 @@ pub enum ElementKind {
 
 // Packaged sources can be linked by downstream WESL compilers independently
 // of the optional bindings. No GPU device or Pecania entry point is required.
+#[cfg(feature = "shaders")]
 wesl_core::wesl_pkg!(pub pecania);
 
 /// Pecania, Nibe and their shared workgroup configuration, ready to register
@@ -53,6 +56,7 @@ wesl_core::wesl_pkg!(pub pecania);
 ///     resolver.add_package(package);
 /// }
 /// ```
+#[cfg(feature = "shaders")]
 pub fn shader_packages() -> impl Iterator<Item = &'static wesl_core::StaticPackage> {
     std::iter::once(&pecania::PACKAGE).chain(pecania::PACKAGE.dependencies.iter().copied())
 }

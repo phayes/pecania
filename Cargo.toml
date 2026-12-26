@@ -8,23 +8,25 @@ repository = "https://github.com/phayes/pecania"
 include = ["/src/**", "/shaders/**", "/build.rs", "/wesl.toml", "/LICENSE-MIT", "/LICENSE-APACHE", "/THIRD_PARTY_NOTICES", "/README.md"]
 
 [features]
-default = []
-workgroup-gpu = ["dep:wgpu", "dep:bytemuck", "dep:wesl", "dep:futures-channel"]
+# With no default features only the Rust meshlet tables and validation are built.
+default = ["shaders"]
+shaders = ["dep:wesl-core", "dep:wesl", "dep:nibe_gpu", "dep:workgroup"]
+workgroup-gpu = ["shaders", "dep:wgpu", "dep:futures-channel"]
 
 [dependencies]
 futures-channel = { version = "0.3", optional = true, default-features = false, features = ["alloc"] }
 wesl = { version = "0.6.0", optional = true }
-wesl-core = "0.1.0"
+wesl-core = { version = "0.1.0", optional = true }
 wgpu = { optional = true, git = "https://github.com/phayes/wgpu", rev = "ba116ff27b49ae2f2a50069fc5096b26d9cca651" }
-bytemuck = { version = "1", optional = true }
+bytemuck = { version = "1", features = ["derive"] }
 # The generated Rust references both shader packages, even without wgpu.
-nibe_gpu = { git = "https://github.com/phayes/nibe", rev = "009b065f9f10c391352f0e7509dd65437d15e072" }
-workgroup = "0.1"
+nibe_gpu = { optional = true, git = "https://github.com/phayes/nibe", rev = "009b065f9f10c391352f0e7509dd65437d15e072" }
+workgroup = { version = "0.1", optional = true }
 
 [build-dependencies]
-wesl = { version = "0.6.0", features = ["package"] }
-nibe_gpu = { git = "https://github.com/phayes/nibe", rev = "009b065f9f10c391352f0e7509dd65437d15e072" }
-workgroup = "0.1"
+wesl = { version = "0.6.0", features = ["package"], optional = true }
+nibe_gpu = { optional = true, git = "https://github.com/phayes/nibe", rev = "009b065f9f10c391352f0e7509dd65437d15e072" }
+workgroup = { version = "0.1", optional = true }
 
 [dev-dependencies]
 pollster = "0.4"
@@ -60,6 +62,11 @@ required-features = ["workgroup-gpu"]
 name = "field_blend"
 path = "examples/field_blend.rs"
 required-features = ["workgroup-gpu"]
+
+[[test]]
+name = "package"
+path = "tests/package.rs"
+required-features = ["shaders"]
 
 [[test]]
 name = "host"

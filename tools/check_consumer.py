@@ -32,6 +32,36 @@ def check(root):
         path = library / name
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, path)
+    # Test the packaged CPU interface independently of the shader client's features.
+    data = root / "tables"
+    (data / "src").mkdir(parents=True)
+    (data / "Cargo.toml").write_text(
+        '[workspace]\n[package]\nname = "tables"\nversion = "0.0.0"\nedition = "2024"\n'
+        '[dependencies]\npecania = { path = "../pecania", default-features = false }\n'
+    )
+    (data / "src/main.rs").write_text(
+        "use pecania::meshlets::{EncodedMeshlet, MeshletHierarchy};\n"
+        "fn main() {\n"
+        "    assert_eq!(size_of::<EncodedMeshlet>(), 16);\n"
+        "    let mut hierarchy = MeshletHierarchy::default();\n"
+        "    hierarchy.validate().unwrap();\n"
+        "    hierarchy.meshlets.push(pecania::meshlets::Meshlet {\n"
+        "        first_vertex: 0, vertex_count: 3, first_triangle: 0, triangle_count: 1,\n"
+        "        group: 0, source: u32::MAX,\n"
+        "    });\n"
+        "    assert_eq!(hierarchy.validate(), Err(pecania::meshlets::HierarchyFault::Tables));\n"
+        "}\n"
+    )
+    env = {**os.environ, "CARGO_TARGET_DIR": str(ROOT / "target/consumer")}
+    tree = subprocess.check_output(
+        ["cargo", "tree", "--edges", "normal,build", "--prefix", "none", "--target", "all"],
+        cwd=data, env=env, text=True,
+    )
+    if re.search(r"^(?:wgpu|wesl|naga|nibe_gpu|workgroup)\b", tree, re.MULTILINE):
+        raise RuntimeError(f"Meshlet data pulled in shader or GPU dependencies\n{tree}")
+    subprocess.run(["cargo", "run", "--release", "--locked"], cwd=data, env=env, check=True)
+    print("Checked meshlet records without WESL or wgpu.")
+
     app = root / "consumer"
     (app / "src").mkdir(parents=True)
     (app / "shaders").mkdir()
@@ -41,7 +71,6 @@ def check(root):
         '[workspace]\n[package]\nname = "consumer"\nversion = "0.0.0"\nedition = "2024"\n'
         + block("docs/host.md", "toml")
     )
-    env = {**os.environ, "CARGO_TARGET_DIR": str(ROOT / "target/consumer")}
     tree = subprocess.check_output(["cargo", "tree", "--edges", "normal,build", "--prefix", "none"],
                                    cwd=app, env=env, text=True)
     if re.search(r"^wgpu v", tree, re.MULTILINE):

@@ -11,7 +11,7 @@ use super::{
     DEFAULT_LANES, Input, Kernel, MeshletInput, Runtime, SetupError, SimplificationInput,
     VertexAttributes, input, storage, storage_limit, wait,
 };
-use crate::workgroup::lod::{Draft, assemble, enclose, raise, widen};
+use crate::meshlets::build::{Draft, assemble, enclose, raise, widen};
 use crate::workgroup::{
     Meshlet, MeshletBounds, MeshletGroup, MeshletGroupStatus, MeshletHierarchy, MeshletLodOptions,
     MeshletReport, MeshletStatus, SimplificationJob, SimplificationReport, SimplificationStop,

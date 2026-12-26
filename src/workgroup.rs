@@ -18,7 +18,7 @@ mod closing;
 mod components;
 pub use closing::{ClosingJob, ClosingReport, ClosingStatus};
 mod codec;
-pub use codec::{DecodeStatus, EncodedMeshlet};
+pub use codec::DecodeStatus;
 mod compose;
 pub use compose::{BlendJob, BlendReport, BlendStatus, FieldSource, SampleFailure};
 mod corefine;
@@ -49,6 +49,10 @@ mod solid;
 mod spatial;
 mod surface;
 mod vertex_field;
+pub use crate::meshlets::{
+    EncodedMeshlet, HierarchyFault, Meshlet, MeshletBounds, MeshletGroup, MeshletGroupStatus,
+    MeshletHierarchy, MeshletNode,
+};
 pub use access::{AccessError, CornerValues, ElementValues};
 pub use analysis::{AnalysisReport, FaceQuality, VertexFeatures};
 pub use area_samples::{
@@ -66,11 +70,8 @@ pub use distance::{DistanceHit, DistanceJob, Region};
 pub use faces::{FaceGeometry, FaceReport};
 pub use flip::{FlipProgress, FlipReport};
 pub use inspection::{InspectionReport, InspectionStage, SurfaceTopology};
-pub use lod::{
-    HierarchyFault, MeshletGroup, MeshletGroupStatus, MeshletHierarchy, MeshletLodOptions,
-    MeshletNode,
-};
-pub use meshlets::{Meshlet, MeshletBounds, MeshletOptions, MeshletReport, MeshletStatus};
+pub use lod::MeshletLodOptions;
+pub use meshlets::{MeshletOptions, MeshletReport, MeshletStatus};
 pub use pair::{PairJob, PairReport, PairStatus};
 pub use positions::{PositionStamp, VertexReport};
 pub use prepared::{PointJob, PreparedReport, QueryHit, QueryStatus};

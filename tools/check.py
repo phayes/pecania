@@ -27,7 +27,7 @@ def run(*args, capture=False, **env):
 
 def rust():
     run("cargo", "fmt", "--all", "--check")
-    for features in [(), HOST]:
+    for features in [("--no-default-features",), (), HOST]:
         flags = (*RELEASE, *features)
         run("cargo", "clippy", *flags, "--all-targets", "--", "-D", "warnings")
         run("cargo", "doc", *flags, "--no-deps", "--lib", RUSTDOCFLAGS="-D warnings")

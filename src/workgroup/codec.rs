@@ -2,21 +2,6 @@
 //! [`super::gpu::Runtime::decode_meshlets`].
 use super::report::decode_words;
 
-/// One row of the compressed meshlet table. Use the counts to size the decoded lists.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "workgroup-gpu", derive(bytemuck::Pod, bytemuck::Zeroable))]
-pub struct EncodedMeshlet {
-    /// Index of the first u32 word in the compressed stream.
-    pub first_word: u32,
-    /// Exact byte count, excluding up to three unused bytes in the last word.
-    pub bytes: u32,
-    /// Length of its vertex list.
-    pub vertex_count: u32,
-    /// Number of triangles.
-    pub triangle_count: u32,
-}
-
 /// Whether a meshlet could be decoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

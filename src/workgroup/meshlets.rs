@@ -47,52 +47,6 @@ impl MeshletOptions {
     }
 }
 
-/// One meshlet's list ranges and links to groups in the level-of-detail hierarchy.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "workgroup-gpu", derive(bytemuck::Pod, bytemuck::Zeroable))]
-pub struct Meshlet {
-    /// Offset in u32 entries into the vertex buffer of meshlet lists. Each entry indexes the
-    /// original mesh.
-    pub first_vertex: u32,
-    /// Length of its vertex list.
-    pub vertex_count: u32,
-    /// Offset in u32 words into the packed triangle buffer. Read the low three bytes of each
-    /// word in order as indices into this meshlet's vertex list. For example, `0x00020100` uses
-    /// entries 0, 1 and 2.
-    pub first_triangle: u32,
-    /// Number of triangles.
-    pub triangle_count: u32,
-    /// Index of the group that simplifies this meshlet with its neighbors, or `u32::MAX` for
-    /// none.
-    pub group: u32,
-    /// Index of the finer group that produced this meshlet, or `u32::MAX` for an original
-    /// meshlet.
-    pub source: u32,
-}
-
-/// A meshlet's surface area and bounds. Use the bounds to skip meshlets outside the view
-/// or facing away from the camera.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(feature = "workgroup-gpu", derive(bytemuck::Pod, bytemuck::Zeroable))]
-pub struct MeshletBounds {
-    /// Center of a sphere around the meshlet, then its radius.
-    pub sphere: [f32; 4],
-    /// Cone axis in the first three components and cutoff in the fourth. Let `d` point from the
-    /// camera to the sphere center. With counterclockwise front faces, skip the meshlet when
-    /// `dot(d, axis) > cutoff * length(d) + radius`. A cutoff of 1 disables this test. Compute
-    /// the length in f64 if it can be below about 1e-19, since squaring can underflow in f32.
-    pub cone: [f32; 4],
-    /// Smallest x, y and z coordinates among the meshlet's vertices.
-    pub low: [f32; 3],
-    /// Sum of the triangle areas in square mesh units. The GPU may round areas below
-    /// about 1e-38 to zero.
-    pub area: f32,
-    /// Componentwise maximum of the vertex positions. The fourth value is unused.
-    pub high: [f32; 4],
-}
-
 /// Whether a build succeeded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

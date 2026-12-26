@@ -35,6 +35,10 @@ See [`summarize_mesh`](https://phayes.github.io/pecania/reference/mesh/summary.h
 
 Follow the [Rust setup guide](https://phayes.github.io/pecania/guides/host.html) to add Pecania to a project and link this shader. Pecania needs the [wgpu fork pinned in Cargo.toml](Cargo.toml) or another compiler that lets functions take storage pointers.
 
+For meshlet data alone, disable default features. `pecania::meshlets` provides
+the compressed table entries, bounds, groups, nodes and hierarchy validation
+without WESL or wgpu. The default `shaders` feature packages the WESL sources.
+
 The optional `workgroup-gpu` feature adds Rust bindings for buffers, dispatches and readback. To try them, run:
 
 ```sh
