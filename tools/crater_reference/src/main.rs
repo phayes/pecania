@@ -32,31 +32,69 @@ crater_reference <command>
   occupancy <corpus> <rounds>     time copies of one Boolean, to see how many fit
 A mesh is a triangle count for a generated torus, or the path of an OFF file.
 Write uneven100000 for a torus that is bumpy on one side only.
-A corpus is the folder that holds bunny.off and teapot.off.";
+A corpus is the folder that holds bunny.off and teapot.off.
+Set BACK_TO_BACK=1 to repeat each library without a break instead of taking turns.";
 
 /// A benchmark name and a function that takes the round number, including warmups.
 pub type Task<'a> = (&'static str, Box<dyn FnMut(usize) + 'a>);
 
-/// Run each task once per round. Exclude warmups and print the median,
-/// minimum and 90th percentile in milliseconds.
+/// Returns true when `BACK_TO_BACK` is set to `1` to group runs of each task.
+pub fn back_to_back() -> bool {
+    std::env::var("BACK_TO_BACK").is_ok_and(|value| value == "1")
+}
+
+/// Returns the task index and round number for each run, including warmups.
+/// By default, each task runs once per round.
+///
+/// In back-to-back mode, each task runs half its measured rounds together,
+/// rounded up. Tasks finish their remaining rounds in reverse task order.
+/// Each task warms up before both groups.
+fn schedule(
+    tasks: usize,
+    warmups: usize,
+    rounds: usize,
+    back_to_back: bool,
+) -> Vec<(usize, usize)> {
+    if back_to_back {
+        let middle = warmups + rounds.div_ceil(2);
+        let block = |task, from, to| (0..warmups).chain(from..to).map(move |r| (task, r));
+        let first = (0..tasks).flat_map(|task| block(task, warmups, middle));
+        let second = (0..tasks).rev();
+        let second = second.flat_map(|task| block(task, middle, warmups + rounds));
+        return first.chain(second).collect();
+    }
+    let turns = |round: usize| {
+        (0..tasks).map(move |step| {
+            // Rotate the starting task each round. Reverse direction after a full cycle.
+            let turn = (round + step) % tasks;
+            let forward = (round / tasks).is_multiple_of(2);
+            (if forward { turn } else { tasks - 1 - turn }, round)
+        })
+    };
+    (0..warmups + rounds).flat_map(turns).collect()
+}
+
+/// Prints each task’s median, minimum and 90th percentile time in milliseconds.
+/// Warmup runs do not count toward these results. Tasks take turns each round
+/// unless `BACK_TO_BACK=1` groups consecutive runs of each task.
+///
+/// Panics if `rounds` is zero.
 pub fn race(title: &str, warmups: usize, rounds: usize, mut tasks: Vec<Task>) {
     assert!(rounds > 0, "at least one round is needed");
-    let n = tasks.len();
-    let mut times = vec![vec![]; n];
-    for round in 0..warmups + rounds {
-        for step in 0..n {
-            // Let each task go first in turn, then repeat in reverse order.
-            let turn = (round + step) % n;
-            let forward = (round / n).is_multiple_of(2);
-            let i = if forward { turn } else { n - 1 - turn };
-            let start = Instant::now();
-            tasks[i].1(round);
-            if round >= warmups {
-                times[i].push(start.elapsed().as_secs_f64() * 1e3);
-            }
+    let mut times = vec![vec![]; tasks.len()];
+    for (task, round) in schedule(tasks.len(), warmups, rounds, back_to_back()) {
+        let start = Instant::now();
+        tasks[task].1(round);
+        if round >= warmups {
+            times[task].push(start.elapsed().as_secs_f64() * 1e3);
         }
     }
-    println!("## {title} ({rounds} rounds)");
+    let mode = if back_to_back() {
+        "back to back"
+    } else {
+        "in turn"
+    };
+    println!("## {title} ({rounds} rounds, {mode})");
     for ((name, _), times) in tasks.iter().zip(&mut times) {
         times.sort_by(f64::total_cmp);
         let at = |part: f64| times[((times.len() - 1) as f64 * part).round() as usize];
@@ -104,5 +142,30 @@ fn main() {
             eprintln!("{USAGE}");
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::schedule;
+
+    #[test]
+    fn back_to_back_runs_each_task_in_two_mirrored_blocks() {
+        let runs = schedule(2, 1, 3, true);
+        let first = [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)];
+        let second = [(1, 0), (1, 3), (0, 0), (0, 3)];
+        assert_eq!(runs, [&first[..], &second[..]].concat());
+    }
+
+    #[test]
+    fn in_turn_alternates_within_each_round() {
+        let runs = schedule(2, 1, 3, false);
+        let expected = [
+            [(0, 0), (1, 0)],
+            [(1, 1), (0, 1)],
+            [(1, 2), (0, 2)],
+            [(0, 3), (1, 3)],
+        ];
+        assert_eq!(runs, expected.concat());
     }
 }

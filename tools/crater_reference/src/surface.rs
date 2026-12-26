@@ -196,10 +196,12 @@ pub fn simplify(name: &str, jobs: usize, rounds: usize) {
         ),
     ] {
         let (mean, most) = gap(&mesh, &result);
-        let closed = result.topology_report().is_closed_oriented();
+        let edges = result.topology_report();
         let count = result.triangle_count();
         println!(
-            "{name:<20} {count:>7} faces, mean gap {mean:.2e}, largest {most:.2e}, closed {closed}"
+            "{name:<20} {count:>7} faces, mean gap {mean:.2e}, largest {most:.2e}, \
+             {} open edges, {} shared by three or more faces",
+            edges.boundary_edges, edges.non_manifold_edges
         );
     }
 

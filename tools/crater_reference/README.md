@@ -27,7 +27,7 @@ cargo run --release -- search 100000 10
 | `inside <mesh> <rounds>` | Time to find which of 262,144 points lie inside a closed mesh. Fails if more than two answers differ from Crater's. |
 | `simplify <mesh> <jobs> <rounds>` | Time to reduce copies of a mesh to a quarter of its triangles, and the distance to the original |
 | `boolean <corpus> <rounds>` | Time to subtract a teapot from a bunny |
-| `batch <corpus> <jobs> <rounds>` | Time for many such subtractions, first by Pecania alone and then in turn with Crater. Above 256 jobs, use a multiple of 256. Needs about 2.5 GB of GPU memory. |
+| `batch <corpus> <jobs> <rounds>` | Time for many such subtractions. When the libraries take turns, it also times Pecania alone first. Above 256 jobs, use a multiple of 256. Needs about 2.5 GB of GPU memory. |
 | `batches <corpus> <jobs> <rounds>` | Time for the same subtractions in groups of 16 to 512, with new and recycled result buffers. Needs up to 14 GB of GPU memory. |
 | `occupancy <corpus> <rounds>` | Time for 1 to 256 copies of the same subtraction at once, which shows how many the GPU can run at a time |
 
@@ -41,10 +41,16 @@ path of a closed triangle mesh in OFF format. Put `uneven` before the number, as
 - Close other programs that use the GPU or many CPU cores.
 - To compare two versions of Pecania, build each one, then alternate between the two
   programs. Results drift as the machine warms up.
-- The program warms up before timing and changes the order of the libraries every round.
-  Compare medians.
-- The GPU slows down while it waits for CPU code, so GPU times measured in turn with
-  Crater's CPU code can be too slow.
+- The program warms up before timing. Compare medians.
+- By default the libraries take turns, and the order changes every round. The GPU slows down
+  while it waits for CPU code, so GPU times next to Crater's CPU code can be too slow.
+- Set `BACK_TO_BACK=1` to repeat each library without a break. This shows the speed of a GPU
+  that stays busy. Each library runs half its rounds, then the other half in reverse order,
+  so that slow drift affects them equally.
+
+```sh
+BACK_TO_BACK=1 cargo run --release -- search 1000000 10
+```
 
 A search that runs too long can make macOS restart the GPU, which also disturbs other
 programs. The program therefore skips shuffled meshes above 5,000 triangles and stops

@@ -391,9 +391,11 @@ pub fn batches(corpus: &str, count: usize, rounds: usize) {
     }
 }
 
-/// Times `count` independent cuts per round. Each cut subtracts a different
-/// teapot placement from the original bunny. Pecania runs alone first, then
-/// takes turns with Crater so you can see how CPU work affects GPU timing.
+/// Times `count` cuts per round. Each cut starts with the original bunny
+/// and removes a teapot shape at a different position.
+///
+/// By default, Pecania runs alone first so you can compare its GPU times
+/// with those between Crater’s CPU runs. `BACK_TO_BACK=1` skips the solo run.
 ///
 /// Both `count` and `rounds` must be positive. Counts above 256 must be
 /// multiples of 256 or the benchmark panics.
@@ -402,12 +404,14 @@ pub fn batch(corpus: &str, count: usize, rounds: usize) {
     let shapes = usable(&gpu, corpus, count);
     let solid = solids(&gpu, &shapes);
     let mut stream = Stream::new(&gpu, &solid, count, count.min(GROUP));
-    race(
-        &format!("{count} Booleans, back to back"),
-        3,
-        2 * rounds,
-        vec![("Pecania GPU", Box::new(|_| stream.run(FACES, true)))],
-    );
+    if !crate::back_to_back() {
+        race(
+            &format!("{count} Booleans, Pecania alone"),
+            3,
+            2 * rounds,
+            vec![("Pecania GPU", Box::new(|_| stream.run(FACES, true)))],
+        );
+    }
 
     let meshes: Vec<_> = shapes.iter().map(Shape::crater).collect();
     let cpu = Engine::default();
@@ -416,7 +420,7 @@ pub fn batch(corpus: &str, count: usize, rounds: usize) {
         cpu.prepare_meshes(&meshes[0], teapot);
     }
     race(
-        &format!("{count} Booleans, in turn"),
+        &format!("{count} Booleans"),
         2,
         rounds,
         vec![

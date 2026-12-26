@@ -61,28 +61,65 @@ already near each other in memory. That flattered Pecania, as the section on
 
 ### Results so far
 
-Median milliseconds on the same machine and day. Each version ran two or three times in
-alternating order. The bunny has 900 triangles, in the order of its file. Search rows use
-262,144 points or rays.
+#### Compared with Crater
 
-| Task | Before | After step 3 | Now | Crater GPU |
-|---|---:|---:|---:|---:|
-| Nearest point, bunny | 44.8 | 16.8 | **12.6** | 17.7 |
-| Nearest point, 4,900 triangles | 30.2 | 26.2 | **19.0** | 26.5 |
-| Nearest point, 99,856 triangles | 102 | 63.7 | **44.8** | 80.0 |
-| Nearest point, 1,000,000 triangles, timed back to back | 365 | 170 | **101** | 104 |
-| First hit, bunny | 58.0 | 10.5 | **9.6** | 12.4 |
-| First hit, 4,900 triangles | 16.8 | 14.0 | **12.3** | 15.2 |
-| First hit, 99,856 triangles | 53.0 | 23.0 | **15.7** | 21.1 |
-| First hit, 1,000,000 triangles | 143 | 31.8 | **18.3** | 26.4 |
-| Weld 5,808 vertices | 1.13 | 1.13 | **0.41** | 0.51 |
-| Weld 299,568 vertices | 18.4 | 18.4 | **1.25** | 1.35 |
-| Prepare 1,024 triangles, then cast 1,000 rays | 1.36 | **1.17** | | |
-| Prepare 4,900 triangles | 3.06 | **1.91** | | |
-| Prepare 99,856 triangles | 51.2 | 45.2 | **7.4** | |
-| Prepare 1,000,000 triangles | 537 | 549 | **65** | |
-| Simplify 99,856 triangles to a quarter | 357 | | **27–33** | |
-| One Boolean, 900 and 1,250 triangles | 4.97 | **4.37** | | 1.58 |
+Median milliseconds on the M1 Max on 26 December 2026. Each library ran
+[back to back](../tools/crater_reference/README.md#compare-fairly), so the GPU never waited for
+CPU code. A speedup below 1 means Pecania is slower. A range covers the medians of repeated runs.
+
+| Task | Pecania | Crater | Speedup |
+|---|---:|---:|---:|
+| **Crater on the GPU** | | | |
+| Nearest point, bunny | 12.2 | 16.3 | **1.34** |
+| Nearest point, 4,900 triangles | 18.5 | 26.0 | **1.41** |
+| Nearest point, 99,856 triangles | 44.7 | 78.1 | **1.75** |
+| Nearest point, 1,000,000 triangles | 102–107 | 104–107 | 1.0 |
+| First hit, bunny | 9.2 | 11.8 | **1.28** |
+| First hit, 4,900 triangles | 12.0 | 14.8 | **1.24** |
+| First hit, 99,856 triangles | 15.3 | 20.5 | **1.34** |
+| First hit, 1,000,000 triangles | 18.0–18.6 | 25.2–26.7 | **1.4** |
+| Weld 5,808 vertices | 0.39–0.43 | 0.46–0.49 | **1.1–1.3** |
+| Weld 299,568 vertices | 0.80–1.19 | 1.06–1.09 | 0.9–1.4 |
+| **Crater on the CPU** | | | |
+| Simplify 4,900 triangles to a quarter | 11.4 | 9.0 | 0.79 |
+| Simplify 20,164 triangles | 16.3 | 20.8 | **1.27** |
+| Simplify 99,856 triangles | 24.0 | 18.7 | 0.78 |
+| Simplify 99,856 triangles, bumpy on one side | 32.4 | 21.5 | 0.66 |
+| Simplify 300,304 triangles | 60.1 | 56.9 | 0.95 |
+| 64 Booleans | 13.6 | 13.8 | 1.01 |
+| 256 Booleans | 47.8 | 52.8 | **1.10** |
+| 1,024 Booleans | 190 | 205 | **1.08** |
+| **Crater on both** | | | |
+| One Boolean, 900 and 1,250 triangles | 4.35 | 1.64 | 0.38 |
+
+Searches use 262,144 points or rays. The bunny has 900 triangles, in the order of its file.
+On the CPU, Crater uses its fastest method for simplifying and all cores for Booleans. For one
+Boolean, it does the cutting on the CPU.
+
+#### Compared with the start
+
+Median milliseconds on 23 December 2026. Each version ran two or three times in alternating
+order. The libraries took turns, except on the million-triangle nearest points, so these are a
+little slower than the times above.
+
+| Task | Before | After step 3 | Now |
+|---|---:|---:|---:|
+| Nearest point, bunny | 44.8 | 16.8 | **12.6** |
+| Nearest point, 4,900 triangles | 30.2 | 26.2 | **19.0** |
+| Nearest point, 99,856 triangles | 102 | 63.7 | **44.8** |
+| Nearest point, 1,000,000 triangles | 365 | 170 | **101** |
+| First hit, bunny | 58.0 | 10.5 | **9.6** |
+| First hit, 4,900 triangles | 16.8 | 14.0 | **12.3** |
+| First hit, 99,856 triangles | 53.0 | 23.0 | **15.7** |
+| First hit, 1,000,000 triangles | 143 | 31.8 | **18.3** |
+| Weld 5,808 vertices | 1.13 | 1.13 | **0.41** |
+| Weld 299,568 vertices | 18.4 | 18.4 | **1.25** |
+| Prepare 1,024 triangles, then cast 1,000 rays | 1.36 | **1.17** | |
+| Prepare 4,900 triangles | 3.06 | **1.91** | |
+| Prepare 99,856 triangles | 51.2 | 45.2 | **7.4** |
+| Prepare 1,000,000 triangles | 537 | 549 | **65** |
+| Simplify 99,856 triangles to a quarter | 357 | | **27–33** |
+| One Boolean, 900 and 1,250 triangles | 4.97 | **4.37** | |
 
 The machine was less strictly idle for the last single Boolean figure. Box overlaps have no timing
 yet.
@@ -181,16 +218,16 @@ All answers match Crater's exact CPU test. Both meshes are closed rings.
 Each cut subtracts a teapot from a bunny. Pecania keeps every core of the GPU busy, and Crater
 every core of the CPU. Median milliseconds:
 
-| Booleans | Pecania, back to back | Pecania, in turn with Crater | Crater CPU |
-|---:|---:|---:|---:|
-| 64 | 13.8 | 21.8 | 14.3 |
-| 256 | 48.8 | 58.3 | 54.1 |
-| 1,024 | 190 | 250 | 223 |
+| Booleans | Pecania, back to back | Crater CPU, back to back | Pecania, in turn | Crater CPU, in turn |
+|---:|---:|---:|---:|---:|
+| 64 | 13.6 | 13.8 | 21.8 | 14.3 |
+| 256 | 47.8 | 52.8 | 58.3 | 54.1 |
+| 1,024 | 190 | 205 | 250 | 223 |
 
-Pecania is 3 to 17% faster when batches follow each other without a break. If the GPU has to
+Pecania is 1 to 10% faster when batches follow each other without a break. If the GPU has to
 wait, it slows down, and the next batch pays for that. Taking turns with Crater's CPU code
 makes Pecania 8 to 52% slower than Crater. Other GPU figures measured in turn with CPU
-code, such as simplification, may be too slow for the same reason.
+code may be too slow for the same reason.
 
 At the start, 64 took 50.3 ms, in turn with Crater. The gain comes from
 [larger batches and reused memory](boolean_performance.md#choose-a-batch-size), not from faster shaders.
@@ -411,22 +448,27 @@ large mesh does not.
 **Done on Metal.** [`simplify_in_patches`](surface_simplification.md#simplify-one-large-mesh)
 sorts triangles along a Morton curve, cuts the list into patches of up to 1,024 and runs the existing
 simplifier on all of them at once. Vertices shared by two patches stay in place. Then it
-sorts the rest again and cuts elsewhere. Closed meshes stay closed. Reducing one mesh to a quarter:
+sorts the rest again and cuts elsewhere. Closed meshes never get holes. Reducing one mesh to a
+quarter, back to back:
 
 | Mesh | One workgroup | In patches | Crater CPU, fastest | Mean distance to the original |
 |---|---:|---:|---:|---|
-| 5,000 triangles | 16.5 ms | 12.0 ms | 8.8 ms | 5% further |
-| 20,000 | 65 ms | 17–21 ms | 22.6 ms | Equal |
-| 99,856 | 357 ms | 27–33 ms | 19.5 ms | 8% further |
-| 99,856, bumpy on one side | 611 ms | 37–48 ms | 22.0 ms | 30% closer |
-| 300,000 | 1,623 ms | 72 ms | 59.6 ms | 2% further |
+| 4,900 triangles | 16.4 ms | 11.4 ms | 9.0 ms | 5% further |
+| 20,164 | 65 ms | 16.3 ms | 20.8 ms | Equal |
+| 99,856 | 359 ms | 24.0 ms | 18.7 ms | 8% further |
+| 99,856, bumpy on one side | 608 ms | 32.4 ms | 21.5 ms | 30% closer |
+| 300,304 | 1,600 ms | 60.1 ms | 56.9 ms | 2% further |
+
+Separate parts of a result [can touch](surface_simplification.md), which leaves an edge with more
+than two triangles. In patches, that happened to 2 edges at 4,900 triangles and 11 at 20,164.
+With one workgroup, it happened to 7 at 20,164 and 9 at 300,304. Crater's results had none.
 
 The distance column compares patches with one workgroup, at 262,144 points spread evenly
 over each surface. The worst point is up to 63% further off than with one workgroup.
 
 Crater's fastest method is still ahead on quality. It moves vertices to fit the surface, and
 its results are 19 to 32% closer to the original than ours in patches, except on the mesh that is bumpy
-on one side, where they are 2% further. Its two other CPU methods take 59 and 105 ms on 99,856
+on one side, where they are 2% further. Its two other CPU methods take 58 and 105 ms on 99,856
 triangles. Their results range from 22% closer than ours to 29% further.
 
 What the trials showed:
