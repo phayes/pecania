@@ -139,6 +139,9 @@ impl Runtime {
     /// Use the queue belonging to this runtime's device. The build submits work repeatedly and
     /// waits for intermediate results. Run it during asset preparation where blocking is
     /// acceptable. Browser use is unsupported.
+    ///
+    /// Another thread can draw frames on the same queue. The GPU can draw between parts
+    /// of the build, but a frame may have to wait for the current part to finish.
     pub fn build_meshlet_lod(
         &self,
         queue: &wgpu::Queue,
@@ -488,8 +491,18 @@ impl Build<'_> {
         added: &mut Vec<Range<u32>>,
     ) -> Result<(), MeshletError> {
         const BYTES: u64 = MeshletReport::BYTES as u64;
+
+        // Wait for each part to finish so at most one part queues ahead of a new frame.
+        let last = pass.parts() - 1;
+        for part in 0..last {
+            let mut encoder = self.encoder();
+            pass.encode_part(&mut encoder, part);
+            let [] = self.read(encoder, [])?;
+        }
+
+        // Submit the final part and copy the batch results back to the CPU in one step.
         let mut encoder = self.encoder();
-        pass.encode(&mut encoder);
+        pass.encode_part(&mut encoder, last);
         let outputs = [
             (pass.report(), BYTES),
             (pass.chunk_reports(), BYTES * sources.len() as u64),

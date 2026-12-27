@@ -313,14 +313,31 @@ impl ChunkPass {
         self.total.reports()
     }
 
-    pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
-        self.begin.encode(encoder);
-        for _ in 0..self.advances {
+    /// Returns the number of parts you can record with [`Self::encode_part`].
+    pub fn parts(&self) -> u32 {
+        self.advances + 2
+    }
+
+    /// Records one part of the build. Call once for each index in `0..self.parts()`, in order.
+    /// You can submit each part separately to let the GPU draw frames between parts.
+    pub fn encode_part(&self, encoder: &mut wgpu::CommandEncoder, part: u32) {
+        debug_assert!(part < self.parts());
+        if part == 0 {
+            self.begin.encode(encoder);
+        } else if part <= self.advances {
             self.advance.encode(encoder);
+        } else {
+            self.total.encode(encoder);
+            self.copy.encode(encoder);
+            self.finish.encode(encoder);
         }
-        self.total.encode(encoder);
-        self.copy.encode(encoder);
-        self.finish.encode(encoder);
+    }
+
+    /// Records all parts of the build in order with a single call.
+    pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
+        for part in 0..self.parts() {
+            self.encode_part(encoder, part);
+        }
     }
 }
 
