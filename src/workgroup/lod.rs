@@ -29,11 +29,16 @@ pub struct MeshletLodOptions {
     /// error before that step. Use a value below 1 to keep pieces closer to their original size,
     /// at the cost of area. `f32::INFINITY` sets no limit.
     pub growth_limit: f32,
+    /// Enable this if another thread draws frames on the same GPU queue. The builder submits
+    /// each batch of meshlets in small parts and waits for each to finish. This lets the GPU
+    /// draw frames between parts. The build can take longer but produces the same hierarchy.
+    pub share_queue: bool,
 }
 
 impl Default for MeshletLodOptions {
-    /// Uses default meshlet limits, targets 16 meshlets per group and allows permissive
-    /// retries. Pieces don't grow.
+    /// Uses the default meshlet limits, targets 16 meshlets per group and allows permissive
+    /// retries. Piece growth and `share_queue` are off. The builder submits each batch of
+    /// meshlets all at once.
     fn default() -> Self {
         Self {
             meshlets: MeshletOptions::default(),
@@ -41,6 +46,7 @@ impl Default for MeshletLodOptions {
             permissive: true,
             keep_area: 0.,
             growth_limit: 1.,
+            share_queue: false,
         }
     }
 }

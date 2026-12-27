@@ -86,9 +86,11 @@ This call submits work to the queue many times and waits for results, so use it 
 you prepare assets, not while you draw a frame. It does not work in a browser. Submit
 the commands that fill your buffers before you call it.
 
-To keep drawing while you build, call `build_meshlet_lod` on a worker thread.
-Both threads can use the same GPU queue. The GPU can draw frames between parts of
-the build, but a long part can delay a frame, especially on large meshes.
+To keep drawing while you build, run `build_meshlet_lod` on a worker thread. If both
+threads use the same GPU queue, set `share_queue` to `true`. The builder submits each
+batch of meshlets in small parts and waits for each to finish. The GPU can draw frames
+between parts, though a long part can still delay a frame. The hierarchy stays the
+same, but the build can [take longer](#speed). Leave `share_queue` off for offline builds.
 
 Each level puts about 16 meshlets in a group, simplifies the group to half its
 triangles and splits the result into new meshlets. Vertices between two groups do
@@ -453,8 +455,12 @@ measured.
 | --- | --- | --- | --- |
 | One level | 20,736 | 26 | 9 |
 | One level | 1,002,000 | 80 | 469 |
-| All levels, with normals | 20,736 | 172 | 28 |
-| All levels, with normals | 1,002,000 | 675 | 1,408 |
+| All levels, with normals | 20,736 | 152 | 28 |
+| All levels, with normals | 1,002,000 | 641 | 1,408 |
+
+With `share_queue` enabled, the median time to build all levels with normals rose to
+166 ms for the smaller mesh and 673 ms for the larger mesh. These builds took about
+10% and 5% longer, respectively.
 
 Large meshes gain the most, because a small one does not fill the GPU. The coarse
 levels are always small, and each has to wait for the one before. If you have many

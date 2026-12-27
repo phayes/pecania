@@ -1,9 +1,12 @@
-//! Measure a single meshlet build or a full level-of-detail hierarchy with normals. All meshes
-//! are generated locally. Pass a substring of the measurement name as one argument. For
-//! example, `"torus1m levels"` selects the large torus hierarchy.
+//! Time a single meshlet build or all levels of detail with vertex normals. The example
+//! generates its own meshes and measures build time without drawing frames.
 //!
-//! For comparison, run `time` and `time-levels` in `tools/meshopt_reference` on the same torus.
-//! Close other programs to reduce timing noise.
+//! Pass part of a measurement name as one argument. For the large torus, use
+//! `"torus1m levels"` to compare builds with `share_queue` off and on, or
+//! `"torus1m levels shared"` to run only the build with it on.
+//!
+//! To compare with meshoptimizer, run `time` and `time-levels` in `tools/meshopt_reference`
+//! on the same torus. Close other programs for more consistent timings.
 #[allow(dead_code)]
 #[path = "support/buffers.rs"]
 mod buffers;
@@ -140,7 +143,7 @@ fn normals(mesh: &Mesh) -> Vec<[f32; 3]> {
         .collect()
 }
 
-fn measure_levels(device: &wgpu::Device, queue: &wgpu::Queue, mesh: &Mesh) {
+fn measure_levels(device: &wgpu::Device, queue: &wgpu::Queue, mesh: &Mesh, share_queue: bool) {
     let buffer = |contents| {
         device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
@@ -161,6 +164,10 @@ fn measure_levels(device: &wgpu::Device, queue: &wgpu::Queue, mesh: &Mesh) {
     };
     let count = mesh.triangles.len() as u32;
     let runtime = Runtime::new(device);
+    let options = MeshletLodOptions {
+        share_queue,
+        ..Default::default()
+    };
 
     // Include buffer allocation and waits between levels. Discard the first run, which also
     // compiles pipelines.
@@ -169,7 +176,7 @@ fn measure_levels(device: &wgpu::Device, queue: &wgpu::Queue, mesh: &Mesh) {
     for run in 0..6 {
         let start = Instant::now();
         let lod = runtime
-            .build_meshlet_lod(queue, source, count, MeshletLodOptions::default())
+            .build_meshlet_lod(queue, source, count, options)
             .unwrap();
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         if run != 0 {
@@ -184,8 +191,13 @@ fn measure_levels(device: &wgpu::Device, queue: &wgpu::Queue, mesh: &Mesh) {
     times.sort_unstable();
     let ms = |time: Duration| 1000. * time.as_secs_f64();
     println!(
-        "{:<12} {count:>9} triangles  {:>7} meshlets on {} levels  fastest {:>8.2} ms  median {:>8.2} ms  slowest {:>8.2} ms",
+        "{:<12} {count:>9} triangles  {:<12} {:>7} meshlets on {} levels  fastest {:>8.2} ms  median {:>8.2} ms  slowest {:>8.2} ms",
         mesh.name,
+        if share_queue {
+            "shared queue"
+        } else {
+            "own queue"
+        },
         found.0,
         found.1,
         ms(times[0]),
@@ -209,8 +221,10 @@ fn main() {
         }
     }
     for mesh in &meshes[..2] {
-        if format!("{} levels", mesh.name).contains(&filter) {
-            measure_levels(&device, &queue, mesh);
+        for (name, share_queue) in [("levels", false), ("levels shared", true)] {
+            if format!("{} {name}", mesh.name).contains(&filter) {
+                measure_levels(&device, &queue, mesh, share_queue);
+            }
         }
     }
 }
