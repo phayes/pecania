@@ -139,6 +139,10 @@ impl Runtime {
     /// Use the queue belonging to this runtime's device. The build submits work repeatedly and
     /// waits for intermediate results. Run it during asset preparation where blocking is
     /// acceptable. Browser use is unsupported.
+    ///
+    /// If another thread draws frames on this queue, enable
+    /// [`share_queue`](MeshletLodOptions::share_queue) so the GPU can draw a frame before
+    /// the whole batch of meshlets finishes.
     pub fn build_meshlet_lod(
         &self,
         queue: &wgpu::Queue,
@@ -488,8 +492,23 @@ impl Build<'_> {
         added: &mut Vec<Range<u32>>,
     ) -> Result<(), MeshletError> {
         const BYTES: u64 = MeshletReport::BYTES as u64;
+
         let mut encoder = self.encoder();
-        pass.encode(&mut encoder);
+        if self.options.share_queue {
+            // Wait before submitting the next part so a new frame only has to wait for
+            // the current part of this batch.
+            let last = pass.parts() - 1;
+            for part in 0..last {
+                pass.encode_part(&mut encoder, part);
+                let part = std::mem::replace(&mut encoder, self.encoder());
+                let [] = self.read(part, [])?;
+            }
+            pass.encode_part(&mut encoder, last);
+        } else {
+            pass.encode(&mut encoder);
+        }
+
+        // Read the results in the same submission as the last part or the whole batch.
         let outputs = [
             (pass.report(), BYTES),
             (pass.chunk_reports(), BYTES * sources.len() as u64),
@@ -1489,6 +1508,38 @@ mod tests {
         assert!(a.hierarchy == b.hierarchy);
         assert!(a.vertices == b.vertices);
         assert!(a.triangles == b.triangles);
+    }
+
+    // Splitting a batch across submissions must preserve the hierarchy and its mesh data.
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn sharing_the_queue_gives_the_same_hierarchy() {
+        // Lower the storage buffer binding limit so a level can span several batches.
+        let small = device_with(wgpu::Limits {
+            max_storage_buffer_binding_size: 1 << 20,
+            ..Default::default()
+        });
+        for gpu in [device(), small] {
+            for (mesh, options) in [
+                (torus(), MeshletLodOptions::default()),
+                (seamed_torus(), strict()),
+                (shoot(60), growing()),
+            ] {
+                let [a, b] = [false, true].map(|share_queue| {
+                    let options = MeshletLodOptions {
+                        share_queue,
+                        ..options
+                    };
+                    try_build_with(&gpu, &mesh, options).unwrap()
+                });
+                assert!(a.hierarchy.groups.last().unwrap().level > 1);
+                assert!(a.hierarchy == b.hierarchy);
+                assert!(a.vertices == b.vertices);
+                assert!(a.triangles == b.triangles);
+                assert!(a.points == b.points);
+                assert!(a.sources == b.sources);
+            }
+        }
     }
 
     // Put opposite faces of one triangle in different meshlets. Removing both would erase the

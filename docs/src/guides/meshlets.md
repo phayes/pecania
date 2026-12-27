@@ -86,6 +86,12 @@ This call submits work to the queue many times and waits for results, so use it 
 you prepare assets, not while you draw a frame. It does not work in a browser. Submit
 the commands that fill your buffers before you call it.
 
+To keep drawing while you build, run `build_meshlet_lod` on a worker thread. If both
+threads use the same GPU queue, set `share_queue` to `true`. The builder submits each
+batch of meshlets in small parts and waits for each to finish. The GPU can draw frames
+between parts, though a long part can still delay a frame. The hierarchy stays the
+same, but the build can [take longer](#speed). Leave `share_queue` off for offline builds.
+
 Each level puts about 16 meshlets in a group, simplifies the group to half its
 triangles and splits the result into new meshlets. Vertices between two groups do
 not move, which is why the groups still fit together. The next level uses different
@@ -449,8 +455,12 @@ measured.
 | --- | --- | --- | --- |
 | One level | 20,736 | 26 | 9 |
 | One level | 1,002,000 | 80 | 469 |
-| All levels, with normals | 20,736 | 158 | 28 |
-| All levels, with normals | 1,002,000 | 826 | 1,408 |
+| All levels, with normals | 20,736 | 152 | 28 |
+| All levels, with normals | 1,002,000 | 641 | 1,408 |
+
+With `share_queue` enabled, the median time to build all levels with normals rose to
+166 ms for the smaller mesh and 673 ms for the larger mesh. These builds took about
+10% and 5% longer, respectively.
 
 Large meshes gain the most, because a small one does not fill the GPU. The coarse
 levels are always small, and each has to wait for the one before. If you have many
@@ -459,9 +469,8 @@ small meshes and free CPU cores, meshoptimizer is the better choice.
 The first call of a program takes about 1.2 seconds longer, because it compiles the
 shaders. A later call can also compile some, if the size of the mesh is very different.
 
-Building all levels of the larger mesh took 1,111 dispatches in 70 submissions. The
-process used at most 480 MB, including the mesh itself, against 142 MB with
-meshoptimizer.
+Building all levels of the larger mesh used at most 520 MB, including the mesh itself,
+against 142 MB with meshoptimizer.
 
 To repeat the measurements, run the [example](https://github.com/phayes/pecania/blob/master/examples/meshlet_performance.rs) below
 and the `time` and `time-levels` commands of the
