@@ -7,7 +7,7 @@ functions in that stage, including Nibe calls.
 
 ## Compile a custom pipeline
 
-Use the same [wgpu fork revision](https://github.com/phayes/wgpu/commit/ba116ff27b49ae2f2a50069fc5096b26d9cca651)
+Use the same [wgpu fork revision](https://github.com/phayes/wgpu/commit/c8c8c36d8dc91df9a149e4778aeb366e16d62b3c)
 as [Cargo.toml](../Cargo.toml). With the `workgroup-gpu` feature enabled,
 pass the specialization constants to the same helper as the runtime.
 
@@ -45,10 +45,11 @@ let options = wgpu::PipelineCompilationOptions {
 Keep workgroup zero-fill enabled for Nibe collectives. Include the
 arithmetic options in the pipeline key if different modes share a cache.
 
-The [fork](https://github.com/phayes/wgpu/commit/ba116ff27b49ae2f2a50069fc5096b26d9cca651)
-leaves unrelated pipelines at platform defaults. For Naga-generated
+The [fork](https://github.com/phayes/wgpu/commit/c8c8c36d8dc91df9a149e4778aeb366e16d62b3c)
+compiles other Metal pipelines with relaxed math. For Naga-generated
 Metal stages the option selects [safe arithmetic and precise FP32 functions](https://developer.apple.com/documentation/metal/mtlcompileoptions/mathmode).
-On older systems it disables `fastMathEnabled`. A Metal passthrough
+Systems older than macOS 15 or iOS 18 have no such modes, and `fastMathEnabled`
+is off there with or without the option. A Metal passthrough
 module has already been compiled, so requesting the option fails pipeline
 validation. Other backends ignore the flag. Treat those backends as
 unverified for arithmetic-sensitive decisions until tested separately.

@@ -783,7 +783,7 @@ dependencies = [
 [[package]]
 name = "naga"
 version = "31.0.0"
-source = "git+https://github.com/phayes/wgpu?rev=ba116ff27b49ae2f2a50069fc5096b26d9cca651#ba116ff27b49ae2f2a50069fc5096b26d9cca651"
+source = "git+https://github.com/phayes/wgpu?rev=c8c8c36d8dc91df9a149e4778aeb366e16d62b3c#c8c8c36d8dc91df9a149e4778aeb366e16d62b3c"
 dependencies = [
  "arrayvec",
  "bit-set 0.11.1",
@@ -820,7 +820,7 @@ dependencies = [
 [[package]]
 name = "naga-types"
 version = "31.0.0"
-source = "git+https://github.com/phayes/wgpu?rev=ba116ff27b49ae2f2a50069fc5096b26d9cca651#ba116ff27b49ae2f2a50069fc5096b26d9cca651"
+source = "git+https://github.com/phayes/wgpu?rev=c8c8c36d8dc91df9a149e4778aeb366e16d62b3c#c8c8c36d8dc91df9a149e4778aeb366e16d62b3c"
 dependencies = [
  "bytemuck",
  "hashbrown 0.17.2",
@@ -1568,7 +1568,7 @@ dependencies = [
 [[package]]
 name = "wgpu"
 version = "31.0.0"
-source = "git+https://github.com/phayes/wgpu?rev=ba116ff27b49ae2f2a50069fc5096b26d9cca651#ba116ff27b49ae2f2a50069fc5096b26d9cca651"
+source = "git+https://github.com/phayes/wgpu?rev=c8c8c36d8dc91df9a149e4778aeb366e16d62b3c#c8c8c36d8dc91df9a149e4778aeb366e16d62b3c"
 dependencies = [
  "arrayvec",
  "bitflags",
@@ -1631,7 +1631,7 @@ dependencies = [
 [[package]]
 name = "wgpu-core"
 version = "31.0.0"
-source = "git+https://github.com/phayes/wgpu?rev=ba116ff27b49ae2f2a50069fc5096b26d9cca651#ba116ff27b49ae2f2a50069fc5096b26d9cca651"
+source = "git+https://github.com/phayes/wgpu?rev=c8c8c36d8dc91df9a149e4778aeb366e16d62b3c#c8c8c36d8dc91df9a149e4778aeb366e16d62b3c"
 dependencies = [
  "arrayvec",
  "bit-set 0.11.1",
@@ -1674,7 +1674,7 @@ dependencies = [
 [[package]]
 name = "wgpu-core-deps-apple"
 version = "31.0.0"
-source = "git+https://github.com/phayes/wgpu?rev=ba116ff27b49ae2f2a50069fc5096b26d9cca651#ba116ff27b49ae2f2a50069fc5096b26d9cca651"
+source = "git+https://github.com/phayes/wgpu?rev=c8c8c36d8dc91df9a149e4778aeb366e16d62b3c#c8c8c36d8dc91df9a149e4778aeb366e16d62b3c"
 dependencies = [
  "wgpu-hal 31.0.0",
 ]
@@ -1691,7 +1691,7 @@ dependencies = [
 [[package]]
 name = "wgpu-core-deps-emscripten"
 version = "31.0.0"
-source = "git+https://github.com/phayes/wgpu?rev=ba116ff27b49ae2f2a50069fc5096b26d9cca651#ba116ff27b49ae2f2a50069fc5096b26d9cca651"
+source = "git+https://github.com/phayes/wgpu?rev=c8c8c36d8dc91df9a149e4778aeb366e16d62b3c#c8c8c36d8dc91df9a149e4778aeb366e16d62b3c"
 dependencies = [
  "wgpu-hal 31.0.0",
 ]
@@ -1699,7 +1699,7 @@ dependencies = [
 [[package]]
 name = "wgpu-core-deps-linux-android-bsd"
 version = "31.0.0"
-source = "git+https://github.com/phayes/wgpu?rev=ba116ff27b49ae2f2a50069fc5096b26d9cca651#ba116ff27b49ae2f2a50069fc5096b26d9cca651"
+source = "git+https://github.com/phayes/wgpu?rev=c8c8c36d8dc91df9a149e4778aeb366e16d62b3c#c8c8c36d8dc91df9a149e4778aeb366e16d62b3c"
 dependencies = [
  "wgpu-hal 31.0.0",
 ]
@@ -1707,7 +1707,7 @@ dependencies = [
 [[package]]
 name = "wgpu-core-deps-windows"
 version = "31.0.0"
-source = "git+https://github.com/phayes/wgpu?rev=ba116ff27b49ae2f2a50069fc5096b26d9cca651#ba116ff27b49ae2f2a50069fc5096b26d9cca651"
+source = "git+https://github.com/phayes/wgpu?rev=c8c8c36d8dc91df9a149e4778aeb366e16d62b3c#c8c8c36d8dc91df9a149e4778aeb366e16d62b3c"
 dependencies = [
  "wgpu-hal 31.0.0",
 ]
@@ -1780,7 +1780,7 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "31.0.0"
-source = "git+https://github.com/phayes/wgpu?rev=ba116ff27b49ae2f2a50069fc5096b26d9cca651#ba116ff27b49ae2f2a50069fc5096b26d9cca651"
+source = "git+https://github.com/phayes/wgpu?rev=c8c8c36d8dc91df9a149e4778aeb366e16d62b3c#c8c8c36d8dc91df9a149e4778aeb366e16d62b3c"
 dependencies = [
  "android_system_properties",
  "arrayvec",
@@ -1843,7 +1843,7 @@ dependencies = [
 [[package]]
 name = "wgpu-naga-bridge"
 version = "31.0.0"
-source = "git+https://github.com/phayes/wgpu?rev=ba116ff27b49ae2f2a50069fc5096b26d9cca651#ba116ff27b49ae2f2a50069fc5096b26d9cca651"
+source = "git+https://github.com/phayes/wgpu?rev=c8c8c36d8dc91df9a149e4778aeb366e16d62b3c#c8c8c36d8dc91df9a149e4778aeb366e16d62b3c"
 dependencies = [
  "naga 31.0.0",
  "wgpu-types 31.0.0",
@@ -1852,7 +1852,7 @@ dependencies = [
 [[package]]
 name = "wgpu-sync"
 version = "31.0.0"
-source = "git+https://github.com/phayes/wgpu?rev=ba116ff27b49ae2f2a50069fc5096b26d9cca651#ba116ff27b49ae2f2a50069fc5096b26d9cca651"
+source = "git+https://github.com/phayes/wgpu?rev=c8c8c36d8dc91df9a149e4778aeb366e16d62b3c#c8c8c36d8dc91df9a149e4778aeb366e16d62b3c"
 dependencies = [
  "cfg-if",
  "lock_api",
@@ -1881,7 +1881,7 @@ dependencies = [
 [[package]]
 name = "wgpu-types"
 version = "31.0.0"
-source = "git+https://github.com/phayes/wgpu?rev=ba116ff27b49ae2f2a50069fc5096b26d9cca651#ba116ff27b49ae2f2a50069fc5096b26d9cca651"
+source = "git+https://github.com/phayes/wgpu?rev=c8c8c36d8dc91df9a149e4778aeb366e16d62b3c#c8c8c36d8dc91df9a149e4778aeb366e16d62b3c"
 dependencies = [
  "bitflags",
  "bytemuck",

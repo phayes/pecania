@@ -17,7 +17,7 @@ workgroup-gpu = ["shaders", "dep:wgpu", "dep:futures-channel"]
 futures-channel = { version = "0.3", optional = true, default-features = false, features = ["alloc"] }
 wesl = { version = "0.6.0", optional = true }
 wesl-core = { version = "0.1.0", optional = true }
-wgpu = { optional = true, git = "https://github.com/phayes/wgpu", rev = "ba116ff27b49ae2f2a50069fc5096b26d9cca651" }
+wgpu = { optional = true, git = "https://github.com/phayes/wgpu", rev = "c8c8c36d8dc91df9a149e4778aeb366e16d62b3c" }
 bytemuck = { version = "1", features = ["derive"] }
 # The generated Rust references both shader packages, even without wgpu.
 nibe_gpu = { optional = true, git = "https://github.com/phayes/nibe", rev = "009b065f9f10c391352f0e7509dd65437d15e072" }
@@ -30,7 +30,7 @@ workgroup = { version = "0.1", optional = true }
 
 [dev-dependencies]
 pollster = "0.4"
-naga = { git = "https://github.com/phayes/wgpu", rev = "ba116ff27b49ae2f2a50069fc5096b26d9cca651", features = ["wgsl-in"] }
+naga = { git = "https://github.com/phayes/wgpu", rev = "c8c8c36d8dc91df9a149e4778aeb366e16d62b3c", features = ["wgsl-in"] }
 wesl = "0.6.0"
 
 [[example]]
